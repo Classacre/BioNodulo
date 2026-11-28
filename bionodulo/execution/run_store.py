@@ -20,12 +20,13 @@ from request handlers on the same loop.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Collection
 
 # Statuses considered terminal — anything else found at startup was in flight
 # when the previous process died.
@@ -172,23 +173,31 @@ class RunStore:
             self._delete_runs_locked([str(run_id)])
             self._conn.commit()
 
-    def clear_terminal(self) -> int:
-        """Delete all finished runs and their event logs. Returns the number removed."""
+    def clear_terminal(self, executing: Collection[str] = ()) -> int:
+        """Delete all finished runs and their event logs. Returns the number removed.
+
+        A run in *executing* is kept: see :meth:`prune`.
+        """
         with self._lock:
-            run_ids = self._terminal_ids_locked(keep=0)
+            run_ids = self._terminal_ids_locked(keep=0, executing=executing)
             self._delete_runs_locked(run_ids)
             self._conn.commit()
             return len(run_ids)
 
-    def prune(self, keep: int) -> int:
+    def prune(self, keep: int, executing: Collection[str] = ()) -> int:
         """Delete the finished runs beyond the *keep* that finished last, with their events.
+
+        *executing* names the runs that still execute. A run that is cancelled
+        while it executes is stored as cancelled at once and goes on until its
+        tool stops; it is neither deleted nor counted among the *keep* until
+        it has ended.
 
         Before the first prune that deletes anything, the database is copied to
         ``runs.db.pre-prune-<YYYYMMDD>.bak`` beside it (once: no copy is made
         while such a file exists). Returns the number of runs deleted.
         """
         with self._lock:
-            run_ids = self._terminal_ids_locked(keep=max(0, int(keep)))
+            run_ids = self._terminal_ids_locked(keep=max(0, int(keep)), executing=executing)
             if not run_ids:
                 return 0
             self._backup_before_first_prune_locked()
@@ -218,11 +227,13 @@ class RunStore:
                 self._conn.commit()
         return orphan_ids
 
-    def _terminal_ids_locked(self, keep: int) -> list[str]:
+    def _terminal_ids_locked(self, keep: int, executing: Collection[str] = ()) -> list[str]:
+        skip = sorted({str(run_id) for run_id in executing})
+        still_executing = f"AND run_id NOT IN ({','.join('?' for _ in skip)}) " if skip else ""
         rows = self._conn.execute(
-            f"SELECT run_id FROM runs WHERE status IN ({_TERMINAL_PLACEHOLDERS}) "
+            f"SELECT run_id FROM runs WHERE status IN ({_TERMINAL_PLACEHOLDERS}) {still_executing}"
             f"{_LATEST_FINISHED_FIRST} LIMIT -1 OFFSET ?",
-            (*_TERMINAL, keep),
+            (*_TERMINAL, *skip, keep),
         ).fetchall()
         return [row["run_id"] for row in rows]
 
@@ -240,13 +251,21 @@ class RunStore:
             return
         stamp = datetime.now().strftime("%Y%m%d")
         target = self.db_path.with_name(f"{self.db_path.name}.pre-prune-{stamp}.bak")
+        # Written under another name and renamed once complete: a copy cut
+        # short (a hard quit) must not count as the backup ever after. A
+        # partial copy and its journal from such a quit are removed first,
+        # or SQLite would roll that journal into the new copy.
+        partial = self.db_path.with_name(f"{self.db_path.name}.pre-prune.partial")
+        for leftover in (partial, *(partial.with_name(partial.name + end) for end in ("-journal", "-wal", "-shm"))):
+            leftover.unlink(missing_ok=True)
         # The online backup API copies committed WAL content too, which a
         # plain file copy of runs.db would miss.
-        copy = sqlite3.connect(str(target))
+        copy = sqlite3.connect(str(partial))
         try:
             self._conn.backup(copy)
         finally:
             copy.close()
+        os.replace(partial, target)
 
     # ------------------------------------------------------------------
     # Reads

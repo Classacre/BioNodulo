@@ -286,6 +286,15 @@ async def _wait_process(
             wait_task.cancel()
 
 
+def _windows_system_program(name: str) -> str:
+    """The full name of a program in Windows' own System32 folder.
+
+    CreateProcess looks for a bare program name in the server's program
+    folder and its working folder before System32.
+    """
+    return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", name)
+
+
 async def _terminate_process(process: "asyncio.subprocess.Process") -> None:
     """Terminate a process group: SIGTERM, grace period, then SIGKILL.
 
@@ -300,7 +309,7 @@ async def _terminate_process(process: "asyncio.subprocess.Process") -> None:
         # taskkill /T terminates descendants as well as the process itself.
         try:
             killer = await asyncio.create_subprocess_exec(
-                "taskkill", "/PID", str(process.pid), "/T", "/F",
+                _windows_system_program("taskkill.exe"), "/PID", str(process.pid), "/T", "/F",
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )

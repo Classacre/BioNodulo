@@ -17,9 +17,20 @@ import json
 import math
 import re
 
-# A syntactic R name, as a column of a sample sheet is written in a formula.
-_NAME_RE = re.compile(r"[A-Za-z.][A-Za-z0-9._]*")
-_TOKEN_RE = re.compile(r"[ \t]+|(?P<name>[A-Za-z.][A-Za-z0-9._]*)|(?P<number>[0-9]+)|[-+*:/^|~()]")
+# A syntactic R name, as a column of a sample sheet is written in a formula:
+# letters, digits, "." and "_", starting with a letter or with a "." that no
+# digit follows (".2x" is a number and a name to R). A letter is one of any
+# alphabet ("Größe", "température"): R reads those as names in a UTF-8
+# locale, and in another one a formula holding them is a parse error in R,
+# never code. Digits are 0 to 9 only.
+_NAME = r"(?:[^\W\d_]|\.(?![0-9]))(?:[^\W\d]|[0-9.])*"
+_NAME_RE = re.compile(_NAME)
+_TOKEN_RE = re.compile(rf"[ \t]+|(?P<name>{_NAME})|(?P<number>[0-9]+)|[-+*:/^|~()]")
+
+
+def _not_in_a_name(token: str) -> str | None:
+    """The first character of *token* R does not read as part of a name, or None (the regex word class also takes "²")."""
+    return next((character for character in token if not (character.isalpha() or character in "0123456789._")), None)
 # R's reserved words (?Reserved) are syntax, never a column: `repeat x`
 # alone is a loop that never ends.
 _RESERVED = frozenset({
@@ -71,6 +82,8 @@ def model_formula_problem(value: object, *, input_name: str, tilde: bool) -> str
         if token.isspace():
             continue
         if match.group("name") is not None or match.group("number") is not None:
+            if (character := _not_in_a_name(token)) is not None:
+                return _refusal(input_name, f"the character {character!r}")
             if _reserved(token):
                 return _refusal(input_name, f"{token!r}, a reserved word of R")
             expects_term = False
@@ -161,9 +174,9 @@ def r_number_literal(value: object, *, input_name: str) -> str:
 def r_name_problem(value: object, *, input_name: str) -> str | None:
     """Why ``value`` is not one R name (a column of the sample sheet), or None when it is one."""
     text = str(value if value is not None else "").strip()
-    if not _NAME_RE.fullmatch(text) or _reserved(text):
+    if not _NAME_RE.fullmatch(text) or _not_in_a_name(text) is not None or _reserved(text):
         return (
-            f"Input '{input_name}' must be one column name: letters, digits, '.' and '_', "
-            "starting with a letter or '.', and not a reserved word of R"
+            f"Input '{input_name}' must be one column name: letters (of any alphabet), the digits 0 to 9, "
+            "'.' and '_', starting with a letter or a '.' that no digit follows, and not a reserved word of R"
         )
     return None

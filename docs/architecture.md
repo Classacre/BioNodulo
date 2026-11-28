@@ -345,13 +345,23 @@ spatial and ESMFold script nodes; `ENV_VARS` for a node with one command, a
 `PYTHONSAFEPATH=1` word before `python` in a shell command). Python 3.10 and
 older ignore the variable, and some tool environments allow one (ESMFold
 declares Python 3.9 or older, cell2location 3.10 or later, and a solve without
-a lock may pick 3.10), so these starts do not depend on it: `python -c`,
-`python -m` and `python -` run in isolated mode (`-I`, which leaves the
-working folder off the module path since Python 3.4; none of these tools needs
-a `PYTHON*` variable or the user's site folder), and a script a node writes
-lies in a folder made for it on each run (`mktemp -d` in the shell text,
-`tempfile.mkdtemp` for the prepared scripts) that holds nothing else, so the
-script's own folder, which Python puts first, is not the step folder.
+a lock may pick 3.10), so these starts do not depend on it. The code given to
+`python -c`, `python -` and, for `python -m`, `runpy` begins by taking the
+working folder off the module path (`python_code_start`,
+`python_module_start` and `PYTHON_WITHOUT_WORKING_FOLDER` in
+`bionodulo/core/paths.py`): Python adds that entry after start-up and imports
+nothing from it before the code runs, and with `-P` or `PYTHONSAFEPATH` in
+effect there is no such entry to take off. Isolated mode (`-I`), used before,
+also dropped `PYTHONPATH`, the user's site-packages and `PYTHONUNBUFFERED`;
+these starts keep them and add `-u`, so the log arrives line by line. A
+script a node writes lies in a folder made for it on each run
+(`script_folder_made` in the shell text, removed when the shell ends;
+`new_script_folder` for the prepared scripts, which removes the folders
+earlier runs made for that script) that holds nothing else, so the script's
+own folder, which Python puts first, is not the step folder.
+`anndata_manipulate` writes its script and its values file into such a folder
+too, never into the step folder, where a link another step left would be
+written through.
 The app's own scripts (`ivar_removereads`, `pangenome_gene`,
 `pangenome_stats`) are started by their absolute path in
 `bionodulo/nodes/scripts`, never with `python -m`, which also holds on an
@@ -383,9 +393,12 @@ command runs:
   grep) holds no separator, `:` or control character, and seqkit split's
   output extension only letters, digits and dots (`extension_refusal`).
   Galaxy element identifiers and folder
-  names that honestly hold spaces (mlst labels, cat_prepare's folders) take
-  the node-id rule instead (`label_refusal`). Two inputs staged under one name
-  are refused.
+  names that honestly hold spaces (cat_prepare's folders) take the node-id
+  rule instead (`label_refusal`). An mlst label is given to mlst as one quoted
+  word, so it may hold every character a file name may hold
+  (`E. coli (MG1655).fna`): no path separator, no character Windows refuses
+  in a name, no control character, not starting with `-` or `.`, not ending
+  with a space or a dot. Two inputs staged under one name are refused.
 - A scratch folder (`scratch_place_refusal`) is a relative name inside the step
   folder, or the absolute path of an existing folder, outside the workspace
   and its run folders, the install, `~/.bionodulo` and the cache folder, with
@@ -430,10 +443,13 @@ kept help pages (`reports/node-expansion/generator-inputs.zip`) and compares
 the result with the files in the repository.
 
 The input nodes fetch an address with the guard of the HTTP Request node
-(`bionodulo/core/netguard.py`): loopback, link-local (the cloud metadata
-address), multicast, reserved and, unless `BIONODULO_ALLOW_PRIVATE_EGRESS` is
-set for the app, private addresses are refused before the request and before
-every redirect is followed. ftp is checked the same way: Python's ftplib makes
+(`bionodulo/core/netguard.py`): only a public address is reached. Loopback,
+link-local, multicast, reserved and unspecified addresses and the cloud
+metadata addresses (169.254.169.254, fd00:ec2::254, 100.100.100.200) are always
+refused; private addresses, the shared address space 100.64.0.0/10
+(carrier-grade NAT, Tailscale) and IPv6 site-local addresses are refused unless
+`BIONODULO_ALLOW_PRIVATE_EGRESS` is set for the app. The check runs before the
+request and before every redirect is followed. ftp is checked the same way: Python's ftplib makes
 the data connection of a passive transfer to the address of the control
 connection. Nothing sets the variable; the cloud worker does not. A file or
 folder in the download cache (`<workspace>/.bionodulo/url_cache`) is used only
@@ -443,7 +459,10 @@ is fetched again. The record of a URL download lies next to it; the records of
 example data lie in `url_cache/examples_data/.records/<category>/`, beside the
 category folders, because such a folder is handed to a tool whole (a record an
 earlier version wrote next to its file is moved there on first use). A folder
-handed to a tool holds only what the downloader put there.
+handed to a tool holds only what the downloader put there; the temporary file
+of a download of one of its entries that another input node, run or app has
+in progress is left alone while it is being written (and removed once it has
+not changed for 15 minutes).
 
 A workflow also names the addresses the Notification node and Workflow Trigger
 post to (`webhook_url`, also when a secret holds it) and the mail server of an
@@ -455,9 +474,9 @@ in `BIONODULO_SMTP_HOST` is the operator's choice and is not checked, so a
 relay on the machine itself stays usable; its port is the operator's too
 (`BIONODULO_SMTP_PORT`, else 587), and a workflow's `smtp_port` other than that
 or the input's default 587 is refused, so a workflow cannot point the
-operator's relay at another service of that machine. The guard's refusal names
-`BIONODULO_ALLOW_PRIVATE_EGRESS` only for a private address, the only kind the
-setting allows.
+operator's relay at another service of that machine. The guard's refusal names the
+kind of address it refused, and `BIONODULO_ALLOW_PRIVATE_EGRESS` only for the
+kinds the setting allows.
 
 Known limits: the guard resolves a name before the request and the request
 resolves it again, so a name server that answers differently the second time
@@ -817,11 +836,15 @@ Python (`helper_folder` and `helper_script` in `bionodulo/core/paths.py`).
 BioNodulo ships none of these helpers; without one the node stops before any
 command runs and names the helper and where to give it. AMAS links its inputs
 into a sub-folder of its step folder and starts its module with
-`PYTHONSAFEPATH=1 python -I -m` (isolated mode leaves the working folder off
-the module path on every Python version). DESeq2's `design_formula` and ANCOM-BC's `formula` take
+`python_module_start` (`bionodulo/core/paths.py`; see the Python paragraph
+above). DESeq2's `design_formula` and ANCOM-BC's `formula` take
 column names, whole numbers, `+ - * : / ^ |` and parentheses for grouping only
 (`bionodulo/core/r_formula.py`), and the generated DESeq2 script checks
 `all.names` of the formula again in R; ANCOM-BC's `group` is one column name.
+A column name holds letters of any alphabet (R reads them as names in a UTF-8
+locale; in another one such a formula is a parse error in R, never code), the
+digits 0 to 9, `.` and `_`, and starts with a letter or a `.` that no digit
+follows.
 `Add_a_column1` checks its column types and each expression (columns `c1`,
 `c2`, ..., numbers, strings, operators and a short list of pure functions)
 before `column_maker.py` evaluates them, and `collection_column_join` hands
@@ -847,7 +870,9 @@ installed library; every HyPhy analysis node (`hyphy_absrel`,
 `hyphy_relax` and so on, MPI ones through `HYPHYMPI` included) names the
 installed library (`HYPHY_PATH`, else `share/hyphy` next to the program) with
 `LIBPATH=` and stops when it is missing (`hyphy_library` and `hyphy_start` in
-`hyphy_family/absrel.py`). HyPhy also runs a file `.hyphyinit` of its current
+`hyphy_family/absrel.py`); when the program itself is not on PATH it says so
+first. `hyphy_relax` with several alignments starts its `filelist.txt`
+fresh. HyPhy also runs a file `.hyphyinit` of its current
 folder as batch language before any analysis, whatever `LIBPATH=` says, so
 these nodes stop before HyPhy starts when the step folder holds one.
 `hyphy_infer_stasis_clusters` starts its vendored script by its absolute path;
@@ -873,7 +898,9 @@ the configuration is checked, and every key must be written in lowercase,
 because vcfanno matches keys without regard to case; at the top level only the
 `annotation` and `postannotation` blocks are accepted, so `base`, which puts a
 folder in front of every annotation file, is refused by name, as is any key
-vcfanno would ignore).
+vcfanno would ignore). vcfanno reads an annotation file found under its
+configured name in its working folder before it puts `-base-path` in front,
+so `annotate_vcf` runs it in the folder that holds only the files it staged.
 Of the same kind as the two routes and also not looked for: tools read
 configuration and model files in their own languages.
 `save_as_template` has no such rule: it runs nothing, everything it stores is

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 from typing import Any, ClassVar, Mapping
 
+from bionodulo.core.paths import new_script_folder
 from bionodulo.nodes.command_node import CommandNode
 
 
@@ -80,7 +80,7 @@ class PythonScriptNode(CommandNode):
         # A folder made for this script, which holds nothing else: before Python
         # 3.11 PYTHONSAFEPATH is ignored and the script's own folder comes first
         # on the module path, so that folder may not be the step folder.
-        folder = Path(tempfile.mkdtemp(prefix=f"{Path(cls.SCRIPT_FILENAME).stem}-", dir=node_dir))
+        folder = new_script_folder(node_dir, cls.SCRIPT_FILENAME)
         script_path = folder / cls.SCRIPT_FILENAME
         script_path.write_text(cls.build_script(inputs, outputs), encoding="utf-8")
         inputs["_script_path"] = str(script_path)

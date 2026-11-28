@@ -1,9 +1,12 @@
 """Network egress guard to mitigate SSRF.
 
 Used by nodes/tools that fetch user-supplied URLs (HTTP request node, dataset
-downloads). Resolves the target host and refuses to connect to loopback,
-link-local (incl. the cloud metadata endpoint 169.254.169.254), multicast,
-reserved, or — unless explicitly allowed — private addresses.
+downloads). Resolves the target host and connects only to a public address.
+Loopback, link-local, multicast, reserved and unspecified addresses and the
+cloud metadata addresses (169.254.169.254, AWS's fd00:ec2::254, Alibaba
+Cloud's 100.100.100.200) are always refused; private addresses, the shared
+address space 100.64.0.0/10 (carrier-grade NAT, Tailscale) and IPv6
+site-local addresses are refused unless explicitly allowed.
 
 Private-network egress is allowed only when ``BIONODULO_ALLOW_PRIVATE_EGRESS``
 is truthy, so internal bioinformatics resources can still be reached when the
@@ -27,22 +30,50 @@ def _private_egress_allowed() -> bool:
     return env_flag("BIONODULO_ALLOW_PRIVATE_EGRESS")
 
 
-def _ip_is_blocked(ip: str, allow_private: bool) -> bool:
+_METADATA_ADDRESSES = frozenset(
+    ipaddress.ip_address(address) for address in ("169.254.169.254", "fd00:ec2::254", "100.100.100.200")
+)
+_SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _non_public_kind(ip: str) -> tuple[str, bool] | None:
+    """What kind of non-public address *ip* is and whether the setting may allow it; None for a public one.
+
+    An address counts as public only when it is global. ``is_global`` alone
+    is not enough: Python calls multicast and IPv6 site-local addresses
+    global, so those kinds are named before it is asked.
+    """
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
-        return True
-    if (
-        addr.is_loopback
-        or addr.is_link_local
-        or addr.is_multicast
-        or addr.is_reserved
-        or addr.is_unspecified
+        return "not a valid IP address", False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if addr in _METADATA_ADDRESSES:
+        return "a cloud metadata address", False
+    for kind, is_kind in (
+        ("a loopback address", addr.is_loopback),
+        ("the unspecified address", addr.is_unspecified),
+        ("a link-local address", addr.is_link_local),
+        ("a multicast address", addr.is_multicast),
+        ("a reserved address", addr.is_reserved),
     ):
-        return True
-    if not allow_private and addr.is_private:
-        return True
-    return False
+        if is_kind:
+            return kind, False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.is_site_local:
+        return "a site-local address", True
+    if addr in _SHARED_ADDRESS_SPACE:
+        return "an address of the shared address space (carrier-grade NAT, Tailscale)", True
+    if addr.is_private:
+        return "a private address", True
+    if addr.is_global:
+        return None
+    return "not a public address", False
+
+
+def _ip_is_blocked(ip: str, allow_private: bool) -> bool:
+    found = _non_public_kind(ip)
+    return found is not None and not (allow_private and found[1])
 
 
 #: Schemes a caller may let through besides http and https. FTP is checked by
@@ -71,15 +102,18 @@ def _check_addresses(host: str, infos: list[Any], allow_private: bool | None) ->
         allow_private = _private_egress_allowed()
     for info in infos:
         ip = info[4][0]
-        if _ip_is_blocked(ip, allow_private):
-            # Name the setting only where it would help: it allows private
-            # addresses, never loopback, link-local (the cloud metadata address
-            # included), multicast, reserved or unspecified ones.
-            if _ip_is_blocked(ip, True):
-                remedy = "Loopback, link-local, multicast and reserved addresses are never allowed."
-            else:
-                remedy = "Set BIONODULO_ALLOW_PRIVATE_EGRESS=1 to allow private/internal hosts."
-            raise ValueError(f"Refusing to connect to non-public address {ip} for host {host!r}. {remedy}")
+        found = _non_public_kind(ip)
+        if found is None:
+            continue
+        kind, allowable = found
+        if allowable and allow_private:
+            continue
+        # Name the setting only where it would help.
+        if allowable:
+            remedy = f"It is {kind}. Set BIONODULO_ALLOW_PRIVATE_EGRESS=1 to allow private/internal hosts."
+        else:
+            remedy = f"It is {kind}, which is never allowed."
+        raise ValueError(f"Refusing to connect to non-public address {ip} for host {host!r}. {remedy}")
 
 
 def assert_safe_url(

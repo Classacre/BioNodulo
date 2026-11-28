@@ -140,7 +140,8 @@ def test_a_script_wrapped_for_an_environment_keeps_its_commands(script: str) -> 
     shown = display_command(argv)
     assert shlex.split(shown) == argv
     assert redact_error_text(shown) == shown
-    wrapped = ExecutionContext._wrap_with_env_prefix(script, PIXI_PREFIX)
+    assert ExecutionContext._wrap_with_env_prefix(script, PIXI_PREFIX) == argv
+    wrapped = shlex.join(argv)
     assert redact_error_text(wrapped) == wrapped
     assert redact_error_text(f"ssh host {shlex.quote(script)}") == f"ssh host {shlex.quote(script)}"
 
@@ -157,7 +158,7 @@ def test_a_script_wrapped_for_an_environment_keeps_its_commands(script: str) -> 
 def test_a_password_given_to_curl_inside_a_quoted_script_is_still_masked(script: str) -> None:
     for text in (
         display_command([*PIXI_PREFIX, "bash", "-c", script]),
-        ExecutionContext._wrap_with_env_prefix(script, PIXI_PREFIX),
+        shlex.join(ExecutionContext._wrap_with_env_prefix(script, PIXI_PREFIX)),
         f"ssh host {shlex.quote(script)}",
     ):
         masked = redact_error_text(text)

@@ -2,11 +2,45 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import label_refusal
+from bionodulo.core.paths import PLAIN_NAME_MAX_LENGTH, printable_name
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 from bionodulo.nodes.command_node import NodeConfigError
+
+# What no file name holds on one of the systems a run may reach: the path
+# separators, and the characters Windows refuses in a name.
+_NOT_IN_A_FILE_NAME = frozenset('/\\<>:"|?*')
+
+
+def _mlst_label_refusal(label: str) -> str | None:
+    """Why an input of mlst cannot be linked and named under *label*, or None.
+
+    The input is linked under its label and the label is given to mlst as one
+    quoted word, so a label may hold every character a file name may hold
+    ('E. coli (MG1655).fna', 'S1+S2', 'isolate,1'): no path separator, no
+    character Windows refuses in a name and no control character; not '.' or
+    '..', not starting with '-' (mlst would read an option) or '.', not ending
+    with a space or a dot (Windows drops them), at most 128 bytes in UTF-8.
+    """
+    problem = None
+    if not label:
+        problem = "it is empty"
+    elif len(label.encode("utf-8", "surrogatepass")) > PLAIN_NAME_MAX_LENGTH:
+        problem = f"it is longer than {PLAIN_NAME_MAX_LENGTH} bytes"
+    elif not label.isprintable():
+        problem = "it holds a control character"
+    elif any(character in _NOT_IN_A_FILE_NAME for character in label):
+        found = next(character for character in label if character in _NOT_IN_A_FILE_NAME)
+        problem = f"it holds {found!r}, which no file name may hold"
+    elif label.startswith(("-", ".")):
+        problem = "it starts with '-' or '.'"
+    elif label.endswith((" ", ".")):
+        problem = "it ends with a space or a dot"
+    if problem is None:
+        return None
+    return f"Input 'input_labels' must be one file name, not a path: {printable_name(label)!r} cannot, {problem}"
+
 
 class AutoBIGSCliNode(CommandNode):
     """Perform MLST typing or list schemes from BIGSdb sequence definition databases."""
@@ -190,15 +224,16 @@ class MLSTNode(CommandNode):
 
         Each input is linked under its label, or under its own file name when
         it has none; mlst then reads them by those names and prints them in
-        its report. A label is one plain name (Galaxy element identifiers such
-        as 'MRSA 0252.fna' hold spaces), never a path, and no name starts with
-        '-' (mlst would read an option) or '.'. Two inputs must not share one name.
+        its report. A label is one file name (Galaxy element identifiers such
+        as 'MRSA 0252.fna' hold spaces; see _mlst_label_refusal), never a path,
+        and no name starts with '-' (mlst would read an option) or '.'. Two
+        inputs must not share one name.
         """
         labels = _as_list(inputs.get("input_labels"))
         seen: set[str] = set()
         for index, (path, name) in enumerate(cls._staged_inputs(inputs)):
             if index < len(labels):
-                refusal = label_refusal("input_labels", name)
+                refusal = _mlst_label_refusal(name)
                 if refusal is not None:
                     return refusal
             elif name in (".", "..") or name.startswith(("-", ".")) or any(

@@ -97,6 +97,9 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
         cmd = ["relax"]
         input_type = str(inputs.get("input_type", "single") or "single")
         if input_type == "multiple":
+            # The list is appended to below: one left in the step folder (or a link
+            # under its name) would add its entries, so it starts fresh.
+            commands.append(_shell_join(["rm", "-f", "filelist.txt"]))
             for index, input_data in enumerate(cls._multiple_inputs(inputs)):
                 input_name = f"input_{index}.{input_data['input_ext']}"
                 commands.append(_shell_join(["ln", "-s", input_data["input_file"], input_name]))

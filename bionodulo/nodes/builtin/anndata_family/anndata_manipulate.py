@@ -2,6 +2,8 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import tempfile
+
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
@@ -316,28 +318,36 @@ class AnnDataManipulateNode(CommandNode):
             f"adata.{axis} = {axis}",
         ]
 
+    # The prepared script and its values lie in a folder made for them in the step
+    # folder, which holds nothing else, never in the step folder itself: Python puts
+    # the folder of a script first on the module path (and before 3.11 ignores
+    # PYTHONSAFEPATH), and a link another step left under the script's name there
+    # would be written through. The folder is removed when the command ends.
+    SCRIPT_FOLDER_KEY = "_script_folder"
+
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
         out = Path(_out(inputs))
         out.mkdir(parents=True, exist_ok=True)
-        (out / cls.SCRIPT_NAME).write_text(cls.build_script(inputs), encoding="utf-8", newline="\n")
-        (out / cls.PARAMS_NAME).write_text(
+        folder = Path(tempfile.mkdtemp(prefix=f".{Path(cls.SCRIPT_NAME).stem}-", dir=out))
+        (folder / cls.SCRIPT_NAME).write_text(cls.build_script(inputs), encoding="utf-8", newline="\n")
+        (folder / cls.PARAMS_NAME).write_text(
             json.dumps(cls.build_params(inputs), indent=2) + "\n", encoding="utf-8", newline="\n"
         )
+        inputs[cls.SCRIPT_FOLDER_KEY] = folder.name
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
+        # Without preparation (a preview) the folder is not made yet.
+        folder = str(inputs.get(cls.SCRIPT_FOLDER_KEY) or f".{Path(cls.SCRIPT_NAME).stem}-XXXXXXXX")
         return " && ".join(
             [
                 _shell_join(["mkdir", "-p", out]),
                 _shell_join(["cd", out]),
-                # Python puts the folder of a script first on the module path, and before 3.11
-                # it ignores PYTHONSAFEPATH: the prepared script moves into a folder made for it
-                # that holds nothing else, never the step folder, where another step can write.
-                'script_folder="$(mktemp -d .anndata_manipulate-XXXXXXXX)"',
-                f'mv {cls.SCRIPT_NAME} "$script_folder/{cls.SCRIPT_NAME}"',
-                f'PYTHONSAFEPATH=1 python "$script_folder/{cls.SCRIPT_NAME}" {cls.PARAMS_NAME}',
+                f"trap {shlex.quote(f'rm -rf -- {shlex.quote(folder)}')} EXIT",
+                "PYTHONSAFEPATH=1 python "
+                f"{shlex.quote(f'{folder}/{cls.SCRIPT_NAME}')} {shlex.quote(f'{folder}/{cls.PARAMS_NAME}')}",
             ]
         )
 

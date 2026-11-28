@@ -10,8 +10,14 @@ from typing import Any
 import pytest
 
 
+from bionodulo.core.paths import PYTHON_WITHOUT_WORKING_FOLDER, script_folder_made
+from bionodulo.nodes.builtin.amas_family.adapter import AMAS_MODULE
+from bionodulo.nodes.command_node import _shell_join
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.types import file_extension_for
+
+# How AMAS starts its module (the code takes the working folder off the module path first).
+AMAS_START = _shell_join(AMAS_MODULE)
 
 
 def _registry() -> NodeRegistry:
@@ -28,12 +34,13 @@ def _node_class(node_id: str) -> type:
 
 def _script_in_its_own_folder(command: str) -> str:
     """``command``, which writes a script with a here-document and starts it, as the node renders it since the
-    script gets a folder made for it (mktemp) that holds nothing else; the script itself is unchanged."""
+    script gets a folder made for it (mktemp), which holds nothing else and is removed when the command ends; the
+    script itself is unchanged."""
     match = re.fullmatch(r"(.*)cat > (\S+) <<'PY'\n(.*)\nPY\nPYTHONSAFEPATH=1 python \2", command, re.S)
     assert match is not None, command
     head, name, body = match.groups()
     return (
-        f'{head}script_folder="$(mktemp -d .{name.removesuffix(".py")}-XXXXXXXX)" && '
+        f'{head}{script_folder_made(name.removesuffix(".py"))}'
         f"cat > \"$script_folder/{name}\" <<'PY' && PYTHONSAFEPATH=1 python \"$script_folder/{name}\"\n{body}\nPY"
     )
 
@@ -125,7 +132,7 @@ def test_anndata_export_renders_generated_script_command_outputs_and_validation(
     )
     assert command == (
         "mkdir -p /work/anndata_export && cd /work/anndata_export && "
-        'script_folder="$(mktemp -d .anndata_export-XXXXXXXX)" && '
+        f"{script_folder_made('anndata_export')}"
         "cat > \"$script_folder/anndata_export.py\" <<'PY' && "
         'PYTHONSAFEPATH=1 python "$script_folder/anndata_export.py"\n'
         "import anndata as ad\n"
@@ -1017,11 +1024,12 @@ def test_anndata_manipulate_renders_concatenate_and_annotation_commands_outputs_
     import json
 
     node_class = _node_class("anndata_manipulate")
+    # Rendered without preparation (a preview), the folder made for the script is not known yet.
     command = (
         "mkdir -p /work/anndata_manipulate && cd /work/anndata_manipulate && "
-        'script_folder="$(mktemp -d .anndata_manipulate-XXXXXXXX)" && '
-        'mv anndata_manipulate.py "$script_folder/anndata_manipulate.py" && '
-        'PYTHONSAFEPATH=1 python "$script_folder/anndata_manipulate.py" anndata_manipulate.json'
+        "trap 'rm -rf -- .anndata_manipulate-XXXXXXXX' EXIT && "
+        "PYTHONSAFEPATH=1 python .anndata_manipulate-XXXXXXXX/anndata_manipulate.py "
+        ".anndata_manipulate-XXXXXXXX/anndata_manipulate.json"
     )
     header = (
         "import json\n"
@@ -1089,10 +1097,14 @@ def test_anndata_manipulate_renders_concatenate_and_annotation_commands_outputs_
     )
     assert node_class.build_params(annotation) == {"input": "cells.h5ad", "new_annot": "obs_add_annotation.tabular"}
 
-    # PREPARE_EXECUTION writes both files into the step folder; the run starts the script with the values file.
-    node_class.PREPARE_EXECUTION({**annotation, "output": str(tmp_path)}, [])
-    assert (tmp_path / "anndata_manipulate.py").read_text(encoding="utf-8") == node_class.build_script(annotation)
-    assert json.loads((tmp_path / "anndata_manipulate.json").read_text(encoding="utf-8")) == node_class.build_params(
+    # PREPARE_EXECUTION writes both files into a folder made for them; the run starts the script with the values file.
+    prepared = {**annotation, "output": str(tmp_path)}
+    node_class.PREPARE_EXECUTION(prepared, [])
+    folder = tmp_path / prepared["_script_folder"]
+    assert sorted(path.name for path in folder.iterdir()) == ["anndata_manipulate.json", "anndata_manipulate.py"]
+    assert not (tmp_path / "anndata_manipulate.py").exists()
+    assert (folder / "anndata_manipulate.py").read_text(encoding="utf-8") == node_class.build_script(annotation)
+    assert json.loads((folder / "anndata_manipulate.json").read_text(encoding="utf-8")) == node_class.build_params(
         annotation
     )
 
@@ -10310,9 +10322,9 @@ def test_amrfinderplus_renders_combined_mode_with_mutation_and_version_columns(t
         "&&",
         "PYTHONSAFEPATH=1",
         "python",
-        "-I",
+        "-u",
         "-c",
-        (
+        PYTHON_WITHOUT_WORKING_FOLDER + (
             "import sys\n"
             "from pathlib import Path\n"
             "tool_version, database, database_name, *reports = sys.argv[1:]\n"
@@ -15929,7 +15941,7 @@ def test_amas_summary_renders_checked_multi_alignment_command_and_outputs(tmp_pa
         "mkdir -p amas_inputs && "
         "ln -sfn 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
         "ln -sfn gene2.nex amas_inputs/gene2.nex && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS summary --by-taxon --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
+        f"{AMAS_START} summary --by-taxon --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_summary/taxon_summaries && "
         "find amas_inputs -maxdepth 1 -name '*-seq-summary.txt' -exec mv {} /work/amas_summary/taxon_summaries/ \\;"
@@ -15971,7 +15983,7 @@ def test_amas_summary_renders_minimal_command_and_summary_output(
         "gene1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
         "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS summary --in-files amas_inputs/gene1.fasta "
+        f"{AMAS_START} summary --in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}"'
     )
 
@@ -16010,7 +16022,7 @@ def test_amas_concat_renders_partitioned_concat_command_and_outputs(tmp_path: Pa
         "mkdir -p amas_inputs && "
         "ln -sfn 'gene A.fasta' amas_inputs/gene_A.fasta && "
         "ln -sfn geneB.fasta amas_inputs/geneB.fasta && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS concat --concat-part partitions.txt --concat-out concatenated.out "
+        f"{AMAS_START} concat --concat-part partitions.txt --concat-out concatenated.out "
         "--part-format nexus --out-format phylip --in-files amas_inputs/gene_A.fasta amas_inputs/geneB.fasta "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align'
     )
@@ -16060,7 +16072,7 @@ def test_amas_split_renders_checked_split_command_and_directory_output(tmp_path:
         "'concat result.phy' --format phylip) && "
         "mkdir -p amas_inputs && "
         "ln -sfn 'concat result.phy' amas_inputs/concat_result.phy && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS split --split-by partitions.txt --remove-empty "
+        f"{AMAS_START} split --split-by partitions.txt --remove-empty "
         "--out-format fasta --in-files amas_inputs/concat_result.phy "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_split/split_alignments && "
@@ -16102,7 +16114,7 @@ def test_amas_split_renders_minimal_nexus_command(tmp_path: Path, monkeypatch: p
         "combined.nex --format nexus) && "
         "mkdir -p amas_inputs && "
         "ln -sfn combined.nex amas_inputs/combined.nex && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS split --split-by parts.txt --out-format nexus-int "
+        f"{AMAS_START} split --split-by parts.txt --out-format nexus-int "
         "--in-files amas_inputs/combined.nex "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_split/split_alignments && "
@@ -16144,7 +16156,7 @@ def test_amas_remove_renders_checked_multi_alignment_command_and_outputs(tmp_pat
         "mkdir -p amas_inputs && "
         "ln -sfn 'alignments/gene one.fas' amas_inputs/gene_one.fas && "
         "ln -sfn gene2.nex amas_inputs/gene2.nex && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS remove --taxa-to-remove OTU9 OTU10 Sample_A "
+        f"{AMAS_START} remove --taxa-to-remove OTU9 OTU10 Sample_A "
         "--out-format nexus-int --in-files amas_inputs/gene_one.fas amas_inputs/gene2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
@@ -16186,7 +16198,7 @@ def test_amas_remove_renders_minimal_command(tmp_path: Path, monkeypatch: pytest
         "gene1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
         "ln -sfn gene1.fasta amas_inputs/gene1.fasta && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS remove --taxa-to-remove BadTaxon --out-format fasta "
+        f"{AMAS_START} remove --taxa-to-remove BadTaxon --out-format fasta "
         "--in-files amas_inputs/gene1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_remove/reduced_alignments && "
@@ -16229,7 +16241,7 @@ def test_amas_replicate_renders_checked_multi_alignment_command_and_outputs(tmp_
         "mkdir -p amas_inputs && "
         "ln -sfn 'alignments/locus one.fas' amas_inputs/locus_one.fas && "
         "ln -sfn locus2.nex amas_inputs/locus2.nex && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS replicate --rep-aln 10 2 --out-format nexus "
+        f"{AMAS_START} replicate --rep-aln 10 2 --out-format nexus "
         "--in-files amas_inputs/locus_one.fas amas_inputs/locus2.nex "
         '--in-format "${IN_FORMAT}" --data-type dna --cores "${GALAXY_SLOTS:-1}" --check-align && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
@@ -16273,7 +16285,7 @@ def test_amas_replicate_renders_minimal_command(tmp_path: Path, monkeypatch: pyt
         "locus1.fasta --format fasta) && "
         "mkdir -p amas_inputs && "
         "ln -sfn locus1.fasta amas_inputs/locus1.fasta && "
-        "PYTHONSAFEPATH=1 python -I -m amas.AMAS replicate --rep-aln 2 1 --out-format fasta "
+        f"{AMAS_START} replicate --rep-aln 2 1 --out-format fasta "
         "--in-files amas_inputs/locus1.fasta "
         '--in-format "${IN_FORMAT}" --data-type aa --cores "${GALAXY_SLOTS:-1}" && '
         "mkdir -p /work/amas_replicate/replicate_alignments && "
@@ -30843,6 +30855,7 @@ def test_hyphy_relax_renders_multiple_alignment_group_mode_command() -> None:
     )
 
     assert command == _hyphy_started(
+        "rm -f filelist.txt && "
         "ln -s 'first alignment.fa' input_0.fasta && "
         "ln -s 'first tree.nhx' input_0.nhx && "
         "echo input_0.fasta >> filelist.txt && "
