@@ -57,6 +57,8 @@ describe('what a tab says about its work', () => {
     expect(saveStateText({ state: 'saved', where: 'local', savedAt: at }, t, 'en', at + 1000)).toMatch(/^Saved on this computer · 9:05\sAM$/);
     expect(saveStateText({ state: 'saved', where: 'cloud', savedAt: at }, t, 'en', at + 3 * 86_400_000)).toMatch(/^Saved to cloud · Nov 25, 2026, 9:05\sAM$/);
     expect(saveStateText({ state: 'saved', where: 'cloud' }, t, 'en')).toBe('Saved to cloud');
+    // A guest's tab of a workflow a share link let them into is the team's, not theirs.
+    expect(saveStateText({ state: 'saved', where: 'shared', savedAt: at }, t, 'en')).toBe('Shared with you, saved by its team');
     expect(saveStateText({ state: 'pending', where: 'local' }, t, 'en')).toBe('Saving…');
     expect(saveStateText({ state: 'error', where: 'local' }, t, 'en')).toMatch(/^Not saved: this computer refused to store it/);
     expect(saveStateText({ state: 'error', where: 'cloud' }, t, 'en')).toBe('Not saved: the save to the cloud failed');

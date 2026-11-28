@@ -11,9 +11,9 @@ export default addSurfaceStrings({
     sessionEndedMessage: 'The workflow stays open in its tab, as it was. Changes you make now stay on this computer.',
     firstSync: {
       title: 'Two versions of this workflow',
-      savedMessage: '"{{name}}" was saved after its last shared session, which still holds unsaved changes. Nobody else is in it now.',
-      sessionMessage: '"{{name}}" was changed here outside the shared session. Keep mine replaces the session\'s version for everyone; otherwise yours stays as a copy.',
-      overlapMessage: 'Parts of "{{name}}" were changed both here and in the shared session. The rest was combined.',
+      savedMessage: '"{{name}}" was saved after its last shared session, and that session still holds changes nobody saved. Nobody is in it now. Keep mine keeps the saved version you see here and puts it into the session. Use the session\'s version replaces it here with the session\'s changes. Keep both keeps yours here and opens the session\'s version in a tab of its own.',
+      sessionMessage: '"{{name}}" was changed here while it was out of the shared session, and the session may have changed meanwhile. Keep mine puts the version you see here into the session, for everyone in it. Use the session\'s version shows the session\'s version here, and keeps yours in a tab of its own.',
+      overlapMessage: 'Some parts of "{{name}}" were changed both here and in the shared session; everything else was combined. Keep mine takes your changes for those parts, Use the session\'s version takes the session\'s.',
       keepMine: 'Keep mine',
       useSession: "Use the session's version",
       keepBoth: 'Keep both',

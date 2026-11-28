@@ -97,7 +97,7 @@ import { safeValidateHostStatus } from './api/validators';
 import { getLocalTemplateWorkflow } from './localTemplates';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from './state/appAtoms';
 import {
-  collabRoom, collabRoomIdAtom, collabSessionAtom, useCollabBackendSwitch, useCollabUnit, useCollabWanted,
+  collabRoom, collabRoomIdAtom, useCollabBackendSwitch, useCollabUnit, useCollabWanted,
 } from './state/collabSession';
 import { focusModeAtom } from './state/layoutAtoms';
 import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
@@ -486,7 +486,6 @@ export default function App() {
   const currentUser = useEditorIdentity(activeWorkflowId);
   const collabWanted = useCollabWanted();
   const { Unit: CollabLayer, dismiss: dismissCollabUnit } = useCollabUnit();
-  const collabSessionOpen = useAtomValue(collabSessionAtom).status !== 'idle';
   const collabSessionActive = useAtomValue(collabRoomIdAtom) === activeWorkflowId;
   useDeepLinkJoin();
 
@@ -957,10 +956,14 @@ export default function App() {
         node_count: entry.nodeCount ?? 0,
       } as TemplateInfo;
       await handleLoadTemplate(template);
-    } else if (collabSessionOpen) {
-      setRequestedWorkflowId(entry.id);
+      return;
     }
-  }, [collabSessionOpen, handleLoadTemplate, setRequestedWorkflowId]);
+    // A workflow opened before is shown when its tab is open. Asking for it as
+    // the room to wait for would close the session's room until a tab of that
+    // id came on screen.
+    const index = workflowsStateRef.current.findIndex(open => open.id === entry.id);
+    if (index >= 0) setActiveIndex(index);
+  }, [handleLoadTemplate, setActiveIndex]);
 
   const handleImport = useCallback((wf: Workflow) => {
     if (browserStorageScopeRef.current !== browserStorageOwnership) return;

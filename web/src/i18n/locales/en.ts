@@ -422,6 +422,7 @@ const en = {
       savedLocalAt: 'Saved on this computer · {{time}}',
       savedCloud: 'Saved to cloud',
       savedCloudAt: 'Saved to cloud · {{time}}',
+      savedShared: 'Shared with you, saved by its team',
       localError: 'Not saved: this computer refused to store it (its browser storage is full or blocked). Save a copy from the tab’s menu',
       cloudError: 'Not saved: the save to the cloud failed',
       conflict: 'Not saved: someone else saved a newer version. Load latest or save yours as a copy from the tab’s menu',

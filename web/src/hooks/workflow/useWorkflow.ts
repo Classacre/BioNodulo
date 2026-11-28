@@ -20,6 +20,7 @@ import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices
 import { useCloudWorkflows } from '../../features/workflow/useCloudWorkflows';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
+import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { toast } from '../../state/notifications';
 import { forgetNodeStatusAtoms } from '../../state/runs';
@@ -176,11 +177,14 @@ export function useWorkflow() {
       : localSaveState(dirtyIds.has(wf.id), workflowDocuments.localSaveStatus(), workflowDocuments.isConflicted(wf.id)),
     workflowDocuments.savedAt(wf.id) ?? null,
   ]));
+  // A guest's tab of the workflow a share link let them into is the team's, saved by its team.
+  const inviteSession = useAtomValue(cloudInviteSessionAtom);
+  const guestRoomId = inviteSession && !inviteSession.member ? inviteSession.workflowId : null;
   const tabSaves = useMemo<ReadonlyMap<string, TabSave>>(() => new Map(
     (JSON.parse(savesKey) as Array<[string, TabSaveState, number | null]>).map(([id, state, savedAt]) => [id, {
-      state, where: editorMode ? 'cloud' : 'local', savedAt: savedAt ?? undefined,
+      state, where: !editorMode ? 'local' : id === guestRoomId ? 'shared' : 'cloud', savedAt: savedAt ?? undefined,
     }]),
-  ), [savesKey, editorMode]);
+  ), [savesKey, editorMode, guestRoomId]);
 
   // The save state of a tab as it is now, not as last rendered: what closing
   // a tab and leaving the page read after a flush.
