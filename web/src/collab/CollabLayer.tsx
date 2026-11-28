@@ -48,8 +48,11 @@ export interface CollabLayerProps {
   getTabs: TabShell['getTabs'];
   /** Changes the tab at a place. */
   updateTab: TabShell['updateTab'];
-  /** Puts what a room holds into the tab at a place: not an edit of this person's. */
-  applyRemoteTab: (index: number, partial: Partial<Workflow>) => void;
+  /**
+   * Puts what a room holds into the tab of that workflow: not an edit of this
+   * person's. `change` is applied to the tab as it is when it lands.
+   */
+  applyRemoteTab: (workflowId: string, change: (tab: Workflow) => Partial<Workflow>) => void;
   /** Adds a blank tab after the last one and shows it. */
   addTab: () => void;
   showTab: (index: number) => void;
@@ -92,9 +95,13 @@ function CollabLayer({
     docs.setOwner(person);
   }, [docs, person]);
 
+  // What an invitation handed a joined room's tab, until its room opens: the
+  // state edits made while the room was on its way were made from.
+  const [openedWith] = useState(() => new Map<string, Workflow>());
   const shell = useMemo<SessionShell>(() => ({
     getWorkflow: () => tabOf(workflowIdRef.current)!,
     openRoomTab: (id, room = {}) => {
+      if (room.content && !docs.get(id)?.sync) openedWith.set(id, { ...room.content, id });
       openRoomTab(shellRef.current, id, {
         content: room.content,
         // An open tab of that id is the room's tab only when it holds nothing,
@@ -108,7 +115,7 @@ function CollabLayer({
       if (room.content) shellRef.current.frameWorkflow(id);
     },
     openCloudWorkflow: id => shellRef.current.openCloudWorkflow(id),
-  }), [docs, tabOf]);
+  }), [docs, openedWith, tabOf]);
   const { session, ready, authDialog } = useCollabSession({ shell, accountSignIn });
 
   const editorMode = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
@@ -120,8 +127,10 @@ function CollabLayer({
   // Nor does a document outlive the session or its tab.
   const sessionActive = session.status === 'active';
   useEffect(() => {
-    if (!sessionActive) docs.dropAll();
-  }, [docs, sessionActive]);
+    if (sessionActive) return;
+    docs.dropAll();
+    openedWith.clear();
+  }, [docs, openedWith, sessionActive]);
   useEffect(() => {
     docs.retain(new Set(openWorkflowIds.split('\n')));
   }, [docs, openWorkflowIds]);
@@ -174,10 +183,12 @@ function CollabLayer({
     };
     return {
       getWorkflow: () => tabOf(id),
-      applyRemote: partial => {
-        const index = shellRef.current.getTabs().workflows.findIndex(tab => tab.id === id);
-        if (index >= 0) shellRef.current.applyRemoteTab(index, partial);
+      openedWith: () => {
+        const content = openedWith.get(id) ?? null;
+        openedWith.delete(id);
+        return content;
       },
+      applyRemote: change => shellRef.current.applyRemoteTab(id, change),
       onRemoteFill: () => shellRef.current.frameWorkflow(id),
       role,
       canWrite: () => {
@@ -268,8 +279,14 @@ function CollabLayer({
   useEffect(() => {
     docs.get(roomId)?.sync?.resume();
   }, [docs, roomId]);
+  // Only the room on screen has a connection: a room whose tab leaves the
+  // screen is not connected from then on, so an edit written into its
+  // document on return, before its connection is back, counts as unsent.
   useEffect(() => {
-    docs.get(roomId)?.sync?.noteConnection(connected);
+    const sync = room && room.workflowId === roomId ? docs.get(roomId)?.sync : null;
+    if (!sync) return;
+    sync.noteConnection(connected);
+    return () => sync.noteConnection(false);
   }, [docs, roomId, room, connected]);
   // A rename reaches the room like any other edit.
   useEffect(() => {

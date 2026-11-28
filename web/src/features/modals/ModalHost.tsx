@@ -29,6 +29,12 @@ export interface ModalShell {
   workflow: Workflow;
   objectInfo: ObjectInfo;
   updateWorkflow: (next: Workflow) => void;
+  /**
+   * The open workflow's nodes after an edit made from them as shown: what it
+   * changed is applied, also to the open room, and a node that changed
+   * meanwhile keeps its change.
+   */
+  editNodes: (nodes: Workflow['nodes']) => void;
   importWorkflow: (workflow: Workflow) => void;
   /** What the AI assistant does with a workflow it built. */
   applyWorkflow: (workflow: Workflow) => void;
@@ -66,7 +72,7 @@ function OutputDiff({ args, onClose }: { args?: ModalArgs['outputDiff']; onClose
 }
 
 function BulkParams({ shell, args, onClose }: { shell: ModalShell; args: ModalArgs['bulkParams']; onClose: () => void }) {
-  const { nodes, apply } = useBulkParamApply(shell.workflow, args.nodeIds, shell.updateWorkflow);
+  const { nodes, apply } = useBulkParamApply(shell.workflow, args.nodeIds, next => shell.editNodes(next.nodes));
   const Modal = MODALS.bulkParams.component;
   return <Modal nodes={nodes} onApply={apply} onClose={onClose} />;
 }

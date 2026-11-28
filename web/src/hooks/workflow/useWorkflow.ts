@@ -27,6 +27,7 @@ import type { Workflow } from '../../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { createWorkflowId } from '../../utils/workflowId';
 import { distinctWorkflowName } from '../../utils/workflowNaming';
+import { rebaseEdit } from './rebaseEdit';
 import { useWorkflowValidation } from './useWorkflowValidation';
 
 /**
@@ -229,6 +230,18 @@ export function useWorkflow() {
   }, []);
 
   /**
+   * An edit of this person's, made from the tab as last drawn: what it
+   * changed is applied onto the tab as it is when the edit lands, so a change
+   * that reached the tab in between (from its room, or a write that ended on
+   * a timer) is kept rather than replaced by a list made without it.
+   */
+  const editWorkflow = useCallback((index: number, partial: Partial<Workflow>) => {
+    const base = current.current[index];
+    if (!base) return;
+    setWorkflows(prev => prev.map(w => (w.id === base.id ? normalizeWorkflow({ ...w, ...rebaseEdit(partial, base, w) }) : w)));
+  }, []);
+
+  /**
    * Content the tab's collaboration room hands it: not an edit of this
    * person's. A room hands a tab its content every time it connects and every
    * time the tab comes back on screen, mostly the tab's own, in the room's
@@ -236,15 +249,19 @@ export function useWorkflow() {
    * fed by its room, so a tab alone in its room is checked like any other;
    * content that changes what a run does is not run by a queue mode until this
    * person presses Run.
+   *
+   * `change` is applied to the tab of that id as it is when the change lands:
+   * two changes that arrive before the tab is drawn again both stand. What
+   * the tab is checked against is the tab as last drawn, with this change.
    */
-  const updateWorkflowFromRoom = useCallback((index: number, partial: Partial<Workflow>) => {
-    const before = current.current[index];
+  const updateWorkflowFromRoom = useCallback((id: string, change: (tab: Workflow) => Partial<Workflow>) => {
+    const before = current.current.find(w => w.id === id);
     if (before) {
       const roomFed = workflowDocuments.isRoomFed(before.id);
       // Nothing is left to learn from comparing a tab that is fed and marked already.
       if (roomFed && foreignContent.has(before.id)) foreignContent.mark(before.id);
       else {
-        const next = normalizeWorkflow({ ...before, ...partial });
+        const next = normalizeWorkflow({ ...before, ...change(before) });
         noteForeignContent(before, next);
         if (!roomFed) {
           const held = workflowSaveKey(before);
@@ -253,8 +270,8 @@ export function useWorkflow() {
         }
       }
     }
-    updateWorkflow(index, partial);
-  }, [updateWorkflow]);
+    setWorkflows(prev => prev.map(w => (w.id === id ? normalizeWorkflow({ ...w, ...change(w) }) : w)));
+  }, []);
 
   const appendTab = useCallback((added: OpenWorkflow) => {
     workflowDocuments.announceLeave();
@@ -472,7 +489,7 @@ export function useWorkflow() {
     activeWorkflow,
     dirtyIds, markSaved, tabSaves, saveStateOf,
     validation: masked ? { valid: true, errors: [] } : validation,
-    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
+    setWorkflow, updateWorkflow, editWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex,
     isCloudRow: queue.isServerBacked.bind(queue),
     addCloudWorkflow: cloud.addCloudWorkflow, openCloudWorkflow: cloud.openCloudWorkflow, newCloudWorkflow: cloud.newCloudWorkflow,

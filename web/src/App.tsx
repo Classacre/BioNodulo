@@ -136,7 +136,7 @@ export default function App() {
   const settingsReady = useSettingsReady();
   const {
     workflows, activeIndex, activeWorkflow, dirtyIds, markSaved, tabSaves, saveStateOf, resolveReport,
-    setWorkflow, updateWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reopenTabs,
+    setWorkflow, updateWorkflow, editWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, addCloudWorkflow, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex, isCloudRow,
     openCloudWorkflow, newCloudWorkflow, saveCloudWorkflowNow, setSharedWorkflow, loadLatest, saveAsCopy,
     cloudSaveStates, retryCloudSave,
@@ -516,9 +516,9 @@ export default function App() {
   const workflowComments = useMemo<Comment[]>(() => activeWorkflow.comments ?? [], [activeWorkflow.comments]);
 
   const applyComments = useCallback((next: Comment[]) => {
-    updateWorkflow(activeIndex, { comments: next });
     collabRoom.current?.onCommentsChanged(next);
-  }, [activeIndex, updateWorkflow]);
+    editWorkflow(activeIndex, { comments: next });
+  }, [activeIndex, editWorkflow]);
 
   const handleAddComment = useCallback((content: string, nodeId: string | null, parentId: string | null) => {
     const now = new Date().toISOString();
@@ -601,7 +601,7 @@ export default function App() {
       collabRoom.current?.onEdgesChanged(state.edges);
       collabRoom.current?.onGroupsChanged(state.groups);
       collabRoom.current?.onParametersChanged(state.parameters);
-      updateWorkflow(activeIndex, {
+      editWorkflow(activeIndex, {
         nodes: state.nodes, edges: state.edges, groups: state.groups, parameters: state.parameters,
       });
       if (state.viewport) canvasRef.current?.setViewport(state.viewport);
@@ -642,9 +642,10 @@ export default function App() {
   const [snapToGrid] = useSetting('bionodulo.snapToGrid');
   const [showMinimap] = useSetting('bionodulo.showMinimap');
 
+  // An edit of the canvas, made from the workflow as last drawn.
   const updateActive = useCallback((partial: Partial<Workflow>) => {
-    updateWorkflow(activeIndex, partial);
-  }, [activeIndex, updateWorkflow]);
+    editWorkflow(activeIndex, partial);
+  }, [activeIndex, editWorkflow]);
 
   const handleNodesChange = useCallback((nodes: WorkflowNode[]) => {
     if (!queueHistoryPatch({ nodes })) return;
@@ -1431,6 +1432,10 @@ export default function App() {
         workflow: activeWorkflow,
         objectInfo,
         updateWorkflow: next => updateWorkflow(activeIndex, next),
+        editNodes: nodes => {
+          collabRoom.current?.onNodesChanged(nodes);
+          editWorkflow(activeIndex, { nodes });
+        },
         importWorkflow: handleImport,
         applyWorkflow: handleApplyWorkflow,
         markExported: markSaved,

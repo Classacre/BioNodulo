@@ -77,7 +77,7 @@ function shell(nodes: WorkflowNode[] = [node('a')]) {
     openWorkflowIds: 'wf',
     getTabs: () => ({ workflows: [tab.current], activeIndex: 0, unsaved: new Set<string>() }),
     updateTab: vi.fn(),
-    applyRemoteTab: vi.fn((_index: number, partial: Partial<Workflow>) => { tab.current = { ...tab.current, ...partial }; }),
+    applyRemoteTab: vi.fn((_id: string, change: (tab: Workflow) => Partial<Workflow>) => { tab.current = { ...tab.current, ...change(tab.current) }; }),
     addTab: vi.fn(),
     showTab: vi.fn(),
     openCloudWorkflow: vi.fn(async () => true),
@@ -129,9 +129,10 @@ describe('the room of the open tab', () => {
     // The connection drops and the provider retries.
     act(() => report({ connected: false, connecting: true, reconnectAttempt: 1 }));
     expect(store.get(collabConnectionAtom)).toMatchObject({ connected: false, connecting: true, reconnectAttempt: 1 });
+    // The edit is handed over as the shell hands it: made from the tab as drawn, which shows it afterwards.
     const edited = [node('a'), node('b')];
-    tab.current = { ...tab.current, nodes: edited };
     act(() => collabRoom.current?.onNodesChanged(edited));
+    tab.current = { ...tab.current, nodes: edited };
     expect([...doc.getMap('nodes').keys()].sort()).toEqual(['a', 'b']);
 
     act(() => report({ connected: true, connecting: false, reconnectAttempt: 0 }));

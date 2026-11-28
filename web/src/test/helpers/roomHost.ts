@@ -26,7 +26,7 @@ export function workflow(id: string, name: string, nodes: WorkflowNode[], more: 
 export function roomHost(tab: TabRef, overrides: Partial<RoomHost> = {}): RoomHost {
   return {
     getWorkflow: () => tab.current,
-    applyRemote: partial => { tab.current = { ...tab.current!, ...partial }; },
+    applyRemote: change => { tab.current = { ...tab.current!, ...change(tab.current!) }; },
     role: () => 'localHost',
     canWrite: () => true,
     countOthers: () => 0,

@@ -18,8 +18,17 @@ import {
 export interface RoomHost {
   /** The room's tab as last rendered, or null once it is closed. */
   getWorkflow: () => Workflow | null;
-  /** Puts what the room holds into that tab. */
-  applyRemote: (partial: Partial<Workflow>) => void;
+  /**
+   * What an invitation handed the tab when it was opened for this room, if it
+   * was: the state edits made before the room opened were made from. Without
+   * it, the tab as it is when the room opens.
+   */
+  openedWith?: () => Workflow | null;
+  /**
+   * Puts what the room holds into that tab: `change` is applied to the tab as
+   * it is when the change lands, which may hold changes not drawn yet.
+   */
+  applyRemote: (change: (tab: Workflow) => Partial<Workflow>) => void;
   /** Frames the canvas: called once when the room fills a tab that had no nodes. */
   onRemoteFill?: () => void;
   role: () => RoomRole;
@@ -110,7 +119,7 @@ export class RoomSync {
 
   /** `synced`: the room's content is already in the document. */
   start(synced: boolean): void {
-    this.startTab = this.host.getWorkflow();
+    this.startTab = this.host.openedWith?.() ?? this.host.getWorkflow();
     if (synced) this.markSynced();
   }
 
@@ -325,23 +334,24 @@ export class RoomSync {
     // back to it would empty the room for everyone.
     if (!isBlank(tab)) this.host.beforeReplace();
     if (tab.nodes.length === 0) createRemoteFillFit(true, () => this.host.onRemoteFill?.())(0, content.nodes.length);
-    this.host.applyRemote(content);
+    this.host.applyRemote(() => content);
   }
 
   private bind(): void {
     const { doc, host } = this;
     const tabOf = () => host.getWorkflow();
     const bridge = new WorkflowYjsBridge(doc, {
-      onNodesChange: nodes => host.applyRemote({ nodes }),
-      onEdgesChange: edges => host.applyRemote({ edges }),
-      onGroupsChange: groups => host.applyRemote({ groups }),
-      onCommentsChange: comments => host.applyRemote({ comments }),
-      onNameChange: name => host.applyRemote({ name }),
-      onParametersChange: parameters => host.applyRemote({ parameters }),
+      onNodesChange: update => host.applyRemote(tab => ({ nodes: update(tab.nodes) })),
+      onEdgesChange: update => host.applyRemote(tab => ({ edges: update(tab.edges) })),
+      onGroupsChange: update => host.applyRemote(tab => ({ groups: update(tab.groups) })),
+      onCommentsChange: update => host.applyRemote(tab => ({ comments: update(tab.comments ?? []) })),
+      onNameChange: name => host.applyRemote(() => ({ name })),
+      onParametersChange: parameters => host.applyRemote(() => ({ parameters })),
       getNodes: () => tabOf()?.nodes ?? [],
       getEdges: () => tabOf()?.edges ?? [],
       getGroups: () => tabOf()?.groups ?? [],
       getComments: () => tabOf()?.comments ?? [],
+      getParameters: () => tabOf()?.parameters,
     });
     bridge.bind();
     this.bridge = bridge;

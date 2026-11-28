@@ -14,30 +14,51 @@ function serializedValuesEqual(a: unknown, b: unknown): boolean {
   }
 }
 
+/**
+ * A change of one of the room's maps, as a function of the tab's list: it is
+ * applied to the list as the tab holds it when the change lands, which may be
+ * newer than the list last drawn. Entries the change does not name stay as
+ * they are there.
+ */
+export type ListUpdate<T> = (list: T[]) => T[];
+
 interface BridgeCallbacks {
-  onNodesChange: (nodes: WorkflowNode[]) => void;
-  onEdgesChange: (edges: WorkflowEdge[]) => void;
-  onGroupsChange: (groups: WorkflowGroup[]) => void;
-  onCommentsChange: (comments: Comment[]) => void;
+  onNodesChange: (update: ListUpdate<WorkflowNode>) => void;
+  onEdgesChange: (update: ListUpdate<WorkflowEdge>) => void;
+  onGroupsChange: (update: ListUpdate<WorkflowGroup>) => void;
+  onCommentsChange: (update: ListUpdate<Comment>) => void;
   /** Another participant renamed the workflow. */
   onNameChange?: (name: string) => void;
   /** Another participant changed the workflow's parameters. */
   onParametersChange?: (parameters: WorkflowParameter[]) => void;
+  // The tab as last drawn: what a local edit handed to the bridge was made from.
   getNodes: () => WorkflowNode[];
   getEdges: () => WorkflowEdge[];
   getGroups: () => WorkflowGroup[];
   getComments: () => Comment[];
+  getParameters?: () => WorkflowParameter[] | undefined;
 }
 
 type Kind = 'nodes' | 'edges' | 'groups' | 'comments';
 
+/**
+ * Applies the entries a room changed to a list: `set` replaces or adds an
+ * entry (`merge` carries over what only this editor knows about it), `deleted`
+ * removes one. New entries come after the ones the list had.
+ */
+function patchList<T>(
+  list: T[], keyOf: (item: T) => string, set: ReadonlyMap<string, T>, deleted: ReadonlySet<string>,
+  merge: (next: T, existing: T | undefined) => T,
+): T[] {
+  const items = new Map(list.map(item => [keyOf(item), item]));
+  for (const key of deleted) items.delete(key);
+  set.forEach((next, key) => items.set(key, merge(next, items.get(key))));
+  return Array.from(items.values());
+}
+
 export class WorkflowYjsBridge {
   private _isApplyingRemote = false;
   private _unsubscribers: (() => void)[] = [];
-  // The keys of the list this participant last handed over, per map.
-  private _lastLocalKeys: Record<Kind, Set<string>> = {
-    nodes: new Set(), edges: new Set(), groups: new Set(), comments: new Set(),
-  };
 
   constructor(
     private ydoc: Y.Doc,
@@ -78,33 +99,40 @@ export class WorkflowYjsBridge {
   }
 
   /**
-   * Writes a whole local list into its map: changed entries are set, and an
-   * entry the list no longer has is deleted only when this participant held
-   * it (on screen, or in the list handed over before). An entry another
-   * participant added that has not been drawn here yet is therefore never
-   * deleted by a list that was built without it.
+   * Writes what a local edit changed into its map. `items` is the list after
+   * the edit and `base` the list it was made from (the tab as last drawn):
+   * an entry the edit added or changed is set, an entry of the base the edit
+   * removed is deleted, and nothing else is touched. An entry the room
+   * changed that is not drawn here yet is therefore never written back over
+   * the room, and one another participant added is never deleted by a list
+   * that was built without it.
    */
-  private _writeList<T>(kind: Kind, items: T[], held: T[], keyOf: (item: T) => string, serialize: (item: T, key: string) => unknown) {
+  private _writeList<T>(kind: Kind, items: T[], base: T[], keyOf: (item: T) => string, serialize: (item: T, key: string) => unknown) {
     if (this._isApplyingRemote) return;
     const map = this.ydoc.getMap(kind);
-    const current = new Map<string, T>();
-    for (const item of items) {
-      const key = keyOf(item);
-      // An undefined or empty key throws deep inside the Yjs encoder.
-      if (validId(key)) current.set(key, item);
-    }
-    const heldKeys = new Set(this._lastLocalKeys[kind]);
-    for (const item of held) heldKeys.add(keyOf(item));
+    const keyed = (list: T[]) => {
+      const byKey = new Map<string, T>();
+      for (const item of list) {
+        const key = keyOf(item);
+        // An undefined or empty key throws deep inside the Yjs encoder.
+        if (validId(key)) byKey.set(key, item);
+      }
+      return byKey;
+    };
+    const current = keyed(items);
+    const before = keyed(base);
     this.ydoc.transact(() => {
       current.forEach((item, key) => {
+        const was = before.get(key);
+        if (was === item) return;
         const serialized = serialize(item, key);
+        if (was !== undefined && serializedValuesEqual(serialize(was, key), serialized)) return;
         if (!serializedValuesEqual(map.get(key), serialized)) map.set(key, serialized);
       });
-      map.forEach((_, key) => {
-        if (!current.has(key) && heldKeys.has(key)) map.delete(key);
+      before.forEach((_, key) => {
+        if (!current.has(key) && map.has(key)) map.delete(key);
       });
     }, 'local');
-    this._lastLocalKeys[kind] = new Set(current.keys());
   }
 
   // Local changes from canvas → Yjs
@@ -135,16 +163,21 @@ export class WorkflowYjsBridge {
   }
 
   /**
-   * The workflow's parameters as they are here now. The whole list is one
-   * value of the room: of two people changing it at the same moment the later
-   * write stands. A room that never held parameters gets them, also an empty
-   * list: no parameters there means nobody has said, not none.
+   * The workflow's parameters after a local edit. The whole list is one value
+   * of the room: of two people changing it at the same moment the later write
+   * stands, and an edit that left it as the tab last drew it writes nothing.
+   * A room that never held parameters gets them, also an empty list: no
+   * parameters there means nobody has said, not none.
    */
   onParametersChanged(parameters: WorkflowParameter[] | undefined) {
     if (this._isApplyingRemote) return;
     const meta = this.ydoc.getMap('meta');
     const next = serializeParameters(parameters);
-    if (meta.has('parameters') && serializedValuesEqual(meta.get('parameters'), next)) return;
+    if (meta.has('parameters')) {
+      const base = this.callbacks.getParameters?.();
+      if (base === parameters || serializedValuesEqual(serializeParameters(base), next)) return;
+      if (serializedValuesEqual(meta.get('parameters'), next)) return;
+    }
     this.ydoc.transact(() => { meta.set('parameters', next); }, 'local');
   }
 
@@ -152,57 +185,59 @@ export class WorkflowYjsBridge {
   private _applyRemote<T>(
     event: Y.YMapEvent<unknown>,
     map: Y.Map<unknown>,
-    current: T[],
     keyOf: (item: T) => string,
-    read: (raw: unknown, key: string, existing: T | undefined) => T,
-    apply: (items: T[]) => void,
+    read: (raw: unknown, key: string) => T,
+    merge: (next: T, existing: T | undefined) => T,
+    apply: (update: ListUpdate<T>) => void,
   ) {
     // Canvas handlers already applied our own Yjs writes to React state.
     if (this._isApplyingRemote || event.transaction.origin === 'local') return;
+    // The entries this change names, read now: a later change is a patch of its own.
+    const set = new Map<string, T>();
+    const deleted = new Set<string>();
+    event.changes.keys.forEach((change, key) => {
+      if (change.action === 'delete') {
+        deleted.add(key);
+        return;
+      }
+      const raw = map.get(key);
+      if (raw === undefined) return;
+      try {
+        set.set(key, read(raw, key));
+      } catch { /* skip invalid */ }
+    });
+    if (set.size === 0 && deleted.size === 0) return;
     this._isApplyingRemote = true;
     try {
-      const items = new Map(current.map(item => [keyOf(item), item]));
-      event.changes.keys.forEach((change, key) => {
-        if (change.action === 'delete') {
-          items.delete(key);
-          return;
-        }
-        const raw = map.get(key);
-        if (raw === undefined) return;
-        try {
-          items.set(key, read(raw, key, items.get(key)));
-        } catch { /* skip invalid */ }
-      });
-      apply(Array.from(items.values()));
+      apply(list => patchList(list, keyOf, set, deleted, merge));
     } finally {
       this._isApplyingRemote = false;
     }
   }
 
   private _onYjsNodesChange(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>) {
-    this._applyRemote(event, yNodes, this.callbacks.getNodes(), node => node.id, (raw, key, existing) => {
+    this._applyRemote<WorkflowNode>(event, yNodes, node => node.id,
       // The stored node replaces the local one, so a field another participant
-      // removed (the parent frame, on ungroup) goes here too. Only the node's
-      // catalogue entry, which is never stored, is kept.
-      const node = { ...deserializeNode(raw), id: key };
-      if (existing?.node_info) node.node_info = existing.node_info;
-      return node;
-    }, this.callbacks.onNodesChange);
+      // removed (the parent frame, on ungroup) goes here too.
+      (raw, key) => ({ ...deserializeNode(raw), id: key }),
+      // Only the node's catalogue entry, which is never stored, is kept.
+      (node, existing) => (existing?.node_info ? { ...node, node_info: existing.node_info } : node),
+      this.callbacks.onNodesChange);
   }
 
   private _onYjsEdgesChange(event: Y.YMapEvent<unknown>, yEdges: Y.Map<unknown>) {
-    this._applyRemote(event, yEdges, this.callbacks.getEdges(), edgeKey, raw => deserializeEdge(raw), this.callbacks.onEdgesChange);
+    this._applyRemote<WorkflowEdge>(event, yEdges, edgeKey, raw => deserializeEdge(raw), edge => edge, this.callbacks.onEdgesChange);
   }
 
   private _onYjsGroupsChange(event: Y.YMapEvent<unknown>, yGroups: Y.Map<unknown>) {
-    this._applyRemote(event, yGroups, this.callbacks.getGroups(), group => group.id, (raw, _key, existing) => {
-      const group = deserializeGroup(raw);
-      return existing?.selected ? { ...group, selected: true } : group;
-    }, this.callbacks.onGroupsChange);
+    this._applyRemote<WorkflowGroup>(event, yGroups, group => group.id, raw => deserializeGroup(raw),
+      (group, existing) => (existing?.selected ? { ...group, selected: true } : group),
+      this.callbacks.onGroupsChange);
   }
 
   private _onYjsCommentsChange(event: Y.YMapEvent<unknown>, yComments: Y.Map<unknown>) {
-    this._applyRemote(event, yComments, this.callbacks.getComments(), comment => comment.id, raw => deserializeComment(raw), this.callbacks.onCommentsChange);
+    this._applyRemote<Comment>(event, yComments, comment => comment.id, raw => deserializeComment(raw), comment => comment,
+      this.callbacks.onCommentsChange);
   }
 
   private _onYjsMetaChange(event: Y.YMapEvent<unknown>, yMeta: Y.Map<unknown>) {
