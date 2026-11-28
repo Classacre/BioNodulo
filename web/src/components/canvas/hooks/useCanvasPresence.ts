@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReactFlow, type OnSelectionChangeParams } from '@xyflow/react';
 import { useSetAtom } from 'jotai';
-import { setLocalCursor, setLocalSelection } from '../../../collab/awarenessStore';
+import { hasAwareness, setLocalCursor, setLocalSelection } from '../../../collab/awarenessStore';
 import { editableTarget } from '../../../commands/keybindingService';
 import { publishSelection } from '../../../features/inspector/inspectorState';
 import { selectedNodeIdAtom } from '../../../state/uiAtoms';
@@ -46,12 +46,14 @@ export function useCanvasSelection() {
 }
 
 // The pointer is published in flow (world) coordinates, throttled to one update
-// per animation frame so pointer moves do not flood the network.
+// per animation frame so pointer moves do not flood the network. With no room
+// open nothing is done at all.
 export function useCursorBroadcast() {
   const rf = useReactFlow();
   const cursorRafRef = useRef<number | null>(null);
   const pendingCursorRef = useRef<{ x: number; y: number } | null>(null);
   const onMouseMove = useCallback((e: React.MouseEvent) => {
+    if (!hasAwareness()) return;
     pendingCursorRef.current = { x: e.clientX, y: e.clientY };
     if (cursorRafRef.current != null) return;
     cursorRafRef.current = requestAnimationFrame(() => {

@@ -8,6 +8,9 @@ import { attachAwareness } from '../collab/awarenessStore';
 import CollabLayer, { type CollabLayerProps } from '../collab/CollabLayer';
 import type { RoomDocs } from '../collab/roomDocs';
 import type { CollabRoomState } from '../collab/useCollab';
+import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
+import { workflowDocuments } from '../features/workflow/documents';
+import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
   collabConnectionAtom, collabRequestsAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, dismissCollab,
@@ -194,6 +197,55 @@ describe('the room of the open tab', () => {
     act(() => store.set(requestedWorkflowIdAtom, 'wf'));
     expect(connection.asked.at(-1)).toBe('wf');
   });
+});
+
+describe('the name of a shared cloud workflow', () => {
+  afterEach(() => workflowDocuments.reset());
+
+  // Another participant renamed the workflow and has not saved yet; this one
+  // joins with the tab of the row as it was saved before the rename.
+  function joinAfterAnUnsavedRename(synced: boolean) {
+    const { tab, props } = shell();
+    tab.current = { ...tab.current, name: 'Old name' };
+    workflowDocuments.markSaved('wf', workflowSaveKey(tab.current), '2026-11-27T09:00:00.000Z');
+    const doc = new Y.Doc();
+    workflowToDoc({ ...tab.current, name: 'New name' }, doc);
+    writeRoomStamp(doc, { revision: '2026-11-27T09:00:00.000Z', content: roomContentId(tab.current) });
+    const awareness = new Awareness(doc);
+    detachAwareness = attachAwareness(awareness, { ...signedIn, sessionId: 'session-me' });
+    act(() => { peer(awareness); });
+    // Every name this editor writes into the room.
+    const written: unknown[] = [];
+    doc.getMap('meta').observe(event => {
+      if (event.transaction.origin === 'local' && event.changes.keys.has('name')) written.push(doc.getMap('meta').get('name'));
+    });
+    const view = render(<CollabLayer {...props} workflowName="Old name" />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced }));
+    if (!synced) act(() => report({ synced: true }));
+    // The shell draws the name the tab took.
+    view.rerender(<CollabLayer {...props} workflowName={tab.current.name} />);
+    return { tab, doc, written };
+  }
+
+  it('takes a rename made here to the room', () => {
+    const { props } = shell();
+    const doc = new Y.Doc();
+    const view = render(<CollabLayer {...props} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    expect(doc.getMap('meta').get('name')).toBe('Shared');
+    view.rerender(<CollabLayer {...props} workflowName="Renamed here" />);
+    expect(doc.getMap('meta').get('name')).toBe('Renamed here');
+  });
+
+  it.each([['already there when the room opens', true], ['arriving after the room opens', false]])(
+    'is not set back by a joiner whose tab was loaded before another participant renamed it (content %s)',
+    (_case, synced) => {
+      const { tab, doc, written } = joinAfterAnUnsavedRename(synced as boolean);
+      expect(doc.getMap('meta').get('name')).toBe('New name');
+      expect(tab.current.name).toBe('New name');
+      expect(written).toEqual([]);
+    },
+  );
 });
 
 describe('what the save queue is told about a live cloud room', () => {

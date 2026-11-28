@@ -288,10 +288,17 @@ function CollabLayer({
     sync.noteConnection(connected);
     return () => sync.noteConnection(false);
   }, [docs, roomId, room, connected]);
-  // A rename reaches the room like any other edit.
+  // A rename reaches the room like any other edit. Only a rename: the name a
+  // tab shows when its room binds is not one (the room has it already, or the
+  // tab has just taken the room's and does not show it yet), and a tab renamed
+  // while another was on screen hands its name over when it comes back.
+  const shownName = useRef<{ workflowId: string; name: string } | null>(null);
   useEffect(() => {
-    if (roomId === workflowId) docs.get(roomId)?.sync?.bridge?.onNameChanged(workflowName);
-  }, [docs, roomId, room, workflowId, workflowName]);
+    const before = shownName.current;
+    shownName.current = { workflowId, name: workflowName };
+    if (roomId !== workflowId || before?.workflowId !== workflowId || before.name === workflowName) return;
+    docs.get(roomId)?.sync?.bridge?.onNameChanged(workflowName);
+  }, [docs, roomId, workflowId, workflowName]);
 
   useEffect(() => {
     if (!roomId) return;
