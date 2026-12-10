@@ -2,7 +2,8 @@
 // changes size or a panel comes to lie over it.
 import { getViewportForBounds } from '@xyflow/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cameraAfterResize, fitPadding, revealCamera, type Box, type CanvasFrame, type FrameCover } from '../utils/cameraPolicy';
+import { fitPadding, revealCamera, type Box, type FrameCover } from '../utils/cameraPolicy';
+import { cameraAfterResize, type CanvasFrame } from '../utils/resizeCamera';
 import {
   boxInFlow, boxOnCanvas, clearRect, freeArea, freeAreaInFlow, freeCentre, inFreeArea, measureCanvasCover,
 } from '../utils/canvasFreeArea';

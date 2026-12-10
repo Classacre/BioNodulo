@@ -15,7 +15,6 @@ import { useTranslation } from 'react-i18next';
 import { CommandButton } from '../../commands/CommandButton';
 import { useCommand } from '../../commands/useCommand';
 import { inspectorShownAtom } from '../../features/inspector/inspectorState';
-import { measureCanvasCover } from '../../utils/canvasFreeArea';
 import { toHexColor } from '../../utils/nodeLayout';
 import { isGeneratedRegistryNodeId } from '../../utils/registryNodes';
 import Icon from '../ui/Icon';
@@ -23,8 +22,6 @@ import Menu, { type MenuItem } from '../ui/Menu';
 import { ALIGN_MENU_ITEMS } from './canvasMenus';
 import type { GraphNode } from './canvasModel';
 import { useTitleEditing } from './InlineTitle';
-import { toolbarPlacement, type PopoverAnchor } from './popoverPlacement';
-import { editedField } from './hooks/useCanvasResize';
 
 interface ToolButtonProps {
   commandId: string;
@@ -100,10 +97,14 @@ interface SelectionToolbarProps {
 const selectionBoxDrawn = (state: ReactFlowState) => state.userSelectionActive;
 const cameraKey = (state: ReactFlowState) => state.transform.join(',');
 
+// The placement is loaded once the canvas is on screen (see placeToolbar).
+let placement: typeof import('./toolbarPlacement') | null = null;
+const placementLoaded = import('./toolbarPlacement').then(module => { placement = module; });
+
 /**
  * Moves the toolbar (the element React Flow places, the parent of `ref`)
- * where toolbarPlacement says, after every pan, zoom, move of the selection
- * and change of the field that has the keyboard.
+ * where placeToolbar says, after every pan, zoom, move of the selection and
+ * change of the field that has the keyboard.
  */
 function useToolbarPlacement(ref: RefObject<HTMLDivElement | null>, selectedIds: readonly string[]) {
   const key = selectedIds.join('\n');
@@ -112,42 +113,20 @@ function useToolbarPlacement(ref: RefObject<HTMLDivElement | null>, selectedIds:
     const node = state.nodeLookup.get(id);
     return node ? `${node.internals.positionAbsolute.x},${node.internals.positionAbsolute.y},${node.measured.width},${node.measured.height}` : '';
   }).join(';'), [key]));
-  const [, setFocusMoves] = useState(0);
+  const [, setChanges] = useState(0);
   useEffect(() => {
-    const moved = () => setFocusMoves(count => count + 1);
-    document.addEventListener('focusin', moved);
-    document.addEventListener('focusout', moved);
+    const changed = () => setChanges(count => count + 1);
+    if (!placement) void placementLoaded.then(changed);
+    document.addEventListener('focusin', changed);
+    document.addEventListener('focusout', changed);
     return () => {
-      document.removeEventListener('focusin', moved);
-      document.removeEventListener('focusout', moved);
+      document.removeEventListener('focusin', changed);
+      document.removeEventListener('focusout', changed);
     };
   }, []);
   useLayoutEffect(() => {
     const toolbar = ref.current?.parentElement;
-    const host = toolbar?.closest<HTMLElement>('.workflow-canvas-host');
-    if (!toolbar || !host) return;
-    toolbar.style.translate = '';
-    toolbar.style.visibility = '';
-    const canvas = host.getBoundingClientRect();
-    const local = (rect: DOMRect): PopoverAnchor => ({
-      left: rect.left - canvas.left, top: rect.top - canvas.top, right: rect.right - canvas.left, bottom: rect.bottom - canvas.top,
-    });
-    const nodes = key.split('\n')
-      .map(id => host.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect())
-      .filter((rect): rect is DOMRect => Boolean(rect && rect.width > 0))
-      .map(local);
-    if (nodes.length === 0) return;
-    const selection = {
-      left: Math.min(...nodes.map(box => box.left)), top: Math.min(...nodes.map(box => box.top)),
-      right: Math.max(...nodes.map(box => box.right)), bottom: Math.max(...nodes.map(box => box.bottom)),
-    };
-    const { edges } = measureCanvasCover(host);
-    const area = { left: edges.left, top: 0, right: canvas.width - edges.right, bottom: canvas.height };
-    const field = editedField(host);
-    const marks = Array.from(host.querySelectorAll('.bio-group-node-label, .collab-comment-pin'), element => local(element.getBoundingClientRect()));
-    const shift = toolbarPlacement(local(toolbar.getBoundingClientRect()), selection, area, field ? [local(field.getBoundingClientRect())] : [], marks);
-    toolbar.style.translate = shift.dx || shift.dy ? `${shift.dx}px ${shift.dy}px` : '';
-    toolbar.style.visibility = shift.hidden ? 'hidden' : '';
+    if (toolbar && placement) placement.placeToolbar(toolbar, key.split('\n'));
   });
 }
 

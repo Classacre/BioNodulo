@@ -89,6 +89,9 @@ async function mount() {
   const ref = createRef<HarnessHandle>();
   render(<CanvasHarness ref={ref} nodes={[trimNode('left', 40, 100), trimNode('middle', 600, 100), trimNode('right', 1100, 300)]} />);
   await waitFor(() => expect(document.querySelectorAll('.react-flow__node')).toHaveLength(3));
+  // The watcher of the canvas's size is loaded once the canvas is on screen.
+  const element = document.querySelector('.workflow-canvas-host')!;
+  await waitFor(() => expect(observers.get(element)?.size ?? 0).toBeGreaterThan(0));
   // The camera the tab was left at, not a fit: the nodes where the test put them.
   act(() => ref.current!.canvas!.setViewport({ x: 0, y: 0, scale: 1 }));
   await waitFor(() => expect(ref.current!.canvas!.getViewport()).toEqual({ x: 0, y: 0, scale: 1 }));

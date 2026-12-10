@@ -115,15 +115,21 @@ describe('the canvas tells the rule what the person works on', () => {
     return host;
   }
   const wrapper = ({ children }: { children: ReactNode }) => <ReactFlowProvider>{children}</ReactFlowProvider>;
-  const mount = (host: HTMLElement, selectedIds: string[]) => {
+  // The watcher is loaded once the canvas is on screen: the hook is ready when it has been.
+  const mount = async (host: HTMLElement, selectedIds: string[]) => {
     const hostRef = createRef<HTMLDivElement>() as { current: HTMLDivElement | null };
     hostRef.current = host as HTMLDivElement;
-    return renderHook(({ ids }) => useCanvasOverlays({ hostRef, selectedIds: ids }), { wrapper, initialProps: { ids: selectedIds } });
+    const hook = renderHook(({ ids }) => useCanvasOverlays({ hostRef, selectedIds: ids }), { wrapper, initialProps: { ids: selectedIds } });
+    await act(async () => {
+      await import('../components/canvas/hooks/canvasOverlaysWatch');
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    return hook;
   };
 
   it('sends the minimap to the top corner while the selected node lies under it, and back when it is no longer selected', async () => {
     const host = canvasWith({ low: box(760, 650), high: box(100, 100) });
-    const hook = mount(host, ['low']);
+    const hook = await mount(host, ['low']);
     await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('top'));
     hook.rerender({ ids: ['high'] });
     await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('bottom'));
@@ -131,7 +137,7 @@ describe('the canvas tells the rule what the person works on', () => {
 
   it('folds the minimap when a panel opening would put it on a node, and unfolds once the person moves the view', async () => {
     const host = canvasWith({ under: box(780, 600), top: box(780, 20) });
-    mount(host, []);
+    await mount(host, []);
     await new Promise(resolve => requestAnimationFrame(resolve));
     expect(store.get(canvasOverlaysAtom).minimap, 'a node the person put there').toBe('bottom');
     act(() => openRightDock('runs'));
@@ -148,7 +154,7 @@ describe('the canvas tells the rule what the person works on', () => {
     document.body.append(island);
     onTestFinished(() => island.remove());
     const host = canvasWith({ near: box(400, 700) });
-    mount(host, []);
+    await mount(host, []);
     const field = host.querySelector<HTMLInputElement>('input')!;
     act(() => field.focus());
     await waitFor(() => expect(store.get(canvasOverlaysAtom).islandYields).toBe(true));
