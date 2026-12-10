@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bionodulo.nodes.contract.model import NodeSpec
+from bionodulo.nodes.contract.compiler import parse_catalog_entry
 from bionodulo.nodes.cwl_reference_runtime import verify_reference_runtime
 from bionodulo.nodes.generate_registry import atomic_json
 
@@ -25,7 +25,7 @@ async def audit(catalog: Path, output: Path):
     records = []
     output.mkdir(parents=True, exist_ok=True)
     for value in json.loads(catalog.read_text())["specs"]:
-        spec = NodeSpec.model_validate_json(json.dumps(value))
+        spec = parse_catalog_entry(value)
         item = {"node_id": spec.identity.machine_id, "source_uri": spec.cwl_reference.source_uri,
                 "accession": spec.cwl_reference.biotools_accession, "contract_digest": spec.contract_digest()}
         target = output / spec.identity.machine_id

@@ -645,17 +645,6 @@ def compatibility_registry() -> ArtifactRegistry:
     )
 
 
-def artifact_port(
-    artifact_type: str,
-    cardinality: Cardinality = Cardinality.ONE,
-) -> ArtifactPort:
-    return ArtifactPort(
-        port_id="port",
-        artifact_type=artifact_type,
-        cardinality=cardinality,
-    )
-
-
 @pytest.mark.parametrize(
     ("source_type", "target_type"),
     (
@@ -715,74 +704,6 @@ def test_type_compatibility_fails_closed_for_unknown_ids(
 
     assert type(caught.value) is UnknownArtifactTypeError
     assert str(caught.value) == message
-
-
-CARDINALITY_CASES = (
-    (Cardinality.ONE, Cardinality.ONE, True),
-    (Cardinality.ONE, Cardinality.OPTIONAL_ONE, True),
-    (Cardinality.ONE, Cardinality.MANY, True),
-    (Cardinality.ONE, Cardinality.NONEMPTY_MANY, True),
-    (Cardinality.OPTIONAL_ONE, Cardinality.ONE, False),
-    (Cardinality.OPTIONAL_ONE, Cardinality.OPTIONAL_ONE, True),
-    (Cardinality.OPTIONAL_ONE, Cardinality.MANY, True),
-    (Cardinality.OPTIONAL_ONE, Cardinality.NONEMPTY_MANY, False),
-    (Cardinality.MANY, Cardinality.ONE, False),
-    (Cardinality.MANY, Cardinality.OPTIONAL_ONE, False),
-    (Cardinality.MANY, Cardinality.MANY, True),
-    (Cardinality.MANY, Cardinality.NONEMPTY_MANY, False),
-    (Cardinality.NONEMPTY_MANY, Cardinality.ONE, False),
-    (Cardinality.NONEMPTY_MANY, Cardinality.OPTIONAL_ONE, False),
-    (Cardinality.NONEMPTY_MANY, Cardinality.MANY, True),
-    (Cardinality.NONEMPTY_MANY, Cardinality.NONEMPTY_MANY, True),
-)
-
-
-@pytest.mark.parametrize(
-    ("source_cardinality", "target_cardinality", "expected"),
-    CARDINALITY_CASES,
-)
-def test_all_cardinality_compatibility_pairs(
-    source_cardinality: Cardinality,
-    target_cardinality: Cardinality,
-    expected: bool,
-) -> None:
-    registry = compatibility_registry()
-
-    assert (
-        registry.is_cardinality_compatible(source_cardinality, target_cardinality)
-        is expected
-    )
-
-
-@pytest.mark.parametrize(
-    ("source_type", "source_cardinality", "target_type", "target_cardinality", "expected"),
-    (
-        ("report.html", Cardinality.ONE, "file.text", Cardinality.ONE, True),
-        ("report.html", Cardinality.MANY, "file.text", Cardinality.ONE, False),
-        ("file.text", Cardinality.ONE, "report.html", Cardinality.ONE, False),
-    ),
-)
-def test_can_connect_requires_type_and_cardinality_compatibility(
-    source_type: str,
-    source_cardinality: Cardinality,
-    target_type: str,
-    target_cardinality: Cardinality,
-    expected: bool,
-) -> None:
-    source = artifact_port(source_type, source_cardinality)
-    target = artifact_port(target_type, target_cardinality)
-
-    assert compatibility_registry().can_connect(source, target) is expected
-
-
-def test_can_connect_fails_closed_for_an_unknown_port_type() -> None:
-    source = artifact_port("missing.source")
-    target = artifact_port("artifact.file")
-
-    with pytest.raises(UnknownArtifactTypeError) as caught:
-        compatibility_registry().can_connect(source, target)
-
-    assert str(caught.value) == "unknown source artifact type ID: missing.source"
 
 
 def test_seed_catalog_contains_exactly_five_explicit_types() -> None:

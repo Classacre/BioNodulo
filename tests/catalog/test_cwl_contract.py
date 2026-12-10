@@ -131,8 +131,7 @@ def test_imports_standard_map_form_stdout_file_without_per_tool_factory() -> Non
     spec = import_cat()
 
     assert spec.execution_factory == DECLARATIVE_CWL_FACTORY
-    assert spec.evidence is None
-    assert spec.maturity is None
+    assert not {"evidence", "maturity", "retained_evidence", "secrets"} & set(spec.model_dump())
     assert spec.identity.machine_id == "cwl_cat"
     assert spec.cwl_invocation is not None
     assert spec.cwl_invocation.base_command == ("cat",)

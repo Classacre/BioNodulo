@@ -134,8 +134,8 @@ export BIONODULO_CWL_NODEJS=/absolute/engine-bin/node
 export BIONODULO_ALLOW_UNVERIFIED_CWL=1
 ```
 
-The opt-in makes the experimental boundary explicit. It does not grant release
-maturity or scientific verification. Optional `BIONODULO_CWLTOOL_SHA256` and
+The opt-in makes the experimental boundary explicit. It does not mark the nodes
+verified or scientifically validated. Optional `BIONODULO_CWLTOOL_SHA256` and
 `BIONODULO_CWL_NODEJS_SHA256` values are `sha256:`-prefixed expected hashes.
 Use a native Linux workspace. Generated nodes appear in object discovery and
 the bio.tools browser automatically through their exact accession, without

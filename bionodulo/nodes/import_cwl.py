@@ -17,10 +17,9 @@ from pydantic import TypeAdapter
 
 from bionodulo.nodes._fsutil import atomic_write_json
 from bionodulo.nodes._strict_yaml import load_strict_yaml
-from bionodulo.nodes.contract.compiler import validate_specs
+from bionodulo.nodes.contract.compiler import parse_catalog_entry, validate_specs
 from bionodulo.nodes.contract.cwl import import_cwl
 from bionodulo.nodes.contract.environments import EnvironmentSpec
-from bionodulo.nodes.contract.model import NodeSpec
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
                 or not isinstance(existing["specs"], list)
             ):
                 raise ValueError("existing output is not a version 1 declarative catalog")
-            specs = [NodeSpec.model_validate_json(json.dumps(item)) for item in existing["specs"]]
+            specs = [parse_catalog_entry(item) for item in existing["specs"]]
         specs.append(spec)
         compiled = validate_specs(specs)
         payload = {"schema_version": 1, "specs": [item.model_dump(mode="json") for item in compiled.specs]}

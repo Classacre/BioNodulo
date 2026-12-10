@@ -44,7 +44,6 @@ _HOST_RE = re.compile(
     r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
 )
 _MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
-_R_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9.]{0,127}$")
 _PACKAGE_REQUEST_RE = re.compile(r"^(?P<name>[a-z0-9][a-z0-9._-]{0,127})(?P<constraint>==|>=|>).+$")
 _OCI_REFERENCE_RE = re.compile(
     r"^(?P<registry>[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?)/"
@@ -230,9 +229,9 @@ def _validate_package_declarations(
 
 def _validate_probe_namespace(
     executable_probes: tuple[ExecutableProbe, ...],
-    language_probes: tuple[ImportProbe | RPackageProbe, ...],
+    import_probes: tuple[ImportProbe, ...],
 ) -> None:
-    probe_ids = tuple(probe.probe_id for probe in (*executable_probes, *language_probes))
+    probe_ids = tuple(probe.probe_id for probe in (*executable_probes, *import_probes))
     if len(set(probe_ids)) != len(probe_ids):
         raise ValueError("probe IDs must be unique within an environment")
 
@@ -299,15 +298,6 @@ class PackageRequirement(_StrictFrozenModel):
 
     def as_string(self) -> str:
         return self.name + self.constraint
-
-
-class VersionRequest(_StrictFrozenModel):
-    constraint: VersionConstraint
-
-    @field_validator("constraint")
-    @classmethod
-    def _validate_version_constraint(cls, value: str) -> str:
-        return _validate_constraint(value)
 
 
 class ResolverIdentity(_StrictFrozenModel):
@@ -493,21 +483,6 @@ class PlatformLock(_StrictFrozenModel):
         return sha256_digest(self)
 
 
-def _validate_runtime_artifacts(
-    locks: tuple[PlatformLock, ...],
-    *,
-    runtime_name: str,
-    request: VersionRequest,
-) -> None:
-    for lock in locks:
-        runtime = next((artifact for artifact in lock.artifacts if artifact.name == runtime_name), None)
-        if runtime is None or not _version_satisfies(runtime.version, request.constraint):
-            raise ValueError(
-                f"lock for {lock.platform.value} must contain exactly one {runtime_name} runtime artifact "
-                f"satisfying {request.constraint}"
-            )
-
-
 class ExecutableProbe(_StrictFrozenModel):
     probe_id: ArtifactId
     locator: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
@@ -558,24 +533,6 @@ class ImportProbe(_StrictFrozenModel):
     def _validate_module(cls, value: str) -> str:
         if _MODULE_RE.fullmatch(value) is None:
             raise ValueError("module must be an absolute dotted import name")
-        return value
-
-    @field_validator("expected_version")
-    @classmethod
-    def _validate_version(cls, value: str) -> str:
-        return _validate_exact_version(value)
-
-
-class RPackageProbe(_StrictFrozenModel):
-    probe_id: ArtifactId
-    package: Annotated[str, StringConstraints(min_length=1, max_length=128)]
-    expected_version: ExactVersion
-
-    @field_validator("package")
-    @classmethod
-    def _validate_package(cls, value: str) -> str:
-        if _R_PACKAGE_RE.fullmatch(value) is None:
-            raise ValueError("R package must be a canonical package name")
         return value
 
     @field_validator("expected_version")
@@ -691,74 +648,6 @@ class PixiEnvironment(_LockedPackageEnvironment):
         return self
 
 
-class PythonEnvironment(_LockedPackageEnvironment):
-    kind: Literal["python"] = "python"
-    python_version: VersionRequest
-    indexes: Annotated[tuple[str, ...], Field(max_length=64)] = ()
-    import_probes: Annotated[tuple[ImportProbe, ...], Field(max_length=256)] = ()
-
-    @field_validator("python_version", mode="before")
-    @classmethod
-    def _parse_python_version(cls, value: object) -> object:
-        if type(value) is str:
-            return VersionRequest(constraint=value)
-        return value
-
-    @field_validator("indexes")
-    @classmethod
-    def _validate_indexes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        for url in value:
-            _validate_https_url(url, require_path=False)
-        return value
-
-    @model_validator(mode="after")
-    def _validate_python_declaration(self) -> Self:
-        _validate_package_declarations(self.packages, self.indexes, url_label="indexes")
-        require_unique_sorted(
-            tuple(probe.probe_id for probe in self.import_probes),
-            label="import probe IDs",
-        )
-        _validate_probe_namespace(self.executable_probes, self.import_probes)
-        _validate_runtime_artifacts(self.locks, runtime_name="python", request=self.python_version)
-        return self
-
-
-class REnvironment(_LockedPackageEnvironment):
-    kind: Literal["r"] = "r"
-    r_version: VersionRequest
-    repositories: Annotated[tuple[str, ...], Field(max_length=64)] = ()
-    package_probes: Annotated[tuple[RPackageProbe, ...], Field(max_length=256)] = ()
-
-    @field_validator("r_version", mode="before")
-    @classmethod
-    def _parse_r_version(cls, value: object) -> object:
-        if type(value) is str:
-            return VersionRequest(constraint=value)
-        return value
-
-    @field_validator("repositories")
-    @classmethod
-    def _validate_repositories(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        for url in value:
-            _validate_https_url(url, require_path=False)
-        return value
-
-    @model_validator(mode="after")
-    def _validate_r_declaration(self) -> Self:
-        _validate_package_declarations(
-            self.packages,
-            self.repositories,
-            url_label="repositories",
-        )
-        require_unique_sorted(
-            tuple(probe.probe_id for probe in self.package_probes),
-            label="R package probe IDs",
-        )
-        _validate_probe_namespace(self.executable_probes, self.package_probes)
-        _validate_runtime_artifacts(self.locks, runtime_name="r-base", request=self.r_version)
-        return self
-
-
 class ContainerEnvironment(_EnvironmentBase):
     kind: Literal["container"] = "container"
     image: Annotated[str, StringConstraints(min_length=1, max_length=512)]
@@ -789,6 +678,6 @@ class ContainerEnvironment(_EnvironmentBase):
 
 
 EnvironmentSpec: TypeAlias = Annotated[
-    PixiEnvironment | PythonEnvironment | REnvironment | ContainerEnvironment,
+    PixiEnvironment | ContainerEnvironment,
     Field(discriminator="kind"),
 ]

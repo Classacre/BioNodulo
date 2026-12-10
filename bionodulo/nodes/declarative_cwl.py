@@ -48,11 +48,6 @@ _VALUE_WIDGET_TYPES = {
     "number": "FLOAT",
     "boolean": "BOOLEAN",
 }
-_PROCESS_KINDS = {
-    ExecutionKind.ARGV,
-    ExecutionKind.PIPELINE,
-    ExecutionKind.SCRIPT,
-}
 
 
 def _enum_value(value: object) -> str:
@@ -68,10 +63,9 @@ def _invocation_dump(spec: NodeSpec) -> dict[str, object]:
 
 def _source_digests(spec: NodeSpec) -> tuple[str, ...]:
     invocation = spec.cwl_invocation
-    digests = set() if spec.evidence is None else {source.content_sha256 for source in spec.evidence.sources}
-    if invocation is not None and invocation.source_content_sha256 is not None:
-        digests.add(invocation.source_content_sha256)
-    return tuple(sorted(digests))
+    if invocation is None or invocation.source_content_sha256 is None:
+        return ()
+    return (invocation.source_content_sha256,)
 
 
 def _artifact_widget_type(type_id: str) -> str:
@@ -283,8 +277,8 @@ def _validate_bound_spec(spec: NodeSpec) -> NodeSpec:
         raise ValueError(
             f"declarative CWL NodeSpec execution_factory must be {DECLARATIVE_CWL_FACTORY!r}"
         )
-    if validated.execution_kind not in _PROCESS_KINDS:
-        raise ValueError("declarative CWL native execution requires an argv-compatible execution kind")
+    if validated.execution_kind is not ExecutionKind.ARGV:
+        raise ValueError("declarative CWL native execution requires argv execution")
     if not validated.outputs:
         raise ValueError("declarative CWL native execution requires at least one declared output")
     stdout_count = 0
@@ -528,13 +522,7 @@ class DeclarativeCwlNode(BaseNode, abc.ABC):
                     if parameter.required:
                         raise ValueError(f"required CWL input {parameter.parameter_id!r} is missing")
                     continue
-                parameter.model_copy(
-                    update={
-                        "required": False,
-                        "has_default": True,
-                        "default": value,
-                    }
-                )
+                parameter.check_value(value)
             _render_argv(cls.CONTRACT_SPEC, inputs)
         except (OSError, TypeError, ValueError) as error:
             return str(error)

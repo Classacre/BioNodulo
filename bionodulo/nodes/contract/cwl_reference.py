@@ -22,7 +22,6 @@ from pydantic import Field, StringConstraints, field_validator, model_validator
 from bionodulo.nodes._strict_yaml import load_strict_yaml
 from bionodulo.nodes.contract._common import validate_source_uri
 from bionodulo.nodes.contract.artifacts import (
-    ARTIFACT_REGISTRY,
     ArtifactContainer,
     ArtifactId,
     ArtifactPort,
@@ -618,8 +617,6 @@ def import_cwl_reference(
 
     raw, source_text, document = _parse_source(source_content)
     inspection = inspect_reference_document(document)
-    if not ARTIFACT_REGISTRY.is_type_compatible("artifact.file", "artifact.file"):
-        raise CwlReferenceImportError("generic artifact.file type is not registered")
     validate_cwl_reference_environment(
         environment,
         primary_package=primary_package,

@@ -348,8 +348,8 @@ class NodeRegistry:
     def register_cwl_spec(self, spec: Any, *, allow_unverified: bool = False) -> None:
         """Bind descriptor data to the one shared adapter, without tool modules.
 
-        Imported candidates require an explicit local experimental opt-in.
-        Registration does not create verification evidence or release maturity.
+        Imported candidates are unverified and require an explicit local
+        experimental opt-in.
         """
         from bionodulo.nodes.contract.cwl_factories import (
             CWL_OCI_FACTORY,
@@ -371,7 +371,7 @@ class NodeRegistry:
             raise ValueError("declarative catalog requires a CWL invocation")
         if parsed.execution_factory != factory:
             raise ValueError("declarative catalog requires the shared CWL adapter")
-        if not allow_unverified and not (parsed.maturity and parsed.maturity.released):
+        if not allow_unverified:
             raise ValueError(
                 f"{parsed.identity.machine_id}: unverified CWL candidate; "
                 "explicit experimental execution opt-in required"
@@ -387,7 +387,7 @@ class NodeRegistry:
         The same file can be configured for the desktop and queue workers with
         BIONODULO_DECLARATIVE_CATALOG. No Python is imported from the bundle.
         """
-        from bionodulo.nodes.contract.model import NodeSpec
+        from bionodulo.nodes.contract.compiler import parse_catalog_entry
 
         source = Path(path)
         if source.stat().st_size > 32 * 1024 * 1024:
@@ -405,8 +405,7 @@ class NodeRegistry:
         staging = self.create_isolated()
         staging._nodes = self.all()
         for spec in specs:
-            parsed = NodeSpec.model_validate_json(json.dumps(spec))
-            staging.register_cwl_spec(parsed, allow_unverified=allow_unverified)
+            staging.register_cwl_spec(parse_catalog_entry(spec), allow_unverified=allow_unverified)
         with self._lock:
             added = {key: value for key, value in staging._nodes.items() if key not in self._nodes}
             self._nodes.update(added)

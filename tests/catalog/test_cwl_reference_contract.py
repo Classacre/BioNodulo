@@ -150,8 +150,7 @@ def test_import_retains_exact_source_and_biotools_identity_without_release_evide
     assert spec.cwl_reference.biotools_accession == "seqtk"
     assert spec.cwl_reference.biotools_uri == "https://bio.tools/seqtk"
     assert spec.runtime_binding.package_name == "seqtk"
-    assert spec.evidence is None
-    assert spec.maturity is None
+    assert not {"evidence", "maturity", "retained_evidence", "secrets"} & set(spec.model_dump())
 
     (validated,) = validate_specs((spec,)).specs
     assert validated.cwl_reference is not None

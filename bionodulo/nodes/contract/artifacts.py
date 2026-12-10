@@ -76,30 +76,6 @@ class Cardinality(StrEnum):
     NONEMPTY_MANY = "nonempty_many"
 
 
-CARDINALITY_COMPATIBILITY: Final[
-    Mapping[tuple[Cardinality, Cardinality], bool]
-] = MappingProxyType(
-    {
-        (Cardinality.ONE, Cardinality.ONE): True,
-        (Cardinality.ONE, Cardinality.OPTIONAL_ONE): True,
-        (Cardinality.ONE, Cardinality.MANY): True,
-        (Cardinality.ONE, Cardinality.NONEMPTY_MANY): True,
-        (Cardinality.OPTIONAL_ONE, Cardinality.ONE): False,
-        (Cardinality.OPTIONAL_ONE, Cardinality.OPTIONAL_ONE): True,
-        (Cardinality.OPTIONAL_ONE, Cardinality.MANY): True,
-        (Cardinality.OPTIONAL_ONE, Cardinality.NONEMPTY_MANY): False,
-        (Cardinality.MANY, Cardinality.ONE): False,
-        (Cardinality.MANY, Cardinality.OPTIONAL_ONE): False,
-        (Cardinality.MANY, Cardinality.MANY): True,
-        (Cardinality.MANY, Cardinality.NONEMPTY_MANY): False,
-        (Cardinality.NONEMPTY_MANY, Cardinality.ONE): False,
-        (Cardinality.NONEMPTY_MANY, Cardinality.OPTIONAL_ONE): False,
-        (Cardinality.NONEMPTY_MANY, Cardinality.MANY): True,
-        (Cardinality.NONEMPTY_MANY, Cardinality.NONEMPTY_MANY): True,
-    }
-)
-
-
 class UnknownArtifactTypeError(ValueError):
     """Raised when compatibility is requested for an unregistered type."""
 
@@ -183,22 +159,6 @@ class ArtifactRegistry(_StrictFrozenModel):
             return True
 
         return target.type_id in self._ancestor_closure[source.type_id]
-
-    @staticmethod
-    def is_cardinality_compatible(
-        source: Cardinality,
-        target: Cardinality,
-    ) -> bool:
-        return CARDINALITY_COMPATIBILITY[(source, target)]
-
-    def can_connect(self, source: ArtifactPort, target: ArtifactPort) -> bool:
-        return self.is_type_compatible(
-            source.artifact_type,
-            target.artifact_type,
-        ) and self.is_cardinality_compatible(
-            source.cardinality,
-            target.cardinality,
-        )
 
     @staticmethod
     def _require_registered_type(

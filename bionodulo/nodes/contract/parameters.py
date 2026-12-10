@@ -2,11 +2,9 @@ import math
 import re
 from collections.abc import Iterator, Mapping
 from enum import StrEnum
-from typing import Annotated, Any, Final, Self
+from typing import Any, Final, Self
 
 from pydantic import (
-    AfterValidator,
-    StringConstraints,
     field_serializer,
     field_validator,
     model_validator,
@@ -15,23 +13,8 @@ from pydantic import (
 from bionodulo.nodes.contract.artifacts import ArtifactId, _StrictFrozenModel
 
 
-_ENVIRONMENT_VARIABLE_PATTERN = r"^[A-Z_][A-Z0-9_]*$"
-_ENVIRONMENT_VARIABLE_RE = re.compile(_ENVIRONMENT_VARIABLE_PATTERN)
 # Bounds every later recursive operation, including dump, equality, and hashing.
 _MAX_JSON_NESTING: Final = 128
-
-
-def _require_full_environment_variable_match(value: str) -> str:
-    if _ENVIRONMENT_VARIABLE_RE.fullmatch(value) is None:
-        raise ValueError(f"must match {_ENVIRONMENT_VARIABLE_PATTERN}")
-    return value
-
-
-_EnvironmentVariable = Annotated[
-    str,
-    StringConstraints(pattern=_ENVIRONMENT_VARIABLE_PATTERN),
-    AfterValidator(_require_full_environment_variable_match),
-]
 
 
 class _FrozenJsonArray(tuple[Any, ...]):
@@ -320,6 +303,13 @@ class ParameterSpec(_StrictFrozenModel):
                 raise ValueError("default must be a member of choices")
         return self
 
+    def check_value(self, value: Any) -> None:
+        """Raise ValueError unless *value* is a value this parameter accepts."""
+
+        values = self.model_dump(mode="python", round_trip=True)
+        values.update(required=False, has_default=True, default=value)
+        type(self).model_validate(values)
+
     def _validate_declared_constraints(self) -> re.Pattern[str] | None:
         numeric_fields = (self.minimum, self.maximum)
         string_fields = (self.min_length, self.max_length, self.pattern)
@@ -431,16 +421,5 @@ class ValuePort(_StrictFrozenModel):
     required: bool = True
     description: str = ""
 
-    @property
-    def connectable(self) -> bool:
-        return True
 
-
-class SecretSpec(_StrictFrozenModel):
-    secret_id: ArtifactId
-    environment_variable: _EnvironmentVariable
-    required: bool
-    description: str = ""
-
-
-__all__ = ["ParameterSpec", "SecretSpec", "ValueKind", "ValuePort"]
+__all__ = ["ParameterSpec", "ValueKind", "ValuePort"]
