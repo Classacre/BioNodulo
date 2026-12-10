@@ -105,9 +105,13 @@ export default function UserList({
     void fetchShares();
   };
 
+  // Inside the collaboration menu: a group of menu items, one per person, so
+  // the arrow keys go through the people as through the other rows. A person
+  // whose access this person manages opens the ways to change it; the others
+  // are there to be read.
   return (
-    <div className="collab-user-list" role="list" aria-label={t('collab.badgeActiveUsers')}>
-      {error ? <div className="collab-user-list-error">{error}</div> : null}
+    <div className="collab-user-list" role="group" aria-label={t('collab.badgeActiveUsers')}>
+      {error ? <div className="collab-user-list-error" role="alert">{error}</div> : null}
       {users.length === 0 ? <div className="collab-user-list-empty">{t('collab.userListNoLiveSessions')}</div> : null}
       {users.map(user => {
         const itemKey = `${user.workflow_id}:${user.session_id}`;
@@ -120,44 +124,43 @@ export default function UserList({
         // The person's own colour, as on their cursor; the text on it is chosen to read.
         const colors = { '--collab-user-color': user.color, color: textColorOn(user.color) } as CSSProperties;
         return (
-          <div key={itemKey} className={`collab-user${here ? ' is-here' : ''}`} role="listitem">
-            <div className="collab-user-row">
-              <div className="collab-user-avatar" style={colors} aria-hidden="true">{getInitials(user.name)}</div>
-              <div className="collab-user-text">
-                <div className="collab-user-name-line">
+          <div key={itemKey} className={`collab-user${here ? ' is-here' : ''}`}>
+            <button
+              type="button"
+              role="menuitem"
+              className="collab-user-row"
+              title={canAdmin ? t('collab.userListManageAccess') : undefined}
+              aria-haspopup={canAdmin ? 'true' : undefined}
+              aria-expanded={canAdmin ? menuFor === itemKey : undefined}
+              aria-disabled={canAdmin ? undefined : 'true'}
+              onClick={() => { if (canAdmin) setMenuFor(menuFor === itemKey ? null : itemKey); }}
+            >
+              <span className="collab-user-avatar" style={colors} aria-hidden="true">{getInitials(user.name)}</span>
+              <span className="collab-user-text">
+                <span className="collab-user-name-line">
                   <span className="collab-user-name">
                     {user.name}{you ? ` ${t('collab.userListYouSuffix')}` : ''}
                   </span>
                   <span className="collab-user-role">{roleLabel(workflowRole)}</span>
-                </div>
+                </span>
                 {!here ? (
-                  <div className="collab-user-where" title={user.workflow_id}>
+                  <span className="collab-user-where">
                     {t('collab.userListInWorkflow', {
                       name: workflowNames[user.workflow_id] || t('collab.userListWorkflowFallback', { id: user.workflow_id.slice(0, 12) }),
                     })}
-                  </div>
+                  </span>
                 ) : null}
-              </div>
-              {canAdmin ? (
-                <button
-                  type="button"
-                  className="btn btn-icon btn-xs"
-                  title={t('collab.userListManageAccess')}
-                  aria-expanded={menuFor === itemKey}
-                  onClick={() => setMenuFor(menuFor === itemKey ? null : itemKey)}
-                >
-                  <Icon name="more" size={13} />
-                </button>
-              ) : null}
-            </div>
+              </span>
+              {canAdmin ? <span className="collab-user-manage" aria-hidden="true"><Icon name="more" size={13} /></span> : null}
+            </button>
             {menuFor === itemKey ? (
-              <div className="collab-user-access">
+              <div className="collab-user-access" role="group" aria-label={t('collab.userListManageAccess')}>
                 {(['editor', 'commenter', 'viewer'] as const).map(role => (
-                  <button key={role} type="button" className="btn btn-xs" onClick={() => void mutateRole(user, role)}>
+                  <button key={role} type="button" role="menuitem" className="btn btn-xs" onClick={() => void mutateRole(user, role)}>
                     {t('collab.userListMakeRole', { role: roleLabel(role).toLowerCase() })}
                   </button>
                 ))}
-                <button type="button" className="btn btn-xs is-danger" onClick={() => void kickUser(user)}>
+                <button type="button" role="menuitem" className="btn btn-xs is-danger" onClick={() => void kickUser(user)}>
                   {t('collab.userListKickUser')}
                 </button>
               </div>

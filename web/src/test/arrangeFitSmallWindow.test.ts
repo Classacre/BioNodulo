@@ -111,19 +111,20 @@ describe('Arrange and its fit, 160 nodes', () => {
     });
   }
 
-  it('needs a zoom of 0.2 at 1024 x 700: the block is as wide as the canvas leaves beside the zoom buttons', () => {
+  it('needs a zoom of about 0.2 at 1024 x 700: the block is as wide as the canvas leaves beside the zoom buttons', () => {
     const { block, plain, padding, view, withoutCorners } = arrangeAndFit(SMALL);
-    // Five chains to a row (820 wide, 60 apart), eight rows of them, then the
-    // Math nodes in rows of 14, 14 and 12.
-    expect(block.width).toBe(5 * 820 + 4 * 60);
+    // Five chains to a row on one grid of columns 300 apart (820 wide, the
+    // next one three columns on), eight rows of them, then the Math nodes in
+    // rows of 14, 14 and 12.
+    expect(block.width).toBe(5 * 820 + 4 * 80);
     expect(block.height).toBe(8 * 200 + 3 * (186 + 60) - 60);
-    // A plain fit is limited by the width: 874 of 960 px for 4340 flow units.
+    // A plain fit is limited by the width: 874 of 960 px for 4420 flow units.
     expect(plain.left + plain.right).toBe(86);
-    expect(withoutCorners.zoom).toBeCloseTo(874 / 4340, 6);
+    expect(withoutCorners.zoom).toBeCloseTo(874 / 4420, 6);
     // The bottom left Math nodes would lie under the zoom buttons, so the left
-    // padding becomes 15 + 26 + 8: 868 px for 4340 flow units is 0.2.
+    // padding becomes 15 + 26 + 8: 868 px for 4420 flow units.
     expect(padding.left).toBe(49);
-    expect(view.zoom).toBeCloseTo(0.2, 6);
+    expect(view.zoom).toBeCloseTo(868 / 4420, 6);
     // No packing with this spacing does much better: the area the nodes take
     // with their gaps, filled perfectly into the canvas a fit leaves, would need
     // a zoom of at most about 0.226.

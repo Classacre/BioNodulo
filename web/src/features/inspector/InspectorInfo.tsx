@@ -62,9 +62,20 @@ function toolRows(node: WorkflowNode, meta: NodeMetadata | null, report: Resolve
     if (!report) return 'unknown';
     return (items ?? []).some(item => item.name === name && item.node_types.includes(node.type)) ? 'missing' : 'present';
   };
+  const programs = (meta?.requires_external_tools ?? []).map(name => ({ name, kind: 'program' as const, state: missing(report?.missing_executables, name) }));
+  // The check reads programs, not the conda packages that bring them: a
+  // package is missing when a missing program of this node comes from it,
+  // there when every program of the node is there, else not known.
+  const fromPackage = new Set((report?.missing_executables ?? [])
+    .filter(item => item.node_types.includes(node.type)).map(item => item.conda_package));
+  const packageState = (name: string): ToolState => {
+    if (!report) return 'unknown';
+    if (fromPackage.has(name)) return 'missing';
+    return programs.every(program => program.state === 'present') ? 'present' : 'unknown';
+  };
   return [
-    ...(meta?.requires_external_tools ?? []).map(name => ({ name, kind: 'program' as const, state: missing(report?.missing_executables, name) })),
-    ...(meta?.required_conda_packages ?? []).map(name => ({ name, kind: 'package' as const, state: missing(report?.missing_packages, name) })),
+    ...programs,
+    ...(meta?.required_conda_packages ?? []).map(name => ({ name, kind: 'package' as const, state: packageState(name) })),
     ...(meta?.required_r_packages ?? []).map(name => ({ name, kind: 'package' as const, state: missing(report?.missing_r_packages, name) })),
   ];
 }

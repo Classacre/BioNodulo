@@ -10,6 +10,7 @@ import {
   findSnippetPlacement, placementOverlaps, snippetNodeSize, type PlacementRect, type PlacementSize,
 } from '../../utils/snippetPlacement';
 import { estimateNodeHeight } from '../../utils/workflowThumbnail';
+import { freeArea, measureCanvasCover } from '../../utils/canvasFreeArea';
 
 /** The space kept between two nodes, the same as snippet placement keeps. */
 export const NODE_GAP = 40;
@@ -92,7 +93,7 @@ export function findFreePosition(
 }
 
 interface PlacementReaderInput {
-  /** The canvas element; side panels docked over it set --left-panel-inset and --right-panel-inset. */
+  /** The canvas element: what is in view is its free area (see measureCanvasCover). */
   host: () => HTMLElement | null;
   screenToFlow: (point: { x: number; y: number }) => FlowPoint;
   /** The nodes of the level on screen, positions absolute. */
@@ -103,11 +104,6 @@ interface PlacementReaderInput {
   snapGrid: () => number | null;
 }
 
-function inset(style: CSSStyleDeclaration, name: string): number {
-  const value = parseFloat(style.getPropertyValue(name));
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
-
 /** The reader the canvas registers with setCanvasPlacementReader. */
 export function createCanvasPlacementReader(input: PlacementReaderInput): CanvasPlacementReader {
   return {
@@ -115,11 +111,9 @@ export function createCanvasPlacementReader(input: PlacementReaderInput): Canvas
       const host = input.host();
       const bounds = host?.getBoundingClientRect();
       if (!host || !bounds || !bounds.width || !bounds.height) return null;
-      const style = getComputedStyle(host);
-      const left = Math.min(bounds.right - 1, bounds.left + inset(style, '--left-panel-inset'));
-      const right = Math.max(left + 1, bounds.right - inset(style, '--right-panel-inset'));
-      const topLeft = input.screenToFlow({ x: left, y: bounds.top });
-      const bottomRight = input.screenToFlow({ x: right, y: bounds.bottom });
+      const free = freeArea(measureCanvasCover(host)).rect;
+      const topLeft = input.screenToFlow({ x: bounds.left + free.x, y: bounds.top + free.y });
+      const bottomRight = input.screenToFlow({ x: bounds.left + free.x + Math.max(1, free.width), y: bounds.top + free.y + Math.max(1, free.height) });
       return { x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y };
     },
     occupiedRects() {

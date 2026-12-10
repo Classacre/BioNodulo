@@ -9,7 +9,7 @@
 // parameter on the node whatever its value. The fields are the node body's
 // own (ParamControl), so they are checked and committed as on the node, and
 // each edit is one undo step.
-import { memo, useId, useMemo, useState, type Ref } from 'react';
+import { memo, useId, useMemo, useRef, useState, type Ref } from 'react';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -224,13 +224,14 @@ function InspectorParams({ meta, params, links, kept, onParam, onShowOnNode, sea
   const { t } = useTranslation();
   const id = useId();
   const [query, setQuery] = useState('');
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useAtom(inspectorSectionsAtom);
   const linked = useMemo(() => [...links.keys()], [links]);
   const rows = useMemo(() => inspectorRows(meta, params, linked), [meta, params, linked]);
   const searching = query.trim() !== '';
   const matching = searching ? rows.filter(row => rowMatches(row, query)) : rows;
 
-  if (rows.length === 0) return <p className="inspector-empty">{t('inspector.params.none')}</p>;
+  if (rows.length === 0) return <div className="inspector-scroll"><p className="inspector-empty">{t('inspector.params.none')}</p></div>;
 
   return (
     <div className="inspector-params">
@@ -243,7 +244,11 @@ function InspectorParams({ meta, params, links, kept, onParam, onShowOnNode, sea
           placeholder={t('inspector.params.searchPlaceholder')}
           aria-label={t('inspector.params.searchLabel')}
           value={query}
-          onChange={event => setQuery(event.target.value)}
+          onChange={event => {
+            setQuery(event.target.value);
+            // The matches start at the top of the list, not under a section's head where the scroll had been.
+            if (scrollRef.current) scrollRef.current.scrollTop = 0;
+          }}
           onKeyDown={event => {
             // A search is cleared first; Escape on an empty box closes the panel.
             if (event.key === 'Escape' && query) {
@@ -253,7 +258,7 @@ function InspectorParams({ meta, params, links, kept, onParam, onShowOnNode, sea
           }}
         />
       </div>
-      <div className="inspector-scroll" role="region" aria-label={t('inspector.params.listLabel')} tabIndex={-1}>
+      <div ref={scrollRef} className="inspector-scroll" role="region" aria-label={t('inspector.params.listLabel')} tabIndex={-1}>
         {searching && matching.length === 0 && (
           <p className="inspector-empty" role="status">{t('inspector.params.noMatch', { query: query.trim() })}</p>
         )}

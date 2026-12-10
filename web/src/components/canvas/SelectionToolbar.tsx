@@ -3,9 +3,12 @@
 // shortcut, state and action are the ones the context menu and the palette
 // show; More opens the context menu itself. It steps aside while nodes are
 // dragged, a selection box is drawn or the title of a selected node is being
-// renamed in place (it would lie over the title's field).
+// renamed in place (it would lie over the title's field). It stays inside the
+// canvas and off a field being typed in (toolbarPlacement): below the
+// selection when there is no room above, or when above it would cover a
+// frame's title being renamed.
 import '../../styles/ux/selection.css';
-import { memo, useCallback, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -92,6 +95,47 @@ interface SelectionToolbarProps {
 }
 
 const selectionBoxDrawn = (state: ReactFlowState) => state.userSelectionActive;
+const cameraKey = (state: ReactFlowState) => state.transform.join(',');
+
+// The placement is loaded once the canvas is on screen (see placeToolbar).
+let placement: typeof import('./toolbarPlacement') | null = null;
+const placementLoaded = import('./toolbarPlacement').then(module => { placement = module; });
+
+/**
+ * Moves the toolbar (the element React Flow places, the parent of `ref`)
+ * where placeToolbar says, after every pan, zoom, move of the selection and
+ * change of the field that has the keyboard.
+ */
+function useToolbarPlacement(ref: RefObject<HTMLDivElement | null>, selectedIds: readonly string[]) {
+  const key = selectedIds.join('\n');
+  useStore(cameraKey);
+  useStore(useCallback((state: ReactFlowState) => key.split('\n').map(id => {
+    const node = state.nodeLookup.get(id);
+    return node ? `${node.internals.positionAbsolute.x},${node.internals.positionAbsolute.y},${node.measured.width},${node.measured.height}` : '';
+  }).join(';'), [key]));
+  const [, setChanges] = useState(0);
+  useEffect(() => {
+    const changed = () => setChanges(count => count + 1);
+    if (!placement) void placementLoaded.then(changed);
+    document.addEventListener('focusin', changed);
+    document.addEventListener('focusout', changed);
+    return () => {
+      document.removeEventListener('focusin', changed);
+      document.removeEventListener('focusout', changed);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const toolbar = ref.current?.parentElement;
+    if (toolbar && placement) placement.placeToolbar(toolbar, key.split('\n'));
+  });
+}
+
+/** The toolbar's buttons, placed by useToolbarPlacement. */
+function PlacedButtons({ selectedIds, label, children }: { selectedIds: readonly string[]; label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useToolbarPlacement(ref, selectedIds);
+  return <div ref={ref} role="toolbar" aria-label={label} className="selection-toolbar-buttons">{children}</div>;
+}
 
 function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionToolbarProps) {
   const { t } = useTranslation();
@@ -180,7 +224,7 @@ function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionT
       position={Position.Top}
       className="bio-node-toolbar selection-toolbar"
     >
-      <div role="toolbar" aria-label={t('canvas.toolbar.label')} className="selection-toolbar-buttons">{buttons}</div>
+      <PlacedButtons selectedIds={selectedIds} label={t('canvas.toolbar.label')}>{buttons}</PlacedButtons>
     </NodeToolbar>
   );
 }

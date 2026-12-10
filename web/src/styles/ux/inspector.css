@@ -161,6 +161,8 @@
   padding: 0 12px 16px;
 }
 .inspector-scroll:focus { outline: none; }
+/* A row brought into view (Tab, a field that takes the keyboard) shows below the sticky head of its section. */
+.inspector-scroll { scroll-padding-top: 36px; }
 .inspector-empty { padding: 12px 0; color: var(--muted); }
 .inspector-note { margin: 6px 0; color: var(--text-2); line-height: 1.45; overflow-wrap: anywhere; }
 
@@ -314,7 +316,9 @@
 }
 .inspector-param textarea { min-height: 64px; resize: vertical; }
 .inspector-param :is(input[type="text"], select, textarea):focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.inspector-param :is(input, textarea)[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+/* Also while it has the keyboard: a value out of range keeps its red edge as it is typed. */
+.inspector-param :is(input, textarea)[aria-invalid="true"],
+.inspector-param :is(input, textarea)[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 .inspector-field.is-bool > input[type="checkbox"] { justify-self: start; width: 16px; height: 16px; accent-color: var(--accent); }
 .inspector-field.is-color > input[type="color"] {
   justify-self: start;

@@ -16,7 +16,7 @@
 import type { PlacementRect } from '../utils/snippetPlacement';
 
 export interface CanvasPlacementReader {
-  /** The flow rectangle the user can see: the canvas minus the panels docked over it. Null before it has a size. */
+  /** The flow rectangle the user can see: the canvas's free area, clear of the panels over it and the island (utils/canvasFreeArea). Null before it has a size. */
   visibleRect(): PlacementRect | null;
   /** The nodes of the level on screen as flow rectangles, measured where React Flow has measured them. */
   occupiedRects(): PlacementRect[];

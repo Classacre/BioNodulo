@@ -247,12 +247,12 @@ test.describe('docking', () => {
     await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
     const whole = await boxOf(canvas(page));
-    // The view keeps its centre: a node stays where it was relative to the middle of the canvas.
-    const fromCentre = async () => {
-      const [area, node] = [await boxOf(canvas(page)), await boxOf(nodes(page).nth(4))];
-      return Math.round(node.x + node.width / 2 - (area.x + area.width / 2));
-    };
-    const offset = await fromCentre();
+    // A panel moves nothing on the screen but a node it would cut, which comes back in as far as the others leave room.
+    const spans = () => nodes(page).evaluateAll(els => els.map(el => {
+      const rect = el.getBoundingClientRect();
+      return { left: rect.left, right: rect.right };
+    }));
+    const before = await spans();
 
     await railButton(page, /^Nodes/).click();
     await expect(leftPanel(page).getByRole('combobox', { name: 'Search nodes' })).toBeVisible();
@@ -262,7 +262,13 @@ test.describe('docking', () => {
     expect(Math.round(beside.width)).toBe(Math.round(whole.width - panel.width));
     expect(Math.round(beside.x)).toBe(Math.round(panel.x + panel.width));
     await expectNoOverlap(leftPanel(page), canvas(page));
-    expect(Math.abs(await fromCentre() - offset)).toBeLessThanOrEqual(1);
+    const after = await spans();
+    const moved = Math.round(after[4].left - before[4].left);
+    expect(moved).toBeGreaterThanOrEqual(0);
+    expect(moved).toBeLessThanOrEqual(Math.round(panel.width));
+    if (after.some(span => span.left < beside.x - 1)) {
+      expect(Math.max(...after.map(span => span.right))).toBeGreaterThanOrEqual(beside.x + beside.width - 14);
+    }
     await expectInside(minimap(page), canvas(page));
     await expectInside(controls(page), canvas(page));
     await shoot(page, '2-left-panel');

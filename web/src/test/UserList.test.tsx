@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiMocks = vi.hoisted(() => ({
@@ -70,8 +70,13 @@ describe('UserList i18n', () => {
 
     await waitFor(() => expect(screen.getByText('Mika (Tu)')).toBeInTheDocument());
 
-    // Rows of the menu: no heading or close button of their own.
-    expect(screen.getByRole('list', { name: 'Usuarios activos' })).toBeInTheDocument();
+    // Rows of the menu, a group of menu items the arrow keys reach: no heading or close button of their own.
+    const group = screen.getByRole('group', { name: 'Usuarios activos' });
+    expect(group).toBeInTheDocument();
+    const people = within(group).getAllByRole('menuitem');
+    expect(people).toHaveLength(3);
+    // One's own row has nothing to manage: it is there to be read.
+    expect(people[0]).toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByTitle('Cerrar')).not.toBeInTheDocument();
     expect(screen.getByText('Administrador')).toBeInTheDocument();
     expect(screen.getByText('Lector')).toBeInTheDocument();
@@ -84,10 +89,10 @@ describe('UserList i18n', () => {
 
     fireEvent.click(manageAccess);
 
-    expect(screen.getByRole('button', { name: 'Hacer editor' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hacer comentarista' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hacer lector' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Expulsar usuario' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Hacer editor' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Hacer comentarista' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Hacer lector' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Expulsar usuario' })).toBeInTheDocument();
   });
 
   it('logs swallowed user-list API failures with stable scopes', async () => {
@@ -143,7 +148,7 @@ describe('UserList i18n', () => {
 
     await waitFor(() => expect(screen.getByTitle('Manage access')).toBeInTheDocument());
     fireEvent.click(screen.getByTitle('Manage access'));
-    fireEvent.click(screen.getByRole('button', { name: 'Make editor' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Make editor' }));
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.userList.roleChange', roleError));
     expect(screen.getByText("Could not change Ada's role.")).toBeInTheDocument();
@@ -163,7 +168,7 @@ describe('UserList i18n', () => {
 
     await waitFor(() => expect(screen.getByTitle('Manage access')).toBeInTheDocument());
     fireEvent.click(screen.getByTitle('Manage access'));
-    fireEvent.click(screen.getByRole('button', { name: 'Kick user' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Kick user' }));
 
     await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('collab.userList.remove', removeError));
     expect(screen.getByText('Could not remove Ada.')).toBeInTheDocument();

@@ -27,13 +27,18 @@
 }
 
 /* Every format's panel has the same height, so the dialog does not change
-   size, and the tab row does not move under the pointer, from tab to tab. */
+   size, and the tab row does not move under the pointer, from tab to tab.
+   Its corner handle makes it taller (the text grows with it), for every
+   format at once: it is one panel. */
 .export-panel {
   display: flex;
   flex-direction: column;
   gap: 10px;
   height: clamp(240px, calc(80vh - 190px), 440px);
-  min-height: 0;
+  min-height: 200px;
+  max-height: calc(100vh - 220px);
+  overflow: hidden;
+  resize: vertical;
 }
 .export-help {
   margin: 0;
