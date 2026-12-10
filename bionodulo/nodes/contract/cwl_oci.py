@@ -13,7 +13,6 @@ import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Self
 
-import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, model_validator
 
 from bionodulo.nodes.contract._common import validate_source_uri
@@ -131,12 +130,12 @@ class CwlOciContract(_StrictFrozenModel):
 
     @model_validator(mode="after")
     def _check_identity(self) -> Self:
+        # Parsing the retained source is left to verify_source(): it is what
+        # made every validation of a contract slow.
         validate_source_uri(self.source_uri, label="CWL OCI source URI")
-        raw, _, document = _parse_source(self.source_text)
+        raw = self.source_text.encode("utf-8")
         if len(raw) != self.source_size_bytes or "sha256:" + hashlib.sha256(raw).hexdigest() != self.source_sha256:
             raise ValueError("retained CWL source identity changed")
-        if declared_docker_pull(document) != self.source_docker_pull:
-            raise ValueError("Docker pull declaration differs from retained source")
         source_repository, _, source_digest = canonical_image(self.source_docker_pull)
         index_repository, _, index_digest = canonical_image(self.image_index)
         platform_repository, _, platform_digest = canonical_image(self.image_platform)
@@ -148,14 +147,31 @@ class CwlOciContract(_StrictFrozenModel):
             raise ValueError("source-declared image digest differs from resolved immutable index")
         _validate_oci_reference(self.image_index)
         _validate_oci_reference(self.image_platform)
-        if self.inspection != inspect_reference_document(document, allow_container_requirement=True):
-            raise ValueError("CWL projection differs from retained source")
         if self.profile != "oci-reference" or self.verification != "source_only_unverified":
             raise ValueError("OCI source profile cannot assert execution verification")
         return self
 
+    def verify_source(self) -> None:
+        """Check that the Docker pull and the port projection follow from the retained source.
+
+        import_cwl_oci derives both from the source; a contract read back from
+        a stored catalog is checked here before it is bound to a node or run.
+        """
+
+        _, _, document = _parse_source(self.source_text)
+        if declared_docker_pull(document) != self.source_docker_pull:
+            raise CwlOciImportError("Docker pull declaration differs from retained source")
+        try:
+            inspection = inspect_reference_document(document, allow_container_requirement=True)
+        except CwlReferenceImportError as error:
+            raise CwlOciImportError(str(error)) from error
+        if self.inspection != inspection:
+            raise CwlOciImportError("CWL projection differs from retained source")
+
     def effective_source(self) -> tuple[bytes, str]:
         """Substitute only the Docker pull with the locked platform manifest."""
+
+        import yaml  # type: ignore[import-untyped]
 
         _, _, document = _parse_source(self.source_text)
         declared = declared_docker_pull(document)

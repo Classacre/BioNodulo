@@ -132,7 +132,7 @@ def test_parameter_contract_models_share_the_strict_frozen_config(model: type) -
     assert model.model_config["frozen"] is True
     assert model.model_config["strict"] is True
     assert model.model_config["validate_default"] is True
-    assert model.model_config["revalidate_instances"] == "always"
+    assert model.model_config["revalidate_instances"] == "never"
 
 
 def test_parameter_rejects_extras_and_mutation() -> None:
@@ -183,26 +183,16 @@ def test_parameter_copy_preserves_subclasses_and_frozen_json() -> None:
     assert_no_mutable_json(copied.default)
 
 
-def test_constructed_parameter_is_revalidated_by_validation_and_copy() -> None:
-    invalid = ParameterSpec.model_construct(
-        parameter_id="BAD",
-        kind=ValueKind.INTEGER,
-        required=False,
-        has_default=True,
-        default=True,
-        choices=None,
-        minimum=None,
-        maximum=None,
-        min_length=None,
-        max_length=None,
-        pattern=None,
-        description="",
-    )
+def test_validated_parameters_are_not_validated_again_but_their_data_is() -> None:
+    spec = parameter(ValueKind.INTEGER, has_default=True, default=3)
+    invalid = ParameterSpec.model_construct(**(spec.model_dump(mode="python") | {"parameter_id": "BAD"}))
 
+    assert ParameterSpec.model_validate(spec) is spec
+    # model_construct is a trusted-only escape hatch; its data still has to pass.
     with pytest.raises(ValidationError):
-        ParameterSpec.model_validate(invalid)
+        ParameterSpec.model_validate(invalid.model_dump(mode="python"))
     with pytest.raises(ValidationError):
-        invalid.model_copy()
+        invalid.model_copy(update={"description": "changed"})
 
 
 @pytest.mark.parametrize("contract_id", ("a", "api_key", "input.value-1", "value_2.test"))

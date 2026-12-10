@@ -118,6 +118,7 @@ async def _verify_declarative_cwl_class(
                 raise RuntimeError("bound OCI environment ID differs from contract")
             if metadata.get("digest") != spec.environment.environment_digest():
                 raise RuntimeError("bound OCI environment digest differs from contract")
+            spec.cwl_oci.verify_source()
             prove_oci_runtime(spec.cwl_oci, configured_oci_runtime())
             _verify_declarative_stdout_workspace(spec, workspace_dir)
             return None

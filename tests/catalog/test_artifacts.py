@@ -254,25 +254,23 @@ def test_artifact_registry_copy_rejects_mutable_and_invalid_graph_updates() -> N
         registry.model_copy(update={"types": multi_cycle})
 
 
-def test_nested_constructed_artifact_is_revalidated_by_registry() -> None:
+def test_constructed_artifact_data_is_validated_when_it_is_used_as_data() -> None:
     invalid = ArtifactType.model_construct(
         type_id="BAD",
         container=ArtifactContainer.FILE,
-        parents=[],
+        parents=(),
         accepted_sources=(),
         extensions=(),
     )
 
+    # model_construct is a trusted-only escape hatch: an instance is taken as
+    # it is, but its data and every copy with an update are validated.
     with pytest.raises(ValidationError):
-        ArtifactRegistry(types=(invalid,))
-
-    constructed_registry = ArtifactRegistry.model_construct(types=(invalid,))
-    with pytest.raises(ValidationError):
-        ArtifactRegistry.model_validate(constructed_registry)
+        ArtifactRegistry.model_validate({"types": (invalid.model_dump(mode="python"),)})
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with pytest.raises(ValidationError):
-            invalid.model_copy()
+            invalid.model_copy(update={"extensions": ()})
     assert caught == []
 
 

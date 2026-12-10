@@ -1,6 +1,5 @@
 import re
 from collections.abc import Mapping
-from copy import deepcopy
 from enum import StrEnum
 from functools import cache
 from types import MappingProxyType
@@ -22,10 +21,13 @@ _ARTIFACT_ID_RE = re.compile(ARTIFACT_ID_PATTERN)
 _EXTENSION_RE = re.compile(
     r"^\.[A-Za-z0-9][A-Za-z0-9_+-]*(?:\.[A-Za-z0-9][A-Za-z0-9_+-]*)*$"
 )
+# Instances are frozen and every one was validated when it was made, so an
+# instance handed to a validator is taken as it is instead of being validated
+# again, which re-hashed retained CWL sources on every use of a contract.
 _STRICT_MODEL_CONFIG = ConfigDict(
     extra="forbid",
     frozen=True,
-    revalidate_instances="always",
+    revalidate_instances="never",
     strict=True,
     validate_default=True,
 )
@@ -45,7 +47,11 @@ ArtifactId = Annotated[
 
 
 class _StrictFrozenModel(BaseModel):
-    """Strict value model; ``model_construct`` remains a trusted-only escape hatch."""
+    """Strict value model; ``model_construct`` is a trusted-only escape hatch.
+
+    An instance made with ``model_construct`` is not validated, and since
+    instances are not validated again it stays unvalidated wherever it goes.
+    """
 
     model_config = _STRICT_MODEL_CONFIG
 
@@ -55,13 +61,17 @@ class _StrictFrozenModel(BaseModel):
         update: Mapping[str, Any] | None = None,
         deep: bool = False,
     ) -> Self:
-        validated = type(self).model_validate(self)
-        values = validated.model_dump(mode="python", round_trip=True)
-        if deep:
-            values = deepcopy(values)
-        if update is not None:
+        """Copy; an update is validated like a new instance, so it cannot break the field rules."""
+
+        if update:
+            values = self.model_dump(mode="python", round_trip=True)
             values.update(update)
-        return type(self).model_validate(values)
+            return type(self).model_validate(values)
+        # A model that is validated again whenever it is passed in (the output
+        # collector's) is validated when copied too; for the others this
+        # returns at once.
+        type(self).model_validate(self)
+        return super().model_copy(deep=deep)
 
 
 class ArtifactContainer(StrEnum):

@@ -16,10 +16,8 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
 from urllib.parse import unquote, urlsplit
 
-import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
-from bionodulo.nodes._strict_yaml import load_strict_yaml
 from bionodulo.nodes.contract._common import validate_source_uri
 from bionodulo.nodes.contract.artifacts import (
     ArtifactContainer,
@@ -545,6 +543,11 @@ def inspect_reference_document(
 
 
 def _parse_source(source_content: bytes | str) -> tuple[bytes, str, dict[str, Any]]:
+    # Imported on the first parse, not with the contract models.
+    import yaml  # type: ignore[import-untyped]
+
+    from bionodulo.nodes._strict_yaml import load_strict_yaml
+
     if isinstance(source_content, bytes):
         raw = source_content
         try:

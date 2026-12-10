@@ -1,4 +1,3 @@
-import ctypes
 import errno
 import fnmatch
 import hashlib
@@ -13,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any, BinaryIO, Final, Literal, Self, TypeAlias, cast
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from bionodulo.nodes.contract.artifacts import (
     ArtifactContainer,
@@ -21,6 +20,15 @@ from bionodulo.nodes.contract.artifacts import (
     Cardinality,
     _StrictFrozenModel,
 )
+
+
+
+class _CheckedFrozenModel(_StrictFrozenModel):
+    # The collector works on files a tool wrote and validates every spec and
+    # collected record it is handed again, so an instance made around the
+    # validators cannot steer it. These models are small, so unlike the rest of
+    # the contract they keep being validated wherever an instance is passed in.
+    model_config = ConfigDict(revalidate_instances="always")
 
 
 MAX_OUTPUT_SPECS: Final = 1_024
@@ -101,7 +109,7 @@ def _validate_relative_path(value: str, *, pattern: bool) -> str:
     return value
 
 
-class ExactCollector(_StrictFrozenModel):
+class ExactCollector(_CheckedFrozenModel):
     kind: Literal["exact"] = "exact"
     relative_path: str
 
@@ -111,7 +119,7 @@ class ExactCollector(_StrictFrozenModel):
         return _validate_relative_path(value, pattern=False)
 
 
-class GlobCollector(_StrictFrozenModel):
+class GlobCollector(_CheckedFrozenModel):
     kind: Literal["glob"] = "glob"
     pattern: str
     minimum: _GlobBound
@@ -131,7 +139,7 @@ class GlobCollector(_StrictFrozenModel):
         return self
 
 
-class StdoutCollector(_StrictFrozenModel):
+class StdoutCollector(_CheckedFrozenModel):
     kind: Literal["stdout"] = "stdout"
     relative_path: str
     maximum_bytes: _StdoutBound = _DEFAULT_STDOUT_BYTES
@@ -142,7 +150,7 @@ class StdoutCollector(_StrictFrozenModel):
         return _validate_relative_path(value, pattern=False)
 
 
-class DirectoryCollector(_StrictFrozenModel):
+class DirectoryCollector(_CheckedFrozenModel):
     kind: Literal["directory"] = "directory"
     relative_path: str
     maximum_entries: _DirectoryBound = _DEFAULT_DIRECTORY_ENTRIES
@@ -159,7 +167,7 @@ NonConditionalOutputCollector = Annotated[
 ]
 
 
-class ConditionalCollector(_StrictFrozenModel):
+class ConditionalCollector(_CheckedFrozenModel):
     kind: Literal["conditional"] = "conditional"
     condition_key: ArtifactId
     expected_value: _ConditionValue
@@ -179,12 +187,12 @@ OutputCollector = Annotated[
 ]
 
 
-class Utf8TextValidator(_StrictFrozenModel):
+class Utf8TextValidator(_CheckedFrozenModel):
     kind: Literal["utf8_text"] = "utf8_text"
     maximum_bytes: _ContentBound = _DEFAULT_CONTENT_BYTES
 
 
-class JsonValidator(_StrictFrozenModel):
+class JsonValidator(_CheckedFrozenModel):
     kind: Literal["json"] = "json"
     maximum_bytes: _ContentBound = _DEFAULT_CONTENT_BYTES
 
@@ -204,7 +212,7 @@ def _collector_container(collector: OutputCollector) -> ArtifactContainer:
     return ArtifactContainer.FILE
 
 
-class OutputSpec(_StrictFrozenModel):
+class OutputSpec(_CheckedFrozenModel):
     port_id: ArtifactId
     artifact_type: ArtifactId
     cardinality: Cardinality = Cardinality.ONE
@@ -243,7 +251,7 @@ class OutputSpec(_StrictFrozenModel):
         return self
 
 
-class ObjectIdentity(_StrictFrozenModel):
+class ObjectIdentity(_CheckedFrozenModel):
     device: _NonnegativeInt
     inode: _NonnegativeInt
     mode: _NonnegativeInt
@@ -252,7 +260,7 @@ class ObjectIdentity(_StrictFrozenModel):
     changed_time_ns: _NonnegativeInt
 
 
-class CollectedTreeEntry(_StrictFrozenModel):
+class CollectedTreeEntry(_CheckedFrozenModel):
     relative_path: str
     container: ArtifactContainer
     identity: ObjectIdentity
@@ -275,7 +283,7 @@ class CollectedTreeEntry(_StrictFrozenModel):
         return self
 
 
-class CollectedArtifact(_StrictFrozenModel):
+class CollectedArtifact(_CheckedFrozenModel):
     relative_path: str
     container: ArtifactContainer
     identity: ObjectIdentity
@@ -434,7 +442,7 @@ class CollectedArtifact(_StrictFrozenModel):
         return data
 
 
-class CollectedOutput(_StrictFrozenModel):
+class CollectedOutput(_CheckedFrozenModel):
     port_id: ArtifactId
     artifact_type: ArtifactId
     cardinality: Cardinality
@@ -458,7 +466,7 @@ class CollectedOutput(_StrictFrozenModel):
         return self.artifacts[0] if self.artifacts else None
 
 
-class CollectedOutputs(_StrictFrozenModel, Mapping[str, object]):
+class CollectedOutputs(_CheckedFrozenModel, Mapping[str, object]):
     manifest_schema_version: int | None = None
     outputs: tuple[CollectedOutput, ...]
 
@@ -630,6 +638,8 @@ def _watch_directory_mutations(fd: int) -> _DirectoryMutationWatch | None:
 
     if not sys.platform.startswith("linux"):
         return None
+    import ctypes
+
     watch_fd = -1
     try:
         library = ctypes.CDLL(None, use_errno=True)
@@ -1171,6 +1181,8 @@ def _create_stdout_artifact(
 
 
 def _link_anonymous_file(source_fd: int, parent_fd: int, name: str) -> None:
+    import ctypes
+
     try:
         library = ctypes.CDLL(None, use_errno=True)
         linkat = library.linkat

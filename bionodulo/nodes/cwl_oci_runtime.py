@@ -455,6 +455,7 @@ def bind_cwl_oci_node(spec: NodeSpec) -> type[CwlOciNode]:
         raise ValueError("OCI node factory differs from shared container adapter")
     if validated.execution_kind is not ExecutionKind.CONTAINER or not environment.is_fully_locked:
         raise ValueError("OCI node must have a fully locked container execution environment")
+    contract.verify_source()
     attributes: dict[str, object] = {
         "__module__": __name__,
         "CONTRACT_SPEC": validated,

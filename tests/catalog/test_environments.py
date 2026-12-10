@@ -1216,7 +1216,7 @@ def test_all_environment_models_use_the_strict_frozen_contract(model_name: str) 
     assert model.model_config["strict"] is True
     assert model.model_config["frozen"] is True
     assert model.model_config["extra"] == "forbid"
-    assert model.model_config["revalidate_instances"] == "always"
+    assert model.model_config["revalidate_instances"] == "never"
 
 
 def test_environment_extras_and_python_collection_coercions_are_rejected() -> None:
@@ -1230,7 +1230,7 @@ def test_environment_extras_and_python_collection_coercions_are_rejected() -> No
         executable_probe().model_copy(update={"version_arguments": "--version"})
 
 
-def test_environment_copy_and_construct_revalidate_nested_instances() -> None:
+def test_environment_copies_validate_updates_and_dumped_data_is_validated_again() -> None:
     invalid_probe = env.ExecutableProbe.model_construct(
         probe_id="samtools",
         locator="samtools",
@@ -1241,16 +1241,15 @@ def test_environment_copy_and_construct_revalidate_nested_instances() -> None:
     )
     valid = pixi_environment()
     forged = env.PixiEnvironment.model_construct(
-        **{
-            **valid.model_dump(mode="python"),
-            "executable_probes": (invalid_probe,),
-        }
+        **({name: getattr(valid, name) for name in env.PixiEnvironment.model_fields}
+           | {"executable_probes": (invalid_probe,)}),
     )
 
+    assert env.PixiEnvironment.model_validate(valid) is valid
     with pytest.raises(ValidationError):
-        env.PixiEnvironment.model_validate(forged)
+        env.PixiEnvironment.model_validate(forged.model_dump(mode="python"))
     with pytest.raises(ValidationError):
-        forged.model_copy()
+        forged.model_copy(update={"environment_id": "other"})
     with pytest.raises(ValidationError):
         valid.model_copy(update={"platforms": ()})
 

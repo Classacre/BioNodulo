@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from enum import StrEnum
+from functools import cached_property
 from typing import Annotated, Self
 
 from pydantic import Field, StringConstraints, field_validator, model_validator
@@ -354,6 +355,12 @@ class NodeSpec(_StrictFrozenModel):
         return projection
 
     def contract_digest(self) -> str:
+        return self._contract_digest
+
+    # A cached_property, unlike a private attribute, takes no part in equality,
+    # hashing or dumps; the spec is frozen, so the digest cannot go stale.
+    @cached_property
+    def _contract_digest(self) -> str:
         payload = canonical_json_bytes(self.contract_projection(), label="node contract projection")
         return "sha256:" + hashlib.sha256(payload).hexdigest()
 

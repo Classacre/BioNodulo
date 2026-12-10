@@ -181,6 +181,7 @@ def project_oci_catalog(report: dict[str, Any]) -> tuple[dict[str, Any], dict[st
             "descriptor": descriptor, "source_sha256": source_sha, "node_id": node_id,
         }
         contract = CwlOciContract.model_validate_json(json.dumps(record["contract"]))
+        contract.verify_source()
         if contract.source_sha256 != source_sha:
             raise ValueError(f"projection contract source differs from coverage: {descriptor}")
         resolution = record["resolution"]
