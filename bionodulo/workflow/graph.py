@@ -207,10 +207,11 @@ def upstream_nodes(
 
 
 def registry_class(registry: Any, node_type: Any) -> Any:
-    """The node class *registry* holds for *node_type*, or None."""
-    if registry is None or not isinstance(node_type, str) or not node_type:
+    """The node class *registry* holds for *node_type*, or None (also for a registry that cannot be asked)."""
+    lookup = getattr(registry, "get", None)
+    if not callable(lookup) or not isinstance(node_type, str) or not node_type:
         return None
-    return registry.get(node_type)
+    return lookup(node_type)
 
 
 class Link(NamedTuple):

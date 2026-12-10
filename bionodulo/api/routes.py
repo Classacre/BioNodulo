@@ -702,27 +702,29 @@ def run_refusal_error(refusal: RunRefusal) -> HTTPException:
 async def create_run(request: Request, body: RunCreateRequest) -> dict[str, Any]:
     """Submit a workflow for execution, or preview it when dry_run is true."""
     _require_execute_permission(request, body.workflow_id or body.workflow.get("id"))
-    queue = _get_queue(request)
-    settings = _get_settings(request)
-
     wf_name = body.workflow.get("name", body.name or "Untitled")
     run_id = new_run_id(str(wf_name))
     execution_options = {
         **({"target_nodes": body.target_nodes} if body.target_nodes else {}),
         **({"parameters": body.parameters} if body.parameters else {}),
     }
-    executor = queue.executor
-    # Validation may import node modules: keep it off the event loop. It reads
-    # the node classes from the registry the engine runs with.
+    # A workflow that cannot run is refused before anything else, also where
+    # no run queue is configured. The node classes come from the registry the
+    # engine runs with. Validation may import node modules: keep it off the
+    # event loop.
+    configured = app_state(request).run_queue
+    executor = configured.executor if configured is not None else None
     refusal = await asyncio.to_thread(
         validate_for_run,
         body.workflow,
-        getattr(executor, "registry", None),
-        check_semantics=executor.check_semantics,
+        getattr(executor, "registry", None) if executor is not None else _get_registry(request),
+        check_semantics=getattr(executor, "check_semantics", None),
         options=execution_options,
     )
     if refusal is not None:
         raise run_refusal_error(refusal)
+    queue = _get_queue(request)
+    settings = _get_settings(request)
     resume_checkpoint = _resolve_resume_checkpoint(settings, body.resume_checkpoint)
     if resume_checkpoint:
         execution_options["resume_checkpoint"] = resume_checkpoint
