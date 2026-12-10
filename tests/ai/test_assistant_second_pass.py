@@ -711,8 +711,9 @@ HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
     "ids that are numbers": (
         _workflow({**TEXT, "id": 1}, {**EMPTY_CMD, "id": 2},
                   edges=[{"id": "e1", "from": {"node": 1, "output": "value"}, "to": {"node": 2, "input": "command"}}]), SHAPE, True),
-    "ids that are the same once read as text": (_workflow({**TEXT, "id": "1"}, {**CMD, "id": 1}), SHAPE, True),
-    "an id used twice: the last node runs": (_workflow({**TEXT, "id": "x"}, {**CMD, "id": "x"}), SHAPE, True),
+    "ids that are the same once read as text: the executor refuses them": (
+        _workflow({**TEXT, "id": "1"}, {**CMD, "id": 1}), SHAPE, False),
+    "an id used twice: the executor refuses it": (_workflow({**TEXT, "id": "x"}, {**CMD, "id": "x"}), SHAPE, False),
     "an empty id: the executor refuses it (not a plain name)": (_workflow({**CMD, "id": ""}), SHAPE, False),
     "an id with space around it: the executor refuses it (not a plain name)": (
         _workflow(TEXT, {**EMPTY_CMD, "id": " cmd_1"},

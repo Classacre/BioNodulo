@@ -14,7 +14,6 @@ import tarfile
 import tempfile
 import uuid
 import time
-from dataclasses import replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -47,7 +46,7 @@ from bionodulo.core.events import EventHub
 from bionodulo.core.paths import (
     ensure_within,
     is_sensitive_workspace_path,
-    run_id_stem,
+    new_run_id,
     safe_child,
     safe_run_dir,
     sensitive_path_check,
@@ -75,9 +74,15 @@ from bionodulo.environments.store import (
 from bionodulo.manager.diagnostics import host_diagnostics, invalidate_host_diagnostics
 from bionodulo.nodes.builtin.workflow_enhancement import PauseResumeNode
 from bionodulo.manager.resolver import _resolve_workflow_async
-from bionodulo.workflow.graph import edge_source, edge_target, upstream_nodes
+from bionodulo.contract.preflight import PreflightReport
 from bionodulo.workflow.ui_nodes import is_ui_only
-from bionodulo.workflow.validation import ValidationResult, node_id_errors, validate_workflow
+from bionodulo.workflow.validation import (
+    RunRefusal,
+    preflight_facts,
+    validate_for_run,
+    validate_selection,
+    validate_workflow,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 logger = logging.getLogger(__name__)
@@ -644,109 +649,87 @@ async def workflow_validate(request: Request, body: ValidationRequest) -> dict[s
     )
 
 
-def _run_scope(workflow: dict[str, Any], target_nodes: list[str]) -> dict[str, Any]:
-    """The part of ``workflow`` a run of ``target_nodes`` executes: the targets and every node they read from.
-
-    The same part the executor plans (``WorkflowExecutor._upstream_closure``).
-    A target the workflow does not have refuses the run there, and here.
-    """
-    raw = workflow.get("nodes", [])
-    if isinstance(raw, dict):
-        ids = {str(key) for key in raw}
-    else:
-        ids = {str(node["id"]) for node in raw or [] if isinstance(node, dict) and node.get("id") is not None}
-    unknown = sorted(set(target_nodes) - ids)
-    if unknown:
-        raise ValueError(f"Unknown target node(s): {', '.join(unknown)}")
-    scope = set(target_nodes) | set(upstream_nodes(workflow, list(target_nodes)))
-    nodes: Any = (
-        {key: value for key, value in raw.items() if str(key) in scope}
-        if isinstance(raw, dict)
-        else [node for node in raw or [] if isinstance(node, dict) and str(node.get("id")) in scope]
-    )
-    edges = [
-        edge for edge in workflow.get("edges", []) or []
-        if edge_source(edge) in scope and edge_target(edge) in scope
-    ]
-    return {**workflow, "nodes": nodes, "edges": edges}
-
-
 def _validate_with_readiness(
     workflow: dict[str, Any], registry: Any, target_nodes: list[str] | None = None
 ) -> dict[str, Any]:
-    if not target_nodes:
-        result = validate_workflow(workflow, registry)
-    else:
-        try:
-            result = validate_workflow(_run_scope(workflow, target_nodes), registry)
-        except ValueError as exc:
-            result = ValidationResult(valid=False, errors=[str(exc)])
-        else:
-            # The engine refuses a node id that is no plain name before
-            # anything runs, wherever in the workflow that node is.
-            refused = [error for error in node_id_errors(workflow) if error not in result.errors]
-            if refused:
-                result = replace(result, valid=False, errors=[*refused, *result.errors])
-    return {
+    result, scope = validate_selection(workflow, registry, target_nodes or ())
+    report = PreflightReport.model_validate({
         "valid": result.valid,
         "errors": result.errors,
         "warnings": result.warnings,
         "sorted_node_order": result.sorted_node_order,
         "semantics": result.semantics,
+        "node_errors": result.node_errors,
+        "graph_errors": result.graph_errors,
         "environment": _environment_readiness(workflow, registry),
-    }
+        "preflight": preflight_facts(scope if scope is not None else workflow, registry, result.sorted_node_order),
+    })
+    return report.model_dump(mode="json", exclude_unset=True)
 
 
 # ---------------------------------------------------------------------------
 # Runs / Execution
 # ---------------------------------------------------------------------------
 
-def _generate_run_id(workflow_name: str) -> str:
-    """Generate a human-readable run ID.
+def run_refusal_error(refusal: RunRefusal) -> HTTPException:
+    """The answer to a run that :func:`validate_for_run` refused.
 
-    Format: {sanitized_workflow_name}_{YYYYMMDD}_{HHMMSS}_{short_uuid}
+    A workflow that is not valid is 422 with the errors by node; the other
+    refusals keep the 400 answers they have always had.
     """
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    short_uuid = uuid.uuid4().hex[:6]
-    return f"{run_id_stem(workflow_name)}_{ts}_{short_uuid}"
+    if refusal.kind == "invalid":
+        result = refusal.detail
+        return HTTPException(status_code=422, detail={
+            "message": "The workflow is not valid: fix these before running it",
+            "errors": result.errors,
+            "node_errors": result.node_errors,
+            "graph_errors": result.graph_errors,
+        })
+    if refusal.kind == "blocked":
+        return HTTPException(status_code=400, detail={
+            "message": "Generated registry definitions require an executable binding before running",
+            "blockers": refusal.detail,
+        })
+    if refusal.kind == "semantics":
+        return HTTPException(status_code=400, detail={
+            "message": "Workflow violates semantic contracts",
+            "semantics": refusal.detail.to_dict(),
+        })
+    return HTTPException(status_code=400, detail=refusal.detail)
 
 
 @router.post("/runs")
 async def create_run(request: Request, body: RunCreateRequest) -> dict[str, Any]:
     """Submit a workflow for execution, or preview it when dry_run is true."""
     _require_execute_permission(request, body.workflow_id or body.workflow.get("id"))
-    from bionodulo.nodes.registry_catalog import registry_execution_blockers
-
-    blockers = registry_execution_blockers(body.workflow)
-    if blockers:
-        raise HTTPException(status_code=400, detail={
-            "message": "Generated registry definitions require an executable binding before running",
-            "blockers": blockers,
-        })
-    queue = _get_queue(request)
-    settings = _get_settings(request)
-
     wf_name = body.workflow.get("name", body.name or "Untitled")
-    run_id = _generate_run_id(str(wf_name))
+    run_id = new_run_id(str(wf_name))
     execution_options = {
         **({"target_nodes": body.target_nodes} if body.target_nodes else {}),
         **({"parameters": body.parameters} if body.parameters else {}),
     }
-    executor = queue.executor
-    try:
-        semantics = executor.check_semantics(body.workflow, execution_options)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if not semantics.ok:
-        raise HTTPException(status_code=400, detail={
-            "message": "Workflow violates semantic contracts",
-            "semantics": semantics.to_dict(),
-        })
+    # A workflow that cannot run is refused before anything else, also where
+    # no run queue is configured. The node classes come from the registry the
+    # engine runs with. Validation may import node modules: keep it off the
+    # event loop.
+    configured = app_state(request).run_queue
+    executor = configured.executor if configured is not None else None
+    refusal = await asyncio.to_thread(
+        validate_for_run,
+        body.workflow,
+        getattr(executor, "registry", None) if executor is not None else _get_registry(request),
+        check_semantics=getattr(executor, "check_semantics", None),
+        options=execution_options,
+    )
+    if refusal is not None:
+        raise run_refusal_error(refusal)
+    queue = _get_queue(request)
+    settings = _get_settings(request)
     resume_checkpoint = _resolve_resume_checkpoint(settings, body.resume_checkpoint)
     if resume_checkpoint:
         execution_options["resume_checkpoint"] = resume_checkpoint
     if body.dry_run:
-        preview = await executor.dry_run(
+        preview = await queue.executor.dry_run(
             run_id=run_id,
             workflow=body.workflow,
             options=execution_options,
@@ -903,7 +886,7 @@ async def evaluate_workflow_triggers(request: Request, body: WorkflowTriggerEval
         runner = WorkflowTriggerRunner(
             trigger_dir=trigger_dir,
             queue=_get_queue(request),
-            run_id_factory=lambda workflow, trigger: _generate_run_id(
+            run_id_factory=lambda workflow, trigger: new_run_id(
                 str(workflow.get("name") or trigger.get("target_workflow") or "triggered_workflow")
             ),
         )

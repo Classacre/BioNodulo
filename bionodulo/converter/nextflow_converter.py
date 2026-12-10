@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections import deque
 from pathlib import Path
 from typing import Any
 
 from bionodulo.converter.edge_utils import (
-    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes,
-    refuse_unsupported_steps, step_name, node_outputs, validate_edge_ports,
+    executable_edges, executable_nodes, refuse_unsupported_steps, step_name, node_outputs, validate_edge_ports,
 )
+from bionodulo.workflow.graph import edge_source, topological_order, edge_source_port, edge_target, edge_target_port
 from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_option_widgets, with_catalogue_ports
 from bionodulo.converter.roundtrip import restore_workflow_source, stamp_workflow_source
 
@@ -149,7 +148,7 @@ def export_to_nextflow(
             lines.append(f"    params.{process_names[nid]}_input = {_groovy_string(input_path)}")
         lines.append(f"    {var} = Channel.fromPath(params.{process_names[nid]}_input)")
 
-    for node_id in _topological_sort_nf(nodes, incoming):
+    for node_id in topological_order(nodes, edges):
         process_name = _sanitize_process_name(node_id)
         inc = incoming[node_id]
         if inc:
@@ -454,26 +453,6 @@ def _parse_workflow_block(content: str) -> dict[str, Any]:
             calls[-1]["output_channel"] = assign_match.group(1)
     return {"calls": calls}
 
-
-def _topological_sort_nf(
-    nodes: dict[str, dict[str, Any]],
-    incoming: dict[str, list[dict[str, Any]]],
-) -> list[str]:
-    in_degree = {nid: len(incoming[nid]) for nid in nodes}
-    queue = deque(nid for nid, deg in in_degree.items() if deg == 0)
-    order: list[str] = []
-    while queue:
-        nid = queue.popleft()
-        order.append(nid)
-        for other_nid in nodes:
-            for edge in incoming.get(other_nid, []):
-                if edge_source(edge) == nid:
-                    in_degree[other_nid] -= 1
-                    if in_degree[other_nid] == 0:
-                        queue.append(other_nid)
-    if len(order) != len(nodes):
-        return list(nodes.keys())
-    return order
 
 
 def _nextflow_process_to_node_type(proc_name: str, script: str) -> str:

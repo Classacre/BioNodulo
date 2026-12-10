@@ -13,6 +13,8 @@ from bionodulo.environments.plan import (
 from scripts.audit_template_environment_locks import (
     audit_template_environment_locks,
     format_report,
+    gate_problems,
+    main,
 )
 
 SAMTOOLS = WorkflowEnvironmentPlan(default_packages=("samtools",))
@@ -178,3 +180,38 @@ def test_audit_requires_every_named_environment_in_the_same_lock(tmp_path: Path)
     report = audit_template_environment_locks(templates, locks, MultiRegistry())
     assert report.ok is True
     assert report.records[0].environment_names == ("default", "manta")
+
+
+def test_a_known_failure_is_accepted_only_while_it_still_fails(tmp_path: Path, capsys: Any) -> None:
+    templates = tmp_path / "templates"
+    locks = tmp_path / "locks"
+    templates.mkdir()
+    locks.mkdir()
+    _write_template(templates / "known.json", "unknown")
+    _write_template(templates / "base.json", "note")
+    arguments = ["--templates-dir", str(templates), "--locks-dir", str(locks)]
+
+    assert main(arguments) == 1
+    assert main([*arguments, "--known-failure", "known.json"]) == 0
+    assert "only the known failures remain (known.json)" in capsys.readouterr().err
+
+    _write_template(templates / "regressed.json", "unknown")
+    assert main([*arguments, "--known-failure", "known.json"]) == 1
+    assert "gate: regressed.json has no usable environment lock" in capsys.readouterr().err
+
+    (templates / "regressed.json").unlink()
+    _write_template(templates / "known.json", "note")
+    assert main([*arguments, "--known-failure", "known.json"]) == 1
+    assert "known.json is listed as a known failure but passes" in capsys.readouterr().err
+
+
+def test_the_gate_has_the_same_verdict_as_the_report_without_known_failures(tmp_path: Path) -> None:
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    assert gate_problems(audit_template_environment_locks(templates, tmp_path, StubRegistry())) == [
+        "no JSON workflow templates were found"
+    ]
+    _write_template(templates / "unknown.json", "unknown")
+    report = audit_template_environment_locks(templates, tmp_path, StubRegistry())
+    assert report.ok is False
+    assert gate_problems(report) == ["unknown.json has no usable environment lock"]

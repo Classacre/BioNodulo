@@ -1,76 +1,30 @@
-# Local environments, dependencies and caches (including nested tool locks).
-**/.git/
-**/.venv/
-**/venv/
-**/node_modules/
-**/.pixi/
+# The only image built with this repository root as its context is the cloud
+# worker (infrastructure/docker/Dockerfile.worker in the website repository).
+# Admit exactly what it copies: the Pixi manifest and lock, pyproject.toml, the
+# bionodulo package and the synthetic template inputs that runs read.
+*
+!pixi.toml
+!pixi.lock
+!pyproject.toml
+!bionodulo/
+!templates/data/
+
+# Never local caches, compiled files, secrets or scratch files inside those.
 **/__pycache__/
-**/.pytest_cache/
-**/.ruff_cache/
-**/.mypy_cache/
 **/*.py[cod]
-**/*.egg-info/
-**/*.log
-**/*.tsbuildinfo
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
 **/.env
 **/.env.*
+**/*.log
 **/.tmp*
 **/*.tmp
 **/*.bak
 
-# Local workflow state and generated output.
-runs/
-cache/
-workspace/
-envs/
-environments/
-output/
-artifacts/
-best_so_far/
-r_plot/
-
-# Bundle only the public fixture data used by the application. An arbitrary
-# local dataset under data/ must not enter an image through COPY data/.
-data/*
-!data/constructs.tsv
-!data/egfp_u55762.fasta
-!data/glori/
-data/glori/*
-!data/glori/GSM6432590_293T-mRNA-1_35bp_m2.totalm6A.FDR.csv.gz
-!data/glori/GSM6432591_293T-mRNA-2_35bp_m2.totalm6A.FDR.csv.gz
-!data/glori/GSM6432592_293T-UN_expression.csv.gz
-!data/hsapiens_codon_usage.tsv
-!data/il12b_nm002187.fasta
-!data/insulin_nm000207.fasta
-!data/luc_m15077.fasta
-!data/openvaccine/
-data/openvaccine/*
-!data/openvaccine/RYOS1_50C_0000.rdat
-!data/openvaccine/RYOS1_MG50_0000.rdat
-!data/openvaccine/RYOS1_MGPH_0000.rdat
-!data/openvaccine/RYOS_FULL_23Jul2021.json
-!data/rbd_nc045512_22517_23185.fasta
-!data/samples.csv
-!data/wt1_nm000378.fasta
-
-# Non-runtime repository content.
-.github/
-.devcontainer/
-desktop/
-mcp/
-tests/
-reports/
-notebooks/
-.worktrees/
-.superpowers/
-docs/
-examples/*
-!examples/workflows/
-!examples/workflows/**
-
-# Build the editor from source in the frontend stage.
-web/dist/
-web/test-results/
-web/playwright-report/
-web/.next/
-uv.lock
+# The bio.tools catalogue serves only the editor's registry panel: the worker
+# refuses those node types by their id alone. The ledger is build provenance.
+# catalog.lock.json and the node manifests stay, because the image recomputes
+# its catalogue digest from them.
+bionodulo/nodes/generated/biotools_catalog.sqlite.gz
+bionodulo/nodes/generated/baseline-ledger.json

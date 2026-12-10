@@ -685,6 +685,28 @@ def test_galaxy_export_preserves_frontend_shaped_edges() -> None:
     }
 
 
+def test_galaxy_export_carries_a_link_into_a_string_parameter() -> None:
+    """The editor marks a linked parameter by its link alone (no ui.promotedInputs)."""
+    from bionodulo.nodes.registry import NodeRegistry
+
+    workflow = {
+        "nodes": [
+            {"id": "qc", "type": "fastqc", "params": {}},
+            {"id": "summary", "type": "multiqc", "params": {"title": "stored"}},
+        ],
+        "edges": [
+            {"id": "e1", "from": {"node": "qc", "output": "report_dir"}, "to": {"node": "summary", "input": "reports"}},
+            {"id": "e2", "from": {"node": "qc", "output": "report_dir"}, "to": {"node": "summary", "input": "title"}},
+        ],
+    }
+
+    exported = json.loads(export_to_galaxy(workflow, catalogue=NodeRegistry.create_isolated().object_info()))
+    summary_step = next(step for step in exported["steps"].values() if step["label"] == "summary")
+
+    assert summary_step["input_connections"]["title"] == {"id": 1, "output_name": "report_dir"}
+    assert summary_step["inputs"] == []
+
+
 def test_snakemake_export_derives_outputs_from_frontend_node_info() -> None:
     exported = export_to_snakemake(_frontend_node_info_output_workflow())
 

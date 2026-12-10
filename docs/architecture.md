@@ -38,6 +38,27 @@ types and checks connections and execution readiness. The queue delegates to
 the executor, which stages inputs, selects environments, executes nodes and
 records outputs. WebSocket events carry progress back to the editor.
 
+### One graph reading, one check before a run
+
+Every layer reads a workflow's links and order through
+`bionodulo/workflow/graph.py`: `edge_ref` accepts every link shape a workflow
+writes, `topological_order` is the only ordering, and `WorkflowGraph` is the
+view validation and the semantic check share. The bodies of loop and
+try/catch nodes are found once, in `bionodulo/workflow/control_flow.py`; a
+link from a body back into its control node is the next round's state, not a
+cycle.
+
+`validate_workflow` (`bionodulo/workflow/validation.py`) reports each error
+as text in `errors` and, with a stable code, in `node_errors` (by node id) or
+`graph_errors`; the codes are listed at the head of that module and in the
+contract (`ValidationErrorCode`). `POST /api/runs` calls `validate_for_run`
+before anything is queued, for a run and for a dry run, with the same
+validation as `POST /api/workflow/validate`: a workflow that is not valid is
+answered 422 with `errors`, `node_errors` and `graph_errors`, and the queue
+never sees it. A node id that cannot name a folder, a registry definition and
+a broken data contract keep their 400 answers. The assistant's `run_workflow`
+uses the same check.
+
 Local execution, HPC submission and cloud workers have different runtime
 requirements. The shared editor mode serves catalog and editing endpoints
 without creating a local execution queue or loading user custom-node code.

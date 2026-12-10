@@ -114,6 +114,10 @@ async def test_run_workflow_refuses_an_invalid_graph_without_queueing(tmp_path: 
 
     assert result["status"] == "error"
     assert "validation_errors" in result["result"]
+    # The same check and the same errors by node as POST /api/runs.
+    assert result["result"]["node_errors"] == {
+        "n1": [{"code": "unregistered_type", "message": "Node 'n1' uses unregistered type 'does_not_exist'"}]
+    }
     assert submitted == []
 
     # With them off (the default), nothing is queued either way: a type the app does not have is

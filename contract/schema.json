@@ -999,6 +999,31 @@
       "title": "GpuNode",
       "type": "object"
     },
+    "GraphError": {
+      "additionalProperties": false,
+      "description": "One error of the workflow as a whole.",
+      "examples": [
+        {
+          "code": "cycle",
+          "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}"
+        }
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ValidationErrorCode"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "GraphError",
+      "type": "object"
+    },
     "HealthInfo": {
       "additionalProperties": false,
       "description": "The answer of GET /api/health: the backend is up, and which release it runs.",
@@ -1296,6 +1321,46 @@
       "title": "MeTeam",
       "type": "object"
     },
+    "NodeError": {
+      "additionalProperties": false,
+      "description": "One error of one node. A node inside a subgraph reports on its subgraph node.",
+      "examples": [
+        {
+          "code": "missing_required_input",
+          "input": "reads",
+          "message": "Node 'fastqc' (fastqc) missing required input 'reads'"
+        }
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ValidationErrorCode"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The input concerned, for the two missing_required codes.",
+          "title": "Input"
+        },
+        "message": {
+          "description": "The same text as the entry of errors.",
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "NodeError",
+      "type": "object"
+    },
     "NodeEventPayload": {
       "additionalProperties": true,
       "description": "Payload of a node event in a cloud run's event log: the engine's fields plus the node's name.",
@@ -1563,7 +1628,7 @@
       ],
       "properties": {
         "execution_node_ids": {
-          "description": "The nodes that execute, in run order (no notes, reroutes or frames).",
+          "description": "The nodes that execute, in run order (no notes or frames).",
           "items": {
             "type": "string"
           },
@@ -1605,29 +1670,60 @@
       "examples": [
         {
           "environment": {
-            "id": "env-3f9a1c2b7d4e",
+            "id": "b3652c3f60039c6f",
             "lock_available": true,
             "packages": [
-              "fastqc"
+              "fastqc",
+              "multiqc"
             ]
           },
           "errors": [],
+          "graph_errors": [],
+          "node_errors": {},
           "preflight": {
             "execution_node_ids": [
               "reads",
-              "fastqc"
+              "fastqc",
+              "report"
             ],
             "gpu_nodes": [],
             "requires_gpu": false,
             "reserved_node_types": []
           },
-          "semantics": {},
+          "semantics": {
+            "checks": [],
+            "evidence_basis": {
+              "artifact_contents": "not_inspected",
+              "binary_identity": "not_inspected",
+              "edge_states": "declared_postconditions"
+            },
+            "node_states": {
+              "fastqc": {},
+              "reads": {},
+              "report": {}
+            },
+            "ok": true,
+            "scope": "static declared contracts only; file contents and binary identity are not inspected here. Successful artifact-validation nodes emit separate runtime evidence",
+            "suggestions": [],
+            "verification": "unverified",
+            "violations": [],
+            "warnings": [
+              "node 'reads' (type input_file) has no semantic contract; its data state is unknown",
+              "node 'fastqc' (type fastqc) has no semantic contract; its data state is unknown",
+              "node 'report' (type multiqc) has no semantic contract; its data state is unknown"
+            ]
+          },
           "sorted_node_order": [
             "reads",
-            "fastqc"
+            "fastqc",
+            "report"
           ],
           "valid": true,
-          "warnings": []
+          "warnings": [
+            "node 'reads' (type input_file) has no semantic contract; its data state is unknown",
+            "node 'fastqc' (type fastqc) has no semantic contract; its data state is unknown",
+            "node 'report' (type multiqc) has no semantic contract; its data state is unknown"
+          ]
         }
       ],
       "properties": {
@@ -1640,6 +1736,25 @@
           },
           "title": "Errors",
           "type": "array"
+        },
+        "graph_errors": {
+          "description": "The errors that concern no single node; absent from a backend that does not sort them yet.",
+          "items": {
+            "$ref": "#/$defs/GraphError"
+          },
+          "title": "Graph Errors",
+          "type": "array"
+        },
+        "node_errors": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/NodeError"
+            },
+            "type": "array"
+          },
+          "description": "The errors by node id; absent from a backend that does not sort them yet.",
+          "title": "Node Errors",
+          "type": "object"
         },
         "preflight": {
           "anyOf": [
@@ -3011,6 +3126,36 @@
       ],
       "title": "UploadKey",
       "type": "object"
+    },
+    "ValidationErrorCode": {
+      "description": "What kind of error validation found; the editor marks nodes by it.",
+      "enum": [
+        "missing_required_input",
+        "missing_required_value",
+        "unregistered_type",
+        "unknown_port",
+        "invalid_node_id",
+        "duplicate_node_id",
+        "empty_node",
+        "invalid_node",
+        "missing_node_id",
+        "missing_type",
+        "invalid_type",
+        "invalid_node_values",
+        "unknown_parameter",
+        "cycle",
+        "missing_subgraph_workflow",
+        "invalid_subgraph_port",
+        "semantic_violation",
+        "invalid_nodes",
+        "invalid_edges",
+        "invalid_parameter",
+        "unknown_node",
+        "unknown_target_node",
+        "subgraph_too_deep"
+      ],
+      "title": "ValidationErrorCode",
+      "type": "string"
     },
     "Workflow": {
       "additionalProperties": true,

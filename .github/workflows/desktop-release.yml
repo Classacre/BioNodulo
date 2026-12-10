@@ -16,6 +16,11 @@ on:
         description: "Release tag, e.g. desktop-v0.1.0-alpha.13. Created if absent."
         required: true
         type: string
+      web_artifact:
+        description: "Name of an editor build (web/dist) uploaded earlier in the calling run; built here when empty."
+        required: false
+        type: string
+        default: ""
   push:
     tags: ["desktop-v*"]
   workflow_dispatch:
@@ -31,10 +36,14 @@ permissions:
   contents: write
 
 jobs:
-  # The web SPA (web/dist) is platform-independent, so build it ONCE here where
-  # the Linux-generated web/package-lock.json is in sync with `npm ci`. The
-  # per-OS jobs download it — avoids the cross-platform `npm ci` optional-dep
-  # drift (utf-8-validate) and rebuilding the SPA four times.
+  # The web SPA (web/dist) is platform-independent, so build it ONCE on Linux,
+  # where the Linux-generated web/package-lock.json is in sync with `npm ci`.
+  # The per-OS jobs download it — avoids the cross-platform `npm ci`
+  # optional-dep drift (utf-8-validate) and rebuilding the SPA four times.
+  # Called from ci.yml, the run already holds the tested build (web_artifact)
+  # and its node index check, so this job only verifies the release source.
+  # Its own build is uploaded under another name: one run cannot hold two
+  # artifacts of the same name.
   build-web:
     runs-on: ubuntu-22.04
     steps:
@@ -51,22 +60,27 @@ jobs:
       # generated node index, so a stale one would ship nodes that are missing
       # or out of date. Every installer job below needs this one.
       - uses: actions/setup-python@v5
+        if: inputs.web_artifact == ''
         with:
           python-version: "3.12"
           cache: pip
       - name: Check the generated node index
+        if: inputs.web_artifact == ''
         run: |
           python -m pip install -e ".[dev]"
           python scripts/gen_node_index.py --check
       - name: Build web SPA
+        if: inputs.web_artifact == ''
         working-directory: web
         run: |
           npm ci
           npm run build
       - uses: actions/upload-artifact@v4
+        if: inputs.web_artifact == ''
         with:
-          name: web-dist
+          name: desktop-web-dist
           path: web/dist
+          if-no-files-found: error
 
   build:
     needs: build-web
@@ -107,12 +121,12 @@ jobs:
       - name: Download prebuilt web SPA
         uses: actions/download-artifact@v4
         with:
-          name: web-dist
+          name: ${{ inputs.web_artifact || 'desktop-web-dist' }}
           path: web/dist
 
       - name: Install desktop tooling
         working-directory: desktop
-        run: npm install
+        run: npm ci
 
       - name: Stage backend + python + uv + icons
         working-directory: desktop
@@ -182,7 +196,8 @@ jobs:
           # would only surface later as an opaque notarization rejection.
           test "$signed" -gt 0
 
-      - uses: tauri-apps/tauri-action@v0
+      # Pinned to a commit: this step holds the updater and Apple signing keys.
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Updater signing (required for createUpdaterArtifacts).
