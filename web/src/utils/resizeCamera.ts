@@ -117,11 +117,24 @@ export function cameraAfterResize({ before, after, camera, windowResized, shown,
   const dy = keepInSpan(spansAlong('y', onCanvas, free, obstacles), free.y, free.y + free.height);
   moved = { ...moved, x: moved.x + dx, y: moved.y + dy };
 
-  // The corner overlays give way to what the person works on themselves
-  // (features/layout/canvasOverlays.ts): only the edges count here.
-  const edgesOnly = (cover: FrameCover): FrameCover => ({ ...cover, corners: [] });
-  if (!focus || !inFreeArea(freeArea(edgesOnly(before.cover)), boxOnCanvas(focus, camera))) return moved;
-  const cover = edgesOnly(after.cover);
+  // What changed is what can cover it: across, a panel; down, the console.
+  // (The corner overlays give way to it themselves, features/layout/canvasOverlays.ts,
+  // and the island along the bottom was there before.)
+  const across = before.cover.width !== after.cover.width || before.origin.x !== after.origin.x
+    || before.cover.edges.left !== after.cover.edges.left || before.cover.edges.right !== after.cover.edges.right;
+  const down = before.cover.height !== after.cover.height || before.origin.y !== after.origin.y;
+  const changed = (cover: FrameCover): FrameCover => ({
+    ...cover,
+    corners: [],
+    edges: {
+      top: 0,
+      left: across ? cover.edges.left : 0,
+      right: across ? cover.edges.right : 0,
+      bottom: down ? cover.edges.bottom : 0,
+    },
+  });
+  if (!focus || !inFreeArea(freeArea(changed(before.cover)), boxOnCanvas(focus, camera))) return moved;
+  const cover = changed(after.cover);
   const now = boxOnCanvas(focus, moved);
   if (inFreeArea(freeArea(cover), now)) return moved;
   const fits = (ratio: number) => {
@@ -131,5 +144,6 @@ export function cameraAfterResize({ before, after, camera, windowResized, shown,
   const ratio = fits(FIT_ALL.padding) ? FIT_ALL.padding : fits(0) ? 0 : null;
   if (ratio === null) return moved;
   const target = revealCamera(cover, moved, focus, minZoom, ratio);
-  return target && target.zoom === moved.zoom ? target : moved;
+  if (!target || target.zoom !== moved.zoom) return moved;
+  return { x: across ? target.x : moved.x, y: down ? target.y : moved.y, zoom: moved.zoom };
 }

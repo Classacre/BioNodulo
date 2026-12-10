@@ -158,6 +158,13 @@ describe('the view when the canvas changes', () => {
     expect(shown.x + shown.width).toBeGreaterThan(1016 - fitPadding(cover({ width: 1016 }), 0.1).right - 2);
   });
 
+  it('moves a selection out from under a panel only across: one low beside the island stays as low', () => {
+    const low = box(1000, 640);
+    const moved = run(frame(cover()), frame(cover({ width: 1016 })), { focus: low, shown: [low] });
+    expect(moved.y).toBe(camera.y);
+    expect(boxOnCanvas(low, moved).x + 220).toBeLessThanOrEqual(1016);
+  });
+
   it('leaves the view alone for a selection that was not in sight before', () => {
     expect(run(frame(cover()), frame(cover({ width: 1016 })), { focus: box(3000, 300), shown: [] })).toEqual(camera);
   });
