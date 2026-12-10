@@ -4,18 +4,15 @@
 // when the canvas left beside the panel does not show it. Loaded when a
 // press is first refused, not when the editor starts.
 
-import { getDefaultStore } from 'jotai';
 import i18n from '../../i18n';
 import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow } from '../../types';
+import { freeArea, inFreeArea, measureCanvasCover } from '../../utils/canvasFreeArea';
 import { openPanel } from '../layout/layoutActions';
-import { shellLayoutAtom } from '../layout/shellLayout';
 import { issueSubgraphTitles, issueViewId, type Issue } from './issuesStore';
 import { locateNode } from './locateNode';
 import { RUN_GATE_TOAST_ID } from './useRunGate';
 import '../../i18n/locales/en-surfaces/issues';
-
-const store = getDefaultStore();
 
 /** Makes the ports that need a link pulse once, so the eye finds them. */
 function pulseIssuePorts(): void {
@@ -29,7 +26,7 @@ function pulseIssuePorts(): void {
   });
 }
 
-/** How many frames the shell gets to lay out the opened panel (and the canvas to recentre in it) before the canvas is read. */
+/** How many frames the shell gets to lay out the opened panel (and the canvas to settle its view beside it) before the canvas is read. */
 const LAYOUT_FRAMES = 4;
 
 function afterFrames(count: number, then: () => void): void {
@@ -37,24 +34,19 @@ function afterFrames(count: number, then: () => void): void {
   else requestAnimationFrame(() => afterFrames(count - 1, then));
 }
 
-/** The part of the canvas no docked panel lies over, in the window's coordinates. */
-function openCanvas(): DOMRect | null {
-  const canvas = document.querySelector('.react-flow')?.getBoundingClientRect();
-  if (!canvas) return null;
-  const { left, right } = store.get(shellLayoutAtom).insets;
-  return new DOMRect(canvas.left + left, canvas.top, Math.max(0, canvas.width - left - right), canvas.height);
-}
-
-/** Whether the issue's node, or the subgraph node that holds it on the level shown, lies wholly in the open canvas. */
+/** Whether the issue's node, or the subgraph node that holds it on the level shown, lies wholly in the canvas's free area. */
 function inSight(issue: Issue): boolean {
-  const area = openCanvas();
+  const host = document.querySelector<HTMLElement>('.workflow-canvas-host');
+  const canvas = host?.getBoundingClientRect();
   const path = issue.path ?? [];
   const viewIds = [issueViewId(issue), ...path.map((_, index) => path.slice(0, index + 1).join('.')).reverse()];
   const drawn = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node'));
   const element = viewIds.map(id => drawn.find(node => node.dataset.id === id)).find(found => found !== undefined);
-  if (!area || !element) return false;
+  if (!host || !canvas || !element) return false;
   const box = element.getBoundingClientRect();
-  return box.width > 0 && box.left >= area.left && box.right <= area.right && box.top >= area.top && box.bottom <= area.bottom;
+  return box.width > 0 && inFreeArea(freeArea(measureCanvasCover(host)), {
+    x: box.left - canvas.left, y: box.top - canvas.top, width: box.width, height: box.height,
+  });
 }
 
 /**

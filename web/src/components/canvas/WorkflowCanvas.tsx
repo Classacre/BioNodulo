@@ -49,6 +49,8 @@ import { useRfGraph } from './hooks/useRfGraph';
 import { useConnections } from './hooks/useConnections';
 import { useCanvasActions } from './hooks/useCanvasActions';
 import { useCanvasCamera } from './hooks/useCanvasCamera';
+import { useCanvasResize } from './hooks/useCanvasResize';
+import { useCanvasOverlays } from './hooks/useCanvasOverlays';
 import { useCanvasMenu } from './hooks/useCanvasMenu';
 import { useCanvasPlacement } from './hooks/useCanvasPlacement';
 import { endOutsideTextSelection, useCanvasSelection, useCursorBroadcast } from './hooks/useCanvasPresence';
@@ -143,6 +145,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
     return saved ? { x: saved.x, y: saved.y, zoom: saved.scale } : DEFAULT_VIEWPORT;
   });
   const { fitView, frameWorkflow, focusNode, zoomToActualSize, setViewport, getViewport, screenToFlow, getViewportRect } = camera;
+  useCanvasResize({ hostRef, locked, framePending: camera.framePending, measuredBoxes: camera.measuredBoxes, selectedIds: selectedIdsRef });
   useFieldFocusGuard({ hostRef, locked });
   const connections = useConnections({
     view, objectInfo, outTypeByNodeOutput: graph.outTypeByNodeOutput, inTypeByNodeInput: graph.inTypeByNodeInput,
@@ -176,6 +179,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   }, []);
   const prefix = viewPrefix(view.path);
   const toolbarIds = selectedIds.filter(id => !isIOPanelNodeId(id, prefix));
+  useCanvasOverlays({ hostRef, selectedIds });
   // A subgraph level keeps a camera of its own; the tab's is its root level's.
   const onMoveEnd = useCallback((_: unknown, { x, y, zoom }: { x: number; y: number; zoom: number }) => {
     if (workflowId && view.path.length === 0) onViewportChange?.(workflowId, { x, y, scale: zoom });
