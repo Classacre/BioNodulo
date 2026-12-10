@@ -160,7 +160,8 @@ describe('the view when the canvas changes', () => {
 
   it('moves a selection out from under a panel only across: one low beside the island stays as low', () => {
     const low = box(1000, 640);
-    const moved = run(frame(cover()), frame(cover({ width: 1016 })), { focus: low, shown: [low] });
+    // Under the island band, it was not among the nodes wholly in sight, which a panel keeps whole.
+    const moved = run(frame(cover()), frame(cover({ width: 1016 })), { focus: low, shown: [] });
     expect(moved.y).toBe(camera.y);
     expect(boxOnCanvas(low, moved).x + 220).toBeLessThanOrEqual(1016);
   });
