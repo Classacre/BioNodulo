@@ -22,7 +22,6 @@ from bionodulo.nodes.contract.artifacts import (
 )
 
 
-
 class _CheckedFrozenModel(_StrictFrozenModel):
     # The collector works on files a tool wrote and validates every spec and
     # collected record it is handed again, so an instance made around the

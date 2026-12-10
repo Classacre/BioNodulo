@@ -506,7 +506,7 @@ def import_cwl(
     source_content_sha256: str | None = None,
     source_size_bytes: int | None = None,
 ) -> NodeSpec:
-    """Import one strict native CWL v1.2 ``CommandLineTool`` as a quarantined spec."""
+    """Import one strict native CWL v1.2 ``CommandLineTool`` as an unverified node contract."""
 
     from bionodulo.nodes.contract.model import (
         NodeIdentity,
