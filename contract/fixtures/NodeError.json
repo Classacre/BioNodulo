@@ -1,0 +1,5 @@
+{
+  "code": "missing_required_input",
+  "input": "reads",
+  "message": "Node 'fastqc' (fastqc) missing required input 'reads'"
+}

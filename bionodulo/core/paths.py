@@ -12,7 +12,9 @@ import re
 import stat
 import tempfile
 import unicodedata
+import uuid
 from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -260,6 +262,12 @@ def run_id_stem(name: str, limit: int = 30) -> str:
     folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     stem = "".join(c if c.isalnum() or c in "_-" else "_" for c in folded)[:limit]
     return stem.lstrip("_-") or "run"
+
+
+def new_run_id(workflow_name: str) -> str:
+    """A new run id: ``{name stem}_{YYYYMMDD}_{HHMMSS}_{6 hex}``, in UTC."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return f"{run_id_stem(workflow_name)}_{stamp}_{uuid.uuid4().hex[:6]}"
 
 
 def safe_run_dir(runs_root: Path, run_id: str) -> Path:

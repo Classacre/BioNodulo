@@ -1,26 +1,57 @@
 {
   "environment": {
-    "id": "env-3f9a1c2b7d4e",
+    "id": "b3652c3f60039c6f",
     "lock_available": true,
     "packages": [
-      "fastqc"
+      "fastqc",
+      "multiqc"
     ]
   },
   "errors": [],
+  "graph_errors": [],
+  "node_errors": {},
   "preflight": {
     "execution_node_ids": [
       "reads",
-      "fastqc"
+      "fastqc",
+      "report"
     ],
     "gpu_nodes": [],
     "requires_gpu": false,
     "reserved_node_types": []
   },
-  "semantics": {},
+  "semantics": {
+    "checks": [],
+    "evidence_basis": {
+      "artifact_contents": "not_inspected",
+      "binary_identity": "not_inspected",
+      "edge_states": "declared_postconditions"
+    },
+    "node_states": {
+      "fastqc": {},
+      "reads": {},
+      "report": {}
+    },
+    "ok": true,
+    "scope": "static declared contracts only; file contents and binary identity are not inspected here. Successful artifact-validation nodes emit separate runtime evidence",
+    "suggestions": [],
+    "verification": "unverified",
+    "violations": [],
+    "warnings": [
+      "node 'reads' (type input_file) has no semantic contract; its data state is unknown",
+      "node 'fastqc' (type fastqc) has no semantic contract; its data state is unknown",
+      "node 'report' (type multiqc) has no semantic contract; its data state is unknown"
+    ]
+  },
   "sorted_node_order": [
     "reads",
-    "fastqc"
+    "fastqc",
+    "report"
   ],
   "valid": true,
-  "warnings": []
+  "warnings": [
+    "node 'reads' (type input_file) has no semantic contract; its data state is unknown",
+    "node 'fastqc' (type fastqc) has no semantic contract; its data state is unknown",
+    "node 'report' (type multiqc) has no semantic contract; its data state is unknown"
+  ]
 }

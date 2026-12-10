@@ -486,7 +486,7 @@ def _level_node_id_problems(nodes_raw: Any) -> list[tuple[str, str, str]]:
     return problems
 
 
-def node_id_errors(workflow: dict[str, Any], *, _depth: int = 0) -> list[str]:
+def node_id_errors(workflow: dict[str, Any]) -> list[str]:
     """An error for each node, at every level, whose id cannot be the name of its folder.
 
     A node's id is the name of the folder it works in, inside its run's
@@ -497,10 +497,15 @@ def node_id_errors(workflow: dict[str, Any], *, _depth: int = 0) -> list[str]:
     :func:`validate_workflow`; levels deeper than ``MAX_SUBGRAPH_DEPTH``,
     which validation refuses, are checked when their own execution starts.
     """
+    return [issue.message for issue in _node_id_issues(workflow, 0)]
+
+
+def _node_id_issues(workflow: dict[str, Any], depth: int) -> list[Issue]:
+    """:func:`node_id_errors` as issues, each on the top-level node it concerns (a subgraph for its inner nodes)."""
     nodes_raw = workflow.get("nodes")
-    errors = [message for _node_id, _code, message in _level_node_id_problems(nodes_raw)]
-    if _depth >= MAX_SUBGRAPH_DEPTH:
-        return errors
+    issues = [Issue(node_id, code, message) for node_id, code, message in _level_node_id_problems(nodes_raw)]
+    if depth >= MAX_SUBGRAPH_DEPTH:
+        return issues
     if isinstance(nodes_raw, dict):
         nodes = [(node.get("id", key), node) for key, node in nodes_raw.items() if isinstance(node, dict)]
     elif isinstance(nodes_raw, list):
@@ -510,11 +515,11 @@ def node_id_errors(workflow: dict[str, Any], *, _depth: int = 0) -> list[str]:
     for node_id, node in nodes:
         inner = subgraph_inner_workflow(node) if _node_is_subgraph(node) else None
         if inner is not None:
-            errors.extend(
-                f"Subgraph '{printable_name(str(node_id))}': {error}"
-                for error in node_id_errors(inner, _depth=_depth + 1)
+            issues.extend(
+                Issue(str(node_id), issue.code, f"Subgraph '{printable_name(str(node_id))}': {issue.message}")
+                for issue in _node_id_issues(inner, depth + 1)
             )
-    return errors
+    return issues
 
 
 def _validate_subgraph_node(
@@ -742,6 +747,31 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
     return {**workflow, "nodes": nodes, "edges": edges}
 
 
+def validate_selection(
+    workflow: dict[str, Any], registry: Any, target_nodes: Iterable[str]
+) -> tuple[ValidationResult, dict[str, Any] | None]:
+    """Validate what a run of *target_nodes* executes (the whole workflow when there are none).
+
+    Returns the result and the part validated, None when a target is not in
+    the workflow. The engine refuses a node id that is no plain name before
+    anything runs, wherever in the workflow that node is, so those errors of
+    the whole workflow are part of the result.
+    """
+    targets = list(target_nodes)
+    if not targets:
+        return validate_workflow(workflow, registry), workflow
+    try:
+        scope = run_scope(workflow, targets)
+    except ValueError as exc:
+        report = _Report()
+        report.graph("unknown_target_node", str(exc))
+        return report.result([], {}), None
+    report, graph, sorted_order = _check_level(scope, registry, frozenset(), depth=0)
+    known = {issue.message for issue in report.issues}
+    report.issues[:0] = [issue for issue in _node_id_issues(workflow, 0) if issue.message not in known]
+    return _with_semantics(report, graph, sorted_order, scope, registry), scope
+
+
 class RunRefusal(NamedTuple):
     """Why a workflow is not queued.
 
@@ -760,7 +790,7 @@ def validate_for_run(
     workflow: dict[str, Any],
     registry: Any,
     *,
-    check_semantics: Callable[[dict[str, Any], dict[str, Any]], Any],
+    check_semantics: Callable[[dict[str, Any], dict[str, Any]], Any] | None,
     options: dict[str, Any] | None = None,
 ) -> RunRefusal | None:
     """The one check before a workflow is queued: None when it may run, else why not.
@@ -770,7 +800,8 @@ def validate_for_run(
     of ``options["target_nodes"]`` executes, with the run's
     ``options["parameters"]`` counted as defined. The data contracts are then
     checked once, by *check_semantics* (the engine's
-    ``WorkflowExecutor.check_semantics``), with the values the run will use.
+    ``WorkflowExecutor.check_semantics``), with the values the run will use;
+    without one (no engine at hand) they are not checked here.
     """
     from bionodulo.nodes.registry_catalog import registry_execution_blockers
 
@@ -791,10 +822,12 @@ def validate_for_run(
         report = _Report()
         report.graph("unknown_target_node", str(exc))
         return RunRefusal("invalid", report.result([], {}))
-    report, graph, sorted_order = _check_level(scope, registry, extra, depth=0)
+    report, _graph, sorted_order = _check_level(scope, registry, extra, depth=0)
     if report.issues:
         return RunRefusal("invalid", report.result(sorted_order, {}))
 
+    if check_semantics is None:
+        return None
     try:
         semantics = check_semantics(workflow, options)
     except ValueError as exc:

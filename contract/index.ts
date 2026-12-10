@@ -275,12 +275,53 @@ export interface GpuNode {
 
 /** What the website needs to admit a cloud run, computed from the node catalogue. */
 export interface PreflightFacts {
-  /** The nodes that execute, in run order (no notes, reroutes or frames). */
+  /** The nodes that execute, in run order (no notes or frames). */
   execution_node_ids: string[];
   requires_gpu: boolean;
   gpu_nodes: GpuNode[];
   /** Catalogue definitions that cannot execute. */
   reserved_node_types: string[];
+}
+
+/** What kind of error validation found; the editor marks nodes by it. */
+export type ValidationErrorCode =
+  | "missing_required_input"
+  | "missing_required_value"
+  | "unregistered_type"
+  | "unknown_port"
+  | "invalid_node_id"
+  | "duplicate_node_id"
+  | "empty_node"
+  | "invalid_node"
+  | "missing_node_id"
+  | "missing_type"
+  | "invalid_type"
+  | "invalid_node_values"
+  | "unknown_parameter"
+  | "cycle"
+  | "missing_subgraph_workflow"
+  | "invalid_subgraph_port"
+  | "semantic_violation"
+  | "invalid_nodes"
+  | "invalid_edges"
+  | "invalid_parameter"
+  | "unknown_node"
+  | "unknown_target_node"
+  | "subgraph_too_deep";
+
+/** One error of one node. A node inside a subgraph reports on its subgraph node. */
+export interface NodeError {
+  code: ValidationErrorCode;
+  /** The same text as the entry of errors. */
+  message: string;
+  /** The input concerned, for the two missing_required codes. */
+  input?: string | null;
+}
+
+/** One error of the workflow as a whole. */
+export interface GraphError {
+  code: ValidationErrorCode;
+  message: string;
 }
 
 /** The validation report of one workflow. */
@@ -293,6 +334,10 @@ export interface PreflightReport {
   environment: EnvironmentReadiness;
   /** Absent from a backend that does not compute these facts yet. */
   preflight?: PreflightFacts | null;
+  /** The errors by node id; absent from a backend that does not sort them yet. */
+  node_errors?: Record<string, NodeError[]>;
+  /** The errors that concern no single node; absent from a backend that does not sort them yet. */
+  graph_errors?: GraphError[];
 }
 
 // ---- editor_surface: The routes of the shared cloud editor: the one list both repositories derive their checks from.

@@ -16,7 +16,6 @@ import re
 import sys
 import tempfile
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -34,7 +33,7 @@ from bionodulo.core.credentials import (
     redact_tree,
     restore_masked,
 )
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, plain_name_problem, run_id_stem, safe_run_dir
+from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, new_run_id, plain_name_problem, safe_run_dir
 
 logger = logging.getLogger(__name__)
 
@@ -1503,26 +1502,24 @@ async def _get_run_history(ctx: ToolContext, limit: int | None = 10, **kwargs: A
 
 
 def _run_readiness(ctx: ToolContext, workflow: dict[str, Any], options: dict[str, Any]) -> dict[str, Any] | None:
-    """Why the workflow cannot be queued, or None. The same checks as a run started from the editor."""
-    from bionodulo.nodes.registry_catalog import registry_execution_blockers
-    from bionodulo.workflow.validation import validate_workflow
+    """Why the workflow cannot be queued, or None: the check of POST /api/runs (validate_for_run)."""
+    from bionodulo.workflow.validation import validate_for_run
 
-    validation = validate_workflow(workflow, ctx.registry)
-    if not validation.valid:
-        return {"error": "Workflow is invalid; fix these before running.", "validation_errors": validation.errors}
-    blockers = registry_execution_blockers(workflow)
-    if blockers:
+    refusal = validate_for_run(
+        workflow, ctx.registry, check_semantics=getattr(ctx.executor, "check_semantics", None), options=options,
+    )
+    if refusal is None:
+        return None
+    if refusal.kind == "invalid":
+        result = refusal.detail
+        return {"error": "Workflow is invalid; fix these before running.", "validation_errors": result.errors,
+                "node_errors": result.node_errors, "graph_errors": result.graph_errors}
+    if refusal.kind == "blocked":
         return {"error": "Generated registry definitions need an executable binding before running.",
-                "blockers": blockers}
-    check_semantics = getattr(ctx.executor, "check_semantics", None)
-    if check_semantics is not None:
-        try:
-            semantics = check_semantics(workflow, options)
-        except ValueError as exc:
-            return {"error": str(exc)}
-        if not semantics.ok:
-            return {"error": "Workflow violates semantic contracts.", "semantics": semantics.to_dict()}
-    return None
+                "blockers": refusal.detail}
+    if refusal.kind == "semantics":
+        return {"error": "Workflow violates semantic contracts.", "semantics": refusal.detail.to_dict()}
+    return {"error": refusal.detail}
 
 
 # --- What a person is shown before a run the assistant proposes ---------------
@@ -2145,8 +2142,7 @@ async def _run_workflow(
         return _run_proposal(workflow, found, workflow_id=workflow.get("id"), workflow_name=workflow.get("name"),
                              target_nodes=options.get("target_nodes"), force=bool(force))
     name = str(workflow.get("name") or "Untitled")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    run_id = f"{run_id_stem(name)}_{stamp}_{uuid.uuid4().hex[:6]}"
+    run_id = new_run_id(name)
     await queue.submit(
         workflow=workflow,
         run_id=run_id,
