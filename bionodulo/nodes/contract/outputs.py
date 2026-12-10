@@ -328,7 +328,7 @@ class CollectedArtifact(_CheckedFrozenModel):
         root_fd = _open_root(root)
         captured: _CapturedObject | None = None
         try:
-            if not _same_root_identity(_identity_from_stat(os.fstat(root_fd)), self.root_identity):
+            if _identity_from_stat(os.fstat(root_fd)) != self.root_identity:
                 raise OutputIdentityError("collected output root changed")
             try:
                 captured = _open_existing_artifact(
@@ -374,7 +374,7 @@ class CollectedArtifact(_CheckedFrozenModel):
         opened: BinaryIO | None = None
         primary_error = False
         try:
-            if not _same_root_identity(_identity_from_stat(os.fstat(root_fd)), self.root_identity):
+            if _identity_from_stat(os.fstat(root_fd)) != self.root_identity:
                 raise OutputIdentityError("collected output root changed")
             try:
                 captured = _open_existing_artifact(
@@ -590,10 +590,6 @@ def _identity_from_stat(value: os.stat_result) -> ObjectIdentity:
         modified_time_ns=value.st_mtime_ns,
         changed_time_ns=value.st_ctime_ns,
     )
-
-
-def _same_root_identity(left: ObjectIdentity, right: ObjectIdentity) -> bool:
-    return left == right
 
 
 def _kind_name(mode: int) -> str:
@@ -1349,14 +1345,14 @@ def _validate_count(
     count = len(artifacts)
     if spec.cardinality is Cardinality.ONE and count != 1:
         if count == 0 and not isinstance(spec.collector, GlobCollector):
-            path = _collector_relative_path(spec.collector)
+            path = _collector_label(spec.collector)
             raise MissingOutputError(f"output port '{spec.port_id}' path '{path}': missing required output")
         raise _path_error(spec.port_id, _collector_label(spec.collector), "cardinality requires exactly one artifact")
     if spec.cardinality is Cardinality.OPTIONAL_ONE and count > 1:
         raise _path_error(spec.port_id, _collector_label(spec.collector), "cardinality permits at most one artifact")
     if spec.cardinality is Cardinality.NONEMPTY_MANY and count == 0:
         if not isinstance(spec.collector, GlobCollector):
-            path = _collector_relative_path(spec.collector)
+            path = _collector_label(spec.collector)
             raise MissingOutputError(f"output port '{spec.port_id}' path '{path}': missing required output")
         raise _path_error(spec.port_id, _collector_label(spec.collector), "cardinality requires at least one artifact")
 
@@ -1374,10 +1370,6 @@ def _collector_label(collector: OutputCollector) -> str:
     if isinstance(concrete, GlobCollector):
         return concrete.pattern
     return concrete.relative_path
-
-
-def _collector_relative_path(collector: OutputCollector) -> str:
-    return _collector_label(collector)
 
 
 def _path_matches_glob_pattern(relative_path: str, pattern: str) -> bool:
