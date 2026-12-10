@@ -59,6 +59,13 @@
   pointer-events: none;
 }
 
+/* A room's first sync waits for an answer about this tab (also while another tab is on screen). */
+.wf-tab-question {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--warning);
+}
+
 /* A save that takes a while: a quiet pulsing dot, not the orange one. */
 .wf-tab-saving {
   flex: 0 0 auto;

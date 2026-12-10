@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkflowTabs, { type WorkflowTab } from '../components/layout/WorkflowTabs';
-import { cutAtStart, wholeTabScroll, type Span } from '../components/layout/tabStrip';
+import { cutAtStart, revealTab, wholeTabScroll, type Span } from '../components/layout/tabStrip';
 import { SAVED } from '../features/workflow/saveState';
 import { setLanguage } from '../i18n';
 
@@ -75,6 +75,26 @@ describe('where the tabs are against the strip', () => {
     expect(wholeTabScroll(VIEW, [{ left: 100, right: 220 }], -1)).toBe(0);
     expect(wholeTabScroll(VIEW, [{ left: 100, right: 220 }], 1)).toBe(0);
   });
+
+  it('brings a tab clear of the fade of the end it scrolls to, and a nudge brings the next tab along', () => {
+    const spans = [{ left: 100, right: 220 }, { left: 222, right: 342 }, { left: 580, right: 690 }, { left: 692, right: 812 }];
+    // The third tab ends 10 px inside the strip but under its 14 px fade: 4 px would bring it out, too little
+    // for a press; the fourth, the last, has no fade after it.
+    expect(wholeTabScroll(VIEW, spans, 1, 14)).toBe(812 - 700);
+    expect(wholeTabScroll(VIEW, spans.slice(0, 3), 1, 14)).toBe(0);
+    // Back: the second tab lies 8 px under the start's fade, a nudge, so the first comes in whole
+    // (it has no fade before it).
+    expect(wholeTabScroll(VIEW, [{ left: -30, right: 90 }, { left: 92, right: 212 }], -1, 14)).toBe(-130);
+    expect(wholeTabScroll(VIEW, [{ left: -30, right: 90 }, { left: 40, right: 160 }, { left: 162, right: 282 }], -1, 14)).toBe(-74);
+  });
+
+  it('keeps a tab being renamed wholly in view, its end first, clear of the fades', () => {
+    const spans = [{ left: 100, right: 220 }, { left: 600, right: 760 }, { left: 762, right: 900 }];
+    expect(revealTab(VIEW, spans, 1, 14)).toBe(760 - 686);
+    expect(revealTab(VIEW, spans, 2, 14)).toBe(200);
+    expect(revealTab(VIEW, spans, 0, 14)).toBe(0);
+    expect(revealTab(VIEW, [{ left: 50, right: 98 }, { left: 104, right: 200 }], 1, 14)).toBe(-10);
+  });
 });
 
 describe('a tab cut at the start of the strip', () => {
@@ -118,14 +138,16 @@ describe('the scroll buttons', () => {
     expect(left).toBeDisabled();
     expect(right).toBeEnabled();
     fireEvent.click(right);
-    // Tab 5 ends at 100 + 5 * 122 - 2 = 708: eight pixels bring it whole into view.
-    expect(scrollCalls).toEqual([8]);
+    // Tab 5 ends at 100 + 5 * 122 - 2 = 708, eight pixels past the strip: a press that moved
+    // only that far would seem to do nothing, so tab 6 comes in as well, clear of the 14 px
+    // fade of the strip's end: 830 - (700 - 14).
+    expect(scrollCalls).toEqual([144]);
 
     scrollTo(container, 60);
     expect(left).toBeEnabled();
     fireEvent.click(left);
     // Back to the start of the first tab, not 160 px into the middle of a name.
-    expect(scrollCalls).toEqual([8, -60]);
+    expect(scrollCalls).toEqual([144, -60]);
 
     scrollTo(container, COUNT * (TAB_WIDTH + GAP) - (VIEW.right - VIEW.left));
     expect(right).toBeDisabled();

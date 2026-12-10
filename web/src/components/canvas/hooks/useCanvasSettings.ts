@@ -95,7 +95,7 @@ export function useCanvasSettings(): CanvasSettings {
     : BackgroundVariant.Dots;
   const snapGrid = useMemo<[number, number]>(() => [gridSize, gridSize], [gridSize]);
   const hostStyle = useMemo(() => ({
-    ['--xy-node-border-radius-default' as string]: `${nodeRadius}px`,
+    ['--bio-node-radius' as string]: `${nodeRadius}px`,
     ['--bio-node-font-size' as string]: `${nodeFontSize}px`,
   }), [nodeRadius, nodeFontSize]);
 

@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkflowTabs, { type WorkflowTab } from '../components/layout/WorkflowTabs';
 import { SAVED, SAVING_MARK_DELAY_MS, type TabSave } from '../features/workflow/saveState';
 import { setLanguage } from '../i18n';
+import { collabUnansweredAtom } from '../state/collabSession';
 import { installTestCommands } from './helpers/commands';
 
 beforeEach(async () => {
@@ -161,6 +163,20 @@ describe('WorkflowTabs save marks', () => {
     expect(marked('Overtaken')).not.toBeNull();
     expect(screen.getByText('Refused').closest('.wf-tab')).toHaveAttribute('title', expect.stringContaining('this computer refused to store it'));
     expect(screen.getByText('Overtaken').closest('.wf-tab')).toHaveAttribute('title', expect.stringContaining('someone else saved a newer version'));
+  });
+
+  it('marks a tab whose room waits for an answer, also when it is not the tab on screen', () => {
+    getDefaultStore().set(collabUnansweredAtom, ['b']);
+    try {
+      renderTabs([tab('a', 'Open one'), tab('b', 'Asked about')], 0);
+      const asked = screen.getByRole('tab', { name: 'Asked about' });
+      expect(asked.querySelector('.wf-tab-question')).not.toBeNull();
+      expect(asked).toHaveAccessibleDescription('Answer needed');
+      expect(asked.closest('.wf-tab')).toHaveAttribute('title', expect.stringContaining('Answer needed'));
+      expect(screen.getByRole('tab', { name: 'Open one' }).querySelector('.wf-tab-question')).toBeNull();
+    } finally {
+      getDefaultStore().set(collabUnansweredAtom, []);
+    }
   });
 
   it('says where a stored tab is and since when', () => {

@@ -29,7 +29,8 @@
   --xy-node-background-color-default: var(--surface);
   --xy-node-color-default: var(--text);
   --xy-node-border-default: 1px solid var(--border);
-  --xy-node-border-radius-default: 8px;
+  /* The "Node corner radius" setting, set on the canvas host. */
+  --xy-node-border-radius-default: var(--bio-node-radius, 8px);
 
   --xy-handle-background-color-default: var(--surface);
   --xy-handle-border-color-default: var(--muted);
