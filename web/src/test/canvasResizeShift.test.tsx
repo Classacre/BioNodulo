@@ -111,8 +111,8 @@ describe('a panel docking beside the canvas', () => {
   it('moves a node it would cut back in, as far as the nodes on the other side leave room', async () => {
     const ref = await mount();
     moveHost({ width: 1016 });
-    // The node at 1100 would end at 1320 of 1016; the node at 40 leaves 40 px.
-    await waitFor(() => expect(ref.current!.canvas!.getViewport()).toEqual({ x: -40, y: 0, scale: 1 }));
+    // The node at 1100 would end at 1320 of 1016; the node at 40 leaves 28 px before it comes within 12 px of the edge.
+    await waitFor(() => expect(ref.current!.canvas!.getViewport()).toEqual({ x: -28, y: 0, scale: 1 }));
   });
 
   it('brings the selected node back beside the panel by the least pan, at the same zoom', async () => {
@@ -134,9 +134,10 @@ describe('a panel docking beside the canvas', () => {
     await waitFor(() => expect(ref.current!.canvas!.getViewport().x).not.toBe(0));
     const { x } = ref.current!.canvas!.getViewport();
     // In place would be x = -340, which cuts the node at 40 by 300 px; the
-    // view moves right by the room the node at 1100 leaves (it ends at 980 of 1036).
-    expect(x).toBe(-340 + 56);
-    expect(1100 + 220 + x).toBe(1036);
+    // view moves right by the room the node at 1100 leaves (it ends at 980 of
+    // 1036 and may come within 12 px of the edge).
+    expect(x).toBe(-340 + 44);
+    expect(1100 + 220 + x).toBe(1036 - 12);
   });
 
   it('leaves a locked view alone', async () => {

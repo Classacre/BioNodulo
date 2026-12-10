@@ -125,13 +125,21 @@ describe('the view when the canvas changes', () => {
   });
 
   it('moves a node the panel would cut at the right back in, by the least, as far as the left leaves room', () => {
-    // The node at flow x 1000 ends at canvas x 1320 of 1016; the node at -40 starts at 60: 60 px of room.
-    expect(run(frame(cover()), frame(cover({ width: 1016 })))).toEqual({ ...camera, x: camera.x - 60 });
+    // The node at flow x 1000 ends at canvas x 1320 of 1016; the node at -40 starts at 60: 48 px of room
+    // before it comes within 12 px of the edge.
+    expect(run(frame(cover()), frame(cover({ width: 1016 })))).toEqual({ ...camera, x: camera.x - 48 });
     // With room enough, the whole cut.
     const roomy = [box(300, 100), box(900, 100)];
-    expect(run(frame(cover()), frame(cover({ width: 1016 })), { shown: roomy })).toEqual({ ...camera, x: camera.x - (900 + 220 + 100 - 1016) });
+    expect(run(frame(cover()), frame(cover({ width: 1016 })), { shown: roomy })).toEqual({ ...camera, x: camera.x - (900 + 220 + 100 - 1016 + 12) });
     // Cut at both ends: nothing moves.
     expect(run(frame(cover()), frame({ ...cover({ width: 1016 }), edges: { top: 0, right: 0, bottom: 54, left: 200 } }))).toEqual(camera);
+  });
+
+  it('does not move a node under the zoom buttons to bring another back in', () => {
+    // A node low on the left, beside the zoom buttons (15 to 41 across, 679 down): it may go left to 41 + 12.
+    const low = [box(0, 620, 220, 120), box(1000, 100)];
+    const moved = run(frame(cover()), frame(cover({ width: 1016 })), { shown: low });
+    expect(moved.x).toBe(camera.x - (100 - 53));
   });
 
   it('keeps the graph in place when a panel docks on the left, then brings back a node it cut, as far as there is room', () => {
@@ -140,9 +148,10 @@ describe('the view when the canvas changes', () => {
     const moved = run(before, after);
     // Kept in place on the screen: the canvas moved 340 px right, the camera 340 px left.
     const kept = camera.x - 340;
-    // The node at flow x -40 was at canvas x 60, now -280; the node at 1000 ends at 1320 - 340 = 980 of 1036.
-    const room = 1036 - (1000 + 220 + kept);
-    expect(moved.x).toBe(kept + Math.min(280, room));
+    // The node at flow x -40 was at canvas x 60, now -280; the node at 1000 ends at 1320 - 340 = 980 of 1036,
+    // and may come within 12 px of the edge.
+    const room = 1036 - 12 - (1000 + 220 + kept);
+    expect(moved.x).toBe(kept + Math.min(280 + 12, room));
     expect(moved.y).toBe(camera.y);
     expect(moved.zoom).toBe(1);
   });
@@ -178,8 +187,8 @@ describe('the view when the canvas changes', () => {
   it('moves nothing when the console opens over nothing, else up by the least that keeps the nodes whole', () => {
     const low = cover({ height: 470, corners: [] });
     expect(run(frame(cover({ corners: [] })), frame(low), { shown: [box(500, 100)] })).toEqual(camera);
-    // The node at flow y 300 ends at canvas y 480, below the 416 px left above the island; 160 px of room above.
-    expect(run(frame(cover({ corners: [] })), frame(low))).toEqual({ ...camera, y: camera.y - 64 });
+    // The node at flow y 300 ends at canvas y 480, below the 416 px left above the island: up by 64 and 12 more.
+    expect(run(frame(cover({ corners: [] })), frame(low))).toEqual({ ...camera, y: camera.y - 76 });
     const focus = box(500, 500);
     const moved = run(frame(cover({ corners: [] })), frame(low), { focus, shown: [box(500, 100)] });
     expect(moved.x).toBe(camera.x);
