@@ -197,10 +197,23 @@ def test_galaxy_import_rejects_unrepresented_step_type() -> None:
         }))
 
 
-def test_cwl_rejects_a_promoted_scalar_instead_of_treating_it_as_a_file() -> None:
+def test_cwl_rejects_a_linked_scalar_instead_of_treating_it_as_a_file() -> None:
+    workflow = {
+        "nodes": [
+            {"id": "rows", "type": "filter_rows", "params": {"column": "gene", "operator": "equals", "value": "x"}},
+            {"id": "extract", "type": "extract_columns", "params": {}},
+        ],
+        "edges": [{"id": "e", "from": {"node": "rows", "output": "filtered_table"},
+                   "to": {"node": "extract", "input": "columns"}}],
+    }
+    with pytest.raises(ValueError, match="cannot bind scalar widget 'columns'"):
+        export_to_cwl(workflow)
+
+
+def test_cwl_exports_an_older_document_whose_unlinked_parameter_is_marked_promoted() -> None:
     workflow = {"nodes": [{"id": "extract", "type": "extract_columns",
                            "node_info": {"return_names": ["extracted_table"], "input_types": {
                                "required": {"table": {"type": "FILE"}, "columns": {"type": "STRING"}},
-                           }}, "ui": {"promotedInputs": ["columns"]}, "params": {}}], "edges": []}
-    with pytest.raises(ValueError, match="cannot bind scalar widget"):
-        export_to_cwl(workflow)
+                           }}, "ui": {"promotedInputs": ["columns"]}, "params": {"columns": "gene"}}], "edges": []}
+    files = export_to_cwl(workflow)
+    assert "extract_columns" in files["tools/extract.cwl"]

@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.converter.edge_utils import (
-    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes,
-    refuse_unsupported_steps, step_name, node_output_path, node_outputs, validate_edge_ports,
+    executable_edges, executable_nodes, refuse_unsupported_steps, step_name, node_output_path, node_outputs,
+    validate_edge_ports,
 )
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_option_widgets, with_catalogue_ports
 from bionodulo.converter.roundtrip import restore_workflow_source, stamp_workflow_source
 

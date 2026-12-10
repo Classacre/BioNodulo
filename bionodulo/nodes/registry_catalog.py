@@ -546,13 +546,9 @@ def bind_registry_definition(definition: dict[str, Any]) -> type[BaseNode]:
     })
 
 
-def registry_execution_blockers(workflow: dict[str, Any], registry: Any = None) -> list[str]:
-    """Definitions cannot execute, even with forged client flags or missing catalog.
-
-    Executable adapters use their own contract-derived IDs. No custom class may
-    turn the reserved registry-definition namespace into an execution admission.
-    """
-    blocked: list[str] = []
+def registry_definition_types(workflow: dict[str, Any]) -> list[str]:
+    """The registry-definition node types a workflow uses at any level, sorted: they cannot execute."""
+    found: set[str] = set()
     pending = [workflow]
     seen: set[int] = set()
     while pending:
@@ -568,10 +564,19 @@ def registry_execution_blockers(workflow: dict[str, Any], registry: Any = None) 
         for node in nodes:
             node_type = node.get("type", "") if isinstance(node, dict) else getattr(node, "type", "")
             if isinstance(node_type, str) and NODE_ID_PATTERN.fullmatch(node_type):
-                blocked.append(f"{node_type}: {EXECUTION_BLOCKER}")
+                found.add(node_type)
             if isinstance(node, dict) and node_type == "subgraph":
                 params = node.get("params", {})
                 inner = params.get("workflow") if isinstance(params, dict) else None
                 if isinstance(inner, dict):
                     pending.append(inner)
-    return sorted(set(blocked))
+    return sorted(found)
+
+
+def registry_execution_blockers(workflow: dict[str, Any], registry: Any = None) -> list[str]:
+    """Definitions cannot execute, even with forged client flags or missing catalog.
+
+    Executable adapters use their own contract-derived IDs. No custom class may
+    turn the reserved registry-definition namespace into an execution admission.
+    """
+    return [f"{node_type}: {EXECUTION_BLOCKER}" for node_type in registry_definition_types(workflow)]

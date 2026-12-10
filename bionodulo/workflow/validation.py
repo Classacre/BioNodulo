@@ -1,25 +1,65 @@
 """Workflow validation for BioNodulo.
 
-Checks node types exist, edges are valid, no cycles exist, and all
-required inputs are connected.
+Checks that a workflow can be read, its node types exist, its links join
+ports that exist, it has no cycles and every required input is fed. The
+editor's Validate, ``POST /api/workflow/validate``, ``POST /api/runs`` and the
+assistant all use :func:`validate_workflow` (a run through
+:func:`validate_for_run`), so a workflow one of them accepts the others accept.
+
+Every error is reported twice: as a line of text in ``errors`` and as an entry
+``{code, message, input?}`` in ``node_errors`` (keyed by the node it concerns)
+or ``graph_errors``. The codes are stable; the editor marks nodes by them:
+
+========================== =====================================================
+missing_required_input     a required port nothing feeds (``input`` names it)
+missing_required_value     a required parameter without a value (``input``)
+unregistered_type          a node type the catalogue does not have
+unknown_port               a link from or into a port the node does not have
+invalid_node_id            a node id that cannot be the name of a folder
+duplicate_node_id          two nodes of one level with the same id, also after case folding
+empty_node                 a node without data
+invalid_node               a node that is not an object
+missing_node_id            a node without an id
+missing_type               a node without a type
+invalid_type               a node whose type is not text
+invalid_node_values        a node whose params, widgets or inputs is not an object
+unknown_parameter          a ``{{name}}`` no workflow parameter defines
+cycle                      a cycle, in the graph or inside a control node's body
+missing_subgraph_workflow  a subgraph node without its embedded workflow
+invalid_subgraph_port      a subgraph port list that is malformed or names a missing node
+semantic_violation         a link that breaks a declared data contract
+invalid_nodes              ``nodes`` is neither a list nor an object
+invalid_edges              ``edges`` is not a list
+invalid_parameter          a malformed workflow parameter definition
+unknown_node               a link to or from a node the workflow does not have
+unknown_target_node        a run of selected nodes names a node the workflow does not have
+subgraph_too_deep          subgraphs nested deeper than ``MAX_SUBGRAPH_DEPTH``
+========================== =====================================================
+
+An error of a node inside a subgraph is reported on the subgraph node, with
+its own code and the message prefixed by the subgraph.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import fnmatch
 import re
-from typing import Any
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any, NamedTuple
 
 from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.workflow.graph import (
+    WorkflowGraph,
+    cycle_message,
     edge_source,
-    edge_source_port,
     edge_target,
-    edge_target_port,
-    topological_sort,
+    topological_order,
+    cycle_nodes,
+    upstream_nodes,
 )
-from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.ui_nodes import is_parameter_spec, is_ui_only, node_flag
 
 
 WORKFLOW_PARAMETER_REFERENCE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}")
@@ -38,10 +78,19 @@ SUBGRAPH_NODE_TYPE = "subgraph"
 SUBGRAPH_IMPLICIT_PARAMETERS = frozenset({"subgraph_seed"})
 # Subgraph params whose contents are validated by the recursive inner pass
 # rather than against the outer workflow's parameter set.
-_SUBGRAPH_PARAM_KEYS = {"workflow", "input_ports", "output_ports", "promoted_widgets"}
+_SUBGRAPH_PARAM_KEYS = {"workflow", "input_ports", "output_ports"}
 # A subgraph embedding itself (directly or transitively) would recurse
 # forever; the executor has the same bound on nesting depth.
 MAX_SUBGRAPH_DEPTH = 8
+
+
+class Issue(NamedTuple):
+    """One error: the node it concerns (None for the whole graph), its code, its text and the input it names."""
+
+    node_id: str | None
+    code: str
+    message: str
+    input: str | None = None
 
 
 @dataclass
@@ -53,152 +102,218 @@ class ValidationResult:
     warnings: list[str] = field(default_factory=list)
     sorted_node_order: list[str] = field(default_factory=list)
     semantics: dict[str, Any] = field(default_factory=dict)
+    node_errors: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    graph_errors: list[dict[str, str]] = field(default_factory=list)
+
+
+class _Report:
+    """The issues and warnings of one workflow level, in the order they were found."""
+
+    def __init__(self) -> None:
+        self.issues: list[Issue] = []
+        self.warnings: list[str] = []
+
+    def node(self, node_id: str, code: str, message: str, input: str | None = None) -> None:
+        self.issues.append(Issue(node_id, code, message, input))
+
+    def graph(self, code: str, message: str) -> None:
+        self.issues.append(Issue(None, code, message))
+
+    def result(self, sorted_order: list[str], semantics: dict[str, Any]) -> ValidationResult:
+        node_errors: dict[str, list[dict[str, str]]] = {}
+        graph_errors: list[dict[str, str]] = []
+        for issue in self.issues:
+            entry = {"code": issue.code, "message": issue.message}
+            if issue.node_id is None:
+                graph_errors.append(entry)
+                continue
+            if issue.input is not None:
+                entry["input"] = issue.input
+            node_errors.setdefault(issue.node_id, []).append(entry)
+        valid = not self.issues
+        return ValidationResult(
+            valid=valid,
+            errors=[issue.message for issue in self.issues],
+            warnings=self.warnings,
+            sorted_node_order=sorted_order if valid else [],
+            semantics=semantics,
+            node_errors=node_errors,
+            graph_errors=graph_errors,
+        )
 
 
 def validate_workflow(
     workflow: dict[str, Any],
     registry: Any,
     *,
-    _depth: int = 0,
-    _implicit_parameters: frozenset[str] = frozenset(),
+    extra_parameters: Iterable[str] = (),
 ) -> ValidationResult:
     """Validate a workflow for structural and semantic correctness.
 
     Checks:
-    1. Node ids are plain names (see :func:`node_id_errors`) and node types
-       are registered (``subgraph`` nodes instead carry an embedded
-       workflow that is validated recursively with these same rules; UI-only
-       nodes such as notes and group frames are never executed and are skipped).
-    2. Edges reference valid node IDs.
-    3. No cycles (DAG).
-    4. Required inputs are connected or have defaults.
+    1. The workflow can be read: nodes are objects with ids, values are
+       objects, links are a list.
+    2. Node ids are plain names, unique at their level also after case
+       folding (see :func:`node_id_errors`), and node types are registered
+       (``subgraph`` nodes instead carry an embedded workflow that is
+       validated recursively with these same rules; UI-only nodes such as
+       notes and group frames are never executed and are skipped).
+    3. Links join nodes and ports that exist.
+    4. No cycles (DAG); a loop or try/catch node's body is ordered on its own.
+    5. Required inputs are connected, set or have defaults (muted and
+       bypassed nodes do not run and are not checked).
+    6. ``{{name}}`` references name a workflow parameter or one of
+       *extra_parameters* (the values a run supplies).
+    7. The declared data contracts of the links hold.
     """
-    errors: list[str] = []
-    warnings: list[str] = []
-    sorted_order: list[str] = []
+    report, graph, sorted_order = _check_level(workflow, registry, frozenset(extra_parameters), depth=0)
+    return _with_semantics(report, graph, sorted_order, workflow, registry)
 
-    if _depth > MAX_SUBGRAPH_DEPTH:
-        return ValidationResult(
-            valid=False,
-            errors=[f"Subgraph nesting exceeds the maximum depth of {MAX_SUBGRAPH_DEPTH}"],
-            warnings=warnings,
-        )
+
+def _with_semantics(
+    report: _Report, graph: WorkflowGraph | None, sorted_order: list[str], workflow: dict[str, Any], registry: Any,
+) -> ValidationResult:
+    if graph is None:
+        return report.result([], {})
+    from bionodulo.workflow.semantic_checks import check_workflow_semantics
+
+    semantics = check_workflow_semantics(workflow, registry=registry, graph=graph)
+    for violation in semantics.violations:
+        if violation.consumer_node in graph.nodes:
+            report.node(violation.consumer_node, "semantic_violation", violation.explanation())
+        else:
+            report.graph("semantic_violation", violation.explanation())
+    report.warnings.extend(semantics.warnings)
+    return report.result(sorted_order, semantics.to_dict())
+
+
+def _check_level(
+    workflow: dict[str, Any],
+    registry: Any,
+    implicit_parameters: frozenset[str],
+    *,
+    depth: int,
+) -> tuple[_Report, WorkflowGraph | None, list[str]]:
+    """The structural checks of one workflow level; the graph is None when its nodes cannot be read."""
+    report = _Report()
+    if depth > MAX_SUBGRAPH_DEPTH:
+        report.graph("subgraph_too_deep", f"Subgraph nesting exceeds the maximum depth of {MAX_SUBGRAPH_DEPTH}")
+        return report, None, []
 
     nodes_raw = workflow.get("nodes", {})
-    errors.extend(_level_node_id_errors(nodes_raw))
-    if isinstance(nodes_raw, dict):
-        nodes = dict(nodes_raw)
-    elif isinstance(nodes_raw, list):
-        nodes = {n["id"]: n for n in nodes_raw}
-    else:
-        errors.append("Invalid workflow: 'nodes' must be a dict or list")
-        return ValidationResult(valid=False, errors=errors, warnings=warnings)
+    for node_id, code, message in _level_node_id_problems(nodes_raw):
+        report.node(node_id, code, message)
+    graph = WorkflowGraph.read(workflow, registry)
+    if not isinstance(nodes_raw, (dict, list)):
+        report.graph("invalid_nodes", "Invalid workflow: 'nodes' must be a dict or list")
+        return report, None, []
+    unreadable: set[str] = set()
+    for problem in graph.problems:
+        if problem.code in {"empty_node", "invalid_node", "invalid_type"} and problem.node_id is not None:
+            unreadable.add(problem.node_id)
+        if problem.code in {"empty_node", "invalid_node"} and problem.node_id is not None:
+            continue  # reported in node order below, where an empty node always was
+        if problem.node_id is None:
+            report.graph(problem.code, problem.message)
+        else:
+            report.node(problem.node_id, problem.code, problem.message)
+    problems_by_node = {
+        problem.node_id: problem for problem in graph.problems if problem.code in {"empty_node", "invalid_node"}
+    }
 
-    edges = workflow.get("edges", [])
-    parameter_names = _validate_workflow_parameters(workflow.get("parameters", []), errors, warnings)
-
-    def registry_lookup(node_type: str) -> Any:
-        if registry is None:
-            return None
-        if hasattr(registry, "get_node"):
-            return registry.get_node(node_type)
-        if hasattr(registry, "get"):
-            return registry.get(node_type)
-        return None
+    nodes = graph.nodes
+    parameter_names = _validate_workflow_parameters(workflow.get("parameters", []), report)
 
     # Check 1: All node types exist
     subgraph_orders: dict[str, list[str]] = {}
     for node_id, node in nodes.items():
-        if not node:
-            errors.append(f"Node '{node_id}' has no data")
+        if node_id in problems_by_node:
+            problem = problems_by_node[node_id]
+            report.node(node_id, problem.code, problem.message)
             continue
-        node_type = node.get("type", "") if isinstance(node, dict) else getattr(node, "type", "")
+        if node_id in unreadable:
+            continue
+        node_type = graph.node_type(node_id)
         if not node_type:
-            errors.append(f"Node '{node_id}' has no type")
+            report.node(node_id, "missing_type", f"Node '{node_id}' has no type")
             continue
         if is_ui_only(node_type):
             continue
-        if _is_subgraph_type(node_type):
-            subgraph_orders[node_id] = _validate_subgraph_node(
-                node_id, node, registry, errors, warnings, _depth
-            )
+        if node_type == SUBGRAPH_NODE_TYPE:
+            subgraph_orders[node_id] = _validate_subgraph_node(node_id, node, registry, report, depth)
             continue
-        meta = registry_lookup(node_type)
-        if registry is not None and meta is None:
-            errors.append(f"Node '{node_id}' uses unregistered type '{node_type}'")
+        node_class = graph.node_class(node_id)
+        if registry is not None and node_class is None:
+            report.node(node_id, "unregistered_type", f"Node '{node_id}' uses unregistered type '{node_type}'")
             continue
         saved_version = _saved_node_version(node)
-        registry_version = _registry_node_version(meta)
+        registry_version = _registry_node_version(node_class)
         if saved_version and registry_version and saved_version != registry_version:
-            warnings.append(
+            report.warnings.append(
                 f"Node '{node_id}' ({node_type}) was saved with version {saved_version} "
                 f"but registry has {registry_version}"
             )
-            migration = _matching_migration(meta, saved_version)
+            migration = _matching_migration(node_class, saved_version)
             if migration:
                 from_version = str(migration.get("from_version", "") or saved_version)
                 to_version = str(migration.get("to_version", "") or registry_version)
                 description = str(migration.get("description", "") or "No description provided.")
-                warnings.append(
+                report.warnings.append(
                     f"Node '{node_id}' ({node_type}) has a migration available from "
                     f"{from_version} to {to_version}: {description}"
                 )
 
-    # Check 2: Edges reference valid nodes
-    loop_executors = _loop_executor_nodes(nodes, registry_lookup)
-    internal_nodes = _control_body_nodes(nodes, edges, registry_lookup)
-    for edge in edges:
-        src = edge_source(edge)
-        dst = edge_target(edge)
-        if src and src not in nodes:
-            errors.append(f"Edge references unknown source node '{src}'")
-        if dst and dst not in nodes:
-            errors.append(f"Edge references unknown target node '{dst}'")
+    # Check 2: Edges reference valid nodes and ports
+    control = graph.control
+    for edge in graph.unreadable_edges:
+        for end, label in ((edge_source(edge), "source"), (edge_target(edge), "target")):
+            if end and end not in nodes:
+                report.graph("unknown_node", f"Edge references unknown {label} node '{end}'")
+    for link in graph.links:
+        src, dst = link.ref.source, link.ref.target
+        if src not in nodes:
+            report.graph("unknown_node", f"Edge references unknown source node '{src}'")
+        if dst not in nodes:
+            report.graph("unknown_node", f"Edge references unknown target node '{dst}'")
         if src == dst:
-            warnings.append(f"Self-loop on node '{src}'")
+            report.warnings.append(f"Self-loop on node '{src}'")
 
-        target_port = edge_target_port(edge, "")
+        target_port = link.ref.target_port
         if (
-            dst
-            and dst in nodes
+            dst in nodes
             and target_port
             and target_port != "default"
-            and _node_is_subgraph(nodes[dst])
+            and graph.node_type(dst) == SUBGRAPH_NODE_TYPE
+            and target_port not in _subgraph_port_names(nodes[dst], "input_ports")
         ):
-            if target_port not in _subgraph_port_names(nodes[dst], "input_ports"):
-                errors.append(
-                    f"Edge into subgraph node '{dst}' references unknown "
-                    f"input port '{target_port}'"
-                )
+            report.node(
+                dst,
+                "unknown_port",
+                f"Edge into subgraph node '{dst}' references unknown input port '{target_port}'",
+                target_port,
+            )
 
-        source_port = edge_source_port(edge, "")
-        if not src or not source_port or source_port == "default" or src not in nodes:
+        source_port = link.ref.source_port
+        if not source_port or source_port == "default" or src not in nodes:
             continue
-        source_node = nodes[src]
-        source_type = (
-            source_node.get("type", "")
-            if isinstance(source_node, dict)
-            else getattr(source_node, "type", "")
-        )
-        if _node_is_subgraph(source_node):
+        source_type = nodes[src].get("type", "")
+        output_names: Iterable[Any]
+        if graph.node_type(src) == SUBGRAPH_NODE_TYPE:
             # A subgraph's visible output ports are exactly its declared
             # output_ports (plus the executor-provided subgraph_dir).
-            output_names = _subgraph_port_names(source_node, "output_ports") | {"subgraph_dir"}
+            output_names = _subgraph_port_names(nodes[src], "output_ports") | {"subgraph_dir"}
         else:
-            source_meta = registry_lookup(str(source_type))
-            if isinstance(source_meta, dict):
-                output_names = source_meta.get("output_name", source_meta.get("return_names", []))
-            else:
-                output_names = getattr(source_meta, "RETURN_NAMES", ()) if source_meta else ()
+            output_names = getattr(graph.node_class(src), "RETURN_NAMES", ()) or ()
         # Loop control nodes drive their body through a virtual ``iteration``
         # output the executor provides at run time; it is not part of the
         # node's declared RETURN_NAMES, so exempt it here.
-        if src in loop_executors and source_port == "iteration":
+        if src in control.loop_bodies and source_port == "iteration":
             output_names = ()
         if output_names and source_port not in {str(name) for name in output_names}:
-            errors.append(
-                f"Edge from node '{src}' ({source_type}) references unknown "
-                f"output port '{source_port}'"
+            report.node(
+                src,
+                "unknown_port",
+                f"Edge from node '{src}' ({source_type}) references unknown output port '{source_port}'",
             )
 
     # Check 3: No cycles.
@@ -207,106 +322,62 @@ def validate_workflow(
     # re-runs body nodes inside the control node and rewires a feedback edge
     # (body -> control node) into loop state, so those nodes and edges never
     # form part of the outer DAG. Validate the outer graph and each control
-    # body as separate DAGs, mirroring the executor's own discovery.
-    outer_nodes = {
-        nid: node
-        for nid, node in nodes.items()
-        if nid not in internal_nodes and not is_ui_only(_node_type(node))
-    }
-    outer_workflow = {"nodes": outer_nodes, "edges": [
-        edge
-        for edge in edges
-        if edge_source(edge) in outer_nodes and edge_target(edge) in outer_nodes
-    ]}
-    try:
-        sorted_order = topological_sort(outer_workflow)
-    except ValueError as exc:
-        errors.append(f"Cycle detected: {exc}")
+    # body as separate DAGs.
+    body_nodes = control.body_nodes
+    outer_ids = [nid for nid in nodes if nid not in body_nodes and not graph.is_ui_only(nid)]
+    refs = [link.ref for link in graph.links]
+    sorted_order = topological_order(outer_ids, refs)
+    held_back = cycle_nodes(outer_ids, refs)
+    if held_back:
+        report.graph("cycle", f"Cycle detected: {cycle_message(held_back)}")
+        sorted_order = sorted_order[: len(sorted_order) - len(held_back)]
 
-    bodies = _control_bodies(nodes, edges, registry_lookup)
-    for control_id, body_ids in sorted(bodies.items()):
-        body_workflow = {"nodes": {nid: nodes[nid] for nid in body_ids if nid in nodes}, "edges": [
-            edge
-            for edge in edges
-            if edge_source(edge) in body_ids and edge_target(edge) in body_ids
-        ]}
-        try:
-            sorted_order.extend(topological_sort(body_workflow))
-        except ValueError as exc:
-            errors.append(f"Cycle detected inside control body of '{control_id}': {exc}")
+    for control_id, body in sorted(control.bodies.items()):
+        body_ids = [nid for nid in nodes if nid in body]
+        body_held_back = cycle_nodes(body_ids, refs)
+        if body_held_back:
+            report.node(
+                control_id,
+                "cycle",
+                f"Cycle detected inside control body of '{control_id}': {cycle_message(body_held_back)}",
+            )
+        else:
+            sorted_order.extend(topological_order(body_ids, refs))
 
     for subgraph_id, inner_order in sorted(subgraph_orders.items()):
         sorted_order.extend(f"{subgraph_id}/{inner_id}" for inner_id in inner_order)
 
-    # Check 4: Required inputs connected
-    connected_inputs: dict[str, set[str]] = {nid: set() for nid in nodes}
-    for edge in edges:
-        dst = edge_target(edge)
-        dst_in = edge_target_port(edge, "")
-        if dst and dst_in:
-            connected_inputs.setdefault(dst, set()).add(dst_in)
-
-    for node_id, node in nodes.items():
-        if not node:
+    # Check 4: Required inputs connected, set or defaulted
+    for node_id in nodes:
+        if node_id in unreadable or not nodes[node_id] or _does_not_run(nodes[node_id]):
             continue
-        node_type = node.get("type", "") if isinstance(node, dict) else getattr(node, "type", "")
-        meta = registry_lookup(node_type)
-        if meta and isinstance(meta, dict):
-            inputs = meta.get("inputs", {})
-        elif meta and hasattr(meta, "INPUT_TYPES"):
-            # Preserve raw INPUT_TYPES tuples so we can read defaults below.
-            # Each entry is either a (type, options) tuple/list or a bare type
-            # name.
-            input_types = meta.INPUT_TYPES()
-            inputs = {
-                name: {"required": True, "spec": spec}
-                for name, spec in input_types.get("required", {}).items()
-            }
-        else:
-            inputs = {}
-        if isinstance(inputs, dict):
-            for in_name, in_spec in inputs.items():
-                if not isinstance(in_spec, dict) or not in_spec.get("required", False):
-                    continue
-                if in_name in connected_inputs.get(node_id, set()):
-                    continue
-                params = (
-                    node.get("params", {})
-                    if isinstance(node, dict)
-                    else getattr(node, "params", {})
-                )
-                if in_name in params:
-                    continue
-                # A required input is also satisfied when its schema declares a
-                # default value — the engine will substitute it at run time, so
-                # the user never needs to wire or set it. This matches the
-                # behaviour described in the validator's docstring.
-                if _spec_has_default(in_spec.get("spec")):
-                    continue
-                if "default" in in_spec:
-                    continue
-                errors.append(
-                    f"Node '{node_id}' ({node_type}) "
-                    f"missing required input '{in_name}'"
-                )
+        required = (graph.input_types(node_id) or {}).get("required", {})
+        if not isinstance(required, dict) or not required:
+            continue
+        connected = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
+        values = graph.values(node_id)
+        for in_name, spec in required.items():
+            if in_name in connected or in_name in values:
+                continue
+            # A required input is also satisfied when its schema declares a
+            # default value: the engine will substitute it at run time, so
+            # the user never needs to wire or set it.
+            if _spec_has_default(spec):
+                continue
+            report.node(
+                node_id,
+                "missing_required_value" if is_parameter_spec(spec) else "missing_required_input",
+                f"Node '{node_id}' ({graph.node_type(node_id)}) missing required input '{in_name}'",
+                str(in_name),
+            )
 
-    _validate_workflow_parameter_references(
-        nodes, parameter_names, errors, implicit_parameters=_implicit_parameters
-    )
+    _validate_workflow_parameter_references(nodes, parameter_names | implicit_parameters, report)
+    return report, graph, sorted_order
 
-    from bionodulo.workflow.semantic_checks import check_workflow_semantics
 
-    semantics = check_workflow_semantics(workflow, registry=registry)
-    errors.extend(violation.explanation() for violation in semantics.violations)
-    warnings.extend(semantics.warnings)
-    valid = len(errors) == 0
-    return ValidationResult(
-        valid=valid,
-        errors=errors,
-        warnings=warnings,
-        sorted_node_order=sorted_order if valid else [],
-        semantics=semantics.to_dict(),
-    )
+def _does_not_run(node: dict[str, Any]) -> bool:
+    """Whether the engine skips the node: a muted node does not run and a bypassed one hands its inputs on."""
+    return any(bool(node.get(flag)) or node_flag(node, flag) for flag in ("muted", "bypassed"))
 
 
 def _spec_has_default(spec: Any) -> bool:
@@ -327,10 +398,6 @@ def _spec_has_default(spec: Any) -> bool:
 
 def _is_subgraph_type(node_type: Any) -> bool:
     return str(node_type or "") == SUBGRAPH_NODE_TYPE
-
-
-def _node_type(node: Any) -> Any:
-    return node.get("type", "") if isinstance(node, dict) else getattr(node, "type", "")
 
 
 def _node_is_subgraph(node: Any) -> bool:
@@ -366,20 +433,14 @@ def _subgraph_port_names(node: Any, key: str) -> set[str]:
     return names
 
 
-def _workflow_node_ids(workflow: dict[str, Any]) -> set[str]:
-    nodes_raw = workflow.get("nodes", {})
-    if isinstance(nodes_raw, dict):
-        return {str(nid) for nid in nodes_raw}
-    if isinstance(nodes_raw, list):
-        return {
-            str(n["id"] if isinstance(n, dict) else getattr(n, "id", ""))
-            for n in nodes_raw
-        }
-    return set()
+def _level_node_id_problems(nodes_raw: Any) -> list[tuple[str, str, str]]:
+    """``(node id, code, message)`` for each node id of one workflow level that cannot name its folder.
 
-
-def _level_node_id_errors(nodes_raw: Any) -> list[str]:
-    """An error for each node of one workflow level whose id cannot be the name of its folder."""
+    A node id is the name of the folder the node works in, so it must be a
+    plain name, and no two nodes of a level may have the same id, also when
+    they differ only in upper and lower case: Windows and macOS would put
+    both nodes in one folder.
+    """
     if isinstance(nodes_raw, dict):
         # The executor takes a node's own id over its key, the checks before
         # it the key: both have to be plain names.
@@ -389,32 +450,55 @@ def _level_node_id_errors(nodes_raw: Any) -> list[str]:
             for name in (key, node.get("id") if isinstance(node, dict) else None)
             if name is not None
         ]
+        effective = [
+            str(node.get("id", key) if isinstance(node, dict) else key) for key, node in nodes_raw.items()
+        ]
     elif isinstance(nodes_raw, list):
         candidates = [node["id"] for node in nodes_raw if isinstance(node, dict) and node.get("id") is not None]
+        effective = [str(candidate) for candidate in candidates]
     else:
         return []
-    errors: list[str] = []
+    problems: list[tuple[str, str, str]] = []
     for node_id in dict.fromkeys(str(candidate) for candidate in candidates):
         problem = plain_name_problem(node_id)
         if problem is not None:
-            errors.append(
-                f"Node '{printable_name(node_id)}' has an id that cannot be the name of its folder: {problem}"
+            problems.append((
+                node_id,
+                "invalid_node_id",
+                f"Node '{printable_name(node_id)}' has an id that cannot be the name of its folder: {problem}",
+            ))
+    counts = Counter(effective)
+    first_spelling: dict[str, str] = {}
+    reported: set[str] = set()
+    for node_id in effective:
+        first = first_spelling.setdefault(node_id.casefold(), node_id)
+        if node_id in reported or (counts[node_id] == 1 and first == node_id):
+            continue
+        reported.add(node_id)
+        if counts[node_id] > 1:
+            message = f"Node id '{printable_name(node_id)}' is used by more than one node"
+        else:
+            message = (
+                f"Node ids '{printable_name(first)}' and '{printable_name(node_id)}' differ only in upper "
+                "and lower case: on Windows and macOS both nodes would work in one folder"
             )
-    return errors
+        problems.append((node_id, "duplicate_node_id", message))
+    return problems
 
 
 def node_id_errors(workflow: dict[str, Any], *, _depth: int = 0) -> list[str]:
-    """An error for each node, at every level, whose id is not a plain name.
+    """An error for each node, at every level, whose id cannot be the name of its folder.
 
     A node's id is the name of the folder it works in, inside its run's
     folder (or its subgraph's, loop's or branch's), so it must be one plain
-    folder name (:func:`bionodulo.core.paths.plain_name_problem`). The errors
-    of a subgraph's nodes are prefixed with the subgraph, as in
+    folder name (:func:`bionodulo.core.paths.plain_name_problem`) that no
+    other node of its level has, also after case folding. The errors of a
+    subgraph's nodes are prefixed with the subgraph, as in
     :func:`validate_workflow`; levels deeper than ``MAX_SUBGRAPH_DEPTH``,
     which validation refuses, are checked when their own execution starts.
     """
     nodes_raw = workflow.get("nodes")
-    errors = _level_node_id_errors(nodes_raw)
+    errors = [message for _node_id, _code, message in _level_node_id_problems(nodes_raw)]
     if _depth >= MAX_SUBGRAPH_DEPTH:
         return errors
     if isinstance(nodes_raw, dict):
@@ -437,8 +521,7 @@ def _validate_subgraph_node(
     node_id: str,
     node: Any,
     registry: Any,
-    errors: list[str],
-    warnings: list[str],
+    report: _Report,
     depth: int,
 ) -> list[str]:
     """Validate a subgraph node's ports and its embedded inner workflow.
@@ -449,169 +532,72 @@ def _validate_subgraph_node(
     params = _node_params(node)
     inner_workflow = subgraph_inner_workflow(node)
     if inner_workflow is None:
-        errors.append(f"Subgraph node '{node_id}' is missing its embedded workflow")
-        _validate_subgraph_port_lists(node_id, params, set(), errors)
+        report.node(node_id, "missing_subgraph_workflow", f"Subgraph node '{node_id}' is missing its embedded workflow")
+        _validate_subgraph_port_lists(node_id, params, set(), report)
         return []
 
-    inner_result = validate_workflow(
-        inner_workflow,
-        registry,
-        _depth=depth + 1,
-        _implicit_parameters=SUBGRAPH_IMPLICIT_PARAMETERS,
+    inner_report, inner_graph, inner_order = _check_level(
+        inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS, depth=depth + 1
     )
-    for error in inner_result.errors:
-        errors.append(f"Subgraph '{node_id}': {error}")
-    for warning in inner_result.warnings:
-        warnings.append(f"Subgraph '{node_id}': {warning}")
+    inner = _with_semantics(inner_report, inner_graph, inner_order, inner_workflow, registry)
+    for issue in inner_report.issues:
+        report.node(node_id, issue.code, f"Subgraph '{node_id}': {issue.message}")
+    for warning in inner.warnings:
+        report.warnings.append(f"Subgraph '{node_id}': {warning}")
 
-    _validate_subgraph_port_lists(node_id, params, _workflow_node_ids(inner_workflow), errors)
-    return inner_result.sorted_node_order
+    inner_ids = set(inner_graph.nodes) if inner_graph is not None else set()
+    _validate_subgraph_port_lists(node_id, params, inner_ids, report)
+    return inner.sorted_node_order
 
 
 def _validate_subgraph_port_lists(
     node_id: str,
     params: dict[str, Any],
     inner_node_ids: set[str],
-    errors: list[str],
+    report: _Report,
 ) -> None:
     for key, label in (("input_ports", "input"), ("output_ports", "output")):
         raw = params.get(key)
         if raw is None:
             continue
         if not isinstance(raw, list):
-            errors.append(f"Subgraph node '{node_id}' {key} must be a list")
+            report.node(node_id, "invalid_subgraph_port", f"Subgraph node '{node_id}' {key} must be a list")
             continue
         for entry in raw:
             if not isinstance(entry, dict) or not str(entry.get("name", "") or "").strip():
-                errors.append(
-                    f"Subgraph node '{node_id}' has a {label} port without a name"
+                report.node(
+                    node_id, "invalid_subgraph_port", f"Subgraph node '{node_id}' has a {label} port without a name"
                 )
                 continue
             inner_node = str(
                 entry.get("innerNodeId", entry.get("inner_node_id", "")) or ""
             )
             if inner_node_ids and inner_node not in inner_node_ids:
-                errors.append(
+                report.node(
+                    node_id,
+                    "invalid_subgraph_port",
                     f"Subgraph '{node_id}' {label} port '{entry.get('name')}' "
-                    f"references unknown inner node '{inner_node}'"
+                    f"references unknown inner node '{inner_node}'",
                 )
-
-
-def _node_executes_loop_body(meta: Any) -> bool:
-    if isinstance(meta, dict):
-        return bool(meta.get("executes_loop_body"))
-    return bool(getattr(meta, "EXECUTES_LOOP_BODY", False))
-
-
-def _node_executes_try_catch_branches(meta: Any) -> bool:
-    if isinstance(meta, dict):
-        return bool(meta.get("executes_try_catch_branches"))
-    return bool(getattr(meta, "EXECUTES_TRY_CATCH_BRANCHES", False))
-
-
-def _loop_executor_nodes(
-    nodes: dict[str, Any],
-    registry_lookup: Any,
-) -> set[str]:
-    """IDs of nodes whose class re-runs a loop body (while/foreach/parallel_for)."""
-    executors: set[str] = set()
-    for node_id, node in nodes.items():
-        node_type = str(node.get("type", "") if isinstance(node, dict) else getattr(node, "type", ""))
-        if _node_executes_loop_body(registry_lookup(node_type)):
-            executors.add(node_id)
-    return executors
-
-
-def _control_bodies(
-    nodes: dict[str, Any],
-    edges: list[Any],
-    registry_lookup: Any,
-) -> dict[str, set[str]]:
-    """Map each control node to its body node IDs.
-
-    Mirrors the executor's discovery: loop bodies are downstream of the loop's
-    virtual ``iteration`` output; try/catch branches hang off its ``try`` and
-    ``catch`` outputs. Traversal stops at the control node itself, so feedback
-    edges (body -> control node) never pull the control node into its own body.
-    """
-    control_ports: dict[str, tuple[str, ...]] = {}
-    for node_id, node in nodes.items():
-        node_type = str(node.get("type", "") if isinstance(node, dict) else getattr(node, "type", ""))
-        meta = registry_lookup(node_type)
-        if _node_executes_loop_body(meta):
-            control_ports[node_id] = ("iteration",)
-        elif _node_executes_try_catch_branches(meta):
-            control_ports[node_id] = ("try", "catch")
-    bodies: dict[str, set[str]] = {}
-    for control_id, ports in control_ports.items():
-        body: set[str] = set()
-        queue: list[str] = []
-        for edge in edges:
-            if edge_source(edge) != control_id or edge_source_port(edge) not in ports:
-                continue
-            target = edge_target(edge)
-            if target in nodes and target != control_id and target not in body:
-                body.add(target)
-                queue.append(target)
-        while queue:
-            current = queue.pop()
-            # Nested control nodes own their own bodies: the outer body stops
-            # at the nested node itself so feedback edges inside the nested
-            # body cannot form a cycle in the outer body's graph.
-            current_node = nodes.get(current)
-            current_type = str(
-                current_node.get("type", "") if isinstance(current_node, dict) else getattr(current_node, "type", "")
-            )
-            current_meta = registry_lookup(current_type)
-            if _node_executes_loop_body(current_meta) or _node_executes_try_catch_branches(current_meta):
-                continue
-            for edge in edges:
-                if edge_source(edge) != current:
-                    continue
-                nxt = edge_target(edge)
-                if nxt in nodes and nxt != control_id and nxt not in body:
-                    body.add(nxt)
-                    queue.append(nxt)
-        bodies[control_id] = body
-    return bodies
-
-
-def _control_body_nodes(
-    nodes: dict[str, Any],
-    edges: list[Any],
-    registry_lookup: Any,
-) -> set[str]:
-    """Union of every control node's body nodes."""
-    union: set[str] = set()
-    for body in _control_bodies(nodes, edges, registry_lookup).values():
-        union.update(body)
-    return union
 
 
 def _saved_node_version(node: Any) -> str:
     """Return the version cached in a workflow node's stored node_info."""
-    node_info: Any = {}
-    if isinstance(node, dict):
-        node_info = node.get("node_info", {})
-    else:
-        node_info = getattr(node, "node_info", {})
+    node_info = node.get("node_info", {}) if isinstance(node, dict) else {}
     if not isinstance(node_info, dict):
         return ""
     version = node_info.get("version", "")
     return str(version) if version else ""
 
 
-def _registry_node_version(meta: Any) -> str:
-    """Return the current registry version for a node class or metadata dict."""
-    if isinstance(meta, dict):
-        version = meta.get("version", "")
-    else:
-        version = getattr(meta, "VERSION", "")
+def _registry_node_version(node_class: Any) -> str:
+    """Return the current registry version of a node class."""
+    version = getattr(node_class, "VERSION", "")
     return str(version) if version else ""
 
 
-def _matching_migration(meta: Any, saved_version: str) -> dict[str, Any] | None:
-    migrations = meta.get("versioning", {}).get("migrations", []) if isinstance(meta, dict) else getattr(meta, "MIGRATIONS", [])
+def _matching_migration(node_class: Any, saved_version: str) -> dict[str, Any] | None:
+    migrations = getattr(node_class, "MIGRATIONS", [])
     if not isinstance(migrations, list):
         return None
     for migration in migrations:
@@ -629,34 +615,32 @@ def _version_matches(saved_version: str, pattern: str) -> bool:
     return saved_version == pattern or fnmatch.fnmatch(saved_version, pattern)
 
 
-def _validate_workflow_parameters(
-    raw_parameters: Any, errors: list[str], warnings: list[str]
-) -> set[str]:
+def _validate_workflow_parameters(raw_parameters: Any, report: _Report) -> frozenset[str]:
     """Validate workflow-level parameter definitions."""
     if raw_parameters in (None, {}):
-        return set()
+        return frozenset()
     if not isinstance(raw_parameters, list):
-        errors.append("Workflow parameters must be a list")
-        return set()
+        report.graph("invalid_parameter", "Workflow parameters must be a list")
+        return frozenset()
 
     seen: set[str] = set()
     for index, parameter in enumerate(raw_parameters):
         if not isinstance(parameter, dict):
-            errors.append(f"Workflow parameter at index {index} must be an object")
+            report.graph("invalid_parameter", f"Workflow parameter at index {index} must be an object")
             continue
         raw_name = parameter.get("name", "")
         name = raw_name.strip() if isinstance(raw_name, str) else ""
         if not name:
-            errors.append(f"Workflow parameter at index {index} must have a non-empty name")
+            report.graph("invalid_parameter", f"Workflow parameter at index {index} must have a non-empty name")
             continue
         if name in seen:
-            errors.append(f"Workflow parameter '{name}' is defined more than once")
+            report.graph("invalid_parameter", f"Workflow parameter '{name}' is defined more than once")
         seen.add(name)
 
         raw_type = parameter.get("type", "STRING")
         param_type = raw_type.strip() if isinstance(raw_type, str) else ""
         if not param_type:
-            errors.append(f"Workflow parameter '{name}' must have a non-empty type")
+            report.graph("invalid_parameter", f"Workflow parameter '{name}' must have a non-empty type")
 
         # A required parameter with neither value nor default cannot resolve
         # from the definition alone. It is NOT an error: the run may supply it
@@ -667,27 +651,23 @@ def _validate_workflow_parameters(
         # is how two official templates failed at ~41s into a paid run.
         if bool(parameter.get("required", False)):
             if parameter.get("value") is None and parameter.get("default") is None:
-                warnings.append(
+                report.warnings.append(
                     f"Required workflow parameter '{name}' has no value or default; "
                     "the run must supply it"
                 )
-    return seen
+    return frozenset(seen)
 
 
 def _validate_workflow_parameter_references(
     nodes: dict[str, dict[str, Any]],
-    parameter_names: set[str],
-    errors: list[str],
-    implicit_parameters: frozenset[str] = frozenset(),
+    known: frozenset[str],
+    report: _Report,
 ) -> None:
     """Validate ``{{name}}`` references in execution-bound node values."""
-    known = set(parameter_names) | set(implicit_parameters)
     for node_id, node in nodes.items():
-        if not isinstance(node, dict):
-            continue
         for root_key in ("params", "inputs", "widgets"):
             value = node.get(root_key)
-            if value is None:
+            if not isinstance(value, dict):
                 continue
             if root_key == "params" and _node_is_subgraph(node):
                 # The embedded workflow's own references are validated by the
@@ -699,8 +679,10 @@ def _validate_workflow_parameter_references(
                 }
             for path, name in _iter_workflow_parameter_references(value, root_key):
                 if name not in known:
-                    errors.append(
-                        f"Node '{node_id}' references unknown workflow parameter '{name}' in {path}"
+                    report.node(
+                        node_id,
+                        "unknown_parameter",
+                        f"Node '{node_id}' references unknown workflow parameter '{name}' in {path}",
                     )
 
 
@@ -724,3 +706,139 @@ def _iter_workflow_parameter_references(value: Any, path: str) -> list[tuple[str
     for match in WORKFLOW_PARAMETER_REFERENCE_RE.finditer(value):
         references.append((path, match.group(1)))
     return references
+
+
+# ---------------------------------------------------------------------------
+# A run: the part that runs, and the one check before anything is queued
+# ---------------------------------------------------------------------------
+
+
+def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str, Any]:
+    """The part of ``workflow`` a run of ``target_nodes`` executes: the targets and every node they read from.
+
+    The same part the executor plans (``WorkflowExecutor._upstream_closure``).
+    A target the workflow does not have refuses the run there, and here
+    (ValueError).
+    """
+    targets = [str(node_id) for node_id in target_nodes]
+    raw = workflow.get("nodes", [])
+    if isinstance(raw, dict):
+        ids = {str(key) for key in raw}
+    else:
+        ids = {str(node["id"]) for node in raw or [] if isinstance(node, dict) and node.get("id") is not None}
+    unknown = sorted(set(targets) - ids)
+    if unknown:
+        raise ValueError(f"Unknown target node(s): {', '.join(unknown)}")
+    scope = set(targets) | set(upstream_nodes(workflow, targets))
+    nodes: Any = (
+        {key: value for key, value in raw.items() if str(key) in scope}
+        if isinstance(raw, dict)
+        else [node for node in raw or [] if isinstance(node, dict) and str(node.get("id")) in scope]
+    )
+    edges = [
+        edge for edge in workflow.get("edges", []) or []
+        if edge_source(edge) in scope and edge_target(edge) in scope
+    ]
+    return {**workflow, "nodes": nodes, "edges": edges}
+
+
+class RunRefusal(NamedTuple):
+    """Why a workflow is not queued.
+
+    *kind* is ``blocked`` (catalogue definitions that cannot execute; *detail*
+    lists them), ``unnamable`` (node ids that cannot name a folder; *detail*
+    is the text), ``invalid`` (*detail* is the :class:`ValidationResult`),
+    ``refused`` (the engine's own check refused it; *detail* is the text) or
+    ``semantics`` (*detail* is the semantic check's result).
+    """
+
+    kind: str
+    detail: Any
+
+
+def validate_for_run(
+    workflow: dict[str, Any],
+    registry: Any,
+    *,
+    check_semantics: Callable[[dict[str, Any], dict[str, Any]], Any],
+    options: dict[str, Any] | None = None,
+) -> RunRefusal | None:
+    """The one check before a workflow is queued: None when it may run, else why not.
+
+    The structure is checked by :func:`validate_workflow`, the same function
+    ``POST /api/workflow/validate`` uses, over the part of the workflow a run
+    of ``options["target_nodes"]`` executes, with the run's
+    ``options["parameters"]`` counted as defined. The data contracts are then
+    checked once, by *check_semantics* (the engine's
+    ``WorkflowExecutor.check_semantics``), with the values the run will use.
+    """
+    from bionodulo.nodes.registry_catalog import registry_execution_blockers
+
+    options = options or {}
+    blockers = registry_execution_blockers(workflow)
+    if blockers:
+        return RunRefusal("blocked", blockers)
+    unnamable = node_id_errors(workflow)
+    if unnamable:
+        return RunRefusal("unnamable", "; ".join(unnamable))
+
+    parameters = options.get("parameters")
+    extra = frozenset(str(name) for name in parameters) if isinstance(parameters, dict) else frozenset()
+    target_nodes = options.get("target_nodes")
+    try:
+        scope = run_scope(workflow, target_nodes) if target_nodes else workflow
+    except ValueError as exc:
+        report = _Report()
+        report.graph("unknown_target_node", str(exc))
+        return RunRefusal("invalid", report.result([], {}))
+    report, graph, sorted_order = _check_level(scope, registry, extra, depth=0)
+    if report.issues:
+        return RunRefusal("invalid", report.result(sorted_order, {}))
+
+    try:
+        semantics = check_semantics(workflow, options)
+    except ValueError as exc:
+        return RunRefusal("refused", str(exc))
+    if not semantics.ok:
+        return RunRefusal("semantics", semantics)
+    return None
+
+
+def preflight_facts(workflow: dict[str, Any], registry: Any, sorted_node_order: list[str]) -> dict[str, Any]:
+    """What the website needs to admit a cloud run of *workflow*.
+
+    ``execution_node_ids`` are the nodes that execute, in run order (the
+    validated order, which leaves out notes and frames). ``gpu_nodes`` are
+    those whose class needs a GPU, by the engine's rule: a Dorado basecaller
+    set to CPU at the top level does not. ``reserved_node_types`` are the
+    catalogue definitions that cannot execute.
+    """
+    from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
+    from bionodulo.nodes.registry_catalog import registry_definition_types
+
+    gpu_nodes: list[dict[str, str]] = []
+
+    def visit(level: dict[str, Any], prefix: str, depth: int) -> None:
+        graph = WorkflowGraph.read(level, registry)
+        edges = level.get("edges", [])
+        for node_id, node in graph.nodes.items():
+            if graph.is_ui_only(node_id) or _does_not_run(node):
+                continue
+            if graph.node_type(node_id) == SUBGRAPH_NODE_TYPE:
+                inner = subgraph_inner_workflow(node)
+                if inner is not None and depth < MAX_SUBGRAPH_DEPTH:
+                    visit(inner, f"{prefix}{node_id}/", depth + 1)
+                continue
+            if not getattr(graph.node_class(node_id), "REQUIRES_GPU", False):
+                continue
+            if explicit_dorado_cpu_mode(node, edges, nested=depth > 0):
+                continue
+            gpu_nodes.append({"id": f"{prefix}{node_id}", "type": graph.node_type(node_id)})
+
+    visit(workflow, "", 0)
+    return {
+        "execution_node_ids": list(sorted_node_order),
+        "requires_gpu": bool(gpu_nodes),
+        "gpu_nodes": gpu_nodes,
+        "reserved_node_types": registry_definition_types(workflow),
+    }

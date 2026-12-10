@@ -1,11 +1,15 @@
-"""Helpers for reading workflow edges across BioNodulo payload shapes."""
+"""What the pipeline converters share: the steps and links a format exports, and the checks on them.
+
+Links are read by :mod:`bionodulo.workflow.graph`, like everywhere else.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Container
+from collections.abc import Container, Iterable
 from typing import Any
 
 from bionodulo.converter.node_adapter import node_input_ports
+from bionodulo.workflow.graph import cycle_nodes, edge_ref, edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import is_ui_only
 
 # How many unsupported steps a refusal names before it counts the rest.
@@ -81,14 +85,26 @@ def executable_edges(
     for edge in raw_edges:
         if not isinstance(edge, dict):
             raise ValueError("Workflow edges must be objects")
-        source, target = edge_source(edge), edge_target(edge)
-        if source in ui_only_ids or target in ui_only_ids:
+        ref = edge_ref(edge)
+        if ref is None:
+            raise ValueError("Cannot export a link that does not name the step it leaves and the step it enters")
+        if ref.source in ui_only_ids or ref.target in ui_only_ids:
             continue
-        if source not in nodes or target not in nodes:
-            missing = target if source in nodes else source
+        if ref.source not in nodes or ref.target not in nodes:
+            missing = ref.target if ref.source in nodes else ref.source
             raise ValueError(f"Cannot export a link to or from {missing!r}: no step with that id is in the workflow")
         result.append(edge)
     return result
+
+
+def input_ports(node: dict[str, Any], edges: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """The input ports of *node*: its data inputs, and each of its parameters a link of *edges* goes into.
+
+    A parameter takes a link like a port does; the editor no longer marks
+    such a parameter on the node, so the link itself makes it an input.
+    """
+    node_id = str(node.get("id", ""))
+    return node_input_ports(node, linked={edge_target_port(edge) for edge in edges if edge_target(edge) == node_id})
 
 
 def validate_edge_ports(
@@ -96,13 +112,16 @@ def validate_edge_ports(
 ) -> None:
     """Reject edges that would bind the wrong port or overwrite an input."""
     bound_inputs: set[tuple[str, str]] = set()
+    linked: dict[str, set[str]] = {}
     for edge in edges:
-        source, target = str(edge_source(edge)), str(edge_target(edge))
+        linked.setdefault(edge_target(edge), set()).add(edge_target_port(edge))
+    for edge in edges:
+        source, target = edge_source(edge), edge_target(edge)
         source_port, target_port = edge_source_port(edge), edge_target_port(edge)
         link = f"The link from '{step_name(nodes[source])}' to '{step_name(nodes[target])}'"
         if source_port not in node_outputs(nodes[source]):
             raise ValueError(f"{link} leaves from an unknown output port {source_port!r}: connect it again on the canvas")
-        target_inputs = node_input_ports(nodes[target])
+        target_inputs = node_input_ports(nodes[target], linked=linked[target])
         if target_inputs and target_port not in target_inputs:
             raise ValueError(f"{link} goes into an unknown input port {target_port!r}: connect it again on the canvas")
         binding = (target, target_port)
@@ -113,22 +132,7 @@ def validate_edge_ports(
             )
         bound_inputs.add(binding)
 
-    indegree = {node_id: 0 for node_id in nodes}
-    children: dict[str, list[str]] = {node_id: [] for node_id in nodes}
-    for edge in edges:
-        source, target = str(edge_source(edge)), str(edge_target(edge))
-        indegree[target] += 1
-        children[source].append(target)
-    ready = [node_id for node_id, degree in indegree.items() if degree == 0]
-    visited = 0
-    while ready:
-        source = ready.pop()
-        visited += 1
-        for target in children[source]:
-            indegree[target] -= 1
-            if indegree[target] == 0:
-                ready.append(target)
-    if visited != len(nodes):
+    if cycle_nodes(nodes, edges):
         raise ValueError("Cannot export workflow with a dependency cycle")
 
 
@@ -153,30 +157,3 @@ def node_output_path(node_id: str, port: str, spec: Any) -> str:
         return str(spec["path"])
     return "results/" + node_id + "/" + port + "_output"
 
-
-def edge_source(edge: dict[str, Any]) -> Any:
-    source = edge.get("source", edge.get("source_node"))
-    if source is None and isinstance(edge.get("from"), dict):
-        source = edge["from"].get("node")
-    return source
-
-
-def edge_target(edge: dict[str, Any]) -> Any:
-    target = edge.get("target", edge.get("target_node"))
-    if target is None and isinstance(edge.get("to"), dict):
-        target = edge["to"].get("node")
-    return target
-
-
-def edge_source_port(edge: dict[str, Any], default: str = "default") -> str:
-    source_port = edge.get("source_output", edge.get("source_port"))
-    if source_port is None and isinstance(edge.get("from"), dict):
-        source_port = edge["from"].get("output")
-    return str(source_port if source_port is not None else default)
-
-
-def edge_target_port(edge: dict[str, Any], default: str = "default") -> str:
-    target_port = edge.get("target_input", edge.get("target_port"))
-    if target_port is None and isinstance(edge.get("to"), dict):
-        target_port = edge["to"].get("input")
-    return str(target_port if target_port is not None else default)
