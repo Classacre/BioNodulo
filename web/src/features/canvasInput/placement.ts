@@ -10,7 +10,7 @@ import {
   findSnippetPlacement, placementOverlaps, snippetNodeSize, type PlacementRect, type PlacementSize,
 } from '../../utils/snippetPlacement';
 import { estimateNodeHeight } from '../../utils/workflowThumbnail';
-import { clearRect, freeArea, measureCanvasCover } from '../../utils/canvasFreeArea';
+import { freeArea, measureCanvasCover } from '../../utils/canvasFreeArea';
 
 /** The space kept between two nodes, the same as snippet placement keeps. */
 export const NODE_GAP = 40;
@@ -111,7 +111,7 @@ export function createCanvasPlacementReader(input: PlacementReaderInput): Canvas
       const host = input.host();
       const bounds = host?.getBoundingClientRect();
       if (!host || !bounds || !bounds.width || !bounds.height) return null;
-      const free = clearRect(freeArea(measureCanvasCover(host)));
+      const free = freeArea(measureCanvasCover(host)).rect;
       const topLeft = input.screenToFlow({ x: bounds.left + free.x, y: bounds.top + free.y });
       const bottomRight = input.screenToFlow({ x: bounds.left + free.x + Math.max(1, free.width), y: bounds.top + free.y + Math.max(1, free.height) });
       return { x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y };

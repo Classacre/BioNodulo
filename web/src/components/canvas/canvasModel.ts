@@ -180,7 +180,7 @@ export interface WorkflowCanvasRef {
    * own projection: where a node dropped or created at the pointer goes.
    */
   screenToFlow: (point: { x: number; y: number }) => FlowPoint;
-  /** The free part of the canvas (clear of panels, the island and the corner overlays) in flow coordinates, or null before it has a size. */
+  /** The free part of the canvas (clear of the panels over it and the island) in flow coordinates, or null before it has a size. */
   getViewportRect: () => { x: number; y: number; width: number; height: number } | null;
   /** Wrap the current selection in a native group node. */
   createGroupFromSelection: () => void;

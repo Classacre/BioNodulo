@@ -18,7 +18,7 @@ import type { CanvasArea, FramePlacement, NodeBox } from '../canvasModel';
 import {
   DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, fitPadding, fitPaddingPx, revealCamera, shouldFitOnOpen, type Box, type FrameCover,
 } from '../../../utils/cameraPolicy';
-import { clearRect, freeArea, freeAreaInFlow, measureCanvasCover } from '../../../utils/canvasFreeArea';
+import { freeArea, freeAreaInFlow, measureCanvasCover } from '../../../utils/canvasFreeArea';
 import { builtFrom } from './useRfGraph';
 import type { SubgraphView } from './useSubgraphView';
 
@@ -94,9 +94,9 @@ export function useCanvasCamera({
     return boxes;
   }, [store]);
 
-  // The part of the canvas a workflow being opened is placed in: clear of the panels, the island and the corners.
+  // The part of the canvas a workflow being opened is placed in: its free area, clear of the panels and the island.
   const visibleArea = useCallback((): CanvasArea => {
-    const { x, y, width, height } = clearRect(freeArea(coverage()));
+    const { x, y, width, height } = freeArea(coverage()).rect;
     return { left: x, top: y, width, height };
   }, [coverage]);
 
@@ -236,11 +236,11 @@ export function useCanvasCamera({
     const p = rf.screenToFlowPosition(point);
     return { x: p.x, y: p.y };
   }, [rf]);
-  // The free part of the canvas, clear of its corners, in flow coordinates.
+  // The free part of the canvas in flow coordinates.
   const getViewportRect = useCallback(() => {
     const bounds = hostRef.current?.getBoundingClientRect();
     if (!bounds || !bounds.width || !bounds.height) return null;
-    return clearRect(freeAreaInFlow(freeArea(coverage()), rf.getViewport()));
+    return freeAreaInFlow(freeArea(coverage()), rf.getViewport()).rect;
   }, [rf, hostRef, coverage]);
 
   // The camera when the canvas opens, and after the path or the workflow

@@ -14,9 +14,6 @@ export interface FreeArea {
   obstacles: Box[];
 }
 
-/** Space kept between what is placed and an obstacle. */
-const OBSTACLE_MARGIN = 8;
-
 function inset(style: CSSStyleDeclaration | null, name: string): number {
   const value = parseFloat(style?.getPropertyValue(name) ?? '');
   return Number.isFinite(value) && value > 0 ? value : 0;
@@ -93,36 +90,4 @@ export function inFreeArea(area: FreeArea, box: Box): boolean {
   const inside = box.x >= rect.x - 0.5 && box.y >= rect.y - 0.5
     && box.x + box.width <= rect.x + rect.width + 0.5 && box.y + box.height <= rect.y + rect.height + 0.5;
   return inside && !area.obstacles.some(obstacle => overlaps(box, obstacle));
-}
-
-/**
- * The largest rectangle of the free area that no obstacle lies on: the free
- * rectangle cut short of the obstacles at its top and bottom, or beside them,
- * whichever leaves more. Where something is placed in the free area, it goes
- * in here.
- */
-export function clearRect(area: FreeArea): Box {
-  const { rect, obstacles } = area;
-  if (obstacles.length === 0) return rect;
-  const right = rect.x + rect.width;
-  const bottom = rect.y + rect.height;
-  const middle = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-  const top = Math.max(rect.y, ...obstacles.filter(obstacle => obstacle.y + obstacle.height / 2 < middle.y)
-    .map(obstacle => obstacle.y + obstacle.height + OBSTACLE_MARGIN));
-  const floor = Math.min(bottom, ...obstacles.filter(obstacle => obstacle.y + obstacle.height / 2 >= middle.y)
-    .map(obstacle => obstacle.y - OBSTACLE_MARGIN));
-  const between = { x: rect.x, y: top, width: rect.width, height: Math.max(0, floor - top) };
-  const left = Math.max(rect.x, ...obstacles.filter(obstacle => obstacle.x + obstacle.width / 2 < middle.x)
-    .map(obstacle => obstacle.x + obstacle.width + OBSTACLE_MARGIN));
-  const rightEdge = Math.min(right, ...obstacles.filter(obstacle => obstacle.x + obstacle.width / 2 >= middle.x)
-    .map(obstacle => obstacle.x - OBSTACLE_MARGIN));
-  const beside = { x: left, y: rect.y, width: Math.max(0, rightEdge - left), height: rect.height };
-  const size = (box: Box) => box.width * box.height;
-  return size(between) >= size(beside) ? between : beside;
-}
-
-/** The middle of the clear rectangle: where something placed "in view" goes. */
-export function freeCentre(area: FreeArea): { x: number; y: number } {
-  const rect = clearRect(area);
-  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 }

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fitPadding, revealCamera, type Box, type FrameCover } from '../utils/cameraPolicy';
 import { cameraAfterResize, type CanvasFrame } from '../utils/resizeCamera';
 import {
-  boxInFlow, boxOnCanvas, clearRect, freeArea, freeAreaInFlow, freeCentre, inFreeArea, measureCanvasCover,
+  boxInFlow, boxOnCanvas, freeArea, freeAreaInFlow, inFreeArea, measureCanvasCover,
 } from '../utils/canvasFreeArea';
 
 const box = (x: number, y: number, width = 220, height = 120): Box => ({ x, y, width, height });
@@ -35,16 +35,6 @@ describe('the free area of the canvas', () => {
     expect(inFreeArea(area, box(400, 700)), 'under the island').toBe(false);
     expect(inFreeArea(area, box(1100, 600)), 'under the minimap').toBe(false);
     expect(inFreeArea(area, box(1100, 400)), 'above the minimap').toBe(true);
-  });
-
-  it('places in the largest rectangle no obstacle lies on: above the bottom corners, below a top one, or beside tall ones', () => {
-    expect(clearRect(freeArea(cover()))).toEqual({ x: 0, y: 0, width: 1376, height: 659 - 8 });
-    // A wide box in a top corner: below it leaves more than beside it.
-    const top = freeArea(cover({ corners: [box(976, 15, 385, 150)] }));
-    expect(clearRect(top)).toEqual({ x: 0, y: 15 + 150 + 8, width: 1376, height: 770 - 173 });
-    const tall = freeArea({ width: 1000, height: 600, edges: { top: 0, right: 0, bottom: 0, left: 0 }, corners: [box(0, 0, 60, 600), box(900, 100, 100, 500)] });
-    expect(clearRect(tall)).toEqual({ x: 68, y: 0, width: 892 - 68, height: 600 });
-    expect(freeCentre(tall)).toEqual({ x: 68 + (892 - 68) / 2, y: 300 });
   });
 
   it('speaks flow coordinates under a camera, both ways', () => {

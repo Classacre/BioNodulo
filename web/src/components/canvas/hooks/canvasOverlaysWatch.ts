@@ -13,6 +13,9 @@ import type { Box } from '../../../utils/cameraPolicy';
 import { measureCanvasCover } from '../../../utils/canvasFreeArea';
 import { editedField } from '../editedField';
 
+/** How much of a frame's top is its header, where its title is pressed and dragged. */
+const FRAME_HEADER = 40;
+
 export interface OverlaysWatch {
   /** Asks the rule again, after the frame that draws what changed. */
   schedule: () => void;
@@ -51,7 +54,11 @@ export function watchCanvasOverlays(host: HTMLElement, selected: () => readonly 
         insetRight: measureCanvasCover(host).edges.right,
         size: minimapSize,
         focus,
-        nodes: drawn.map(element => toCanvas(element.getBoundingClientRect())),
+        // A frame counts by its header, where its title is pressed and dragged.
+        nodes: [
+          ...drawn.map(element => toCanvas(element.getBoundingClientRect())),
+          ...Array.from(host.querySelectorAll('.react-flow__node-group'), element => ({ ...toCanvas(element.getBoundingClientRect()), height: FRAME_HEADER })),
+        ],
         keepOffNodes: avoidNodes,
       });
     }
