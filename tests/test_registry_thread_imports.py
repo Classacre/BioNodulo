@@ -522,17 +522,6 @@ def test_real_import_failure_is_reported_once_and_tried_again_after_the_interval
     assert registry.import_errors == {}
 
 
-def test_retry_failed_imports_lets_a_failed_module_be_tried_at_once(flaky_import: dict[str, Any]) -> None:
-    flaky_import["errors"] = [ImportError("No module named 'pysam'")]
-    registry = NodeRegistry.create_isolated()
-    assert registry.get(SAMPLE_ID) is None
-
-    registry.retry_failed_imports()
-
-    assert registry._import_failed_at == {}
-    assert registry.get(SAMPLE_ID) is not None
-
-
 def test_lookup_reads_the_table_again_when_another_thread_registered_the_node(monkeypatch: pytest.MonkeyPatch) -> None:
     node_class = NodeRegistry.create_isolated().get(SAMPLE_ID)
     registry = NodeRegistry.create_isolated()

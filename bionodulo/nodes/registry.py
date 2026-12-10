@@ -320,8 +320,7 @@ class NodeRegistry:
         # Module import failures, kept so callers can tell an incomplete
         # catalog from a complete one. A builtin module listed here is
         # imported again by a lookup once _FAILED_IMPORT_RETRY_SECONDS have
-        # passed since it failed (_import_failed_at), or by an explicit load
-        # or retry.
+        # passed since it failed (_import_failed_at), or by an explicit load.
         registry.import_errors = {}
         registry._import_failed_at = {}
         registry._custom_node_packages = {}
@@ -630,13 +629,6 @@ class NodeRegistry:
             logger.warning("Lazy import of %s (for %s) failed: %s", module_name, node_id, exc)
         else:
             logger.debug("Lazy import of %s (for %s) failed again: %s", module_name, node_id, exc)
-
-    def retry_failed_imports(self) -> None:
-        """Let builtin modules whose import failed be tried again when next looked up."""
-        with self._lock:
-            for module_name in [name for name in self.import_errors if name.startswith(_BUILTIN_MODULE_PREFIX)]:
-                del self.import_errors[module_name]
-                self._import_failed_at.pop(module_name, None)
 
     def has(self, node_id: str) -> bool:
         """Check if a node ID is registered (lazy-aware, §44).

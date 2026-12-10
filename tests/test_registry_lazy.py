@@ -1069,20 +1069,11 @@ def test_failing_lazy_import_is_attempted_once(monkeypatch: pytest.MonkeyPatch) 
 
     failing = False
     assert registry.get(SAMPLE_ID) is None
-    registry.retry_failed_imports()
-    assert broken_module not in registry.import_errors
+    # Once the retry interval has passed, the next lookup imports it again.
+    registry._import_failed_at[broken_module] -= registry_module._FAILED_IMPORT_RETRY_SECONDS + 1
     assert registry.get(SAMPLE_ID) is not None
+    assert broken_module not in registry.import_errors
     assert attempts == [broken_module, broken_module]
-
-
-def test_retry_keeps_custom_node_refusals() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.import_errors["/somewhere/custom_nodes/json"] = "refused"
-    registry.import_errors[BUILTIN_PREFIX + "family.broken"] = "ImportError: nope"
-
-    registry.retry_failed_imports()
-
-    assert registry.import_errors == {"/somewhere/custom_nodes/json": "refused"}
 
 
 def test_clear_forgets_import_errors(monkeypatch: pytest.MonkeyPatch) -> None:
