@@ -119,7 +119,8 @@ export default function InspectorRun({ nodeId, localEngine }: InspectorRunProps)
   const engineLines = useEngineLines(runId ?? '', nodeId, Boolean(runId) && localEngine && finished && buffered.length === 0);
   const [copied, setCopied] = useState(false);
 
-  if (!result) return <p className="inspector-empty">{t('inspector.run.notRun')}</p>;
+  // In the tab's scrolling body, so the text keeps the panel's padding.
+  if (!result) return <div className="inspector-scroll"><p className="inspector-empty">{t('inspector.run.notRun')}</p></div>;
 
   const lines = (buffered.length > 0 ? buffered : engineLines ?? NO_LINES).slice(-RUN_TAB_LINES);
   const started = result.startedAt ? Date.parse(result.startedAt) : NaN;

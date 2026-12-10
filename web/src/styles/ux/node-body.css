@@ -21,8 +21,10 @@
 /* A linked parameter's pill starts where the fields start. */
 .bio-widget-linked .bio-linked-pill { justify-self: start; }
 
-/* A field that does not parse keeps its text, with a red edge and the reason under it. */
-.bio-widget :is(input, textarea)[aria-invalid="true"] {
+/* A field that does not parse keeps its text, with a red edge and the reason
+   under it, also while it has the keyboard. */
+.bio-widget :is(input, textarea)[aria-invalid="true"],
+.bio-widget :is(input, textarea)[aria-invalid="true"]:focus {
   border-color: var(--danger);
   box-shadow: 0 0 0 1px var(--danger);
 }
