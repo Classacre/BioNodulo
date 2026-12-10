@@ -91,14 +91,25 @@ def test_a_refused_directory_still_answers_with_its_status(app_client: SimpleNam
 
 
 def test_workflow_validation_and_readiness_run_off_the_loop(app_client: SimpleNamespace) -> None:
-    app_client.watch("validate_workflow")
+    app_client.watch("validate_selection")
     app_client.watch("_environment_readiness")
 
     response = app_client.http.post("/api/workflow/validate", json={"workflow": {"nodes": [], "edges": []}})
 
     assert response.status_code == 200, response.text
     assert response.json()["valid"] is True
-    assert app_client.calls == {"validate_workflow": [False], "_environment_readiness": [False]}
+    assert app_client.calls == {"validate_selection": [False], "_environment_readiness": [False]}
+
+
+def test_the_check_before_a_run_is_queued_runs_off_the_loop(app_client: SimpleNamespace) -> None:
+    app_client.watch("validate_for_run")
+
+    response = app_client.http.post(
+        "/api/runs", json={"workflow": {"nodes": [], "edges": []}, "name": "Empty", "dry_run": True}
+    )
+
+    assert response.status_code == 200, response.text
+    assert app_client.calls == {"validate_for_run": [False]}
 
 
 def test_workspace_listing_runs_off_the_loop(app_client: SimpleNamespace) -> None:

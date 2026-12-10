@@ -8,11 +8,23 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
 
 # Upper bound on nodes in a single submitted workflow — a sanity guard against
 # absurd payloads, well above any realistic pipeline.
 MAX_WORKFLOW_NODES = 10000
+
+
+def _bound_workflow_size(value: dict[str, Any]) -> dict[str, Any]:
+    nodes = value.get("nodes")
+    count = len(nodes) if isinstance(nodes, (list, dict)) else 0
+    if count > MAX_WORKFLOW_NODES:
+        raise ValueError(f"workflow has too many nodes ({count} > {MAX_WORKFLOW_NODES})")
+    return value
+
+
+# Every request field that carries a workflow.
+WorkflowPayload = Annotated[dict[str, Any], AfterValidator(_bound_workflow_size)]
 
 # AI chat bounds. The editor caps each attachment at 5 MB, sent as a base64 data
 # URL (4/3 of the bytes plus a short prefix); the assistant only ever uses the
@@ -32,7 +44,7 @@ _HistoryValue = Annotated[str, StringConstraints(max_length=AI_MAX_MESSAGE_CHARS
 class ValidationRequest(BaseModel):
     """Request body for POST /workflow/validate."""
 
-    workflow: dict[str, Any] = Field(..., description="Workflow JSON object")
+    workflow: WorkflowPayload = Field(..., description="Workflow JSON object")
     target_nodes: list[str] = Field(
         default_factory=list,
         description="Check only what a run of these nodes executes: them and every node they read from",
@@ -42,20 +54,9 @@ class ValidationRequest(BaseModel):
 class RunCreateRequest(BaseModel):
     """Request body for POST /runs."""
 
-    workflow: dict[str, Any] = Field(..., description="Workflow JSON object to execute")
+    workflow: WorkflowPayload = Field(..., description="Workflow JSON object to execute")
     workflow_id: str | None = Field(None, description="Collaborative workflow UUID, when applicable")
     name: str = Field("Untitled", max_length=512, description="Human-readable run name")
-
-    @field_validator("workflow")
-    @classmethod
-    def _bound_workflow_size(cls, value: dict[str, Any]) -> dict[str, Any]:
-        nodes = value.get("nodes")
-        count = len(nodes) if isinstance(nodes, (list, dict)) else 0
-        if count > MAX_WORKFLOW_NODES:
-            raise ValueError(
-                f"workflow has too many nodes ({count} > {MAX_WORKFLOW_NODES})"
-            )
-        return value
     environment: str | None = Field(None, description="Conda env or container to use")
     no_cache: bool = Field(False, description="Force re-execution by bypassing cache")
     dry_run: bool = Field(
@@ -119,7 +120,7 @@ class WorkflowTriggerEvaluateRequest(BaseModel):
 class WorkflowExportRequest(BaseModel):
     """Request body for POST /workflow/export."""
 
-    workflow: dict[str, Any] = Field(..., description="Workflow JSON to export")
+    workflow: WorkflowPayload = Field(..., description="Workflow JSON to export")
     format: Literal["snakemake", "nextflow", "cwl", "galaxy", "json", "ris", "bibtex", "csv"] = Field(
         ..., description="Target export format"
     )
@@ -154,7 +155,7 @@ class AIChatRequest(BaseModel):
     """Request body for POST /ai/chat/stream."""
 
     message: str = Field(..., max_length=AI_MAX_MESSAGE_CHARS, description="User message text")
-    workflow: dict[str, Any] | None = Field(None, description="Current workflow context")
+    workflow: WorkflowPayload | None = Field(None, description="Current workflow context")
     workflow_id: str | None = Field(None, description="Stable ID of the active workflow")
     history: list[dict[str, _HistoryValue]] = Field(
         default_factory=list,
@@ -191,13 +192,13 @@ class SettingsSaveRequest(BaseModel):
 class ManagerDiagnoseRequest(BaseModel):
     """Request body for POST /manager/diagnose."""
 
-    workflow: dict[str, Any] = Field(..., description="Workflow to diagnose")
+    workflow: WorkflowPayload = Field(..., description="Workflow to diagnose")
 
 
 class DependencyTreeRequest(BaseModel):
     """Request body for POST /manager/resolve and /manager/ensure-workflow-env."""
 
-    workflow: dict[str, Any] = Field(..., description="Workflow to analyze")
+    workflow: WorkflowPayload = Field(..., description="Workflow to analyze")
 
 
 # ---------------------------------------------------------------------------

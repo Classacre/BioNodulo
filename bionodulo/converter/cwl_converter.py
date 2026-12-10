@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.converter.edge_utils import (
-    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes, node_outputs,
-    refuse_unsupported_steps, step_name, validate_edge_ports,
+    executable_edges, executable_nodes, node_outputs, refuse_unsupported_steps, step_name, validate_edge_ports,
 )
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_option_widgets, with_catalogue_ports
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.converter.roundtrip import restore_workflow_bundle, stamp_workflow_bundle
@@ -280,7 +280,7 @@ def _node_to_builtin_runner_tool(
     input_types = node_class.INPUT_TYPES()
     specs = dict(_node_runner_input_specs(input_types))
     unknown_widgets = set(widgets) - set(specs)
-    input_ports = node_input_ports(node)
+    input_ports = node_input_ports(node, linked=connected_inputs)
     unknown_inputs = set(input_ports) - set(specs)
     if unknown_widgets or unknown_inputs:
         raise ValueError(
@@ -408,7 +408,7 @@ def _build_cwl_workflow(
             src_port = edge_source_port(edge)
             tgt_port = edge_target_port(edge)
             step_inputs[tgt_port] = str(src) + "/" + src_port
-        for inp_name in node_input_ports(node):
+        for inp_name in node_input_ports(node, linked=step_inputs.keys()):
             if inp_name not in step_inputs:
                 step_inputs[inp_name] = node_id + "_" + inp_name
         steps[node_id] = {
@@ -420,7 +420,7 @@ def _build_cwl_workflow(
     wf_inputs: dict[str, Any] = {}
     for node_id, node in nodes.items():
         connected_inputs = {edge_target_port(edge) for edge in incoming[node_id]}
-        for inp_name in node_input_ports(node):
+        for inp_name in node_input_ports(node, linked=connected_inputs):
             if inp_name not in connected_inputs:
                 wf_inputs[node_id + "_" + inp_name] = "File"
 

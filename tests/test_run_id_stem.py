@@ -5,8 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.api.routes import _generate_run_id
-from bionodulo.core.paths import run_id_stem, safe_run_dir
+from bionodulo.core.paths import new_run_id, run_id_stem, safe_run_dir
 from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
 
 
@@ -34,7 +33,7 @@ def test_run_id_stem_keeps_the_length_limit() -> None:
 @pytest.mark.parametrize("name", ["Sin título", "Índice", "", "¿Qué?", "基因组", "a" * 80])
 def test_generated_run_ids_resolve_to_a_run_dir(tmp_path: Path, name: str) -> None:
     for run_id in (
-        _generate_run_id(name),
+        new_run_id(name),
         WorkflowTriggerRunner._default_run_id({"name": name}, {}),
     ):
         assert safe_run_dir(tmp_path, run_id) == tmp_path / run_id

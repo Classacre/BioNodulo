@@ -8,15 +8,14 @@ from __future__ import annotations
 
 import json
 import uuid as _uuid
-from collections import deque
 from pathlib import Path
 from typing import Any
 
 from bionodulo.converter.edge_utils import (
-    edge_source, edge_source_port, edge_target, edge_target_port, executable_edges, executable_nodes, node_outputs,
-    refuse_unsupported_steps, validate_edge_ports,
+    executable_edges, executable_nodes, input_ports, node_outputs, refuse_unsupported_steps, validate_edge_ports,
 )
-from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_input_ports, node_parameters, with_catalogue_ports
+from bionodulo.converter.node_adapter import canonicalize_foreign_workflow, node_parameters, with_catalogue_ports
+from bionodulo.workflow.graph import edge_source, topological_order, edge_source_port, edge_target, edge_target_port
 from bionodulo.converter.roundtrip import restore_workflow_document, stamp_workflow_document
 from bionodulo.core.paths import plain_name_problem
 
@@ -64,7 +63,7 @@ def export_to_galaxy(
     step_index: dict[str, int] = {}
     step_counter = 1
 
-    for node_id in _topological_sort_galaxy(nodes, incoming):
+    for node_id in topological_order(nodes, edges):
         node = nodes[node_id]
         node_type = node.get("type", "unknown")
         widgets = node_parameters(node)
@@ -106,7 +105,7 @@ def export_to_galaxy(
                     "output_name": src_port,
                 }
 
-        for inp_name in node_input_ports(node):
+        for inp_name in input_ports(node, incoming[node_id]):
             if inp_name not in galaxy_step["input_connections"]:
                 galaxy_step["inputs"].append({"name": inp_name, "description": "Input: " + inp_name})
 
@@ -321,23 +320,3 @@ def _build_tool_state(widgets: dict[str, Any]) -> dict[str, Any]:
             state[key] = str(val)
     return state
 
-
-def _topological_sort_galaxy(
-    nodes: dict[str, dict[str, Any]],
-    incoming: dict[str, list[dict[str, Any]]],
-) -> list[str]:
-    in_degree = {nid: len(incoming[nid]) for nid in nodes}
-    queue = deque(nid for nid, deg in in_degree.items() if deg == 0)
-    order: list[str] = []
-    while queue:
-        nid = queue.popleft()
-        order.append(nid)
-        for other_nid in nodes:
-            for edge in incoming.get(other_nid, []):
-                if edge_source(edge) == nid:
-                    in_degree[other_nid] -= 1
-                    if in_degree[other_nid] == 0:
-                        queue.append(other_nid)
-    if len(order) != len(nodes):
-        return list(nodes.keys())
-    return order

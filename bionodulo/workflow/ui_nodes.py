@@ -128,7 +128,7 @@ def _declared_bypass(
     return known
 
 
-def _is_parameter(spec: Any) -> bool:
+def is_parameter_spec(spec: Any) -> bool:
     """Whether a declared input is a setting the editor draws as a widget, not a data port.
 
     The same test as the editor's: a choice list or one of ``WIDGET_TYPES``,
@@ -196,7 +196,7 @@ def bypass_ports(
                 inputs[str(name)] = port_types(spec[0] if isinstance(spec, (list, tuple)) and spec else spec)
                 if section == "required":
                     required.add(str(name))
-                if _is_parameter(spec):
+                if is_parameter_spec(spec):
                     parameters.add(str(name))
     return BypassPorts(
         outputs=outputs,

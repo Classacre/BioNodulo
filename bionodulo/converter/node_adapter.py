@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 
@@ -63,16 +64,16 @@ def node_input_specs(node: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return result
 
 
-def node_input_ports(node: dict[str, Any]) -> dict[str, Any]:
+def node_input_ports(node: dict[str, Any], *, linked: Collection[str] = ()) -> dict[str, Any]:
+    """The node's data inputs, and the parameters named in *linked* (the ones a link goes into)."""
     explicit = node.get("inputs") or {}
     if not isinstance(explicit, dict):
         raise ValueError(f"Node {node.get('id')!r} inputs must be an object")
     result = dict(explicit)
-    promoted = (node.get("ui") or {}).get("promotedInputs") or []
     for name, spec in node_input_specs(node).items():
         kind = str(spec.get("type", "")).upper()
         interactive = kind in _SCALAR_TYPES or bool(spec.get("options"))
-        if not interactive or spec.get("forceInput") or spec.get("link") or name in promoted:
+        if not interactive or spec.get("forceInput") or spec.get("link") or name in linked:
             result.setdefault(name, {"type": kind})
     return result
 
@@ -132,7 +133,7 @@ def canonicalize_foreign_workflow(workflow: dict[str, Any]) -> dict[str, Any]:
             },
         })
     canonical_edges: list[dict[str, Any]] = []
-    from bionodulo.converter.edge_utils import edge_source, edge_source_port, edge_target, edge_target_port
+    from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 
     for edge in workflow.get("edges", []):
         source, target = str(edge_source(edge)), str(edge_target(edge))
