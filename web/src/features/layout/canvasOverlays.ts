@@ -7,10 +7,10 @@
 //    buttons nor the minimap on a very low one, and on a low canvas (a tall
 //    console in a small window) no minimap and no node count.
 //  - The minimap never lies over what the person works on (the node being
-//    edited, the selection): it goes to the top corner, or folds away when
-//    that corner is taken as well. Nor does it come to lie over nodes
-//    because the canvas changed (a panel opened, the console): only a move
-//    of the view by the person puts nodes under it.
+//    edited, the selection): it goes to the top corner when no node is
+//    there, else it folds away. Nor does it come to lie over nodes because
+//    the canvas changed (a panel opened, the console): only a move of the
+//    view by the person puts nodes under it.
 //  - The island steps aside while a field it would cover is being typed in.
 //
 // The shell turns the outcome into class names on its element
@@ -98,12 +98,14 @@ export interface MinimapInput {
   size: { width: number; height: number };
   /** What the person works on, in canvas pixels: it must stay clear. */
   focus: readonly Box[];
-  /** The nodes on the canvas, when the minimap must not come to lie over any of them either; else null. */
-  nodes: readonly Box[] | null;
+  /** The nodes on the canvas: the top corner is taken only where it lies over none of them. */
+  nodes: readonly Box[];
+  /** The canvas has just changed under the minimap: its usual corner too is kept only where it lies over no node. */
+  keepOffNodes: boolean;
 }
 
 /** The box the minimap takes at `place` on a canvas. */
-export function minimapBox({ width, height, insetRight, size }: Omit<MinimapInput, 'focus' | 'nodes'>, place: 'bottom' | 'top'): Box {
+export function minimapBox({ width, height, insetRight, size }: Pick<MinimapInput, 'width' | 'height' | 'insetRight' | 'size'>, place: 'bottom' | 'top'): Box {
   return {
     x: width - insetRight - MINIMAP_MARGIN - size.width,
     y: place === 'bottom' ? height - MINIMAP_MARGIN - size.height : MINIMAP_MARGIN,
@@ -112,14 +114,19 @@ export function minimapBox({ width, height, insetRight, size }: Omit<MinimapInpu
   };
 }
 
-/** The first of the bottom and top corner where the minimap lies over nothing it must keep clear of; folded when both are taken. */
+/**
+ * Where the minimap goes: its bottom corner unless it lies over what the
+ * person works on there (or over any node, just after the canvas changed
+ * under it); else the top corner where it lies over no node at all; else it
+ * folds away.
+ */
 export function minimapPlace(input: MinimapInput): MinimapPlace {
-  const clear = (place: 'bottom' | 'top') => {
+  const covers = (items: readonly Box[], place: 'bottom' | 'top') => {
     const box = minimapBox(input, place);
-    return !input.focus.some(item => overlaps(item, box)) && !(input.nodes ?? []).some(item => overlaps(item, box));
+    return items.some(item => overlaps(item, box));
   };
-  if (clear('bottom')) return 'bottom';
-  if (clear('top')) return 'top';
+  if (!covers(input.focus, 'bottom') && !(input.keepOffNodes && covers(input.nodes, 'bottom'))) return 'bottom';
+  if (!covers(input.focus, 'top') && !covers(input.nodes, 'top')) return 'top';
   return 'folded';
 }
 

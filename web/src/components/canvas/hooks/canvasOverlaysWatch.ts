@@ -51,7 +51,8 @@ export function watchCanvasOverlays(host: HTMLElement, selected: () => readonly 
         insetRight: measureCanvasCover(host).edges.right,
         size: minimapSize,
         focus,
-        nodes: avoidNodes ? drawn.map(element => toCanvas(element.getBoundingClientRect())) : null,
+        nodes: drawn.map(element => toCanvas(element.getBoundingClientRect())),
+        keepOffNodes: avoidNodes,
       });
     }
 

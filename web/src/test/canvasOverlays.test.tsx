@@ -47,21 +47,22 @@ describe('where the minimap goes', () => {
 
   it('stays in its bottom corner when nothing it must keep clear of is there', () => {
     expect(bottom).toEqual({ x: 1016 - MINIMAP_MARGIN - 200, y: 824 - MINIMAP_MARGIN - 150, width: 200, height: 150 });
-    expect(minimapPlace({ ...canvas, focus: [box(100, 100)], nodes: null })).toBe('bottom');
+    expect(minimapPlace({ ...canvas, focus: [box(100, 100)], nodes: [box(100, 100)], keepOffNodes: false })).toBe('bottom');
   });
 
-  it('goes to the top corner off the node being worked on, and folds away when that is taken too', () => {
+  it('goes to the top corner off the node being worked on, and folds away when a node is there', () => {
     const atBottom = box(bottom.x - 40, bottom.y + 20);
-    expect(minimapPlace({ ...canvas, focus: [atBottom], nodes: null })).toBe('top');
+    expect(minimapPlace({ ...canvas, focus: [atBottom], nodes: [atBottom], keepOffNodes: false })).toBe('top');
+    // Not selected, only there: the top corner is taken all the same.
     const atTop = box(bottom.x, 30);
-    expect(minimapPlace({ ...canvas, focus: [atBottom, atTop], nodes: null })).toBe('folded');
+    expect(minimapPlace({ ...canvas, focus: [atBottom], nodes: [atBottom, atTop], keepOffNodes: false })).toBe('folded');
   });
 
   it('keeps off every node after the canvas changed under it, and only then', () => {
     const under = box(bottom.x + 20, bottom.y - 40);
-    expect(minimapPlace({ ...canvas, focus: [], nodes: null }), 'a node the person moved there').toBe('bottom');
-    expect(minimapPlace({ ...canvas, focus: [], nodes: [under] })).toBe('top');
-    expect(minimapPlace({ ...canvas, focus: [], nodes: [under, box(bottom.x, 40)] })).toBe('folded');
+    expect(minimapPlace({ ...canvas, focus: [], nodes: [under], keepOffNodes: false }), 'a node the person moved there').toBe('bottom');
+    expect(minimapPlace({ ...canvas, focus: [], nodes: [under], keepOffNodes: true })).toBe('top');
+    expect(minimapPlace({ ...canvas, focus: [], nodes: [under, box(bottom.x, 40)], keepOffNodes: true })).toBe('folded');
   });
 
   it('moves with a panel lying over the right side', () => {
@@ -143,8 +144,11 @@ describe('the canvas tells the rule what the person works on', () => {
     act(() => openRightDock('runs'));
     await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('folded'));
     act(() => { host.querySelector('.react-flow__node')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true })); });
+    act(() => { host.dispatchEvent(new FocusEvent('focusin')); });
+    await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('bottom'));
+    // Editing the node under it sends it away again: the top corner has a node, so it folds.
     act(() => { host.querySelector<HTMLInputElement>('input')!.focus(); });
-    await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('top'));
+    await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('folded'));
   });
 
   it('has the island step aside while a field under it is typed in', async () => {

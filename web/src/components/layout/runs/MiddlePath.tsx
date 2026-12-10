@@ -4,17 +4,22 @@ const ELLIPSIS = '…';
 
 /**
  * `path` in at most `room` characters, cut in one place: the folders at the
- * front give way first ("D:\AI\…\Run_20261124_192624_c9ff95"), and when the
- * last folder alone does not fit, it is cut in its middle, so its start
- * (which workflow) and its end (the part that tells two runs apart) both stay
- * ("Run_20…192624_c9ff95").
+ * front give way first, whole ("D:\AI\…\Run_20261124_192624_c9ff95"), and
+ * when the last folder alone does not fit, it is cut in its middle, so its
+ * start (which workflow) and its end (the part that tells two runs apart)
+ * both stay ("Run_20…192624_c9ff95").
  */
 export function shortenPath(path: string, room: number): string {
   if (path.length <= room) return path;
   if (room < 2) return ELLIPSIS;
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const lastSeparator = (text: string) => Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+  const cut = lastSeparator(path);
   const tail = cut > 0 ? path.slice(cut) : '';
-  if (tail && tail.length + 2 <= room) return `${path.slice(0, room - tail.length - 1)}${ELLIPSIS}${tail}`;
+  if (tail && tail.length + 2 <= room) {
+    const front = path.slice(0, room - tail.length - 1);
+    // The front ends at a folder's end, not inside a name.
+    return `${front.slice(0, lastSeparator(front) + 1) || front}${ELLIPSIS}${tail}`;
+  }
   const name = cut >= 0 ? path.slice(cut + 1) : path;
   const keep = room - 1;
   if (name.length <= keep) return `${ELLIPSIS}${name}`;

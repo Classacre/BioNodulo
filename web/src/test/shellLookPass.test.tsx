@@ -84,11 +84,12 @@ describe('a path on one line', () => {
     expect(box.querySelector('.middle-path-shown')).toHaveAttribute('aria-hidden', 'true');
   });
 
-  it('is cut in one place: the folders first, then the middle of the last one, whose start and end stay', () => {
+  it('is cut in one place: whole folders first, then the middle of the last one, whose start and end stay', () => {
     expect(shortenPath(path, path.length)).toBe(path);
+    // Not "C:\Users\res…": the front ends where a folder ends.
     const folders = shortenPath(path, 40);
-    expect(folders).toBe(String.raw`C:\Users\res…\Run_20261124_192624_c9ff95`);
-    expect(folders).toHaveLength(40);
+    expect(folders).toBe(String.raw`C:\Users\…\Run_20261124_192624_c9ff95`);
+    expect(shortenPath(path, 50)).toBe(String.raw`C:\Users\researcher\…\Run_20261124_192624_c9ff95`);
     expect(shortenPath(path, 27)).toBe('…Run_20261124_192624_c9ff95');
     const last = shortenPath(path, 20);
     expect(last).toBe('Run_20…192624_c9ff95');

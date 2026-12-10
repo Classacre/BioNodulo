@@ -189,6 +189,8 @@ export default function BottomConsole({
     if (!body) return;
     const resting = Math.min(followPosition(body), body.scrollHeight - body.clientHeight);
     followingRef.current = Math.abs(body.scrollTop - resting) < FOLLOW_SLACK;
+    // Scrolled, the line at the top fades out under the header instead of being cut through.
+    body.toggleAttribute('data-scrolled', body.scrollTop > 0);
   };
 
   // The run the header and the report are about: the one the user picked, else the newest.
