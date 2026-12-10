@@ -95,14 +95,16 @@ function spansAlong(axis: 'x' | 'y', boxes: readonly Box[], free: Box, obstacles
  * person works on, wholly in sight before, is brought back into the free
  * area when it would now lie under a panel or the island, if it fits there
  * (the minimap gives way to it instead).
- * A change of the window's own size keeps the view's centre instead, where no
- * panel lies over the canvas. The zoom never changes.
+ * A change of the window's own size keeps the view's centre instead (across,
+ * where no panel lies over the canvas). The zoom never changes.
  */
 export function cameraAfterResize({ before, after, camera, windowResized, shown, focus, minZoom }: ResizeInput): Camera {
-  const covered = (frame: CanvasFrame) => frame.cover.edges.left > 0 || frame.cover.edges.right > 0;
-  if (windowResized && !covered(before) && !covered(after)) {
+  // The window's own size: the view keeps its centre, across where a panel
+  // lies over the canvas in its place on the screen.
+  if (windowResized) {
+    const covered = (frame: CanvasFrame) => frame.cover.edges.left > 0 || frame.cover.edges.right > 0;
     return {
-      x: camera.x + (after.cover.width - before.cover.width) / 2,
+      x: camera.x + (covered(before) || covered(after) ? before.origin.x - after.origin.x : (after.cover.width - before.cover.width) / 2),
       y: camera.y + (after.cover.height - before.cover.height) / 2,
       zoom: camera.zoom,
     };

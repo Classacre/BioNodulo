@@ -188,5 +188,9 @@ describe('the view when the canvas changes', () => {
   it('keeps the centre when the window itself changes size', () => {
     const moved = run(frame(cover({ corners: [] })), frame({ ...cover({ corners: [] }), width: 960, height: 624 }), { windowResized: true });
     expect(moved).toEqual({ x: camera.x - 208, y: camera.y - 100, zoom: 1 });
+    // With a panel lying over the canvas (a narrow window), across it stays where it is on the screen.
+    const overlaid = { ...cover({ corners: [] }), width: 960, height: 624, edges: { top: 0, right: 380, bottom: 54, left: 0 } };
+    expect(run(frame(cover({ corners: [] })), frame(overlaid), { windowResized: true, focus: box(1000, 300) }))
+      .toEqual({ x: camera.x, y: camera.y - 100, zoom: 1 });
   });
 });
