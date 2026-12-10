@@ -19,6 +19,8 @@ from urllib.parse import unquote, urlsplit
 import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
+from bionodulo.nodes._strict_yaml import load_strict_yaml
+from bionodulo.nodes.contract._common import validate_source_uri
 from bionodulo.nodes.contract.artifacts import (
     ARTIFACT_REGISTRY,
     ArtifactContainer,
@@ -129,16 +131,7 @@ class CwlReferenceContract(_StrictFrozenModel):
     @field_validator("source_uri")
     @classmethod
     def _validate_source_uri(cls, value: str) -> str:
-        parsed = urlsplit(value)
-        if parsed.scheme not in {"https", "file"}:
-            raise ValueError("CWL reference source URI must use https or file")
-        if parsed.scheme == "https" and not parsed.hostname:
-            raise ValueError("CWL reference https source URI requires a host")
-        if parsed.scheme == "file" and not parsed.path.startswith("/"):
-            raise ValueError("CWL reference file URI must be absolute")
-        if parsed.username is not None or parsed.password is not None or parsed.fragment:
-            raise ValueError("CWL reference source URI must not contain credentials or a fragment")
-        return value
+        return validate_source_uri(value, label="CWL reference source URI")
 
     @field_validator("biotools_accession")
     @classmethod
@@ -184,31 +177,6 @@ class CwlReferenceContract(_StrictFrozenModel):
         if self.unfulfilled_hints != tuple(sorted(set(self.unfulfilled_hints))):
             raise ValueError("unfulfilled CWL hints must be unique and canonically ordered")
         return self
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[object, object]:
-        self.flatten_mapping(node)
-        mapping: dict[object, object] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                if key in mapping:
-                    raise yaml.constructor.ConstructorError(
-                        "while parsing a CWL reference descriptor",
-                        node.start_mark,
-                        f"duplicate mapping key: {key!r}",
-                        key_node.start_mark,
-                    )
-                mapping[key] = self.construct_object(value_node, deep=deep)
-            except TypeError as error:
-                raise yaml.constructor.ConstructorError(
-                    "while parsing a CWL reference descriptor",
-                    node.start_mark,
-                    "mapping keys must be scalar",
-                    key_node.start_mark,
-                ) from error
-        return mapping
 
 
 def _mapping(value: object, *, label: str) -> Mapping[str, Any]:
@@ -595,7 +563,7 @@ def _parse_source(source_content: bytes | str) -> tuple[bytes, str, dict[str, An
     if not raw or len(raw) > _MAX_SOURCE_BYTES or b"\x00" in raw:
         raise CwlReferenceImportError(f"CWL reference source must be 1-{_MAX_SOURCE_BYTES} UTF-8 bytes without NUL")
     try:
-        document = yaml.load(text, Loader=_UniqueKeyLoader)
+        document = load_strict_yaml(text)
     except yaml.YAMLError as error:
         raise CwlReferenceImportError(f"invalid CWL reference YAML: {error}") from error
     if type(document) is not dict:

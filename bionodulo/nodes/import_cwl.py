@@ -10,40 +10,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
-import tempfile
 from pathlib import Path
 
 import yaml
 from pydantic import TypeAdapter
 
+from bionodulo.nodes._fsutil import atomic_write_json
+from bionodulo.nodes._strict_yaml import load_strict_yaml
 from bionodulo.nodes.contract.compiler import validate_specs
 from bionodulo.nodes.contract.cwl import import_cwl
 from bionodulo.nodes.contract.environments import EnvironmentSpec
 from bionodulo.nodes.contract.model import NodeSpec
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """Reject ambiguous descriptors rather than silently keeping the last key."""
-
-    def construct_mapping(self, node, deep=False):
-        self.flatten_mapping(node)
-        mapping = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                if key in mapping:
-                    raise yaml.constructor.ConstructorError(
-                        "while parsing a CWL descriptor", node.start_mark,
-                        f"duplicate mapping key: {key!r}", key_node.start_mark,
-                    )
-                mapping[key] = self.construct_object(value_node, deep=deep)
-            except TypeError as error:
-                raise yaml.constructor.ConstructorError(
-                    "while parsing a CWL descriptor", node.start_mark,
-                    "mapping keys must be scalar", key_node.start_mark,
-                ) from error
-        return mapping
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         raw_source = args.descriptor.read_bytes()
         if len(raw_source) > 4 * 1024 * 1024:
             raise ValueError("descriptor exceeds the 4 MiB limit")
-        document = yaml.load(raw_source.decode("utf-8"), Loader=_UniqueKeyLoader)
+        document = load_strict_yaml(raw_source.decode("utf-8"))
         environment = TypeAdapter(EnvironmentSpec).validate_json(args.environment.read_bytes())
         spec = import_cwl(
             document, node_id=args.node_id, environment=environment,
@@ -89,15 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         specs.append(spec)
         compiled = validate_specs(specs)
         payload = {"schema_version": 1, "specs": [item.model_dump(mode="json") for item in compiled.specs]}
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".cwl-catalog-", suffix=".json", dir=args.output.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-                json.dump(payload, handle, indent=2, allow_nan=False)
-                handle.write("\n")
-            os.replace(temporary, args.output)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        atomic_write_json(args.output, payload)
         print(json.dumps({"catalog": str(args.output.resolve()), "nodes": len(specs),
                           "catalog_digest": compiled.catalog_digest, "verification": "unverified"}))
         return 0

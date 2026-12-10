@@ -21,7 +21,8 @@ from urllib.error import HTTPError, URLError
 from bionodulo.nodes.contract.cwl_oci import (
     CwlOciContract, CwlOciImportError, declared_docker_pull, import_cwl_oci, import_cwl_oci_spec,
 )
-from bionodulo.nodes.contract.cwl_reference import CwlReferenceImportError, _UniqueKeyLoader, inspect_reference_document
+from bionodulo.nodes._strict_yaml import load_strict_yaml
+from bionodulo.nodes.contract.cwl_reference import CwlReferenceImportError, inspect_reference_document
 from bionodulo.nodes.contract.environments import ExecutionPlatform
 from bionodulo.nodes.generation.oci import OciResolutionError, resolve_oci_pull
 
@@ -86,7 +87,7 @@ def audit_oci_coverage(
             records.append(record)
             continue
         try:
-            document = yaml.load(raw.decode("utf-8"), Loader=_UniqueKeyLoader)
+            document = load_strict_yaml(raw.decode("utf-8"))
             if type(document) is not dict:
                 raise CwlOciImportError("CWL document is not an object")
             pull = declared_docker_pull(document)

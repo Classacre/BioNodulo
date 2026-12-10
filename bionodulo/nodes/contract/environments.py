@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
-import json
 import re
 from enum import StrEnum
 from typing import Annotated, Literal, Self, TypeAlias
@@ -12,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
+from bionodulo.nodes.contract._common import require_unique_sorted, sha256_digest
 from bionodulo.nodes.contract._package_identity import (
     parse_pypi_wheel_tags,
     parse_python_runtime_release,
@@ -52,17 +51,6 @@ _OCI_REFERENCE_RE = re.compile(
     r"(?P<path>[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*)"
     r"@sha256:[0-9a-f]{64}$"
 )
-
-
-def _canonical_digest(value: _StrictFrozenModel) -> str:
-    payload = json.dumps(
-        value.model_dump(mode="json"),
-        ensure_ascii=True,
-        allow_nan=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("ascii")
-    return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
 def _numeric_version(value: str) -> tuple[int, ...]:
@@ -227,24 +215,17 @@ def _parse_package_collection(value: object, info: ValidationInfo) -> object:
     return value
 
 
-def _validate_unique_ordered_strings(values: tuple[str, ...], *, label: str) -> None:
-    if len(set(values)) != len(values):
-        raise ValueError(f"{label} must be unique")
-    if values != tuple(sorted(values)):
-        raise ValueError(f"{label} must be canonically ordered")
-
-
 def _validate_package_declarations(
     packages: tuple[PackageRequirement, ...],
     urls: tuple[str, ...],
     *,
     url_label: str,
 ) -> None:
-    _validate_unique_ordered_strings(
+    require_unique_sorted(
         tuple(package.name for package in packages),
         label="package names",
     )
-    _validate_unique_ordered_strings(urls, label=url_label)
+    require_unique_sorted(urls, label=url_label)
 
 
 def _validate_probe_namespace(
@@ -509,7 +490,7 @@ class PlatformLock(_StrictFrozenModel):
         return self
 
     def lock_digest(self) -> str:
-        return _canonical_digest(self)
+        return sha256_digest(self)
 
 
 def _validate_runtime_artifacts(
@@ -629,7 +610,7 @@ class ContainerImageLock(_StrictFrozenModel):
         return self
 
     def lock_digest(self) -> str:
-        return _canonical_digest(self)
+        return sha256_digest(self)
 
 
 class _EnvironmentBase(_StrictFrozenModel):
@@ -640,15 +621,15 @@ class _EnvironmentBase(_StrictFrozenModel):
     @model_validator(mode="after")
     def _validate_common_declaration(self) -> Self:
         platform_values = tuple(platform.value for platform in self.platforms)
-        _validate_unique_ordered_strings(platform_values, label="platforms")
-        _validate_unique_ordered_strings(
+        require_unique_sorted(platform_values, label="platforms")
+        require_unique_sorted(
             tuple(probe.probe_id for probe in self.executable_probes),
             label="executable probe IDs",
         )
         return self
 
     def environment_digest(self) -> str:
-        return _canonical_digest(self)
+        return sha256_digest(self)
 
 
 class _LockedPackageEnvironment(_EnvironmentBase):
@@ -663,7 +644,7 @@ class _LockedPackageEnvironment(_EnvironmentBase):
     @model_validator(mode="after")
     def _validate_platform_locks(self) -> Self:
         lock_platforms = tuple(lock.platform.value for lock in self.locks)
-        _validate_unique_ordered_strings(lock_platforms, label="lock platforms")
+        require_unique_sorted(lock_platforms, label="lock platforms")
         if len({lock.environment_name for lock in self.locks}) > 1:
             raise ValueError("all PlatformLocks in one environment must share the same environment_name")
         declared = set(self.platforms)
@@ -702,7 +683,7 @@ class PixiEnvironment(_LockedPackageEnvironment):
     @model_validator(mode="after")
     def _validate_pixi_declaration(self) -> Self:
         _validate_package_declarations(self.packages, self.channels, url_label="channels")
-        _validate_unique_ordered_strings(
+        require_unique_sorted(
             tuple(probe.probe_id for probe in self.import_probes),
             label="import probe IDs",
         )
@@ -733,7 +714,7 @@ class PythonEnvironment(_LockedPackageEnvironment):
     @model_validator(mode="after")
     def _validate_python_declaration(self) -> Self:
         _validate_package_declarations(self.packages, self.indexes, url_label="indexes")
-        _validate_unique_ordered_strings(
+        require_unique_sorted(
             tuple(probe.probe_id for probe in self.import_probes),
             label="import probe IDs",
         )
@@ -769,7 +750,7 @@ class REnvironment(_LockedPackageEnvironment):
             self.repositories,
             url_label="repositories",
         )
-        _validate_unique_ordered_strings(
+        require_unique_sorted(
             tuple(probe.probe_id for probe in self.package_probes),
             label="R package probe IDs",
         )
@@ -791,7 +772,7 @@ class ContainerEnvironment(_EnvironmentBase):
     @model_validator(mode="after")
     def _validate_image_locks(self) -> Self:
         lock_platforms = tuple(lock.platform.value for lock in self.image_locks)
-        _validate_unique_ordered_strings(lock_platforms, label="image lock platforms")
+        require_unique_sorted(lock_platforms, label="image lock platforms")
         declared = set(self.platforms)
         if any(lock.platform not in declared for lock in self.image_locks):
             raise ValueError("image locks may cover only declared platforms")

@@ -21,12 +21,12 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 from pydantic import Field, StringConstraints, model_validator
-import yaml  # type: ignore[import-untyped]
 
+from bionodulo.nodes._fsutil import sha256_file as _sha256_file
+from bionodulo.nodes._strict_yaml import load_strict_yaml
 from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
 from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_oci import CwlOciContract
-from bionodulo.nodes.contract.cwl_reference import _UniqueKeyLoader
 from bionodulo.nodes.contract.environments import Sha256Digest
 from bionodulo.nodes.contract.environments import ContainerEnvironment
 from bionodulo.nodes.contract.model import ExecutionKind, NodeSpec
@@ -78,14 +78,6 @@ def configured_oci_runtime() -> CwlOciRuntimeConfig:
         raise OciRuntimeUnavailable(f"OCI runtime config is invalid: {error}") from error
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
-
-
 def _trusted_executable(path: Path, expected_sha256: str, *, label: str) -> Path:
     if not path.is_absolute() or not path.is_file() or path.is_symlink():
         raise OciRuntimeUnavailable(f"{label} must be an absolute nonsymlink executable file")
@@ -121,7 +113,7 @@ def _execution_environment(config: CwlOciRuntimeConfig, *, docker_wrapper: Path 
 def _validated_resource_budget(contract: CwlOciContract, config: CwlOciRuntimeConfig) -> tuple[int, int]:
     """Bound cwltool's static resource request before it can reach Docker."""
 
-    document = yaml.load(contract.source_text, Loader=_UniqueKeyLoader)
+    document = load_strict_yaml(contract.source_text)
     declarations: list[dict[str, Any]] = []
     for location in ("requirements", "hints"):
         raw = document.get(location)

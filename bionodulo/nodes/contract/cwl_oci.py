@@ -12,20 +12,25 @@ import hashlib
 import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Self
-from urllib.parse import urlsplit
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, model_validator
 
+from bionodulo.nodes.contract._common import validate_source_uri
 from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
 from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
     CwlReferenceInspection,
     CwlReferenceImportError,
-    _UniqueKeyLoader,
+    _parse_source as _parse_reference_source,
     inspect_reference_document,
 )
-from bionodulo.nodes.contract.environments import ExecutionPlatform, Sha256Digest, _validate_oci_reference
+from bionodulo.nodes.contract.environments import (
+    _RESOLVER_PLATFORM_BY_EXECUTION,
+    ExecutionPlatform,
+    Sha256Digest,
+    _validate_oci_reference,
+)
 
 
 _IMAGE_RE = re.compile(
@@ -93,17 +98,10 @@ def declared_docker_pull(document: Mapping[str, Any]) -> str:
 
 
 def _parse_source(source: bytes | str) -> tuple[bytes, str, dict[str, Any]]:
-    raw = source.encode("utf-8") if isinstance(source, str) else source
-    if not raw or len(raw) > _MAX_SOURCE_BYTES or b"\x00" in raw:
-        raise CwlOciImportError("CWL source is empty, unsafe, or exceeds 4 MiB")
     try:
-        text = raw.decode("utf-8")
-        document = yaml.load(text, Loader=_UniqueKeyLoader)
-    except (UnicodeError, yaml.YAMLError) as error:
-        raise CwlOciImportError(f"invalid UTF-8 CWL source: {error}") from error
-    if type(document) is not dict:
-        raise CwlOciImportError("CWL source must be an object")
-    return raw, text, document
+        return _parse_reference_source(source)
+    except CwlReferenceImportError as error:
+        raise CwlOciImportError(str(error)) from error
 
 
 class CwlOciContract(_StrictFrozenModel):
@@ -133,13 +131,7 @@ class CwlOciContract(_StrictFrozenModel):
 
     @model_validator(mode="after")
     def _check_identity(self) -> Self:
-        parsed = urlsplit(self.source_uri)
-        if parsed.scheme not in {"https", "file"} or parsed.fragment or parsed.username or parsed.password:
-            raise ValueError("source URI must be an absolute credential-free HTTPS or file URI")
-        if parsed.scheme == "https" and not parsed.hostname:
-            raise ValueError("HTTPS source URI requires a host")
-        if parsed.scheme == "file" and not parsed.path.startswith("/"):
-            raise ValueError("file source URI must be absolute")
+        validate_source_uri(self.source_uri, label="CWL OCI source URI")
         raw, _, document = _parse_source(self.source_text)
         if len(raw) != self.source_size_bytes or "sha256:" + hashlib.sha256(raw).hexdigest() != self.source_sha256:
             raise ValueError("retained CWL source identity changed")
@@ -224,7 +216,7 @@ def import_cwl_oci_spec(contract: CwlOciContract, *, node_id: str) -> Any:
         image=contract.image_index,
         image_locks=(ContainerImageLock(
             platform=contract.platform,
-            resolver_platform={ExecutionPlatform.LINUX_AMD64: "linux-64", ExecutionPlatform.LINUX_ARM64: "linux-aarch64"}[contract.platform],
+            resolver_platform=_RESOLVER_PLATFORM_BY_EXECUTION[contract.platform],
             index_image=contract.image_index,
             image=contract.image_platform,
         ),),

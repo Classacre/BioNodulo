@@ -25,7 +25,7 @@ import yaml
 
 from bionodulo.nodes.generation.acquisition import package_identity
 from bionodulo.nodes.generation.discovery import _verified_records
-from bionodulo.nodes.import_cwl import _UniqueKeyLoader
+from bionodulo.nodes._strict_yaml import load_strict_yaml
 
 
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
@@ -207,7 +207,7 @@ def _retrieve(url: str, *, timeout: float) -> tuple[bytes | None, dict[str, Any]
 
 def _inspect(content: bytes, accession: str) -> dict[str, Any]:
     try:
-        document = yaml.load(content.decode("utf-8"), Loader=_UniqueKeyLoader)
+        document = load_strict_yaml(content.decode("utf-8"))
         if not isinstance(document, dict):
             raise ValueError("CWL document root must be a mapping")
     except (UnicodeError, yaml.YAMLError, ValueError, TypeError) as error:

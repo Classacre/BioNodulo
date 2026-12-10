@@ -13,10 +13,10 @@ import json
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Self
-from urllib.parse import urlsplit
 
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
+from bionodulo.nodes.contract._common import validate_source_uri
 from bionodulo.nodes.contract.artifacts import (
     ARTIFACT_REGISTRY,
     ArtifactId,
@@ -138,16 +138,7 @@ class CwlInvocation(_StrictFrozenModel):
     @classmethod
     def _validate_source_uri(cls, value: str) -> str:
         _validate_token(value, label="CWL source URI", allow_whitespace=False)
-        parsed = urlsplit(value)
-        if parsed.scheme not in {"https", "file"}:
-            raise ValueError("CWL source URI must use https or file")
-        if parsed.scheme == "https" and not parsed.hostname:
-            raise ValueError("CWL https source URI requires a host")
-        if parsed.scheme == "file" and not parsed.path.startswith("/"):
-            raise ValueError("CWL file source URI must be absolute")
-        if parsed.username is not None or parsed.password is not None or parsed.fragment:
-            raise ValueError("CWL source URI must not contain credentials or a fragment")
-        return value
+        return validate_source_uri(value, label="CWL source URI")
 
     @field_validator("base_command")
     @classmethod

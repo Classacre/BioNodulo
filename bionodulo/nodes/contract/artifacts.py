@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from bionodulo.nodes.contract._common import first_duplicate
+
 
 ARTIFACT_ID_PATTERN = r"^[a-z][a-z0-9_.-]*$"
 _ARTIFACT_ID_RE = re.compile(ARTIFACT_ID_PATTERN)
@@ -233,14 +235,14 @@ class ArtifactRegistry(_StrictFrozenModel):
         artifact_type: ArtifactType,
         types_by_id: Mapping[str, ArtifactType],
     ) -> None:
-        duplicate_parent = _first_duplicate(artifact_type.parents)
+        duplicate_parent = first_duplicate(artifact_type.parents)
         if duplicate_parent is not None:
             raise ValueError(
                 f"artifact type {artifact_type.type_id} has duplicate parent: "
                 f"{duplicate_parent}"
             )
 
-        duplicate_source = _first_duplicate(artifact_type.accepted_sources)
+        duplicate_source = first_duplicate(artifact_type.accepted_sources)
         if duplicate_source is not None:
             raise ValueError(
                 f"artifact type {artifact_type.type_id} has duplicate accepted source: "
@@ -296,15 +298,6 @@ class ArtifactRegistry(_StrictFrozenModel):
         for type_id in types_by_id:
             if states.get(type_id, 0) == 0:
                 visit(type_id)
-
-
-def _first_duplicate(values: tuple[str, ...]) -> str | None:
-    seen: set[str] = set()
-    for value in values:
-        if value in seen:
-            return value
-        seen.add(value)
-    return None
 
 
 # The seed vocabulary that catalog validation and the CWL importers check port

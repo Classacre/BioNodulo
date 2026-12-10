@@ -9,6 +9,7 @@ from typing import Annotated, Self
 
 from pydantic import Field, StringConstraints, ValidationError, field_validator, model_validator
 
+from bionodulo.nodes.contract._common import canonical_json_bytes, first_duplicate
 from bionodulo.nodes.contract.artifacts import ArtifactId, ArtifactPort, Cardinality, _StrictFrozenModel
 from bionodulo.nodes.contract.cwl import (
     CWL_ADAPTER_RESERVED_INPUT_IDS,
@@ -39,7 +40,7 @@ from bionodulo.nodes.contract.environments import (
     _validate_exact_version,
     _validate_oci_reference,
 )
-from bionodulo.nodes.contract.evidence import EvidenceRecord, VerificationOutcome, _canonical_json_bytes
+from bionodulo.nodes.contract.evidence import EvidenceRecord, VerificationOutcome
 from bionodulo.nodes.contract.maturity import Gate, GateResult, MaturityRecord
 from bionodulo.nodes.contract.outputs import ConditionalCollector, OutputSpec
 from bionodulo.nodes.contract.parameters import ParameterSpec, SecretSpec, ValueKind, ValuePort
@@ -408,7 +409,7 @@ class NodeSpec(_StrictFrozenModel):
         return projection
 
     def contract_digest(self) -> str:
-        payload = _canonical_json_bytes(self.contract_projection(), label="node contract projection")
+        payload = canonical_json_bytes(self.contract_projection(), label="node contract projection")
         return "sha256:" + hashlib.sha256(payload).hexdigest()
 
     def _validate_input_and_output_ids(self) -> None:
@@ -418,17 +419,17 @@ class NodeSpec(_StrictFrozenModel):
             *(parameter.parameter_id for parameter in self.parameters),
             *(secret.secret_id for secret in self.secrets),
         )
-        duplicate_input = _first_duplicate(input_ids)
+        duplicate_input = first_duplicate(input_ids)
         if duplicate_input is not None:
             raise ValueError(f"duplicate input ID: {duplicate_input}")
 
         output_ids = tuple(output.port_id for output in self.outputs)
-        duplicate_output = _first_duplicate(output_ids)
+        duplicate_output = first_duplicate(output_ids)
         if duplicate_output is not None:
             raise ValueError(f"duplicate output ID: {duplicate_output}")
 
         environment_names = tuple(secret.environment_variable for secret in self.secrets)
-        duplicate_environment_name = _first_duplicate(environment_names)
+        duplicate_environment_name = first_duplicate(environment_names)
         if duplicate_environment_name is not None:
             raise ValueError(f"secret environment variable bindings must be unique: {duplicate_environment_name}")
 
@@ -949,15 +950,6 @@ class NodeSpec(_StrictFrozenModel):
             raise ValueError("required secret declarations require a required-secret-capable access class")
         if maturity.requires_secret and not required_secret:
             raise ValueError("secret_required maturity requires at least one required secret")
-
-
-def _first_duplicate(values: tuple[str, ...]) -> str | None:
-    seen: set[str] = set()
-    for value in values:
-        if value in seen:
-            return value
-        seen.add(value)
-    return None
 
 
 __all__ = [

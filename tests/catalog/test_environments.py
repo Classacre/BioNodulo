@@ -19,6 +19,7 @@ SHA_D = "sha256:" + "d" * 64
 _ALLOWED_CONTRACT_IMPORT_MODULES = frozenset(
     {
         "__future__",
+        "bionodulo.nodes.contract._common",
         "bionodulo.nodes.contract._package_identity",
         "bionodulo.nodes.contract.artifacts",
         "bionodulo.nodes.contract.environments",
