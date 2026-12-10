@@ -8,7 +8,7 @@ import pytest
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.workflow.validation import validate_workflow
+from bionodulo.workflow.validation import validate_for_run, validate_workflow
 
 
 class VersionedValidationNode(BaseNode):
@@ -312,6 +312,41 @@ def test_required_input_is_set_by_a_stored_value_even_empty_text_or_by_a_default
     assert not any("'mode'" in error for error in missing.errors), missing.errors
     assert check({"label": ""}).valid is True
     assert check({"label": "chr1"}).valid is True
+
+
+def test_a_node_class_named_in_the_payload_does_not_replace_the_registry_lookup() -> None:
+    """Only a real class attached by the engine counts; JSON cannot carry one.
+
+    A submitted ``_node_class`` value would otherwise skip the unregistered-type
+    and required-input checks, of POST /api/workflow/validate and of the check
+    before a run is queued alike.
+    """
+    registry = NodeRegistry.create_isolated()
+    unknown = {"nodes": [{"id": "a", "type": "no_such_type", "_node_class": "x"}], "edges": []}
+    fastqc = {"nodes": [{"id": "q", "type": "fastqc", "params": {}, "_node_class": 1}], "edges": []}
+
+    unknown_result = validate_workflow(unknown, registry)
+    fastqc_result = validate_workflow(fastqc, registry)
+    refusal = validate_for_run(fastqc, registry, check_semantics=None)
+
+    assert unknown_result.node_errors["a"] == [
+        {"code": "unregistered_type", "message": "Node 'a' uses unregistered type 'no_such_type'"}
+    ]
+    assert fastqc_result.valid is False
+    assert [entry["code"] for entry in fastqc_result.node_errors["q"]] == ["missing_required_input"]
+    assert fastqc_result.node_errors["q"][0]["input"] == "reads"
+    assert refusal is not None and refusal.kind == "invalid"
+    assert refusal.detail.node_errors == fastqc_result.node_errors
+
+
+def test_a_class_the_engine_attached_is_the_one_checked() -> None:
+    """The engine attaches real classes (a bypassed node, a test double): those still count."""
+    registry = NodeRegistry.create_isolated()
+    node = {"id": "step", "type": "not_in_the_registry", "params": {}, "_node_class": RequiredInputValidationNode}
+
+    result = validate_workflow({"nodes": [node], "edges": []}, registry)
+
+    assert [(entry["code"], entry["input"]) for entry in result.node_errors["step"]] == [("missing_required_value", "label")]
 
 
 class PortAndParameterNode(BaseNode):

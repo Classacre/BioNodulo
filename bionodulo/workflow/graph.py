@@ -331,12 +331,17 @@ class WorkflowGraph:
         return is_ui_only(self.node_type(node_id))
 
     def node_class(self, node_id: str) -> Any:
-        """The class that runs the node: one the caller attached as ``_node_class``, else the registry's."""
+        """The class that runs the node: one the caller attached as ``_node_class``, else the registry's.
+
+        Only a class counts as attached. A workflow read from JSON cannot carry
+        one, so a ``_node_class`` value in a submitted payload never replaces
+        the registry lookup of the node's type.
+        """
         if node_id not in self._classes:
             node = self.nodes.get(node_id, {})
             attached = node.get("_node_class")
             self._classes[node_id] = (
-                attached if attached is not None else registry_class(self.registry, self.node_type(node_id))
+                attached if isinstance(attached, type) else registry_class(self.registry, self.node_type(node_id))
             )
         return self._classes[node_id]
 

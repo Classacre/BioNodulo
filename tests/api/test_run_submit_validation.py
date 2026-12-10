@@ -73,6 +73,21 @@ def test_a_workflow_with_a_missing_required_input_is_refused_with_its_errors_by_
     assert app.semantic_checks == []
 
 
+def test_a_node_class_named_in_the_payload_does_not_skip_the_checks(app: SimpleNamespace) -> None:
+    unknown = _chain(odd={"type": "no_such_type", "params": {}, "_node_class": "x"})
+    fastqc = _chain(qc={"type": "fastqc", "params": {}, "_node_class": 1})
+
+    unknown_response = app.http.post("/api/runs", json={"workflow": unknown})
+    fastqc_response = app.http.post("/api/runs", json={"workflow": fastqc})
+
+    assert unknown_response.status_code == 422, unknown_response.text
+    assert [entry["code"] for entry in unknown_response.json()["detail"]["node_errors"]["odd"]] == ["unregistered_type"]
+    assert fastqc_response.status_code == 422, fastqc_response.text
+    qc_errors = fastqc_response.json()["detail"]["node_errors"]["qc"]
+    assert [(entry["code"], entry["input"]) for entry in qc_errors] == [("missing_required_input", "reads")]
+    assert app.queue.submit_calls == []
+
+
 def test_a_valid_workflow_is_queued_and_its_contracts_are_checked_once(app: SimpleNamespace) -> None:
     response = app.http.post("/api/runs", json={"workflow": _chain(), "name": "fine"})
 

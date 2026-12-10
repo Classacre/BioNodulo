@@ -653,17 +653,17 @@ def _validate_with_readiness(
     workflow: dict[str, Any], registry: Any, target_nodes: list[str] | None = None
 ) -> dict[str, Any]:
     result, scope = validate_selection(workflow, registry, target_nodes or ())
-    report = PreflightReport(
-        valid=result.valid,
-        errors=result.errors,
-        warnings=result.warnings,
-        sorted_node_order=result.sorted_node_order,
-        semantics=result.semantics,
-        node_errors=result.node_errors,
-        graph_errors=result.graph_errors,
-        environment=_environment_readiness(workflow, registry),
-        preflight=preflight_facts(scope if scope is not None else workflow, registry, result.sorted_node_order),
-    )
+    report = PreflightReport.model_validate({
+        "valid": result.valid,
+        "errors": result.errors,
+        "warnings": result.warnings,
+        "sorted_node_order": result.sorted_node_order,
+        "semantics": result.semantics,
+        "node_errors": result.node_errors,
+        "graph_errors": result.graph_errors,
+        "environment": _environment_readiness(workflow, registry),
+        "preflight": preflight_facts(scope if scope is not None else workflow, registry, result.sorted_node_order),
+    })
     return report.model_dump(mode="json", exclude_unset=True)
 
 
@@ -729,7 +729,7 @@ async def create_run(request: Request, body: RunCreateRequest) -> dict[str, Any]
     if resume_checkpoint:
         execution_options["resume_checkpoint"] = resume_checkpoint
     if body.dry_run:
-        preview = await executor.dry_run(
+        preview = await queue.executor.dry_run(
             run_id=run_id,
             workflow=body.workflow,
             options=execution_options,
