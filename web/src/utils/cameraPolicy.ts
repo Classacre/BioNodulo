@@ -13,6 +13,13 @@ export const FIT_ALL = { padding: 0.1, maxZoom: 1, duration: 220 } as const;
 /** Frame one node (search result, issue link, follow). */
 export const FIT_NODE = { padding: 0.6, maxZoom: 1, duration: 240 } as const;
 
+/**
+ * The furthest the canvas zooms out. Low enough for Fit to show the largest
+ * shipped template (ROBUST Designer, about 6,000 px tall) whole in a 1024 x 700
+ * window: at 10 % its top and bottom were cut.
+ */
+export const MIN_ZOOM = 0.05;
+
 /** Where an empty workflow opens: the flow origin at 100 %. */
 export const DEFAULT_VIEWPORT = { x: 0, y: 0, zoom: 1 } as const;
 
@@ -83,7 +90,7 @@ export function fitPadding(
   cover: FrameCover,
   ratio: number,
   boxes: readonly Box[] = [],
-  zoom: { min: number; max: number } = { min: 0.1, max: FIT_ALL.maxZoom },
+  zoom: { min: number; max: number } = { min: MIN_ZOOM, max: FIT_ALL.maxZoom },
 ): Sides {
   const share = (size: number) => Math.floor((size - size / (1 + ratio)) * 0.5);
   const base: Sides = {

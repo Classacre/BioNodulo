@@ -20,7 +20,7 @@ import { logError } from '../../state/logging';
 import { nodeLogsTargetAtom } from '../../features/runFeedback/runResults';
 import { useNodeSelectionRequest } from '../../features/canvasInput/createNode';
 import { usePublishCanvasLevel } from '../../features/inspector/inspectorState';
-import { DEFAULT_VIEWPORT } from '../../utils/cameraPolicy';
+import { DEFAULT_VIEWPORT, MIN_ZOOM } from '../../utils/cameraPolicy';
 import { isIOPanelNodeId, viewPrefix } from '../../utils/subgraphView';
 import type { CanvasHistoryCallbacks, GraphNode, WorkflowCanvasRef } from './canvasModel';
 import { buildMenuItems } from './canvasMenus';
@@ -264,7 +264,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         onMoveStart={placement.onMoveStart}
         onMoveEnd={onMoveEnd}
         defaultViewport={startViewport}
-        minZoom={0.1}
+        minZoom={MIN_ZOOM}
         maxZoom={4}
         colorMode={settings.colorMode}
         proOptions={PRO_OPTIONS}
