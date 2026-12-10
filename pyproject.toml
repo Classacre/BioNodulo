@@ -55,8 +55,10 @@ dev = [
     "pytest-asyncio>=0.23",
     # CI runs pytest in parallel; limit workers on memory-constrained hosts.
     "pytest-xdist>=3.5",
-    "ruff>=0.2.0",
-    "mypy>=1.8.0",
+    # Exact versions: the lint result and the mypy ratchet count must be the
+    # same in CI and in every development environment.
+    "ruff==0.15.13",
+    "mypy==2.1.0",
     "pod5>=0.3.44",
     # zoneinfo has no OS timezone database on Windows; the trigger-schedule
     # tests resolve real IANA zones.

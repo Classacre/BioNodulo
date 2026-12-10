@@ -1,0 +1,31 @@
+# Dependency advisories, checked on a schedule instead of on every push. The
+# advisory database changes independently of this repository, so a newly
+# published advisory must not turn unrelated changes red or hold back a release.
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm-audit:
+    name: Editor production dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # npm audit reads package-lock.json; nothing needs to be installed.
+      - name: Check production dependency advisories
+        run: npm audit --omit=dev --audit-level=high
