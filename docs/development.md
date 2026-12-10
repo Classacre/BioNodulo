@@ -38,7 +38,9 @@ from the backend, run `npm run build` in `web/`, then `python main.py` from the
 repository root and open port 8000.
 
 The [Makefile](../Makefile) provides equivalent commands for a POSIX shell:
-`make dev`, `make lint`, `make test`, `make build` and `make verify`.
+`make dev`, `make lint`, `make test`, `make build` and `make verify` (lint,
+type-check ratchet, tests and build). `make ci` runs the checks of CI's
+Python quality, Python and Frontend jobs.
 
 ## Checks
 
@@ -56,9 +58,10 @@ The [Makefile](../Makefile) provides equivalent commands for a POSIX shell:
 | Desktop packaging inputs | `node --test desktop/scripts/backend-files.test.mjs` | repository root |
 
 The type-check ratchet updates `.mypy-baseline` when the error count decreases.
-CI pins lint/type-check tool versions in
-[its workflow](../.github/workflows/ci.yml); use those versions when reproducing
-a CI failure. Limit pytest workers on machines with little available memory.
+The `dev` extra pins ruff and mypy, and CI type-checks with the package and its
+dependencies installed, so `pip install -e ".[dev]"` reproduces CI's lint and
+type-check results. Limit pytest workers on machines with little available
+memory.
 
 ### Editor start-up budget
 

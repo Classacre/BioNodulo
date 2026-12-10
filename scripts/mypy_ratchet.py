@@ -79,6 +79,8 @@ def write_baseline(count: int) -> None:
         "# this number upwards to make a red build green.\n"
         f"{count}\n",
         encoding="utf-8",
+        # The repository stores text with LF; Windows would otherwise write CRLF.
+        newline="\n",
     )
 
 

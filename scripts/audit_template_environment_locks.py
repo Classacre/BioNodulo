@@ -251,6 +251,23 @@ def format_report(report: TemplateLockReport) -> str:
     return "\n".join(lines)
 
 
+def gate_problems(report: TemplateLockReport, known_failures: frozenset[str] = frozenset()) -> list[str]:
+    """Why the gate fails: a template that fails unexpectedly, or a known failure that now passes.
+
+    A known failure that starts passing fails the gate too, so the exemption is
+    removed as soon as it is no longer needed instead of hiding a regression.
+    """
+    if not report.records:
+        return ["no JSON workflow templates were found"]
+    failing = {record.template for record in report.records if record.status not in {"base", "locked"}}
+    problems = [f"{name} has no usable environment lock" for name in sorted(failing - known_failures)]
+    problems += [
+        f"{name} is listed as a known failure but passes; remove it from the list"
+        for name in sorted(known_failures - failing)
+    ]
+    return problems
+
+
 def _json_payload(report: TemplateLockReport) -> str:
     return json.dumps(
         {
@@ -274,11 +291,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--templates-dir", type=Path, default=DEFAULT_TEMPLATES_DIR)
     parser.add_argument("--locks-dir", type=Path, default=DEFAULT_LOCKS_DIR)
     parser.add_argument("--json", action="store_true", help="emit stable JSON instead of text")
+    parser.add_argument(
+        "--known-failure",
+        action="append",
+        default=[],
+        metavar="TEMPLATE",
+        help="template file name whose failure is accepted (repeatable); the exit code fails if it passes",
+    )
     args = parser.parse_args(argv)
 
     report = audit_template_environment_locks(args.templates_dir, args.locks_dir)
     print(_json_payload(report) if args.json else format_report(report))
-    return 0 if report.ok else 1
+    problems = gate_problems(report, frozenset(args.known_failure))
+    if args.known_failure:
+        for problem in problems:
+            print(f"gate: {problem}", file=sys.stderr)
+        if not problems:
+            print(f"gate: only the known failures remain ({', '.join(sorted(args.known_failure))})", file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
