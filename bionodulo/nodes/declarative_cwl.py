@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Mapping, Sequence
 from bionodulo.execution.subprocess_runner import run_subprocess
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.contract.artifacts import Cardinality
+from bionodulo.nodes.contract.cwl_factories import DECLARATIVE_CWL_FACTORY
 from bionodulo.nodes.contract.environments import ExecutableProbe, ExecutionPlatform
 from bionodulo.nodes.contract.model import ExecutionKind, NodeSpec
 from bionodulo.nodes.contract.outputs import (
@@ -34,7 +35,6 @@ from bionodulo.nodes.contract.outputs import (
 from bionodulo.nodes.contract.parameters import ParameterSpec
 
 
-DECLARATIVE_CWL_FACTORY = "bionodulo.nodes.declarative_cwl:DeclarativeCwlNode"
 SUPPORTED_CWL_PROFILE = "cwl-v1.2-native-command-line-tool-v1"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 3_600.0
 PROBE_TIMEOUT_SECONDS = 30.0
@@ -831,7 +831,6 @@ def bind_cwl_node(spec: NodeSpec) -> type[BaseNode]:
 
 
 __all__ = [
-    "DECLARATIVE_CWL_FACTORY",
     "DEFAULT_COMMAND_TIMEOUT_SECONDS",
     "PROBE_TIMEOUT_SECONDS",
     "SUPPORTED_CWL_PROFILE",

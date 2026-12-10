@@ -14,9 +14,9 @@ from bionodulo.nodes.contract.cwl import (
     CwlInputKind,
     CwlInvocation,
     CwlLiteralArgument,
-    DECLARATIVE_CWL_FACTORY,
     import_cwl,
 )
+from bionodulo.nodes.contract.cwl_factories import DECLARATIVE_CWL_FACTORY
 from bionodulo.nodes.contract.environments import (
     CondaLockedArtifact,
     ExecutableProbe,

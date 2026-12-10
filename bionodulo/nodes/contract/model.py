@@ -14,10 +14,13 @@ from bionodulo.nodes.contract.cwl import (
     CWL_ADAPTER_RESERVED_INPUT_IDS,
     CwlInputKind,
     CwlInvocation,
+)
+from bionodulo.nodes.contract.cwl_factories import (
+    CWL_OCI_FACTORY,
+    CWL_REFERENCE_FACTORY,
     DECLARATIVE_CWL_FACTORY,
 )
 from bionodulo.nodes.contract.cwl_reference import (
-    CWL_REFERENCE_FACTORY,
     CwlReferenceContract,
     validate_cwl_reference_environment,
 )
@@ -592,7 +595,7 @@ class NodeSpec(_StrictFrozenModel):
             return
         if self.cwl_invocation is not None or self.cwl_reference is not None:
             raise ValueError("OCI CWL cannot combine with another CWL contract")
-        if self.execution_factory != "bionodulo.nodes.cwl_oci_runtime:CwlOciNode":
+        if self.execution_factory != CWL_OCI_FACTORY:
             raise ValueError("OCI CWL requires its shared reference-engine container factory")
         if self.execution_kind is not ExecutionKind.CONTAINER or self.value_inputs or self.secrets:
             raise ValueError("OCI CWL requires container execution without value inputs or secrets")

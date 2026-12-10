@@ -27,6 +27,7 @@ from bionodulo.nodes.contract.artifacts import (
     Cardinality,
     _StrictFrozenModel,
 )
+from bionodulo.nodes.contract.cwl_factories import CWL_REFERENCE_FACTORY
 from bionodulo.nodes.contract.environments import (
     EnvironmentSpec,
     ExactVersion,
@@ -40,7 +41,6 @@ if TYPE_CHECKING:
     from bionodulo.nodes.contract.model import NodeSpec
 
 
-CWL_REFERENCE_FACTORY = "bionodulo.nodes.cwl_reference_runtime:CwlReferenceNode"
 CWL_REFERENCE_BACKEND: Literal["cwltool"] = "cwltool"
 CWL_REFERENCE_PROFILE: Literal["native-reference"] = "native-reference"
 _MAX_SOURCE_BYTES = 4 * 1024 * 1024
@@ -722,7 +722,6 @@ def import_cwl_reference(
 
 __all__ = [
     "CWL_REFERENCE_BACKEND",
-    "CWL_REFERENCE_FACTORY",
     "CWL_REFERENCE_PROFILE",
     "CwlReferenceContract",
     "CwlReferenceImportError",

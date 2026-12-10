@@ -7,8 +7,8 @@ from pydantic import ValidationError
 
 from bionodulo.nodes.contract.artifacts import ArtifactContainer, Cardinality
 from bionodulo.nodes.contract.compiler import validate_specs
+from bionodulo.nodes.contract.cwl_factories import CWL_REFERENCE_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
-    CWL_REFERENCE_FACTORY,
     CwlReferenceContract,
     CwlReferenceImportError,
     import_cwl_reference,

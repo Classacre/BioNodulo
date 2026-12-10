@@ -21,8 +21,8 @@ import yaml  # type: ignore[import-untyped]
 from bionodulo.execution.subprocess_runner import run_subprocess
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.contract.artifacts import Cardinality
+from bionodulo.nodes.contract.cwl_factories import CWL_REFERENCE_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
-    CWL_REFERENCE_FACTORY,
     CwlReferenceContract,
     CwlReferenceInputMapping,
     CwlReferenceOutputMapping,

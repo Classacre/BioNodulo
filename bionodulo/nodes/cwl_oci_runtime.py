@@ -24,6 +24,7 @@ from pydantic import Field, StringConstraints, model_validator
 import yaml  # type: ignore[import-untyped]
 
 from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
+from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_oci import CwlOciContract
 from bionodulo.nodes.contract.cwl_reference import _UniqueKeyLoader
 from bionodulo.nodes.contract.environments import Sha256Digest
@@ -458,7 +459,7 @@ def bind_cwl_oci_node(spec: NodeSpec) -> type[CwlOciNode]:
     environment = validated.environment
     if contract is None or not isinstance(environment, ContainerEnvironment):
         raise ValueError("OCI node requires a locked source and container environment")
-    if validated.execution_factory != "bionodulo.nodes.cwl_oci_runtime:CwlOciNode":
+    if validated.execution_factory != CWL_OCI_FACTORY:
         raise ValueError("OCI node factory differs from shared container adapter")
     if validated.execution_kind is not ExecutionKind.CONTAINER or not environment.is_fully_locked:
         raise ValueError("OCI node must have a fully locked container execution environment")

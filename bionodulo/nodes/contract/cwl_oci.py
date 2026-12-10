@@ -18,6 +18,7 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, model_validator
 
 from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
+from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
     CwlReferenceInspection,
     CwlReferenceImportError,
@@ -228,7 +229,6 @@ def import_cwl_oci_spec(contract: CwlOciContract, *, node_id: str) -> Any:
             image=contract.image_platform,
         ),),
     )
-    factory = "bionodulo.nodes.cwl_oci_runtime:CwlOciNode"
     try:
         return NodeSpec(
             identity=NodeIdentity(
@@ -248,11 +248,11 @@ def import_cwl_oci_spec(contract: CwlOciContract, *, node_id: str) -> Any:
             outputs=contract.inspection.outputs,
             environment=environment,
             execution_kind=ExecutionKind.CONTAINER,
-            execution_factory=factory,
+            execution_factory=CWL_OCI_FACTORY,
             runtime_binding=RuntimeBinding(
                 tool_id=tool_id, tool_version=match.group(1),
                 execution_kind=ExecutionKind.CONTAINER,
-                execution_factory=factory, container_image=contract.image_index,
+                execution_factory=CWL_OCI_FACTORY, container_image=contract.image_index,
             ),
             cwl_oci=contract,
         )

@@ -351,17 +351,22 @@ class NodeRegistry:
         Imported candidates require an explicit local experimental opt-in.
         Registration does not create verification evidence or release maturity.
         """
+        from bionodulo.nodes.contract.cwl_factories import (
+            CWL_OCI_FACTORY,
+            CWL_REFERENCE_FACTORY,
+            DECLARATIVE_CWL_FACTORY,
+        )
         from bionodulo.nodes.contract.model import NodeSpec
         parsed = NodeSpec.model_validate(spec)
         if parsed.cwl_invocation is not None:
             from bionodulo.nodes.declarative_cwl import bind_cwl_node as bind_node
-            factory = "bionodulo.nodes.declarative_cwl:DeclarativeCwlNode"
+            factory = DECLARATIVE_CWL_FACTORY
         elif parsed.cwl_reference is not None:
             from bionodulo.nodes.cwl_reference_runtime import bind_cwl_reference_node as bind_node
-            factory = "bionodulo.nodes.cwl_reference_runtime:CwlReferenceNode"
+            factory = CWL_REFERENCE_FACTORY
         elif parsed.cwl_oci is not None:
             from bionodulo.nodes.cwl_oci_runtime import bind_cwl_oci_node as bind_node
-            factory = "bionodulo.nodes.cwl_oci_runtime:CwlOciNode"
+            factory = CWL_OCI_FACTORY
         else:
             raise ValueError("declarative catalog requires a CWL invocation")
         if parsed.execution_factory != factory:

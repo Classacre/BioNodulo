@@ -24,6 +24,7 @@ from bionodulo.nodes.contract.artifacts import (
     Cardinality,
     _StrictFrozenModel,
 )
+from bionodulo.nodes.contract.cwl_factories import DECLARATIVE_CWL_FACTORY
 from bionodulo.nodes.contract.environments import (
     EnvironmentSpec,
     PixiEnvironment,
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
     from bionodulo.nodes.contract.model import ExecutionKind, NodeSpec, RuntimeBinding
 
 
-DECLARATIVE_CWL_FACTORY = "bionodulo.nodes.declarative_cwl:DeclarativeCwlNode"
 CWL_ADAPTER_RESERVED_INPUT_IDS = frozenset({"context", "output_dir"})
 _MAX_TOKEN_BYTES = 4_096
 _MAX_BINDINGS = 1_024
@@ -636,6 +636,5 @@ __all__ = [
     "CwlInputKind",
     "CwlInvocation",
     "CwlLiteralArgument",
-    "DECLARATIVE_CWL_FACTORY",
     "import_cwl",
 ]
