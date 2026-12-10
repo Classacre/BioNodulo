@@ -17,6 +17,8 @@ const DEFAULT_ASPECT = 16 / 10;
 const DEFAULT_GAP = 60;
 /** Space between two columns of the grid, as dagre keeps between two ranks. */
 const COLUMN_GAP = 80;
+/** Space between two nodes of one column, as dagre keeps between two nodes of a rank. */
+const NODE_GAP = 40;
 
 interface Part {
   width: number;
@@ -59,7 +61,10 @@ function connectedParts(items: readonly DagreItem[], edges: readonly DagreEdge[]
 /**
  * A connected part laid out by dagre, then set on the grid: each rank (the
  * nodes dagre puts in one column) starts at a column of `stride`, and the
- * nodes dagre centres on one line take the top edge of the highest of them.
+ * nodes dagre centres on one line take one top edge: the highest of their
+ * own, lowered where a node of the line would come closer than `NODE_GAP` to
+ * the node above it in its column. The lines are walked from the top down, so
+ * the node above is always placed already and no column overlaps.
  */
 function layoutPart(items: DagreItem[], edges: readonly DagreEdge[], stride: number): Part {
   const ids = new Set(items.map(item => item.id));
@@ -68,9 +73,20 @@ function layoutPart(items: DagreItem[], edges: readonly DagreEdge[], stride: num
   // dagreLayout rounds each corner on its own: centres on one rank or line can differ by a pixel.
   const rankOf = groupWithin(items.map(item => at(item).x + item.width / 2));
   const lineOf = groupWithin(items.map(item => at(item).y + item.height / 2));
-  const lineTops = new Map<number, number>();
-  items.forEach((item, index) => lineTops.set(lineOf[index], Math.min(lineTops.get(lineOf[index]) ?? Infinity, at(item).y)));
-  const grid = new Map(items.map((item, index) => [item.id, { x: rankOf[index] * stride, y: lineTops.get(lineOf[index])! }] as const));
+  const lines: number[][] = Array.from({ length: Math.max(...lineOf) + 1 }, () => []);
+  lineOf.forEach((line, index) => lines[line].push(index));
+  // The bottom edge of the lowest node placed so far in each column.
+  const columnBottoms = new Map<number, number>();
+  const tops = new Array<number>(items.length);
+  for (const line of lines) {
+    let top = Math.min(...line.map(index => at(items[index]).y));
+    for (const index of line) top = Math.max(top, (columnBottoms.get(rankOf[index]) ?? -Infinity) + NODE_GAP);
+    for (const index of line) {
+      tops[index] = top;
+      columnBottoms.set(rankOf[index], top + items[index].height);
+    }
+  }
+  const grid = new Map(items.map((item, index) => [item.id, { x: rankOf[index] * stride, y: tops[index] }] as const));
   let minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const item of items) {
     const p = grid.get(item.id)!;

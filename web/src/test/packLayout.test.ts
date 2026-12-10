@@ -123,6 +123,52 @@ describe('packed arrange', () => {
     }
   });
 
+  it('keeps a column clear when a taller node of another column holds a line up', () => {
+    // n0 -> n1 -> n2 and n0 -> n3: n3 and n1 share a column, n2 (300 high) shares n1's line. Taking the
+    // highest top of a line for every node of it lifted n1 into n3.
+    const items = [
+      { id: 'n0', width: 260, height: 200 }, { id: 'n1', width: 260, height: 200 },
+      { id: 'n2', width: 260, height: 300 }, { id: 'n3', width: 260, height: 80 },
+    ];
+    const edges = [{ from: 'n0', to: 'n1' }, { from: 'n1', to: 'n2' }, { from: 'n0', to: 'n3' }];
+    const positions = packLayout(items, edges);
+    expect(overlaps(positions, items)).toBe(false);
+    const [n1, n3] = [positions.get('n1')!, positions.get('n3')!];
+    expect(n1.x).toBe(n3.x);
+    // Dagre's 40 px between two nodes of one column, kept.
+    expect(Math.abs(n1.y - n3.y)).toBeGreaterThanOrEqual(80 + 40);
+    // n1 and n2 still share a line.
+    expect(positions.get('n2')!.y).toBe(n1.y);
+  });
+
+  it('never makes nodes overlap, in random trees and forests of mixed sizes', () => {
+    // A seeded generator (mulberry32), so a failure can be replayed.
+    let seed = 20261210;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
+    for (let trial = 0; trial < 300; trial += 1) {
+      const count = between(4, 13);
+      const tall = trial % 2 === 0 ? 300 : 460;
+      const items = Array.from({ length: count }, (_, index) => ({ id: `n${index}`, width: between(220, 360), height: between(60, tall) }));
+      const edges: { from: string; to: string }[] = [];
+      // Each node but the first hangs from an earlier one; one in eight starts a part of its own.
+      for (let index = 1; index < count; index += 1) {
+        if (random() < 0.125) continue;
+        edges.push({ from: `n${between(0, index - 1)}`, to: `n${index}` });
+      }
+      for (const aspect of [1440 / 900, 1024 / 700]) {
+        const positions = packLayout(items, edges, { aspect });
+        expect(positions.size).toBe(count);
+        expect(overlaps(positions, items), `trial ${trial}, aspect ${aspect}`).toBe(false);
+      }
+    }
+  });
+
   it('places a lone node at the origin and returns nothing for nothing', () => {
     expect(packLayout([{ id: 'a', width: 100, height: 50 }], [])).toEqual(new Map([['a', { x: 0, y: 0 }]]));
     expect(packLayout([], []).size).toBe(0);

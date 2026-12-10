@@ -112,4 +112,3 @@ export function popoverPosition(
     maxHeight: fullHeight,
   };
 }
-
