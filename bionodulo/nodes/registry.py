@@ -13,10 +13,12 @@ come from external directories and are imported by
 
 from __future__ import annotations
 
+import ast
 import functools
 import gzip
 import hashlib
 import importlib
+import importlib.util
 import inspect
 import json
 import logging
@@ -26,7 +28,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any, ClassVar, Optional, Type
@@ -222,6 +224,56 @@ def _import_deferred_modules() -> None:
                     _import_settled(module_name)
                 except Exception as error:  # noqa: BLE001 - the node that needs it reports it when it runs
                     logger.debug("Could not import %s for code of %s: %s", module_name, family, error)
+
+
+def _function_level_imports(node: ast.AST, in_function: bool = False) -> Iterator[ast.Import | ast.ImportFrom]:
+    """Yield the import statements that run only when a function body runs."""
+    for child in ast.iter_child_nodes(node):
+        if in_function and isinstance(child, (ast.Import, ast.ImportFrom)):
+            yield child
+        nested = in_function or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+        yield from _function_level_imports(child, nested)
+
+
+def _builtin_imports_in_functions(paths: Iterable[Path]) -> list[str]:
+    """The builtin module names that code in ``paths`` imports inside functions.
+
+    Read from the source, so nothing is imported. For ``from package import
+    name`` both ``package`` and ``package.name`` are listed, since ``name``
+    may be a submodule. Relative imports are left out: they stay inside the
+    importing package.
+    """
+    names: set[str] = set()
+    for path in paths:
+        try:
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for statement in _function_level_imports(tree):
+            if isinstance(statement, ast.Import):
+                candidates = [alias.name for alias in statement.names]
+            elif statement.level == 0 and statement.module:
+                candidates = [statement.module, *(f"{statement.module}.{alias.name}" for alias in statement.names)]
+            else:
+                continue
+            names.update(name for name in candidates if name.startswith(_BUILTIN_MODULE_PREFIX))
+    # Sorted, a package comes before the names imported from it.
+    return sorted(names)
+
+
+def _import_builtin_modules(module_names: Iterable[str]) -> None:
+    """Import those of ``module_names`` that are modules; the caller holds ``_IMPORT_LOCK``."""
+    for module_name in module_names:
+        parent = sys.modules.get(module_name.rpartition(".")[0])
+        if parent is not None and not hasattr(parent, "__path__"):
+            # A name defined in a module that is not a package, not a submodule.
+            continue
+        try:
+            if importlib.util.find_spec(module_name) is None:
+                continue
+            _import_settled(module_name)
+        except Exception as error:  # noqa: BLE001 - the node that needs it reports it when it runs
+            logger.debug("Could not import %s for custom node code: %s", module_name, error)
 
 
 def _builtin_modules_on_disk() -> dict[str, float]:
@@ -896,6 +948,11 @@ class NodeRegistry:
             with _IMPORT_LOCK:
                 builtin_before = sum(name.startswith(_BUILTIN_MODULE_PREFIX) for name in list(sys.modules))
                 staged, refusals = self._custom_loader.stage(custom_path, custom_root)
+                # Builtin modules its code imports inside functions would
+                # otherwise be imported for the first time on a worker thread.
+                _import_builtin_modules(
+                    _builtin_imports_in_functions(self._custom_loader.module_files(custom_root))
+                )
                 if staged or sum(name.startswith(_BUILTIN_MODULE_PREFIX) for name in list(sys.modules)) != builtin_before:
                     # Its nodes may call into those families, which then
                     # must not import anything new on a worker thread.
@@ -1017,7 +1074,14 @@ def _describes(entry: Any, node_class: Type[BaseNode]) -> bool:
 
 
 def _registrable_classes(module: Any) -> Iterator[Type[BaseNode]]:
-    """Yield a module's node classes, raising at the first one a registry refuses."""
+    """Yield a custom module's node classes, raising at the first one a registry refuses.
+
+    A builtin class the module imports (to subclass it, say) is not the
+    module's node: the registry already has it from the builtin tree, and
+    taking it as a custom node would credit it to the custom package.
+    """
     for node_class in _node_classes_in(module):
+        if node_class.__module__.startswith(_BUILTIN_MODULE_PREFIX):
+            continue
         NodeRegistry._check_registrable(node_class)
         yield node_class

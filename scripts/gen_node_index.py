@@ -33,7 +33,7 @@ import sys
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Iterable
 
 # Ensure the repo root is importable when run directly.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -42,7 +42,12 @@ if str(_REPO_ROOT) not in sys.path:
 
 from bionodulo.nodes.base import BaseNode  # noqa: E402
 from bionodulo.nodes.node_info import node_info  # noqa: E402
-from bionodulo.nodes.registry import NodeRegistry, _family, _node_classes_in  # noqa: E402
+from bionodulo.nodes.registry import (  # noqa: E402
+    NodeRegistry,
+    _family,
+    _function_level_imports,
+    _node_classes_in,
+)
 
 INDEX_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_index.json"
 METADATA_PATH = _REPO_ROOT / "bionodulo" / "nodes" / "node_metadata.json"
@@ -164,15 +169,6 @@ def builtin_module_files(builtin_dir: Path = BUILTIN_DIR) -> dict[str, Path]:
             elif path.suffix == ".py":
                 modules[package if path.name == "__init__.py" else f"{package}.{path.stem}"] = path
     return modules
-
-
-def _function_level_imports(node: ast.AST, in_function: bool = False) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Yield the import statements that run only when a function body runs."""
-    for child in ast.iter_child_nodes(node):
-        if in_function and isinstance(child, (ast.Import, ast.ImportFrom)):
-            yield child
-        nested = in_function or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
-        yield from _function_level_imports(child, nested)
 
 
 def _imported_modules(

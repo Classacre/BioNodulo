@@ -247,6 +247,18 @@ class CustomNodeLoader:
             _CUSTOM_LOADED_MODULES[module] = custom_root
         return module
 
+    def module_files(self, custom_root: str) -> list[Path]:
+        """The source files of the modules last executed from ``custom_root``, submodules included."""
+        files: dict[str, Path] = {}
+        for name, module in self._modules.get(custom_root, {}).items():
+            prefix = f"{name}."
+            submodules = [loaded for key, loaded in list(sys.modules.items()) if key.startswith(prefix)]
+            for loaded in (module, *submodules):
+                source = getattr(loaded, "__file__", None) if isinstance(loaded, ModuleType) else None
+                if isinstance(source, str) and source.endswith(".py") and _is_within(source, custom_root):
+                    files.setdefault(os.path.normcase(source), Path(source))
+        return list(files.values())
+
     def _release_modules(self, custom_root: str) -> None:
         """Drop every module previously executed from one custom-node root."""
         for name, module in self._modules.pop(custom_root, {}).items():
