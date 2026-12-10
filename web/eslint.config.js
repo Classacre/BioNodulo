@@ -72,6 +72,15 @@ export default [
     },
   },
   {
+    // Build and lint scripts run under Node, not in the browser.
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
+  {
     // These modules were moved onto the typed API client; a raw fetch would
     // bypass its shared headers, base URL and ApiError handling again.
     files: [
