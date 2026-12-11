@@ -5,12 +5,20 @@
 // zoom buttons and the minimap.
 
 import { getViewportForBounds } from '@xyflow/react';
+import { overlaps } from './canvasFreeArea';
 
 /** Fit every node: Fit view, auto-arrange, opening a template or an import. */
 export const FIT_ALL = { padding: 0.1, maxZoom: 1, duration: 220 } as const;
 
 /** Frame one node (search result, issue link, follow). */
 export const FIT_NODE = { padding: 0.6, maxZoom: 1, duration: 240 } as const;
+
+/**
+ * The furthest the canvas zooms out. Low enough for Fit to show the largest
+ * shipped template (ROBUST Designer, about 6,000 px tall) whole in a 1024 x 700
+ * window: at 10 % its top and bottom were cut.
+ */
+export const MIN_ZOOM = 0.05;
 
 /** Where an empty workflow opens: the flow origin at 100 %. */
 export const DEFAULT_VIEWPORT = { x: 0, y: 0, zoom: 1 } as const;
@@ -53,10 +61,6 @@ const CORNER_MARGIN = 8;
 /** How near a node may come before the overlay counts as in its way: less than the margin, so a fit made for the margin holds. */
 const CORNER_REACH = CORNER_MARGIN - 2;
 
-function overlaps(a: Box, b: Box): boolean {
-  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-}
-
 function boundsOf(boxes: readonly Box[]): Box {
   const left = Math.min(...boxes.map(box => box.x));
   const top = Math.min(...boxes.map(box => box.y));
@@ -86,7 +90,7 @@ export function fitPadding(
   cover: FrameCover,
   ratio: number,
   boxes: readonly Box[] = [],
-  zoom: { min: number; max: number } = { min: 0.1, max: FIT_ALL.maxZoom },
+  zoom: { min: number; max: number } = { min: MIN_ZOOM, max: FIT_ALL.maxZoom },
 ): Sides {
   const share = (size: number) => Math.floor((size - size / (1 + ratio)) * 0.5);
   const base: Sides = {
@@ -111,21 +115,27 @@ export function fitPadding(
     return { hit, zoom: view.zoom };
   };
 
-  // Each corner in the way is cleared by staying above it or beside it. When
-  // the nodes are lower than the room left for them, moving them up at the
-  // same size can clear it too, as the nodes over a corner need not be the
-  // lowest ones: a bottom padding that takes up the spare height does that,
-  // since React Flow centres a fit and moves it only to meet a padding. (Beside
-  // a corner needs no such way: making room at the side costs no zoom when
-  // the width has room to spare.)
+  // Each corner in the way is cleared by staying above it (below one at the
+  // top) or beside it. When the nodes are lower than the room left for them,
+  // moving them away from it at the same size can clear it too, as the nodes
+  // over a corner need not be the outermost ones: a padding on its side that
+  // takes up the spare height does that, since React Flow centres a fit and
+  // moves it only to meet a padding. (Beside a corner needs no such way:
+  // making room at the side costs no zoom when the width has room to spare.)
   const waysAround = (corner: Box, padding: Sides, zoom: number): Partial<Sides>[] => {
     const onLeft = corner.x + corner.width / 2 < cover.width / 2;
+    const onTop = corner.y + corner.height / 2 < cover.height / 2;
     const ways: Partial<Sides>[] = [
-      { bottom: cover.height - corner.y + CORNER_MARGIN },
+      onTop ? { top: corner.y + corner.height + CORNER_MARGIN } : { bottom: cover.height - corner.y + CORNER_MARGIN },
       onLeft ? { left: corner.x + corner.width + CORNER_MARGIN } : { right: cover.width - corner.x + CORNER_MARGIN },
     ];
-    const up = Math.floor(cover.height - padding.top - bounds.height * zoom);
-    if (up > padding.bottom) ways.push({ bottom: up });
+    if (onTop) {
+      const down = Math.floor(cover.height - padding.bottom - bounds.height * zoom);
+      if (down > padding.top) ways.push({ top: down });
+    } else {
+      const up = Math.floor(cover.height - padding.top - bounds.height * zoom);
+      if (up > padding.bottom) ways.push({ bottom: up });
+    }
     return ways;
   };
   // Making room for one corner moves the nodes, which can bring them under
@@ -144,7 +154,7 @@ export function fitPadding(
       if (clear) continue;
       for (const way of waysAround(result.hit[0], padding, result.zoom)) {
         next.push({
-          top: padding.top,
+          top: Math.max(padding.top, way.top ?? 0),
           bottom: Math.max(padding.bottom, way.bottom ?? 0),
           left: Math.max(padding.left, way.left ?? 0),
           right: Math.max(padding.right, way.right ?? 0),
@@ -214,11 +224,13 @@ export function revealCamera(cover: FrameCover, camera: Camera, box: Box, minZoo
   const moved = pan(now, room);
   const corner = underCorner(onScreen(moved));
   if (!corner) return moved;
-  // Under a corner overlay: above it, or beside it, whichever moves the view
-  // least; a way that has no room for the box is not taken.
+  // Under a corner overlay: above it (below one at the top), or beside it,
+  // whichever moves the view least; a way that has no room for the box is not taken.
   const onLeft = corner.x + corner.width / 2 < cover.width / 2;
+  const onTop = corner.y + corner.height / 2 < cover.height / 2;
   const ways = [
-    { ...room, bottom: Math.min(room.bottom, corner.y - CORNER_MARGIN) },
+    onTop ? { ...room, top: Math.max(room.top, corner.y + corner.height + CORNER_MARGIN) }
+      : { ...room, bottom: Math.min(room.bottom, corner.y - CORNER_MARGIN) },
     onLeft ? { ...room, left: Math.max(room.left, corner.x + corner.width + CORNER_MARGIN) }
       : { ...room, right: Math.min(room.right, corner.x - CORNER_MARGIN) },
   ].filter(limits => limits.right - limits.left >= now.width && limits.bottom - limits.top >= now.height)

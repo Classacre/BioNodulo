@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
@@ -281,6 +281,21 @@ describe('the collaboration menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Active users' }));
     expect(peopleList()).toBeNull();
     expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('lets the arrow keys go through the people as through the other rows of the menu', () => {
+    roomWith('Ada');
+    inSession({ connected: true, synced: true });
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    fireEvent.click(badge());
+    const activeUsers = screen.getByRole('menuitem', { name: 'Active users' });
+    fireEvent.click(activeUsers);
+    activeUsers.focus();
+    fireEvent.keyDown(activeUsers, { key: 'ArrowDown' });
+    const people = within(screen.getByRole('group', { name: 'Active users' })).getAllByRole('menuitem');
+    expect(people.length).toBeGreaterThan(0);
+    expect(people[0]).toHaveFocus();
+    expect(people.map(person => person.textContent).join(' ')).toContain('Ada');
   });
 
   it('does not bring the people list back in the next session when the last one ended with it open', () => {

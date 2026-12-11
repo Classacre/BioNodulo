@@ -69,6 +69,11 @@ describe('console auto-follow', () => {
     fireEvent.scroll(body);
     act(() => store.set(logsAtom, [line(0), line(1), line(2)]));
     expect(body.scrollTop).toBe(100);
+    // Scrolled, the top line fades out under the header (styles/console.css); at the top, nothing fades.
+    expect(body).toHaveAttribute('data-scrolled');
+    body.scrollTop = 0;
+    fireEvent.scroll(body);
+    expect(body).not.toHaveAttribute('data-scrolled');
   });
 });
 

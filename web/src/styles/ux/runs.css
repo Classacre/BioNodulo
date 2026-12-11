@@ -72,7 +72,11 @@
   align-items: flex-start;
   gap: 6px;
   padding: 6px 8px 6px 4px;
+  border-radius: 7px;
 }
+/* The band under the pointer runs from edge to edge of the card, behind Retry and "..." too. */
+.run-row-head:has(> .run-row-toggle:hover) { background: var(--surface-2); }
+.queue-run-card.run-row.is-expanded > .run-row-head { border-radius: 7px 7px 0 0; }
 .run-row-toggle {
   display: flex;
   align-items: flex-start;
@@ -87,9 +91,6 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-.run-row-toggle:hover {
-  background: var(--surface-2);
 }
 .run-row-toggle:focus-visible {
   outline: 2px solid var(--accent);

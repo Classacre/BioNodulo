@@ -212,19 +212,48 @@ describe('Menu', () => {
     expect(trigger).toHaveFocus();
   });
 
-  it('stays inside the window when opened near its edge', () => {
-    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute('role') === 'menu'
-        ? { x: 0, y: 0, left: 0, top: 0, right: 200, bottom: 120, width: 200, height: 120, toJSON: () => ({}) } as DOMRect
-        : { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
-    });
+  // jsdom lays nothing out: a menu is as large as the test says. Drawn, the
+  // opening animation scales it a little: placing it by the drawn size put
+  // its last row on the window's edge.
+  function sized(width: number, height: number) {
+    const size = (axis: 'offsetWidth' | 'offsetHeight', value: number) =>
+      vi.spyOn(HTMLElement.prototype, axis, 'get').mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute('role') === 'menu' ? value : 0;
+      });
+    const spies = [size('offsetWidth', width), size('offsetHeight', height),
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const drawn = this.getAttribute('role') === 'menu' ? { width: width * 0.98, height: height * 0.98 } : { width: 0, height: 0 };
+        return { x: 0, y: 0, left: 0, top: 0, right: drawn.width, bottom: drawn.height, ...drawn, toJSON: () => ({}) } as DOMRect;
+      })];
+    return () => spies.forEach(spy => spy.mockRestore());
+  }
+
+  it('opens up and to the left of a point near the bottom right corner of the window, by its whole size', () => {
+    const restore = sized(200, 300);
     try {
       render(<ContextMenu x={window.innerWidth - 10} y={window.innerHeight - 10} items={ITEMS} onClose={() => undefined} />);
       const menu = screen.getByRole('menu');
-      expect(parseFloat(menu.style.left)).toBe(window.innerWidth - 200 - 4);
-      expect(parseFloat(menu.style.top)).toBe(window.innerHeight - 120 - 4);
+      expect(parseFloat(menu.style.left)).toBe(window.innerWidth - 10 - 200);
+      expect(parseFloat(menu.style.top)).toBe(window.innerHeight - 10 - 300);
     } finally {
-      rect.mockRestore();
+      restore();
+    }
+  });
+
+  it('opens below and to the right of a point where there is room, and keeps its padding inside the window when there is room nowhere', () => {
+    const restore = sized(200, 300);
+    try {
+      const view = render(<ContextMenu x={100} y={50} items={ITEMS} onClose={() => undefined} />);
+      expect(parseFloat(screen.getByRole('menu').style.left)).toBe(100);
+      expect(parseFloat(screen.getByRole('menu').style.top)).toBe(50);
+      view.unmount();
+      // Taller than the room above and below the point: held 8 px inside the bottom edge.
+      render(<ContextMenu x={100} y={window.innerHeight - 200} items={ITEMS} onClose={() => undefined} />);
+      const top = parseFloat(screen.getByRole('menu').style.top);
+      if (window.innerHeight - 200 - 300 >= 8) expect(top).toBe(window.innerHeight - 200 - 300);
+      else expect(top + 300).toBeLessThanOrEqual(window.innerHeight - 8);
+    } finally {
+      restore();
     }
   });
 });

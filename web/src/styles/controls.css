@@ -44,6 +44,14 @@
   font-family: inherit; font-size: 12px; outline: none; min-width: 120px;
 }
 .text-input:focus, .select-input:focus, textarea.text-input:focus { border-color: var(--accent); }
+/* A date field opens the browser's own calendar; its button inside the field
+   is drawn for the palette's light or dark mode and as quiet as the
+   select's chevron, not the system's black glyph. */
+.text-input[type="date"] { color-scheme: light; }
+:root.dark .text-input[type="date"] { color-scheme: dark; }
+.text-input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.55; cursor: pointer; }
+.text-input[type="date"]::-webkit-calendar-picker-indicator:hover,
+.text-input[type="date"]:focus::-webkit-calendar-picker-indicator { opacity: 0.9; }
 
 /* One select everywhere, as the node body draws it: no system chrome, a
    chevron of the theme's colour. Specific enough to keep its chevron and

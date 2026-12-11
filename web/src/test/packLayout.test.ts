@@ -61,16 +61,17 @@ describe('packed arrange', () => {
 
   it('picks the row width that leaves the nodes largest in the frame', () => {
     const { items, edges } = sessionGraph();
-    // What a fit leaves of a 960 x 624 canvas: five chains to a row fit larger than four.
+    // What a fit leaves of a 960 x 624 canvas: four chains to a row fit larger than five.
     const frame = 874 / 542;
     const zoom = (box: { width: number; height: number }) => Math.min(874 / box.width, 542 / box.height);
     const chosen = bounds(packLayout(items, edges, { aspect: frame }), items);
-    expect(chosen.width).toBe(5 * 820 + 4 * 60);
-    // No other number of chains to a row does better; a nearly square frame takes fewer.
+    // Four chains, each on the next free column of the grid (300 apart): 80 between two.
+    expect(chosen.width).toBe(4 * 820 + 3 * 80);
+    // No other number of chains to a row does better; a frame taller than wide takes fewer.
     for (const aspect of [0.4, 0.8, 1.2, 2.4, 4]) {
       expect(zoom(bounds(packLayout(items, edges, { aspect }), items)), `aspect ${aspect}`).toBeLessThanOrEqual(zoom(chosen) + 1e-9);
     }
-    expect(bounds(packLayout(items, edges, { aspect: 1 }), items).width).toBeLessThan(chosen.width);
+    expect(bounds(packLayout(items, edges, { aspect: 0.8 }), items).width).toBeLessThan(chosen.width);
   });
 
   it('lays the single nodes out in rows of even length', () => {
@@ -93,6 +94,79 @@ describe('packed arrange', () => {
     const perRow = new Map<number, number>();
     for (const item of seven) perRow.set(placed.get(item.id)!.y, (perRow.get(placed.get(item.id)!.y) ?? 0) + 1);
     expect([...perRow.values()]).toEqual([4, 3]);
+  });
+
+  it('stands every node on one grid of columns and lines up the tops of a chain, whatever the widths and heights', () => {
+    // The live look's 32 nodes: four copies of String -> String Operations -> Debug, String -> Debug and three
+    // single nodes, each as wide as its labels and as tall as its fields.
+    const items: { id: string; width: number; height: number }[] = [];
+    const edges: { from: string; to: string }[] = [];
+    for (let copy = 0; copy < 4; copy += 1) {
+      items.push(
+        { id: `s${copy}`, width: 220, height: 128 }, { id: `u${copy}`, width: 300, height: 113 }, { id: `d${copy}`, width: 260, height: 123 },
+        { id: `t${copy}`, width: 220, height: 128 }, { id: `e${copy}`, width: 260, height: 123 },
+        { id: `m${copy}`, width: 240, height: 186 }, { id: `n${copy}`, width: 200, height: 90 }, { id: `q${copy}`, width: 320, height: 200 },
+      );
+      edges.push({ from: `s${copy}`, to: `u${copy}` }, { from: `u${copy}`, to: `d${copy}` }, { from: `t${copy}`, to: `e${copy}` });
+    }
+    for (const aspect of [1440 / 900, 1024 / 700]) {
+      const positions = packLayout(items, edges, { aspect });
+      expect(overlaps(positions, items)).toBe(false);
+      // The widest node is 320 px: columns every 400 px, the same in every row.
+      const columns = new Set(items.map(item => positions.get(item.id)!.x));
+      for (const x of columns) expect(x % 400, `x ${x}`).toBe(0);
+      for (let copy = 0; copy < 4; copy += 1) {
+        const tops = [`s${copy}`, `u${copy}`, `d${copy}`].map(id => positions.get(id)!.y);
+        expect(new Set(tops).size, `chain ${copy}`).toBe(1);
+        expect(positions.get(`t${copy}`)!.y).toBe(positions.get(`e${copy}`)!.y);
+      }
+    }
+  });
+
+  it('keeps a column clear when a taller node of another column holds a line up', () => {
+    // n0 -> n1 -> n2 and n0 -> n3: n3 and n1 share a column, n2 (300 high) shares n1's line. Taking the
+    // highest top of a line for every node of it lifted n1 into n3.
+    const items = [
+      { id: 'n0', width: 260, height: 200 }, { id: 'n1', width: 260, height: 200 },
+      { id: 'n2', width: 260, height: 300 }, { id: 'n3', width: 260, height: 80 },
+    ];
+    const edges = [{ from: 'n0', to: 'n1' }, { from: 'n1', to: 'n2' }, { from: 'n0', to: 'n3' }];
+    const positions = packLayout(items, edges);
+    expect(overlaps(positions, items)).toBe(false);
+    const [n1, n3] = [positions.get('n1')!, positions.get('n3')!];
+    expect(n1.x).toBe(n3.x);
+    // Dagre's 40 px between two nodes of one column, kept.
+    expect(Math.abs(n1.y - n3.y)).toBeGreaterThanOrEqual(80 + 40);
+    // n1 and n2 still share a line.
+    expect(positions.get('n2')!.y).toBe(n1.y);
+  });
+
+  it('never makes nodes overlap, in random trees and forests of mixed sizes', () => {
+    // A seeded generator (mulberry32), so a failure can be replayed.
+    let seed = 20261210;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
+    for (let trial = 0; trial < 300; trial += 1) {
+      const count = between(4, 13);
+      const tall = trial % 2 === 0 ? 300 : 460;
+      const items = Array.from({ length: count }, (_, index) => ({ id: `n${index}`, width: between(220, 360), height: between(60, tall) }));
+      const edges: { from: string; to: string }[] = [];
+      // Each node but the first hangs from an earlier one; one in eight starts a part of its own.
+      for (let index = 1; index < count; index += 1) {
+        if (random() < 0.125) continue;
+        edges.push({ from: `n${between(0, index - 1)}`, to: `n${index}` });
+      }
+      for (const aspect of [1440 / 900, 1024 / 700]) {
+        const positions = packLayout(items, edges, { aspect });
+        expect(positions.size).toBe(count);
+        expect(overlaps(positions, items), `trial ${trial}, aspect ${aspect}`).toBe(false);
+      }
+    }
   });
 
   it('places a lone node at the origin and returns nothing for nothing', () => {

@@ -71,7 +71,8 @@ interface MenuProps {
 }
 
 const GAP = 4;
-const MARGIN = 4;
+/** Space kept between a menu and the window's edges. */
+const MARGIN = 8;
 const SUBMENU_WIDTH = 210;
 
 function ownControls(surface: HTMLElement): HTMLElement[] {
@@ -85,15 +86,28 @@ function focusControl(surface: HTMLElement | null, which: 'first' | 'last'): voi
   (which === 'first' ? controls[0] : controls[controls.length - 1])?.focus({ preventScroll: true });
 }
 
+/**
+ * Where a menu of this size opens. At a point (a context menu): below and to
+ * the right of it, or above and to the left where the window has no room on
+ * that side, as a menu of the system does. Under a trigger: below it, or above
+ * when only that fits. Always inside the window, MARGIN clear of its edges.
+ * The size is the laid-out one: the opening animation scales what is drawn.
+ */
 function placeMenu(menu: HTMLElement, at: { x: number; y: number } | undefined, anchor: HTMLElement | null, align: 'start' | 'end') {
-  const { width, height } = menu.getBoundingClientRect();
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
+  const roomRight = (x: number) => x + width <= window.innerWidth - MARGIN;
+  const roomBelow = (y: number) => y + height <= window.innerHeight - MARGIN;
   let x = at?.x ?? 0;
   let y = at?.y ?? 0;
   if (anchor) {
     const rect = anchor.getBoundingClientRect();
     x = align === 'end' ? rect.right - width : rect.left;
     y = rect.bottom + GAP;
-    if (y + height > window.innerHeight - MARGIN && rect.top - GAP - height >= MARGIN) y = rect.top - GAP - height;
+    if (!roomBelow(y) && rect.top - GAP - height >= MARGIN) y = rect.top - GAP - height;
+  } else if (at) {
+    if (!roomRight(x) && x - width >= MARGIN) x -= width;
+    if (!roomBelow(y) && y - height >= MARGIN) y -= height;
   }
   const maxX = window.innerWidth - width - MARGIN;
   const maxY = window.innerHeight - height - MARGIN;

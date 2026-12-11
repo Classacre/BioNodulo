@@ -1,14 +1,16 @@
 import '../../styles/ux/shell.css';
 import '../../styles/ux/tabs.css';
-import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Menu, type MenuItem } from '../ui/Menu';
 import {
   marksTab, saveStateText, useSavingMark, type TabSave,
 } from '../../features/workflow/saveState';
+import { collabUnansweredAtom } from '../../state/collabSession';
 import { isUntitledWorkflowName } from '../../utils/workflowNaming';
-import { cutAtStart, wholeTabScroll } from './tabStrip';
+import { cutAtStart, EDGE_FADE, revealTab, wholeTabScroll } from './tabStrip';
 
 export interface WorkflowTab {
   id: string;
@@ -97,6 +99,19 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
   const revealActive = (behavior: ScrollBehavior = 'auto') => {
     itemRefs.current[activeRef.current]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior });
   };
+  // The tab being renamed stays wholly in view while its field grows with
+  // the name, clear of the strip's fading ends: the letters at the caret
+  // never fade out.
+  const renamingId = renaming?.id;
+  const renamingName = renaming?.name;
+  useLayoutEffect(() => {
+    const node = stripRef.current;
+    const index = tabs.findIndex(tab => tab.id === renamingId);
+    if (!node || index < 0) return;
+    settlingUntil.current = 0;
+    const delta = revealTab(node.getBoundingClientRect(), [...node.children].map(item => item.getBoundingClientRect()), index, EDGE_FADE);
+    if (delta) node.scrollLeft += delta;
+  }, [renamingId, renamingName, tabs]);
   useEffect(() => {
     const node = stripRef.current;
     if (!node) return;
@@ -145,7 +160,7 @@ export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseM
     const node = stripRef.current;
     if (!node) return;
     settlingUntil.current = 0;
-    const delta = wholeTabScroll(node.getBoundingClientRect(), [...node.children].map(item => item.getBoundingClientRect()), direction);
+    const delta = wholeTabScroll(node.getBoundingClientRect(), [...node.children].map(item => item.getBoundingClientRect()), direction, EDGE_FADE);
     if (delta) node.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
@@ -375,14 +390,18 @@ function WorkflowTabItem({
   const attention = marksTab(tab.save.state);
   const savingMark = useSavingMark(tab.save.state);
   const stateText = saveStateText(tab.save, t, i18n.language);
+  // A room's first sync waits for the person's answer about this tab: marked
+  // on the tab itself, also while another tab is on screen.
+  const question = useAtomValue(collabUnansweredAtom).includes(tab.id);
+  const described = question || tab.save.state !== 'saved';
   const describedBy = `wf-tab-state-${tab.id}`;
   return (
     <div
       ref={itemRef}
       role="presentation"
-      className={`wf-tab${active ? ' active' : ''}${dragOver ? ' drag-over' : ''}${dragging ? ' dragging' : ''}${attention ? ' needs-attention' : ''}`}
+      className={`wf-tab${active ? ' active' : ''}${dragOver ? ' drag-over' : ''}${dragging ? ' dragging' : ''}${attention || question ? ' needs-attention' : ''}`}
       data-cut={cutAtStart ? 'start' : undefined}
-      title={`${name}\n${stateText}`}
+      title={`${name}\n${question ? `${t('collab.badgeAnswerNeeded')} · ` : ''}${stateText}`}
       draggable={draggable && !rename}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -416,16 +435,21 @@ function WorkflowTabItem({
           className="wf-tab-label"
           tabIndex={tabStop ? 0 : -1}
           aria-selected={active}
-          aria-describedby={tab.save.state === 'saved' ? undefined : describedBy}
+          aria-describedby={described ? describedBy : undefined}
           onFocus={onFocus}
           onKeyDown={onKeyDown}
         >
+          {question && <span className="wf-tab-question" aria-hidden="true"><Icon name="info" size={11} /></span>}
           {attention && <span className="wf-tab-dirty" aria-hidden="true" />}
           {!attention && savingMark && <span className="wf-tab-saving" aria-hidden="true" />}
           <span>{name}</span>
         </div>
       )}
-      {tab.save.state !== 'saved' && <span id={describedBy} className="wf-tab-state">{stateText}</span>}
+      {described && (
+        <span id={describedBy} className="wf-tab-state">
+          {[question ? t('collab.badgeAnswerNeeded') : '', tab.save.state === 'saved' ? '' : stateText].filter(Boolean).join(' · ')}
+        </span>
+      )}
       {closable && (
         <button
           type="button"

@@ -338,7 +338,7 @@ describe('the run gate', () => {
 
   it('leaves the view alone when the first blocker is in sight', async () => {
     const box = (left: number, top: number, width: number, height: number) => () => new DOMRect(left, top, width, height);
-    const canvas = Object.assign(document.createElement('div'), { className: 'react-flow' });
+    const canvas = Object.assign(document.createElement('div'), { className: 'workflow-canvas-host' });
     canvas.getBoundingClientRect = box(0, 0, 1000, 800);
     const node = Object.assign(document.createElement('div'), { className: 'react-flow__node' });
     node.dataset.id = 'trim';
