@@ -9,7 +9,9 @@ Each definition has a stable accession-derived ID, description, tool types,
 EDAM topic/operation annotations, original source record, source-record SHA-256,
 snapshot SHA-256, structured-source candidates and explicit execution blockers.
 It can be searched, added to the canvas and saved in a workflow. Class creation
-and metadata loading happen only when that node is requested. Pagination uses
+and metadata loading happen only when that node is requested, and a requested
+definition is served on its own: it never joins the full node catalogue
+(`/api/object_info`), so a lookup does not change that listing or its ETag. Pagination uses
 the server catalog, so startup does not import 34,248 Python classes or download
 the entire registry to the browser.
 

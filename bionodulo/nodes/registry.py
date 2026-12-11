@@ -339,6 +339,7 @@ class NodeRegistry:
         list[tuple[Type[BaseNode], dict[str, Any] | None, str | None]],
     ]
     _custom_loader: CustomNodeLoader
+    _registry_definitions: dict[str, Type[BaseNode]]
     _lock: threading.RLock
     _generation: int
     _object_info_cache: tuple[int, dict[str, Any]] | None
@@ -380,6 +381,10 @@ class NodeRegistry:
         registry._custom_node_roots = {}
         registry._custom_node_shadows = {}
         registry._custom_loader = CustomNodeLoader(_registrable_classes)
+        # bio.tools definitions bound by a lookup. They are kept out of the
+        # full catalogue: one person's lookup must not change what every
+        # editor downloads, nor its tag. The editor asks for each by id.
+        registry._registry_definitions = {}
         # Custom nodes are reloaded in a worker thread while the event loop
         # serves object_info(); _lock guards the node tables. It is held only
         # to read or update them, never while node code runs.
@@ -615,6 +620,10 @@ class NodeRegistry:
             with self._lock:
                 return self._nodes.get(node_id)
         if node_id.startswith("biotools_"):
+            with self._lock:
+                bound = self._registry_definitions.get(node_id)
+            if bound is not None:
+                return bound
             from bionodulo.nodes.registry_catalog import RegistryCatalog, bind_registry_definition
 
             definition = RegistryCatalog().get(node_id)
@@ -623,9 +632,8 @@ class NodeRegistry:
                 # Public registration must never let a custom adapter shadow them.
                 bound = bind_registry_definition(definition)
                 with self._lock:
-                    self._nodes[node_id] = bound
-                    self._generation += 1
-                return bound
+                    # Two threads may bind the same definition; both get the first.
+                    return self._registry_definitions.setdefault(node_id, bound)
         return None
 
     def _lazy_import(self, node_id: str) -> bool:
@@ -763,6 +771,9 @@ class NodeRegistry:
 
     def all(self) -> dict[str, Type[BaseNode]]:
         """Return all registered node classes.
+
+        bio.tools definitions are not among them, even once looked up: they
+        are served one at a time through ``get`` and ``object_info(node_id)``.
 
         Returns:
             Dictionary mapping node IDs to node classes.
@@ -1046,6 +1057,7 @@ class NodeRegistry:
             self._custom_node_sources.clear()
             self._custom_node_roots.clear()
             self._custom_node_shadows.clear()
+            self._registry_definitions.clear()
             self._generation += 1
 
 

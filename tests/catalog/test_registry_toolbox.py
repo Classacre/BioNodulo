@@ -73,6 +73,26 @@ def test_every_record_generates_one_stable_definition_without_executable_claim(c
             asyncio.run(registry.get(node_id)().run())
 
 
+def test_looking_up_a_definition_leaves_the_full_catalogue_and_its_tag_alone(catalog):
+    _, records, _, _ = catalog
+    node_id = generated_node_id(records[0]["biotoolsID"])
+    registry = NodeRegistry.create_isolated()
+    etag = registry.object_info_payload()[2]
+
+    bound = registry.get(node_id)
+
+    assert bound is not None and registry.get(node_id) is bound
+    assert registry.has(node_id)
+    assert registry.object_info(node_id)["registry_origin"]["accession"] == records[0]["biotoolsID"]
+    assert node_id not in registry.all()
+    assert node_id not in registry.object_info()
+    # The encoded catalogue was not even rebuilt.
+    cached = registry.cached_object_info_payload()
+    assert cached is not None and cached[2] == etag
+    registry.clear()
+    assert registry.get(node_id) is not bound
+
+
 def test_custom_registration_cannot_shadow_a_generated_definition(catalog):
     from bionodulo.nodes.registry_catalog import bind_registry_definition
 
