@@ -781,6 +781,21 @@ def test_node_spec_is_hashable_and_json_roundtrippable() -> None:
     assert rebuilt.contract_digest() == declared.contract_digest()
 
 
+def test_the_remembered_digest_is_invisible_and_never_carried_into_an_updated_copy() -> None:
+    declared = spec()
+    digest = declared.contract_digest()
+    fresh = spec()
+
+    assert declared == fresh and hash(declared) == hash(fresh)
+    assert declared.model_dump() == fresh.model_dump()
+    assert declared.model_copy().contract_digest() == digest
+    renamed = declared.model_copy(
+        update={"presentation": declared.presentation.model_copy(update={"display_name": "Sort reads"})}
+    )
+    assert renamed.contract_digest() != digest
+    assert renamed.contract_digest() == NodeSpec.model_validate_json(renamed.model_dump_json()).contract_digest()
+
+
 def test_json_dump_contains_only_declared_contract_state() -> None:
     dumped = json.loads(spec().model_dump_json())
 
