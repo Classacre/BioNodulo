@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from bionodulo.manager import resolver
-from bionodulo.nodes.declarative_cwl import DECLARATIVE_CWL_FACTORY
+from bionodulo.nodes.contract.cwl_factories import DECLARATIVE_CWL_FACTORY
 
 
 class _Registry:

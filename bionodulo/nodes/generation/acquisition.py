@@ -17,7 +17,7 @@ from urllib.parse import quote, unquote, urlparse
 
 import yaml
 
-from bionodulo.nodes.import_cwl import _UniqueKeyLoader
+from bionodulo.nodes._strict_yaml import load_strict_yaml
 
 
 @dataclass
@@ -57,7 +57,7 @@ def _inside(root: Path, relative: str) -> Path:
 def _load(path: Path) -> dict:
     if path.stat().st_size > 4 * 1024 * 1024:
         raise ValueError("descriptor exceeds 4 MiB")
-    value = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+    value = load_strict_yaml(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("descriptor must be a mapping")
     return value

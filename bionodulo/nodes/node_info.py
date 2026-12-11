@@ -137,7 +137,7 @@ def node_info(
             "kind": "cwl_v1_2_command_line_tool",
             "contract_digest": contract.contract_digest(),
             "source_uri": invocation.source_uri,
-            "verification": "released" if contract.maturity and contract.maturity.released else "unverified",
+            "verification": "unverified",
         }
     elif contract is not None and getattr(contract, "cwl_reference", None) is not None:
         reference = contract.cwl_reference
@@ -149,7 +149,7 @@ def node_info(
             "biotools_uri": reference.biotools_uri,
             "engine_version": reference.engine_version,
             "unfulfilled_hints": list(reference.unfulfilled_hints),
-            "verification": "released" if contract.maturity and contract.maturity.released else "unverified",
+            "verification": "unverified",
         }
     elif contract is not None and getattr(contract, "cwl_oci", None) is not None:
         reference = contract.cwl_oci

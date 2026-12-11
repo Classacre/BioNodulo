@@ -13,10 +13,12 @@ come from external directories and are imported by
 
 from __future__ import annotations
 
+import ast
 import functools
 import gzip
 import hashlib
 import importlib
+import importlib.util
 import inspect
 import json
 import logging
@@ -26,7 +28,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any, ClassVar, Optional, Type
@@ -224,6 +226,56 @@ def _import_deferred_modules() -> None:
                     logger.debug("Could not import %s for code of %s: %s", module_name, family, error)
 
 
+def _function_level_imports(node: ast.AST, in_function: bool = False) -> Iterator[ast.Import | ast.ImportFrom]:
+    """Yield the import statements that run only when a function body runs."""
+    for child in ast.iter_child_nodes(node):
+        if in_function and isinstance(child, (ast.Import, ast.ImportFrom)):
+            yield child
+        nested = in_function or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+        yield from _function_level_imports(child, nested)
+
+
+def _builtin_imports_in_functions(paths: Iterable[Path]) -> list[str]:
+    """The builtin module names that code in ``paths`` imports inside functions.
+
+    Read from the source, so nothing is imported. For ``from package import
+    name`` both ``package`` and ``package.name`` are listed, since ``name``
+    may be a submodule. Relative imports are left out: they stay inside the
+    importing package.
+    """
+    names: set[str] = set()
+    for path in paths:
+        try:
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        for statement in _function_level_imports(tree):
+            if isinstance(statement, ast.Import):
+                candidates = [alias.name for alias in statement.names]
+            elif statement.level == 0 and statement.module:
+                candidates = [statement.module, *(f"{statement.module}.{alias.name}" for alias in statement.names)]
+            else:
+                continue
+            names.update(name for name in candidates if name.startswith(_BUILTIN_MODULE_PREFIX))
+    # Sorted, a package comes before the names imported from it.
+    return sorted(names)
+
+
+def _import_builtin_modules(module_names: Iterable[str]) -> None:
+    """Import those of ``module_names`` that are modules; the caller holds ``_IMPORT_LOCK``."""
+    for module_name in module_names:
+        parent = sys.modules.get(module_name.rpartition(".")[0])
+        if parent is not None and not hasattr(parent, "__path__"):
+            # A name defined in a module that is not a package, not a submodule.
+            continue
+        try:
+            if importlib.util.find_spec(module_name) is None:
+                continue
+            _import_settled(module_name)
+        except Exception as error:  # noqa: BLE001 - the node that needs it reports it when it runs
+            logger.debug("Could not import %s for custom node code: %s", module_name, error)
+
+
 def _builtin_modules_on_disk() -> dict[str, float]:
     """Every builtin module file a package walk would import, with its modification time."""
     modules: dict[str, float] = {}
@@ -287,6 +339,7 @@ class NodeRegistry:
         list[tuple[Type[BaseNode], dict[str, Any] | None, str | None]],
     ]
     _custom_loader: CustomNodeLoader
+    _registry_definitions: dict[str, Type[BaseNode]]
     _lock: threading.RLock
     _generation: int
     _object_info_cache: tuple[int, dict[str, Any]] | None
@@ -320,8 +373,7 @@ class NodeRegistry:
         # Module import failures, kept so callers can tell an incomplete
         # catalog from a complete one. A builtin module listed here is
         # imported again by a lookup once _FAILED_IMPORT_RETRY_SECONDS have
-        # passed since it failed (_import_failed_at), or by an explicit load
-        # or retry.
+        # passed since it failed (_import_failed_at), or by an explicit load.
         registry.import_errors = {}
         registry._import_failed_at = {}
         registry._custom_node_packages = {}
@@ -329,6 +381,10 @@ class NodeRegistry:
         registry._custom_node_roots = {}
         registry._custom_node_shadows = {}
         registry._custom_loader = CustomNodeLoader(_registrable_classes)
+        # bio.tools definitions bound by a lookup. They are kept out of the
+        # full catalogue: one person's lookup must not change what every
+        # editor downloads, nor its tag. The editor asks for each by id.
+        registry._registry_definitions = {}
         # Custom nodes are reloaded in a worker thread while the event loop
         # serves object_info(); _lock guards the node tables. It is held only
         # to read or update them, never while node code runs.
@@ -348,25 +404,30 @@ class NodeRegistry:
     def register_cwl_spec(self, spec: Any, *, allow_unverified: bool = False) -> None:
         """Bind descriptor data to the one shared adapter, without tool modules.
 
-        Imported candidates require an explicit local experimental opt-in.
-        Registration does not create verification evidence or release maturity.
+        Imported candidates are unverified and require an explicit local
+        experimental opt-in.
         """
+        from bionodulo.nodes.contract.cwl_factories import (
+            CWL_OCI_FACTORY,
+            CWL_REFERENCE_FACTORY,
+            DECLARATIVE_CWL_FACTORY,
+        )
         from bionodulo.nodes.contract.model import NodeSpec
         parsed = NodeSpec.model_validate(spec)
         if parsed.cwl_invocation is not None:
             from bionodulo.nodes.declarative_cwl import bind_cwl_node as bind_node
-            factory = "bionodulo.nodes.declarative_cwl:DeclarativeCwlNode"
+            factory = DECLARATIVE_CWL_FACTORY
         elif parsed.cwl_reference is not None:
             from bionodulo.nodes.cwl_reference_runtime import bind_cwl_reference_node as bind_node
-            factory = "bionodulo.nodes.cwl_reference_runtime:CwlReferenceNode"
+            factory = CWL_REFERENCE_FACTORY
         elif parsed.cwl_oci is not None:
             from bionodulo.nodes.cwl_oci_runtime import bind_cwl_oci_node as bind_node
-            factory = "bionodulo.nodes.cwl_oci_runtime:CwlOciNode"
+            factory = CWL_OCI_FACTORY
         else:
             raise ValueError("declarative catalog requires a CWL invocation")
         if parsed.execution_factory != factory:
             raise ValueError("declarative catalog requires the shared CWL adapter")
-        if not allow_unverified and not (parsed.maturity and parsed.maturity.released):
+        if not allow_unverified:
             raise ValueError(
                 f"{parsed.identity.machine_id}: unverified CWL candidate; "
                 "explicit experimental execution opt-in required"
@@ -382,7 +443,7 @@ class NodeRegistry:
         The same file can be configured for the desktop and queue workers with
         BIONODULO_DECLARATIVE_CATALOG. No Python is imported from the bundle.
         """
-        from bionodulo.nodes.contract.model import NodeSpec
+        from bionodulo.nodes.contract.compiler import parse_catalog_entry
 
         source = Path(path)
         if source.stat().st_size > 32 * 1024 * 1024:
@@ -400,8 +461,7 @@ class NodeRegistry:
         staging = self.create_isolated()
         staging._nodes = self.all()
         for spec in specs:
-            parsed = NodeSpec.model_validate_json(json.dumps(spec))
-            staging.register_cwl_spec(parsed, allow_unverified=allow_unverified)
+            staging.register_cwl_spec(parse_catalog_entry(spec), allow_unverified=allow_unverified)
         with self._lock:
             added = {key: value for key, value in staging._nodes.items() if key not in self._nodes}
             self._nodes.update(added)
@@ -560,6 +620,10 @@ class NodeRegistry:
             with self._lock:
                 return self._nodes.get(node_id)
         if node_id.startswith("biotools_"):
+            with self._lock:
+                bound = self._registry_definitions.get(node_id)
+            if bound is not None:
+                return bound
             from bionodulo.nodes.registry_catalog import RegistryCatalog, bind_registry_definition
 
             definition = RegistryCatalog().get(node_id)
@@ -568,9 +632,8 @@ class NodeRegistry:
                 # Public registration must never let a custom adapter shadow them.
                 bound = bind_registry_definition(definition)
                 with self._lock:
-                    self._nodes[node_id] = bound
-                    self._generation += 1
-                return bound
+                    # Two threads may bind the same definition; both get the first.
+                    return self._registry_definitions.setdefault(node_id, bound)
         return None
 
     def _lazy_import(self, node_id: str) -> bool:
@@ -626,13 +689,6 @@ class NodeRegistry:
             logger.warning("Lazy import of %s (for %s) failed: %s", module_name, node_id, exc)
         else:
             logger.debug("Lazy import of %s (for %s) failed again: %s", module_name, node_id, exc)
-
-    def retry_failed_imports(self) -> None:
-        """Let builtin modules whose import failed be tried again when next looked up."""
-        with self._lock:
-            for module_name in [name for name in self.import_errors if name.startswith(_BUILTIN_MODULE_PREFIX)]:
-                del self.import_errors[module_name]
-                self._import_failed_at.pop(module_name, None)
 
     def has(self, node_id: str) -> bool:
         """Check if a node ID is registered (lazy-aware, §44).
@@ -715,6 +771,9 @@ class NodeRegistry:
 
     def all(self) -> dict[str, Type[BaseNode]]:
         """Return all registered node classes.
+
+        bio.tools definitions are not among them, even once looked up: they
+        are served one at a time through ``get`` and ``object_info(node_id)``.
 
         Returns:
             Dictionary mapping node IDs to node classes.
@@ -900,6 +959,11 @@ class NodeRegistry:
             with _IMPORT_LOCK:
                 builtin_before = sum(name.startswith(_BUILTIN_MODULE_PREFIX) for name in list(sys.modules))
                 staged, refusals = self._custom_loader.stage(custom_path, custom_root)
+                # Builtin modules its code imports inside functions would
+                # otherwise be imported for the first time on a worker thread.
+                _import_builtin_modules(
+                    _builtin_imports_in_functions(self._custom_loader.module_files(custom_root))
+                )
                 if staged or sum(name.startswith(_BUILTIN_MODULE_PREFIX) for name in list(sys.modules)) != builtin_before:
                     # Its nodes may call into those families, which then
                     # must not import anything new on a worker thread.
@@ -993,6 +1057,7 @@ class NodeRegistry:
             self._custom_node_sources.clear()
             self._custom_node_roots.clear()
             self._custom_node_shadows.clear()
+            self._registry_definitions.clear()
             self._generation += 1
 
 
@@ -1021,7 +1086,14 @@ def _describes(entry: Any, node_class: Type[BaseNode]) -> bool:
 
 
 def _registrable_classes(module: Any) -> Iterator[Type[BaseNode]]:
-    """Yield a module's node classes, raising at the first one a registry refuses."""
+    """Yield a custom module's node classes, raising at the first one a registry refuses.
+
+    A builtin class the module imports (to subclass it, say) is not the
+    module's node: the registry already has it from the builtin tree, and
+    taking it as a custom node would credit it to the custom package.
+    """
     for node_class in _node_classes_in(module):
+        if node_class.__module__.startswith(_BUILTIN_MODULE_PREFIX):
+            continue
         NodeRegistry._check_registrable(node_class)
         yield node_class

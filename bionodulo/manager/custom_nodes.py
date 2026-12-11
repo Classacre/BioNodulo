@@ -22,24 +22,6 @@ class CustomNodePackage:
     requirements: list[str] = dataclasses.field(default_factory=list)
     manifest_path: str = ""
     manifest_present: bool = False
-    valid: bool = True
-    errors: list[str] = dataclasses.field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize package metadata for manager/UI consumers."""
-        return {
-            "name": self.name,
-            "version": self.version,
-            "description": self.description,
-            "repository": self.repository,
-            "entrypoints": list(self.entrypoints),
-            "requirements": list(self.requirements),
-            "directory": self.directory,
-            "manifest_path": self.manifest_path,
-            "manifest_present": self.manifest_present,
-            "valid": self.valid,
-            "errors": list(self.errors),
-        }
 
 
 def load_package_manifest(package_dir: str | Path) -> CustomNodePackage:
@@ -82,8 +64,6 @@ def load_package_manifest(package_dir: str | Path) -> CustomNodePackage:
         directory=path.name,
         manifest_path=str(manifest_path),
         manifest_present=True,
-        valid=True,
-        errors=[],
     )
 
 

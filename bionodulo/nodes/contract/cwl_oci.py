@@ -12,19 +12,24 @@ import hashlib
 import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Self
-from urllib.parse import urlsplit
 
-import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, model_validator
 
+from bionodulo.nodes.contract._common import validate_source_uri
 from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
+from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
     CwlReferenceInspection,
     CwlReferenceImportError,
-    _UniqueKeyLoader,
+    _parse_source as _parse_reference_source,
     inspect_reference_document,
 )
-from bionodulo.nodes.contract.environments import ExecutionPlatform, Sha256Digest, _validate_oci_reference
+from bionodulo.nodes.contract.environments import (
+    _RESOLVER_PLATFORM_BY_EXECUTION,
+    ExecutionPlatform,
+    Sha256Digest,
+    _validate_oci_reference,
+)
 
 
 _IMAGE_RE = re.compile(
@@ -92,17 +97,10 @@ def declared_docker_pull(document: Mapping[str, Any]) -> str:
 
 
 def _parse_source(source: bytes | str) -> tuple[bytes, str, dict[str, Any]]:
-    raw = source.encode("utf-8") if isinstance(source, str) else source
-    if not raw or len(raw) > _MAX_SOURCE_BYTES or b"\x00" in raw:
-        raise CwlOciImportError("CWL source is empty, unsafe, or exceeds 4 MiB")
     try:
-        text = raw.decode("utf-8")
-        document = yaml.load(text, Loader=_UniqueKeyLoader)
-    except (UnicodeError, yaml.YAMLError) as error:
-        raise CwlOciImportError(f"invalid UTF-8 CWL source: {error}") from error
-    if type(document) is not dict:
-        raise CwlOciImportError("CWL source must be an object")
-    return raw, text, document
+        return _parse_reference_source(source)
+    except CwlReferenceImportError as error:
+        raise CwlOciImportError(str(error)) from error
 
 
 class CwlOciContract(_StrictFrozenModel):
@@ -132,18 +130,12 @@ class CwlOciContract(_StrictFrozenModel):
 
     @model_validator(mode="after")
     def _check_identity(self) -> Self:
-        parsed = urlsplit(self.source_uri)
-        if parsed.scheme not in {"https", "file"} or parsed.fragment or parsed.username or parsed.password:
-            raise ValueError("source URI must be an absolute credential-free HTTPS or file URI")
-        if parsed.scheme == "https" and not parsed.hostname:
-            raise ValueError("HTTPS source URI requires a host")
-        if parsed.scheme == "file" and not parsed.path.startswith("/"):
-            raise ValueError("file source URI must be absolute")
-        raw, _, document = _parse_source(self.source_text)
+        # Parsing the retained source is left to verify_source(): it is what
+        # made every validation of a contract slow.
+        validate_source_uri(self.source_uri, label="CWL OCI source URI")
+        raw = self.source_text.encode("utf-8")
         if len(raw) != self.source_size_bytes or "sha256:" + hashlib.sha256(raw).hexdigest() != self.source_sha256:
             raise ValueError("retained CWL source identity changed")
-        if declared_docker_pull(document) != self.source_docker_pull:
-            raise ValueError("Docker pull declaration differs from retained source")
         source_repository, _, source_digest = canonical_image(self.source_docker_pull)
         index_repository, _, index_digest = canonical_image(self.image_index)
         platform_repository, _, platform_digest = canonical_image(self.image_platform)
@@ -155,14 +147,31 @@ class CwlOciContract(_StrictFrozenModel):
             raise ValueError("source-declared image digest differs from resolved immutable index")
         _validate_oci_reference(self.image_index)
         _validate_oci_reference(self.image_platform)
-        if self.inspection != inspect_reference_document(document, allow_container_requirement=True):
-            raise ValueError("CWL projection differs from retained source")
         if self.profile != "oci-reference" or self.verification != "source_only_unverified":
             raise ValueError("OCI source profile cannot assert execution verification")
         return self
 
+    def verify_source(self) -> None:
+        """Check that the Docker pull and the port projection follow from the retained source.
+
+        import_cwl_oci derives both from the source; a contract read back from
+        a stored catalog is checked here before it is bound to a node or run.
+        """
+
+        _, _, document = _parse_source(self.source_text)
+        if declared_docker_pull(document) != self.source_docker_pull:
+            raise CwlOciImportError("Docker pull declaration differs from retained source")
+        try:
+            inspection = inspect_reference_document(document, allow_container_requirement=True)
+        except CwlReferenceImportError as error:
+            raise CwlOciImportError(str(error)) from error
+        if self.inspection != inspection:
+            raise CwlOciImportError("CWL projection differs from retained source")
+
     def effective_source(self) -> tuple[bytes, str]:
         """Substitute only the Docker pull with the locked platform manifest."""
+
+        import yaml  # type: ignore[import-untyped]
 
         _, _, document = _parse_source(self.source_text)
         declared = declared_docker_pull(document)
@@ -223,12 +232,11 @@ def import_cwl_oci_spec(contract: CwlOciContract, *, node_id: str) -> Any:
         image=contract.image_index,
         image_locks=(ContainerImageLock(
             platform=contract.platform,
-            resolver_platform={ExecutionPlatform.LINUX_AMD64: "linux-64", ExecutionPlatform.LINUX_ARM64: "linux-aarch64"}[contract.platform],
+            resolver_platform=_RESOLVER_PLATFORM_BY_EXECUTION[contract.platform],
             index_image=contract.image_index,
             image=contract.image_platform,
         ),),
     )
-    factory = "bionodulo.nodes.cwl_oci_runtime:CwlOciNode"
     try:
         return NodeSpec(
             identity=NodeIdentity(
@@ -248,11 +256,11 @@ def import_cwl_oci_spec(contract: CwlOciContract, *, node_id: str) -> Any:
             outputs=contract.inspection.outputs,
             environment=environment,
             execution_kind=ExecutionKind.CONTAINER,
-            execution_factory=factory,
+            execution_factory=CWL_OCI_FACTORY,
             runtime_binding=RuntimeBinding(
                 tool_id=tool_id, tool_version=match.group(1),
                 execution_kind=ExecutionKind.CONTAINER,
-                execution_factory=factory, container_image=contract.image_index,
+                execution_factory=CWL_OCI_FACTORY, container_image=contract.image_index,
             ),
             cwl_oci=contract,
         )

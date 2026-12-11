@@ -16,17 +16,17 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
 from urllib.parse import unquote, urlsplit
 
-import yaml  # type: ignore[import-untyped]
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
+from bionodulo.nodes.contract._common import validate_source_uri
 from bionodulo.nodes.contract.artifacts import (
-    ARTIFACT_REGISTRY,
     ArtifactContainer,
     ArtifactId,
     ArtifactPort,
     Cardinality,
     _StrictFrozenModel,
 )
+from bionodulo.nodes.contract.cwl_factories import CWL_REFERENCE_FACTORY
 from bionodulo.nodes.contract.environments import (
     EnvironmentSpec,
     ExactVersion,
@@ -40,7 +40,6 @@ if TYPE_CHECKING:
     from bionodulo.nodes.contract.model import NodeSpec
 
 
-CWL_REFERENCE_FACTORY = "bionodulo.nodes.cwl_reference_runtime:CwlReferenceNode"
 CWL_REFERENCE_BACKEND: Literal["cwltool"] = "cwltool"
 CWL_REFERENCE_PROFILE: Literal["native-reference"] = "native-reference"
 _MAX_SOURCE_BYTES = 4 * 1024 * 1024
@@ -129,16 +128,7 @@ class CwlReferenceContract(_StrictFrozenModel):
     @field_validator("source_uri")
     @classmethod
     def _validate_source_uri(cls, value: str) -> str:
-        parsed = urlsplit(value)
-        if parsed.scheme not in {"https", "file"}:
-            raise ValueError("CWL reference source URI must use https or file")
-        if parsed.scheme == "https" and not parsed.hostname:
-            raise ValueError("CWL reference https source URI requires a host")
-        if parsed.scheme == "file" and not parsed.path.startswith("/"):
-            raise ValueError("CWL reference file URI must be absolute")
-        if parsed.username is not None or parsed.password is not None or parsed.fragment:
-            raise ValueError("CWL reference source URI must not contain credentials or a fragment")
-        return value
+        return validate_source_uri(value, label="CWL reference source URI")
 
     @field_validator("biotools_accession")
     @classmethod
@@ -184,31 +174,6 @@ class CwlReferenceContract(_StrictFrozenModel):
         if self.unfulfilled_hints != tuple(sorted(set(self.unfulfilled_hints))):
             raise ValueError("unfulfilled CWL hints must be unique and canonically ordered")
         return self
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[object, object]:
-        self.flatten_mapping(node)
-        mapping: dict[object, object] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                if key in mapping:
-                    raise yaml.constructor.ConstructorError(
-                        "while parsing a CWL reference descriptor",
-                        node.start_mark,
-                        f"duplicate mapping key: {key!r}",
-                        key_node.start_mark,
-                    )
-                mapping[key] = self.construct_object(value_node, deep=deep)
-            except TypeError as error:
-                raise yaml.constructor.ConstructorError(
-                    "while parsing a CWL reference descriptor",
-                    node.start_mark,
-                    "mapping keys must be scalar",
-                    key_node.start_mark,
-                ) from error
-        return mapping
 
 
 def _mapping(value: object, *, label: str) -> Mapping[str, Any]:
@@ -578,6 +543,11 @@ def inspect_reference_document(
 
 
 def _parse_source(source_content: bytes | str) -> tuple[bytes, str, dict[str, Any]]:
+    # Imported on the first parse, not with the contract models.
+    import yaml  # type: ignore[import-untyped]
+
+    from bionodulo.nodes._strict_yaml import load_strict_yaml
+
     if isinstance(source_content, bytes):
         raw = source_content
         try:
@@ -595,7 +565,7 @@ def _parse_source(source_content: bytes | str) -> tuple[bytes, str, dict[str, An
     if not raw or len(raw) > _MAX_SOURCE_BYTES or b"\x00" in raw:
         raise CwlReferenceImportError(f"CWL reference source must be 1-{_MAX_SOURCE_BYTES} UTF-8 bytes without NUL")
     try:
-        document = yaml.load(text, Loader=_UniqueKeyLoader)
+        document = load_strict_yaml(text)
     except yaml.YAMLError as error:
         raise CwlReferenceImportError(f"invalid CWL reference YAML: {error}") from error
     if type(document) is not dict:
@@ -650,8 +620,6 @@ def import_cwl_reference(
 
     raw, source_text, document = _parse_source(source_content)
     inspection = inspect_reference_document(document)
-    if not ARTIFACT_REGISTRY.is_type_compatible("artifact.file", "artifact.file"):
-        raise CwlReferenceImportError("generic artifact.file type is not registered")
     validate_cwl_reference_environment(
         environment,
         primary_package=primary_package,
@@ -722,7 +690,6 @@ def import_cwl_reference(
 
 __all__ = [
     "CWL_REFERENCE_BACKEND",
-    "CWL_REFERENCE_FACTORY",
     "CWL_REFERENCE_PROFILE",
     "CwlReferenceContract",
     "CwlReferenceImportError",

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
-import json
 import re
 from enum import StrEnum
 from typing import Annotated, Literal, Self, TypeAlias
@@ -12,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
+from bionodulo.nodes.contract._common import require_unique_sorted, sha256_digest
 from bionodulo.nodes.contract._package_identity import (
     parse_pypi_wheel_tags,
     parse_python_runtime_release,
@@ -45,24 +44,12 @@ _HOST_RE = re.compile(
     r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
 )
 _MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
-_R_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9.]{0,127}$")
 _PACKAGE_REQUEST_RE = re.compile(r"^(?P<name>[a-z0-9][a-z0-9._-]{0,127})(?P<constraint>==|>=|>).+$")
 _OCI_REFERENCE_RE = re.compile(
     r"^(?P<registry>[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?)/"
     r"(?P<path>[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*)"
     r"@sha256:[0-9a-f]{64}$"
 )
-
-
-def _canonical_digest(value: _StrictFrozenModel) -> str:
-    payload = json.dumps(
-        value.model_dump(mode="json"),
-        ensure_ascii=True,
-        allow_nan=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("ascii")
-    return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
 def _numeric_version(value: str) -> tuple[int, ...]:
@@ -227,31 +214,24 @@ def _parse_package_collection(value: object, info: ValidationInfo) -> object:
     return value
 
 
-def _validate_unique_ordered_strings(values: tuple[str, ...], *, label: str) -> None:
-    if len(set(values)) != len(values):
-        raise ValueError(f"{label} must be unique")
-    if values != tuple(sorted(values)):
-        raise ValueError(f"{label} must be canonically ordered")
-
-
 def _validate_package_declarations(
     packages: tuple[PackageRequirement, ...],
     urls: tuple[str, ...],
     *,
     url_label: str,
 ) -> None:
-    _validate_unique_ordered_strings(
+    require_unique_sorted(
         tuple(package.name for package in packages),
         label="package names",
     )
-    _validate_unique_ordered_strings(urls, label=url_label)
+    require_unique_sorted(urls, label=url_label)
 
 
 def _validate_probe_namespace(
     executable_probes: tuple[ExecutableProbe, ...],
-    language_probes: tuple[ImportProbe | RPackageProbe, ...],
+    import_probes: tuple[ImportProbe, ...],
 ) -> None:
-    probe_ids = tuple(probe.probe_id for probe in (*executable_probes, *language_probes))
+    probe_ids = tuple(probe.probe_id for probe in (*executable_probes, *import_probes))
     if len(set(probe_ids)) != len(probe_ids):
         raise ValueError("probe IDs must be unique within an environment")
 
@@ -318,15 +298,6 @@ class PackageRequirement(_StrictFrozenModel):
 
     def as_string(self) -> str:
         return self.name + self.constraint
-
-
-class VersionRequest(_StrictFrozenModel):
-    constraint: VersionConstraint
-
-    @field_validator("constraint")
-    @classmethod
-    def _validate_version_constraint(cls, value: str) -> str:
-        return _validate_constraint(value)
 
 
 class ResolverIdentity(_StrictFrozenModel):
@@ -509,22 +480,7 @@ class PlatformLock(_StrictFrozenModel):
         return self
 
     def lock_digest(self) -> str:
-        return _canonical_digest(self)
-
-
-def _validate_runtime_artifacts(
-    locks: tuple[PlatformLock, ...],
-    *,
-    runtime_name: str,
-    request: VersionRequest,
-) -> None:
-    for lock in locks:
-        runtime = next((artifact for artifact in lock.artifacts if artifact.name == runtime_name), None)
-        if runtime is None or not _version_satisfies(runtime.version, request.constraint):
-            raise ValueError(
-                f"lock for {lock.platform.value} must contain exactly one {runtime_name} runtime artifact "
-                f"satisfying {request.constraint}"
-            )
+        return sha256_digest(self)
 
 
 class ExecutableProbe(_StrictFrozenModel):
@@ -585,24 +541,6 @@ class ImportProbe(_StrictFrozenModel):
         return _validate_exact_version(value)
 
 
-class RPackageProbe(_StrictFrozenModel):
-    probe_id: ArtifactId
-    package: Annotated[str, StringConstraints(min_length=1, max_length=128)]
-    expected_version: ExactVersion
-
-    @field_validator("package")
-    @classmethod
-    def _validate_package(cls, value: str) -> str:
-        if _R_PACKAGE_RE.fullmatch(value) is None:
-            raise ValueError("R package must be a canonical package name")
-        return value
-
-    @field_validator("expected_version")
-    @classmethod
-    def _validate_version(cls, value: str) -> str:
-        return _validate_exact_version(value)
-
-
 class ContainerImageLock(_StrictFrozenModel):
     platform: ExecutionPlatform
     resolver_platform: Annotated[str, StringConstraints(min_length=1, max_length=64)]
@@ -629,7 +567,7 @@ class ContainerImageLock(_StrictFrozenModel):
         return self
 
     def lock_digest(self) -> str:
-        return _canonical_digest(self)
+        return sha256_digest(self)
 
 
 class _EnvironmentBase(_StrictFrozenModel):
@@ -640,15 +578,15 @@ class _EnvironmentBase(_StrictFrozenModel):
     @model_validator(mode="after")
     def _validate_common_declaration(self) -> Self:
         platform_values = tuple(platform.value for platform in self.platforms)
-        _validate_unique_ordered_strings(platform_values, label="platforms")
-        _validate_unique_ordered_strings(
+        require_unique_sorted(platform_values, label="platforms")
+        require_unique_sorted(
             tuple(probe.probe_id for probe in self.executable_probes),
             label="executable probe IDs",
         )
         return self
 
     def environment_digest(self) -> str:
-        return _canonical_digest(self)
+        return sha256_digest(self)
 
 
 class _LockedPackageEnvironment(_EnvironmentBase):
@@ -663,7 +601,7 @@ class _LockedPackageEnvironment(_EnvironmentBase):
     @model_validator(mode="after")
     def _validate_platform_locks(self) -> Self:
         lock_platforms = tuple(lock.platform.value for lock in self.locks)
-        _validate_unique_ordered_strings(lock_platforms, label="lock platforms")
+        require_unique_sorted(lock_platforms, label="lock platforms")
         if len({lock.environment_name for lock in self.locks}) > 1:
             raise ValueError("all PlatformLocks in one environment must share the same environment_name")
         declared = set(self.platforms)
@@ -702,79 +640,11 @@ class PixiEnvironment(_LockedPackageEnvironment):
     @model_validator(mode="after")
     def _validate_pixi_declaration(self) -> Self:
         _validate_package_declarations(self.packages, self.channels, url_label="channels")
-        _validate_unique_ordered_strings(
+        require_unique_sorted(
             tuple(probe.probe_id for probe in self.import_probes),
             label="import probe IDs",
         )
         _validate_probe_namespace(self.executable_probes, self.import_probes)
-        return self
-
-
-class PythonEnvironment(_LockedPackageEnvironment):
-    kind: Literal["python"] = "python"
-    python_version: VersionRequest
-    indexes: Annotated[tuple[str, ...], Field(max_length=64)] = ()
-    import_probes: Annotated[tuple[ImportProbe, ...], Field(max_length=256)] = ()
-
-    @field_validator("python_version", mode="before")
-    @classmethod
-    def _parse_python_version(cls, value: object) -> object:
-        if type(value) is str:
-            return VersionRequest(constraint=value)
-        return value
-
-    @field_validator("indexes")
-    @classmethod
-    def _validate_indexes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        for url in value:
-            _validate_https_url(url, require_path=False)
-        return value
-
-    @model_validator(mode="after")
-    def _validate_python_declaration(self) -> Self:
-        _validate_package_declarations(self.packages, self.indexes, url_label="indexes")
-        _validate_unique_ordered_strings(
-            tuple(probe.probe_id for probe in self.import_probes),
-            label="import probe IDs",
-        )
-        _validate_probe_namespace(self.executable_probes, self.import_probes)
-        _validate_runtime_artifacts(self.locks, runtime_name="python", request=self.python_version)
-        return self
-
-
-class REnvironment(_LockedPackageEnvironment):
-    kind: Literal["r"] = "r"
-    r_version: VersionRequest
-    repositories: Annotated[tuple[str, ...], Field(max_length=64)] = ()
-    package_probes: Annotated[tuple[RPackageProbe, ...], Field(max_length=256)] = ()
-
-    @field_validator("r_version", mode="before")
-    @classmethod
-    def _parse_r_version(cls, value: object) -> object:
-        if type(value) is str:
-            return VersionRequest(constraint=value)
-        return value
-
-    @field_validator("repositories")
-    @classmethod
-    def _validate_repositories(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        for url in value:
-            _validate_https_url(url, require_path=False)
-        return value
-
-    @model_validator(mode="after")
-    def _validate_r_declaration(self) -> Self:
-        _validate_package_declarations(
-            self.packages,
-            self.repositories,
-            url_label="repositories",
-        )
-        _validate_unique_ordered_strings(
-            tuple(probe.probe_id for probe in self.package_probes),
-            label="R package probe IDs",
-        )
-        _validate_probe_namespace(self.executable_probes, self.package_probes)
-        _validate_runtime_artifacts(self.locks, runtime_name="r-base", request=self.r_version)
         return self
 
 
@@ -791,7 +661,7 @@ class ContainerEnvironment(_EnvironmentBase):
     @model_validator(mode="after")
     def _validate_image_locks(self) -> Self:
         lock_platforms = tuple(lock.platform.value for lock in self.image_locks)
-        _validate_unique_ordered_strings(lock_platforms, label="image lock platforms")
+        require_unique_sorted(lock_platforms, label="image lock platforms")
         declared = set(self.platforms)
         if any(lock.platform not in declared for lock in self.image_locks):
             raise ValueError("image locks may cover only declared platforms")
@@ -808,6 +678,6 @@ class ContainerEnvironment(_EnvironmentBase):
 
 
 EnvironmentSpec: TypeAlias = Annotated[
-    PixiEnvironment | PythonEnvironment | REnvironment | ContainerEnvironment,
+    PixiEnvironment | ContainerEnvironment,
     Field(discriminator="kind"),
 ]

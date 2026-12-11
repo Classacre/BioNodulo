@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from bionodulo.nodes.contract.cwl_oci import declared_docker_pull, import_cwl_oci, import_cwl_oci_spec
 from bionodulo.nodes.contract.environments import ExecutionPlatform
-from bionodulo.nodes.contract.model import NodeSpec
+from bionodulo.nodes.contract.compiler import parse_catalog_entry
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -37,7 +37,7 @@ def test_queue_timeout_removes_real_container(tmp_path: Path, monkeypatch) -> No
         if spec.get("cwl_oci", {}).get("source_docker_pull") == fixture_pull
     ]
     assert matching and len({spec["cwl_oci"]["image_platform"] for spec in matching}) == 1
-    base = NodeSpec.model_validate_json(json.dumps(matching[0]))
+    base = parse_catalog_entry(matching[0])
     assert base.cwl_oci is not None
     contract = import_cwl_oci(
         source_bytes, source_uri=source.resolve().as_uri(),

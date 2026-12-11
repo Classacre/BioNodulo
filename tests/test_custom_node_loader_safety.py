@@ -195,6 +195,35 @@ def test_single_file_and_manifest_entrypoint_with_matching_names_both_load(custo
     assert file_node.__module__ != manifest_node.__module__
 
 
+def test_a_builtin_class_a_custom_module_imports_stays_a_builtin(custom_nodes_dir: Path) -> None:
+    package_dir = custom_nodes_dir / "reference_tools"
+    package_dir.mkdir()
+    (package_dir / "bionodulo.toml").write_text(
+        '[package]\nname = "reference-tools"\nversion = "0.1.0"\nentrypoints = ["nodes"]\n', encoding="utf-8"
+    )
+    (package_dir / "nodes.py").write_text(
+        textwrap.dedent(
+            """
+            from bionodulo.nodes.builtin.input_family.fasta import InputFASTANode
+
+
+            class ReferenceFastaNode(InputFASTANode):
+                NODE_ID = "reference_tools_fasta"
+                GIT_URL = "https://example.test/reference-tools.git"
+            """
+        ),
+        encoding="utf-8",
+    )
+    registry = NodeRegistry.create_isolated()
+    builtin = registry.get("input_fasta")
+
+    assert registry.load_custom_nodes(custom_nodes_dir) == 1
+
+    assert registry.get("input_fasta") is builtin
+    assert "custom_node_package" not in registry.object_info("input_fasta")
+    assert registry.object_info("reference_tools_fasta")["custom_node_package"]["name"] == "reference-tools"
+
+
 def test_concurrent_reload_and_object_info_raise_nothing(custom_nodes_dir: Path) -> None:
     node_classes = "\n".join(
         _node_source(f"StressNode{index}", f"stress_node_{index}") for index in range(20)

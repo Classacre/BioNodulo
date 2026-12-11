@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import shutil
 from pathlib import Path
 
@@ -28,7 +29,7 @@ requirements = ["pandas>=2", "numpy"]
 
     package = load_package_manifest(tmp_path)
 
-    assert package.to_dict() == {
+    assert dataclasses.asdict(package) == {
         "name": "bionodulo-qc",
         "version": "0.3.0",
         "description": "QC helper nodes",
@@ -38,8 +39,6 @@ requirements = ["pandas>=2", "numpy"]
         "directory": tmp_path.name,
         "manifest_path": str(manifest),
         "manifest_present": True,
-        "valid": True,
-        "errors": [],
     }
 
 

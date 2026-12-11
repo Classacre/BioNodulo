@@ -8,7 +8,6 @@ runtime, and provenance binding used by the dynamically bound node class.
 from __future__ import annotations
 
 import abc
-import hashlib
 import json
 import math
 import os
@@ -20,8 +19,12 @@ from pathlib import Path
 from typing import Any, ClassVar, Mapping, Sequence
 
 from bionodulo.execution.subprocess_runner import run_subprocess
+from bionodulo.nodes._fsutil import coerce_local_file
+from bionodulo.nodes._fsutil import sha256_file as _sha256_file
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.contract._common import sha256_json
 from bionodulo.nodes.contract.artifacts import Cardinality
+from bionodulo.nodes.contract.cwl_factories import DECLARATIVE_CWL_FACTORY
 from bionodulo.nodes.contract.environments import ExecutableProbe, ExecutionPlatform
 from bionodulo.nodes.contract.model import ExecutionKind, NodeSpec
 from bionodulo.nodes.contract.outputs import (
@@ -34,7 +37,6 @@ from bionodulo.nodes.contract.outputs import (
 from bionodulo.nodes.contract.parameters import ParameterSpec
 
 
-DECLARATIVE_CWL_FACTORY = "bionodulo.nodes.declarative_cwl:DeclarativeCwlNode"
 SUPPORTED_CWL_PROFILE = "cwl-v1.2-native-command-line-tool-v1"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 3_600.0
 PROBE_TIMEOUT_SECONDS = 30.0
@@ -46,27 +48,10 @@ _VALUE_WIDGET_TYPES = {
     "number": "FLOAT",
     "boolean": "BOOLEAN",
 }
-_PROCESS_KINDS = {
-    ExecutionKind.ARGV,
-    ExecutionKind.PIPELINE,
-    ExecutionKind.SCRIPT,
-}
 
 
 def _enum_value(value: object) -> str:
     return str(getattr(value, "value", value))
-
-
-def _canonical_digest(value: object) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=True,
-        allow_nan=False,
-        separators=(",", ":"),
-        sort_keys=True,
-        default=str,
-    ).encode("ascii")
-    return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
 def _invocation_dump(spec: NodeSpec) -> dict[str, object]:
@@ -78,10 +63,9 @@ def _invocation_dump(spec: NodeSpec) -> dict[str, object]:
 
 def _source_digests(spec: NodeSpec) -> tuple[str, ...]:
     invocation = spec.cwl_invocation
-    digests = set() if spec.evidence is None else {source.content_sha256 for source in spec.evidence.sources}
-    if invocation is not None and invocation.source_content_sha256 is not None:
-        digests.add(invocation.source_content_sha256)
-    return tuple(sorted(digests))
+    if invocation is None or invocation.source_content_sha256 is None:
+        return ()
+    return (invocation.source_content_sha256,)
 
 
 def _artifact_widget_type(type_id: str) -> str:
@@ -277,14 +261,6 @@ def _locked_executable(spec: NodeSpec, probe: ExecutableProbe | None = None) -> 
     return resolved
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
-
-
 def _fresh_binary_digest(spec: NodeSpec) -> str:
     try:
         return _sha256_file(_locked_executable(spec))
@@ -301,8 +277,8 @@ def _validate_bound_spec(spec: NodeSpec) -> NodeSpec:
         raise ValueError(
             f"declarative CWL NodeSpec execution_factory must be {DECLARATIVE_CWL_FACTORY!r}"
         )
-    if validated.execution_kind not in _PROCESS_KINDS:
-        raise ValueError("declarative CWL native execution requires an argv-compatible execution kind")
+    if validated.execution_kind is not ExecutionKind.ARGV:
+        raise ValueError("declarative CWL native execution requires argv execution")
     if not validated.outputs:
         raise ValueError("declarative CWL native execution requires at least one declared output")
     stdout_count = 0
@@ -348,25 +324,9 @@ def _validate_bound_spec(spec: NodeSpec) -> NodeSpec:
     return validated
 
 
-def _coerce_file(value: object, input_id: str) -> str:
-    if isinstance(value, Mapping):
-        raw = value.get("path", value.get("location"))
-    else:
-        raw = value
-    if not isinstance(raw, (str, os.PathLike)):
-        raise ValueError(f"CWL File input {input_id!r} must be a path or File object")
-    text = os.fspath(raw)
-    if text.startswith("file://"):
-        text = text[7:]
-    path = Path(text).expanduser().absolute()
-    if not path.is_file():
-        raise ValueError(f"CWL File input {input_id!r} is not an existing regular file: {path}")
-    return str(path)
-
-
 def _coerce_scalar(value: object, kind: str, input_id: str) -> str | bool:
     if kind == "file":
-        return _coerce_file(value, input_id)
+        return str(coerce_local_file(value, label=f"CWL File input {input_id!r}"))
     if kind == "string":
         if type(value) is not str:
             raise ValueError(f"CWL string input {input_id!r} must be an exact string")
@@ -482,7 +442,7 @@ def _stage_file_inputs(
         value = inputs.get(binding.input_id, _MISSING)
         if value is _MISSING or value is None:
             continue
-        source = Path(_coerce_file(value, binding.input_id))
+        source = coerce_local_file(value, label=f"CWL File input {binding.input_id!r}")
         source_digest = _sha256_file(source)
         # Include the input ID and digest in the private name to avoid basename
         # collisions while retaining the original suffix for tools that inspect
@@ -555,20 +515,14 @@ class DeclarativeCwlNode(BaseNode, abc.ABC):
                     if port.cardinality is Cardinality.ONE:
                         raise ValueError(f"required CWL input {port.port_id!r} is missing")
                     continue
-                _coerce_file(value, port.port_id)
+                coerce_local_file(value, label=f"CWL File input {port.port_id!r}")
             for parameter in cls.CONTRACT_SPEC.parameters:
                 value = inputs.get(parameter.parameter_id, _MISSING)
                 if value is _MISSING or value is None:
                     if parameter.required:
                         raise ValueError(f"required CWL input {parameter.parameter_id!r} is missing")
                     continue
-                parameter.model_copy(
-                    update={
-                        "required": False,
-                        "has_default": True,
-                        "default": value,
-                    }
-                )
+                parameter.check_value(value)
             _render_argv(cls.CONTRACT_SPEC, inputs)
         except (OSError, TypeError, ValueError) as error:
             return str(error)
@@ -587,7 +541,7 @@ class DeclarativeCwlNode(BaseNode, abc.ABC):
             "binary_digest": _fresh_binary_digest(cls.CONTRACT_SPEC),
             "inputs": json.loads(cls._serialize_inputs(inputs)),
         }
-        return _canonical_digest(payload)
+        return sha256_json(payload)
 
     async def _run_command(
         self,
@@ -821,7 +775,7 @@ def bind_cwl_node(spec: NodeSpec) -> type[BaseNode]:
         "EXECUTOR_CACHE_POLICY": "always_run",
         "CONTRACT_DIGEST": validated.contract_digest(),
         "DESCRIPTOR_DIGEST": invocation.descriptor_sha256,
-        "INVOCATION_DIGEST": _canonical_digest(_invocation_dump(validated)),
+        "INVOCATION_DIGEST": sha256_json(_invocation_dump(validated)),
         "SOURCE_DIGESTS": _source_digests(validated),
         "SOURCE_URI": invocation.source_uri,
         "DOCUMENTATION_URL": invocation.source_uri if invocation.source_uri.startswith("https://") else "",
@@ -831,7 +785,6 @@ def bind_cwl_node(spec: NodeSpec) -> type[BaseNode]:
 
 
 __all__ = [
-    "DECLARATIVE_CWL_FACTORY",
     "DEFAULT_COMMAND_TIMEOUT_SECONDS",
     "PROBE_TIMEOUT_SECONDS",
     "SUPPORTED_CWL_PROFILE",

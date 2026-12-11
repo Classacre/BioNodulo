@@ -32,21 +32,29 @@ logger = logging.getLogger(__name__)
 
 def _is_declarative_cwl_class(node_class: Any) -> bool:
     """Return whether *node_class* is bound to the shared CWL runtime."""
+    # Builtin nodes carry no contract; return before the contract layer is
+    # imported, which costs about a second on a cold process.
+    spec = getattr(node_class, "CONTRACT_SPEC", None)
+    if spec is None:
+        return False
     try:
-        from bionodulo.nodes.declarative_cwl import DECLARATIVE_CWL_FACTORY
+        from bionodulo.nodes.contract.cwl_factories import (
+            CWL_OCI_FACTORY,
+            CWL_REFERENCE_FACTORY,
+            DECLARATIVE_CWL_FACTORY,
+        )
 
-        spec = node_class.CONTRACT_SPEC
         return (
             spec.cwl_invocation is not None
             and spec.execution_factory == DECLARATIVE_CWL_FACTORY
         ) or (
             spec.cwl_reference is not None
-            and spec.execution_factory == "bionodulo.nodes.cwl_reference_runtime:CwlReferenceNode"
+            and spec.execution_factory == CWL_REFERENCE_FACTORY
         ) or (
             spec.cwl_oci is not None
-            and spec.execution_factory == "bionodulo.nodes.cwl_oci_runtime:CwlOciNode"
+            and spec.execution_factory == CWL_OCI_FACTORY
         )
-    except (AttributeError, ImportError):
+    except AttributeError:
         return False
 
 
@@ -110,6 +118,7 @@ async def _verify_declarative_cwl_class(
                 raise RuntimeError("bound OCI environment ID differs from contract")
             if metadata.get("digest") != spec.environment.environment_digest():
                 raise RuntimeError("bound OCI environment digest differs from contract")
+            spec.cwl_oci.verify_source()
             prove_oci_runtime(spec.cwl_oci, configured_oci_runtime())
             _verify_declarative_stdout_workspace(spec, workspace_dir)
             return None

@@ -23,7 +23,6 @@ def _reference_contract(accession: str) -> SimpleNamespace:
     return SimpleNamespace(
         cwl_invocation=None,
         cwl_oci=None,
-        maturity=None,
         contract_digest=lambda: "sha256:" + "0" * 64,
         cwl_reference=SimpleNamespace(
             source_uri=f"https://example.org/{accession}.cwl",

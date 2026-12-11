@@ -1,6 +1,5 @@
 import re
 from collections.abc import Mapping
-from copy import deepcopy
 from enum import StrEnum
 from functools import cache
 from types import MappingProxyType
@@ -14,16 +13,21 @@ from pydantic import (
     model_validator,
 )
 
+from bionodulo.nodes.contract._common import first_duplicate
+
 
 ARTIFACT_ID_PATTERN = r"^[a-z][a-z0-9_.-]*$"
 _ARTIFACT_ID_RE = re.compile(ARTIFACT_ID_PATTERN)
 _EXTENSION_RE = re.compile(
     r"^\.[A-Za-z0-9][A-Za-z0-9_+-]*(?:\.[A-Za-z0-9][A-Za-z0-9_+-]*)*$"
 )
+# Instances are frozen and every one was validated when it was made, so an
+# instance handed to a validator is taken as it is instead of being validated
+# again, which re-hashed retained CWL sources on every use of a contract.
 _STRICT_MODEL_CONFIG = ConfigDict(
     extra="forbid",
     frozen=True,
-    revalidate_instances="always",
+    revalidate_instances="never",
     strict=True,
     validate_default=True,
 )
@@ -43,7 +47,11 @@ ArtifactId = Annotated[
 
 
 class _StrictFrozenModel(BaseModel):
-    """Strict value model; ``model_construct`` remains a trusted-only escape hatch."""
+    """Strict value model; ``model_construct`` is a trusted-only escape hatch.
+
+    An instance made with ``model_construct`` is not validated, and since
+    instances are not validated again it stays unvalidated wherever it goes.
+    """
 
     model_config = _STRICT_MODEL_CONFIG
 
@@ -53,13 +61,17 @@ class _StrictFrozenModel(BaseModel):
         update: Mapping[str, Any] | None = None,
         deep: bool = False,
     ) -> Self:
-        validated = type(self).model_validate(self)
-        values = validated.model_dump(mode="python", round_trip=True)
-        if deep:
-            values = deepcopy(values)
-        if update is not None:
+        """Copy; an update is validated like a new instance, so it cannot break the field rules."""
+
+        if update:
+            values = self.model_dump(mode="python", round_trip=True)
             values.update(update)
-        return type(self).model_validate(values)
+            return type(self).model_validate(values)
+        # A model that is validated again whenever it is passed in (the output
+        # collector's) is validated when copied too; for the others this
+        # returns at once.
+        type(self).model_validate(self)
+        return super().model_copy(deep=deep)
 
 
 class ArtifactContainer(StrEnum):
@@ -72,30 +84,6 @@ class Cardinality(StrEnum):
     OPTIONAL_ONE = "optional_one"
     MANY = "many"
     NONEMPTY_MANY = "nonempty_many"
-
-
-CARDINALITY_COMPATIBILITY: Final[
-    Mapping[tuple[Cardinality, Cardinality], bool]
-] = MappingProxyType(
-    {
-        (Cardinality.ONE, Cardinality.ONE): True,
-        (Cardinality.ONE, Cardinality.OPTIONAL_ONE): True,
-        (Cardinality.ONE, Cardinality.MANY): True,
-        (Cardinality.ONE, Cardinality.NONEMPTY_MANY): True,
-        (Cardinality.OPTIONAL_ONE, Cardinality.ONE): False,
-        (Cardinality.OPTIONAL_ONE, Cardinality.OPTIONAL_ONE): True,
-        (Cardinality.OPTIONAL_ONE, Cardinality.MANY): True,
-        (Cardinality.OPTIONAL_ONE, Cardinality.NONEMPTY_MANY): False,
-        (Cardinality.MANY, Cardinality.ONE): False,
-        (Cardinality.MANY, Cardinality.OPTIONAL_ONE): False,
-        (Cardinality.MANY, Cardinality.MANY): True,
-        (Cardinality.MANY, Cardinality.NONEMPTY_MANY): False,
-        (Cardinality.NONEMPTY_MANY, Cardinality.ONE): False,
-        (Cardinality.NONEMPTY_MANY, Cardinality.OPTIONAL_ONE): False,
-        (Cardinality.NONEMPTY_MANY, Cardinality.MANY): True,
-        (Cardinality.NONEMPTY_MANY, Cardinality.NONEMPTY_MANY): True,
-    }
-)
 
 
 class UnknownArtifactTypeError(ValueError):
@@ -183,22 +171,6 @@ class ArtifactRegistry(_StrictFrozenModel):
         return target.type_id in self._ancestor_closure[source.type_id]
 
     @staticmethod
-    def is_cardinality_compatible(
-        source: Cardinality,
-        target: Cardinality,
-    ) -> bool:
-        return CARDINALITY_COMPATIBILITY[(source, target)]
-
-    def can_connect(self, source: ArtifactPort, target: ArtifactPort) -> bool:
-        return self.is_type_compatible(
-            source.artifact_type,
-            target.artifact_type,
-        ) and self.is_cardinality_compatible(
-            source.cardinality,
-            target.cardinality,
-        )
-
-    @staticmethod
     def _require_registered_type(
         type_id: str,
         *,
@@ -233,14 +205,14 @@ class ArtifactRegistry(_StrictFrozenModel):
         artifact_type: ArtifactType,
         types_by_id: Mapping[str, ArtifactType],
     ) -> None:
-        duplicate_parent = _first_duplicate(artifact_type.parents)
+        duplicate_parent = first_duplicate(artifact_type.parents)
         if duplicate_parent is not None:
             raise ValueError(
                 f"artifact type {artifact_type.type_id} has duplicate parent: "
                 f"{duplicate_parent}"
             )
 
-        duplicate_source = _first_duplicate(artifact_type.accepted_sources)
+        duplicate_source = first_duplicate(artifact_type.accepted_sources)
         if duplicate_source is not None:
             raise ValueError(
                 f"artifact type {artifact_type.type_id} has duplicate accepted source: "
@@ -296,15 +268,6 @@ class ArtifactRegistry(_StrictFrozenModel):
         for type_id in types_by_id:
             if states.get(type_id, 0) == 0:
                 visit(type_id)
-
-
-def _first_duplicate(values: tuple[str, ...]) -> str | None:
-    seen: set[str] = set()
-    for value in values:
-        if value in seen:
-            return value
-        seen.add(value)
-    return None
 
 
 # The seed vocabulary that catalog validation and the CWL importers check port

@@ -5,41 +5,38 @@ from __future__ import annotations
 import hashlib
 import re
 from enum import StrEnum
+from functools import cached_property
 from typing import Annotated, Self
 
-from pydantic import Field, StringConstraints, ValidationError, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
+from bionodulo.nodes.contract._common import canonical_json_bytes, first_duplicate
 from bionodulo.nodes.contract.artifacts import ArtifactId, ArtifactPort, Cardinality, _StrictFrozenModel
 from bionodulo.nodes.contract.cwl import (
     CWL_ADAPTER_RESERVED_INPUT_IDS,
     CwlInputKind,
     CwlInvocation,
+)
+from bionodulo.nodes.contract.cwl_factories import (
+    CWL_OCI_FACTORY,
+    CWL_REFERENCE_FACTORY,
     DECLARATIVE_CWL_FACTORY,
 )
 from bionodulo.nodes.contract.cwl_reference import (
-    CWL_REFERENCE_FACTORY,
     CwlReferenceContract,
     validate_cwl_reference_environment,
 )
 from bionodulo.nodes.contract.cwl_oci import CwlOciContract
 from bionodulo.nodes.contract.environments import (
     ContainerEnvironment,
-    ExecutableProbe,
     EnvironmentSpec,
     ExactVersion,
-    ImportProbe,
     PixiEnvironment,
-    PythonEnvironment,
-    RPackageProbe,
-    REnvironment,
-    Sha256Digest,
     _validate_exact_version,
     _validate_oci_reference,
 )
-from bionodulo.nodes.contract.evidence import EvidenceRecord, VerificationOutcome, _canonical_json_bytes
-from bionodulo.nodes.contract.maturity import Gate, GateResult, MaturityRecord
 from bionodulo.nodes.contract.outputs import ConditionalCollector, OutputSpec
-from bionodulo.nodes.contract.parameters import ParameterSpec, SecretSpec, ValueKind, ValuePort
+from bionodulo.nodes.contract.parameters import ParameterSpec, ValueKind, ValuePort
 
 
 MACHINE_ID_PATTERN = r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
@@ -62,7 +59,6 @@ _FACTORY_RE = re.compile(
 )
 _MAX_ID_LENGTH = 128
 _MAX_TEXT_LENGTH = 2_048
-_CORE_FACTORY_PREFIX = "bionodulo.nodes.catalog.core."
 StableId = Annotated[str, StringConstraints(min_length=1, max_length=_MAX_ID_LENGTH)]
 MachineId = Annotated[str, StringConstraints(min_length=1, max_length=_MAX_ID_LENGTH)]
 SemVer = Annotated[str, StringConstraints(min_length=5, max_length=_MAX_ID_LENGTH)]
@@ -99,11 +95,6 @@ def _validate_factory_reference(value: str) -> str:
 
 class ExecutionKind(StrEnum):
     ARGV = "argv"
-    PIPELINE = "pipeline"
-    SCRIPT = "script"
-    PYTHON = "python"
-    R = "r"
-    HTTP = "http"
     CONTAINER = "container"
 
 
@@ -152,37 +143,7 @@ class PortAliasScope(StrEnum):
     ARTIFACT_INPUT = "artifact_input"
     VALUE_INPUT = "value_input"
     PARAMETER = "parameter"
-    SECRET = "secret"
     OUTPUT = "output"
-
-
-class RetainedArtifactKind(StrEnum):
-    CONTRACT = "contract"
-    ENVIRONMENT = "environment"
-    EVIDENCE_RECORD = "evidence_record"
-    VERIFICATION = "verification"
-
-
-class RetainedArtifact(_StrictFrozenModel):
-    kind: RetainedArtifactKind
-    artifact_id: ArtifactId
-    sha256: Sha256Digest
-
-
-class RetainedEvidenceInventory(_StrictFrozenModel):
-    artifacts: Annotated[tuple[RetainedArtifact, ...], Field(min_length=1, max_length=4096)]
-
-    @model_validator(mode="after")
-    def _validate_inventory_order(self) -> Self:
-        keys = tuple((artifact.kind.value, artifact.artifact_id) for artifact in self.artifacts)
-        if len(set(keys)) != len(keys):
-            raise ValueError("retained evidence artifact references must be unique")
-        digests = tuple(artifact.sha256 for artifact in self.artifacts)
-        if len(set(digests)) != len(digests):
-            raise ValueError("retained evidence artifact digests must be unique")
-        if keys != tuple(sorted(keys)):
-            raise ValueError("retained evidence artifacts must use canonical order")
-        return self
 
 
 class PortAlias(_StrictFrozenModel):
@@ -206,12 +167,6 @@ class NodeIdentity(_StrictFrozenModel):
     tool_version: ExactVersion | None = None
     aliases: Annotated[tuple[StableId, ...], Field(max_length=1_024)] = ()
     port_aliases: Annotated[tuple[PortAlias, ...], Field(max_length=4_096)] = ()
-
-    @property
-    def node_id(self) -> str:
-        """Compatibility access for callers that still read identity.node_id."""
-
-        return self.stable_id
 
     @field_validator("stable_id")
     @classmethod
@@ -324,20 +279,18 @@ class NodePresentation(_StrictFrozenModel):
 
 
 class NodeSpec(_StrictFrozenModel):
+    """The typed contract of one node imported from a CWL descriptor."""
+
     identity: NodeIdentity
     presentation: NodePresentation
     artifact_inputs: Annotated[tuple[ArtifactPort, ...], Field(max_length=1_024)] = ()
     value_inputs: Annotated[tuple[ValuePort, ...], Field(max_length=1_024)] = ()
     parameters: Annotated[tuple[ParameterSpec, ...], Field(max_length=1_024)] = ()
-    secrets: Annotated[tuple[SecretSpec, ...], Field(max_length=1_024)] = ()
     outputs: Annotated[tuple[OutputSpec, ...], Field(max_length=1_024)] = ()
     environment: EnvironmentSpec | None = None
     execution_kind: ExecutionKind
     execution_factory: ExecutionFactory
     runtime_binding: RuntimeBinding | None = None
-    evidence: EvidenceRecord | None = None
-    retained_evidence: RetainedEvidenceInventory | None = None
-    maturity: MaturityRecord | None = None
     cwl_invocation: CwlInvocation | None = Field(default=None, exclude_if=lambda value: value is None)
     cwl_reference: CwlReferenceContract | None = Field(default=None, exclude_if=lambda value: value is None)
     cwl_oci: CwlOciContract | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -355,10 +308,8 @@ class NodeSpec(_StrictFrozenModel):
         self._validate_cwl_oci()
         self._validate_port_aliases()
         self._validate_execution_environment()
-        self._validate_ownership_and_evidence()
+        self._validate_tool_identity()
         self._validate_runtime_binding()
-        self._validate_retained_evidence()
-        self._validate_secret_access()
         return self
 
     def contract_projection(self) -> dict[str, object]:
@@ -377,10 +328,9 @@ class NodeSpec(_StrictFrozenModel):
                 item.parameter_id: item.model_dump(mode="json", round_trip=True)
                 for item in sorted(self.parameters, key=lambda item: item.parameter_id)
             },
-            "secrets": {
-                item.secret_id: item.model_dump(mode="json", round_trip=True)
-                for item in sorted(self.secrets, key=lambda item: item.secret_id)
-            },
+            # Contracts declare no secrets, but every recorded contract digest
+            # hashed this key (empty for every stored node), so it stays.
+            "secrets": {},
             "outputs": {
                 item.port_id: item.model_dump(mode="json", round_trip=True)
                 for item in sorted(self.outputs, key=lambda item: item.port_id)
@@ -405,7 +355,13 @@ class NodeSpec(_StrictFrozenModel):
         return projection
 
     def contract_digest(self) -> str:
-        payload = _canonical_json_bytes(self.contract_projection(), label="node contract projection")
+        return self._contract_digest
+
+    # A cached_property, unlike a private attribute, takes no part in equality,
+    # hashing or dumps; the spec is frozen, so the digest cannot go stale.
+    @cached_property
+    def _contract_digest(self) -> str:
+        payload = canonical_json_bytes(self.contract_projection(), label="node contract projection")
         return "sha256:" + hashlib.sha256(payload).hexdigest()
 
     def _validate_input_and_output_ids(self) -> None:
@@ -413,21 +369,15 @@ class NodeSpec(_StrictFrozenModel):
             *(port.port_id for port in self.artifact_inputs),
             *(port.port_id for port in self.value_inputs),
             *(parameter.parameter_id for parameter in self.parameters),
-            *(secret.secret_id for secret in self.secrets),
         )
-        duplicate_input = _first_duplicate(input_ids)
+        duplicate_input = first_duplicate(input_ids)
         if duplicate_input is not None:
             raise ValueError(f"duplicate input ID: {duplicate_input}")
 
         output_ids = tuple(output.port_id for output in self.outputs)
-        duplicate_output = _first_duplicate(output_ids)
+        duplicate_output = first_duplicate(output_ids)
         if duplicate_output is not None:
             raise ValueError(f"duplicate output ID: {duplicate_output}")
-
-        environment_names = tuple(secret.environment_variable for secret in self.secrets)
-        duplicate_environment_name = _first_duplicate(environment_names)
-        if duplicate_environment_name is not None:
-            raise ValueError(f"secret environment variable bindings must be unique: {duplicate_environment_name}")
 
         parameter_ids = {parameter.parameter_id for parameter in self.parameters}
         parameters_by_id = {parameter.parameter_id: parameter for parameter in self.parameters}
@@ -450,14 +400,8 @@ class NodeSpec(_StrictFrozenModel):
                 elif not parameter.required and not parameter.has_default:
                     continue
             try:
-                parameter.model_copy(
-                    update={
-                        "required": False,
-                        "has_default": True,
-                        "default": collector.expected_value,
-                    }
-                )
-            except ValidationError as error:
+                parameter.check_value(collector.expected_value)
+            except ValueError as error:
                 raise ValueError(
                     f"conditional output {output.port_id} expected value is unreachable by parameter "
                     f"{collector.condition_key}"
@@ -471,8 +415,8 @@ class NodeSpec(_StrictFrozenModel):
             raise ValueError("CWL invocation requires the shared declarative CWL execution factory")
         if self.execution_kind not in (ExecutionKind.ARGV, ExecutionKind.CONTAINER):
             raise ValueError("CWL invocation requires argv or container execution")
-        if self.value_inputs or self.secrets:
-            raise ValueError("the native CWL profile does not support value inputs or secrets")
+        if self.value_inputs:
+            raise ValueError("the native CWL profile does not support value inputs")
 
         artifact_inputs = {port.port_id: port for port in self.artifact_inputs}
         parameters = {parameter.parameter_id: parameter for parameter in self.parameters}
@@ -519,8 +463,8 @@ class NodeSpec(_StrictFrozenModel):
             raise ValueError("a node cannot combine native and reference-engine CWL contracts")
         if self.execution_factory != CWL_REFERENCE_FACTORY or self.execution_kind is not ExecutionKind.ARGV:
             raise ValueError("CWL reference contract requires the shared argv reference-engine factory")
-        if self.value_inputs or self.secrets:
-            raise ValueError("CWL reference contract does not support value inputs or secrets")
+        if self.value_inputs:
+            raise ValueError("CWL reference contract does not support value inputs")
         if self.runtime_binding is None or self.runtime_binding.package_name != reference.primary_package:
             raise ValueError("CWL reference runtime binding must name its primary locked package")
         if self.identity.tool_version is None:
@@ -592,10 +536,10 @@ class NodeSpec(_StrictFrozenModel):
             return
         if self.cwl_invocation is not None or self.cwl_reference is not None:
             raise ValueError("OCI CWL cannot combine with another CWL contract")
-        if self.execution_factory != "bionodulo.nodes.cwl_oci_runtime:CwlOciNode":
+        if self.execution_factory != CWL_OCI_FACTORY:
             raise ValueError("OCI CWL requires its shared reference-engine container factory")
-        if self.execution_kind is not ExecutionKind.CONTAINER or self.value_inputs or self.secrets:
-            raise ValueError("OCI CWL requires container execution without value inputs or secrets")
+        if self.execution_kind is not ExecutionKind.CONTAINER or self.value_inputs:
+            raise ValueError("OCI CWL requires container execution without value inputs")
         environment = self.environment
         if not isinstance(environment, ContainerEnvironment):
             raise ValueError("OCI CWL requires a locked container environment")
@@ -616,7 +560,6 @@ class NodeSpec(_StrictFrozenModel):
             PortAliasScope.ARTIFACT_INPUT: {port.port_id for port in self.artifact_inputs},
             PortAliasScope.VALUE_INPUT: {port.port_id for port in self.value_inputs},
             PortAliasScope.PARAMETER: {parameter.parameter_id for parameter in self.parameters},
-            PortAliasScope.SECRET: {secret.secret_id for secret in self.secrets},
             PortAliasScope.OUTPUT: {output.port_id for output in self.outputs},
         }
         for alias in self.identity.port_aliases:
@@ -628,79 +571,27 @@ class NodeSpec(_StrictFrozenModel):
 
     def _validate_execution_environment(self) -> None:
         environment = self.environment
-        is_core_python = self._is_core_python_exempt()
         if environment is None:
-            if is_core_python:
-                return
-            raise ValueError("only a BioNodulo-owned in-process core Python node may omit its execution environment")
-
+            raise ValueError("a node contract requires a locked execution environment")
         if not environment.is_fully_locked:
             raise ValueError("declared execution environment must be fully locked")
-
-        if self.execution_kind in (
-            ExecutionKind.ARGV,
-            ExecutionKind.PIPELINE,
-            ExecutionKind.SCRIPT,
-        ):
-            if not isinstance(
-                environment,
-                (PixiEnvironment, PythonEnvironment, REnvironment),
-            ):
-                raise ValueError("process execution requires a locked package environment")
-            return
-        if self.execution_kind is ExecutionKind.PYTHON:
-            if not isinstance(environment, PythonEnvironment):
-                raise ValueError("Python execution requires a Python environment")
-            return
-        if self.execution_kind is ExecutionKind.R:
-            if not isinstance(environment, REnvironment):
-                raise ValueError("R execution requires an R environment")
-            return
-        if self.execution_kind is ExecutionKind.HTTP:
-            if not isinstance(environment, PythonEnvironment):
-                raise ValueError("HTTP execution requires a locked Python environment")
+        if self.execution_kind is ExecutionKind.ARGV:
+            if not isinstance(environment, PixiEnvironment):
+                raise ValueError("argv execution requires a locked package environment")
             return
         if not isinstance(environment, ContainerEnvironment):
             raise ValueError("container execution requires a container environment")
 
-    def _is_core_python_exempt(self) -> bool:
-        module = self.execution_factory.split(":", 1)[0]
-        return (
-            self.presentation.owner is NodeOwnership.BIONODULO_CORE
-            and self.execution_kind is ExecutionKind.PYTHON
-            and module.startswith(_CORE_FACTORY_PREFIX)
-        )
-
-    def _validate_ownership_and_evidence(self) -> None:
-        is_core_python = self._is_core_python_exempt()
-        if not is_core_python:
-            if self.identity.tool_id is None or self.identity.tool_version is None:
-                raise ValueError("only a BioNodulo-owned in-process core Python node may omit its exact tool identity")
-            if self.evidence is None and self.cwl_invocation is None and self.cwl_reference is None and self.cwl_oci is None:
-                raise ValueError("only a BioNodulo-owned in-process core Python node may omit tool evidence")
-
-        if self.evidence is None:
-            if self.identity.tool_id is not None and self.cwl_invocation is None and self.cwl_reference is None and self.cwl_oci is None:
-                raise ValueError("declared tool identity requires a matching evidence record")
-            if (
-                (self.cwl_invocation is not None or self.cwl_reference is not None or self.cwl_oci is not None)
-                and self.maturity is not None
-                and self.maturity.released
-            ):
-                raise ValueError("an unverified imported CWL descriptor cannot be released")
-            return
-        if self.identity.tool_id != self.evidence.tool_id or self.identity.tool_version != self.evidence.tool_version:
-            raise ValueError("evidence tool ID and version must equal the declared tool identity")
+    def _validate_tool_identity(self) -> None:
+        if self.identity.tool_id is None or self.identity.tool_version is None:
+            raise ValueError("a node contract requires an exact tool identity")
+        if self.cwl_invocation is None and self.cwl_reference is None and self.cwl_oci is None:
+            raise ValueError("a node contract requires a CWL descriptor")
 
     def _validate_runtime_binding(self) -> None:
         binding = self.runtime_binding
         if binding is None:
-            if self._is_core_python_exempt():
-                return
-            raise ValueError("non-core node requires an explicit runtime binding")
-
-        if self.identity.tool_id is None or self.identity.tool_version is None:
-            raise ValueError("runtime binding requires an exact declared tool identity")
+            raise ValueError("a node contract requires an explicit runtime binding")
         if binding.tool_id != self.identity.tool_id or binding.tool_version != self.identity.tool_version:
             raise ValueError("runtime binding tool ID and version must match the declared identity")
         if binding.execution_kind is not self.execution_kind:
@@ -709,9 +600,7 @@ class NodeSpec(_StrictFrozenModel):
             raise ValueError("runtime binding execution factory must match the node execution factory")
 
         environment = self.environment
-        if environment is None:
-            raise ValueError("runtime binding requires a declared execution environment")
-
+        assert environment is not None
         if binding.package_name is not None:
             self._validate_package_runtime_reference(binding.package_name, binding.tool_version)
             return
@@ -729,7 +618,7 @@ class NodeSpec(_StrictFrozenModel):
 
     def _validate_package_runtime_reference(self, package_name: str, tool_version: str) -> None:
         environment = self.environment
-        if environment is None or isinstance(environment, ContainerEnvironment):
+        if not isinstance(environment, PixiEnvironment):
             raise ValueError("package runtime binding requires a package environment")
         if self.identity.tool_id != package_name:
             raise ValueError("runtime package name must match the declared tool ID")
@@ -745,217 +634,19 @@ class NodeSpec(_StrictFrozenModel):
 
     def _validate_probe_runtime_reference(self, probe_id: str, tool_version: str) -> None:
         environment = self.environment
-        if environment is None:
-            raise ValueError("probe runtime binding requires a declared execution environment")
-        probes: tuple[ExecutableProbe | ImportProbe | RPackageProbe, ...] = environment.executable_probes
-        if isinstance(environment, (PixiEnvironment, PythonEnvironment)):
-            probes = (*probes, *environment.import_probes)
-        elif isinstance(environment, REnvironment):
-            probes = (*probes, *environment.package_probes)
-        probe = next((item for item in probes if item.probe_id == probe_id), None)
+        assert environment is not None
+        probe = next((item for item in environment.executable_probes if item.probe_id == probe_id), None)
         if probe is None:
             raise ValueError(f"runtime binding probe {probe_id} is missing from the environment")
         if probe.expected_version != tool_version:
             raise ValueError(f"runtime binding probe {probe_id} version must match the declared tool version")
-
+        if self.execution_kind is not ExecutionKind.ARGV:
+            raise ValueError("executable probe runtime binding is only valid for argv execution")
         tool_id = self.identity.tool_id
         assert tool_id is not None
-        if isinstance(probe, ExecutableProbe):
-            if self.execution_kind not in (
-                ExecutionKind.ARGV,
-                ExecutionKind.PIPELINE,
-                ExecutionKind.SCRIPT,
-            ):
-                raise ValueError("executable probe runtime binding is only valid for process execution kinds")
-            locator_name = probe.locator.rsplit("/", 1)[-1]
-            if locator_name not in (tool_id, tool_id.replace("-", "_")):
-                raise ValueError("runtime binding executable probe locator must match the declared tool ID")
-            return
-        if isinstance(probe, ImportProbe):
-            if self.execution_kind not in (ExecutionKind.PYTHON, ExecutionKind.HTTP):
-                raise ValueError("Python import probe runtime binding requires Python or HTTP execution")
-            module_name = probe.module.split(".", 1)[0]
-            if module_name not in (tool_id, tool_id.replace("-", "_")):
-                raise ValueError("runtime binding Python import probe module must match the declared tool ID")
-            return
-        if self.execution_kind is not ExecutionKind.R:
-            raise ValueError("R package probe runtime binding requires R execution")
-        if probe.package.lower() != tool_id.lower():
-            raise ValueError("runtime binding R package probe must match the declared tool ID")
-
-    def _validate_retained_evidence(self) -> None:
-        inventory = self.retained_evidence
-        maturity = self.maturity
-        evidence_assessment = None
-        if maturity is not None:
-            evidence_assessment = next(
-                (item for item in maturity.assessments if item.gate is Gate.EVIDENCE_VERIFIED),
-                None,
-            )
-        if (
-            evidence_assessment is not None
-            and evidence_assessment.result is GateResult.PASSED
-            and self.evidence is None
-        ):
-            raise ValueError("passing evidence_verified requires an evidence record in retained evidence inventory")
-        if inventory is None:
-            if maturity is not None and maturity.assessments:
-                raise ValueError("maturity assessments require a retained evidence inventory")
-            return
-
-        artifacts_by_kind: dict[RetainedArtifactKind, tuple[RetainedArtifact, ...]] = {
-            kind: tuple(item for item in inventory.artifacts if item.kind is kind) for kind in RetainedArtifactKind
-        }
-        verifications_by_digest = {}
-        if self.evidence is None:
-            if (
-                artifacts_by_kind[RetainedArtifactKind.EVIDENCE_RECORD]
-                or artifacts_by_kind[RetainedArtifactKind.VERIFICATION]
-            ):
-                raise ValueError("retained evidence inventory references an absent evidence record")
-        else:
-            expected_evidence = (
-                RetainedArtifact(
-                    kind=RetainedArtifactKind.EVIDENCE_RECORD,
-                    artifact_id=self.evidence.tool_id,
-                    sha256=self.evidence.evidence_digest(),
-                ),
-            )
-            if artifacts_by_kind[RetainedArtifactKind.EVIDENCE_RECORD] != expected_evidence:
-                raise ValueError("retained evidence inventory is not bound to the evidence record")
-            expected_verifications = tuple(
-                RetainedArtifact(
-                    kind=RetainedArtifactKind.VERIFICATION,
-                    artifact_id=item.evidence_id,
-                    sha256=item.verification_digest(),
-                )
-                for item in self.evidence.verifications
-            )
-            if artifacts_by_kind[RetainedArtifactKind.VERIFICATION] != expected_verifications:
-                raise ValueError("retained evidence inventory is not bound to evidence verifications")
-            verifications_by_digest = {item.verification_digest(): item for item in self.evidence.verifications}
-
-        if self.environment is None:
-            if artifacts_by_kind[RetainedArtifactKind.ENVIRONMENT]:
-                raise ValueError("retained evidence inventory references an absent environment")
-            if any(
-                verification.environment_sha256 is not None
-                for verification in (() if self.evidence is None else self.evidence.verifications)
-            ):
-                raise ValueError("retained verification environment digest requires a declared environment")
-        else:
-            expected_environment = (
-                RetainedArtifact(
-                    kind=RetainedArtifactKind.ENVIRONMENT,
-                    artifact_id=self.environment.environment_id,
-                    sha256=self.environment.environment_digest(),
-                ),
-            )
-            if artifacts_by_kind[RetainedArtifactKind.ENVIRONMENT] != expected_environment:
-                raise ValueError("retained evidence inventory is not bound to the execution environment")
-            for verification in () if self.evidence is None else self.evidence.verifications:
-                if (
-                    verification.environment_sha256 is not None
-                    and verification.environment_sha256 != self.environment.environment_digest()
-                ):
-                    raise ValueError("retained verification environment digest must match the declared environment")
-
-        expected_contract = (
-            RetainedArtifact(
-                kind=RetainedArtifactKind.CONTRACT,
-                artifact_id=self.identity.machine_id,
-                sha256=self.contract_digest(),
-            ),
-        )
-        if artifacts_by_kind[RetainedArtifactKind.CONTRACT] != expected_contract:
-            raise ValueError("retained contract artifact must match the authoritative node contract digest")
-
-        available = {artifact.sha256: artifact.kind for artifact in inventory.artifacts}
-        if maturity is not None:
-            for assessment in maturity.assessments:
-                expected_outcome = VerificationOutcome(assessment.result.value)
-                for digest in assessment.verification_digests:
-                    mismatch_context = f"maturity gate {assessment.gate.value} verification {digest}"
-                    matched_verification = verifications_by_digest.get(digest)
-                    if matched_verification is None:
-                        raise ValueError(
-                            f"{mismatch_context} resolution mismatch: expected retained verification evidence, "
-                            "actual unresolved digest"
-                        )
-                    if matched_verification.kind is not assessment.verification_kind:
-                        raise ValueError(
-                            f"{mismatch_context} kind mismatch: expected {assessment.verification_kind.value}, "
-                            f"actual {matched_verification.kind.value}"
-                        )
-                    if matched_verification.outcome is not expected_outcome:
-                        raise ValueError(
-                            f"{mismatch_context} outcome mismatch: expected {expected_outcome.value}, "
-                            f"actual {matched_verification.outcome.value}"
-                        )
-                    if matched_verification.failure_code is not assessment.failure_code:
-                        expected_failure_code = (
-                            "none" if assessment.failure_code is None else assessment.failure_code.value
-                        )
-                        actual_failure_code = (
-                            "none"
-                            if matched_verification.failure_code is None
-                            else matched_verification.failure_code.value
-                        )
-                        raise ValueError(
-                            f"{mismatch_context} failure code mismatch: expected {expected_failure_code}, "
-                            f"actual {actual_failure_code}"
-                        )
-                    if matched_verification.verifier_id != assessment.verifier_id:
-                        raise ValueError(
-                            f"{mismatch_context} verifier ID mismatch: expected {assessment.verifier_id}, "
-                            f"actual {matched_verification.verifier_id}"
-                        )
-                    if matched_verification.verifier_version != assessment.verifier_version:
-                        raise ValueError(
-                            f"{mismatch_context} verifier version mismatch: expected {assessment.verifier_version}, "
-                            f"actual {matched_verification.verifier_version}"
-                        )
-                    if (
-                        matched_verification.tool_id != self.identity.tool_id
-                        or matched_verification.tool_version != self.identity.tool_version
-                    ):
-                        raise ValueError(
-                            f"{mismatch_context} tool identity mismatch: "
-                            f"expected {self.identity.tool_id}@{self.identity.tool_version}, "
-                            f"actual {matched_verification.tool_id}@{matched_verification.tool_version}"
-                        )
-
-            if maturity.released:
-                required_kinds = set(RetainedArtifactKind)
-                present_kinds = set(available.values())
-                missing = required_kinds - present_kinds
-                if missing:
-                    names = ", ".join(sorted(kind.value for kind in missing))
-                    raise ValueError(f"released maturity requires retained evidence artifacts: {names}")
-
-    def _validate_secret_access(self) -> None:
-        maturity = self.maturity
-        required_secret = any(secret.required for secret in self.secrets)
-        if not self.secrets:
-            if maturity is not None and maturity.requires_secret:
-                raise ValueError("secret_required maturity requires at least one required secret")
-            return
-        if maturity is None or not maturity.permits_secrets:
-            raise ValueError("secret declarations require explicit secret-capable maturity")
-        if required_secret and not maturity.permits_required_secrets:
-            raise ValueError("required secret declarations require a required-secret-capable access class")
-        if maturity.requires_secret and not required_secret:
-            raise ValueError("secret_required maturity requires at least one required secret")
-
-
-def _first_duplicate(values: tuple[str, ...]) -> str | None:
-    seen: set[str] = set()
-    for value in values:
-        if value in seen:
-            return value
-        seen.add(value)
-    return None
-
+        locator_name = probe.locator.rsplit("/", 1)[-1]
+        if locator_name not in (tool_id, tool_id.replace("-", "_")):
+            raise ValueError("runtime binding executable probe locator must match the declared tool ID")
 
 __all__ = [
     "ExecutionKind",
@@ -966,9 +657,6 @@ __all__ = [
     "NodeSpec",
     "PortAlias",
     "PortAliasScope",
-    "RetainedArtifact",
-    "RetainedArtifactKind",
-    "RetainedEvidenceInventory",
     "RuntimeBinding",
     "SEMVER_PATTERN",
 ]

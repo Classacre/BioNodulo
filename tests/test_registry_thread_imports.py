@@ -124,6 +124,90 @@ def test_custom_node_extending_a_builtin_family_gets_its_deferred_imports(tmp_pa
     assert result == {"custom": True, "ncbi_adapter": True}
 
 
+def test_builtin_modules_custom_node_code_imports_inside_functions_are_imported_with_it(tmp_path: Path) -> None:
+    custom_nodes = tmp_path / "custom_nodes"
+    package = custom_nodes / "accession_tools"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("from .nodes import AccessionLookupNode\n", encoding="utf-8")
+    (package / "nodes.py").write_text(
+        textwrap.dedent(
+            """
+            from bionodulo.nodes.base import BaseNode
+            from . import helpers
+
+
+            class AccessionLookupNode(BaseNode):
+                NODE_ID = "thread_imports_accession_lookup"
+                GIT_URL = "https://example.test/accession-tools.git"
+
+                async def run(self, **kwargs):
+                    from bionodulo.nodes.builtin.input_family import fasta
+                    from .helpers import polish
+                    return {}
+            """
+        ),
+        encoding="utf-8",
+    )
+    # A submodule the package imports: its functions are read too.
+    (package / "helpers.py").write_text(
+        "def polish():\n    import bionodulo.nodes.builtin.long_read_family.medaka\n", encoding="utf-8"
+    )
+    (custom_nodes / "reshape_wrapper.py").write_text(
+        textwrap.dedent(
+            """
+            from bionodulo.nodes.base import BaseNode
+
+
+            class ReshapeWrapperNode(BaseNode):
+                NODE_ID = "thread_imports_reshape_wrapper"
+                GIT_URL = "https://example.test/reshape-wrapper.git"
+
+                async def run(self, **kwargs):
+                    from bionodulo.nodes.builtin.data_transform_family.reshape_table import ReshapeTableNode
+                    from bionodulo.nodes.builtin import thread_imports_absent
+                    return {}
+            """
+        ),
+        encoding="utf-8",
+    )
+    # The loader skips this file, so what it imports is left alone.
+    (custom_nodes / "_draft.py").write_text(
+        "def later():\n    import bionodulo.nodes.builtin.nim_family.adapter\n", encoding="utf-8"
+    )
+    expected = [
+        "bionodulo.nodes.builtin.data_transform_family.reshape_table",
+        "bionodulo.nodes.builtin.input_family.fasta",
+        "bionodulo.nodes.builtin.long_read_family.medaka",
+        # Imported inside functions of the input family, which is now in use.
+        NCBI_ADAPTER,
+    ]
+    skipped = "bionodulo.nodes.builtin.nim_family.adapter"
+
+    result = _fresh_python(
+        f"""
+        import json, sys
+        from bionodulo.nodes.registry import NodeRegistry
+
+        watched = {[*expected, skipped]!r}
+        before = [name for name in watched if name in sys.modules]
+        registry = NodeRegistry.create_isolated()
+        loaded = registry.load_custom_nodes({str(custom_nodes)!r})
+        print(json.dumps({{
+            "before": before,
+            "loaded": loaded,
+            "registered": sorted(node_id for node_id in registry.all() if node_id.startswith("thread_imports_")),
+            "whole": {{name: not sys.modules[name].__spec__._initializing for name in watched if name in sys.modules}},
+        }}))
+        """,
+        tmp_path,
+    )
+
+    assert result["before"] == []
+    assert result["loaded"] == 2
+    assert result["registered"] == ["thread_imports_accession_lookup", "thread_imports_reshape_wrapper"]
+    assert result["whole"] == dict.fromkeys(expected, True)
+
+
 def test_a_deferred_module_that_fails_to_import_does_not_fail_the_lookup(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -520,17 +604,6 @@ def test_real_import_failure_is_reported_once_and_tried_again_after_the_interval
     assert registry.get(SAMPLE_ID) is not None
     assert flaky_import["attempts"] == 3
     assert registry.import_errors == {}
-
-
-def test_retry_failed_imports_lets_a_failed_module_be_tried_at_once(flaky_import: dict[str, Any]) -> None:
-    flaky_import["errors"] = [ImportError("No module named 'pysam'")]
-    registry = NodeRegistry.create_isolated()
-    assert registry.get(SAMPLE_ID) is None
-
-    registry.retry_failed_imports()
-
-    assert registry._import_failed_at == {}
-    assert registry.get(SAMPLE_ID) is not None
 
 
 def test_lookup_reads_the_table_again_when_another_thread_registered_the_node(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -21,7 +21,7 @@ import zipfile
 from fastapi.testclient import TestClient
 import pytest
 
-from bionodulo.nodes.contract.model import NodeSpec
+from bionodulo.nodes.contract.compiler import parse_catalog_entry
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -217,7 +217,7 @@ def _stage_fixture(value, destination, before, *, kind=None, array=False):
 @pytest.mark.parametrize("case", _cases(), ids=lambda case: case["id"])
 def test_generated_descriptor_through_product_queue(case, tmp_path, monkeypatch):
     bundle = Path(GENERATED) / "catalog.json"
-    specs = [NodeSpec.model_validate_json(json.dumps(value)) for value in json.loads(bundle.read_text())["specs"]]
+    specs = [parse_catalog_entry(value) for value in json.loads(bundle.read_text())["specs"]]
     steps = case.get("steps", [{"id": "generated", "descriptor": case.get("descriptor"), "inputs": case.get("inputs", {})}])
     selected = {}
     for step in steps:

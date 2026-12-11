@@ -1,10 +1,11 @@
-"""Validate an explicit list of typed node specs as one declarative catalog.
+"""Read and validate declarative CWL catalogs.
 
-``python -m bionodulo.nodes.import_cwl`` uses this before it writes a catalog
-file: every spec must validate, node IDs and aliases must be unique, and every
-artifact port must name a registered artifact type.  The result carries the
-specs in stable-ID order and one digest over their contract digests.  Nothing
-here imports or runs an execution factory.
+``python -m bionodulo.nodes.import_cwl`` validates every catalog before it
+writes it: every spec must validate, node IDs and aliases must be unique, and
+every artifact port must name a registered artifact type.  The result carries
+the specs in stable-ID order and one digest over their contract digests.  The
+registry and the importer read stored entries through ``parse_catalog_entry``.
+Nothing here imports or runs an execution factory.
 """
 
 from __future__ import annotations
@@ -20,6 +21,37 @@ from bionodulo.nodes.contract.model import NodeSpec
 
 class CatalogError(ValueError):
     """Raised when an explicit catalog input cannot be validated."""
+
+
+# Fields that node contracts no longer have, with the one value every catalog
+# written before their removal carries. An entry that still sets one of them to
+# anything else is refused rather than loaded without it.
+_RETIRED_EMPTY_FIELDS: dict[str, object] = {
+    "evidence": None,
+    "retained_evidence": None,
+    "maturity": None,
+    "secrets": [],
+}
+
+
+def parse_catalog_entry(entry: object) -> NodeSpec:
+    """Validate one stored catalog entry, accepting the retired fields only empty."""
+
+    if not isinstance(entry, dict):
+        raise CatalogError("declarative catalog entries must be JSON objects")
+    current = dict(entry)
+    for field, empty in _RETIRED_EMPTY_FIELDS.items():
+        if field not in current:
+            continue
+        value = current.pop(field)
+        if type(value) is not type(empty) or value != empty:
+            identity = current.get("identity")
+            stable_id = identity.get("stable_id") if isinstance(identity, dict) else None
+            raise CatalogError(
+                f"declarative catalog entry {stable_id or '<unknown>'} sets {field!r}; node contracts no longer "
+                f"carry release evidence, maturity or secrets, so the entry must be imported again"
+            )
+    return NodeSpec.model_validate_json(json.dumps(current))
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,4 +135,4 @@ def validate_specs(specs: Iterable[NodeSpec]) -> CompiledCatalog:
     return CompiledCatalog(specs=ordered, catalog_digest="sha256:" + hashlib.sha256(encoded).hexdigest())
 
 
-__all__ = ["CatalogError", "CompiledCatalog", "validate_specs"]
+__all__ = ["CatalogError", "CompiledCatalog", "parse_catalog_entry", "validate_specs"]
