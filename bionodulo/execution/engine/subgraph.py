@@ -1,0 +1,333 @@
+"""A subgraph node: its embedded workflow runs as a nested execution of the same run."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.subprocess_runner import CommandCancelledError
+
+if TYPE_CHECKING:
+    from bionodulo.execution.executor import WorkflowExecutor
+
+
+async def dry_run_subgraph(
+    executor: WorkflowExecutor,
+    *,
+    node: dict[str, Any],
+    run_id: str,
+    force: bool,
+    force_nodes: set[str],
+    options: dict[str, Any],
+    workflow_parameters: dict[str, Any],
+    fed_ports: set[str],
+) -> dict[str, Any]:
+    """Plan a subgraph node's embedded workflow for dry_run.
+
+    Inner plan entries are surfaced with ``<subgraph_id>/<inner_id>`` node
+    ids (nested subgraphs compose the prefix), their planned output paths
+    are re-rooted under the subgraph's run directory, and the inner
+    executables/GPU requirements are aggregated for the caller to merge
+    into the workflow-level ``requirements``. *fed_ports* names the input
+    ports the run would hand a value; the ``seed`` port always gets one.
+    """
+    empty: dict[str, Any] = {
+        "nodes": [],
+        "node_count": 0,
+        "executables": set(),
+        "gpu_nodes": [],
+        "inactive_outputs": set(),
+        "error": "",
+    }
+    raw_params = node.get("params")
+    params = raw_params if isinstance(raw_params, dict) else {}
+    inner_workflow = params.get("workflow")
+    if not isinstance(inner_workflow, dict) or not inner_workflow.get("nodes"):
+        return {**empty, "error": "subgraph node is missing its embedded workflow"}
+
+    subgraph_id = str(node.get("id", "") or "")
+    inner_seed = subgraph_seed(workflow_parameters, subgraph_id)
+    inner_options = {
+        key: value
+        for key, value in (options or {}).items()
+        if key in ("parameters", "api_secrets")
+    }
+    inner_parameters = dict(inner_options.get("parameters") or {})
+    inner_parameters["subgraph_seed"] = inner_seed
+    inner_options["parameters"] = inner_parameters
+
+    output_ports = subgraph_ports(params.get("output_ports"))
+    fed_slots: dict[str, set[str]] = {}
+    for port in subgraph_ports(params.get("input_ports")):
+        if port["name"] in fed_ports or port["name"] == "seed":
+            fed_slots.setdefault(port["inner_node_id"], set()).add(port["inner_slot"])
+    read_slots: dict[str, set[str]] = {}
+    for port in output_ports:
+        read_slots.setdefault(port["inner_node_id"], set()).add(port["inner_slot"])
+
+    preview = await executor.dry_run(
+        run_id=run_id,
+        workflow=copy.deepcopy(inner_workflow),
+        force=force,
+        force_nodes=force_nodes,
+        options=inner_options,
+        _nested=True,
+        _fed_slots=fed_slots,
+        _read_slots=read_slots,
+    )
+    if preview.get("status") == "failed":
+        return {**empty, "error": str(preview.get("error", ""))}
+
+    # An exported port whose inner node will not run, or will pass nothing
+    # to that slot, carries nothing in the run; plan its consumers the same.
+    # An inner node that is bypassed or will run names the outputs it will
+    # leave empty itself: a nested subgraph does, for the ports its own
+    # inner nodes leave empty, so the rule holds at any depth. Whether a
+    # value is planned for a slot says nothing: a bypassed node passes on
+    # what it is fed, also from a node that plans no outputs.
+    inner_entries = {
+        entry.get("node_id"): entry for entry in preview.get("nodes", []) if isinstance(entry, dict)
+    }
+    inactive_outputs: set[str] = set()
+    for port in output_ports:
+        inner_entry = inner_entries.get(port["inner_node_id"], {})
+        if inner_entry.get("status") in ("muted", "skipped") or port["inner_slot"] in (
+            inner_entry.get("inactive_outputs") or ()
+        ):
+            inactive_outputs.add(port["name"])
+
+    run_dir_prefix = str(executor.workspace_dir / "runs" / run_id)
+    planned: list[dict[str, Any]] = []
+    for entry in preview.get("nodes", []):
+        if not isinstance(entry, dict):
+            continue
+        prefixed = dict(entry)
+        prefixed["node_id"] = f"{subgraph_id}/{entry.get('node_id', '')}"
+        prefixed["subgraph_path"] = subgraph_id
+        prefixed["planned_outputs"] = replan_output_paths(
+            entry.get("planned_outputs"), run_dir_prefix, subgraph_id
+        )
+        planned.append(prefixed)
+
+    requirements = preview.get("requirements", {})
+    return {
+        "nodes": planned,
+        "node_count": len(planned),
+        "executables": {str(item) for item in requirements.get("executables", [])},
+        "gpu_nodes": [
+            f"{subgraph_id}/{node_id}" for node_id in requirements.get("gpu_nodes", [])
+        ],
+        "inactive_outputs": inactive_outputs,
+        "error": "",
+    }
+
+
+def replan_output_paths(value: Any, run_dir_prefix: str, subgraph_id: str) -> Any:
+    """Re-root planned inner-workflow paths under the subgraph directory."""
+    if isinstance(value, str):
+        if not value.startswith(run_dir_prefix):
+            return value
+        remainder = value[len(run_dir_prefix):].lstrip("/\\")
+        if not remainder:
+            return value
+        return str(Path(run_dir_prefix) / subgraph_id / remainder)
+    if isinstance(value, list):
+        return [
+            replan_output_paths(item, run_dir_prefix, subgraph_id)
+            for item in value
+        ]
+    if isinstance(value, dict):
+        return {
+            key: replan_output_paths(item, run_dir_prefix, subgraph_id)
+            for key, item in value.items()
+        }
+    return value
+
+
+def is_subgraph_node(node: dict[str, Any]) -> bool:
+    return isinstance(node, dict) and str(node.get("type", "")) == "subgraph"
+
+
+def subgraph_ports(raw: Any) -> list[dict[str, str]]:
+    """Normalize ``params.input_ports``/``output_ports`` entries."""
+    ports: list[dict[str, str]] = []
+    if not isinstance(raw, (list, tuple)):
+        return ports
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", "") or "")
+        if not name:
+            continue
+        inner_node_id = str(
+            entry.get("innerNodeId", entry.get("inner_node_id", "")) or ""
+        )
+        inner_slot = str(entry.get("innerSlot", entry.get("inner_slot", "")) or "")
+        ports.append(
+            {
+                "name": name,
+                "inner_node_id": inner_node_id,
+                "inner_slot": inner_slot,
+            }
+        )
+    return ports
+
+
+def subgraph_seed(workflow_parameters: dict[str, Any], subgraph_node_id: str) -> int:
+    """Derive a stable per-subgraph seed from the run's master seed."""
+    master_seed = workflow_parameters.get("seed") if isinstance(workflow_parameters, dict) else None
+    if master_seed is None and isinstance(workflow_parameters, dict):
+        master_seed = workflow_parameters.get("master_seed")
+    material = "" if master_seed is None else str(master_seed)
+    digest = hashlib.sha256(f"{material}:{subgraph_node_id}".encode("utf-8")).hexdigest()
+    # Mask to 31 bits: full 8-hex-digit digests exceed the INT max
+    # (2147483647) that node input validation enforces on seed inputs.
+    return int(digest[:8], 16) & 0x7FFFFFFF
+
+
+async def execute_subgraph_node(
+    executor: WorkflowExecutor,
+    ctx: ExecutionContext,
+    node: dict[str, Any],
+    inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Execute a subgraph node's embedded workflow inside the same run.
+
+    The inner execution reuses this executor (same run_id, cache,
+    cancel_event) with a recursion context: its artifacts root at the
+    subgraph node's own directory, its events are tagged with the nested
+    ``subgraph_path``, and the parent's resolved port inputs are mapped
+    onto the inner nodes via ``input_overrides``.
+    """
+    raw_params = node.get("params")
+    params = raw_params if isinstance(raw_params, dict) else {}
+    inner_workflow = params.get("workflow")
+    if not isinstance(inner_workflow, dict) or not inner_workflow.get("nodes"):
+        raise RuntimeError(f"Subgraph node '{ctx.node_id}' is missing its embedded workflow")
+
+    input_ports = subgraph_ports(params.get("input_ports"))
+    output_ports = subgraph_ports(params.get("output_ports"))
+    workflow_parameters = ctx.run_metadata.get("workflow_parameters")
+    if not isinstance(workflow_parameters, dict):
+        workflow_parameters = {}
+    inner_seed = subgraph_seed(workflow_parameters, ctx.node_id)
+
+    input_overrides: dict[str, dict[str, Any]] = {}
+    for port in input_ports:
+        if not port["inner_node_id"] or not port["inner_slot"]:
+            continue
+        if port["name"] in inputs:
+            value = inputs[port["name"]]
+            if port["name"] == "seed" and (value is None or value == ""):
+                value = inner_seed
+        elif port["name"] == "seed":
+            value = inner_seed
+        else:
+            continue
+        input_overrides.setdefault(port["inner_node_id"], {})[port["inner_slot"]] = value
+
+    parent_path = str(ctx.run_metadata.get("subgraph_path", "") or "")
+    child_path = f"{parent_path}.{ctx.node_id}" if parent_path else ctx.node_id
+
+    parent_options = ctx.run_metadata.get("execution_options")
+    parent_options = parent_options if isinstance(parent_options, dict) else {}
+
+    def _inner_emit(event: str, data: dict[str, Any]) -> None:
+        # Inner node events flow to the same stream as the parent run's,
+        # tagged with the nesting path; the inner run's own start/complete
+        # bookkeeping stays internal so consumers tracking run-level state
+        # see exactly one of each from the outermost execution. Events
+        # already tagged by a deeper subgraph keep their deeper path.
+        if event in ("start", "complete"):
+            return
+        if "subgraph_path" in data:
+            ctx.emit(event, data)
+        else:
+            ctx.emit(event, {**data, "subgraph_path": child_path})
+
+    inner_result = await executor.execute(
+        run_id=ctx.run_id,
+        workflow=copy.deepcopy(inner_workflow),
+        force=bool(parent_options.get("force", False)),
+        options={
+            "api_secrets": dict(ctx.api_secrets),
+            "parameters": {"subgraph_seed": inner_seed},
+            "stop_on_error": bool(parent_options.get("stop_on_error", True)),
+            "embed_provenance": bool(parent_options.get("embed_provenance", True)),
+        },
+        cancel_event=ctx.cancel_event,
+        emit=_inner_emit,
+        input_overrides=input_overrides,
+        _run_dir=ctx.node_dir,
+        _subgraph_path=child_path,
+    )
+
+    inner_status = str(inner_result.get("status", ""))
+    if inner_status == "cancelled":
+        ctx.cancel_event.set()
+        raise CommandCancelledError(f"subgraph:{ctx.node_id}")
+    inner_node_results = inner_result.get("node_results", {})
+    if inner_status != "completed":
+        failures = [
+            f"{node_id}: {result.get('error', result.get('status'))}"
+            for node_id, result in inner_node_results.items()
+            if isinstance(result, dict) and result.get("status") == "failed"
+        ]
+        detail = str(inner_result.get("error") or "; ".join(failures) or inner_status)
+        raise RuntimeError(f"Subgraph '{ctx.node_id}' failed: {detail[:500]}")
+
+    # Why a port is empty decides whether the run warns about it: a muted
+    # or bypassed node behind it does, a branch that was not taken does
+    # not. The inner run has already named the nodes it skipped because of
+    # a mute or bypass, in its own warnings.
+    inner_metadata = inner_result.get("metadata")
+    inner_warnings = inner_metadata.get("warnings", ()) if isinstance(inner_metadata, dict) else ()
+    skipped_for_a_mute_or_bypass = {
+        str(node_id) for warning in inner_warnings for node_id in warning["skipped_nodes"]
+    }
+    outputs: dict[str, Any] = {}
+    empty_outputs: dict[str, str] = {}
+    withheld_outputs: list[str] = []
+    for port in output_ports:
+        node_result = inner_node_results.get(port["inner_node_id"], {})
+        port_outputs = node_result.get("outputs", {}) if isinstance(node_result, dict) else {}
+        producer_status = str(node_result.get("status", "")) if isinstance(node_result, dict) else ""
+        left_empty = (node_result.get("inactive_outputs") or ()) if isinstance(node_result, dict) else ()
+        if port["inner_slot"] in left_empty:
+            # The inner node ran but left this slot without a value: a
+            # branch it did not take, or a nested subgraph whose own inner
+            # node did not fill the port. Whatever the slot holds (None, or
+            # nothing at all) is not a result to hand on.
+            empty_outputs[port["name"]] = (
+                f'inner node "{port["inner_node_id"]}" left {port["inner_slot"]} empty'
+            )
+            if port["inner_slot"] in (node_result.get("withheld_outputs") or ()):
+                withheld_outputs.append(port["name"])
+        elif port["inner_slot"] in port_outputs:
+            outputs[port["name"]] = port_outputs[port["inner_slot"]]
+        elif "default" not in port_outputs and producer_status in ("muted", "bypassed", "skipped"):
+            # The inner node did not run or passed nothing to this slot:
+            # the exported port carries nothing, so its consumers skip
+            # instead of receiving a made-up None.
+            empty_outputs[port["name"]] = f'inner node "{port["inner_node_id"]}" was {producer_status}'
+            if producer_status != "skipped" or port["inner_node_id"] in skipped_for_a_mute_or_bypass:
+                withheld_outputs.append(port["name"])
+        else:
+            outputs[port["name"]] = port_outputs.get("default")
+    outputs["subgraph_dir"] = str(ctx.node_dir.resolve())
+
+    return {
+        "outputs": outputs,
+        "inactive_outputs": sorted(empty_outputs),
+        "withheld_outputs": sorted(withheld_outputs),
+        "subgraph": {
+            "status": inner_status,
+            "subgraph_path": child_path,
+            "seed": inner_seed,
+            "node_count": len(inner_node_results),
+            "empty_outputs": empty_outputs,
+        },
+    }

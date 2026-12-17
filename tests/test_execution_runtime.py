@@ -2399,7 +2399,7 @@ def test_cache_store_keeps_markers_with_relative_outputs(tmp_path: Path) -> None
     assert store.is_hit("inline-key")
 
 
-def test_misdeclared_async_node_does_not_stall_event_loop() -> None:
+def test_misdeclared_async_node_does_not_stall_event_loop(tmp_path: Path) -> None:
     """A node declaring ``async def run`` with no ``await`` runs its blocking
     body off the server loop (worker thread + private loop), so concurrent
     tasks keep ticking while the node blocks (seen live: a 467 GB s3_download
@@ -2424,7 +2424,7 @@ def test_misdeclared_async_node_does_not_stall_event_loop() -> None:
             time.sleep(0.6)  # blocking: must not stall the loop
             return {"outputs": {"result": "ok"}}
 
-    executor = WorkflowExecutor.__new__(WorkflowExecutor)
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
 
     async def _scenario() -> None:
         node = {"id": "n1", "type": "blocking_async", "_node_class": BlockingAsyncNode}
