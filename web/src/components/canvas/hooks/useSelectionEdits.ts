@@ -57,7 +57,8 @@ interface SelectionEditsInput {
   setRfNodes: Dispatch<SetStateAction<RFNode[]>>;
   onPushHistory: () => void;
   onBeginHistory: () => void;
-  onEndHistory: () => void;
+  /** False when the changes since onBeginHistory were not taken (see CanvasHistoryCallbacks). */
+  onEndHistory: () => boolean | void;
   /** Where a paste goes when no point is given; see useCanvasPlacement. */
   pastePoint: () => { point: FlowPoint; centred: boolean };
   deleteRequestRef: RefObject<DeleteRequest | null>;
@@ -130,17 +131,24 @@ export function useSelectionEdits({
       const next = settleFrames([...nodes(), ...made.nodes], added, node => newSizeOf(node, linkedInputs(made.edges, node.id)));
       const nextEdges = [...edges(), ...made.edges];
       let unlinked = made.unlinked;
+      let taken = false;
       onBeginHistory();
-      if (withIncoming && payload.boundary) {
-        const root = refs.root.current;
-        const path = refs.path.current;
-        const restored = restoreBoundary(writeViewBack(root.nodes, root.edges, path, next, nextEdges), path, payload.boundary, made.idMap);
-        unlinked += restored.missing;
-        emitRoot(restored);
-      } else {
-        emitView(next, nextEdges);
+      try {
+        if (withIncoming && payload.boundary) {
+          const root = refs.root.current;
+          const path = refs.path.current;
+          const restored = restoreBoundary(writeViewBack(root.nodes, root.edges, path, next, nextEdges), path, payload.boundary, made.idMap);
+          unlinked += restored.missing;
+          emitRoot(restored);
+        } else {
+          emitView(next, nextEdges);
+        }
+      } finally {
+        // An error in between must not hold back every later undo step.
+        taken = onEndHistory() !== false;
       }
-      onEndHistory();
+      // The document on screen changed meanwhile: nothing was placed, so nothing is to be selected.
+      if (!taken) return [];
       requestNodeSelection(ids);
       if (unlinked) toast.info(t('canvas.pasteLinksLeftOut', { count: unlinked }));
       revealBox({ ...at, ...size });
@@ -191,6 +199,7 @@ export function useSelectionEdits({
       // doubles a node that stayed (a pinned one, say).
       cut: ids => {
         const plan = cutPlan(nodes(), editable(ids).map(node => node.id));
+        if (!plan.asked.size) return null;
         const payload = plan.gone.size
           ? serializeSelection(nodes(), edges(), plan.gone, { prefix: prefix(), sizeOf, exact: true })
           : null;

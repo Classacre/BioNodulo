@@ -36,7 +36,8 @@ interface CanvasActionsInput {
   onExecuteSelected?: (nodeIds: string[]) => void;
   onPushHistory: () => void;
   onBeginHistory: () => void;
-  onEndHistory: () => void;
+  /** False when the changes since onBeginHistory were not taken (see CanvasHistoryCallbacks). */
+  onEndHistory: () => boolean | void;
   onNodesChange: (nodes: WorkflowNode[]) => void;
   onEdgesChange: (edges: WorkflowEdge[]) => void;
   fitView: (options?: FitViewOptions) => void;
@@ -200,9 +201,14 @@ export function useCanvasActions({
     const { node, edges, port } = nodeForLink(meta, request.flow, request.pending, {
       prefix: viewPrefix(refs.path.current), edges: refs.edges.current,
     });
+    let taken = false;
     onBeginHistory();
-    emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id))), edges);
-    onEndHistory();
+    try {
+      emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id))), edges);
+    } finally {
+      taken = onEndHistory() !== false;
+    }
+    if (!taken) return;
     requestNodeSelection([node.id]);
     if (request.pending && !port) {
       toast.info(tRef.current('quickAdd.noPort', { title: meta.display_name, type: request.pending.dataType || '*' }));

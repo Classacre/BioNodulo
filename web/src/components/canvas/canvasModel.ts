@@ -19,7 +19,8 @@ export interface CanvasHistoryCallbacks {
    * history without groups gets a push before and a push after instead.
    */
   onBeginHistory?: () => void;
-  onEndHistory?: () => void;
+  /** False when the document was no longer the one on screen, so the changes were not taken. */
+  onEndHistory?: () => boolean | void;
 }
 
 export interface GraphNode {
