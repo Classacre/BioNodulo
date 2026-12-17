@@ -38,7 +38,6 @@ import { renderRecentThumbnail } from './utils/workflowThumbnail';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
 import { readWorkflowFromHash, clearShareHash } from './utils/workflowShare';
 import { makeConsoleActionCopy } from './utils/consoleActionCopy';
-import { makeAppFileActionCopy } from './utils/appFileActionCopy';
 import { isDrawingOnly } from './utils/drawingOnly';
 import { createWorkflowId, withWorkflowId } from './utils/workflowId';
 import { useOwnRunStorage } from './features/runs/runOwnership';
@@ -62,8 +61,8 @@ import { useCloudCredits } from './features/cloudRuns/useCloudCredits';
 import { useCloudRunMonitor } from './features/cloudRuns/useCloudRunMonitor';
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
 import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasInput/createNode';
-import { NODE_DRAG_TYPE } from './features/canvasInput/nodeDrag';
-import { createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
+import { useMediaPaste } from './features/canvasInput/useMediaPaste';
+import { canvasDragOver, createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { workflowDocuments } from './features/workflow/documents';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
@@ -90,7 +89,7 @@ import { logTelemetry } from './state/telemetry';
 import { getToken } from './auth/authStorage';
 import { isTunnelGuest, useEditorIdentity } from './auth/identity';
 import { cloudInviteSessionAtom } from './auth/inviteSession';
-import { apiGet, apiPost, ApiError } from './api/client';
+import { apiGet, ApiError } from './api/client';
 import { createCloudWorkflow, getCloudRun } from './api/website';
 import { mapCloudRunStatus, deriveCloudNodeStatuses, buildCloudNodeStatuses } from './utils/cloudRunStatus';
 import { safeValidateHostStatus } from './api/validators';
@@ -216,7 +215,6 @@ export default function App() {
   }, [settingsReady, objectInfoLoading, t]);
 
   const consoleActionCopy = useMemo(() => makeConsoleActionCopy(t), [t]);
-  const appFileActionCopy = useMemo(() => makeAppFileActionCopy(t), [t]);
 
   // Offer a new desktop version once per launch. No-op in the browser.
   //
@@ -657,58 +655,10 @@ export default function App() {
     updateActive({ edges });
   }, [updateActive, queueHistoryPatch]);
 
-  // Media paste: pasting a clipboard image / audio / generic file blob
-  // (Ctrl+V outside any text input) uploads it to the workspace and spawns
-  // an input_file node wired to the new path, in the middle of the view.
-  useEffect(() => {
-    const handler = async (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName.toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable) return;
-      }
-      const items = event.clipboardData?.items;
-      if (!items) return;
-      const files: File[] = [];
-      for (const item of Array.from(items)) {
-        if (item.kind !== 'file') continue;
-        const file = item.getAsFile();
-        if (file) files.push(file);
-      }
-      if (files.length === 0) return;
-      event.preventDefault();
-      const meta = objectInfo.input_file;
-      if (!meta) {
-        toast.warning(appFileActionCopy.error.missingInputFileForPaste);
-        return;
-      }
-      for (let i = 0; i < files.length; i += 1) {
-        const file = files[i];
-        const form = new FormData();
-        form.append('file', file, file.name || `pasted_${Date.now()}`);
-        form.append('subdir', 'uploads');
-        try {
-          const data = await apiPost<{ path?: string; original_name?: string; content_type?: string }>(
-            '/api/workspace/upload',
-            undefined,
-            { body: form },
-          );
-          if (!data.path) throw new Error(appFileActionCopy.error.uploadResponseMissingPath);
-          const newNode = createNodeFromMeta(meta, {
-            select: true, title: data.original_name || meta.display_name, params: { file: data.path },
-          });
-          if (!addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [newNode])) return;
-          toast.success(appFileActionCopy.toast.pastedFileAdded, {
-            message: `${data.original_name || file.name} (${data.content_type || appFileActionCopy.fileTypeFallback})`,
-          });
-        } catch (err) {
-          toast.error(appFileActionCopy.error.couldNotUploadPastedFile, { message: err instanceof Error ? err.message : String(err) });
-        }
-      }
-    };
-    window.addEventListener('paste', handler);
-    return () => window.removeEventListener('paste', handler);
-  }, [appFileActionCopy, commitHistoryPatch, objectInfo]);
+  // Adds from outside the canvas (the Nodes panel, the palette, a drop, a
+  // pasted file) go to the level on screen as one undo step.
+  const addTarget = { activeWorkflowRef, commitHistoryPatch };
+  useMediaPaste({ objectInfo, target: addTarget });
 
   const cloudRuns = useCloudRunMonitor({
     editorMode, cloudConfig, cloudInviteSession, cloudLogsKey, activeWorkflow, t,
@@ -1141,7 +1091,7 @@ export default function App() {
     canUndo,
     canRedo,
     toggleSetting: key => setSetting(key, !getSetting(key)),
-    addNode: meta => createAddNodeFromPalette({ meta, activeWorkflowRef, isCurrentHistory, commitHistoryPatch })(),
+    addNode: meta => createAddNodeFromPalette({ meta, ...addTarget, isCurrentHistory })(),
     nodeCatalog: () => objectInfo,
     recentWorkflows: () => getRecentWorkflows(browserStorageScope),
     openRecentWorkflow: async entry => {
@@ -1296,11 +1246,11 @@ export default function App() {
     objectInfoError: objectInfoError ? t('objectInfo.loadErrorMessage') : null,
     retryObjectInfo: () => { void refreshObjectInfo(); },
     addNode: meta => {
-      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
+      addNodesToActiveWorkflow(addTarget, [createNodeFromMeta(meta, { select: true })]);
     },
     addGeneratedNode: async nodeId => {
       const meta = await registerNode(nodeId);
-      addNodesToActiveWorkflow({ activeWorkflowRef, commitHistoryPatch }, [createNodeFromMeta(meta, { select: true })]);
+      addNodesToActiveWorkflow(addTarget, [createNodeFromMeta(meta, { select: true })]);
     },
     workflow: activeWorkflow,
     loadTemplate: handleLoadTemplate,
@@ -1370,20 +1320,8 @@ export default function App() {
         objectInfo,
         outputFolders: !editorMode,
       }}
-      onCanvasDragOver={(e) => {
-        const types = e.dataTransfer.types;
-        if (
-          types.includes('application/bionodulo-workflow-path')
-          || types.includes('application/bionodulo-workspace-file')
-          || types.includes(NODE_DRAG_TYPE)
-        ) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'copy';
-        }
-      }}
-      onCanvasDrop={createWorkspaceFileDrop({
-        objectInfo, canvasRef, activeWorkflowRef, commitHistoryPatch, appFileActionCopy, handleImport,
-      })}
+      onCanvasDragOver={canvasDragOver}
+      onCanvasDrop={createWorkspaceFileDrop({ objectInfo, canvasRef, ...addTarget, handleImport })}
       canvasEmpty={activeWorkflow.nodes.length === 0 && configResolved && (!editorMode || cloudRestored)}
       canvas={(
         // A node render bug costs the canvas, not the open tabs and their

@@ -104,26 +104,45 @@ interface PlacementReaderInput {
   snapGrid: () => number | null;
 }
 
+/**
+ * Room kept free at the top of the view, in pixels: a node placed there has
+ * its selection toolbar above it, which the top of the canvas would cut.
+ */
+export const TOP_INSET = 44;
+
 /** The reader the canvas registers with setCanvasPlacementReader. */
 export function createCanvasPlacementReader(input: PlacementReaderInput): CanvasPlacementReader {
+  // A box in canvas pixels as a rectangle in flow coordinates.
+  const inFlow = (bounds: DOMRect, box: PlacementRect): PlacementRect => {
+    const topLeft = input.screenToFlow({ x: bounds.left + box.x, y: bounds.top + box.y });
+    const bottomRight = input.screenToFlow({ x: bounds.left + box.x + Math.max(1, box.width), y: bounds.top + box.y + Math.max(1, box.height) });
+    return { x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y };
+  };
+  const freeOnScreen = () => {
+    const host = input.host();
+    const bounds = host?.getBoundingClientRect();
+    if (!host || !bounds || !bounds.width || !bounds.height) return null;
+    return { bounds, area: freeArea(measureCanvasCover(host)) };
+  };
   return {
     visibleRect() {
-      const host = input.host();
-      const bounds = host?.getBoundingClientRect();
-      if (!host || !bounds || !bounds.width || !bounds.height) return null;
-      const free = freeArea(measureCanvasCover(host)).rect;
-      const topLeft = input.screenToFlow({ x: bounds.left + free.x, y: bounds.top + free.y });
-      const bottomRight = input.screenToFlow({ x: bounds.left + free.x + Math.max(1, free.width), y: bounds.top + free.y + Math.max(1, free.height) });
-      return { x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y };
+      const free = freeOnScreen();
+      if (!free) return null;
+      const { rect } = free.area;
+      const inset = Math.min(TOP_INSET, rect.height / 4);
+      return inFlow(free.bounds, { ...rect, y: rect.y + inset, height: rect.height - inset });
     },
     occupiedRects() {
       const catalogue = input.objectInfo();
       // A group frame is there to hold nodes, so it does not keep one out.
-      return input.nodes().filter(node => node.type !== 'group').map(node => ({
+      const nodes = input.nodes().filter(node => node.type !== 'group').map(node => ({
         x: node.position[0],
         y: node.position[1],
         ...snippetNodeSize(node, catalogue[node.type] ?? node.node_info, input.measured(node.id)),
       }));
+      // The minimap and the zoom buttons lie over the view: a node placed under them could not be seen.
+      const free = freeOnScreen();
+      return free ? [...nodes, ...free.area.obstacles.map(box => inFlow(free.bounds, box))] : nodes;
     },
     snapGrid: input.snapGrid,
   };

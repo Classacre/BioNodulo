@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ObjectInfo, Workflow } from '../types';
 import { createWorkspaceFileDrop } from '../features/canvasInput/workspaceFileDrop';
-import type { AppFileActionCopy } from '../utils/appFileActionCopy';
 import { toast } from '../state/notifications';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 
@@ -34,7 +33,6 @@ function setup() {
       canvasRef: { current: { screenToFlow: () => ({ x: 10, y: 20 }) } },
       activeWorkflowRef: { current: workflow },
       commitHistoryPatch: history.commitPatch,
-      appFileActionCopy: { fileTypeFallback: 'file', error: {}, toast: { fileDropped: 'File added' } } as AppFileActionCopy,
       handleImport: vi.fn() });
     const edit = () => {
       const nodes = workflow.nodes.map((node, index) => index === 0 ? { ...node, params: { template: 'B' } } : node);

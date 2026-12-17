@@ -1,5 +1,6 @@
 import type { NodeMetadata, WorkflowNode } from '../types';
-import { getInteractiveWidgetEntries, NODE_HEADER_H, NODE_NOTE_WIDTH, NODE_PIN_H, NODE_WIDTH } from './nodeLayout';
+import { NODE_NOTE_WIDTH, NODE_WIDTH } from './nodeLayout';
+import { estimateNodeHeight } from './workflowThumbnail';
 
 export interface PlacementRect { x: number; y: number; width: number; height: number }
 export interface PlacementSize { width: number; height: number }
@@ -8,27 +9,16 @@ const GAP = 40;
 const positive = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 
-/** Live unscaled measurements win; unseen library nodes need a conservative size. */
+/**
+ * A node's size: as React Flow measured it, else as the editor estimates the
+ * node body draws it (estimateNodeHeight), at its stored or default width.
+ */
 export function snippetNodeSize(node: WorkflowNode, meta?: NodeMetadata, measured?: PlacementSize): PlacementSize {
   if (measured && Number.isFinite(measured.width) && Number.isFinite(measured.height)
     && measured.width > 0 && measured.height > 0) return measured;
   if (node.type === 'reroute') return { width: 20, height: 20 };
   const width = positive(node.ui?.width, node.type === 'note' ? NODE_NOTE_WIDTH : NODE_WIDTH);
-  if (node.ui?.collapsed) return { width, height: NODE_HEADER_H };
-  if (typeof node.ui?.height === 'number' && Number.isFinite(node.ui.height) && node.ui.height > 0) {
-    return { width, height: node.ui.height };
-  }
-  if (node.type === 'note') {
-    const columns = Math.max(1, Math.floor((width - 16) / 7));
-    const lines = String(node.params?.text ?? '').split('\n')
-      .reduce((count, line) => count + Math.max(1, Math.ceil(line.length / columns)), 0);
-    return { width, height: NODE_HEADER_H + 16 + lines * 20 };
-  }
-  const inputs = { ...meta?.input_types?.required, ...meta?.input_types?.optional };
-  const widgets = meta ? getInteractiveWidgetEntries(meta, node.params) : Object.keys(node.params).map(key => ({ key }));
-  const widgetKeys = new Set(widgets.map(entry => entry.key));
-  const ports = Object.keys(inputs).filter(key => !widgetKeys.has(key)).length + (meta?.return_types?.length ?? 1);
-  return { width, height: NODE_HEADER_H + 24 + ports * NODE_PIN_H + widgets.length * 90 };
+  return { width, height: estimateNodeHeight(node, meta ?? null, []) };
 }
 
 export function placementBounds(rects: PlacementRect[]): PlacementRect {
