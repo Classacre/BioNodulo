@@ -7,7 +7,7 @@ import { openModal } from '../../features/modals/modalRegistry';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
-import { useOwnershipEpoch } from '../../hooks/workflow/useOwnedWorkflowHistory';
+import { useOwnershipEpoch } from '../../state/ownership';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';

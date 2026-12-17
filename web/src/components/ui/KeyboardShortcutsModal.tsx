@@ -5,7 +5,7 @@ import '../../styles/ux/first-run.css';
 import { useCommandContext } from '../../commands/context';
 import { GESTURES, gestureHowKey, zoomModifierName } from '../../commands/gestures';
 import { commandDescription, commandTitle, isCommandVisible, useCommands } from '../../commands/registry';
-import { useKeybindings } from '../../hooks/ui';
+import { useKeybindings } from '../../hooks/ui/useKeybindings';
 import { useSetting } from '../../settings/store';
 import { COMMAND_GROUP_LABELS, COMMAND_GROUP_ORDER, type CommandGroup } from '../../state/commandPalette';
 import {

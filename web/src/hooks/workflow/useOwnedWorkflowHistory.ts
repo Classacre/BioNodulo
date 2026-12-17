@@ -6,15 +6,6 @@ import {
 
 export type { WorkflowHistorySnapshot };
 
-/** Opaque epoch: returning to the same owner never revives an older closure. */
-export function useOwnershipEpoch(identity: string, accountId: string | null, invite: unknown): object {
-  const current = useRef({ identity, accountId, invite });
-  if (current.current.identity !== identity || current.current.accountId !== accountId || current.current.invite !== invite) {
-    current.current = { identity, accountId, invite };
-  }
-  return current.current;
-}
-
 /**
  * The undo history of the document on screen. Every open document keeps its
  * own steps while its tab is open, so switching away and back loses none; the
