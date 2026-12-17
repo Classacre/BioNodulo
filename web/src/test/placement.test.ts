@@ -156,6 +156,22 @@ describe('the canvas placement reader', () => {
     }
   });
 
+  it('finds the gap beside an overlay when stepping finds none, as at 1024 px with the Nodes panel open', () => {
+    // Measured live: the view right of the panel, the minimap, and a Debug node 140 high in the middle of the view.
+    const view: PlacementRect = { x: 340, y: 0, width: 620, height: 570 };
+    const minimap = { x: 794, y: 495, width: 152, height: 114 };
+    const node = { width: 220, height: 140 };
+    const drawn: PlacementRect[] = [{ x: 540, y: 215, ...node }];
+    for (let add = 0; add < 2; add += 1) {
+      drawn.push({ ...findFreePosition({ x: 540, y: 215 }, node, drawn, view, { overlays: [minimap] }), ...node });
+    }
+    for (const [index, rect] of drawn.entries()) {
+      expect(rect.y >= view.y && rect.y + rect.height <= view.y + view.height, JSON.stringify(rect)).toBe(true);
+      expect(intersects(rect, minimap), JSON.stringify(rect)).toBe(false);
+      for (const other of drawn.slice(index + 1)) expect(intersects(rect, other), JSON.stringify([rect, other])).toBe(false);
+    }
+  });
+
   it('comes close to an overlay, as to the edge of the view, rather than leave the view', () => {
     const narrow: PlacementRect = { x: 0, y: 0, width: 620, height: 560 };
     const minimap = { x: 454, y: 452, width: 150, height: 108 };

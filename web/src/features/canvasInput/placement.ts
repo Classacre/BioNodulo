@@ -91,12 +91,12 @@ export function findFreePosition(
   const centre = { x: desired.x + size.width / 2, y: desired.y + size.height / 2 };
   const halfWidth = Math.max(size.width / 2 + NODE_GAP, Math.min(centre.x - visible.x, visible.x + visible.width - centre.x));
   const halfHeight = Math.max(size.height / 2 + NODE_GAP, Math.min(centre.y - visible.y, visible.y + visible.height - centre.y));
-  const taken = [...occupied, ...overlays];
-  const near = settle(findSnippetPlacement(taken, size, {
+  const clear = { overlays, overlayGap: OVERLAY_MARGIN };
+  const near = settle(findSnippetPlacement([...occupied], size, {
     x: centre.x - halfWidth, y: centre.y - halfHeight, width: halfWidth * 2, height: halfHeight * 2,
-  }));
+  }, clear));
   if (isFree(near.x, near.y) && inView(near.x, near.y)) return near;
-  return settle(findSnippetPlacement(taken, size, visible));
+  return settle(findSnippetPlacement([...occupied], size, visible, clear));
 }
 
 interface PlacementReaderInput {

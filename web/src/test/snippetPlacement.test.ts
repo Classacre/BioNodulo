@@ -64,6 +64,17 @@ describe('collision-aware snippet placement', () => {
   });
 });
 
+describe('the gap search beside what lies over the view', () => {
+  it('keeps the overlay gap from an overlay and the node gap from nodes', () => {
+    const view = { x: 0, y: 0, width: 400, height: 300 };
+    const overlay = { x: 0, y: 0, width: 400, height: 150 };
+    const size = { width: 100, height: 100 };
+    // The lowest spot in view (176) is 26 px below the overlay: clear by 8, not by the 40 kept between nodes.
+    expect(findSnippetPlacement([], size, view, { overlays: [overlay], overlayGap: 8 })).toMatchObject({ y: 176, needsReveal: false });
+    expect(findSnippetPlacement([], size, view, { overlays: [overlay] }).y).not.toBe(176);
+  });
+});
+
 describe('snippet node bounds', () => {
   const node: WorkflowNode = { id: 'note', type: 'note', position: [0, 0], params: { text: 'A'.repeat(600) } };
 

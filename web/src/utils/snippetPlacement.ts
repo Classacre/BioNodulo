@@ -34,8 +34,19 @@ export function placementOverlaps(a: PlacementRect, b: PlacementRect, gap = GAP)
     && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
 }
 
+export interface SnippetPlacementOptions {
+  /** What lies over the view (the minimap, the zoom buttons): kept `overlayGap` away from, not the gap between nodes. */
+  overlays?: readonly PlacementRect[];
+  overlayGap?: number;
+}
+
 /** Search nearby visible gaps, then fall back outside the graph and reveal it. */
-export function findSnippetPlacement(existing: PlacementRect[], snippet: PlacementSize, visible: PlacementRect): {
+export function findSnippetPlacement(
+  existing: PlacementRect[],
+  snippet: PlacementSize,
+  visible: PlacementRect,
+  { overlays = [], overlayGap = GAP }: SnippetPlacementOptions = {},
+): {
   x: number; y: number; needsReveal: boolean;
 } {
   const marginX = Math.min(24, visible.width / 4);
@@ -71,7 +82,8 @@ export function findSnippetPlacement(existing: PlacementRect[], snippet: Placeme
   const fits = (rect: PlacementRect) => rect.x >= inner.x && rect.y >= inner.y
     && rect.x + rect.width <= inner.x + inner.width && rect.y + rect.height <= inner.y + inner.height;
   const at = (position: { x: number; y: number }): PlacementRect => ({ ...position, width: snippet.width, height: snippet.height });
-  const free = candidates.filter(candidate => !existing.some(rect => placementOverlaps(at(candidate), rect)));
+  const free = candidates.filter(candidate => !existing.some(rect => placementOverlaps(at(candidate), rect))
+    && !overlays.some(rect => placementOverlaps(at(candidate), rect, overlayGap)));
   free.sort((a, b) => Number(fits(at(b))) - Number(fits(at(a))) || distance(a) - distance(b));
   const position = free[0] ?? ideal;
   return { ...position, needsReveal: !fits(at(position)) };
