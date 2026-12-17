@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createCanvasPlacementReader, findFreePosition, NODE_GAP, newNodeSize, TOP_INSET } from '../features/canvasInput/placement';
+import { createCanvasPlacementReader, findFreePosition, NODE_GAP, newNodeSize } from '../features/canvasInput/placement';
 import type { NodeMetadata, WorkflowNode } from '../types';
 import {
   NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_HEADER_H, NODE_NOTE_WIDTH, NODE_PIN_H, NODE_TEXT_FIELD_H, NODE_WIDTH,
@@ -111,7 +111,7 @@ describe('the canvas placement reader', () => {
     { id: 'b', type: 'debug', position: [400, 20], params: {} },
   ];
 
-  it('sees the canvas minus the panels docked over it and room at the top for a toolbar, in flow coordinates', () => {
+  it('sees the canvas minus the panels docked over it, in flow coordinates', () => {
     const element = host({ left: 300, right: 100 });
     const reader = createCanvasPlacementReader({
       host: () => element,
@@ -120,7 +120,7 @@ describe('the canvas placement reader', () => {
       nodes: () => nodes, objectInfo: () => ({}), measured: () => undefined, snapGrid: () => null,
     });
 
-    expect(reader.visibleRect()).toEqual({ x: 600, y: TOP_INSET * 2, width: 1200, height: 1200 - TOP_INSET * 2 });
+    expect(reader.visibleRect()).toEqual({ x: 600, y: 0, width: 1200, height: 1200 });
   });
 
   it('sees the minimap and the zoom buttons over the view, and a new node does not land under them', () => {

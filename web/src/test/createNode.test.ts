@@ -75,14 +75,6 @@ describe('createNodeFromMeta', () => {
     expect(placementOverlaps(placed[1], placed[2])).toBe(false);
     expect(placementOverlaps(placed[0], placed[2])).toBe(false);
   });
-
-  it('brings a node asked for across the top of the view down into it, so its toolbar shows', () => {
-    setCanvasPlacementReader(canvas());
-    expect(createNodeFromMeta(trim, { position: { x: 40, y: -30 } }).position).toEqual([40, 0]);
-    // Wholly above the view, or inside it: where it was asked for.
-    expect(createNodeFromMeta(trim, { position: { x: 40, y: -900 } }).position).toEqual([40, -900]);
-    expect(createNodeFromMeta(trim, { position: { x: 40, y: 12 } }).position).toEqual([40, 12]);
-  });
 });
 
 describe('selecting a new node', () => {

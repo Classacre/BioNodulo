@@ -64,11 +64,8 @@ export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOption
     desired = { x: x - size.width / 2, y: y - Math.min(size.height / 2, CENTRE_LIFT) };
   }
   const reader = getCanvasPlacementReader();
-  const visible = reader?.visibleRect() ?? null;
-  // A node asked for across the top of the view comes down into it, so its toolbar is not cut off.
-  if (visible && desired.y < visible.y && desired.y + size.height > visible.y) desired = { x: desired.x, y: visible.y };
   const placed = reader
-    ? findFreePosition(desired, size, reader.occupiedRects(), visible, { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
+    ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
     : { x: Math.round(desired.x), y: Math.round(desired.y) };
   node.position = [placed.x, placed.y];
   if (options.select) requestNodeSelection([node.id]);

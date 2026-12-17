@@ -111,12 +111,6 @@ interface PlacementReaderInput {
   snapGrid: () => number | null;
 }
 
-/**
- * Room kept free at the top of the view, in pixels: a node placed there has
- * its selection toolbar above it, which the top of the canvas would cut.
- */
-export const TOP_INSET = 44;
-
 /** The reader the canvas registers with setCanvasPlacementReader. */
 export function createCanvasPlacementReader(input: PlacementReaderInput): CanvasPlacementReader {
   // A box in canvas pixels as a rectangle in flow coordinates.
@@ -134,10 +128,7 @@ export function createCanvasPlacementReader(input: PlacementReaderInput): Canvas
   return {
     visibleRect() {
       const free = freeOnScreen();
-      if (!free) return null;
-      const { rect } = free.area;
-      const inset = Math.min(TOP_INSET, rect.height / 4);
-      return inFlow(free.bounds, { ...rect, y: rect.y + inset, height: rect.height - inset });
+      return free ? inFlow(free.bounds, free.area.rect) : null;
     },
     occupiedRects() {
       const catalogue = input.objectInfo();
