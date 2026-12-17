@@ -40,7 +40,6 @@ import { useObjectInfo } from './hooks/data/useObjectInfo';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
 import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
-import { useSaveWorkflowSnippet } from './hooks/workflow/useSaveWorkflowSnippet';
 import { useWorkflow } from './hooks/workflow/useWorkflow';
 import { useSettingsReady } from './settings/store';
 import { authUserAtom } from './state/appAtoms';
@@ -129,7 +128,6 @@ export default function App() {
   });
 
   const getCanvas = useCallback(() => canvasRef.current, []);
-  const saveSnippet = useSaveWorkflowSnippet({ workflow, storageScope: storage.scope, owner: storage.owner, ownerRef: storage.ownerRef, getCanvas });
   const snippets = useInsertWorkflowSnippet({ storageScope: storage.scope, isCurrent: canvas.history.isCurrent, getCanvas });
   const templates = useTemplateActions({
     editorMode, linkReady: settingsReady && boot.openTabsKnown, objectInfo, workflowsRef: tabsNow.workflowsRef,
@@ -154,7 +152,10 @@ export default function App() {
       newWorkflow: tabActions.newTab, closeActiveWorkflow: () => tabActions.closeTabs([workflow.id]),
       duplicateActiveWorkflow: () => tabActions.duplicateTab(activeIndex), renameActiveWorkflow: name => tabActions.renameTab(activeIndex, name),
       saveCopy: tabActions.saveTab, reopenClosedTab: tabActions.reopenClosedTab,
-      saveSnippet, listSnippets: snippets.list, insertSnippet: snippets.insert, clearLogs,
+      saveSnippet: () => import('./hooks/workflow/saveSelectionAsSnippet').then(({ saveSelectionAsSnippet }) => saveSelectionAsSnippet({
+        workflow, storageScope: storage.scope, owner: storage.owner, ownerRef: storage.ownerRef, canvas: canvasRef.current, t,
+      })),
+      listSnippets: snippets.list, insertSnippet: snippets.insert, clearLogs,
       undo: canvas.history.undo, redo: canvas.history.redo, canUndo: canvas.history.canUndo, canRedo: canvas.history.canRedo,
       addNode: meta => createAddNodeFromPalette({ meta, ...canvas.addTarget, isCurrentHistory: canvas.history.isCurrent })(),
       nodeCatalog: () => objectInfo, openRecentWorkflow: templates.openRecent, importWorkflow: templates.importWorkflow,
