@@ -1,15 +1,16 @@
 // What a person does to the workflow tabs themselves: a new tab, rename,
 // duplicate, reorder, save (Ctrl+S), close and reopen. The close flow and the
 // export formats a saved copy is written in load on first use.
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, type SetStateAction } from 'react';
 import type { TFunction } from 'i18next';
+import type { WorkflowTabsProps } from '../components/layout/WorkflowTabs';
 import { foreignContent } from '../features/runs/foreignContent';
 import { getClosedTabs, type ClosedTab } from '../features/workflow/closedTabs';
 import type { TabCloseHost } from '../features/workflow/closeTabs';
 import { workflowDocuments } from '../features/workflow/documents';
 import { createNewWorkflowTab } from '../features/workflow/newWorkflowTab';
 import type { OpenWorkflow } from '../features/workflow/openWorkflow';
-import type { TabSaveState } from '../features/workflow/saveState';
+import { SAVED, type TabSave, type TabSaveState } from '../features/workflow/saveState';
 import { toast } from '../state/notifications';
 import type { Workflow } from '../types';
 import type { BrowserStorageScope } from '../utils/browserStorageScope';
@@ -167,4 +168,55 @@ export function useTabActions(input: TabActionsHost): TabActions {
 
     return { newTab, renameTab, duplicateTab, reorderTabs, saveTab, closeTabs, reopenClosedTab };
   }, []);
+}
+
+export interface TabStripInput {
+  workflows: readonly Workflow[];
+  activeIndex: number;
+  /** Each tab's save state, by workflow id. */
+  tabSaves: ReadonlyMap<string, TabSave>;
+  setActiveIndex: (next: SetStateAction<number>) => void;
+  actions: TabActions;
+  t: TFunction;
+}
+
+export interface TabStrip {
+  /** What the tab strip draws and does. */
+  props: WorkflowTabsProps;
+  /** Each open tab's name by workflow id. */
+  names: Readonly<Record<string, string>>;
+}
+
+/**
+ * The tab strip's tabs and handlers. The tabs are built anew when a tab opens,
+ * closes, is renamed or changes its save state, not on an edit of its
+ * workflow; the handlers keep their identity.
+ */
+export function useTabStrip({ workflows, activeIndex, tabSaves, setActiveIndex, actions, t }: TabStripInput): TabStrip {
+  const namesKey = JSON.stringify(workflows.map(wf => [wf.id ?? '', wf.name || '']));
+  const named = useMemo(() => (JSON.parse(namesKey) as Array<[string, string]>)
+    .map(([id, name]) => [id, name || t('common.untitled')] as const), [namesKey, t]);
+  const tabs = useMemo(() => named.map(([id, name]) => ({ id, name, save: tabSaves.get(id) ?? SAVED })), [named, tabSaves]);
+  const names = useMemo(() => Object.fromEntries(named.filter(([id]) => id)), [named]);
+
+  const workflowsRef = useRef(workflows);
+  workflowsRef.current = workflows;
+  const onClose = useCallback((index: number) => {
+    const id = workflowsRef.current[index]?.id;
+    if (id) void actions.closeTabs([id]);
+  }, [actions]);
+  const onCloseMany = useCallback((ids: string[]) => { void actions.closeTabs(ids); }, [actions]);
+
+  const props = useMemo<WorkflowTabsProps>(() => ({
+    tabs,
+    active: activeIndex,
+    onChange: setActiveIndex,
+    onClose,
+    onCloseMany,
+    onAdd: actions.newTab,
+    onRename: actions.renameTab,
+    onDuplicate: actions.duplicateTab,
+    onReorder: actions.reorderTabs,
+  }), [tabs, activeIndex, setActiveIndex, onClose, onCloseMany, actions]);
+  return { props, names };
 }

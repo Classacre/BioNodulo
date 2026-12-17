@@ -3,7 +3,7 @@
 // real cloud tabs and follows the run, and tells the host a redacted view of
 // the workflow on screen. The conversation owns AI inference; the editor owns
 // edits. Outside an MCP host every part of this is idle.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
 import { getCloudRun } from '../../api/website';
@@ -133,9 +133,10 @@ export function useMcpHostBridge({
   }, [hostRun, activeWorkflowId, pollCloudRun, openCloudWorkflow, t]);
 
   const host = mcp?.host;
-  return {
-    onHostFullscreen: host?.canFullscreen?.() && host.fullscreen
-      ? () => { void host.fullscreen!().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); }
-      : undefined,
-  };
+  const canFullscreen = Boolean(host?.canFullscreen?.() && host.fullscreen);
+  // One function for as long as the host can give full screen, so the top bar is not drawn again for it.
+  const onHostFullscreen = useMemo(() => (canFullscreen && host?.fullscreen
+    ? () => { void host.fullscreen!().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); }
+    : undefined), [canFullscreen, host, t]);
+  return { onHostFullscreen };
 }
