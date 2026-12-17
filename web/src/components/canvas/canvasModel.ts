@@ -132,7 +132,6 @@ export interface CanvasActions extends BioNodeActions {
   selectGroupContents: (groupId: string) => void;
 }
 
-/** A node on screen, in flow coordinates, as a frame placement sees it. */
 /**
  * The canvas's imperative handle. The editor reaches the canvas only through
  * it: commands get it as `CommandContext.canvas`, the shell through a ref.
