@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test, type ApiRoutes, type EditorHost } from '../fixtures';
+import { openedNodeIds } from '../templateNodeIds';
 
 // The keyboard is in a field of a node only while the user is editing that
 // field and can see it. Each test walks one way the keyboard could be left in
@@ -39,15 +40,12 @@ const routes: ApiRoutes = {
 
 type Ids = Record<string, string>;
 
-/** Opens the workflow through its template link; its nodes get fresh ids ending in their index, mapped back here. */
+/** Opens the workflow through its template link; its nodes get fresh ids, mapped back here (openedNodeIds). */
 async function open(editorHost: EditorHost, page: Page): Promise<Ids> {
   editorHost.api(routes);
   await editorHost.open('/?template=focus');
   await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
-  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
-  return Object.fromEntries(workflow.nodes.map((node, index) => [
-    node.id, loaded.find(id => id.startsWith(`${node.type}_`) && id.endsWith(`_${index}`)) ?? node.id,
-  ]));
+  return openedNodeIds(page, workflow.nodes);
 }
 
 const nodeOf = (page: Page, ids: Ids, name: string) => page.locator(`.react-flow__node[data-id="${ids[name]}"]`);

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, defaultApi, expect, test, type ApiRoutes, type EditorHost } from '../fixtures';
 import { expectInside, expectNoOverlap, expectTextNotClipped, look, resizeTo, settled, VIEWPORTS } from './look';
+import { openedNodeIds } from '../templateNodeIds';
 
 const PKG = 'UX-07';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
@@ -94,10 +95,7 @@ async function openTemplate(editorHost: EditorHost, page: Page, id: TemplateId):
   const workflow = TEMPLATES[id];
   if (workflow.nodes.length > 80) await expect(page.locator('.react-flow__node').first()).toBeVisible();
   else await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
-  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
-  return Object.fromEntries(workflow.nodes.map((node, index) => [
-    node.id, loaded.find(candidate => candidate.startsWith(`${node.type}_`) && candidate.endsWith(`_${index}`)) ?? node.id,
-  ]));
+  return openedNodeIds(page, workflow.nodes);
 }
 
 const pane = (page: Page) => page.locator('.react-flow__pane');

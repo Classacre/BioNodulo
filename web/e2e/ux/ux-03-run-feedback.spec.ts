@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
 import { expectContrast, expectInside, expectNoOverlap, look, resizeTo, VIEWPORTS } from './look';
+import { openedNodeIds } from '../templateNodeIds';
 
 const PKG = 'UX-03';
 
@@ -139,10 +140,7 @@ async function openWorkflow(editorHost: EditorHost, page: Page): Promise<Ids> {
   await page.keyboard.press('Control+3');
   await page.getByRole('dialog', { name: 'Templates' }).locator('.template-card').first().click();
   await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
-  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
-  return Object.fromEntries(workflow.nodes.map((templateNode, index) => [
-    templateNode.id, loaded.find(id => id.startsWith(`${templateNode.type}_`) && id.endsWith(`_${index}`)) ?? templateNode.id,
-  ])) as Ids;
+  return openedNodeIds(page, workflow.nodes) as Ids;
 }
 
 async function run(page: Page) {

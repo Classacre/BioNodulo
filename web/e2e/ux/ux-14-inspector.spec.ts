@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
 import { expectContrast, look, resizeTo, VIEWPORTS } from './look';
+import { openedNodeIds } from '../templateNodeIds';
 
 const PKG = 'UX-14';
 const [WIDE, NARROW] = VIEWPORTS;
@@ -50,7 +51,7 @@ function socketControl(editorHost: EditorHost) {
   };
 }
 
-/** Opens a workflow through its template link; its nodes get fresh ids ending in their index, mapped back here. */
+/** Opens a workflow through its template link; its nodes get fresh ids, mapped back here (openedNodeIds). */
 async function openWorkflow(editorHost: EditorHost, page: Page, id: string): Promise<Ids> {
   editorHost.api({
     '/workflow_templates': {
@@ -73,10 +74,7 @@ async function openWorkflow(editorHost: EditorHost, page: Page, id: string): Pro
   await editorHost.open(`/?template=${id}`);
   const workflow = TEMPLATES[id];
   await expect(page.locator('.react-flow__node').first()).toBeVisible();
-  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
-  return Object.fromEntries(workflow.nodes.map((node, index) => [
-    node.id, loaded.find(candidate => candidate.startsWith(`${node.type}_`) && candidate.endsWith(`_${index}`)) ?? node.id,
-  ]));
+  return openedNodeIds(page, workflow.nodes);
 }
 
 const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);

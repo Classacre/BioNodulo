@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test, type ApiRoutes, type EditorHost } from '../fixtures';
 import { expectContrast, expectInside, expectNoOverlap, look } from './look';
+import { openedNodeIds } from '../templateNodeIds';
 
 const PKG = 'UX-08';
 
@@ -39,16 +40,13 @@ const routes: ApiRoutes = {
 
 type Ids = Record<string, string>;
 
-/** Opens the template through its link; its nodes get fresh ids ending in their index, mapped back here. */
+/** Opens the template through its link; its nodes get fresh ids, mapped back here (openedNodeIds). */
 async function openTemplate(editorHost: EditorHost, page: Page): Promise<Ids> {
   editorHost.api(routes);
   await editorHost.open('/?template=connections');
   await expect(page.locator('.react-flow__node')).toHaveCount(nodes.length);
   await expect(page.locator('.react-flow__edge')).toHaveCount(edges.length);
-  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
-  return Object.fromEntries(nodes.map((node, index) => [
-    node.id, loaded.find(candidate => candidate.startsWith(`${node.type}_`) && candidate.endsWith(`_${index}`)) ?? node.id,
-  ]));
+  return openedNodeIds(page, nodes);
 }
 
 const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
