@@ -6,7 +6,6 @@ import EditorShell from './components/layout/EditorShell';
 import ErrorBoundary, { LazySurface } from './components/layout/ErrorBoundary';
 import WorkflowCanvas, { type WorkflowCanvasRef } from './components/canvas/WorkflowCanvas';
 
-import { templateLinkFillsOpenTab, useConfirmTemplateReplace } from './components/panels/templateReplace';
 import { cloudLogStorageKey } from './hooks/cloud/useCloudLogStorage';
 
 import type { SampleSheetRun } from './components/modals/BatchSampleSheetModal';
@@ -17,7 +16,7 @@ import { getSetting, setSetting, useSetting, useSettingsReady } from './settings
 import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
-import { queueContentOpened, useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
+import { useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
@@ -27,19 +26,17 @@ import { useCloudConfig, useClerkAuth } from './hooks/cloud';
 import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { logError } from './state/logging';
 import { bootProgress, bootDone } from './state/bootLoader';
-import { getRecentWorkflows, rememberRecentWorkflow, type RecentWorkflow } from './state/recentWorkflows';
+import { getRecentWorkflows } from './state/recentWorkflows';
 import { getClosedTabs } from './features/workflow/closedTabs';
 import type { TabCloseHost } from './features/workflow/closeTabs';
 import { SAVED, type TabSaveState } from './features/workflow/saveState';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
-import { renderRecentThumbnail } from './utils/workflowThumbnail';
 import { duplicateWorkflow } from './utils/duplicateWorkflow';
-import { readWorkflowFromHash, clearShareHash } from './utils/workflowShare';
 import { makeConsoleActionCopy } from './utils/consoleActionCopy';
 import { isDrawingOnly } from './utils/drawingOnly';
-import { createWorkflowId, withWorkflowId } from './utils/workflowId';
+import { createWorkflowId } from './utils/workflowId';
 import { useOwnRunStorage } from './features/runs/runOwnership';
-import { foreignContent, noteForeignContent, runContentKey, useQueuePause } from './features/runs/foreignContent';
+import { foreignContent, runContentKey, useQueuePause } from './features/runs/foreignContent';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
 import {
   createCancelRunHandler,
@@ -85,13 +82,11 @@ import { setLogs } from './state/logs';
 import { nodeNamingKey, nodeNamingsOf, nodeTitle } from './utils/runDisplay';
 import { canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
-import { logTelemetry } from './state/telemetry';
 import { getToken } from './auth/authStorage';
 import { isTunnelGuest, useEditorIdentity } from './auth/identity';
 import { cloudInviteSessionAtom } from './auth/inviteSession';
 import { apiGet, ApiError } from './api/client';
 import { safeValidateHostStatus } from './api/validators';
-import { getLocalTemplateWorkflow } from './localTemplates';
 import { authUserAtom } from './state/appAtoms';
 import {
   collabRoom, collabRoomIdAtom, useCollabBackendSwitch, useCollabUnit, useCollabWanted,
@@ -99,29 +94,14 @@ import {
 import { focusModeAtom } from './state/layoutAtoms';
 import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
 import { openModal } from './features/modals/modalRegistry';
-import { landingViewport } from './features/templates/templateLanding';
-import { remapTemplateWorkflow } from './features/templates/templateIds';
-import { useTemplateDeepLink } from './features/templates/templateDeepLink';
-import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
+import { useTemplateActions } from './features/templates/useTemplateActions';
+import type { Workflow, WorkflowNode, HostStatus } from './types';
 
 
 type Comment = NonNullable<Workflow['comments']>[number];
 
 function workflowNameSignature(workflows: Workflow[]): string {
   return JSON.stringify(workflows.map(workflow => [workflow.id ?? '', workflow.name || 'Untitled']));
-}
-
-async function fetchTemplateWorkflow(template: TemplateInfo): Promise<Workflow | null> {
-  try {
-    const data = await apiGet<Workflow>(`/api/workflow_templates/${template.filename}`);
-    return data ? remapTemplateWorkflow(data) : null;
-  } catch {
-    const data = await getLocalTemplateWorkflow(template.filename).catch(error => {
-      logError('templates.local', error);
-      return null;
-    });
-    return data ? remapTemplateWorkflow(data) : null;
-  }
 }
 
 export default function App() {
@@ -275,17 +255,6 @@ export default function App() {
   const authUser = useAtomValue(authUserAtom);
   // The backend's collaboration switch follows the session, off at every start.
   useCollabBackendSwitch();
-
-  // Stash the hash payload at app mount so we can replay it once
-  // handleImport is wired up. We strip the hash immediately so a refresh
-  // doesn't keep stomping the workspace if the import fails mid-flight.
-  const pendingHashWorkflowRef = useRef<Workflow | null>(null);
-  useEffect(() => {
-    const wf = readWorkflowFromHash();
-    if (!wf) return;
-    pendingHashWorkflowRef.current = wf;
-    clearShareHash();
-  }, []);
 
   const canvasRef = useRef<WorkflowCanvasRef>(null);
   // The open tabs as they are now, for work that outlives a render.
@@ -584,145 +553,12 @@ export default function App() {
 
   const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy]);
 
-  const confirmTemplateReplace = useConfirmTemplateReplace({
-    collabSession: collabSessionActive,
-    hostedEditor: editorMode,
-    workflowRef: activeWorkflowRef,
+  const templates = useTemplateActions({
+    editorMode, linkReady: settingsReady && configResolved && (!editorMode || cloudRestored), objectInfo,
+    workflowsRef: workflowsStateRef, activeWorkflowRef, dirtyIdsRef, activeIndex, activeWorkflowId, collabSessionActive,
+    storageScope: browserStorageScope, storageOwner: browserStorageOwnership, storageOwnerRef: browserStorageScopeRef,
+    setWorkflow, addWorkflow, setActiveIndex, canvasRef, t,
   });
-  // Resolves false when the user keeps the open workflow, so the gallery stays open.
-  // From the gallery, a template replaces the open workflow in a shared session
-  // and in the hosted editor (after asking), and opens a new tab elsewhere. A
-  // link is followed without the person having chosen the open tab: it fills
-  // that tab only when the tab is blank and untouched, and otherwise opens a
-  // new tab (in the hosted editor a new cloud workflow), so it never overwrites
-  // anything and needs no question. A blank tab whose room someone else is in
-  // is not filled either.
-  const handleLoadTemplate = useCallback(async (template: TemplateInfo, source: 'gallery' | 'link' = 'gallery'): Promise<boolean> => {
-    const intoOpenTab = source === 'link'
-      ? templateLinkFillsOpenTab(
-        activeWorkflowRef.current,
-        dirtyIdsRef.current.has(activeWorkflowRef.current.id),
-        collabSessionActive && Boolean(collabRoom.current?.othersPresent()),
-      )
-      : collabSessionActive || editorMode;
-    if (source === 'gallery' && !await confirmTemplateReplace(template)) return false;
-    logTelemetry('template.load', { id: template.id, name: template.name, category: template.category });
-    const wf = await fetchTemplateWorkflow(template);
-    if (!wf || browserStorageScopeRef.current !== browserStorageOwnership) {
-      return true;
-    }
-    // A link is followed once the template has arrived: the blank tab it was
-    // to fill may have been typed into, or left, meanwhile, and then the
-    // template opens in a tab of its own instead.
-    const targetId = activeWorkflowId;
-    const fillsTab = intoOpenTab && (source !== 'link' || (activeWorkflowRef.current.id === targetId && templateLinkFillsOpenTab(
-      activeWorkflowRef.current,
-      dirtyIdsRef.current.has(targetId),
-      collabSessionActive && Boolean(collabRoom.current?.othersPresent()),
-    )));
-    let openedId = targetId;
-    const targetIndex = workflowsStateRef.current.findIndex(open => open.id === targetId);
-    if (fillsTab && targetIndex >= 0) {
-      // Keep the SAME workflow id and replace its content. Collab needs this so
-      // a shared room stays on one id; the cloud editor needs it so the template
-      // persists to the workflow row the tab already has.
-      const sharedWorkflow = withWorkflowId(wf, targetId);
-      // Opening a template is no edit: a queue mode runs it after the person's own edits only.
-      queueContentOpened(targetId);
-      // What the tab held is one Undo away.
-      workflowDocuments.contentReplaced(targetId);
-      // Replace the tab's document instead of shallow-merging it. A template
-      // without parameters must not inherit runtime parameters from the
-      // workflow that was open before it.
-      setWorkflow(targetIndex, () => sharedWorkflow);
-      if (collabSessionActive) collabRoom.current?.replaceWorkflow(sharedWorkflow);
-    } else {
-      openedId = addWorkflow(wf);
-    }
-    rememberRecentWorkflow({
-      id: openedId,
-      name: wf.name || template.name || t('common.untitled'),
-      source: 'template',
-      filename: template.filename,
-      thumbnailUrl: (template as { thumbnail_url?: string }).thumbnail_url || renderRecentThumbnail(wf),
-      nodeCount: wf.nodes?.length ?? 0,
-    }, browserStorageScope);
-    // A template opens on its note at a readable zoom, not on the whole graph.
-    canvasRef.current?.frameWorkflow(openedId, landingViewport);
-    // Resolve is auto-triggered by the activeWorkflow useEffect
-    return true;
-  }, [activeWorkflowId, addWorkflow, collabSessionActive, confirmTemplateReplace, editorMode, setWorkflow, t, browserStorageScope, browserStorageOwnership]);
-
-  // ?template=<id> opens that template the way the gallery would, once the
-  // open tabs are restored.
-  const handleLoadTemplateLink = useCallback((template: TemplateInfo) => handleLoadTemplate(template, 'link'), [handleLoadTemplate]);
-  useTemplateDeepLink(settingsReady && configResolved && (!editorMode || cloudRestored), handleLoadTemplateLink);
-
-  // Getting started lists recent workflows: a template loads into a tab, a
-  // shared workflow is joined when collaboration is on.
-  const openRecentFromGettingStarted = useCallback(async (entry: RecentWorkflow) => {
-    if (entry.source === 'template' && entry.filename) {
-      const template = {
-        id: entry.id,
-        name: entry.name,
-        filename: entry.filename,
-        description: '',
-        node_count: entry.nodeCount ?? 0,
-      } as TemplateInfo;
-      await handleLoadTemplate(template);
-      return;
-    }
-    // A workflow opened before is shown when its tab is open. Asking for it as
-    // the room to wait for would close the session's room until a tab of that
-    // id came on screen.
-    const index = workflowsStateRef.current.findIndex(open => open.id === entry.id);
-    if (index >= 0) setActiveIndex(index);
-  }, [handleLoadTemplate, setActiveIndex]);
-
-  const handleImport = useCallback((wf: Workflow) => {
-    if (browserStorageScopeRef.current !== browserStorageOwnership) return;
-    logTelemetry('workflow.import', { name: wf.name, nodes: wf.nodes?.length ?? 0 });
-    // A collaboration session replaces the shared tab's content; otherwise the
-    // import opens in a tab of its own, with an id addWorkflow keeps distinct.
-    let openedId = activeWorkflowId;
-    if (collabSessionActive) {
-      const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
-      updateWorkflow(activeIndex, sharedWorkflow);
-      collabRoom.current?.replaceWorkflow(sharedWorkflow);
-    } else {
-      openedId = addWorkflow(wf, { distinctName: true });
-    }
-    rememberRecentWorkflow({
-      id: openedId,
-      name: wf.name || t('workflowImport.importedFallbackName'),
-      source: 'import',
-      thumbnailUrl: renderRecentThumbnail(wf),
-      nodeCount: wf.nodes?.length ?? 0,
-    }, browserStorageScope);
-    canvasRef.current?.frameWorkflow(openedId);
-    // Resolve is auto-triggered by the activeWorkflow useEffect
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabSessionActive, t, updateWorkflow, browserStorageScope, browserStorageOwnership]);
-
-  // Replay any URL-hash workflow that mount stashed before handleImport
-  // existed. Runs once handleImport stabilises.
-  useEffect(() => {
-    const pending = pendingHashWorkflowRef.current;
-    if (!pending) return;
-    pendingHashWorkflowRef.current = null;
-    handleImport(pending);
-    toast.success(t('workflowImport.loadedFromUrl'), { message: pending.name || t('workflowImport.untitledLower') });
-  }, [handleImport, t]);
-
-  const handleApplyWorkflow = useCallback((wf: Workflow) => {
-    const sharedWorkflow = withWorkflowId(wf, activeWorkflowId);
-    // The assistant made it: a queue mode does not run it before the person presses Run.
-    noteForeignContent(workflowsStateRef.current[activeIndex], sharedWorkflow);
-    // One undo step, also on a tab with no edit yet: Ctrl+Z brings back what
-    // the tab showed, and in a room or a cloud tab that goes out like any edit.
-    workflowDocuments.contentReplaced(activeWorkflowId);
-    setWorkflow(activeIndex, () => sharedWorkflow);
-    if (collabSessionActive) collabRoom.current?.replaceWorkflow(sharedWorkflow);
-  }, [activeIndex, activeWorkflowId, collabSessionActive, setWorkflow]);
 
   const handleRenameTab = useCallback((index: number, name: string) => {
     updateWorkflow(index, { name });
@@ -858,13 +694,7 @@ export default function App() {
     addNode: meta => createAddNodeFromPalette({ meta, ...addTarget, isCurrentHistory })(),
     nodeCatalog: () => objectInfo,
     recentWorkflows: () => getRecentWorkflows(browserStorageScope),
-    openRecentWorkflow: async entry => {
-      if (browserStorageScopeRef.current !== browserStorageOwnership) return;
-      if (entry.filename) {
-        const template = { id: entry.id, name: entry.name, filename: entry.filename, category: '', tags: [], tools: [], description: '', node_count: 0 } as TemplateInfo;
-        await handleLoadTemplate(template);
-      }
-    },
+    openRecentWorkflow: templates.openRecent,
     saveCopy: saveTab,
     closedTabs: () => getClosedTabs(browserStorageScope),
     reopenClosedTab,
@@ -903,7 +733,7 @@ export default function App() {
     latestWorkflowRef.current = activeWorkflow;
   }, [activeWorkflow]);
 
-  useWorkflowSnapshot({ workflow: activeWorkflow, storageScope: browserStorageScope });
+  useWorkflowSnapshot({ workflow: activeWorkflow, storageScope: browserStorageScope, objectInfo });
 
   // What a run of the open workflow is made of: a note's text, a frame's
   // title and the places of nodes are not part of it.
@@ -1017,8 +847,8 @@ export default function App() {
       addNodesToActiveWorkflow(addTarget, [createNodeFromMeta(meta, { select: true })]);
     },
     workflow: activeWorkflow,
-    loadTemplate: handleLoadTemplate,
-    importWorkflow: handleImport,
+    loadTemplate: templates.loadTemplate,
+    importWorkflow: templates.importWorkflow,
     selectResumeCheckpoint: setResumeCheckpoint,
     clerkAuth: clerk,
   };
@@ -1085,7 +915,7 @@ export default function App() {
         outputFolders: !editorMode,
       }}
       onCanvasDragOver={canvasDragOver}
-      onCanvasDrop={createWorkspaceFileDrop({ objectInfo, canvasRef, ...addTarget, handleImport })}
+      onCanvasDrop={createWorkspaceFileDrop({ objectInfo, canvasRef, ...addTarget, handleImport: templates.importWorkflow })}
       canvasEmpty={activeWorkflow.nodes.length === 0 && configResolved && (!editorMode || cloudRestored)}
       canvas={(
         // A node render bug costs the canvas, not the open tabs and their
@@ -1142,12 +972,12 @@ export default function App() {
           collabRoom.current?.onNodesChanged(nodes);
           editWorkflow(activeIndex, { nodes });
         },
-        importWorkflow: handleImport,
-        applyWorkflow: handleApplyWorkflow,
+        importWorkflow: templates.importWorkflow,
+        applyWorkflow: templates.applyWorkflow,
         markExported: markSaved,
         submitBatch: handleBatchSheetSubmit,
         focusNode: nodeId => { void locateNode({ nodeId }); },
-        openRecent: openRecentFromGettingStarted,
+        openRecent: templates.openRecent,
         openCloudWorkflow: id => { void openCloudWorkflow(id); },
         newCloudWorkflow: () => { void newCloudWorkflow(); },
         closedTabScope: browserStorageScope,

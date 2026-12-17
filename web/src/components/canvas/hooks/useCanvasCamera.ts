@@ -14,7 +14,6 @@ import { setSetting } from '../../../settings/store';
 import { toast } from '../../../state/notifications';
 import { readCachedViewport } from '../../../state/subgraphNav';
 import type { WorkflowNode } from '../../../types';
-import type { CanvasArea, FramePlacement, NodeBox } from '../canvasModel';
 import {
   DEFAULT_VIEWPORT, FIT_ALL, FIT_NODE, fitPadding, fitPaddingPx, revealCamera, shouldFitOnOpen, type Box, type FrameCover,
 } from '../../../utils/cameraPolicy';
@@ -29,8 +28,6 @@ interface FrameRequest {
   workflowId: string | null;
   /** The nodes the tab showed when the request was made: a frame waits until they are replaced. */
   staleNodes: WorkflowNode[] | null;
-  /** Chooses the camera instead of a fit of every node. */
-  place?: FramePlacement;
 }
 
 interface CameraInput {
@@ -94,12 +91,6 @@ export function useCanvasCamera({
     return boxes;
   }, [store]);
 
-  // The part of the canvas a workflow being opened is placed in: its free area, clear of the panels and the island.
-  const visibleArea = useCallback((): CanvasArea => {
-    const { x, y, width, height } = freeArea(coverage()).rect;
-    return { left: x, top: y, width, height };
-  }, [coverage]);
-
   // React Flow queues a fit requested while no node is measured and runs it
   // when the first node appears, so a fit on an empty level is dropped here
   // instead of turning into a zoom jump on the next "add node".
@@ -138,7 +129,7 @@ export function useCanvasCamera({
     // that node is the one in React Flow's store, and it has been measured.
     const state = store.getState();
     const built = new Map(rfNodesRef.current.map(node => [node.id, node]));
-    const shown: NodeBox[] = [];
+    const shown: Array<Box & { id: string }> = [];
     for (const wn of levelNodes) {
       const node = built.get(wn.id);
       if (!node || builtFrom(node) !== wn) return;
@@ -148,27 +139,22 @@ export function useCanvasCamera({
       const { width, height } = internal.measured;
       if (!width || !height) return;
       const { x, y } = internal.internals.positionAbsolute;
-      shown.push({ id: wn.id, type: wn.type, x, y, width, height });
+      shown.push({ id: wn.id, x, y, width, height });
     }
     frameRequestRef.current = null;
     if (shown.length === 0) return;
-    const placed = request.place?.(shown, visibleArea());
-    if (placed) {
-      void rf.setViewport(placed);
-      return;
-    }
     const viewport = getViewportForBounds(
       rf.getNodesBounds(shown.map(box => box.id)), state.width, state.height, state.minZoom,
       Math.min(state.maxZoom, FIT_ALL.maxZoom), framePadding(FIT_ALL.padding, shown),
     );
     void rf.setViewport(viewport);
-  }, [rf, store, refs, rfNodesRef, framePadding, visibleArea]);
+  }, [rf, store, refs, rfNodesRef, framePadding]);
   const requestFrame = useCallback((request: FrameRequest) => {
     frameRequestRef.current = request;
     tryFrame();
   }, [tryFrame]);
-  const frameWorkflow = useCallback((id: string, place?: FramePlacement) => {
-    requestFrame({ workflowId: id, staleNodes: refs.root.current.nodes, place });
+  const frameWorkflow = useCallback((id: string) => {
+    requestFrame({ workflowId: id, staleNodes: refs.root.current.nodes });
   }, [requestFrame, refs]);
   // React Flow measures nodes in its store; a request is retried on every
   // store change and after every render until it lands.

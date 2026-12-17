@@ -1,10 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Workflow } from '../types';
+import type { ObjectInfo, Workflow } from '../types';
 
 const recents = vi.hoisted(() => ({ refreshRecentThumbnail: vi.fn() }));
 vi.mock('../state/recentWorkflows', () => recents);
-vi.mock('../utils/workflowThumbnail', () => ({ renderRecentThumbnail: (workflow: Workflow) => `thumbnail of ${workflow.name}` }));
+vi.mock('../utils/workflowThumbnail', () => ({
+  renderRecentThumbnail: (workflow: Workflow, objectInfo?: ObjectInfo) => `thumbnail of ${workflow.name}${objectInfo ? ' in colour' : ''}`,
+}));
 
 import { SNAPSHOT_DELAY_MS, useWorkflowSnapshot } from '../features/workflow/useWorkflowSnapshot';
 import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
@@ -60,6 +62,16 @@ describe('useWorkflowSnapshot', () => {
     rerender({ workflow: workflow('b', 'B'), storageScope: scopeA });
     act(() => { vi.advanceTimersByTime(SNAPSHOT_DELAY_MS * 2); });
     expect(recents.refreshRecentThumbnail).not.toHaveBeenCalled();
+  });
+
+  it('colours the picture by the categories of the catalogue', () => {
+    const catalogue = { string: { id: 'string', display_name: 'String', category: 'text' } } as unknown as ObjectInfo;
+    const { rerender } = renderHook(props => useWorkflowSnapshot(props), {
+      initialProps: { workflow: workflow('wf', 'first'), storageScope: scopeA, objectInfo: catalogue },
+    });
+    rerender({ workflow: workflow('wf', 'second'), storageScope: scopeA, objectInfo: catalogue });
+    act(() => { vi.advanceTimersByTime(SNAPSHOT_DELAY_MS); });
+    expect(recents.refreshRecentThumbnail).toHaveBeenCalledExactlyOnceWith('wf', 'thumbnail of second in colour', { name: 'second', nodeCount: 1 }, scopeA);
   });
 
   it('drops a picture still waiting when the storage owner changes', () => {
