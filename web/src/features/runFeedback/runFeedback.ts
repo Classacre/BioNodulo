@@ -146,9 +146,10 @@ export interface RunFeedback {
   /**
    * A Stop of several runs begins. Until the returned function is called with
    * the runs it did cancel, none of these runs gets a message for being
-   * cancelled; then one message says how many were.
+   * cancelled; then one message says how many were, and names `workflowName`
+   * (the runs of a batch are named after their place in it).
    */
-  stopMany: (runIds: string[]) => (cancelled: Array<{ runId: string; name?: string }>) => void;
+  stopMany: (runIds: string[], workflowName?: string) => (cancelled: Array<{ runId: string; name?: string }>) => void;
   /** The stored run was reloaded; a failure may now name its node. */
   onSnapshot: (runId: string) => void;
   /**
@@ -524,7 +525,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       finish(state, 'cancelled');
     },
 
-    stopMany(runIds) {
+    stopMany(runIds, workflowName) {
       const held = runIds.map(runId => {
         const state = stateOf(runId, true);
         state.held = true;
@@ -546,8 +547,8 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
           id: CANCELLED_RUNS_TOAST_ID,
           tone: 'info',
           title: deps.t()('runFeedback.cancelledMany', { count: cancelled.length }),
-          // Stop cancels the runs of the open workflow, so they share its name.
-          message: runName(first),
+          // Stop cancels the runs of the open workflow: the message names it.
+          message: workflowName || runName(first),
           progress: null,
         });
       };

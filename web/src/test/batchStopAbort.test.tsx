@@ -111,8 +111,8 @@ describe('Stop during a batch submission', () => {
     expect(['m-1', 'm-2', 'm-3', 'm-4'].map(statusOf)).toEqual(['cancelled', 'cancelled', 'cancelled', 'cancelled']);
     expect(store.get(activeRunAtom)).toBeNull();
     expect(store.get(runSubmittingAtom)).toBe(false);
-    // One message for the whole batch.
-    expect(getNotificationsSnapshot().map(item => item.title)).toEqual(['4 runs cancelled']);
+    // One message for the whole batch, naming the workflow rather than the first run of it ("RNA-seq QC (3/10)").
+    expect(getNotificationsSnapshot().map(item => [item.title, item.message])).toEqual([['4 runs cancelled', 'RNA-seq QC']]);
     // Nothing is left to send for a later Stop to find.
     expect(runsLeftToSend('wf-batch')).toBe(0);
   });

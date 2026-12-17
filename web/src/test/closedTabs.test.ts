@@ -64,7 +64,7 @@ function host(tabs: OpenWorkflow[], scope: BrowserStorageScope, states: Record<s
       value.saved.push(wf.id);
       states[wf.id] = 'saved';
     },
-    // A local tab is kept as a downloaded copy, as App.tsx does.
+    // A local tab is kept as a downloaded copy, as the shell's tab actions do (app/useTabActions.ts).
     keptAsDownload: state => !cloud && state !== 'pending',
     saveCopies: async workflows => {
       value.archives.push(workflows.map(wf => wf.id));

@@ -4,7 +4,7 @@
 import { getDefaultStore } from 'jotai';
 import { installHostTool, installWorkflowEnvironment } from '../../hooks/workflow/useDependencyInstall';
 import { locateNode, type NodeLocation } from '../../features/issues/locateNode';
-import { issueViewId, issuesAtom, recheckHostStatus, recheckTools } from '../../features/issues/issuesStore';
+import { issueViewId, issuesAtom, recheckTools, refreshHostStatus } from '../../features/issues/issuesStore';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { hostOnly, type CommandContext } from '../context';
 import type { Command } from '../registry';
@@ -75,7 +75,7 @@ export const ISSUE_COMMANDS: Command[] = [
     when: hostOnly,
     run: async (_ctx, args) => {
       const tool = args && typeof args === 'object' ? (args as { tool?: unknown }).tool : undefined;
-      if (typeof tool === 'string' && await installHostTool(tool)) await recheckHostStatus();
+      if (typeof tool === 'string' && await installHostTool(tool)) await refreshHostStatus({ refresh: true });
     },
   },
 ];

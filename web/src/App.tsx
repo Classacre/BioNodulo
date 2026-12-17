@@ -13,30 +13,24 @@ import { promptDialog, toast } from './components/ui';
 import { setCommandContext, type CommandDialog, type CommandServices } from './commands/context';
 import { installAppCommands } from './commands/definitions';
 import { getSetting, setSetting, useSetting, useSettingsReady } from './settings/store';
-import { isDesktopApp, offerUpdateOnStartup } from './utils/appUpdate';
+import { isDesktopApp } from './utils/appUpdate';
 import { useObjectInfo } from './hooks/data';
 import { useRegistryNodeHydration } from './hooks/data/useRegistryNodeHydration';
-import { useQueueMode, useWorkflow, useWorkflowMessages } from './hooks/workflow';
+import { useQueueMode, useWorkflow } from './hooks/workflow';
 import type { CheckpointRecord } from './hooks/workflow/useWorkflowRuntimeArtifacts';
 import { useOwnedWorkflowHistory, useOwnershipEpoch } from './hooks/workflow/useOwnedWorkflowHistory';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
 import { saveWorkflowSnippet } from './state/workflowSnippets';
-import { useDeepLinkJoin } from './hooks/collab/useDeepLinkJoin';
 import { useCloudConfig, useClerkAuth } from './hooks/cloud';
 import { usePaletteTheme } from './hooks/usePaletteTheme';
-import { logError } from './state/logging';
-import { bootProgress, bootDone } from './state/bootLoader';
 import { getRecentWorkflows } from './state/recentWorkflows';
 import { getClosedTabs } from './features/workflow/closedTabs';
-import type { TabCloseHost } from './features/workflow/closeTabs';
-import { SAVED, type TabSaveState } from './features/workflow/saveState';
+import { SAVED } from './features/workflow/saveState';
 import { resolveBrowserStorageScope } from './utils/browserStorageScope';
-import { duplicateWorkflow } from './utils/duplicateWorkflow';
-import { makeConsoleActionCopy } from './utils/consoleActionCopy';
 import { isDrawingOnly } from './utils/drawingOnly';
 import { createWorkflowId } from './utils/workflowId';
 import { useOwnRunStorage } from './features/runs/runOwnership';
-import { foreignContent, runContentKey, useQueuePause } from './features/runs/foreignContent';
+import { runContentKey, useQueuePause } from './features/runs/foreignContent';
 import { CloudLogPersistence } from './features/runs/CloudLogPersistence';
 import {
   createCancelRunHandler,
@@ -51,15 +45,12 @@ import { showRunLog } from './features/runs/runDetail';
 import { submitWorkflowRun, type RunSubmissionHost } from './features/runs/runSubmission';
 import { issueCountAtom, missingToolNodeIdsAtom, useIssueSources } from './features/issues/issuesStore';
 import { locateNode } from './features/issues/locateNode';
-import { useRunQueueBootstrap } from './features/runs/useRunQueueBootstrap';
 import { useCloudCredits } from './features/cloudRuns/useCloudCredits';
 import { useCloudRunMonitor } from './features/cloudRuns/useCloudRunMonitor';
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
 import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasInput/createNode';
 import { useMediaPaste } from './features/canvasInput/useMediaPaste';
 import { canvasDragOver, createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
-import { workflowDocuments } from './features/workflow/documents';
-import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import { useViewportPerTab } from './features/viewport/useViewportPerTab';
 import { useDoiFlow } from './features/doi/useDoiFlow';
@@ -76,26 +67,24 @@ import {
   toggleRunsDrawer,
 } from './features/layout/layoutActions';
 import type { PanelHostContext } from './features/panels/panelRegistry';
-import { appWebSocketUrl } from './utils/appBase';
-import { closeEvents, connectEvents } from './api/events';
 import { setLogs } from './state/logs';
 import { nodeNamingKey, nodeNamingsOf, nodeTitle } from './utils/runDisplay';
 import { canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
-import { getToken } from './auth/authStorage';
 import { isTunnelGuest, useEditorIdentity } from './auth/identity';
-import { cloudInviteSessionAtom } from './auth/inviteSession';
-import { apiGet, ApiError } from './api/client';
-import { safeValidateHostStatus } from './api/validators';
 import { authUserAtom } from './state/appAtoms';
 import {
   collabRoom, collabRoomIdAtom, useCollabBackendSwitch, useCollabUnit, useCollabWanted,
 } from './state/collabSession';
 import { focusModeAtom } from './state/layoutAtoms';
-import { batchCountAtom, hostStatusAtom, runSubmittingAtom } from './state/runAtoms';
+import { batchCountAtom, runSubmittingAtom } from './state/runAtoms';
 import { openModal } from './features/modals/modalRegistry';
 import { useTemplateActions } from './features/templates/useTemplateActions';
-import type { Workflow, WorkflowNode, HostStatus } from './types';
+import { useBootSequence } from './app/useBootSequence';
+import { useCloudMemberScope } from './app/useCloudMemberScope';
+import { useStartupToasts } from './app/useStartupToasts';
+import { useTabActions } from './app/useTabActions';
+import type { Workflow, WorkflowNode } from './types';
 
 
 type Comment = NonNullable<Workflow['comments']>[number];
@@ -121,123 +110,9 @@ export default function App() {
   usePaletteTheme();
   const { objectInfo, loading: objectInfoLoading, error: objectInfoError, refresh: refreshObjectInfo, registerNode } = useObjectInfo();
   const { failures: registryRestoreFailures, retry: retryRegistryRestore } = useRegistryNodeHydration(workflows, objectInfo, registerNode);
-  useEffect(() => {
-    const failedIds = Object.keys(registryRestoreFailures);
-    if (failedIds.length === 0) {
-      toast.dismiss('registry-node-restore-error');
-      return;
-    }
-    toast.show({
-      id: 'registry-node-restore-error', tone: 'error', dismissible: true, duration: 0,
-      title: t('registry.restoreErrorTitle'),
-      message: t('registry.restoreErrorMessage', {
-        count: failedIds.length,
-      }),
-      actions: [{ label: t('registry.retry'), onClick: retryRegistryRestore, dismiss: true }],
-    });
-  }, [registryRestoreFailures, retryRegistryRestore, t]);
 
-  // Surface node-registry load failures. An empty/failed registry silently
-  // strips node ports and drops every edge (nodes render but nothing connects),
-  // so instead of failing quiet we show a persistent, actionable notification.
-  // A 401 means the editor session isn't authenticated — prompt sign-in; any
-  // other error offers a retry. The registry keeps its last-good value, so an
-  // already-loaded canvas stays intact behind the banner.
-  const objectInfoErrorShownRef = useRef(false);
-  useEffect(() => {
-    if (!objectInfoError) {
-      objectInfoErrorShownRef.current = false;
-      toast.dismiss('object-info-error');
-      return;
-    }
-    if (objectInfoErrorShownRef.current) return;
-    objectInfoErrorShownRef.current = true;
-    const status = objectInfoError instanceof ApiError ? objectInfoError.status : 0;
-    const isAuth = status === 401 || status === 403;
-    toast.show({
-      id: 'object-info-error',
-      tone: 'error',
-      dismissible: true,
-      duration: 0,
-      title: isAuth ? t('objectInfo.authErrorTitle') : t('objectInfo.loadErrorTitle'),
-      message: isAuth ? t('objectInfo.authErrorMessage') : t('objectInfo.loadErrorMessage'),
-      actions: [
-        {
-          label: t('objectInfo.retry'),
-          onClick: () => { objectInfoErrorShownRef.current = false; void refreshObjectInfo(); },
-          dismiss: true,
-        },
-      ],
-    });
-  }, [objectInfoError, refreshObjectInfo, t]);
-
-  // Drive the inline boot loader (index.html) as the app initializes, then
-  // dismiss it once the node registry + settings have resolved (both settle even
-  // offline, so the loader never hangs waiting on the backend).
-  const bootDoneRef = useRef(false);
-  useEffect(() => {
-    bootProgress(settingsReady ? 70 : 55, t('boot.loadingSettings'));
-  }, [settingsReady, t]);
-  useEffect(() => {
-    if (!objectInfoLoading) bootProgress(90, t('boot.loadingNodes'));
-  }, [objectInfoLoading, t]);
-  useEffect(() => {
-    if (bootDoneRef.current) return;
-    if (settingsReady && !objectInfoLoading) {
-      bootDoneRef.current = true;
-      bootProgress(100, t('boot.ready'));
-      bootDone();
-    }
-  }, [settingsReady, objectInfoLoading, t]);
-
-  const consoleActionCopy = useMemo(() => makeConsoleActionCopy(t), [t]);
-
-  // Offer a new desktop version once per launch. No-op in the browser.
-  //
-  // Two paths to the same notification:
-  //   1. The Rust layer emits "app:update-available" at startup — before the
-  //      Python backend is ready — so the prompt appears as soon as the SPA
-  //      loads rather than after the full WSL2/backend warm-up. This is the
-  //      normal fast path.
-  //   2. The legacy useEffect call handles the edge case where the event fired
-  //      before the listener was registered (unlikely — the event is sent after
-  //      a network round-trip — but possible on very fast machines) and the
-  //      case where the app runs in a context without a Tauri host.
-  useEffect(() => {
-    const tauri = (window as unknown as { __TAURI__?: { event?: { listen?: Function } } }).__TAURI__;
-    const listenFn = tauri?.event?.listen;
-    let unlisten: (() => void) | undefined;
-    if (listenFn) {
-      // Listen for the early Rust-side check result. The promise resolves
-      // with an unlisten function; we call it on cleanup.
-      void (listenFn as Function)('app:update-available', (event: { payload: { available: boolean; version?: string; notes?: string; currentVersion?: string } }) => {
-        const status = event.payload;
-        if (status.available && status.version) {
-          void offerUpdateOnStartup(t);
-        }
-      }).then((fn: () => void) => { unlisten = fn; });
-    } else {
-      // No Tauri host (browser / cloud editor): fall back to the direct check.
-      void offerUpdateOnStartup(t);
-    }
-    return () => { unlisten?.(); };
-    // Deliberately once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   // Cloud-launch config (auto-login + account snapshot). No-op in local mode.
   const { cloudConfig, cloudMode, editorMode, syncClerkIdentity } = useCloudConfig();
-  useEffect(() => {
-    if (!editorMode || !cloudLoadError) {
-      toast.dismiss('cloud-workflow-load-error');
-      return;
-    }
-    toast.show({
-      id: 'cloud-workflow-load-error', tone: 'error', duration: 0, dismissible: true,
-      title: t('cloudSave.loadFailedTitle'),
-      message: t('cloudSave.loadFailedMessage'),
-      actions: [{ label: t('cloudSave.newWorkflow'), onClick: () => void newCloudWorkflow(), dismiss: true }],
-    });
-  }, [editorMode, cloudLoadError, newCloudWorkflow, t]);
   // True once /api/config has resolved (success or fallback). Host-only boot
   // polls wait for this so they don't fire in the sub-second window before
   // editorMode is known — otherwise the cloud editor briefly hits host-only
@@ -255,6 +130,11 @@ export default function App() {
   const authUser = useAtomValue(authUserAtom);
   // The backend's collaboration switch follows the session, off at every start.
   useCollabBackendSwitch();
+  useStartupToasts({
+    registryRestoreFailures, retryRegistryRestore, catalogueError: objectInfoError, refreshCatalogue: refreshObjectInfo,
+    cloudLoadFailed: editorMode && Boolean(cloudLoadError), newCloudWorkflow, t,
+  });
+  useBootSequence({ settingsReady, catalogueLoaded: !objectInfoLoading, hostFeaturesEnabled, authUserId: authUser?.id, t });
 
   const canvasRef = useRef<WorkflowCanvasRef>(null);
   // The open tabs as they are now, for work that outlives a render.
@@ -268,12 +148,13 @@ export default function App() {
 
   const activeWorkflowId = activeWorkflow.id;
 
-  const cloudInviteSession = useAtomValue(cloudInviteSessionAtom);
-  const browserStorageScope = useMemo(() => resolveBrowserStorageScope(
-    cloudConfig, Boolean(cloudInviteSession && !cloudInviteSession.member),
-  ), [cloudConfig, cloudInviteSession]);
-  const browserStorageOwnership = useOwnershipEpoch(browserStorageScope.identity, authUser?.id ?? null,
-    cloudInviteSession && !cloudInviteSession.member ? cloudInviteSession : null);
+  const memberScope = useCloudMemberScope(cloudConfig);
+  const cloudInviteSession = memberScope.invite;
+  const browserStorageScope = useMemo(
+    () => resolveBrowserStorageScope(cloudConfig, memberScope.guestInvite !== null),
+    [cloudConfig, memberScope.guestInvite],
+  );
+  const browserStorageOwnership = useOwnershipEpoch(browserStorageScope.identity, authUser?.id ?? null, memberScope.guestInvite);
   const browserStorageScopeRef = useRef(browserStorageOwnership);
   browserStorageScopeRef.current = browserStorageOwnership;
   useOwnRunStorage(browserStorageScope.storageSuffix);
@@ -292,7 +173,6 @@ export default function App() {
   const collabWanted = useCollabWanted();
   const { Unit: CollabLayer, dismiss: dismissCollabUnit } = useCollabUnit();
   const collabSessionActive = useAtomValue(collabRoomIdAtom) === activeWorkflowId;
-  useDeepLinkJoin();
 
   const activeWorkflowRef = useRef(activeWorkflow);
   const dirtyIdsRef = useRef(dirtyIds);
@@ -355,26 +235,12 @@ export default function App() {
     return node ? nodeTitle(nodeId, { naming: { title: node.ui?.title, type: node.type }, objectInfo }) : null;
   }, [activeWorkflow.nodes, objectInfo]);
 
-  // Host prerequisite status: listed in Issues, never announced at start.
-  const setHostStatus = useSetAtom(hostStatusAtom);
-
-  useEffect(() => {
-    if (!hostFeaturesEnabled) return; // no host prerequisites in the cloud editor
-    apiGet<unknown>('/api/host_status')
-      .then(raw => {
-        const result = safeValidateHostStatus(raw);
-        if (result.ok) setHostStatus(result.value as HostStatus);
-        else logError('host_status.validate', result.error);
-      })
-      .catch(() => { /* offline */ });
-  }, [hostFeaturesEnabled]);
-
   // Cloud editor: the console logs live in volatile atom state, so a page
   // refresh wiped them. <CloudLogPersistence/> keeps a capped tail for an
   // authenticated user/team; the old unscoped cache has no provable owner and
   // is never restored.
-  const cloudLogsKey = editorMode && (!cloudInviteSession || cloudInviteSession.member)
-    ? cloudLogStorageKey(cloudConfig?.user?.id, cloudConfig?.team?.id)
+  const cloudLogsKey = editorMode && memberScope.member
+    ? cloudLogStorageKey(memberScope.member.userId, memberScope.member.teamId)
     : null;
   const clearLogs = useCallback(() => {
     setLogs([]);
@@ -385,8 +251,6 @@ export default function App() {
     eligible: editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl)),
     teamId: cloudConfig?.team?.id ?? null,
   });
-
-  useRunQueueBootstrap(hostFeaturesEnabled);
 
   // History and pending edits are invalidated before an owner/document can paint.
   const getHistoryViewport = useCallback(() => canvasRef.current?.getViewport(), []);
@@ -418,21 +282,6 @@ export default function App() {
 
   const submitting = useAtomValue(runSubmittingAtom);
   const focusMode = useAtomValue(focusModeAtom);
-
-  // Real-time run events. The cloud editor (editorMode) has no such socket —
-  // it's served statically and the Lambda can't hold a WS — so it never
-  // connects instead of retrying forever against /build/ws. A sign-in
-  // reconnects; every attempt reads the current token.
-  useWorkflowMessages();
-  const authUserId = authUser?.id;
-  useEffect(() => {
-    if (!hostFeaturesEnabled) return;
-    connectEvents(() => {
-      const token = getToken();
-      return appWebSocketUrl('/ws', token ? `?token=${encodeURIComponent(token)}` : '');
-    });
-    return closeEvents;
-  }, [authUserId, hostFeaturesEnabled]);
 
   // Node titles and types for the console and the Runs panel, from every node
   // of every open tab, so lines and runs of earlier runs still name the nodes
@@ -535,23 +384,16 @@ export default function App() {
   // is opened again, also after a reload.
   const viewports = useViewportPerTab();
 
-  const handleCancelRun = useMemo(() => createCancelRunHandler({ consoleActionCopy, updateRun }), [consoleActionCopy]);
-
+  // What the Runs panel and the console do to runs.
+  const handleCancelRun = useMemo(() => createCancelRunHandler({ updateRun }), []);
   const handleLoadRunWorkflow = useMemo(() => createLoadRunWorkflowHandler({
-    consoleActionCopy, openCloudWorkflow, pollCloudRun: cloudRuns.poll, addWorkflow, editorMode, canvasRef,
-  }), [addWorkflow, consoleActionCopy, editorMode, openCloudWorkflow, cloudRuns.poll]);
-
-  const handleRetryRun = useMemo(() => createRetryRunHandler({
-    consoleActionCopy, openCloudWorkflow, pollCloudRun: cloudRuns.poll, t,
-  }), [consoleActionCopy, openCloudWorkflow, cloudRuns.poll, t]);
-
-  const handleMoveRun = useMemo(() => createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy]);
-
-  const handleClearQueue = useMemo(() => createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }), [consoleActionCopy]);
-
-  const handleClearHistory = useMemo(() => createClearHistoryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy]);
-
-  const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }), [consoleActionCopy]);
+    openCloudWorkflow, pollCloudRun: cloudRuns.poll, addWorkflow, editorMode, canvasRef,
+  }), [addWorkflow, editorMode, openCloudWorkflow, cloudRuns.poll]);
+  const handleRetryRun = useMemo(() => createRetryRunHandler({ openCloudWorkflow, pollCloudRun: cloudRuns.poll }), [openCloudWorkflow, cloudRuns.poll]);
+  const handleMoveRun = useMemo(() => createMoveRunHandler({ getRuns, setRuns }), []);
+  const handleClearQueue = useMemo(() => createClearQueueHandler({ getRuns, setRuns }), []);
+  const handleClearHistory = useMemo(() => createClearHistoryHandler({ setRuns }), []);
+  const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ setRuns }), []);
 
   const templates = useTemplateActions({
     editorMode, linkReady: settingsReady && configResolved && (!editorMode || cloudRestored), objectInfo,
@@ -560,102 +402,11 @@ export default function App() {
     setWorkflow, addWorkflow, setActiveIndex, canvasRef, t,
   });
 
-  const handleRenameTab = useCallback((index: number, name: string) => {
-    updateWorkflow(index, { name });
-  }, [updateWorkflow]);
-
-  const handleDuplicateTab = useCallback((index: number) => {
-    const wf = workflows[index];
-    if (!wf) return;
-    const copyId = addWorkflow(duplicateWorkflow(wf, createWorkflowId(), wf.name || t('common.untitled')), { distinctName: true });
-    foreignContent.copy(wf.id, copyId);
-  }, [workflows, addWorkflow, t]);
-
-  const handleReorderTabs = useCallback((from: number, to: number) => {
-    reorderWorkflows(from, to);
-  }, [reorderWorkflows]);
-
-  // Ctrl+S: the local editor stores every tab as it is edited, so a person
-  // asking to save gets a file; the cloud editor saves the row now.
-  // The export formats are loaded on first use (they include the PNG writer).
-  const saveLocalCopy = useCallback(async (wf: Workflow) => {
-    workflowDocuments.flush();
-    const { downloadWorkflowJson } = await import('./features/export/exportSpecs');
-    const filename = downloadWorkflowJson(wf);
-    markSaved(wf);
-    toast.success(t('workflowTabs.savedCopy', { name: filename }));
-  }, [markSaved, t]);
-  const saveLocalCopies = useCallback(async (wfs: readonly Workflow[]) => {
-    workflowDocuments.flush();
-    const { downloadWorkflowsArchive } = await import('./features/export/exportSpecs');
-    const filename = downloadWorkflowsArchive(wfs);
-    wfs.forEach(markSaved);
-    toast.success(t('workflowTabs.savedCopy', { name: filename }));
-  }, [markSaved, t]);
-  const saveTab = useCallback(async (id: string) => {
-    const wf = workflowsStateRef.current.find(open => open.id === id);
-    if (!wf) return;
-    if (!editorMode) {
-      await saveLocalCopy(wf);
-      return;
-    }
-    // What a save cannot do now is said instead: nobody is signed in, or
-    // the row was overtaken or deleted (its tab menu has the way out).
-    const state = saveStateOf(id);
-    if (state === 'signedOut' || state === 'conflict' || state === 'gone') {
-      toast.warning(t(state === 'signedOut' ? 'workflowTabs.save.signedOut'
-        : state === 'conflict' ? 'workflowTabs.save.conflict' : 'workflowTabs.save.gone'));
-      return;
-    }
-    // A draft whose row is not there yet is created now.
-    if (!isCloudRow(id)) {
-      retryCloudSave(id);
-      return;
-    }
-    try {
-      await saveCloudWorkflowNow(wf);
-      toast.success(t('workflowTabs.savedToCloud'));
-    } catch (error) {
-      toast.error(t('cloudSave.failedTitle'), { message: error instanceof Error ? error.message : String(error) });
-    }
-  }, [editorMode, saveLocalCopy, saveStateOf, isCloudRow, retryCloudSave, saveCloudWorkflowNow, t]);
-
-  // Every way of closing tabs (tab strip, its context menu, the palette and
-  // the keys) closes a tab whose work is stored without a question, asks once
-  // per batch about the others, and remembers what it closed.
-  // A local tab that waits for its write is written; anything this browser
-  // cannot keep once closed is kept as a downloaded copy.
-  const keptAsDownload = (state: TabSaveState, unkept: boolean) => (editorMode ? unkept && state === 'saved' : state !== 'pending');
-  const tabCloseHost = (): TabCloseHost => ({
-    workflows: workflowsStateRef.current,
-    scope: browserStorageScope,
-    t,
-    cloud: editorMode,
-    saveStateOf,
-    isCloudRow,
-    save: async (wf, state, unkept) => {
-      if (keptAsDownload(state, unkept)) await saveLocalCopy(wf);
-      else if (!editorMode) workflowDocuments.flush();
-      else if (state === 'conflict' || state === 'gone') await saveAsCopy(wf.id);
-      else if (state !== 'signedOut') await saveCloudWorkflowNow(wf);
-    },
-    keptAsDownload,
-    saveCopies: saveLocalCopies,
-    close: closeTabs,
-    reopen: reopenTabs,
+  const tabActions = useTabActions({
+    editorMode, workflowsRef: workflowsStateRef, storageScope: browserStorageScope, saveStateOf, isCloudRow, markSaved,
+    saveCloudWorkflowNow, retryCloudSave, saveAsCopy, addTab, newCloudWorkflow, addWorkflow, updateWorkflow, reorderWorkflows,
+    closeTabs, reopenTabs, t,
   });
-  const requestCloseTabs = async (ids: readonly string[]) => {
-    const { closeWorkflowTabs } = await import('./features/workflow/closeTabs');
-    await closeWorkflowTabs(ids, tabCloseHost());
-  };
-  const reopenClosedTab = async (key?: string) => {
-    const scope = browserStorageScope;
-    const closed = getClosedTabs(scope);
-    const entry = key ? closed.find(candidate => candidate.key === key) : closed[0];
-    if (!entry) return;
-    const { takeClosedTabs } = await import('./features/workflow/closedTabWrites');
-    await reopenTabs(takeClosedTabs([entry.key], scope));
-  };
 
   const openCommandDialog = (dialog: CommandDialog) => {
     if (dialog === 'bulkParams') openModal('bulkParams', { nodeIds: canvasRef.current?.getSelectedNodeIds() ?? [] });
@@ -667,10 +418,10 @@ export default function App() {
   const commandServices: CommandServices = {
     runWorkflow: handleRun,
     runOnCloud: handleRunOnCloud,
-    newWorkflow: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
-    closeActiveWorkflow: () => requestCloseTabs([activeWorkflow.id]),
-    duplicateActiveWorkflow: () => handleDuplicateTab(activeIndex),
-    renameActiveWorkflow: name => handleRenameTab(activeIndex, name),
+    newWorkflow: tabActions.newTab,
+    closeActiveWorkflow: () => tabActions.closeTabs([activeWorkflow.id]),
+    duplicateActiveWorkflow: () => tabActions.duplicateTab(activeIndex),
+    renameActiveWorkflow: name => tabActions.renameTab(activeIndex, name),
     getActiveWorkflow: () => activeWorkflow,
     saveSnippet: handleSaveSnippet,
     listSnippets: snippets.list,
@@ -695,9 +446,9 @@ export default function App() {
     nodeCatalog: () => objectInfo,
     recentWorkflows: () => getRecentWorkflows(browserStorageScope),
     openRecentWorkflow: templates.openRecent,
-    saveCopy: saveTab,
+    saveCopy: tabActions.saveTab,
     closedTabs: () => getClosedTabs(browserStorageScope),
-    reopenClosedTab,
+    reopenClosedTab: tabActions.reopenClosedTab,
     loadLatest: id => { void loadLatest(id); },
     saveMineAsCopy: saveAsCopy,
   };
@@ -894,12 +645,12 @@ export default function App() {
         tabs: workflowTabs,
         active: activeIndex,
         onChange: setActiveIndex,
-        onClose: index => { const id = workflows[index]?.id; if (id) void requestCloseTabs([id]); },
-        onCloseMany: ids => { void requestCloseTabs(ids); },
-        onAdd: createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab }),
-        onRename: handleRenameTab,
-        onDuplicate: handleDuplicateTab,
-        onReorder: handleReorderTabs,
+        onClose: index => { const id = workflows[index]?.id; if (id) void tabActions.closeTabs([id]); },
+        onCloseMany: ids => { void tabActions.closeTabs(ids); },
+        onAdd: tabActions.newTab,
+        onRename: tabActions.renameTab,
+        onDuplicate: tabActions.duplicateTab,
+        onReorder: tabActions.reorderTabs,
       }}
       runs={{
         onCancelRun: handleCancelRun,
@@ -981,7 +732,7 @@ export default function App() {
         openCloudWorkflow: id => { void openCloudWorkflow(id); },
         newCloudWorkflow: () => { void newCloudWorkflow(); },
         closedTabScope: browserStorageScope,
-        reopenClosedTab: key => { void reopenClosedTab(key); },
+        reopenClosedTab: key => { void tabActions.reopenClosedTab(key); },
       }}
     />
   );

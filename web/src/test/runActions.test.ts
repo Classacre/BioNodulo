@@ -1,7 +1,5 @@
-import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
-import type { ConsoleActionCopy } from '../utils/consoleActionCopy';
 import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
 import { CANCELLED_RUNS_TOAST_ID, runFeedback, runToastId } from '../features/runFeedback/runFeedback';
@@ -43,20 +41,6 @@ vi.mock('../state/dialogs', async importOriginal => ({
 }));
 vi.mock('../state/logging', () => ({ logError: mocks.logError }));
 
-const copy = {
-  cancelRunDialog: () => ({ message: 'Cancel?' }),
-  clearQueueDialog: () => ({ message: 'Clear queue?' }),
-  clearHistoryDialog: () => ({ message: 'Clear history?' }),
-  loadedRunWorkflowName: () => 'Loaded run',
-  retryWorkflowName: () => 'Retry',
-  toast: { workflowLoadedFromRun: 'Loaded', retryQueued: 'Queued', queueCleared: 'Queue cleared', historyCleared: 'History cleared' },
-  error: {
-    noRunWorkflowSnapshot: 'No workflow', couldNotCancelRun: 'Could not cancel', couldNotLoadWorkflow: 'Could not load',
-    couldNotRetryRun: 'Could not retry', couldNotReorderQueue: 'Could not reorder', couldNotClearQueue: 'Could not clear queue',
-    couldNotClearHistory: 'Could not clear history', couldNotDeleteRun: 'Could not delete',
-  },
-} as unknown as ConsoleActionCopy;
-const t = ((key: string) => key) as unknown as TFunction;
 
 function run(patch: Partial<RunRecord> = {}): RunRecord {
   return { run_id: 'run', status: 'pending', workflow_name: 'Synthetic draft', node_statuses: [], node_outputs: {},
@@ -109,9 +93,7 @@ describe('startup queue and history', () => {
 
   it('gives a retried run the workflow of the run it repeats, as a run of this person', async () => {
     mocks.apiPost.mockResolvedValue({ run_id: 'again' });
-    const retry = createRetryRunHandler({
-      consoleActionCopy: copy, t, openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(),
-    });
+    const retry = createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() });
     await retry(run({ run_id: 'first', workflow_id: 'wf-open', status: 'error' }));
     expect(getRuns()).toEqual([expect.objectContaining({ run_id: 'again', workflow_id: 'wf-open', status: 'pending' })]);
     // Retried here, so Stop and the run messages treat it as own, whoever ran the first one.
@@ -130,7 +112,7 @@ describe('startup queue and history', () => {
 describe('run cancellation', () => {
   it('cancels cloud runs through the website', async () => {
     const updateRun = vi.fn();
-    await createCancelRunHandler({ consoleActionCopy: copy, updateRun })(run({ options: { cloud: true } } as Partial<RunRecord>));
+    await createCancelRunHandler({ updateRun })(run({ options: { cloud: true } } as Partial<RunRecord>));
     expect(mocks.cancelCloudRun).toHaveBeenCalledExactlyOnceWith('run');
     expect(mocks.apiPost).not.toHaveBeenCalled();
     expect(updateRun).toHaveBeenCalledWith('run', expect.objectContaining({ status: 'cancelled' }));
@@ -141,7 +123,7 @@ describe('run cancellation', () => {
 
   it('cancels local runs through the local queue', async () => {
     const updateRun = vi.fn();
-    await createCancelRunHandler({ consoleActionCopy: copy, updateRun })(run({ run_id: 'run/1' }));
+    await createCancelRunHandler({ updateRun })(run({ run_id: 'run/1' }));
     expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/run%2F1/cancel');
     expect(mocks.cancelCloudRun).not.toHaveBeenCalled();
     expect(updateRun).toHaveBeenCalledWith('run/1', expect.objectContaining({ status: 'cancelled' }));
@@ -150,14 +132,14 @@ describe('run cancellation', () => {
   it('does nothing when the user declines', async () => {
     mocks.confirmDialog.mockResolvedValue(false);
     const updateRun = vi.fn();
-    await createCancelRunHandler({ consoleActionCopy: copy, updateRun })(run());
+    await createCancelRunHandler({ updateRun })(run());
     expect(mocks.apiPost).not.toHaveBeenCalled();
     expect(updateRun).not.toHaveBeenCalled();
   });
 
   it('cancels without asking when told not to confirm', async () => {
     const updateRun = vi.fn();
-    await createCancelRunHandler({ consoleActionCopy: copy, updateRun })(run({ run_id: 'quick' }), { confirm: false });
+    await createCancelRunHandler({ updateRun })(run({ run_id: 'quick' }), { confirm: false });
     expect(mocks.confirmDialog).not.toHaveBeenCalled();
     expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/quick/cancel');
     expect(updateRun).toHaveBeenCalledWith('quick', expect.objectContaining({ status: 'cancelled' }));
@@ -176,7 +158,7 @@ describe('cancelling several runs at once', () => {
       return {};
     });
 
-    await createCancelRunsHandler({ consoleActionCopy: copy, updateRun })(
+    await createCancelRunsHandler({ updateRun })(
       ['r3', 'r2', 'r1'].map(runId => run({ run_id: runId, workflow_name: 'Calc' })),
     );
 
@@ -197,7 +179,7 @@ describe('cancelling several runs at once', () => {
       return {};
     });
 
-    await createCancelRunsHandler({ consoleActionCopy: copy, updateRun: vi.fn() })(
+    await createCancelRunsHandler({ updateRun: vi.fn() })(
       [run({ run_id: 'kept' }), run({ run_id: 'gone' })],
     );
 
@@ -210,7 +192,7 @@ describe('cancelling several runs at once', () => {
   });
 
   it('gives a single run the usual message', async () => {
-    await createCancelRunsHandler({ consoleActionCopy: copy, updateRun: vi.fn() })([run({ run_id: 'only' })]);
+    await createCancelRunsHandler({ updateRun: vi.fn() })([run({ run_id: 'only' })]);
     expect(mocks.confirmDialog).not.toHaveBeenCalled();
     expect(titles()).toEqual([[runToastId('only'), 'Run cancelled']]);
   });
@@ -221,9 +203,9 @@ describe('queue and history actions', () => {
     const runs = [run({ run_id: 'first' }), run({ run_id: 'second' })];
     mocks.apiPost.mockResolvedValue({});
     mocks.apiDelete.mockResolvedValue({});
-    await createMoveRunHandler({ consoleActionCopy: copy, getRuns: () => runs, setRuns: vi.fn() })(runs[1], 'up');
-    await createClearHistoryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })();
-    await createDeleteHistoryEntryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })(run({ run_id: 'a/b' }));
+    await createMoveRunHandler({ getRuns: () => runs, setRuns: vi.fn() })(runs[1], 'up');
+    await createClearHistoryHandler({ setRuns: vi.fn() })();
+    await createDeleteHistoryEntryHandler({ setRuns: vi.fn() })(run({ run_id: 'a/b' }));
     expect(mocks.apiPost.mock.calls).toEqual([
       ['/api/queue/reorder', { run_id: 'second', index: 0 }],
       ['/api/history/clear'],
@@ -250,7 +232,7 @@ describe('clearing the queue', () => {
     const onCleared = vi.spyOn(runFeedback, 'onCleared');
     const setRuns = vi.fn((update: (previous: RunRecord[]) => RunRecord[]) => update(runs));
 
-    await createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => runs, setRuns })();
+    await createClearQueueHandler({ getRuns: () => runs, setRuns })();
 
     expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/clear');
     expect(onCleared).toHaveBeenCalledExactlyOnceWith(['waiting']);
@@ -264,7 +246,7 @@ describe('clearing the queue', () => {
   it('leaves the runs alone when the server could not clear the queue', async () => {
     mocks.apiPost.mockRejectedValue(new Error('offline'));
     runFeedback.onSubmitted('waiting', 'Waiting run');
-    await createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => [run({ run_id: 'waiting' })], setRuns: vi.fn() })();
+    await createClearQueueHandler({ getRuns: () => [run({ run_id: 'waiting' })], setRuns: vi.fn() })();
     expect(runFeedback.phaseOf('waiting')).toBe('queued');
   });
 });
@@ -272,16 +254,15 @@ describe('clearing the queue', () => {
 describe('queue and history action failures', () => {
   const failure = new Error('offline');
   const cases: Array<[string, () => Promise<void>]> = [
-    ['app.queue.cancel', () => createCancelRunHandler({ consoleActionCopy: copy, updateRun: vi.fn() })(run())],
-    ['app.run.loadWorkflow', () => createLoadRunWorkflowHandler({ consoleActionCopy: copy, openCloudWorkflow: vi.fn(),
+    ['app.queue.cancel', () => createCancelRunHandler({ updateRun: vi.fn() })(run())],
+    ['app.run.loadWorkflow', () => createLoadRunWorkflowHandler({ openCloudWorkflow: vi.fn(),
       pollCloudRun: vi.fn(), addWorkflow: vi.fn(), editorMode: false, canvasRef: { current: null } })(run())],
-    ['app.run.retry', () => createRetryRunHandler({ consoleActionCopy: copy, openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(),
-      t })(run())],
-    ['app.queue.reorder', () => createMoveRunHandler({ consoleActionCopy: copy, setRuns: vi.fn(),
+    ['app.run.retry', () => createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() })(run())],
+    ['app.queue.reorder', () => createMoveRunHandler({ setRuns: vi.fn(),
       getRuns: () => [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
-    ['app.queue.clear', () => createClearQueueHandler({ consoleActionCopy: copy, getRuns: () => [run()], setRuns: vi.fn() })()],
-    ['app.history.clear', () => createClearHistoryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })()],
-    ['app.history.delete', () => createDeleteHistoryEntryHandler({ consoleActionCopy: copy, setRuns: vi.fn() })(run())],
+    ['app.queue.clear', () => createClearQueueHandler({ getRuns: () => [run()], setRuns: vi.fn() })()],
+    ['app.history.clear', () => createClearHistoryHandler({ setRuns: vi.fn() })()],
+    ['app.history.delete', () => createDeleteHistoryEntryHandler({ setRuns: vi.fn() })(run())],
   ];
 
   it.each(cases)('logs %s with a stable scope and shows an error toast', async (scope, act) => {
@@ -297,9 +278,9 @@ describe('queue and history action failures', () => {
 describe('opening the workflow of a cloud run', () => {
   const handlers = {
     handleLoadRunWorkflow: (deps: { openCloudWorkflow: () => Promise<boolean>; pollCloudRun: () => void }) =>
-      createLoadRunWorkflowHandler({ consoleActionCopy: copy, addWorkflow: vi.fn(), editorMode: true, canvasRef: { current: null }, ...deps }),
+      createLoadRunWorkflowHandler({ addWorkflow: vi.fn(), editorMode: true, canvasRef: { current: null }, ...deps }),
     handleRetryRun: (deps: { openCloudWorkflow: () => Promise<boolean>; pollCloudRun: () => void }) =>
-      createRetryRunHandler({ consoleActionCopy: copy, t, ...deps }),
+      createRetryRunHandler({ ...deps }),
   };
 
   it.each(Object.keys(handlers) as Array<keyof typeof handlers>)('%s does not claim success or adopt a run after a failed/stale opener', async name => {
