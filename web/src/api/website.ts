@@ -179,6 +179,11 @@ export interface CloudWriteContext {
   expectedTeamId: string;
 }
 
+/** The account and team a cloud write must still be for, or null when either is unknown. */
+export function cloudWriteContext(userId: string | null | undefined, teamId: string | null | undefined): CloudWriteContext | null {
+  return userId && teamId ? { expectedUserId: userId, expectedTeamId: teamId } : null;
+}
+
 type CreateCloudWorkflowOptions = Partial<CloudWriteContext> & {
   clientRequestId?: string;
   workflow?: Workflow;

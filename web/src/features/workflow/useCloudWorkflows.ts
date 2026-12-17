@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import {
-  cloudWorkflowRevision, createCloudWorkflow, getCloudWorkflow, listCloudWorkflows, rowToWorkflow,
+  cloudWorkflowRevision, cloudWriteContext, createCloudWorkflow, getCloudWorkflow, listCloudWorkflows, rowToWorkflow,
   type CloudWriteContext,
 } from '../../api/website';
 import type { CloudRunTarget } from '../../api/runs';
@@ -74,7 +74,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   // A queue belongs to one account and team; a local editor has none.
   const scope = editorMode ? cloudScope : null;
   const writeContext = useMemo<CloudWriteContext | null>(
-    () => (editorMode && userId && teamId ? { expectedUserId: userId, expectedTeamId: teamId } : null),
+    () => (editorMode ? cloudWriteContext(userId, teamId) : null),
     [editorMode, userId, teamId],
   );
   const cloudScopeRef = useRef(cloudScope);

@@ -1,6 +1,4 @@
-import type { DoiUploadRequest } from './doi/doiFlow';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
-import { EMPTY_DOI_TELEMETRY, type DoiTelemetry } from './components/layout/status-island/DoiTelemetryPanel';
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -67,6 +65,7 @@ import { workflowDocuments } from './features/workflow/documents';
 import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import { useViewportPerTab } from './features/viewport/useViewportPerTab';
+import { useDoiFlow } from './features/doi/useDoiFlow';
 import {
   toggleAIDrawer,
   openNodeSearch,
@@ -90,7 +89,7 @@ import { getToken } from './auth/authStorage';
 import { isTunnelGuest, useEditorIdentity } from './auth/identity';
 import { cloudInviteSessionAtom } from './auth/inviteSession';
 import { apiGet, ApiError } from './api/client';
-import { createCloudWorkflow, getCloudRun } from './api/website';
+import { getCloudRun } from './api/website';
 import { mapCloudRunStatus, deriveCloudNodeStatuses, buildCloudNodeStatuses } from './utils/cloudRunStatus';
 import { safeValidateHostStatus } from './api/validators';
 import { getLocalTemplateWorkflow } from './localTemplates';
@@ -292,168 +291,15 @@ export default function App() {
     clearShareHash();
   }, []);
 
-  // ---------------------------------------------------------------------------
-  // DOI→workflow flow (/build?doi=<identifier>). Captured at mount like the
-  // hash share payload, then run once the registry + cloud config are ready.
-  // ---------------------------------------------------------------------------
-  const pendingDoiRef = useRef<string | null>(null);
-  const [doiUploadRequest, setDoiUploadRequest] = useState<DoiUploadRequest | null>(null);
-  const [doiTelemetry, setDoiTelemetry] = useState<DoiTelemetry>(EMPTY_DOI_TELEMETRY);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const doi = params.get('doi');
-    if (!doi) return;
-    pendingDoiRef.current = doi;
-    // Keep the DOI visible (and shareable) in the URL without re-triggering
-    // the flow on refresh: doi= is the trigger, from-doi= is informational.
-    params.delete('doi');
-    params.set('from-doi', doi);
-    const next = `${window.location.pathname}?${params}${window.location.hash}`;
-    window.history.replaceState(null, '', next);
-  }, []);
-
-  // Fresh-state refs so the async flow never reads a stale closure mid-build.
+  const canvasRef = useRef<WorkflowCanvasRef>(null);
+  // The open tabs as they are now, for work that outlives a render.
   const workflowsStateRef = useRef(workflows);
   workflowsStateRef.current = workflows;
-  const doiFlowStartedRef = useRef(false);
-  useEffect(() => {
-    const doi = pendingDoiRef.current;
-    if (!doi || doiFlowStartedRef.current) return;
-    if (!editorMode || !configResolved || objectInfoLoading) return;
-    // The website identity arrives after /api/config. A null authUser here
-    // does not mean guest: cloud restoration can still be replacing tabs.
-    if (!cloudRestored) return;
-    doiFlowStartedRef.current = true;
-    pendingDoiRef.current = null;
-    setDoiTelemetry({ ...EMPTY_DOI_TELEMETRY, startedAt: Date.now() });
-    let doiTabId: string | undefined;
-    let doiCloudTabId: string | undefined;
-    let doiPhase = 'starting';
-    const targetIndex = () => {
-      if (!doiTabId) throw new Error('DOI workflow tab is unavailable');
-      const index = workflowsStateRef.current.findIndex(wf => wf.id === doiTabId);
-      if (index < 0) throw new Error('DOI workflow tab was closed');
-      return index;
-    };
-    // Only a ?doi= link needs the flow, so it is loaded then, not at start.
-    void import('./doi/doiFlow').then(({ runDoiFlow }) => runDoiFlow(doi, {
-      objectInfo,
-      // In editor mode, try the cookie-authenticated cloud endpoint even if
-      // /api/me has not yet populated authUser. A genuine guest falls back.
-      signedIn: Boolean(authUser) || editorMode,
-      createCloudTab: async (name) => {
-        doiPhase = 'creating-cloud-tab';
-        try {
-          const context = cloudConfig?.user?.id && cloudConfig?.team?.id ? {
-            expectedUserId: cloudConfig.user.id,
-            expectedTeamId: cloudConfig.team.id,
-          } : null;
-          if (!context) throw new Error('Cloud write identity unavailable');
-          const created = await createCloudWorkflow(name, context);
-          if (!created.id) throw new Error('Cloud workflow has no ID');
-          doiTabId = created.id;
-          doiCloudTabId = created.id;
-          addCloudWorkflow(created);
-        } catch (error) {
-          toast.info(
-            t('doiFlow.localDraftTitle'),
-            { id: 'doi-local-draft', message: t('doiFlow.localDraftHint') },
-          );
-          throw error;
-        }
-      },
-      addLocalTab: (name) => {
-        doiPhase = 'creating-local-tab';
-        doiTabId = addWorkflow({
-          id: createWorkflowId(),
-          version: '2.0',
-          app: 'bionodulo',
-          name,
-          description: '',
-          nodes: [],
-          edges: [],
-          groups: [],
-          outputs: {},
-          parameters: [],
-        });
-      },
-      renameActive: (name) => {
-        doiPhase = 'building';
-        updateWorkflow(targetIndex(), { name });
-      },
-      getWorkflow: () => workflowsStateRef.current[targetIndex()],
-      setWorkflow: (updater) => setWorkflow(targetIndex(), updater),
-      persistWorkflow: async () => {
-        doiPhase = 'saving';
-        const target = workflowsStateRef.current[targetIndex()];
-        if (!doiCloudTabId) return;
-        if (!target || target.id !== doiCloudTabId) throw new Error('DOI workflow tab is unavailable');
-        await saveCloudWorkflowNow(target);
-      },
-      fitView: () => {
-        requestAnimationFrame(() => requestAnimationFrame(() => canvasRef.current?.fitView()));
-      },
-      setUploadRequest: setDoiUploadRequest,
-      onProgress: (line) => {
-        if (!line) {
-          setDoiTelemetry(prev => ({ ...prev, active: false }));
-          return;
-        }
-        // Keep stage lines visible while the outcome callback settles the title.
-        setDoiTelemetry((prev) =>
-          line
-            ? { ...prev, active: true, result: 'running', lines: [...prev.lines, line] }
-            : { ...prev, active: false },
-        );
-      },
-      onAnalysisMetrics: ({ model, inputTokens, outputTokens }) => {
-        setDoiTelemetry(prev => ({
-          ...prev,
-          model: model ?? prev.model,
-          inputTokens: inputTokens ?? prev.inputTokens,
-          outputTokens: outputTokens ?? prev.outputTokens,
-        }));
-      },
-      notify: {
-        loading: (title, id) => toast.loading(title, { id }),
-        success: (title, id, message) => {
-          setDoiTelemetry(prev => ({ ...prev, active: false, result: 'succeeded' }));
-          toast.success(title, { id, message });
-        },
-        info: (title, id, message) => {
-          setDoiTelemetry(prev => ({ ...prev, active: false, result: 'succeeded' }));
-          toast.info(title, { id, message, duration: 8000 });
-        },
-        error: (title, id, message) => {
-          setDoiTelemetry(prev => ({ ...prev, active: false, result: 'failed' }));
-          toast.error(title, { id, message });
-        },
-        dismiss: (id) => {
-          setDoiTelemetry(prev => ({ ...prev, active: false, result: 'cancelled' }));
-          toast.dismiss(id);
-        },
-        guestBanner: () => toast.show({
-          id: 'doi-guest-banner',
-          tone: 'info',
-          dismissible: true,
-          title: t('doiFlow.guestBannerTitle'),
-          message: t('doiFlow.guestBannerMessage'),
-        }),
-      },
-      t,
-    })).catch((error: unknown) => {
-      const tabPresent = Boolean(doiTabId && workflowsStateRef.current.some(wf => wf.id === doiTabId));
-      const reason = error instanceof Error && error.message.startsWith('DOI workflow tab')
-        ? error.message : error instanceof Error ? error.name : 'UnknownError';
-      logError('doi.flow', new Error(`phase=${doiPhase}; reason=${reason}; targetPresent=${tabPresent}`));
-      setDoiUploadRequest(null);
-      setDoiTelemetry(prev => ({ ...prev, active: false, result: 'failed' }));
-      toast.error(
-        t('doiFlow.interruptedTitle'),
-        { id: 'doi-flow', message: t('doiFlow.interruptedHint') },
-      );
-    });
-  }, [editorMode, configResolved, objectInfoLoading, authUser, cloudConfig, cloudRestored, objectInfo, addWorkflow, addCloudWorkflow, openCloudWorkflow, saveCloudWorkflowNow, setWorkflow, updateWorkflow, t]);
+  const doi = useDoiFlow({
+    editorMode, configResolved, catalogueLoaded: !objectInfoLoading, cloudRestored, objectInfo,
+    signedIn: Boolean(authUser), cloudConfig, workflowsRef: workflowsStateRef,
+    addWorkflow, addCloudWorkflow, setWorkflow, updateWorkflow, saveCloudWorkflowNow, canvasRef, t,
+  });
 
   const activeWorkflowId = activeWorkflow.id;
 
@@ -582,7 +428,6 @@ export default function App() {
   useRunQueueBootstrap(hostFeaturesEnabled);
 
   // History and pending edits are invalidated before an owner/document can paint.
-  const canvasRef = useRef<WorkflowCanvasRef>(null);
   const getHistoryViewport = useCallback(() => canvasRef.current?.getViewport(), []);
   const {
     queuePatch: queueHistoryPatch, pushHistory, commitPatch: commitHistoryPatch, isCurrent: isCurrentHistory, undo, redo, canUndo, canRedo,
@@ -1264,7 +1109,7 @@ export default function App() {
       overlays={(
         <>
           {editorMode && <CloudLogPersistence storageKey={cloudLogsKey} />}
-          {doiUploadRequest && <DoiUploadOverlay request={doiUploadRequest} />}
+          {doi.uploadRequest && <DoiUploadOverlay request={doi.uploadRequest} />}
           {collabWanted && (
             <LazySurface name={t('settings.section.collaboration')} onClose={dismissCollabUnit}>
               <CollabLayer
@@ -1357,7 +1202,7 @@ export default function App() {
           />
         </ErrorBoundary>
       )}
-      statusIsland={{ workflow: activeWorkflow, systemStats: hostFeaturesEnabled, doi: doiTelemetry }}
+      statusIsland={{ workflow: activeWorkflow, systemStats: hostFeaturesEnabled, doi: doi.telemetry }}
       console={{ onClearLogs: clearLogs, nodeNames, objectInfo, editorMode }}
       panelHost={panelHost}
       comments={{
