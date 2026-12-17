@@ -1,14 +1,13 @@
-import type { TFunction } from 'i18next';
 import { apiDelete, apiGet, apiPost, ApiError } from '../../api/client';
 import { safeValidateRunsList } from '../../api/validators';
 import { cancelCloudRun } from '../../api/website';
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
-import { confirmDialog } from '../../state/dialogs';
+import i18n from '../../i18n';
+import { confirmDialog, type DialogOptions } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { normalizeNodeStatuses } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
-import type { ConsoleActionCopy } from '../../utils/consoleActionCopy';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
 import { runFeedback } from '../runFeedback/runFeedback';
 import type { CloudRunPollContext } from './pollCloudRun';
@@ -61,12 +60,23 @@ export function runRecordsFromQueueAndHistory(queueData: unknown, historyData: u
 }
 
 type CancelDeps = {
-  consoleActionCopy: ConsoleActionCopy;
   updateRun: (runId: string, patch: Partial<RunRecord>) => void;
 };
 
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** The question before one run is cancelled. */
+export function cancelRunQuestion(run: RunRecord): DialogOptions {
+  return {
+    title: i18n.t('console.actions.cancelRunTitle'),
+    message: i18n.t('console.actions.cancelRunMessage', { name: run.workflow_name || run.run_id }),
+    confirmLabel: i18n.t('console.cancelRun'),
+    tone: 'danger',
+  };
+}
+
 /** Cancels the run where it runs; true when it was cancelled, false (with a message) when that failed. */
-async function requestCancel(run: RunRecord, { consoleActionCopy, updateRun }: CancelDeps): Promise<boolean> {
+async function requestCancel(run: RunRecord, { updateRun }: CancelDeps): Promise<boolean> {
   try {
     if (run.options?.cloud === true) {
       await cancelCloudRun(run.run_id);
@@ -77,7 +87,7 @@ async function requestCancel(run: RunRecord, { consoleActionCopy, updateRun }: C
     return true;
   } catch (err) {
     logError('app.queue.cancel', err);
-    toast.error(consoleActionCopy.error.couldNotCancelRun, { message: err instanceof Error ? err.message : String(err) });
+    toast.error(i18n.t('console.actions.couldNotCancelRun'), { message: errorText(err) });
     return false;
   }
 }
@@ -85,7 +95,7 @@ async function requestCancel(run: RunRecord, { consoleActionCopy, updateRun }: C
 export function createCancelRunHandler(deps: CancelDeps) {
   // `confirm: false` skips the question, for a stop that loses little work.
   return async (run: RunRecord, { confirm = true }: { confirm?: boolean } = {}) => {
-    if (confirm && !await confirmDialog(deps.consoleActionCopy.cancelRunDialog(run))) return;
+    if (confirm && !await confirmDialog(cancelRunQuestion(run))) return;
     if (await requestCancel(run, deps)) runFeedback.onCancelled(run.run_id, run.workflow_name || run.run_id);
   };
 }
@@ -93,16 +103,17 @@ export function createCancelRunHandler(deps: CancelDeps) {
 /**
  * Cancels several runs one after the other, without asking, in the order
  * given, then the runs `later` resolves to (runs admitted after the list was
- * read). Several runs get one message that says how many were cancelled.
+ * read). Several runs get one message that says how many were cancelled and
+ * names `workflowName`, the workflow they are runs of.
  */
-export function createCancelRunsHandler(deps: CancelDeps) {
+export function createCancelRunsHandler(deps: CancelDeps & { workflowName?: string }) {
   const cancelOne = createCancelRunHandler(deps);
   return async (runs: RunRecord[], later?: Promise<RunRecord[]>) => {
     if (runs.length <= 1 && !later) {
       if (runs[0]) await cancelOne(runs[0], { confirm: false });
       return;
     }
-    const done = runFeedback.stopMany(runs.map(run => run.run_id));
+    const done = runFeedback.stopMany(runs.map(run => run.run_id), deps.workflowName);
     const cancelled: Array<{ runId: string; name: string }> = [];
     const cancelAll = async (list: RunRecord[]) => {
       for (const run of list) {
@@ -124,8 +135,7 @@ export function createCancelRunsHandler(deps: CancelDeps) {
   };
 }
 
-export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkflow, pollCloudRun, addWorkflow, editorMode, canvasRef }: {
-  consoleActionCopy: ConsoleActionCopy;
+export function createLoadRunWorkflowHandler({ openCloudWorkflow, pollCloudRun, addWorkflow, editorMode, canvasRef }: {
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
   addWorkflow: (workflow: Workflow) => string;
@@ -135,10 +145,10 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
   return async (run: RunRecord) => {
     try {
       if (run.options?.cloud === true) {
-        if (!run.workflow_id) throw new Error(consoleActionCopy.error.noRunWorkflowSnapshot);
-        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(consoleActionCopy.error.couldNotLoadWorkflow);
+        if (!run.workflow_id) throw new Error(i18n.t('console.actions.noRunWorkflowSnapshot'));
+        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(i18n.t('console.actions.couldNotLoadWorkflow'));
         pollCloudRun(run.run_id, { workflow_id: run.workflow_id, workflow_name: run.workflow_name });
-        toast.success(consoleActionCopy.toast.workflowLoadedFromRun, { message: run.workflow_name });
+        toast.success(i18n.t('console.actions.workflowLoadedFromRun'), { message: run.workflow_name });
         return;
       }
       const data = await apiGet<{ workflow?: Workflow; workflow_name?: string }>(
@@ -146,18 +156,18 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
       );
       const workflow = data.workflow;
       if (!workflow || !Array.isArray(workflow.nodes)) {
-        throw new Error(consoleActionCopy.error.noRunWorkflowSnapshot);
+        throw new Error(i18n.t('console.actions.noRunWorkflowSnapshot'));
       }
       const named: Workflow = {
         ...workflow,
-        name: workflow.name || run.workflow_name || consoleActionCopy.loadedRunWorkflowName(run),
+        name: workflow.name || run.workflow_name || i18n.t('console.actions.loadedRunFallbackName', { runId: run.run_id.slice(0, 8) }),
       };
       const openedId = addWorkflow(withWorkflowId(named, editorMode ? createWorkflowId() : named.id || createWorkflowId()));
-      toast.success(consoleActionCopy.toast.workflowLoadedFromRun, { message: named.name });
+      toast.success(i18n.t('console.actions.workflowLoadedFromRun'), { message: named.name });
       canvasRef.current?.frameWorkflow(openedId);
     } catch (err) {
       logError('app.run.loadWorkflow', err);
-      toast.error(consoleActionCopy.error.couldNotLoadWorkflow, { message: err instanceof Error ? err.message : String(err) });
+      toast.error(i18n.t('console.actions.couldNotLoadWorkflow'), { message: errorText(err) });
     }
   };
 }
@@ -165,22 +175,20 @@ export function createLoadRunWorkflowHandler({ consoleActionCopy, openCloudWorkf
 // Retry is a button of the Runs panel, so the panel is already open. The
 // handler resolves to the id of the run it started, if it started one (a
 // cloud run's retry opens its workflow instead).
-export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, pollCloudRun, t }: {
-  consoleActionCopy: ConsoleActionCopy;
+export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun }: {
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
-  t: TFunction;
 }) {
   return async (run: RunRecord): Promise<string | undefined> => {
     try {
       if (run.options?.cloud === true) {
-        if (!run.workflow_id) throw new Error(consoleActionCopy.error.noRunWorkflowSnapshot);
-        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(consoleActionCopy.error.couldNotLoadWorkflow);
+        if (!run.workflow_id) throw new Error(i18n.t('console.actions.noRunWorkflowSnapshot'));
+        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(i18n.t('console.actions.couldNotLoadWorkflow'));
         pollCloudRun(run.run_id, {
           workflow_id: run.workflow_id, workflow_name: run.workflow_name, start_time: run.start_time,
         });
-        toast.info(t('console.actions.currentWorkflowOpened'), {
-          message: t('console.actions.reviewCurrentWorkflow'),
+        toast.info(i18n.t('console.actions.currentWorkflowOpened'), {
+          message: i18n.t('console.actions.reviewCurrentWorkflow'),
         });
         return undefined;
       }
@@ -192,21 +200,20 @@ export function createRetryRunHandler({ consoleActionCopy, openCloudWorkflow, po
       registerRun(pendingRunRecord({
         run_id: data.run_id,
         workflow_id: run.workflow_id,
-        workflow_name: consoleActionCopy.retryWorkflowName(run),
+        workflow_name: i18n.t('console.actions.retryWorkflowName', { name: run.workflow_name || i18n.t('console.untitledWorkflow') }),
         execution_plan: run.execution_plan ?? [],
       }));
-      toast.success(consoleActionCopy.toast.retryQueued, { message: data.run_id });
+      toast.success(i18n.t('console.actions.retryQueued'), { message: data.run_id });
       return data.run_id;
     } catch (err) {
       logError('app.run.retry', err);
-      toast.error(consoleActionCopy.error.couldNotRetryRun, { message: err instanceof Error ? err.message : String(err) });
+      toast.error(i18n.t('console.actions.couldNotRetryRun'), { message: errorText(err) });
       return undefined;
     }
   };
 }
 
-export function createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }: {
-  consoleActionCopy: ConsoleActionCopy;
+export function createMoveRunHandler({ getRuns, setRuns }: {
   getRuns: () => RunRecord[];
   setRuns: SetRuns;
 }) {
@@ -230,18 +237,22 @@ export function createMoveRunHandler({ consoleActionCopy, getRuns, setRuns }: {
       });
     } catch (err) {
       logError('app.queue.reorder', err);
-      toast.error(consoleActionCopy.error.couldNotReorderQueue, { message: err instanceof Error ? err.message : String(err) });
+      toast.error(i18n.t('console.actions.couldNotReorderQueue'), { message: errorText(err) });
     }
   };
 }
 
-export function createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }: {
-  consoleActionCopy: ConsoleActionCopy;
+export function createClearQueueHandler({ getRuns, setRuns }: {
   getRuns: () => RunRecord[];
   setRuns: SetRuns;
 }) {
   return async () => {
-    const ok = await confirmDialog(consoleActionCopy.clearQueueDialog());
+    const ok = await confirmDialog({
+      title: i18n.t('console.actions.clearQueueTitle'),
+      message: i18n.t('console.actions.clearQueueMessage'),
+      confirmLabel: i18n.t('console.clearQueue'),
+      tone: 'warning',
+    });
     if (!ok) return;
     try {
       await apiPost('/api/queue/clear');
@@ -250,34 +261,37 @@ export function createClearQueueHandler({ consoleActionCopy, getRuns, setRuns }:
         .filter(run => run.status === 'pending' && run.options?.cloud !== true)
         .map(run => run.run_id));
       setRuns(prev => prev.filter(run => run.status !== 'pending'));
-      toast.success(consoleActionCopy.toast.queueCleared);
+      toast.success(i18n.t('console.actions.queueCleared'));
     } catch (err) {
       logError('app.queue.clear', err);
-      toast.error(consoleActionCopy.error.couldNotClearQueue, { message: err instanceof Error ? err.message : String(err) });
+      toast.error(i18n.t('console.actions.couldNotClearQueue'), { message: errorText(err) });
     }
   };
 }
 
-export function createClearHistoryHandler({ consoleActionCopy, setRuns }: {
-  consoleActionCopy: ConsoleActionCopy;
+export function createClearHistoryHandler({ setRuns }: {
   setRuns: SetRuns;
 }) {
   return async () => {
-    const ok = await confirmDialog(consoleActionCopy.clearHistoryDialog());
+    const ok = await confirmDialog({
+      title: i18n.t('console.actions.clearHistoryTitle'),
+      message: i18n.t('console.actions.clearHistoryMessage'),
+      confirmLabel: i18n.t('console.clearHistory'),
+      tone: 'warning',
+    });
     if (!ok) return;
     try {
       await apiPost('/api/history/clear');
       setRuns(prev => prev.filter(run => run.status === 'pending' || run.status === 'running'));
-      toast.success(consoleActionCopy.toast.historyCleared);
+      toast.success(i18n.t('console.actions.historyCleared'));
     } catch (err) {
       logError('app.history.clear', err);
-      toast.error(consoleActionCopy.error.couldNotClearHistory, { message: err instanceof Error ? err.message : String(err) });
+      toast.error(i18n.t('console.actions.couldNotClearHistory'), { message: errorText(err) });
     }
   };
 }
 
-export function createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }: {
-  consoleActionCopy: ConsoleActionCopy;
+export function createDeleteHistoryEntryHandler({ setRuns }: {
   setRuns: SetRuns;
 }) {
   return async (run: RunRecord) => {
@@ -287,7 +301,7 @@ export function createDeleteHistoryEntryHandler({ consoleActionCopy, setRuns }: 
     } catch (err) {
       logError('app.history.delete', err);
       const detail = err instanceof ApiError ? `${err.status} ${err.statusText}` : err instanceof Error ? err.message : String(err);
-      toast.error(consoleActionCopy.error.couldNotDeleteRun, { message: detail });
+      toast.error(i18n.t('console.actions.couldNotDeleteRun'), { message: detail });
     }
   };
 }

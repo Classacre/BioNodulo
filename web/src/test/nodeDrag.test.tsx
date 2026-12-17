@@ -6,7 +6,6 @@ import { carriesNodeType, NODE_DRAG_TYPE, readNodeDrag, startNodeDrag } from '..
 import { createWorkspaceFileDrop } from '../features/canvasInput/workspaceFileDrop';
 import { setCanvasPlacementReader } from '../state/canvasViewport';
 import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
-import type { AppFileActionCopy } from '../utils/appFileActionCopy';
 
 vi.mock('../api/client', () => ({
   apiGet: vi.fn(() => Promise.resolve({ schema_version: 1, total: 0 })),
@@ -100,7 +99,6 @@ describe('dropping a node type on the canvas', () => {
       canvasRef: { current: { screenToFlow: ({ x, y }) => ({ x: x - 100, y: y - 50 }) } },
       activeWorkflowRef: { current: { nodes: [], edges: [] } },
       commitHistoryPatch,
-      appFileActionCopy: { fileTypeFallback: 'file', error: {}, toast: {} } as AppFileActionCopy,
       handleImport: vi.fn(),
     });
     const event = { preventDefault: vi.fn(), clientX: 340, clientY: 270, dataTransfer: transfer };

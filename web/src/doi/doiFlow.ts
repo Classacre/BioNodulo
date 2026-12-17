@@ -1,8 +1,8 @@
 // The DOI→workflow flow: analyse a paper via the website API, then build the
 // suggested workflow LIVE in the editor — summary note first, then each node,
-// then edges — so the visitor watches the graph assemble. React-free: App.tsx
-// supplies the workflow/UI primitives via DoiFlowDeps, which also makes the
-// flow unit-testable with mocked fetches.
+// then edges — so the visitor watches the graph assemble. React-free: the
+// editor (features/doi/useDoiFlow.ts) supplies the workflow/UI primitives via
+// DoiFlowDeps, which also makes the flow unit-testable with mocked fetches.
 import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { matchToolToNodeType, slugify, wireSuggestion, type PlacedNode, type SuggestedConnection, type SuggestedNode } from './nodeMatching';
 import '../i18n/locales/en-surfaces/doiFlow';
@@ -45,12 +45,16 @@ export interface DoiFlowDeps {
   /** Append a local (unsaved) tab and focus it. */
   addLocalTab: (name: string) => void;
   renameActive: (name: string) => void;
-  /** Read the latest active workflow (ref-backed, never stale mid-flow). */
-  getWorkflow: () => Workflow;
+  /** Throws when the flow's tab was closed (it reads the open tabs as they are now). */
+  assertTargetTabOpen: () => void;
   setWorkflow: (updater: (wf: Workflow) => Workflow) => void;
   /** Explicit final save for DB-backed tabs, including if the user changed tabs. */
   persistWorkflow?: () => Promise<void>;
-  fitView: () => void;
+  /**
+   * Frames the flow's tab once the canvas shows the nodes of its next change:
+   * asked for just before the last nodes are added, it frames the finished graph.
+   */
+  frameWorkflow: () => void;
   setUploadRequest: (req: DoiUploadRequest | null) => void;
   /** Append a line to the translucent progress overlay (empty string clears). */
   onProgress: (line: string) => void;
@@ -343,6 +347,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
       TOAST_ID,
       failureHint,
     );
+    deps.frameWorkflow();
     deps.setWorkflow((wf) => ({
       ...wf,
       nodes: [
@@ -355,7 +360,6 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
         ),
       ],
     }));
-    deps.fitView();
     return;
   }
 
@@ -377,6 +381,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
       paperTitle,
     );
     deps.renameActive(paperTitle);
+    deps.frameWorkflow();
     deps.setWorkflow((wf) => ({
       ...wf,
       nodes: [
@@ -391,7 +396,6 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
         ),
       ],
     }));
-    deps.fitView();
     return;
   }
 
@@ -475,13 +479,14 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     await sleep(stageDelay);
   }
 
-  for (const p of planned) {
+  for (const [index, p] of planned.entries()) {
     // Progress text carries the node name: build it directly, not via t().
     deps.onProgress(`${t('doiFlow.stepAdding')} ${p.label}…`);
+    // The links that follow do not move the graph's edges: the last node is where it is framed.
+    if (index === planned.length - 1) deps.frameWorkflow();
     deps.setWorkflow((wf) => ({ ...wf, nodes: [...wf.nodes, p.node] }));
     await sleep(stageDelay);
   }
-  deps.fitView();
 
   if (allEdges.length) {
     progress('doiFlow.stepWiring');
@@ -491,8 +496,7 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
     await sleep(Math.max(150, Math.round(stageDelay * 0.6)));
   }
 
-  deps.fitView();
-  deps.getWorkflow(); // The DOI tab may have been closed during the staged build.
+  deps.assertTargetTabOpen(); // The DOI tab may have been closed during the staged build.
   if (cloudTab) progress('doiFlow.stepSaving');
   try {
     await deps.persistWorkflow?.();

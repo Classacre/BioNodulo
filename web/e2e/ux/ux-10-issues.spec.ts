@@ -1,6 +1,7 @@
 import type { Locator, Page, Request, WebSocketRoute } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
 import { expectInside, expectNoOverlap, expectTextNotClipped, look, resizeTo, VIEWPORTS } from './look';
+import { openedNodeIds } from '../templateNodeIds';
 
 const PKG = 'UX-10';
 
@@ -73,10 +74,7 @@ async function openTemplate(editorHost: EditorHost, page: Page, graph: { nodes: 
   });
   await editorHost.open('/?template=issues');
   await expect(page.locator('.react-flow__node')).toHaveCount(graph.nodes.length);
-  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
-  return Object.fromEntries(graph.nodes.map((node, index) => [
-    node.id, loaded.find(candidate => candidate.startsWith(`${node.type}_`) && candidate.endsWith(`_${index}`)) ?? node.id,
-  ]));
+  return openedNodeIds(page, graph.nodes);
 }
 
 function countRuns(editorHost: EditorHost, answer: (count: number) => object = count => ({ run_id: `r-${count}`, status: 'queued' })) {

@@ -15,7 +15,7 @@ async function shoot(page: Page, state: string) {
 }
 
 // The shipped templates, summarised the way the host's /workflow_templates
-// does, so the gallery and the landing camera are checked on real content.
+// does, so the gallery and the camera a template opens with are checked on real content.
 const TEMPLATES_DIR = new URL('../../../templates/', import.meta.url);
 const UI_ONLY = new Set(['note', 'group']);
 interface ShippedTemplate { summary: Record<string, unknown>; workflow: Record<string, unknown>; png: URL | null }
@@ -54,8 +54,6 @@ const card = (page: Page) => page.locator('.empty-canvas-card');
 const rows = (page: Page) => card(page).locator('.empty-canvas-row');
 const pane = (page: Page) => page.locator('.react-flow__pane');
 const nodes = (page: Page) => page.locator('.react-flow__node');
-const viewportTransform = (page: Page) => page.locator('.react-flow__viewport').evaluate(el => (el as HTMLElement).style.transform);
-const zoomOf = async (page: Page) => Number((await viewportTransform(page)).match(/scale\(([\d.]+)\)/)?.[1]);
 
 async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
@@ -284,17 +282,31 @@ test('the gallery lists the templates that need nothing first and says what the 
   await look(page, PKG, '4-templates-gallery');
 });
 
-/** The note `title` of the open template, once the camera has landed with it wholly on the open canvas. */
-async function expectLandedOnNote(page: Page, title: string) {
-  const note = nodes(page).filter({ has: page.locator('.bio-node-note-body') }).filter({ hasText: title }).first();
-  await expect(note).toBeVisible();
+/**
+ * The open template once the camera has framed it: every one of its `count`
+ * nodes drawn wholly on the canvas no side panel covers, and none under the
+ * zoom buttons, the minimap or the status island.
+ */
+async function expectOpenedWhole(page: Page, count: number) {
+  await expect(nodes(page)).toHaveCount(count);
   await expect.poll(async () => {
-    const [box, area, zoom] = [await note.boundingBox(), await openCanvas(page), await zoomOf(page)];
-    if (!box) return 'not drawn';
-    const inside = box.x >= area.x && box.y >= area.y
-      && box.x + box.width <= area.x + area.width && box.y + box.height <= area.y + area.height;
-    return inside && zoom >= 0.75 ? 'readable' : `zoom ${zoom}, note ${JSON.stringify(box)} in ${JSON.stringify(area)}`;
-  }).toBe('readable');
+    const area = await openCanvas(page);
+    const view = await page.evaluate(() => {
+      const rect = (target: Element) => {
+        const { left, top, right, bottom } = target.getBoundingClientRect();
+        return { left, top, right, bottom };
+      };
+      const overlays = ['.react-flow__controls', '.react-flow__minimap', '.island']
+        .flatMap(selector => Array.from(document.querySelectorAll(selector), found => ({ selector, ...rect(found) })));
+      const shown = Array.from(document.querySelectorAll('.react-flow__node'), node => ({ id: node.getAttribute('data-id'), ...rect(node) }));
+      return { overlays, shown };
+    });
+    const outside = view.shown.filter(b => b.left < area.x - 0.5 || b.top < area.y - 0.5
+      || b.right > area.x + area.width + 0.5 || b.bottom > area.y + area.height + 0.5).map(b => b.id);
+    const under = view.overlays.flatMap(overlay => view.shown.filter(b => b.left < overlay.right && overlay.left < b.right
+      && b.top < overlay.bottom && overlay.top < b.bottom).map(b => `${b.id} under ${overlay.selector}`));
+    return outside.length || under.length ? { outside, under } : 'whole';
+  }).toBe('whole');
 }
 
 async function loadFromGallery(page: Page, name: string) {
@@ -305,39 +317,27 @@ async function loadFromGallery(page: Page, name: string) {
   await expect(gallery).toHaveCount(0);
 }
 
-// The largest template that has a "Notes" node (the others put theirs at the top left too).
-const largestWithNotes = shipped
-  .filter(item => (item.workflow.nodes as Array<{ type: string; ui?: { title?: string } }>)
-    .some(node => node.type === 'note' && node.ui?.title === 'Notes'))
-  .reduce((best, item) => ((item.workflow.nodes as unknown[]).length > (best.workflow.nodes as unknown[]).length ? item : best));
+const nodeCount = (item: ShippedTemplate) => (item.workflow.nodes as unknown[]).length;
+const fastq = shipped.find(item => item.summary.id === 'fastq_qc_pipeline')!;
 
-test('a large template opens on its Notes node, readable', async ({ editorHost, page }) => {
+test('a template opens whole and fitted, clear of the overlays, at both window sizes', async ({ editorHost, page }) => {
   await editorHost.open();
   for (const size of VIEWPORTS) {
     await resizeTo(page, size);
-    await loadFromGallery(page, String(largestWithNotes.summary.name));
-    await expectLandedOnNote(page, 'Notes');
-    await shoot(page, '5-template-landed');
+    await loadFromGallery(page, String(fastq.summary.name));
+    await expectOpenedWhole(page, nodeCount(fastq));
+    await shoot(page, '5-template-opened');
   }
 });
 
-test('the largest template opens on its overview note at 0.75', async ({ editorHost, page }) => {
+test('the largest template opens whole too, also in a small window', async ({ editorHost, page }) => {
   await editorHost.open();
-  // Its eleven notes include one taller than a 700 px window shows at 0.75:
-  // the large window shows it whole, the small one from its top-left corner.
-  await resizeTo(page, VIEWPORTS[0]);
-  await loadFromGallery(page, String(largest.summary.name));
-  await expectLandedOnNote(page, 'Phase Map');
-  await shoot(page, '5-largest-landed');
-
-  await resizeTo(page, VIEWPORTS[1]);
-  await loadFromGallery(page, String(largest.summary.name));
-  const note = nodes(page).filter({ has: page.locator('.bio-node-note-body') }).filter({ hasText: 'Phase Map' }).first();
-  await expect.poll(async () => {
-    const [box, area] = [await note.boundingBox(), await openCanvas(page)];
-    return box ? [Math.round(box.x - area.x), Math.round(box.y - area.y), await zoomOf(page)] : null;
-  }).toEqual([24, 24, 0.75]);
-  await shoot(page, '5-largest-landed');
+  for (const size of VIEWPORTS) {
+    await resizeTo(page, size);
+    await loadFromGallery(page, String(largest.summary.name));
+    await expectOpenedWhole(page, nodeCount(largest));
+    await shoot(page, '5-largest-opened');
+  }
 });
 
 test('?template= opens that template in the blank tab the editor started with and leaves the address bar clean', async ({ editorHost, page }) => {
@@ -346,9 +346,8 @@ test('?template= opens that template in the blank tab the editor started with an
   // Nothing was there to keep, so no empty tab is left beside it, and the template has nothing unsaved.
   await expect(page.locator('.workflow-tabs .wf-tab:not(.wf-tab-scroll):not(.wf-tab-add)')).toHaveCount(1);
   await expect(page.locator('.workflow-tabs .wf-tab-dirty')).toHaveCount(0);
-  await expect(nodes(page).first()).toBeVisible();
+  await expectOpenedWhole(page, nodeCount(fastq));
   await expect.poll(() => new URL(page.url()).search).toBe('');
-  expect(await zoomOf(page)).toBeGreaterThanOrEqual(0.75);
   await expect(card(page)).toHaveCount(0);
 });
 

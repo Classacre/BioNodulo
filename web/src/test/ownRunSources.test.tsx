@@ -20,11 +20,10 @@ import {
 } from '../features/runs/runSubmission';
 import { useQueueMode } from '../hooks/workflow/useQueueMode';
 import { useWorkflowRuntimeArtifacts } from '../hooks/workflow/useWorkflowRuntimeArtifacts';
-import i18n, { setLanguage } from '../i18n';
+import { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { addRun, canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
-import { makeConsoleActionCopy } from '../utils/consoleActionCopy';
 
 const mocks = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn(), cancelCloudRun: vi.fn() }));
 vi.mock('../api/client', async importOriginal => ({
@@ -89,8 +88,6 @@ const listedUnderItsWorkflow = (runId: string) => vi.waitFor(() => {
   expect(getRuns().find(run => run.run_id === runId)?.workflow_id).toBe(workflow.id);
 });
 
-const copy = () => makeConsoleActionCopy(i18n.t.bind(i18n));
-
 interface Source {
   name: string;
   /** Starts the run the way that source does; resolves to its id. */
@@ -144,7 +141,7 @@ const SOURCES: Source[] = [
     start: async () => {
       mocks.apiPost.mockImplementation(async (path: string) => (path.endsWith('/retry') ? { run_id: 'retried' } : {}));
       const failed = { ...pendingRunRecord({ run_id: 'failed-before', workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: [] }), status: 'error' as const };
-      await createRetryRunHandler({ consoleActionCopy: copy(), openCloudWorkflow: async () => true, pollCloudRun: vi.fn(), t: i18n.t.bind(i18n) })(failed);
+      await createRetryRunHandler({ openCloudWorkflow: async () => true, pollCloudRun: vi.fn() })(failed);
       return 'retried';
     },
   },
@@ -153,7 +150,7 @@ const SOURCES: Source[] = [
     start: async () => {
       mocks.apiPost.mockImplementation(async (path: string) => (path.endsWith('/retry') ? { run_id: 'again' } : {}));
       const done = { ...pendingRunRecord({ run_id: 'done-before', workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: [] }), status: 'completed' as const };
-      await createRetryRunHandler({ consoleActionCopy: copy(), openCloudWorkflow: async () => true, pollCloudRun: vi.fn(), t: i18n.t.bind(i18n) })(done);
+      await createRetryRunHandler({ openCloudWorkflow: async () => true, pollCloudRun: vi.fn() })(done);
       return 'again';
     },
   },

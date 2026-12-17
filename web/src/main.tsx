@@ -58,7 +58,8 @@ const languageReady = initialLanguageReady.catch(error => logError('boot.locale'
 
 if (mcpApp) {
   document.documentElement.dataset.mcpApp = 'true';
-  void languageReady.then(() => import('./mcp')).then(() => {
+  // The MCP entry and the language's strings load at once; it waits for the strings before it renders.
+  void Promise.all([import('./mcp'), languageReady]).then(() => {
     preloadErrorReload.started();
     loadWebFonts();
   }).catch(failBoot);

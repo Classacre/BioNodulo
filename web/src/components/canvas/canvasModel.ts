@@ -19,7 +19,8 @@ export interface CanvasHistoryCallbacks {
    * history without groups gets a push before and a push after instead.
    */
   onBeginHistory?: () => void;
-  onEndHistory?: () => void;
+  /** False when the document was no longer the one on screen, so the changes were not taken. */
+  onEndHistory?: () => boolean | void;
 }
 
 export interface GraphNode {
@@ -131,27 +132,6 @@ export interface CanvasActions extends BioNodeActions {
   selectGroupContents: (groupId: string) => void;
 }
 
-/** A node on screen, in flow coordinates, as a frame placement sees it. */
-export interface NodeBox {
-  id: string;
-  type: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** The part of the canvas no docked panel or toast covers, in pixels from its top-left corner. */
-export interface CanvasArea {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-/** Where the camera goes for these nodes; null leaves it to the plain fit. */
-export type FramePlacement = (nodes: NodeBox[], area: CanvasArea) => { x: number; y: number; zoom: number } | null;
-
 /**
  * The canvas's imperative handle. The editor reaches the canvas only through
  * it: commands get it as `CommandContext.canvas`, the shell through a ref.
@@ -160,10 +140,10 @@ export interface WorkflowCanvasRef {
   fitView: (options?: FitViewOptions) => void;
   /**
    * Frame a workflow that is being opened into a tab, once the canvas shows
-   * its nodes measured; a saved camera of that tab does not apply. `place`
-   * chooses the camera instead of fitting every node.
+   * its nodes measured: every node, in the part of the canvas nothing lies
+   * over. A saved camera of that tab does not apply.
    */
-  frameWorkflow: (workflowId: string, place?: FramePlacement) => void;
+  frameWorkflow: (workflowId: string) => void;
   /** Select a node and frame it, keeping clear of the panels over the canvas. */
   focusNode: (nodeId: string) => void;
   /** Move the camera; nothing happens while the view is locked. */

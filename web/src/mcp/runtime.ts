@@ -42,6 +42,14 @@ async function confirmPaidRun(review: PaidRunReview): Promise<boolean> {
   });
 }
 
+/** An approved paid run, by what was asked: the workflow, the compute, the inputs and parameters, the team and its scope. */
+interface ApprovedRun { workflowId: string; request: string; teamId: string; epoch: number }
+
+function runRequestKey(args: Record<string, unknown>): string {
+  const { expectedWorkflowUpdatedAt: _revision, confirmCreditUse: _confirm, ...asked } = args;
+  return JSON.stringify(Object.keys(asked).sort().map(key => [key, asked[key]]));
+}
+
 /** The existing cloud editor's transport. It never stores an account token,
  * sends cookies, patches fetch, or treats a host connection as a local backend. */
 export class McpCloudRuntime {
@@ -53,6 +61,10 @@ export class McpCloudRuntime {
   private runPending = false;
   private scopeEpoch = 0;
   private teamSelection = 0;
+  /** The last paid run the person approved, when the website refused it (409) because the row had moved on. */
+  private refusedRun?: ApprovedRun;
+  /** That run, while the editor submits it once more (see allowResubmission). */
+  private resubmission?: ApprovedRun;
 
   constructor(readonly host: WorkbenchHost, private readonly review = confirmPaidRun) {
     host.onOpen(context => {
@@ -97,6 +109,19 @@ export class McpCloudRuntime {
   }
 
   acceptRevision(id: string, revision: string): void { this.revisions.set(id, revision); }
+
+  /**
+   * The editor submits a run the website refused (409) once more, against the
+   * revision at which the row holds what was to run (api/runs.ts). That is the
+   * same attempt the person approved: the review of the refused submission
+   * covers it, if it asks for the same run, at once, in the same team. Any
+   * other submission is reviewed.
+   */
+  allowResubmission(workflowId: string): void {
+    const refused = this.refusedRun;
+    this.refusedRun = undefined;
+    this.resubmission = refused?.workflowId === workflowId ? refused : undefined;
+  }
 
   /**
    * A saved workflow row as it is stored, read through the app-only transport. The host's get_workflow answers the
@@ -150,11 +175,17 @@ export class McpCloudRuntime {
     if (surface === 'website' && normalized === '/api/runs' && method === 'POST') {
       if (this.runPending) throw new Error('A paid run review or submission is already in progress.');
       this.runPending = true;
+      const resubmission = this.resubmission;
+      this.resubmission = undefined;
+      this.refusedRun = undefined;
       try {
         const args = record(body);
         const id = String(args.workflowId || '');
         const revision = this.revisions.get(id);
         if (!id || !revision || !this.teamId) throw new Error('Save the workflow before reviewing a paid run.');
+        const asked: ApprovedRun = { workflowId: id, request: runRequestKey(args), teamId: this.teamId, epoch };
+        const approved = resubmission !== undefined && resubmission.workflowId === asked.workflowId
+          && resubmission.request === asked.request && resubmission.teamId === asked.teamId && resubmission.epoch === asked.epoch;
         const [balanceReply, estimateReply] = await Promise.all([
           this.call('website', '/api/billing/credits', 'GET'),
           this.call('website', '/api/billing/estimate', 'POST', { resourceProfile: args.resourceProfile, compute: args.compute, customVcpu: args.customVcpu, customMemoryGb: args.customMemoryGb, gpuCount: args.gpuCount }),
@@ -164,12 +195,14 @@ export class McpCloudRuntime {
         if (!(Number(balance.remaining) > 0) || estimate.allowed !== true || !(Number(estimate.creditsPerHour) > 0)
           || !(Number(estimate.vcpu) > 0) || !(Number(estimate.ramGb) > 0))
           throw new Error(String(estimate.error || 'Your plan or credit balance does not allow this cloud run.'));
-        if (!await this.review({ workflowId: id, teamId: this.teamId, remaining: Number(balance.remaining), creditsPerHour: Number(estimate.creditsPerHour), vcpu: Number(estimate.vcpu), ramGb: Number(estimate.ramGb), ...(estimate.gpuCount ? { gpuCount: Number(estimate.gpuCount) } : {}) }))
+        if (!approved && !await this.review({ workflowId: id, teamId: this.teamId, remaining: Number(balance.remaining), creditsPerHour: Number(estimate.creditsPerHour), vcpu: Number(estimate.vcpu), ramGb: Number(estimate.ramGb), ...(estimate.gpuCount ? { gpuCount: Number(estimate.gpuCount) } : {}) }))
           throw new Error('Paid run cancelled. No compute was submitted.');
         if (this.scopeEpoch !== epoch || this.teamId !== destination || this.revisions.get(id) !== revision)
           throw new Error('The saved workflow or team changed during review. Review the current run again; no compute was submitted.');
         if (init.signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');
         reply = await this.call(surface, normalized, method, { ...args, confirmCreditUse: true, expectedWorkflowUpdatedAt: revision });
+        // One resubmission per approval: a resubmission refused again is reviewed if tried again.
+        if (reply.status === 409 && !approved) this.refusedRun = asked;
       } finally { this.runPending = false; }
     } else reply = await this.call(surface, normalized, method, body);
     if (this.scopeEpoch !== epoch || this.teamId !== destination) throw new Error('The cloud destination changed while the request was in progress.');

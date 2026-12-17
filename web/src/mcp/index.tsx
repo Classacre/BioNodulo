@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { initialLanguageReady } from '../i18n';
 import { setSettingsEditorMode } from '../settings/store';
 import { createWorkbenchHost } from './host';
 import { McpCloudRuntime, installMcpRuntime } from './runtime';
@@ -30,6 +31,8 @@ void runtime.connect().then(async config => {
   store.set(cloudConfigAtom, config);
   store.set(requestedWorkflowIdAtom, runtime.initialContext?.workflow_id || null);
   const { default: App } = await import('../App');
+  // The page started loading this language's strings with this module; without them it renders in English.
+  await initialLanguageReady.catch(() => undefined);
   root.render(<App />);
 }).catch(error => {
   bootDone();

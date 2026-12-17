@@ -108,11 +108,11 @@ function makeHarness(fetchImpl: typeof fetch, signedIn = false): Harness {
     renameActive: (name) => {
       wf = { ...wf, name };
     },
-    getWorkflow: () => wf,
+    assertTargetTabOpen: () => {},
     setWorkflow: (updater) => {
       wf = updater(wf);
     },
-    fitView: () => {},
+    frameWorkflow: () => {},
     setUploadRequest: (r) => {
       uploadReq = r;
     },
@@ -166,6 +166,18 @@ describe('runDoiFlow', () => {
     ]);
     expect(h.guestBanner).toHaveBeenCalledOnce();
     expect(h.notices.at(-1)?.kind).toBe('success');
+  });
+
+  it('asks once to frame the tab, just before its last node is added', async () => {
+    const h = makeHarness(async () => jsonResponse(200, ANALYSIS_OK));
+    const nodesWhenAsked: number[] = [];
+    h.deps.frameWorkflow = () => { nodesWhenAsked.push(h.getWf().nodes.length); };
+
+    await runDoiFlow('10.1/x', h.deps);
+
+    // The summary note and the first node were there; the second is the last.
+    expect(nodesWhenAsked).toEqual([2]);
+    expect(h.getWf().nodes).toHaveLength(3);
   });
 
   it('asks for a PDF on closed access, then builds from the upload', async () => {
@@ -435,7 +447,7 @@ describe('runDoiFlow', () => {
 
   it('does not report success if its target tab disappears before completion', async () => {
     const h = makeHarness(async () => jsonResponse(200, ANALYSIS_OK));
-    h.deps.getWorkflow = () => { throw new Error('DOI workflow tab was closed'); };
+    h.deps.assertTargetTabOpen = () => { throw new Error('DOI workflow tab was closed'); };
     await expect(runDoiFlow('10.1/x', h.deps)).rejects.toThrow('DOI workflow tab was closed');
     expect(h.notices.some(notice => notice.kind === 'success')).toBe(false);
   });

@@ -1,6 +1,7 @@
 import type { Page, Request } from '@playwright/test';
 import { expect, test, type EditorHost } from '../fixtures';
 import { look, resizeTo, settled, VIEWPORTS } from './look';
+import { openedNodeIds } from '../templateNodeIds';
 
 const PKG = 'CP-61';
 const [WIDE, NARROW] = VIEWPORTS;
@@ -80,10 +81,7 @@ async function openWorkflow(editorHost: EditorHost, page: Page, key: string): Pr
   await editorHost.open(`/?template=${key}`);
   const workflow = TEMPLATES[key];
   await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
-  const loaded = await page.locator('.react-flow__node[data-id]').evaluateAll(els => els.map(el => el.getAttribute('data-id') ?? ''));
-  return Object.fromEntries(workflow.nodes.map((node, index) => [
-    node.id, loaded.find(candidate => candidate.startsWith(`${node.type}_`) && candidate.endsWith(`_${index}`)) ?? node.id,
-  ]));
+  return openedNodeIds(page, workflow.nodes);
 }
 
 /** Counts the requests an automatic run (and the editor's own check after an edit) sends. */

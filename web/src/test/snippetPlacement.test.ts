@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { findSnippetPlacement, placementBounds, placementOverlaps, snippetNodeSize, type PlacementRect } from '../utils/snippetPlacement';
 import type { NodeMetadata, WorkflowNode } from '../types';
+import { NODE_WIDTH } from '../utils/nodeLayout';
+import { estimateNodeHeight } from '../utils/workflowThumbnail';
 
 const visible = { x: -600, y: -300, width: 1500, height: 1000 };
 const existing = [
@@ -62,6 +64,17 @@ describe('collision-aware snippet placement', () => {
   });
 });
 
+describe('the gap search beside what lies over the view', () => {
+  it('keeps the overlay gap from an overlay and the node gap from nodes', () => {
+    const view = { x: 0, y: 0, width: 400, height: 300 };
+    const overlay = { x: 0, y: 0, width: 400, height: 150 };
+    const size = { width: 100, height: 100 };
+    // The lowest spot in view (176) is 26 px below the overlay: clear by 8, not by the 40 kept between nodes.
+    expect(findSnippetPlacement([], size, view, { overlays: [overlay], overlayGap: 8 })).toMatchObject({ y: 176, needsReveal: false });
+    expect(findSnippetPlacement([], size, view, { overlays: [overlay] }).y).not.toBe(176);
+  });
+});
+
 describe('snippet node bounds', () => {
   const node: WorkflowNode = { id: 'note', type: 'note', position: [0, 0], params: { text: 'A'.repeat(600) } };
 
@@ -77,11 +90,11 @@ describe('snippet node bounds', () => {
     expect(snippetNodeSize(node, undefined, { width: Infinity, height: NaN }).height).toBeGreaterThan(350);
   });
 
-  it('includes visible widgets and ports for unseen ordinary nodes', () => {
+  it('sizes an unseen ordinary node as the editor estimates its body draws it', () => {
     const meta = { id: 'example', input_types: { required: {
       table: { type: 'TABLE', forceInput: true }, text: { type: 'STRING' }, options: { type: 'JSON' },
     } }, return_types: ['STRING'] } as NodeMetadata;
-    expect(snippetNodeSize({ ...node, type: 'example', params: { text: 'Hello', options: '{}' } }, meta).height)
-      .toBeGreaterThanOrEqual(32 + 2 * 22 + 2 * 90);
+    const unseen = { ...node, type: 'example', params: { text: 'Hello', options: '{}' } };
+    expect(snippetNodeSize(unseen, meta)).toEqual({ width: NODE_WIDTH, height: estimateNodeHeight(unseen, meta, []) });
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { refreshRecentThumbnail } from '../../state/recentWorkflows';
-import type { Workflow } from '../../types';
+import type { ObjectInfo, Workflow } from '../../types';
 import { LOCAL_BROWSER_STORAGE_SCOPE, type BrowserStorageScope } from '../../utils/browserStorageScope';
 import { renderRecentThumbnail } from '../../utils/workflowThumbnail';
 
@@ -12,12 +12,14 @@ export const SNAPSHOT_DELAY_MS = 5000;
  * thumbnail in the list of recent workflows. It does not save the workflow;
  * that happens on every change.
  */
-export function useWorkflowSnapshot({ workflow, storageScope = LOCAL_BROWSER_STORAGE_SCOPE }: {
+export function useWorkflowSnapshot({ workflow, storageScope = LOCAL_BROWSER_STORAGE_SCOPE, objectInfo }: {
   workflow: Workflow;
   storageScope?: BrowserStorageScope;
+  /** Colours the nodes of the picture by category, as on the canvas. */
+  objectInfo?: ObjectInfo;
 }): void {
-  const latest = useRef({ storageScope });
-  latest.current = { storageScope };
+  const latest = useRef({ storageScope, objectInfo });
+  latest.current = { storageScope, objectInfo };
   // The workflow as it was when it was last pictured, or first shown.
   const pictured = useRef(workflow);
   const scopeIdentity = storageScope.identity;
@@ -33,7 +35,7 @@ export function useWorkflowSnapshot({ workflow, storageScope = LOCAL_BROWSER_STO
     const timer = setTimeout(() => {
       pictured.current = workflow;
       if (workflow.id && workflow.nodes.length > 0) {
-        const thumbnail = renderRecentThumbnail(workflow);
+        const thumbnail = renderRecentThumbnail(workflow, latest.current.objectInfo);
         if (thumbnail) {
           refreshRecentThumbnail(workflow.id, thumbnail, { name: workflow.name, nodeCount: workflow.nodes.length },
             latest.current.storageScope);

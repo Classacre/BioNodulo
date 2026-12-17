@@ -1,5 +1,6 @@
 import type { NodeMetadata, WorkflowNode } from '../types';
-import { getInteractiveWidgetEntries, NODE_HEADER_H, NODE_NOTE_WIDTH, NODE_PIN_H, NODE_WIDTH } from './nodeLayout';
+import { NODE_NOTE_WIDTH, NODE_WIDTH } from './nodeLayout';
+import { estimateNodeHeight } from './workflowThumbnail';
 
 export interface PlacementRect { x: number; y: number; width: number; height: number }
 export interface PlacementSize { width: number; height: number }
@@ -8,27 +9,16 @@ const GAP = 40;
 const positive = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 
-/** Live unscaled measurements win; unseen library nodes need a conservative size. */
+/**
+ * A node's size: as React Flow measured it, else as the editor estimates the
+ * node body draws it (estimateNodeHeight), at its stored or default width.
+ */
 export function snippetNodeSize(node: WorkflowNode, meta?: NodeMetadata, measured?: PlacementSize): PlacementSize {
   if (measured && Number.isFinite(measured.width) && Number.isFinite(measured.height)
     && measured.width > 0 && measured.height > 0) return measured;
   if (node.type === 'reroute') return { width: 20, height: 20 };
   const width = positive(node.ui?.width, node.type === 'note' ? NODE_NOTE_WIDTH : NODE_WIDTH);
-  if (node.ui?.collapsed) return { width, height: NODE_HEADER_H };
-  if (typeof node.ui?.height === 'number' && Number.isFinite(node.ui.height) && node.ui.height > 0) {
-    return { width, height: node.ui.height };
-  }
-  if (node.type === 'note') {
-    const columns = Math.max(1, Math.floor((width - 16) / 7));
-    const lines = String(node.params?.text ?? '').split('\n')
-      .reduce((count, line) => count + Math.max(1, Math.ceil(line.length / columns)), 0);
-    return { width, height: NODE_HEADER_H + 16 + lines * 20 };
-  }
-  const inputs = { ...meta?.input_types?.required, ...meta?.input_types?.optional };
-  const widgets = meta ? getInteractiveWidgetEntries(meta, node.params) : Object.keys(node.params).map(key => ({ key }));
-  const widgetKeys = new Set(widgets.map(entry => entry.key));
-  const ports = Object.keys(inputs).filter(key => !widgetKeys.has(key)).length + (meta?.return_types?.length ?? 1);
-  return { width, height: NODE_HEADER_H + 24 + ports * NODE_PIN_H + widgets.length * 90 };
+  return { width, height: estimateNodeHeight(node, meta ?? null, []) };
 }
 
 export function placementBounds(rects: PlacementRect[]): PlacementRect {
@@ -44,8 +34,19 @@ export function placementOverlaps(a: PlacementRect, b: PlacementRect, gap = GAP)
     && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
 }
 
+export interface SnippetPlacementOptions {
+  /** What lies over the view (the minimap, the zoom buttons): kept `overlayGap` away from, not the gap between nodes. */
+  overlays?: readonly PlacementRect[];
+  overlayGap?: number;
+}
+
 /** Search nearby visible gaps, then fall back outside the graph and reveal it. */
-export function findSnippetPlacement(existing: PlacementRect[], snippet: PlacementSize, visible: PlacementRect): {
+export function findSnippetPlacement(
+  existing: PlacementRect[],
+  snippet: PlacementSize,
+  visible: PlacementRect,
+  { overlays = [], overlayGap = GAP }: SnippetPlacementOptions = {},
+): {
   x: number; y: number; needsReveal: boolean;
 } {
   const marginX = Math.min(24, visible.width / 4);
@@ -81,7 +82,8 @@ export function findSnippetPlacement(existing: PlacementRect[], snippet: Placeme
   const fits = (rect: PlacementRect) => rect.x >= inner.x && rect.y >= inner.y
     && rect.x + rect.width <= inner.x + inner.width && rect.y + rect.height <= inner.y + inner.height;
   const at = (position: { x: number; y: number }): PlacementRect => ({ ...position, width: snippet.width, height: snippet.height });
-  const free = candidates.filter(candidate => !existing.some(rect => placementOverlaps(at(candidate), rect)));
+  const free = candidates.filter(candidate => !existing.some(rect => placementOverlaps(at(candidate), rect))
+    && !overlays.some(rect => placementOverlaps(at(candidate), rect, overlayGap)));
   free.sort((a, b) => Number(fits(at(b))) - Number(fits(at(a))) || distance(a) - distance(b));
   const position = free[0] ?? ideal;
   return { ...position, needsReveal: !fits(at(position)) };

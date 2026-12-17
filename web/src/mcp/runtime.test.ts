@@ -62,6 +62,63 @@ describe('Full cloud app MCP transport', () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0][1]?.body).toMatchObject({ confirmCreditUse: true, expectedWorkflowUpdatedAt: row.updatedAt });
   });
+  it('lets the review of a run the website refused (409) cover its one resubmission, and nothing else', async () => {
+    const review = vi.fn(async () => true);
+    const { runtime, tool } = fixture(review);
+    await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
+    const answers = [409, 200, 409, 409];
+    tool.mockImplementation(async (name: string, args: RecordValue = {}) => {
+      if (name !== 'cloud_editor_request') throw new Error(`Unexpected tool ${name}`);
+      if (args.path === '/api/runs') {
+        const status = answers.shift()!;
+        return { status, content_type: 'application/json', body: status === 200 ? { success: true, data: { runId: 'run' } } : { success: false } };
+      }
+      const body = args.path === '/api/billing/credits' ? { remaining: 10 } : { allowed: true, creditsPerHour: 5, vcpu: 1, ramGb: 4 };
+      return { status: 200, content_type: 'application/json', body };
+    });
+    const submit = (compute = { vcpu: 1, ramGb: 4 }) => runtime.request('website', '/runs', {
+      method: 'POST', body: JSON.stringify({ workflowId: 'workflow', compute, expectedWorkflowUpdatedAt: 'any' }),
+    });
+    const sent = () => tool.mock.calls.filter(([, args]) => args?.path === '/api/runs').map(([, args]) => args?.body);
+
+    expect((await submit()).status).toBe(409);
+    // The editor re-reads the row, finds what was to run at a newer revision and submits once more.
+    runtime.acceptRevision('workflow', '2026-10-01T02:00:00Z');
+    runtime.allowResubmission('workflow');
+    expect((await submit()).status).toBe(200);
+    expect(review).toHaveBeenCalledOnce();
+    expect(sent()[1]).toMatchObject({ confirmCreditUse: true, expectedWorkflowUpdatedAt: '2026-10-01T02:00:00Z' });
+
+    // A later press is a new attempt; so is a resubmission that asks for other compute.
+    expect((await submit()).status).toBe(409);
+    expect(review).toHaveBeenCalledTimes(2);
+    runtime.allowResubmission('workflow');
+    expect((await submit({ vcpu: 4, ramGb: 16 })).status).toBe(409);
+    expect(review).toHaveBeenCalledTimes(3);
+    expect(sent()).toHaveLength(4);
+  });
+  it('reviews a submission the editor did not mark as a resubmission, and a second resubmission', async () => {
+    const review = vi.fn(async () => true);
+    const { runtime, tool } = fixture(review);
+    await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
+    tool.mockImplementation(async (name: string, args: RecordValue = {}) => {
+      if (name !== 'cloud_editor_request') throw new Error(`Unexpected tool ${name}`);
+      if (args.path === '/api/runs') return { status: 409, content_type: 'application/json', body: { success: false } };
+      const body = args.path === '/api/billing/credits' ? { remaining: 10 } : { allowed: true, creditsPerHour: 5, vcpu: 1, ramGb: 4 };
+      return { status: 200, content_type: 'application/json', body };
+    });
+    const submit = () => runtime.request('website', '/runs', { method: 'POST', body: JSON.stringify({ workflowId: 'workflow' }) });
+
+    await submit();
+    await submit();
+    expect(review).toHaveBeenCalledTimes(2);
+    runtime.allowResubmission('workflow');
+    await submit();
+    expect(review).toHaveBeenCalledTimes(2);
+    runtime.allowResubmission('workflow');
+    await submit();
+    expect(review).toHaveBeenCalledTimes(3);
+  });
   it('forwards GPU compute to the cost estimate and shows the GPU count in review', async () => {
     const review = vi.fn(async () => true);
     const { runtime, tool } = fixture(review);

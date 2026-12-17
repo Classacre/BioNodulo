@@ -20,6 +20,8 @@ export interface CanvasPlacementReader {
   visibleRect(): PlacementRect | null;
   /** The nodes of the level on screen as flow rectangles, measured where React Flow has measured them. */
   occupiedRects(): PlacementRect[];
+  /** The minimap and the zoom buttons over the view, as flow rectangles; none when left out. */
+  overlayRects?(): PlacementRect[];
   /** The snap grid in flow units while snapping is on, else null. */
   snapGrid(): number | null;
 }

@@ -1,12 +1,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { useState } from 'react';
 import type { Node as RFNode } from '@xyflow/react';
+import { getDefaultStore } from 'jotai';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   addNodesToActiveWorkflow, createNodeFromMeta, requestNodeSelection, useNodeSelectionRequest,
 } from '../features/canvasInput/createNode';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { setCanvasPlacementReader, type CanvasPlacementReader } from '../state/canvasViewport';
+import { enterSubgraphAtom, resetSubgraphNavAtom } from '../state/subgraphNav';
 import type { NodeMetadata, Workflow } from '../types';
 import { newNodeSize } from '../features/canvasInput/placement';
 import { placementOverlaps, type PlacementRect } from '../utils/snippetPlacement';
@@ -31,6 +33,7 @@ function canvas(occupied: PlacementRect[] = [], grid: number | null = null): Can
 afterEach(() => {
   setCanvasPlacementReader(null);
   requestNodeSelection([]);
+  getDefaultStore().set(resetSubgraphNavAtom);
 });
 
 describe('createNodeFromMeta', () => {
@@ -71,6 +74,28 @@ describe('createNodeFromMeta', () => {
     expect(placementOverlaps(placed[0], placed[1])).toBe(false);
     expect(placementOverlaps(placed[1], placed[2])).toBe(false);
     expect(placementOverlaps(placed[0], placed[2])).toBe(false);
+  });
+});
+
+describe('a new node and the overlays of the view', () => {
+  // Where the second of three adds at the middle of the view would go.
+  const minimap = { x: 960, y: 400, width: 150, height: 160 };
+  const reader = (occupied: PlacementRect[]): CanvasPlacementReader => ({ ...canvas(occupied), overlayRects: () => [minimap] });
+
+  it('put where there is room, keeps clear of the minimap', () => {
+    const occupied: PlacementRect[] = [];
+    setCanvasPlacementReader(reader(occupied));
+    for (let add = 0; add < 3; add += 1) {
+      const node = createNodeFromMeta(trim);
+      const rect = { x: node.position[0], y: node.position[1], ...newNodeSize(node, trim) };
+      expect(placementOverlaps(rect, minimap, 0), JSON.stringify(rect)).toBe(false);
+      occupied.push(rect);
+    }
+  });
+
+  it('asked for at a point, stays there even beside the minimap', () => {
+    setCanvasPlacementReader(reader([]));
+    expect(createNodeFromMeta(trim, { position: { x: 900, y: 420 } }).position).toEqual([900, 420]);
   });
 });
 
@@ -142,6 +167,46 @@ describe('addNodesToActiveWorkflow', () => {
     act(() => result.current.history.undo());
     expect(result.current.workflow.nodes.map(n => n.id)).toEqual(['reads']);
     expect(result.current.workflow.edges).toEqual([]);
+  });
+
+  it('adds to the subgraph on screen, in the frame of that level, and selects the node by its name there', () => {
+    const inner: Workflow['nodes'] = [
+      { id: 'frame', type: 'group', position: [0, 0], params: {}, ui: { title: 'Inside', width: 900, height: 700 } },
+      { id: 'step', type: 'input_fastq', position: [40, 60], params: {} },
+    ];
+    const workflow: Workflow = {
+      ...graph(),
+      nodes: [...graph().nodes, { id: 'sub', type: 'subgraph', position: [600, 0], params: { workflow: { nodes: inner, edges: [] } } }],
+    };
+    getDefaultStore().set(enterSubgraphAtom, { owner: 'wf', level: { nodeId: 'sub', title: 'Sub' } });
+    const { result } = renderHook(() => {
+      const [nodes, setNodes] = useState<RFNode[]>([]);
+      useNodeSelectionRequest(nodes, setNodes);
+      return { nodes, setNodes };
+    });
+    let committed: Partial<Workflow> = {};
+    const node = createNodeFromMeta(trim, { position: { x: 300, y: 300 }, select: true });
+
+    act(() => {
+      expect(addNodesToActiveWorkflow({
+        activeWorkflowRef: { current: workflow }, commitHistoryPatch: patch => { committed = patch; return true; },
+      }, [node])).toBe(true);
+    });
+
+    // The top level is as it was; the node is inside the subgraph, in its frame.
+    expect(committed.nodes!.map(n => n.id)).toEqual(['reads', 'sub']);
+    const level = (committed.nodes![1].params.workflow as Workflow).nodes;
+    expect(level.map(n => [n.id, n.parentId])).toEqual([['frame', undefined], ['step', undefined], [node.id, 'frame']]);
+    act(() => result.current.setNodes([{ id: `sub.${node.id}`, position: { x: 0, y: 0 }, data: {} }]));
+    expect(result.current.nodes.map(n => n.selected)).toEqual([true]);
+  });
+
+  it('adds to the top level when the subgraph that was open is gone', () => {
+    getDefaultStore().set(enterSubgraphAtom, { owner: 'wf', level: { nodeId: 'removed', title: 'Gone' } });
+    let committed: Partial<Workflow> = {};
+    const node = createNodeFromMeta(trim, { position: { x: 300, y: 300 } });
+    addNodesToActiveWorkflow({ activeWorkflowRef: { current: graph() }, commitHistoryPatch: patch => { committed = patch; return true; } }, [node]);
+    expect(committed.nodes!.map(n => n.id)).toEqual(['reads', node.id]);
   });
 
   it('reports a document that is no longer open', () => {

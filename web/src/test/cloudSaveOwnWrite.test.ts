@@ -455,6 +455,22 @@ describe('a run does not write a workflow that has no unsaved change', () => {
     expect(queue.getStates()).toEqual({});
   });
 
+  it('inside an MCP host, marks that second submission as part of the attempt the person reviewed', async () => {
+    const runtime = { allowResubmission: vi.fn(), acceptRevision: vi.fn() };
+    installMcpRuntime(runtime as unknown as McpCloudRuntime);
+    try {
+      const { queue, run } = editor();
+      queue.trackServerRow(loaded, START);
+      site.saveElsewhere(loaded);
+
+      await run(loaded);
+      expect(runtime.allowResubmission).toHaveBeenCalledExactlyOnceWith('wf');
+      expect(site.runs.map(entry => entry.status)).toEqual([409, 200]);
+    } finally {
+      installMcpRuntime(undefined);
+    }
+  });
+
   it('refuses a run from a tab that does not hold what the row holds now, and puts the tab in conflict', async () => {
     const { queue, documents, run } = editor();
     queue.trackServerRow(loaded, START);

@@ -3,7 +3,7 @@ import {
 } from 'react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
-import { CloudRunSubmissionError } from '../../api/website';
+import { CloudRunSubmissionError, cloudWriteContext } from '../../api/website';
 import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
 import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
 import { foreignContent, noteForeignContent } from '../../features/runs/foreignContent';
@@ -470,7 +470,7 @@ export function useWorkflow() {
       // A desktop workflow has no cloud row of its own, so the desktop
       // remembers which row it created for it, and writes it for every run.
       persist: editorMode ? persistForRun : async target => ({ id: await persistRunOnCloudTarget(
-        target, accountId && teamId ? { expectedUserId: accountId, expectedTeamId: teamId } : null, runTargetsKey) }),
+        target, cloudWriteContext(accountId, teamId), runTargetsKey) }),
       currentRevision: editorMode ? revisionForRun : undefined,
     }).catch(noteGone);
   }, [editorMode, queue, persistForRun, revisionForRun, accountId, teamId, runTargetsKey]);

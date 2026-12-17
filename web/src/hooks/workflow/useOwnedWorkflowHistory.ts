@@ -67,12 +67,18 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
     if (isCurrent()) session.push(viewport);
   }, [isCurrent, session, viewport]);
 
-  /** Several changes as one step: everything queued between begin and end. */
+  /**
+   * Several changes as one step: everything queued between begin and end.
+   * End answers false when the document is no longer the one on screen, so
+   * the changes made since begin were not taken.
+   */
   const begin = useCallback(() => {
     if (isCurrent()) session.begin(viewport);
   }, [isCurrent, session, viewport]);
-  const end = useCallback(() => {
-    if (isCurrent()) session.end(viewport);
+  const end = useCallback((): boolean => {
+    if (!isCurrent()) return false;
+    session.end(viewport);
+    return true;
   }, [isCurrent, session, viewport]);
 
   const commitPatch = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges' | 'groups' | 'parameters'>>): boolean => {

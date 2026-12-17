@@ -421,12 +421,15 @@ export function recheckGraph(workflow: Workflow, objectInfo: ObjectInfo): Issue[
   return issues;
 }
 
-/** Asks the backend for the host check again, as after installing one of its programs. */
-export async function recheckHostStatus(): Promise<void> {
+/**
+ * Reads the host check into the list: at start, and with `refresh` after one
+ * of its programs was installed, when the backend checks again.
+ */
+export async function refreshHostStatus({ refresh = false }: { refresh?: boolean } = {}): Promise<void> {
   try {
-    const result = safeValidateHostStatus(await apiGet<unknown>('/api/host_status?refresh=true'));
+    const result = safeValidateHostStatus(await apiGet<unknown>(refresh ? '/api/host_status?refresh=true' : '/api/host_status'));
     if (result.ok) store.set(hostStatusAtom, result.value as HostStatus);
-    else logError('host_status.recheck.validate', result.error);
+    else logError('host_status.validate', result.error);
   } catch {
     /* offline: the list keeps what it had */
   }

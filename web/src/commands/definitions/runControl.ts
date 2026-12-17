@@ -1,7 +1,6 @@
 import { getDefaultStore } from 'jotai';
-import type { TFunction } from 'i18next';
 import i18n from '../../i18n';
-import { createCancelRunsHandler } from '../../features/runs/runActions';
+import { cancelRunQuestion, createCancelRunsHandler } from '../../features/runs/runActions';
 import { environmentInstallAtom } from '../../hooks/workflow/useDependencyInstall';
 import { ownRunIdsAtom } from '../../features/runs/runOwnership';
 import { activeRunAtom, activeRunsOfWorkflow } from '../../features/runs/runProgress';
@@ -10,7 +9,6 @@ import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { confirmDialog } from '../../state/dialogs';
 import { canvasRunScopeAtom, getRuns, updateRun } from '../../state/runs';
 import type { RunRecord } from '../../types';
-import { makeConsoleActionCopy } from '../../utils/consoleActionCopy';
 import { canSubmitRun, getCommandContext, type CommandContext } from '../context';
 import type { Command } from '../registry';
 
@@ -98,19 +96,24 @@ export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   const workflowId = active.workflow_id;
   const ownActive = () => activeRunsOfWorkflow(getRuns(), workflowId, store.get(ownRunIdsAtom));
   const runs = ownActive();
-  const copy = makeConsoleActionCopy(i18n.t.bind(i18n) as TFunction);
+  // The runs of a batch are named after their place in it; the question and the message are about all of them.
+  const workflowName = store.get(canvasRunScopeAtom).workflow?.name || active.workflow_name || active.run_id;
   const asking = runs.find(run => runningLong(run, now));
   if (asking) {
     const count = runs.length + runsLeftToSend(workflowId);
-    // The runs of a batch are named after their place in it; the question is about all of them.
-    const name = store.get(canvasRunScopeAtom).workflow?.name || asking.workflow_name || asking.run_id;
-    if (!await confirmDialog(count > 1 ? copy.cancelRunsDialog(count, name) : copy.cancelRunDialog(asking))) return;
+    const question = count > 1 ? {
+      title: i18n.t('console.actions.cancelRunsTitle'),
+      message: i18n.t('console.actions.cancelRunsMessage', { count, name: workflowName }),
+      confirmLabel: i18n.t('console.actions.cancelRunsConfirm'),
+      tone: 'danger' as const,
+    } : cancelRunQuestion(asking);
+    if (!await confirmDialog(question)) return;
   }
   const sent = haltSubmission(workflowId);
   const first = ownActive();
   const firstIds = new Set(first.map(run => run.run_id));
   const later = sent?.then(() => stopOrder(ownActive().filter(run => !firstIds.has(run.run_id))));
-  await createCancelRunsHandler({ consoleActionCopy: copy, updateRun })(stopOrder(first), later);
+  await createCancelRunsHandler({ updateRun, workflowName })(stopOrder(first), later);
 }
 
 /** A press of Run on the open workflow is out with no run yet: it waits for its tools to be installed. */

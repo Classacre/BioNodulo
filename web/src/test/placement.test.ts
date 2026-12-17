@@ -123,6 +123,69 @@ describe('the canvas placement reader', () => {
     expect(reader.visibleRect()).toEqual({ x: 600, y: 0, width: 1200, height: 1200 });
   });
 
+  it('sees the minimap and the zoom buttons over the view, and a new node does not land under them', () => {
+    const element = host();
+    const overlay = (className: string, box: { left: number; top: number; width: number; height: number }) => {
+      const child = document.createElement('div');
+      child.className = className;
+      child.getBoundingClientRect = () => ({ ...box, right: box.left + box.width, bottom: box.top + box.height }) as DOMRect;
+      element.append(child);
+    };
+    overlay('react-flow__minimap', { left: 900, top: 500, width: 180, height: 130 });
+    overlay('react-flow__controls', { left: 110, top: 520, width: 30, height: 120 });
+    const reader = createCanvasPlacementReader({
+      host: () => element, screenToFlow: ({ x, y }) => ({ x: x - 100, y: y - 50 }),
+      nodes: () => [], objectInfo: () => ({}), measured: () => undefined, snapGrid: () => null,
+    });
+
+    const overlays = reader.overlayRects!();
+    expect(overlays).toEqual([
+      { x: 800, y: 450, width: 180, height: 130 },
+      { x: 10, y: 470, width: 30, height: 120 },
+    ]);
+    expect(reader.occupiedRects()).toEqual([]);
+    // Three adds at the bottom right of the view keep clear of the minimap, and stay in view.
+    const visibleRect = reader.visibleRect()!;
+    const placed: PlacementRect[] = [];
+    for (let add = 0; add < 3; add += 1) {
+      placed.push(rectAt(findFreePosition({ x: 560, y: 400 }, size, placed, visibleRect, { overlays })));
+    }
+    for (const rect of placed) {
+      expect(intersects(rect, overlays[0]), JSON.stringify(rect)).toBe(false);
+      expect(rect.y + rect.height <= visibleRect.y + visibleRect.height && rect.y >= visibleRect.y, JSON.stringify(rect)).toBe(true);
+    }
+  });
+
+  it('finds the gap beside an overlay when stepping finds none, as at 1024 px with the Nodes panel open', () => {
+    // Measured live: the view right of the panel, the minimap, and a Debug node 140 high in the middle of the view.
+    const view: PlacementRect = { x: 340, y: 0, width: 620, height: 570 };
+    const minimap = { x: 794, y: 495, width: 152, height: 114 };
+    const node = { width: 220, height: 140 };
+    const drawn: PlacementRect[] = [{ x: 540, y: 215, ...node }];
+    for (let add = 0; add < 2; add += 1) {
+      drawn.push({ ...findFreePosition({ x: 540, y: 215 }, node, drawn, view, { overlays: [minimap] }), ...node });
+    }
+    for (const [index, rect] of drawn.entries()) {
+      expect(rect.y >= view.y && rect.y + rect.height <= view.y + view.height, JSON.stringify(rect)).toBe(true);
+      expect(intersects(rect, minimap), JSON.stringify(rect)).toBe(false);
+      for (const other of drawn.slice(index + 1)) expect(intersects(rect, other), JSON.stringify([rect, other])).toBe(false);
+    }
+  });
+
+  it('comes close to an overlay, as to the edge of the view, rather than leave the view', () => {
+    const narrow: PlacementRect = { x: 0, y: 0, width: 620, height: 560 };
+    const minimap = { x: 454, y: 452, width: 150, height: 108 };
+    const placed: PlacementRect[] = [];
+    for (let add = 0; add < 3; add += 1) {
+      placed.push(rectAt(findFreePosition({ x: 200, y: 190 }, size, placed, narrow, { overlays: [minimap] })));
+    }
+    expect(placed[1]).toMatchObject({ x: 200, y: 190 + size.height + NODE_GAP });
+    for (const rect of placed) {
+      expect(intersects(rect, minimap), JSON.stringify(rect)).toBe(false);
+      expect(rect.y >= narrow.y && rect.y + rect.height <= narrow.y + narrow.height, JSON.stringify(rect)).toBe(true);
+    }
+  });
+
   it('counts every node but a group frame as taken, at its measured size where there is one', () => {
     const reader = createCanvasPlacementReader({
       host: () => null, screenToFlow: point => point, nodes: () => nodes, objectInfo: () => ({}),
@@ -164,8 +227,8 @@ describe('the size of a node not drawn yet', () => {
     expect(newNodeSize(node(debug), debug).height).toBe(estimateNodeHeight(node(debug), debug, []));
   });
 
-  it('is smaller than the allowance snippet placement makes for whole groups, and sized as drawn for notes and resized nodes', () => {
-    expect(newNodeSize(node(debug), debug).height).toBeLessThan(snippetNodeSize(node(debug), debug).height);
+  it('is the size snippet placement gives a node it has not measured, and sized as drawn for notes and resized nodes', () => {
+    expect(snippetNodeSize(node(debug), debug)).toEqual(newNodeSize(node(debug), debug));
     const note = { id: 'note', display_name: 'Note', category: 'utils', visual_only: true } as NodeMetadata;
     expect(newNodeSize(node(note), note)).toEqual({ width: NODE_NOTE_WIDTH, height: estimateNodeHeight(node(note), note, []) });
     expect(newNodeSize(node(debug, { width: 300, height: 500 }), debug)).toEqual({ width: 300, height: 500 });

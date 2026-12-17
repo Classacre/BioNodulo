@@ -156,6 +156,15 @@ describe('the clipboard', () => {
     }
   });
 
+  it('reads no copy with a node a paste cannot place, and leaves out a link that is not one', () => {
+    const [first] = payload.nodes;
+    for (const node of [{ ...first, position: undefined }, { ...first, position: [1, 'x'] }, { ...first, id: 7 }, { ...first, params: null }, null]) {
+      expect(parseClipboardText(JSON.stringify({ bionodulo: { ...payload, nodes: [node, ...payload.nodes.slice(1)] } }))).toBeNull();
+    }
+    const text = JSON.stringify({ bionodulo: { ...payload, edges: [...payload.edges, { from: 'a' }, null] } });
+    expect(parseClipboardText(text)!.edges).toEqual(payload.edges);
+  });
+
   it('leaves out a link from outside that is not a link', () => {
     const withIncoming = serializeSelection(nodes, edges, ['a'], { sizeOf: size })!;
     const text = JSON.stringify({ bionodulo: { ...withIncoming, incoming: [...withIncoming.incoming, { from: 'source' }, null, { ...withIncoming.incoming[0], fromType: 3 }] } });

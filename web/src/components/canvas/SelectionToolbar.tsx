@@ -8,7 +8,7 @@
 // selection when there is no room above, or when above it would cover a
 // frame's title being renamed.
 import '../../styles/ux/selection.css';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -137,8 +137,22 @@ function PlacedButtons({ selectedIds, label, children }: { selectedIds: readonly
   return <div ref={ref} role="toolbar" aria-label={label} className="selection-toolbar-buttons">{children}</div>;
 }
 
-function SelectionToolbar({ selectedIds, dragging, onColor, onMore }: SelectionToolbarProps) {
+/**
+ * The selection as React Flow holds it now. The canvas hands the toolbar the
+ * selection from onSelectionChange, which React Flow calls in an effect a
+ * render later: a node it no longer has selected is left out, so a click on
+ * a frame never shows, for a render, the buttons of what was selected before.
+ */
+function useSelectedNow(handed: readonly string[]): string[] {
+  const key = handed.join('\n');
+  const selectedKey = useStore(useCallback((state: ReactFlowState) => key.split('\n')
+    .filter(id => state.nodeLookup.get(id)?.selected).join('\n'), [key]));
+  return useMemo(() => (selectedKey ? selectedKey.split('\n') : []), [selectedKey]);
+}
+
+function SelectionToolbar({ selectedIds: handed, dragging, onColor, onMore }: SelectionToolbarProps) {
   const { t } = useTranslation();
+  const selectedIds = useSelectedNow(handed);
   const boxDrawn = useStore(selectionBoxDrawn);
   const renaming = useTitleEditing(selectedIds);
   const inspectorShown = useAtomValue(inspectorShownAtom);

@@ -180,12 +180,22 @@ const isRect = (value: unknown): value is PlacementRect => {
   return Boolean(rect) && [rect!.x, rect!.y, rect!.width, rect!.height].every(Number.isFinite);
 };
 
-const isIncomingLink = (value: unknown): value is IncomingLink => {
-  const link = value as IncomingLink | null;
-  return Boolean(link) && typeof link!.from?.node === 'string' && typeof link!.from.output === 'string'
-    && typeof link!.to?.node === 'string' && typeof link!.to.input === 'string'
-    && (link!.fromType === undefined || typeof link!.fromType === 'string');
+// A copied node and link as serializeSelection writes them: what a paste reads of them.
+const isNode = (value: unknown): value is WorkflowNode => {
+  const node = value as WorkflowNode | null;
+  return typeof node === 'object' && node !== null && typeof node.id === 'string' && typeof node.type === 'string'
+    && Array.isArray(node.position) && node.position.length === 2 && node.position.every(Number.isFinite)
+    && typeof node.params === 'object' && node.params !== null;
 };
+
+const isLink = (value: unknown): value is WorkflowEdge => {
+  const link = value as WorkflowEdge | null;
+  return Boolean(link) && typeof link!.from?.node === 'string' && typeof link!.from.output === 'string'
+    && typeof link!.to?.node === 'string' && typeof link!.to.input === 'string';
+};
+
+const isIncomingLink = (value: unknown): value is IncomingLink => isLink(value)
+  && ((value as IncomingLink).fromType === undefined || typeof (value as IncomingLink).fromType === 'string');
 
 /** The payload in a clipboard text, or null for any other text. */
 export function parseClipboardText(text: string | null | undefined): ClipboardPayload | null {
@@ -194,12 +204,16 @@ export function parseClipboardText(text: string | null | undefined): ClipboardPa
     const payload = (JSON.parse(text) as { bionodulo?: Partial<ClipboardPayload> } | null)?.bionodulo;
     if (!payload || payload.v !== 1 || payload.kind !== CLIPBOARD_KIND) return null;
     if (!Array.isArray(payload.nodes) || !payload.nodes.length || !Array.isArray(payload.edges)) return null;
-    if (!isRect(payload.bbox)) return null;
-    // A link from outside, or a cut's ports, that is not one is left out rather than failing the paste.
+    // Nodes the paste cannot place are not a copy this editor made.
+    if (!payload.nodes.every(isNode) || !isRect(payload.bbox)) return null;
+    // A link, a link from outside or a cut's ports that is not one is left out rather than failing the paste.
     const { boundary: _boundary, ...rest } = payload;
     const boundary = parseCutBoundary(payload.boundary);
     return {
-      ...rest, incoming: Array.isArray(payload.incoming) ? payload.incoming.filter(isIncomingLink) : [], ...(boundary ? { boundary } : {}),
+      ...rest,
+      edges: payload.edges.filter(isLink),
+      incoming: Array.isArray(payload.incoming) ? payload.incoming.filter(isIncomingLink) : [],
+      ...(boundary ? { boundary } : {}),
     } as ClipboardPayload;
   } catch {
     return null;

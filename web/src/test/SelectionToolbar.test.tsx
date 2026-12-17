@@ -133,6 +133,30 @@ describe('the selection toolbar while something is dragged', () => {
     };
   }
 
+  it('shows nothing of a selection React Flow no longer holds, as for the render after a click on a frame', async () => {
+    const canvas = { actions: {} as CanvasActions, getSelectedNodeIds: () => ['g'] } as unknown as WorkflowCanvasRef;
+    const commands = installTestCommands({ canvas, hasSelection: true });
+    onTestFinished(commands.dispose);
+    const nodes = (selected: string): RFNode[] => ['a', 'g'].map((id, index) => ({
+      id, type: 'bio', position: { x: index * 300, y: 0 }, selected: id === selected, data: { g: graph(id) },
+    }));
+    const view = (selected: string, handed: string[]) => (
+      <ReactFlowProvider>
+        <ReactFlow nodes={nodes(selected)} nodeTypes={{ bio: () => <div>node</div> }}>
+          <SelectionToolbar selectedIds={handed} dragging={false} onColor={vi.fn()} onMore={vi.fn()} />
+        </ReactFlow>
+      </ReactFlowProvider>
+    );
+    const { rerender } = render(view('a', ['a']));
+    await waitFor(() => expect(toolbars()).toHaveLength(1));
+
+    // React Flow has the frame selected; the canvas still hands the node selected before.
+    rerender(view('g', ['a']));
+    await waitFor(() => expect(toolbars()).toHaveLength(0));
+    rerender(view('g', ['g']));
+    await waitFor(() => expect(toolbars()).toHaveLength(1));
+  });
+
   it('steps aside while nodes are dragged and comes back when they are dropped', async () => {
     const canvas = { actions: {} as CanvasActions, getSelectedNodeIds: () => ['a'] } as unknown as WorkflowCanvasRef;
     const commands = installTestCommands({ canvas, hasSelection: true });

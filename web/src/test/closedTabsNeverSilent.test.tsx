@@ -43,7 +43,7 @@ async function tick(milliseconds = 0) {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 }
 
-/** What App.tsx lends the close flow in a local editor; "Save a copy" downloads, which is recorded here. */
+/** What the shell's tab actions lend the close flow in a local editor; "Save a copy" downloads, which is recorded here. */
 function closeHost(result: { current: ReturnType<typeof useWorkflow> }, scope: BrowserStorageScope, copies: string[] = []): TabCloseHost {
   return {
     workflows: result.current.workflows,
