@@ -124,9 +124,7 @@ export function useSelectionEdits({
     const place = (payload: ClipboardPayload, desired: FlowPoint, withIncoming: boolean): WorkflowNode[] => {
       const reader = getCanvasPlacementReader();
       const size = { width: payload.bbox.width, height: payload.bbox.height };
-      const at = reader
-        ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
-        : desired;
+      const at = reader ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid() }) : desired;
       const made = instantiate(payload, at, { withIncoming, prefix: prefix(), canLink });
       const ids = made.nodes.map(node => node.id);
       const added = new Set(ids);

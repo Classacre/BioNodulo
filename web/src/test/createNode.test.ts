@@ -77,6 +77,28 @@ describe('createNodeFromMeta', () => {
   });
 });
 
+describe('a new node and the overlays of the view', () => {
+  // Where the second of three adds at the middle of the view would go.
+  const minimap = { x: 960, y: 400, width: 150, height: 160 };
+  const reader = (occupied: PlacementRect[]): CanvasPlacementReader => ({ ...canvas(occupied), overlayRects: () => [minimap] });
+
+  it('put where there is room, keeps clear of the minimap', () => {
+    const occupied: PlacementRect[] = [];
+    setCanvasPlacementReader(reader(occupied));
+    for (let add = 0; add < 3; add += 1) {
+      const node = createNodeFromMeta(trim);
+      const rect = { x: node.position[0], y: node.position[1], ...newNodeSize(node, trim) };
+      expect(placementOverlaps(rect, minimap, 0), JSON.stringify(rect)).toBe(false);
+      occupied.push(rect);
+    }
+  });
+
+  it('asked for at a point, stays there even beside the minimap', () => {
+    setCanvasPlacementReader(reader([]));
+    expect(createNodeFromMeta(trim, { position: { x: 900, y: 420 } }).position).toEqual([900, 420]);
+  });
+});
+
 describe('selecting a new node', () => {
   const rfNode = (id: string, selected = false): RFNode => ({ id, position: { x: 0, y: 0 }, data: {}, selected });
 

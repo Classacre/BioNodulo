@@ -64,8 +64,11 @@ export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOption
     desired = { x: x - size.width / 2, y: y - Math.min(size.height / 2, CENTRE_LIFT) };
   }
   const reader = getCanvasPlacementReader();
+  // A node put where there is room keeps clear of the minimap and the zoom buttons. One asked for at a point (a
+  // drop, Quick Add) only steps aside from other nodes, as a paste does: the person chose the point.
+  const overlays = options.position ? [] : reader?.overlayRects?.();
   const placed = reader
-    ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
+    ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays })
     : { x: Math.round(desired.x), y: Math.round(desired.y) };
   node.position = [placed.x, placed.y];
   if (options.select) requestNodeSelection([node.id]);
