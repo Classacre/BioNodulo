@@ -1,7 +1,7 @@
 // What a person does to the workflow tabs themselves: a new tab, rename,
 // duplicate, reorder, save (Ctrl+S), close and reopen. The close flow and the
 // export formats a saved copy is written in load on first use.
-import { useCallback } from 'react';
+import { useMemo, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { foreignContent } from '../features/runs/foreignContent';
 import { getClosedTabs, type ClosedTab } from '../features/workflow/closedTabs';
@@ -46,106 +46,125 @@ export interface TabActionsHost {
   t: TFunction;
 }
 
-export function useTabActions({
-  editorMode, workflowsRef, storageScope, saveStateOf, isCloudRow, markSaved, saveCloudWorkflowNow, retryCloudSave, saveAsCopy,
-  addTab, newCloudWorkflow, addWorkflow, updateWorkflow, reorderWorkflows, closeTabs, reopenTabs, t,
-}: TabActionsHost) {
-  const newTab = createNewWorkflowTab({ editorMode, newCloudWorkflow, addTab });
+/** What the tab actions hand out. Each keeps its identity for the life of the editor and acts on the tabs as they are when it is called. */
+export interface TabActions {
+  newTab: () => void;
+  renameTab: (index: number, name: string) => void;
+  duplicateTab: (index: number) => void;
+  reorderTabs: (from: number, to: number) => void;
+  /** Ctrl+S for one tab. */
+  saveTab: (id: string) => Promise<void>;
+  closeTabs: (ids: readonly string[]) => Promise<void>;
+  /** The newest closed tab, or the remembered entry with this key. */
+  reopenClosedTab: (key?: string) => Promise<void>;
+}
 
-  const renameTab = useCallback((index: number, name: string) => {
-    updateWorkflow(index, { name });
-  }, [updateWorkflow]);
+export function useTabActions(input: TabActionsHost): TabActions {
+  const latest = useRef(input);
+  latest.current = input;
+  return useMemo(() => {
+    const newTab = () => createNewWorkflowTab(latest.current)();
 
-  const duplicateTab = useCallback((index: number) => {
-    const wf = workflowsRef.current[index];
-    if (!wf) return;
-    const copyId = addWorkflow(duplicateWorkflow(wf, createWorkflowId(), wf.name || t('common.untitled')), { distinctName: true });
-    foreignContent.copy(wf.id, copyId);
-  }, [workflowsRef, addWorkflow, t]);
-
-  const reorderTabs = useCallback((from: number, to: number) => {
-    reorderWorkflows(from, to);
-  }, [reorderWorkflows]);
-
-  // Ctrl+S: the local editor stores every tab as it is edited, so a person
-  // asking to save gets a file; the cloud editor saves the row now.
-  const saveLocalCopy = useCallback(async (wf: Workflow) => {
-    workflowDocuments.flush();
-    const { downloadWorkflowJson } = await import('../features/export/exportSpecs');
-    const filename = downloadWorkflowJson(wf);
-    markSaved(wf);
-    toast.success(t('workflowTabs.savedCopy', { name: filename }));
-  }, [markSaved, t]);
-  const saveLocalCopies = useCallback(async (wfs: readonly Workflow[]) => {
-    workflowDocuments.flush();
-    const { downloadWorkflowsArchive } = await import('../features/export/exportSpecs');
-    const filename = downloadWorkflowsArchive(wfs);
-    wfs.forEach(markSaved);
-    toast.success(t('workflowTabs.savedCopy', { name: filename }));
-  }, [markSaved, t]);
-  const saveTab = useCallback(async (id: string) => {
-    const wf = workflowsRef.current.find(open => open.id === id);
-    if (!wf) return;
-    if (!editorMode) {
-      await saveLocalCopy(wf);
-      return;
-    }
-    // What a save cannot do now is said instead: nobody is signed in, or
-    // the row was overtaken or deleted (its tab menu has the way out).
-    const state = saveStateOf(id);
-    if (state === 'signedOut' || state === 'conflict' || state === 'gone') {
-      toast.warning(t(state === 'signedOut' ? 'workflowTabs.save.signedOut'
-        : state === 'conflict' ? 'workflowTabs.save.conflict' : 'workflowTabs.save.gone'));
-      return;
-    }
-    // A draft whose row is not there yet is created now.
-    if (!isCloudRow(id)) {
-      retryCloudSave(id);
-      return;
-    }
-    try {
-      await saveCloudWorkflowNow(wf);
-      toast.success(t('workflowTabs.savedToCloud'));
-    } catch (error) {
-      toast.error(t('cloudSave.failedTitle'), { message: error instanceof Error ? error.message : String(error) });
-    }
-  }, [editorMode, workflowsRef, saveLocalCopy, saveStateOf, isCloudRow, retryCloudSave, saveCloudWorkflowNow, t]);
-
-  // Every way of closing tabs (tab strip, its context menu, the palette and
-  // the keys) closes a tab whose work is stored without a question, asks once
-  // per batch about the others, and remembers what it closed. A local tab
-  // that waits for its write is written; anything this browser cannot keep
-  // once closed is kept as a downloaded copy.
-  const closeTabsAsked = async (ids: readonly string[]) => {
-    const kept = keptAsDownload(editorMode);
-    const host: TabCloseHost = {
-      workflows: workflowsRef.current,
-      scope: storageScope,
-      t,
-      cloud: editorMode,
-      saveStateOf,
-      isCloudRow,
-      save: async (wf, state, unkept) => {
-        if (kept(state, unkept)) await saveLocalCopy(wf);
-        else if (!editorMode) workflowDocuments.flush();
-        else if (state === 'conflict' || state === 'gone') await saveAsCopy(wf.id);
-        else if (state !== 'signedOut') await saveCloudWorkflowNow(wf);
-      },
-      keptAsDownload: kept,
-      saveCopies: saveLocalCopies,
-      close: closeTabs,
-      reopen: reopenTabs,
+    const renameTab = (index: number, name: string) => {
+      latest.current.updateWorkflow(index, { name });
     };
-    const { closeWorkflowTabs } = await import('../features/workflow/closeTabs');
-    await closeWorkflowTabs(ids, host);
-  };
-  const reopenClosedTab = async (key?: string) => {
-    const closed = getClosedTabs(storageScope);
-    const entry = key ? closed.find(candidate => candidate.key === key) : closed[0];
-    if (!entry) return;
-    const { takeClosedTabs } = await import('../features/workflow/closedTabWrites');
-    await reopenTabs(takeClosedTabs([entry.key], storageScope));
-  };
 
-  return { newTab, renameTab, duplicateTab, reorderTabs, saveTab, closeTabs: closeTabsAsked, reopenClosedTab };
+    const duplicateTab = (index: number) => {
+      const { workflowsRef, addWorkflow, t } = latest.current;
+      const wf = workflowsRef.current[index];
+      if (!wf) return;
+      const copyId = addWorkflow(duplicateWorkflow(wf, createWorkflowId(), wf.name || t('common.untitled')), { distinctName: true });
+      foreignContent.copy(wf.id, copyId);
+    };
+
+    const reorderTabs = (from: number, to: number) => {
+      latest.current.reorderWorkflows(from, to);
+    };
+
+    // Ctrl+S: the local editor stores every tab as it is edited, so a person
+    // asking to save gets a file; the cloud editor saves the row now.
+    const saveLocalCopy = async (wf: Workflow) => {
+      workflowDocuments.flush();
+      const { downloadWorkflowJson } = await import('../features/export/exportSpecs');
+      const filename = downloadWorkflowJson(wf);
+      latest.current.markSaved(wf);
+      toast.success(latest.current.t('workflowTabs.savedCopy', { name: filename }));
+    };
+    const saveLocalCopies = async (wfs: readonly Workflow[]) => {
+      workflowDocuments.flush();
+      const { downloadWorkflowsArchive } = await import('../features/export/exportSpecs');
+      const filename = downloadWorkflowsArchive(wfs);
+      wfs.forEach(latest.current.markSaved);
+      toast.success(latest.current.t('workflowTabs.savedCopy', { name: filename }));
+    };
+    const saveTab = async (id: string) => {
+      const { editorMode, workflowsRef, saveStateOf, isCloudRow, retryCloudSave, saveCloudWorkflowNow, t } = latest.current;
+      const wf = workflowsRef.current.find(open => open.id === id);
+      if (!wf) return;
+      if (!editorMode) {
+        await saveLocalCopy(wf);
+        return;
+      }
+      // What a save cannot do now is said instead: nobody is signed in, or
+      // the row was overtaken or deleted (its tab menu has the way out).
+      const state = saveStateOf(id);
+      if (state === 'signedOut' || state === 'conflict' || state === 'gone') {
+        toast.warning(t(state === 'signedOut' ? 'workflowTabs.save.signedOut'
+          : state === 'conflict' ? 'workflowTabs.save.conflict' : 'workflowTabs.save.gone'));
+        return;
+      }
+      // A draft whose row is not there yet is created now.
+      if (!isCloudRow(id)) {
+        retryCloudSave(id);
+        return;
+      }
+      try {
+        await saveCloudWorkflowNow(wf);
+        toast.success(t('workflowTabs.savedToCloud'));
+      } catch (error) {
+        toast.error(t('cloudSave.failedTitle'), { message: error instanceof Error ? error.message : String(error) });
+      }
+    };
+
+    // Every way of closing tabs (tab strip, its context menu, the palette and
+    // the keys) closes a tab whose work is stored without a question, asks once
+    // per batch about the others, and remembers what it closed. A local tab
+    // that waits for its write is written; anything this browser cannot keep
+    // once closed is kept as a downloaded copy. The close flow is read once its
+    // code is there, so an edit made while it loads is part of what it closes.
+    const closeTabs = async (ids: readonly string[]) => {
+      const { closeWorkflowTabs } = await import('../features/workflow/closeTabs');
+      const now = latest.current;
+      const kept = keptAsDownload(now.editorMode);
+      const host: TabCloseHost = {
+        workflows: now.workflowsRef.current,
+        scope: now.storageScope,
+        t: now.t,
+        cloud: now.editorMode,
+        saveStateOf: now.saveStateOf,
+        isCloudRow: now.isCloudRow,
+        save: async (wf, state, unkept) => {
+          if (kept(state, unkept)) await saveLocalCopy(wf);
+          else if (!now.editorMode) workflowDocuments.flush();
+          else if (state === 'conflict' || state === 'gone') await now.saveAsCopy(wf.id);
+          else if (state !== 'signedOut') await now.saveCloudWorkflowNow(wf);
+        },
+        keptAsDownload: kept,
+        saveCopies: saveLocalCopies,
+        close: now.closeTabs,
+        reopen: now.reopenTabs,
+      };
+      await closeWorkflowTabs(ids, host);
+    };
+    const reopenClosedTab = async (key?: string) => {
+      const { storageScope, reopenTabs } = latest.current;
+      const closed = getClosedTabs(storageScope);
+      const entry = key ? closed.find(candidate => candidate.key === key) : closed[0];
+      if (!entry) return;
+      const { takeClosedTabs } = await import('../features/workflow/closedTabWrites');
+      await reopenTabs(takeClosedTabs([entry.key], storageScope));
+    };
+
+    return { newTab, renameTab, duplicateTab, reorderTabs, saveTab, closeTabs, reopenClosedTab };
+  }, []);
 }

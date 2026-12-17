@@ -12,14 +12,18 @@ export interface StartupToastsInput {
   retryRegistryRestore: () => void;
   catalogueError: unknown;
   refreshCatalogue: () => unknown;
-  /** The hosted editor could not load its cloud workflows. */
-  cloudLoadFailed: boolean;
+  /**
+   * Which failure of the hosted editor to load its cloud workflows is in
+   * effect, 0 for none. Another number is another failure: it is said again
+   * even when the message of an earlier one was dismissed.
+   */
+  cloudLoadFailure: number;
   newCloudWorkflow: () => unknown;
   t: TFunction;
 }
 
 export function useStartupToasts({
-  registryRestoreFailures, retryRegistryRestore, catalogueError, refreshCatalogue, cloudLoadFailed, newCloudWorkflow, t,
+  registryRestoreFailures, retryRegistryRestore, catalogueError, refreshCatalogue, cloudLoadFailure, newCloudWorkflow, t,
 }: StartupToastsInput): void {
   useEffect(() => {
     const failedIds = Object.keys(registryRestoreFailures);
@@ -68,7 +72,7 @@ export function useStartupToasts({
   }, [catalogueError, refreshCatalogue, t]);
 
   useEffect(() => {
-    if (!cloudLoadFailed) {
+    if (!cloudLoadFailure) {
       toast.dismiss('cloud-workflow-load-error');
       return;
     }
@@ -78,5 +82,5 @@ export function useStartupToasts({
       message: t('cloudSave.loadFailedMessage'),
       actions: [{ label: t('cloudSave.newWorkflow'), onClick: () => void newCloudWorkflow(), dismiss: true }],
     });
-  }, [cloudLoadFailed, newCloudWorkflow, t]);
+  }, [cloudLoadFailure, newCloudWorkflow, t]);
 }

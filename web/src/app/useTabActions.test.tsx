@@ -7,6 +7,9 @@ import { toast } from '../state/notifications';
 import { LOCAL_BROWSER_STORAGE_SCOPE } from '../utils/browserStorageScope';
 import { keptAsDownload, useTabActions, type TabActionsHost } from './useTabActions';
 
+const closeFlow = vi.hoisted(() => ({ closeWorkflowTabs: vi.fn(async () => undefined) }));
+vi.mock('../features/workflow/closeTabs', () => closeFlow);
+
 const t = ((key: string) => key) as unknown as TFunction;
 const tab = (id: string, name = id): OpenWorkflow => ({ id, name, app: 'bionodulo', version: '2.0', nodes: [], edges: [], groups: [], outputs: {} });
 
@@ -74,4 +77,34 @@ describe('the tab actions', () => {
     expect(props.updateWorkflow).toHaveBeenCalledExactlyOnceWith(1, { name: 'Beta' });
     expect(props.reorderWorkflows).toHaveBeenCalledExactlyOnceWith(0, 1);
   });
+
+  it('keep their identity from one render to the next, and act on the tabs as they are when called', () => {
+    const first = host();
+    const { result, rerender } = renderHook((props: TabActionsHost) => useTabActions(props), { initialProps: first });
+    const actions = result.current;
+    const next = host();
+    rerender(next);
+
+    expect(result.current).toBe(actions);
+    act(() => result.current.renameTab(0, 'Renamed'));
+    expect(first.updateWorkflow).not.toHaveBeenCalled();
+    expect(next.updateWorkflow).toHaveBeenCalledExactlyOnceWith(0, { name: 'Renamed' });
+  });
+
+  it('close the tabs as they are once the close flow has loaded, with an edit made while it loaded', async () => {
+    const props = host();
+    const { result } = renderHook(() => useTabActions(props));
+    let closing!: Promise<void>;
+    act(() => { closing = result.current.closeTabs(['a']); });
+    // An edit lands while the close flow's code is on its way.
+    const edited = [{ ...tab('a', 'Alpha'), nodes: [{ id: 'n', type: 'note', position: [0, 0] as [number, number], params: {} }] }, tab('b')];
+    props.workflowsRef.current = edited;
+    await act(async () => { await closing; });
+
+    expect(closeFlow.closeWorkflowTabs).toHaveBeenCalledOnce();
+    const [ids, closeHost] = closeFlow.closeWorkflowTabs.mock.calls[0] as unknown as [string[], { workflows: OpenWorkflow[] }];
+    expect(ids).toEqual(['a']);
+    expect(closeHost.workflows).toBe(edited);
+  });
 });
+

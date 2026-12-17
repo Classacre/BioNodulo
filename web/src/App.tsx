@@ -135,7 +135,7 @@ export default function App() {
   useCollabBackendSwitch();
   useStartupToasts({
     registryRestoreFailures, retryRegistryRestore, catalogueError: objectInfoError, refreshCatalogue: refreshObjectInfo,
-    cloudLoadFailed: editorMode && Boolean(cloudLoadError), newCloudWorkflow, t,
+    cloudLoadFailure: editorMode ? cloudLoadError : 0, newCloudWorkflow, t,
   });
   const boot = useBootSequence({
     settingsReady, catalogueLoaded: !objectInfoLoading, configResolved, editorMode, cloudRestored, hostFeaturesEnabled,
