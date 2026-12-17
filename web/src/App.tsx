@@ -134,7 +134,10 @@ export default function App() {
     registryRestoreFailures, retryRegistryRestore, catalogueError: objectInfoError, refreshCatalogue: refreshObjectInfo,
     cloudLoadFailed: editorMode && Boolean(cloudLoadError), newCloudWorkflow, t,
   });
-  useBootSequence({ settingsReady, catalogueLoaded: !objectInfoLoading, hostFeaturesEnabled, authUserId: authUser?.id, t });
+  const boot = useBootSequence({
+    settingsReady, catalogueLoaded: !objectInfoLoading, configResolved, editorMode, cloudRestored, hostFeaturesEnabled,
+    authUserId: authUser?.id, t,
+  });
 
   const canvasRef = useRef<WorkflowCanvasRef>(null);
   // The open tabs as they are now, for work that outlives a render.
@@ -396,7 +399,7 @@ export default function App() {
   const handleDeleteHistoryEntry = useMemo(() => createDeleteHistoryEntryHandler({ setRuns }), []);
 
   const templates = useTemplateActions({
-    editorMode, linkReady: settingsReady && configResolved && (!editorMode || cloudRestored), objectInfo,
+    editorMode, linkReady: settingsReady && boot.openTabsKnown, objectInfo,
     workflowsRef: workflowsStateRef, activeWorkflowRef, dirtyIdsRef, activeIndex, activeWorkflowId, collabSessionActive,
     storageScope: browserStorageScope, storageOwner: browserStorageOwnership, storageOwnerRef: browserStorageScopeRef,
     setWorkflow, addWorkflow, setActiveIndex, canvasRef, t,
@@ -667,7 +670,7 @@ export default function App() {
       }}
       onCanvasDragOver={canvasDragOver}
       onCanvasDrop={createWorkspaceFileDrop({ objectInfo, canvasRef, ...addTarget, handleImport: templates.importWorkflow })}
-      canvasEmpty={activeWorkflow.nodes.length === 0 && configResolved && (!editorMode || cloudRestored)}
+      canvasEmpty={activeWorkflow.nodes.length === 0 && boot.openTabsKnown}
       canvas={(
         // A node render bug costs the canvas, not the open tabs and their
         // unsaved edits; switching tabs retries.

@@ -23,6 +23,11 @@ type ListenToShell = (event: string, handler: (event: UpdateEvent) => void) => P
 export interface BootSequenceInput {
   settingsReady: boolean;
   catalogueLoaded: boolean;
+  /** /api/config has answered (or its fallback is in place). */
+  configResolved: boolean;
+  editorMode: boolean;
+  /** The hosted editor has restored the person's cloud tabs. */
+  cloudRestored: boolean;
   /**
    * The configuration is known and names this editor's own host (not the
    * hosted editor, and not a guest of someone else's host, who is refused
@@ -34,7 +39,19 @@ export interface BootSequenceInput {
   t: TFunction;
 }
 
-export function useBootSequence({ settingsReady, catalogueLoaded, hostFeaturesEnabled, authUserId, t }: BootSequenceInput): void {
+/** How far the start has come, for what waits on it. */
+export interface BootState {
+  /**
+   * The open tabs are the person's: the configuration is known and, in the
+   * hosted editor, the cloud tabs are restored. Until then an empty canvas
+   * is not yet an empty workflow, and a template link waits.
+   */
+  openTabsKnown: boolean;
+}
+
+export function useBootSequence({
+  settingsReady, catalogueLoaded, configResolved, editorMode, cloudRestored, hostFeaturesEnabled, authUserId, t,
+}: BootSequenceInput): BootState {
   // The boot screen (index.html) moves on as the settings and the catalogue
   // settle (both do even offline, so it never hangs on the backend).
   const bootDoneRef = useRef(false);
@@ -94,4 +111,6 @@ export function useBootSequence({ settingsReady, catalogueLoaded, hostFeaturesEn
     });
     return closeEvents;
   }, [authUserId, hostFeaturesEnabled]);
+
+  return { openTabsKnown: configResolved && (!editorMode || cloudRestored) };
 }

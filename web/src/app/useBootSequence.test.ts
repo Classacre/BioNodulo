@@ -17,7 +17,8 @@ vi.mock('../features/runs/useRunQueueBootstrap', () => ({ useRunQueueBootstrap: 
 
 const t = ((key: string) => key) as unknown as TFunction;
 const input = (patch: Partial<BootSequenceInput> = {}): BootSequenceInput => ({
-  settingsReady: false, catalogueLoaded: false, hostFeaturesEnabled: false, authUserId: undefined, t, ...patch,
+  settingsReady: false, catalogueLoaded: false, configResolved: false, editorMode: false, cloudRestored: false,
+  hostFeaturesEnabled: false, authUserId: undefined, t, ...patch,
 });
 type Shell = { event?: { listen?: (event: string, handler: (event: { payload: { available: boolean; version?: string } }) => void) => Promise<() => void> } };
 const setShell = (shell: Shell | undefined) => { (window as unknown as { __TAURI__?: Shell }).__TAURI__ = shell; };
@@ -58,6 +59,17 @@ describe('the start of the editor', () => {
     expect(mocks.offerUpdateOnStartup).toHaveBeenCalledOnce();
     unmount();
     expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it('knows the open tabs once the configuration is in and, hosted, the cloud tabs are restored', () => {
+    const { result, rerender } = renderHook((props: BootSequenceInput) => useBootSequence(props), { initialProps: input() });
+    expect(result.current.openTabsKnown).toBe(false);
+    rerender(input({ configResolved: true }));
+    expect(result.current.openTabsKnown).toBe(true);
+    rerender(input({ configResolved: true, editorMode: true }));
+    expect(result.current.openTabsKnown).toBe(false);
+    rerender(input({ configResolved: true, editorMode: true, cloudRestored: true }));
+    expect(result.current.openTabsKnown).toBe(true);
   });
 
   it('asks nothing about updates outside the desktop shell', () => {
