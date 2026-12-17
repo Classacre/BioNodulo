@@ -66,6 +66,7 @@ import { createNewWorkflowTab } from './features/workflow/newWorkflowTab';
 import { useWorkflowSnapshot } from './features/workflow/useWorkflowSnapshot';
 import { useViewportPerTab } from './features/viewport/useViewportPerTab';
 import { useDoiFlow } from './features/doi/useDoiFlow';
+import { useMcpHostBridge } from './features/mcpHost/useMcpHostBridge';
 import {
   toggleAIDrawer,
   openNodeSearch,
@@ -82,18 +83,16 @@ import { appWebSocketUrl } from './utils/appBase';
 import { closeEvents, connectEvents } from './api/events';
 import { setLogs } from './state/logs';
 import { nodeNamingKey, nodeNamingsOf, nodeTitle } from './utils/runDisplay';
-import { addRun, canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
+import { canvasRunScopeAtom, getRuns, latestRunAtom, setRuns, updateRun } from './state/runs';
 import { runFeedback } from './features/runFeedback/runFeedback';
 import { logTelemetry } from './state/telemetry';
 import { getToken } from './auth/authStorage';
 import { isTunnelGuest, useEditorIdentity } from './auth/identity';
 import { cloudInviteSessionAtom } from './auth/inviteSession';
 import { apiGet, ApiError } from './api/client';
-import { getCloudRun } from './api/website';
-import { mapCloudRunStatus, deriveCloudNodeStatuses, buildCloudNodeStatuses } from './utils/cloudRunStatus';
 import { safeValidateHostStatus } from './api/validators';
 import { getLocalTemplateWorkflow } from './localTemplates';
-import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from './state/appAtoms';
+import { authUserAtom } from './state/appAtoms';
 import {
   collabRoom, collabRoomIdAtom, useCollabBackendSwitch, useCollabUnit, useCollabWanted,
 } from './state/collabSession';
@@ -103,8 +102,6 @@ import { openModal } from './features/modals/modalRegistry';
 import { landingViewport } from './features/templates/templateLanding';
 import { remapTemplateWorkflow } from './features/templates/templateIds';
 import { useTemplateDeepLink } from './features/templates/templateDeepLink';
-import { getMcpRuntime } from './mcp/runtime';
-import { record } from './mcp/hostUtils';
 import type { Workflow, WorkflowNode, TemplateInfo, HostStatus } from './types';
 
 
@@ -249,7 +246,6 @@ export default function App() {
   }, []);
   // Cloud-launch config (auto-login + account snapshot). No-op in local mode.
   const { cloudConfig, cloudMode, editorMode, syncClerkIdentity } = useCloudConfig();
-  const setCloudRuntimeConfig = useSetAtom(cloudConfigAtom);
   useEffect(() => {
     if (!editorMode || !cloudLoadError) {
       toast.dismiss('cloud-workflow-load-error');
@@ -302,10 +298,6 @@ export default function App() {
   });
 
   const activeWorkflowId = activeWorkflow.id;
-
-  // Startup URLs are navigated by useWorkflow. Only an explicit room join
-  // gates collaboration; neither a URL nor room intent can rename other tabs.
-  const setRequestedWorkflowId = useSetAtom(requestedWorkflowIdAtom);
 
   const cloudInviteSession = useAtomValue(cloudInviteSessionAtom);
   const browserStorageScope = useMemo(() => resolveBrowserStorageScope(
@@ -509,82 +501,9 @@ export default function App() {
     editorMode, cloudConfig, cloudInviteSession, cloudLogsKey, activeWorkflow, t,
   });
 
-  // The host opens the real cloud tabs and receives a redacted view of the
-  // active graph. The conversation owns AI inference; the editor owns edits.
-  const mcp = getMcpRuntime();
-  const [hostRun, setHostRun] = useState<{ id: string; workflowId?: string }>();
-  const monitoredHostRuns = useRef(new Set<string>());
-  const handledHostOpen = useRef<unknown>(undefined);
-  const hostSaveStates = useRef(cloudSaveStates);
-  hostSaveStates.current = cloudSaveStates;
-  useEffect(() => {
-    if (!mcp || !cloudRestored) return;
-    return mcp.onOpen(context => {
-      if (context === handledHostOpen.current) return;
-      handledHostOpen.current = context;
-      void (async () => {
-        if (context.team_id && context.team_id !== mcp.teamId) {
-          if (Object.keys(hostSaveStates.current).length) throw new Error(t('mcpHost.saveBeforeSwitchingTeams'));
-          setCloudRuntimeConfig(await mcp.selectTeam(context.team_id));
-          setRequestedWorkflowId(context.workflow_id || null);
-          if (context.run_id) setHostRun({ id: context.run_id, workflowId: context.workflow_id });
-          return;
-        }
-        if (context.workflow_id && !await openCloudWorkflow(context.workflow_id)) {
-          throw new Error(t('mcpHost.workflowOpenFailed'));
-        }
-        if (context.run_id) setHostRun({ id: context.run_id, workflowId: context.workflow_id });
-      })().catch(error => toast.error(t('mcpHost.openRequestFailed'), { message: error instanceof Error ? error.message : String(error) }));
-    });
-  }, [mcp, cloudRestored, openCloudWorkflow, setCloudRuntimeConfig, setRequestedWorkflowId, t]);
-  useEffect(() => {
-    if (!mcp) return;
-    const timer = window.setTimeout(() => {
-      // The masking rule loads on first use: only an MCP host page needs it.
-      void import('./mcp/context').then(({ contextDraft }) => mcp.host.context(record(contextDraft({
-        workflow: activeWorkflow, team_id: mcp.teamId, run_id: hostRun?.id,
-        save_pending: Boolean(cloudSaveStates[activeWorkflow.id || '']),
-      })))).catch(error => {
-        logError('mcp.context', error);
-      });
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [mcp, activeWorkflow, hostRun?.id, cloudSaveStates]);
-  useEffect(() => {
-    if (!hostRun || (hostRun.workflowId && activeWorkflow.id !== hostRun.workflowId) || monitoredHostRuns.current.has(hostRun.id)) return;
-    monitoredHostRuns.current.add(hostRun.id);
-    const notFound = () => { monitoredHostRuns.current.delete(hostRun.id); toast.error(t('mcpHost.cloudRunLoadFailed')); };
-    void getCloudRun(hostRun.id).then(snapshot => {
-      if (!snapshot) { notFound(); return; }
-      if (snapshot.workflowId && snapshot.workflowId !== activeWorkflow.id) {
-        monitoredHostRuns.current.delete(hostRun.id);
-        void openCloudWorkflow(snapshot.workflowId).then(opened => {
-          if (!opened) throw new Error(t('mcpHost.workflowOpenFailed'));
-          setHostRun({ id: hostRun.id, workflowId: snapshot.workflowId! });
-        })
-          .catch(error => toast.error(t('mcpHost.runWorkflowOpenFailed'), { message: String(error) }));
-        return;
-      }
-      const immutableContext = snapshot.workflowContext ?? null;
-      const observed = deriveCloudNodeStatuses(snapshot.logs || '');
-      const executionPlan = immutableContext?.executionNodeIds ?? [...observed.keys()];
-      const workflowName = immutableContext?.workflowName || '';
-      addRun({ run_id: hostRun.id, status: mapCloudRunStatus(snapshot.status),
-        workflow_id: snapshot.workflowId || hostRun.workflowId,
-        workflow_name: workflowName, start_time: snapshot.createdAt || new Date().toISOString(),
-        execution_plan: executionPlan, cloud_workflow_context: immutableContext,
-        node_statuses: buildCloudNodeStatuses(executionPlan, observed, mapCloudRunStatus(snapshot.status),
-          snapshot.errorMessage, immutableContext?.executionNodeIds != null),
-        node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
-      });
-      // The host asked to see this run, so it is shown whatever its state.
-      setRunsDrawerOpen(true);
-      cloudRuns.poll(hostRun.id, { workflow_id: snapshot.workflowId || hostRun.workflowId, workflow_name: workflowName });
-    }, error => {
-      logError('mcp.hostRun', error);
-      notFound();
-    });
-  }, [hostRun, activeWorkflow, cloudRuns, openCloudWorkflow, t]);
+  const mcpHost = useMcpHostBridge({
+    activeWorkflow, cloudRestored, cloudSaveStates, openCloudWorkflow, pollCloudRun: cloudRuns.poll, t,
+  });
 
   // Run, Run selected, a sample sheet and Run on Cloud are one run path. The
   // desktop's Run on Cloud needs a cloud account first.
@@ -1136,7 +1055,7 @@ export default function App() {
         onQueueModeChange: setQueueMode,
         dryRunPreview,
         onDryRunPreviewChange: setDryRunPreview,
-        onHostFullscreen: mcp?.host.canFullscreen?.() ? () => { void mcp.host.fullscreen?.().catch(error => toast.error(t('mcpHost.fullScreenFailed'), { message: String(error) })); } : undefined,
+        onHostFullscreen: mcpHost.onHostFullscreen,
         resumeCheckpointLabel: resumeCheckpoint?.label ?? null,
         onResumeCheckpointClear: () => setResumeCheckpoint(null),
         collab: { workflowId: activeWorkflowId, workflowNames: knownWorkflowNames },

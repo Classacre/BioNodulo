@@ -6,6 +6,7 @@ import { logError } from '../state/logging';
 import type { RunRecord, Workflow } from '../types';
 import { collectLocalInputArtifacts } from '../utils/workflowFiles';
 import { apiRequest } from './client';
+import { getMcpRuntime } from '../mcp/runtime';
 import { CloudRunSubmissionError, submitCloudRun as requestCloudRun, type CloudRunInputs } from './website';
 
 export interface RunOptions {
@@ -129,6 +130,8 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     const revision = await host.currentRevision(wf, target.id);
     host.ensureOwner();
     if (revision === null) throw err;
+    // Inside an MCP host the person reviewed this attempt already.
+    getMcpRuntime()?.allowResubmission(target.id);
     res = await request(revision);
   }
   host.ensureOwner();
