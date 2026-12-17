@@ -39,7 +39,12 @@ const MAX_STEPS = 64;
 export interface FreePositionOptions {
   /** Snap to this grid (flow units); null or undefined leaves positions unsnapped. */
   grid?: number | null;
+  /** What lies over the view (the minimap, the zoom buttons): a node is not placed under it. */
+  overlays?: readonly PlacementRect[];
 }
+
+/** The space kept between a node and an overlay: a node may come close, as it may to the edge of the view. */
+const OVERLAY_MARGIN = 8;
 
 /**
  * A position for a node of `size` at `desired` or as near to it as is free.
@@ -51,12 +56,13 @@ export function findFreePosition(
   size: PlacementSize,
   occupied: readonly PlacementRect[],
   visible: PlacementRect | null,
-  { grid }: FreePositionOptions = {},
+  { grid, overlays = [] }: FreePositionOptions = {},
 ): FlowPoint {
   const step = grid && grid > 0 ? grid : 0;
   const snap = (value: number) => (step ? Math.round(value / step) * step : Math.round(value));
   const stride = (value: number) => (step ? Math.ceil(value / step) * step : Math.ceil(value));
-  const isFree = (x: number, y: number) => !occupied.some(rect => placementOverlaps({ x, y, ...size }, rect));
+  const isFree = (x: number, y: number) => !occupied.some(rect => placementOverlaps({ x, y, ...size }, rect))
+    && !overlays.some(rect => placementOverlaps({ x, y, ...size }, rect, OVERLAY_MARGIN));
   const start = { x: snap(desired.x), y: snap(desired.y) };
   if (isFree(start.x, start.y)) return start;
 
@@ -85,11 +91,12 @@ export function findFreePosition(
   const centre = { x: desired.x + size.width / 2, y: desired.y + size.height / 2 };
   const halfWidth = Math.max(size.width / 2 + NODE_GAP, Math.min(centre.x - visible.x, visible.x + visible.width - centre.x));
   const halfHeight = Math.max(size.height / 2 + NODE_GAP, Math.min(centre.y - visible.y, visible.y + visible.height - centre.y));
-  const near = settle(findSnippetPlacement([...occupied], size, {
+  const taken = [...occupied, ...overlays];
+  const near = settle(findSnippetPlacement(taken, size, {
     x: centre.x - halfWidth, y: centre.y - halfHeight, width: halfWidth * 2, height: halfHeight * 2,
   }));
   if (isFree(near.x, near.y) && inView(near.x, near.y)) return near;
-  return settle(findSnippetPlacement([...occupied], size, visible));
+  return settle(findSnippetPlacement(taken, size, visible));
 }
 
 interface PlacementReaderInput {
@@ -135,14 +142,16 @@ export function createCanvasPlacementReader(input: PlacementReaderInput): Canvas
     occupiedRects() {
       const catalogue = input.objectInfo();
       // A group frame is there to hold nodes, so it does not keep one out.
-      const nodes = input.nodes().filter(node => node.type !== 'group').map(node => ({
+      return input.nodes().filter(node => node.type !== 'group').map(node => ({
         x: node.position[0],
         y: node.position[1],
         ...snippetNodeSize(node, catalogue[node.type] ?? node.node_info, input.measured(node.id)),
       }));
-      // The minimap and the zoom buttons lie over the view: a node placed under them could not be seen.
+    },
+    // The minimap and the zoom buttons lie over the view: a node placed under them could not be seen.
+    overlayRects() {
       const free = freeOnScreen();
-      return free ? [...nodes, ...free.area.obstacles.map(box => inFlow(free.bounds, box))] : nodes;
+      return free ? free.area.obstacles.map(box => inFlow(free.bounds, box)) : [];
     },
     snapGrid: input.snapGrid,
   };

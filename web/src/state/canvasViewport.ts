@@ -18,8 +18,10 @@ import type { PlacementRect } from '../utils/snippetPlacement';
 export interface CanvasPlacementReader {
   /** The flow rectangle the user can see: the canvas's free area, clear of the panels over it and the island (utils/canvasFreeArea), less room at the top for a node's toolbar. Null before it has a size. */
   visibleRect(): PlacementRect | null;
-  /** The nodes of the level on screen as flow rectangles, measured where React Flow has measured them, and the minimap and zoom buttons over the view. */
+  /** The nodes of the level on screen as flow rectangles, measured where React Flow has measured them. */
   occupiedRects(): PlacementRect[];
+  /** The minimap and the zoom buttons over the view, as flow rectangles; none when left out. */
+  overlayRects?(): PlacementRect[];
   /** The snap grid in flow units while snapping is on, else null. */
   snapGrid(): number | null;
 }

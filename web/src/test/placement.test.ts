@@ -123,7 +123,7 @@ describe('the canvas placement reader', () => {
     expect(reader.visibleRect()).toEqual({ x: 600, y: TOP_INSET * 2, width: 1200, height: 1200 - TOP_INSET * 2 });
   });
 
-  it('counts the minimap and the zoom buttons as taken, so a new node does not land under them', () => {
+  it('sees the minimap and the zoom buttons over the view, and a new node does not land under them', () => {
     const element = host();
     const overlay = (className: string, box: { left: number; top: number; width: number; height: number }) => {
       const child = document.createElement('div');
@@ -138,17 +138,36 @@ describe('the canvas placement reader', () => {
       nodes: () => [], objectInfo: () => ({}), measured: () => undefined, snapGrid: () => null,
     });
 
-    const taken = reader.occupiedRects();
-    expect(taken).toEqual(expect.arrayContaining([
+    const overlays = reader.overlayRects!();
+    expect(overlays).toEqual([
       { x: 800, y: 450, width: 180, height: 130 },
       { x: 10, y: 470, width: 30, height: 120 },
-    ]));
-    // Three adds at the bottom right of the view keep clear of the minimap.
+    ]);
+    expect(reader.occupiedRects()).toEqual([]);
+    // Three adds at the bottom right of the view keep clear of the minimap, and stay in view.
+    const visibleRect = reader.visibleRect()!;
     const placed: PlacementRect[] = [];
     for (let add = 0; add < 3; add += 1) {
-      placed.push(rectAt(findFreePosition({ x: 700, y: 400 }, size, [...taken, ...placed], reader.visibleRect())));
+      placed.push(rectAt(findFreePosition({ x: 560, y: 400 }, size, placed, visibleRect, { overlays })));
     }
-    for (const rect of placed) expect(intersects(rect, taken[0]), JSON.stringify(rect)).toBe(false);
+    for (const rect of placed) {
+      expect(intersects(rect, overlays[0]), JSON.stringify(rect)).toBe(false);
+      expect(rect.y + rect.height <= visibleRect.y + visibleRect.height && rect.y >= visibleRect.y, JSON.stringify(rect)).toBe(true);
+    }
+  });
+
+  it('comes close to an overlay, as to the edge of the view, rather than leave the view', () => {
+    const narrow: PlacementRect = { x: 0, y: 0, width: 620, height: 560 };
+    const minimap = { x: 454, y: 452, width: 150, height: 108 };
+    const placed: PlacementRect[] = [];
+    for (let add = 0; add < 3; add += 1) {
+      placed.push(rectAt(findFreePosition({ x: 200, y: 190 }, size, placed, narrow, { overlays: [minimap] })));
+    }
+    expect(placed[1]).toMatchObject({ x: 200, y: 190 + size.height + NODE_GAP });
+    for (const rect of placed) {
+      expect(intersects(rect, minimap), JSON.stringify(rect)).toBe(false);
+      expect(rect.y >= narrow.y && rect.y + rect.height <= narrow.y + narrow.height, JSON.stringify(rect)).toBe(true);
+    }
   });
 
   it('counts every node but a group frame as taken, at its measured size where there is one', () => {

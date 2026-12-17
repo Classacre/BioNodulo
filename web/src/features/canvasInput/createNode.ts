@@ -68,7 +68,7 @@ export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOption
   // A node asked for across the top of the view comes down into it, so its toolbar is not cut off.
   if (visible && desired.y < visible.y && desired.y + size.height > visible.y) desired = { x: desired.x, y: visible.y };
   const placed = reader
-    ? findFreePosition(desired, size, reader.occupiedRects(), visible, { grid: reader.snapGrid() })
+    ? findFreePosition(desired, size, reader.occupiedRects(), visible, { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
     : { x: Math.round(desired.x), y: Math.round(desired.y) };
   node.position = [placed.x, placed.y];
   if (options.select) requestNodeSelection([node.id]);
