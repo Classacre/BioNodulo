@@ -46,8 +46,6 @@ const InspectorPanel = lazy(() => import('../../features/inspector/InspectorPane
 const BottomConsole = lazy(() => import('./BottomConsole'));
 const CommentsPanel = lazy(() => import('../../collab/CommentsPanel'));
 
-export type { CommentsHost };
-
 export interface EditorShellProps {
   /** Asks the MCP host for full screen, when the editor runs inside one that can give it. */
   onHostFullscreen?: () => void;
@@ -67,7 +65,11 @@ export interface EditorShellProps {
   /** What the AI assistant does with a workflow it built. */
   applyWorkflow: (workflow: Workflow) => void;
   comments: CommentsHost;
-  /** Dialogs and overlays of features that live outside the chrome (sign-in, invites, DOI upload). */
+  /**
+   * What features outside the chrome put beside it: the collaboration unit, the
+   * DOI upload, and the parts that draw nothing (the queue mode, the keeper of
+   * the hosted editor's console lines).
+   */
   overlays?: ReactNode;
 }
 
