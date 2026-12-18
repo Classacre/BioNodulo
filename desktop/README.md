@@ -271,8 +271,8 @@ does only what is still missing, so it can be run again after any failure:
    means changing both constants.
 2. **Import** (to 45 %): `wsl --import ... --version 2`. A distribution that is
    registered is never imported again, so its workspace and results stay. The
-   archive is deleted afterwards (an archive an earlier version left behind is
-   deleted too).
+   archive is deleted afterwards; one that an earlier version left next to the
+   disk image is deleted at the next start with local execution on.
 3. **System** (to 70 %): the workspace folder and `/etc/wsl.conf`, written only
    when it differs; the distribution is then terminated so that the change
    applies to the steps that follow. `apt-get install python3 python3-venv

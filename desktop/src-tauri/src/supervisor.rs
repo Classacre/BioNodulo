@@ -662,6 +662,9 @@ impl Supervisor {
             if readiness.state != wsl::WslReadiness::Ready {
                 return Err(format!("{LOCAL_EXECUTION_NOT_READY}: {}", readiness.state.message()));
             }
+            // Versions that kept the archive the distribution was imported
+            // from left it next to the disk image.
+            wsl::remove_import_archive(&paths::data_root(app));
             if readiness.engine_present.is_none() {
                 // The distribution did not answer in time (a slow boot of the
                 // virtual machine), so its stamp was not read either. That is

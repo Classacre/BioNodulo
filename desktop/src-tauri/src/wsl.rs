@@ -671,6 +671,27 @@ pub fn install_dir(app_data: &Path) -> PathBuf {
     app_data.join("wsl").join(DISTRO)
 }
 
+/// The root filesystem archive the distribution is imported from, while it
+/// is on disk.
+pub fn import_archive(app_data: &Path) -> PathBuf {
+    install_dir(app_data).join("rootfs.tar.gz")
+}
+
+/// Delete the import archive and an unfinished download of it. Only the
+/// import reads the archive, so once the distribution is registered it is
+/// several hundred megabytes of nothing; versions that never deleted it left
+/// one next to every disk image.
+pub fn remove_import_archive(app_data: &Path) {
+    let archive = import_archive(app_data);
+    for leftover in [crate::download::partial_path(&archive), archive] {
+        match std::fs::remove_file(&leftover) {
+            Ok(()) => log::info!("[wsl] removed {}", leftover.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log::warn!("[wsl] could not remove {}: {error}", leftover.display()),
+        }
+    }
+}
+
 /// Runtime probing and provisioning.
 ///
 /// Compiled on every platform even though wsl.exe only exists on Windows, so
@@ -701,7 +722,6 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
     /// From the `SHA256SUMS` file published in that directory. Changing the
     /// image means changing both constants together.
     pub const ROOTFS_SHA256: &str = "8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea";
-    const ROOTFS_FILE: &str = "rootfs.tar.gz";
 
     const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
     /// The first command inside the distribution also boots the WSL virtual
@@ -781,8 +801,20 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         on_line: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(bool, Vec<String>), String> {
         let mut cmd = wsl_command();
-        cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| format!("wsl.exe not available: {e}"))?;
+        cmd.args(args);
+        stream(cmd, "wsl.exe", timeout, on_line).await
+    }
+
+    /// [`run_streaming`] for any command, so the reading can be tested
+    /// without WSL. `program` names it in an error.
+    async fn stream(
+        mut cmd: Command,
+        program: &str,
+        timeout: Duration,
+        on_line: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(bool, Vec<String>), String> {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("{program} not available: {e}"))?;
 
         let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
         if let Some(out) = child.stdout.take() {
@@ -811,7 +843,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             Ok(status) => Ok((status.map_err(|e| e.to_string())?.success(), tail.into())),
             Err(_) => {
                 let _ = child.start_kill();
-                Err(format!("wsl.exe timed out after {}s", timeout.as_secs()))
+                Err(format!("{program} timed out after {}s", timeout.as_secs()))
             }
         }
     }
@@ -904,7 +936,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
     ) -> Result<(), String> {
         let dir = install_dir(app_data);
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        let archive = dir.join(ROOTFS_FILE);
+        let archive = import_archive(app_data);
 
         let registered = registered_version_now().await.is_some();
         let engine_present = registered && engine_probe().await.0 == Some(true);
@@ -923,11 +955,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             step("Importing the Linux environment", &import_args(&dir, &archive), IMPORT_TIMEOUT, on_event)
                 .await?;
         }
-        // The archive is only what the import reads. One that an earlier
-        // version left next to the disk image goes too.
-        for leftover in [archive.clone(), download::partial_path(&archive)] {
-            let _ = std::fs::remove_file(leftover);
-        }
+        remove_import_archive(app_data);
 
         on_event(SetupEvent::Phase {
             phase: SetupPhase::System,
@@ -1135,6 +1163,100 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             Ok(())
         } else {
             Err(out.trim().to_string())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A command line for the platform's own shell.
+        fn shell(windows: &str, unix: &str) -> Command {
+            if cfg!(windows) {
+                let mut cmd = Command::new("cmd");
+                cmd.args(["/C", windows]);
+                cmd
+            } else {
+                let mut cmd = Command::new("sh");
+                cmd.args(["-c", unix]);
+                cmd
+            }
+        }
+
+        async fn collect(cmd: Command, timeout: Duration) -> (Result<(bool, Vec<String>), String>, Vec<String>) {
+            let mut seen = Vec::new();
+            let result = stream(cmd, "the test command", timeout, &mut |line| seen.push(line.to_string())).await;
+            (result, seen)
+        }
+
+        #[tokio::test]
+        async fn every_line_of_both_streams_is_handed_on_as_it_is_printed() {
+            let cmd = shell(
+                "echo one& echo two 1>&2& echo three",
+                "echo one; echo two 1>&2; echo three",
+            );
+            let (result, mut seen) = collect(cmd, Duration::from_secs(30)).await;
+            let (ok, tail) = result.unwrap();
+            assert!(ok);
+            assert_eq!(tail.len(), 3);
+            // The two pipes are read side by side, so only the order within
+            // one of them is fixed.
+            let one = seen.iter().position(|line| line == "one").expect("one");
+            let three = seen.iter().position(|line| line == "three").expect("three");
+            assert!(one < three, "{seen:?}");
+            seen.sort();
+            assert_eq!(seen, ["one", "three", "two"]);
+        }
+
+        #[tokio::test]
+        async fn a_failed_command_keeps_its_last_lines_only() {
+            let cmd = shell(
+                "(for /L %i in (1,1,30) do @echo line %i) & exit 3",
+                "i=1; while [ $i -le 30 ]; do echo line $i; i=$((i+1)); done; exit 3",
+            );
+            let (result, seen) = collect(cmd, Duration::from_secs(30)).await;
+            let (ok, tail) = result.unwrap();
+            assert!(!ok);
+            assert_eq!(seen.len(), 30, "every line was shown");
+            assert_eq!(tail.len(), FAILURE_TAIL_LINES);
+            assert_eq!(tail.first().map(String::as_str), Some("line 19"));
+            assert_eq!(tail.last().map(String::as_str), Some("line 30"));
+            let failure = step_failure("Installing Python", &tail);
+            assert!(failure.ends_with("line 30"), "{failure}");
+        }
+
+        #[tokio::test]
+        async fn a_command_that_does_not_finish_is_ended_and_reported() {
+            // Started without a shell in between, so that ending it ends
+            // the process that waits.
+            let cmd = if cfg!(windows) {
+                let mut cmd = Command::new("ping");
+                cmd.args(["-n", "30", "127.0.0.1"]);
+                cmd
+            } else {
+                let mut cmd = Command::new("sleep");
+                cmd.arg("30");
+                cmd
+            };
+            let started = std::time::Instant::now();
+            let (result, _) = collect(cmd, Duration::from_secs(1)).await;
+            assert_eq!(result, Err("the test command timed out after 1s".to_string()));
+            assert!(started.elapsed() < Duration::from_secs(15), "the wait ended with the timeout");
+        }
+
+        #[tokio::test]
+        async fn lines_are_split_and_cleaned_whatever_wrote_them() {
+            let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
+            let mut bytes = b"Collecting fastapi\r\n\r\n".to_vec();
+            // What wsl.exe itself writes, as UTF-16.
+            bytes.extend("The operation timed out.\r\n".encode_utf16().flat_map(u16::to_le_bytes));
+            bytes.extend_from_slice(b"no line end at the end");
+            forward_lines(&bytes[..], sender).await;
+            let mut seen = Vec::new();
+            while let Some(line) = lines.recv().await {
+                seen.push(line);
+            }
+            assert_eq!(seen, ["Collecting fastapi", "The operation timed out.", "no line end at the end"]);
         }
     }
 }
@@ -1546,6 +1668,28 @@ mod tests {
         let unchanged = script.find("then rm -f").unwrap();
         let written = script.find("echo wsl-conf-written").unwrap();
         assert!(unchanged < written, "only the replacing branch reports: {script}");
+    }
+
+    #[test]
+    fn the_import_archive_goes_once_the_distribution_is_there() {
+        let data = std::env::temp_dir().join("bn-wsl-import-archive");
+        let _ = std::fs::remove_dir_all(&data);
+        let dir = install_dir(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = import_archive(&data);
+        assert_eq!(archive, dir.join("rootfs.tar.gz"));
+        std::fs::write(&archive, b"archive").unwrap();
+        std::fs::write(dir.join("rootfs.tar.gz.partial"), b"part").unwrap();
+        std::fs::write(dir.join("ext4.vhdx"), b"the distribution's disk").unwrap();
+
+        remove_import_archive(&data);
+
+        assert!(!archive.exists());
+        assert!(!dir.join("rootfs.tar.gz.partial").exists());
+        assert!(dir.join("ext4.vhdx").exists(), "nothing else in the folder is touched");
+        // Nothing to remove is not a problem, nor is a folder that is not there.
+        remove_import_archive(&data);
+        remove_import_archive(&data.join("no-such-folder"));
     }
 
     #[test]

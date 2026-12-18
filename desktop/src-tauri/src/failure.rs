@@ -91,10 +91,7 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
         return make(
             FailureKind::WslUnavailable,
             "Local execution is not ready on this PC",
-            format!(
-                "{reason}\nLocal execution setup shows its state and can set it up again; the \
-                 workspace and results that are there are kept."
-            ),
+            format!("{reason}\nLocal execution setup shows its state and what can be done from there."),
             Some(FailureAction::LocalExecutionSetup),
         );
     }
@@ -473,7 +470,7 @@ mod tests {
         assert_eq!(e.kind, FailureKind::WslUnavailable);
         assert_eq!(e.action, Some(FailureAction::LocalExecutionSetup));
         assert!(e.detail.starts_with(&message), "{}", e.detail);
-        assert!(e.detail.contains("are kept"), "{}", e.detail);
+        assert!(e.detail.ends_with("what can be done from there."), "{}", e.detail);
         assert_eq!(serde_json::to_value(&e).unwrap()["action"], "local_execution_setup");
         // Every state that stops a start under WSL gets the same way out.
         for state in [

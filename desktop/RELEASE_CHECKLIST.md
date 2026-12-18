@@ -165,9 +165,10 @@ WSL2.
     shows "Updating components" under the first step of the loading page, with
     installer lines in "Backend logs", and then opens the editor. The second
     start does not show it. Do it once with local execution on and once with it
-    off; with it on, `wsl -d BioNodulo -- cat /opt/bionodulo/.bionodulo-stamp`
-    prints the same 64 characters as "deps: ... bundled" starts with in "Copy
-    diagnostics" (check 3; the report shows the first 12). Then disconnect the
+    off; with it on, the 64 characters that
+    `wsl -d BioNodulo -- cat /opt/bionodulo/.bionodulo-stamp` prints start with
+    the 12 characters shown after "bundled" in the "deps:" line of "Copy
+    diagnostics" (check 3). Then disconnect the
     network, delete the stamp file and start: the error page says the
     components could not be updated and offers "Repair environment", which
     works once the network is back.

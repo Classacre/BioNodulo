@@ -222,8 +222,10 @@ async fn setting_up_again_keeps_the_distribution_and_fails_nothing() {
     );
     let (_, kept) = in_distribution(&format!("cat {}/.smoke-kept", wsl::linux_workspace())).await;
     assert_eq!(kept, "kept", "the workspace did not survive a second setup");
-    let archive = wsl::install_dir(&scratch()).join("rootfs.tar.gz");
-    assert!(!archive.exists(), "the archive was kept next to the disk image");
+    assert!(
+        !wsl::import_archive(&scratch()).exists(),
+        "the archive was kept next to the disk image"
+    );
 
     let readiness = wsl::runtime::readiness(true).await;
     assert_eq!(readiness.state, WslReadiness::Ready);
