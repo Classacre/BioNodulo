@@ -556,6 +556,7 @@ class CacheStore:
         upstream_keys: dict[str, str | None] | None = None,
         inactive_outputs: list[str] | None = None,
         skip_downstream: list[str] | None = None,
+        previews: list[dict[str, Any]] | None = None,
     ) -> None:
         """Write metadata marker for a successful node execution.
 
@@ -567,6 +568,7 @@ class CacheStore:
             upstream_keys: Upstream cache keys (stored for provenance).
             inactive_outputs: Flow-control output ports that should not execute downstream branches.
             skip_downstream: Downstream node IDs that should be skipped when this cached result is reused.
+            previews: Previews the node registered itself (path and label), shown again when the result is reused.
         """
         marker = {
             "cache_key": cache_key,
@@ -579,6 +581,8 @@ class CacheStore:
             marker["inactive_outputs"] = inactive_outputs
         if skip_downstream is not None:
             marker["skip_downstream"] = skip_downstream
+        if previews:
+            marker["previews"] = previews
         self._metadata.set(cache_key, marker)
 
     def clear(self) -> int:

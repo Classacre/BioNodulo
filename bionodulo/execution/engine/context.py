@@ -1,0 +1,162 @@
+"""What a node's ``run()`` is handed: the run, the step's folder, and how to start a command in it."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from bionodulo.core.credentials import (
+    merge_api_secrets,
+)
+from bionodulo.execution.engine.env_prefix import WorkflowEnv
+from bionodulo.execution.events import LOG, PREVIEW
+from bionodulo.execution.subprocess_runner import display_command, run_subprocess
+
+
+@dataclass
+class ExecutionContext:
+    """Runtime context passed to each node's ``run()`` method.
+
+    Attributes:
+        run_id: Unique identifier for this workflow run.
+        node_id: The node's identifier in the workflow graph.
+        node_type: The node's type string.
+        node_dir: Working directory for this node's execution.
+        params: Resolved parameters for the node.
+        api_secrets: Dictionary of resolved API secrets.
+        emit: Callback for emitting WebSocket events.
+        cancel_event: Asyncio event that signals cancellation.
+        env_prefix: Optional command prefix for environment isolation
+            (e.g. ["pixi", "run", "-e", "qc", "--"]).
+        run_metadata: Mutable metadata for the whole workflow run.
+        executor: The active workflow executor instance.
+        registry: The active node registry for type resolution.
+        workflow_env: The run's environment decision, handed on to the
+            nodes of loop and try/catch bodies.
+    """
+
+    run_id: str
+    node_id: str
+    node_type: str
+    node_dir: Path
+    workspace_dir: Path
+    params: dict[str, Any]
+    api_secrets: dict[str, str]
+    emit: Callable[[str, dict[str, Any]], None]
+    cancel_event: asyncio.Event
+    env_prefix: list[str] = field(default_factory=list)
+    run_metadata: dict[str, Any] = field(default_factory=dict)
+    executor: Any | None = None
+    registry: Any | None = field(default=None, repr=False)
+    hpc_backend: Any | None = field(default=None, repr=False)
+    workflow_env: WorkflowEnv | None = field(default=None, repr=False)
+
+    # Mutable state set during execution
+    _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)
+
+    def log(self, level: str, message: str) -> None:
+        """Emit a log message for this node."""
+        self.emit(LOG, {"node_id": self.node_id, "level": level, "message": message})
+
+    def resolve_secret(self, key: str) -> str | None:
+        """Resolve an API secret by *key*."""
+        return self.api_secrets.get(key)
+
+    def register_preview(self, path: str | Path, label: str | None = None) -> None:
+        """Register a file as a previewable artifact."""
+        preview = {
+            "path": str(path),
+            "label": label or Path(path).name,
+            "node_id": self.node_id,
+        }
+        self._previews.append(preview)
+        self.emit(PREVIEW, preview)
+
+    @staticmethod
+    def _wrap_with_env_prefix(
+        cmd: str | list[str],
+        env_prefix: list[str],
+    ) -> str | list[str]:
+        """Run ``cmd`` under ``env_prefix`` without letting it escape.
+
+        ``env_prefix`` is an argv prefix ending in ``--`` (``pixi run ... --``).
+        A SHELL=True node returns its command as a *string* that may contain
+        shell operators. Concatenating that string after the prefix lets the
+        OUTER shell split on those operators, so only the first segment runs
+        inside the environment and everything after ``&&``/``|``/``;`` runs
+        outside it — where the tools do not exist. In production that turned
+
+            export FC_PATH=$(command -v featureCounts) && featureCounts ...
+
+        into ``pixi run -- export ...`` (exit 127, no such binary) followed by a
+        featureCounts call outside the environment.
+
+        Pass the whole shell command as ONE argument to a shell that itself runs
+        inside the prefix, so the operators are interpreted in there.
+
+        The result is an argument list, started without a shell. Joined into
+        one line with POSIX quoting it would go to the platform's shell, which
+        on Windows is cmd.exe: cmd.exe does not read single quotes, so the
+        quoted pixi path was no program name and an "&" inside the command
+        ended the line there.
+        """
+        if not env_prefix:
+            return cmd
+        if isinstance(cmd, str):
+            return [*env_prefix, "bash", "-c", cmd]
+        return env_prefix + list(cmd)
+
+    async def run_command(
+        self,
+        cmd: str | list[str],
+        cwd: str | Path | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        stdout_path: str | Path | None = None,
+        stderr_path: str | Path | None = None,
+        stdout_binary: bool = False,
+        stdout_max_bytes: int | None = None,
+        shown_cmd: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a subprocess command within this execution context.
+
+        If ``env_prefix`` is set, commands are wrapped for isolated execution.
+        Stream paths default to the node's existing ``stdout.log`` and
+        ``stderr.log`` files. ``shown_cmd`` is the command line to show for a
+        shell command that the caller joined from an argument list and masked
+        before quoting it.
+        """
+        if stdout_path is None:
+            stdout_path = self.node_dir / "stdout.log"
+        if stderr_path is None:
+            stderr_path = self.node_dir / "stderr.log"
+
+        wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(cmd, self.env_prefix)
+        # A shell command wrapped for an environment is shown as one quoted
+        # argument of "bash -c". Its secrets are masked before that quoting, which
+        # would hide them from the mask (-u 'a:b c' reads -u '"'"'a:b c'"'"').
+        if self.env_prefix and isinstance(cmd, str):
+            shown_cmd = display_command([*self.env_prefix, "bash", "-c", shown_cmd or cmd])
+
+        return await run_subprocess(
+            cmd=wrapped_cmd,
+            cwd=cwd or self.node_dir,
+            env=env,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            emit=self.emit,
+            node_id=self.node_id,
+            timeout=timeout,
+            cancel_event=self.cancel_event,
+            **({"stdout_binary": True} if stdout_binary else {}),
+            **({"stdout_max_bytes": stdout_max_bytes} if stdout_max_bytes is not None else {}),
+            shown_cmd=shown_cmd,
+        )
+
+
+def api_secrets_for_options(settings: Any, options: dict[str, Any]) -> dict[str, str]:
+    configured = getattr(settings, "api_secrets", {}) if settings is not None else {}
+    option_secrets = options.get("api_secrets", {})
+    return merge_api_secrets(configured, option_secrets if isinstance(option_secrets, dict) else {})

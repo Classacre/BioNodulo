@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.node_policy import bump_memory_directive, retry_policy_for_node
+from bionodulo.execution.engine.node_runner import apply_memory_escalation, run_one_node
 from bionodulo.execution.errors import NodeMemoryError
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 
@@ -40,7 +42,9 @@ def _policy(escalate: dict[str, Any] | None) -> dict[str, Any]:
     return policy
 
 
-def _context(tmp_path: Path, params: dict[str, Any]) -> ExecutionContext:
+def _context(
+    tmp_path: Path, params: dict[str, Any], executor: WorkflowExecutor, events: list[tuple[str, dict[str, Any]]]
+) -> ExecutionContext:
     return ExecutionContext(
         run_id="run-escalate",
         node_id="hpc",
@@ -49,10 +53,16 @@ def _context(tmp_path: Path, params: dict[str, Any]) -> ExecutionContext:
         workspace_dir=tmp_path,
         params=params,
         api_secrets={},
-        emit=lambda *_: None,
+        emit=lambda evt, data: events.append((evt, data)),
         cancel_event=asyncio.Event(),
         run_metadata={"retry_policies": [_policy({"memory_multiplier": 2.0})]},
+        executor=executor,
     )
+
+
+async def _run_under_the_policy(ctx: ExecutionContext, node: dict[str, Any]) -> dict[str, Any]:
+    policy = retry_policy_for_node(ctx.node_id, {"policy"}, ctx.run_metadata)
+    return await run_one_node(ctx, node, {}, policy)
 
 
 @pytest.mark.asyncio
@@ -60,16 +70,10 @@ async def test_oom_retry_with_escalation_emits_event_and_bumps_memory(tmp_path: 
     OomOnceNode.calls = 0
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
     events: list[tuple[str, dict[str, Any]]] = []
-    ctx = _context(tmp_path, {"memory": "32G"})
+    ctx = _context(tmp_path, {"memory": "32G"}, executor, events)
     node = {"id": "hpc", "type": "hpc_submit_job", "_node_class": OomOnceNode}
 
-    result = await executor._execute_node_with_retry(
-        ctx=ctx,
-        node=node,
-        inputs={},
-        upstream_nodes={"policy"},
-        emit=lambda evt, data: events.append((evt, data)),
-    )
+    result = await _run_under_the_policy(ctx, node)
 
     assert result["attempts"] == 2
     assert ctx.params["memory"] == "64G"
@@ -99,16 +103,10 @@ async def test_oom_retry_without_memory_param_records_intent_only(tmp_path: Path
     OomOnceNode.calls = 0
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
     events: list[tuple[str, dict[str, Any]]] = []
-    ctx = _context(tmp_path, {"threads": 8})
+    ctx = _context(tmp_path, {"threads": 8}, executor, events)
     node = {"id": "hpc", "type": "hpc_submit_job", "_node_class": OomOnceNode}
 
-    result = await executor._execute_node_with_retry(
-        ctx=ctx,
-        node=node,
-        inputs={},
-        upstream_nodes={"policy"},
-        emit=lambda evt, data: events.append((evt, data)),
-    )
+    result = await _run_under_the_policy(ctx, node)
 
     assert result["attempts"] == 2
     assert ctx.params == {"threads": 8}
@@ -122,17 +120,11 @@ async def test_oom_retry_without_escalate_policy_emits_nothing(tmp_path: Path) -
     OomOnceNode.calls = 0
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
     events: list[tuple[str, dict[str, Any]]] = []
-    ctx = _context(tmp_path, {"memory": "32G"})
+    ctx = _context(tmp_path, {"memory": "32G"}, executor, events)
     ctx.run_metadata = {"retry_policies": [_policy(None)]}
     node = {"id": "hpc", "type": "hpc_submit_job", "_node_class": OomOnceNode}
 
-    await executor._execute_node_with_retry(
-        ctx=ctx,
-        node=node,
-        inputs={},
-        upstream_nodes={"policy"},
-        emit=lambda evt, data: events.append((evt, data)),
-    )
+    await _run_under_the_policy(ctx, node)
 
     assert not [evt for evt, _ in events if evt == "node_escalate"]
     assert ctx.params["memory"] == "32G"
@@ -150,16 +142,10 @@ async def test_escalation_attempt_persisted_to_run_event_log(tmp_path: Path) -> 
         cache_dir=tmp_path / "cache",
         run_store=store,
     )
-    ctx = _context(tmp_path, {"memory": "8G"})
+    ctx = _context(tmp_path, {"memory": "8G"}, executor, [])
     node = {"id": "hpc", "type": "hpc_submit_job", "_node_class": OomOnceNode}
 
-    await executor._execute_node_with_retry(
-        ctx=ctx,
-        node=node,
-        inputs={},
-        upstream_nodes={"policy"},
-        emit=lambda *_: None,
-    )
+    await _run_under_the_policy(ctx, node)
 
     persisted = [event for event in store.get_events("run-escalate") if event["type"] == "node_escalate"]
     assert len(persisted) == 1
@@ -169,7 +155,7 @@ async def test_escalation_attempt_persisted_to_run_event_log(tmp_path: Path) -> 
 
 
 def test_bump_memory_directive_scales_common_units() -> None:
-    bump = WorkflowExecutor._bump_memory_directive
+    bump = bump_memory_directive
     assert bump("32G", 1.5) == "48G"
     assert bump("512M", 2.0) == "1024M"
     assert bump("16000", 2.0) == "32000"
@@ -183,7 +169,7 @@ def test_bump_memory_directive_scales_common_units() -> None:
 
 def test_escalate_policy_parsing_tolerates_bad_values(tmp_path: Path) -> None:
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
-    ctx = _context(tmp_path, {"memory": "32G"})
+    ctx = _context(tmp_path, {"memory": "32G"}, executor, [])
     ctx.run_metadata = {
         "retry_policies": [
             {
@@ -196,9 +182,7 @@ def test_escalate_policy_parsing_tolerates_bad_values(tmp_path: Path) -> None:
         ]
     }
 
-    executor._apply_memory_escalation(
-        ctx, ctx.run_metadata["retry_policies"][0], 2, lambda *_: None
-    )
+    apply_memory_escalation(executor.run_store, ctx, ctx.run_metadata["retry_policies"][0], 2)
 
     record = ctx.run_metadata["escalations"][0]
     assert record["memory_multiplier"] == 1.0

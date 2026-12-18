@@ -58,6 +58,7 @@ from bionodulo.core.paths import (
     step_path_problem,
 )
 from bionodulo.execution.checkpoints import CheckpointManifest
+from bionodulo.execution.engine.plan import load_checkpoint_payload
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.command_node import CommandNode, NodeConfigError, render_command_for_run
 from bionodulo.nodes.registry import NodeRegistry
@@ -1244,9 +1245,8 @@ def test_one_workflows_checkpoint_never_replaces_anothers(registry: NodeRegistry
     assert entry_a is not None and entry_b is not None
     assert entry_a["checkpoint_path"] != entry_b["checkpoint_path"]
     assert Path(entry_a["checkpoint_path"]).is_relative_to(contexts["run-a"].node_dir)
-    executor = WorkflowExecutor(workspace_dir=place.workspace, cache_dir=place.root / "cache", registry=registry)
-    assert executor._load_checkpoint_payload(entry_a)["data"] == {"workflow": "a"}
-    assert executor._load_checkpoint_payload(entry_b)["data"] == {"workflow": "b"}
+    assert load_checkpoint_payload(entry_a)["data"] == {"workflow": "a"}
+    assert load_checkpoint_payload(entry_b)["data"] == {"workflow": "b"}
     assert CheckpointManifest(place.workspace).resolve(checkpoint_name="after_qc")["run_id"] == "run-b"
 
 

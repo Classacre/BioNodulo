@@ -5,7 +5,7 @@ from __future__ import annotations
 from io import StringIO
 from pathlib import Path
 
-from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.execution.engine.inputs import resolve_file_paths
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.scripts.pangenome_stats_summary import summarize_table
 from bionodulo.nodes.types import file_extension_for
@@ -36,8 +36,8 @@ def test_executor_resolves_pangenome_graph_paths(tmp_path: Path) -> None:
     (graph_dir / "pan.gfa").write_text("H\tVN:Z:1.0\n", encoding="utf-8")
     (graph_dir / "pan.odgi").write_text("graph\n", encoding="utf-8")
 
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
-    assert executor._resolve_file_paths(
+    assert resolve_file_paths(
+        tmp_path,
         PangenomeInputNode,
         {"gfa_graph": "graphs/pan.gfa", "odgi_graph": "graphs/pan.odgi"},
     ) == {
