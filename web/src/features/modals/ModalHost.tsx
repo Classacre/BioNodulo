@@ -6,7 +6,7 @@
 // the shell publishes, and act on the editor through the command services
 // (OpenModal.tsx, loaded with the first modal).
 
-import { lazy, memo } from 'react';
+import { lazy, memo, useEffect, useState } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { LazySurface } from '../../components/layout/ErrorBoundary';
@@ -29,12 +29,24 @@ const LOADING_KEYS: Partial<Record<ModalId, string>> = {
   toolAtlas: 'toolAtlas.loading',
 };
 
+// React keeps a Suspense fallback it has shown for at least 300 ms, so a
+// modal whose code arrives at once still opens about 300 ms after it was
+// asked for. The loading dialog waits past that, so such a modal opens with
+// nothing drawn before it.
+const LOADING_DIALOG_DELAY_MS = 400;
+
 /**
- * While a modal's code is on its way: a dialog with its own Close, so a
- * download that hangs never holds the window; Escape closes it too.
+ * While a modal's code is on its way: nothing at first, then a dialog with its
+ * own Close, so a download that hangs never holds the window; Escape closes it too.
  */
 function Loading({ id }: { id: ModalId }) {
   const { t } = useTranslation();
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), LOADING_DIALOG_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
   const label = t(LOADING_KEYS[id] ?? 'common.loading');
   const close = () => closeModal(id);
   return (

@@ -29,7 +29,7 @@ const { chunkError } = vi.hoisted(() => ({
   chunkError: (file: string) => new TypeError(`Failed to fetch dynamically imported module: /build/assets/${file}-old.js`),
 }));
 vi.mock('../features/modals/modalRegistry', async importOriginal => {
-  const { lazy } = await import('react');
+  const { createElement, lazy } = await import('react');
   const original = await importOriginal<typeof import('../features/modals/modalRegistry')>();
   const failing = (file: string) => lazy(() => Promise.reject(chunkError(file)));
   return {
@@ -39,6 +39,8 @@ vi.mock('../features/modals/modalRegistry', async importOriginal => {
       export: { component: failing('ExportModal') },
       // A download that neither arrives nor fails.
       doctor: { component: lazy(() => new Promise<never>(() => undefined)) },
+      // Code that arrives at once.
+      shortcuts: { component: lazy(async () => ({ default: () => createElement('div', { role: 'dialog', 'aria-label': 'Keyboard shortcuts' }) })) },
     },
   };
 });
@@ -94,9 +96,29 @@ afterEach(() => {
 });
 
 describe('a registry modal whose code is still on its way', () => {
+  it('opens with nothing drawn before it when its code arrives at once', async () => {
+    // The switch of the registry modals is code of its own: have it here first.
+    await import('../features/modals/OpenModal');
+    const drawn: string[] = [];
+    const observer = new MutationObserver(() => {
+      for (const dialog of document.querySelectorAll('[role="dialog"]')) drawn.push(dialog.getAttribute('aria-label') ?? '');
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    render(<ModalHost />);
+    act(() => openModal('shortcuts'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    observer.disconnect();
+    expect(new Set(drawn)).toEqual(new Set(['Keyboard shortcuts']));
+    act(() => closeModal('shortcuts'));
+  });
+
   it('says so in a dialog that its Close closes, and Escape too, so a download that hangs never holds the window', async () => {
     render(<ModalHost />);
     act(() => openModal('doctor'));
+    // Nothing for a moment: most modals arrive before anything needs to be said.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelector('.modal-overlay')).toBeNull();
     const waiting = await screen.findByRole('dialog', { name: 'Loading doctor' });
     expect(within(waiting).getByRole('status', { name: 'Loading doctor' })).toBeInTheDocument();
     expect(hasOpenModalLayer()).toBe(true);
