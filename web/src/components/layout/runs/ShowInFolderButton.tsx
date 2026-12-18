@@ -9,7 +9,7 @@ import '../../../i18n/locales/en-surfaces/runDetail';
  * app can; elsewhere there is no button. The shell refuses a folder outside
  * the workspace, and says why.
  */
-export default function ShowInFolderButton({ path, compact = false }: { path: string; compact?: boolean }) {
+export default function ShowInFolderButton({ path }: { path: string }) {
   const { t } = useTranslation();
   if (!isDesktop()) return null;
   const reveal = () => {
@@ -17,19 +17,15 @@ export default function ShowInFolderButton({ path, compact = false }: { path: st
       toast.error(t('runDetail.showInFolderFailed'), { message: err instanceof Error ? err.message : String(err) });
     });
   };
-  return compact ? (
+  return (
     <button
       type="button"
       className="btn btn-icon btn-sm"
-      title={t('runDetail.showInFolderTitle')}
-      aria-label={t('runDetail.showInFolderTitle')}
+      title={t('runDetail.showInFolder')}
+      aria-label={t('runDetail.showInFolder')}
       onClick={reveal}
     >
       <Icon name="folder" size={12} />
-    </button>
-  ) : (
-    <button type="button" className="btn btn-sm" title={t('runDetail.showInFolderTitle')} onClick={reveal}>
-      <Icon name="folder" size={12} /> {t('runDetail.showInFolder')}
     </button>
   );
 }

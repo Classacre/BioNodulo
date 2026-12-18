@@ -52,7 +52,7 @@ export default function ConsoleHeader({
           >
             <Icon name="copy" size={12} />
           </button>
-          <ShowInFolderButton path={outputFolder} compact />
+          <ShowInFolderButton path={outputFolder} />
         </div>
       )}
       <button type="button" className="btn btn-icon btn-sm" onClick={onClose} title={t('console.closeTitle')} aria-label={t('console.closeTitle')}>
