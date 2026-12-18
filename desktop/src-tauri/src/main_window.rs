@@ -30,12 +30,13 @@ const FLUSH_SEND_WAIT: Duration = Duration::from_millis(300);
 /// without a guaranteed `pagehide`, so the shell raises one itself.
 const FLUSH_PAGE_SCRIPT: &str = "window.dispatchEvent(new Event('pagehide'));";
 
-/// First run, or no venv interpreter at all, opens the setup wizard; anything
-/// else goes to the loading page, where the supervisor checks the venv
-/// properly (that check starts Python, too slow for the main thread) and
-/// rebuilds it in view if needed.
-pub fn initial_page(first_run: bool, venv_interpreter_exists: bool) -> &'static str {
-    if first_run || !venv_interpreter_exists {
+/// The first run opens the setup wizard; every later start goes to the
+/// loading page, where the supervisor checks the runtime this start uses and
+/// builds or updates it in view if needed. Which runtime that is depends on
+/// local execution: with it on, the venv on this computer need not exist, and
+/// with it switched off later, that venv is built at the next start.
+pub fn initial_page(first_run: bool) -> &'static str {
+    if first_run {
         "first-run.html"
     } else {
         "loading.html"
@@ -163,13 +164,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_run_or_a_missing_interpreter_opens_the_wizard() {
-        assert_eq!(initial_page(true, true), "first-run.html");
-        assert_eq!(initial_page(true, false), "first-run.html");
-        assert_eq!(initial_page(false, false), "first-run.html");
-        // A venv that exists but may be stale is the supervisor's to check
-        // and rebuild, on the loading page.
-        assert_eq!(initial_page(false, true), "loading.html");
+    fn only_the_first_run_opens_the_wizard() {
+        assert_eq!(initial_page(true), "first-run.html");
+        // A runtime that is missing or stale is the supervisor's to build or
+        // update, on the loading page.
+        assert_eq!(initial_page(false), "loading.html");
     }
 
     #[test]

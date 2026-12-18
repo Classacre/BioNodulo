@@ -179,25 +179,19 @@ fn repair_failure_text(target: RepairTarget, error: &str) -> String {
 /// Reinstall the engine into the distribution's venv, the same install that
 /// local-execution setup runs.
 async fn repair_distribution(app: &AppHandle) -> Result<(), String> {
-    let readiness = crate::wsl::runtime::readiness().await;
+    let readiness = crate::local_execution_readiness(app).await.state;
     if readiness != crate::wsl::WslReadiness::Ready {
         return Err(readiness.message());
     }
-    let backend = paths::backend_path(app);
-    crate::wsl::runtime::install_backend(&backend, |m| notify_wsl_progress(app, m)).await
+    install_engine(app).await
 }
 
-fn notify_wsl_progress(app: &AppHandle, message: &str) {
-    let _ = tauri::Emitter::emit(
-        app,
-        "setup:progress",
-        provision::SetupProgress {
-            phase: "wsl".into(),
-            // Package installers echo the addresses they fetch from.
-            message: crate::log_mask::mask_secrets(message).into_owned(),
-            fraction: None,
-        },
-    );
+/// Install the engine into the distribution and record which dependency set
+/// it now holds, with the progress shown on the page.
+async fn install_engine(app: &AppHandle) -> Result<(), String> {
+    let backend = paths::backend_path(app);
+    let stamp = provision::deps_stamp(&backend)?;
+    crate::wsl::runtime::install_backend(&backend, &stamp, &mut |event| provision::report_wsl(app, event)).await
 }
 
 /// Everything a bug report about a failed start needs, with credentials
@@ -390,10 +384,11 @@ pub async fn get_local_execution_status(app: AppHandle) -> Value {
             "state": "ready",
             "message": "Local execution runs natively on this platform.",
             "userFixable": true,
+            "registered": false,
         });
     }
 
-    let readiness = crate::wsl::runtime::readiness().await;
+    let readiness = crate::local_execution_readiness(&app).await.state;
     serde_json::json!({
         "supported": true,
         "requiresWsl": true,
@@ -401,31 +396,32 @@ pub async fn get_local_execution_status(app: AppHandle) -> Value {
         "state": readiness.state_key(),
         "message": readiness.message(),
         "userFixable": readiness.user_fixable(),
+        "registered": readiness.registered(),
     })
 }
 
 /// Provision the private WSL2 distribution and install the engine into it.
 ///
 /// A distribution that is already there is kept, with its workspace and
-/// results: only the engine is installed again. That is what "Run setup
-/// again" needs after a failed start, and what brings local execution back
-/// after the settings were reset.
+/// results: only what is missing in it is done, and the engine is installed
+/// again. That is what "Run setup again" needs after a failed start, what
+/// finishes a setup that stopped half-way, and what brings local execution
+/// back after the settings were reset.
 #[tauri::command]
 pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("Local execution needs no setup on this platform.".into());
     }
-    let data = paths::data_root(&app);
-    let backend = paths::backend_path(&app);
     // Nothing may be running from the environment that is installed again.
     // The pages that call this are shown with the backend stopped already.
     app.state::<Supervisor>().stop().await?;
 
-    let readiness = crate::wsl::runtime::readiness().await;
-    if needs_import(&readiness) {
-        crate::wsl::runtime::provision(&data, |m| notify_wsl_progress(&app, m)).await?;
+    let readiness = crate::local_execution_readiness(&app).await.state;
+    if needs_provisioning(&readiness)? {
+        let data = paths::data_root(&app);
+        crate::wsl::runtime::provision(&data, &mut |event| provision::report_wsl(&app, event)).await?;
     }
-    crate::wsl::runtime::install_backend(&backend, |m| notify_wsl_progress(&app, m)).await?;
+    install_engine(&app).await?;
 
     // Only recorded once both steps succeeded: a half-provisioned distribution
     // that the app believes is ready fails every run instead of offering setup.
@@ -433,10 +429,21 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether setup must import the distribution. `wsl --import` refuses a name
-/// that is taken, so a registered distribution is never imported again.
-pub fn needs_import(readiness: &crate::wsl::WslReadiness) -> bool {
-    *readiness != crate::wsl::WslReadiness::Ready
+/// Whether setup has to work on the distribution itself before the engine is
+/// installed, or the reason setup cannot go on from here. A distribution that
+/// is ready gets the engine installed again and nothing else; provisioning
+/// itself never imports over one that is registered.
+pub fn needs_provisioning(readiness: &crate::wsl::WslReadiness) -> Result<bool, String> {
+    use crate::wsl::WslReadiness::{
+        DistroMissing, EngineMissing, NotInstalled, Ready, RebootRequired, Version1Only,
+    };
+    match readiness {
+        Ready => Ok(false),
+        DistroMissing | EngineMissing => Ok(true),
+        // Nothing the app can do without the user: enabling WSL, restarting
+        // Windows, or converting the distribution.
+        NotInstalled | RebootRequired | Version1Only => Err(readiness.message()),
+    }
 }
 
 const RESET_QUESTION: &str = "Remove the Linux environment for local execution?\n\n\
@@ -505,7 +512,8 @@ pub struct DesktopInfo {
     /// `windows`, `macos` or `linux`.
     platform: &'static str,
     /// Whether workflows can run on this computer as far as the settings say:
-    /// always off Windows, and on Windows once local execution is set up.
+    /// always true outside Windows, and on Windows once local execution is
+    /// set up.
     local_execution: bool,
     /// The port the backend listens on and the editor's home port; they differ
     /// while the editor runs on a temporary address.
@@ -849,14 +857,19 @@ mod tests {
 
     #[test]
     fn setup_keeps_a_distribution_that_is_already_there() {
-        assert!(!needs_import(&WslReadiness::Ready));
-        for readiness in [
-            WslReadiness::DistroMissing,
-            WslReadiness::Version1Only,
-            WslReadiness::NotInstalled,
-            WslReadiness::RebootRequired,
-        ] {
-            assert!(needs_import(&readiness), "{readiness:?}");
+        // Ready: the engine is installed again, nothing else is touched.
+        assert_eq!(needs_provisioning(&WslReadiness::Ready), Ok(false));
+        // Not there, or there without its Python environment: provisioning
+        // does what is missing (and never imports over a registered one, see
+        // wsl::provision_plan).
+        assert_eq!(needs_provisioning(&WslReadiness::DistroMissing), Ok(true));
+        assert_eq!(needs_provisioning(&WslReadiness::EngineMissing), Ok(true));
+    }
+
+    #[test]
+    fn setup_stops_with_the_reason_when_only_the_user_can_go_on() {
+        for readiness in [WslReadiness::NotInstalled, WslReadiness::RebootRequired, WslReadiness::Version1Only] {
+            assert_eq!(needs_provisioning(&readiness), Err(readiness.message()), "{readiness:?}");
         }
     }
 

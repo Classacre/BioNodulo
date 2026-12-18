@@ -50,8 +50,12 @@ pub enum WslReadiness {
     RebootRequired,
     /// WSL exists but our distribution has not been imported yet.
     DistroMissing,
-    /// WSL is present but reports version 1, which cannot run our userland.
+    /// Our distribution is registered as WSL version 1, which cannot run our
+    /// userland.
     Version1Only,
+    /// The distribution is there, but the Python environment the backend runs
+    /// in is not: an earlier setup stopped half-way, or it was removed.
+    EngineMissing,
 }
 
 impl WslReadiness {
@@ -73,9 +77,16 @@ impl WslReadiness {
                 "WSL2 is enabled but the {DISTRO} environment has not been set up yet. \
                  This downloads a small Linux userland and needs no administrator rights."
             ),
-            Self::Version1Only => "WSL is installed but running version 1, which cannot run \
-                 these tools. Run `wsl --set-default-version 2` and set up local execution again."
-                .into(),
+            Self::Version1Only => format!(
+                "The {DISTRO} Linux environment is registered as WSL version 1, which cannot \
+                 run these tools. Run `wsl --set-version {DISTRO} 2` in PowerShell, then set up \
+                 local execution again."
+            ),
+            Self::EngineMissing => format!(
+                "The {DISTRO} Linux environment is on this PC, but the engine inside it is \
+                 missing or incomplete. Setting local execution up again installs it and keeps \
+                 the workspace and results that are there."
+            ),
         }
     }
 
@@ -87,6 +98,7 @@ impl WslReadiness {
             Self::RebootRequired => "reboot-required",
             Self::DistroMissing => "distro-missing",
             Self::Version1Only => "wsl-v1",
+            Self::EngineMissing => "engine-missing",
         }
     }
 
@@ -94,8 +106,143 @@ impl WslReadiness {
     pub fn user_fixable(&self) -> bool {
         // A pending restart is the user's to perform, but not from inside this
         // wizard, so it is grouped with the states we cannot resolve here.
-        matches!(self, Self::DistroMissing | Self::Version1Only)
+        matches!(self, Self::DistroMissing | Self::Version1Only | Self::EngineMissing)
     }
+
+    /// Whether our distribution is registered, so that removing it is on
+    /// offer.
+    pub fn registered(&self) -> bool {
+        matches!(self, Self::Ready | Self::Version1Only | Self::EngineMissing)
+    }
+}
+
+/// What the probes of one readiness check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Probe {
+    /// `wsl --status` succeeded.
+    pub wsl_answers: bool,
+    /// The installer recorded that Windows has to restart for WSL.
+    pub restart_flagged: bool,
+    /// `wsl --status` has succeeded on this installation before.
+    pub worked_before: bool,
+    /// The WSL version our distribution is registered with, when it is.
+    pub version: Option<u8>,
+    /// Whether the distribution's venv interpreter is there; `None` when the
+    /// distribution could not be asked.
+    pub engine_present: Option<bool>,
+}
+
+/// The readiness the probes add up to.
+pub fn readiness_of(probe: &Probe) -> WslReadiness {
+    if !probe.wsl_answers {
+        // The installer's flag is deleted only by the uninstaller. Once WSL
+        // has answered, a later failure has another cause, and a restart is
+        // no longer the advice to give.
+        return if probe.restart_flagged && !probe.worked_before {
+            WslReadiness::RebootRequired
+        } else {
+            WslReadiness::NotInstalled
+        };
+    }
+    match probe.version {
+        None => WslReadiness::DistroMissing,
+        Some(1) => WslReadiness::Version1Only,
+        // A distribution that could not be asked is not called incomplete:
+        // the start itself then says what is wrong with it.
+        Some(_) if probe.engine_present == Some(false) => WslReadiness::EngineMissing,
+        Some(_) => WslReadiness::Ready,
+    }
+}
+
+/// One step of setting local execution up, with its share of the whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupPhase {
+    /// Fetch the root filesystem.
+    Download,
+    /// Register it with WSL.
+    Import,
+    /// Configure the distribution and install its system Python.
+    System,
+    /// Install the engine and its packages into the distribution's venv.
+    Engine,
+    /// Check that the engine imports.
+    Verify,
+}
+
+impl SetupPhase {
+    pub const ALL: [SetupPhase; 5] =
+        [Self::Download, Self::Import, Self::System, Self::Engine, Self::Verify];
+
+    /// Stable identifier for the pages.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Download => "download",
+            Self::Import => "import",
+            Self::System => "system",
+            Self::Engine => "engine",
+            Self::Verify => "verify",
+        }
+    }
+
+    /// Where this phase starts and ends on the progress bar. The download and
+    /// the two installs are what takes minutes.
+    pub fn span(self) -> (f64, f64) {
+        match self {
+            Self::Download => (0.0, 0.35),
+            Self::Import => (0.35, 0.45),
+            Self::System => (0.45, 0.70),
+            Self::Engine => (0.70, 0.95),
+            Self::Verify => (0.95, 1.0),
+        }
+    }
+
+    /// The overall fraction when `within` (0 to 1) of this phase is done.
+    pub fn fraction(self, within: f64) -> f64 {
+        let (start, end) = self.span();
+        start + (end - start) * within.clamp(0.0, 1.0)
+    }
+}
+
+/// What setup tells whoever shows its progress.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SetupEvent<'a> {
+    /// A phase began or moved on; `within` is how much of it is done.
+    Phase { phase: SetupPhase, label: &'a str, within: f64 },
+    /// One line a tool printed (apt, pip, wsl.exe).
+    Log(&'a str),
+}
+
+/// The headline while the root filesystem downloads.
+pub fn download_label(done: u64, total: Option<u64>) -> String {
+    const MIB: u64 = 1024 * 1024;
+    match total {
+        Some(total) if total > 0 => format!(
+            "Downloading the Linux environment ({} of {} MB)…",
+            done / MIB,
+            total.div_ceil(MIB)
+        ),
+        _ => format!("Downloading the Linux environment ({} MB)…", done / MIB),
+    }
+}
+
+/// Free space the drive of the app data needs before the distribution is
+/// imported: the archive, the disk image it becomes, and the packages
+/// installed into it.
+pub const MIN_FREE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// Why setup cannot start on a drive with `free` bytes left; `None` when
+/// there is room, or when the system did not say.
+pub fn disk_space_problem(free: Option<u64>, dir: &Path) -> Option<String> {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let free = free.filter(|&free| free < MIN_FREE_BYTES)?;
+    Some(format!(
+        "Not enough free disk space for local execution: the drive of \"{}\" has {:.1} GB \
+         free and the Linux environment needs {:.0} GB. Free some space and try again; running \
+         on the cloud needs none.",
+        dir.display(),
+        free as f64 / GIB,
+        MIN_FREE_BYTES as f64 / GIB,
+    ))
 }
 
 /// Translate a Windows path to its WSL equivalent.
@@ -235,6 +382,42 @@ pub fn signal_backend_args(signal: &str, bind_host: &str, port: u16) -> Vec<Stri
     ]
 }
 
+/// `sh` text that ends the backend listening on `port` and everything it
+/// started. KILL cannot be caught, so the backend does not get to end its tool
+/// processes, and without this they would be left running under init. The
+/// children of a process are looked up before it is ended, while they still
+/// name it as their parent.
+///
+/// The text holds no double quote and no backslash: neither survives the
+/// Windows argument quoting on the way through wsl.exe unchanged.
+pub fn kill_tree_script(bind_host: &str, port: u16) -> String {
+    let pattern = backend_pattern(bind_host, port);
+    format!(
+        "end_tree() {{ for c in $(pgrep -P $1); do end_tree $c; done; kill -KILL $1 2>/dev/null; }}; \
+         for p in $(pgrep -f '{pattern}'); do end_tree $p; done; true"
+    )
+}
+
+/// `sh` text that ends a backend still listening on one of `ports` from an
+/// earlier run: TERM first, so that it can shut down, then the whole tree
+/// once `wait_fifths` fifths of a second have passed. Prints `ended <port>`
+/// for each backend it found.
+pub fn end_strays_script(bind_host: &str, ports: &[u16], wait_fifths: u32) -> String {
+    ports
+        .iter()
+        .map(|&port| {
+            let pattern = backend_pattern(bind_host, port);
+            let kill_tree = kill_tree_script(bind_host, port);
+            format!(
+                "if pgrep -f '{pattern}' > /dev/null; then pkill -TERM -f '{pattern}'; n=0; \
+                 while pgrep -f '{pattern}' > /dev/null && [ $n -lt {wait_fifths} ]; \
+                 do sleep 0.2; n=$((n+1)); done; {kill_tree}; echo ended {port}; fi"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// The Host names the backend accepts when it runs inside the distribution:
 /// the loopback names, plus the distribution's own address when it is known,
 /// because the shell falls back to that address when loopback forwarding is
@@ -258,23 +441,39 @@ pub fn import_args(install_dir: &Path, tarball: &Path) -> Vec<String> {
     ]
 }
 
-/// Parse `wsl --list --quiet` output into distribution names.
+/// The WSL version our distribution is registered with, from the output of
+/// `wsl --list --verbose`; `None` when it is not listed.
 ///
-/// wsl.exe writes UTF-16LE, so callers decode before calling this. Output also
-/// carries stray NUL and BOM bytes that survive a lossy decode.
-pub fn parse_distro_list(output: &str) -> Vec<String> {
-    output
-        .lines()
-        .map(|line| line.trim().trim_matches('\u{0}').trim_matches('\u{feff}').trim())
-        .filter(|line| !line.is_empty())
-        .map(|line| line.trim_end_matches("(Default)").trim().to_string())
-        .collect()
+/// The row of our own distribution decides, not WSL's default version: the
+/// import pins version 2 whatever the default is. Only the first and the last
+/// column are read, so a translated header or state does not matter. Callers
+/// decode the output first; stray NUL and BOM characters that survive a lossy
+/// decode are dropped here.
+pub fn registered_version(listing: &str) -> Option<u8> {
+    listing.lines().find_map(|line| {
+        let line = line.replace(['\u{0}', '\u{feff}'], "");
+        // The default distribution is marked with a leading asterisk.
+        let mut columns = line.trim().trim_start_matches('*').split_whitespace();
+        if columns.next()? != DISTRO {
+            return None;
+        }
+        // A version column this build cannot read is taken as the 2 the
+        // import asked for.
+        Some(columns.last().and_then(|version| version.parse().ok()).unwrap_or(2))
+    })
 }
 
-/// Decode wsl.exe output, which is UTF-16LE on every supported Windows build.
+/// Decode what a wsl.exe invocation printed.
+///
+/// wsl.exe writes its own messages (listings, errors) as UTF-16LE, while a
+/// program it runs inside the distribution writes UTF-8 through the same
+/// pipe. Text in UTF-16 has a NUL in every ASCII character, line ends
+/// included, and UTF-8 text from a Linux tool has none, so that tells them
+/// apart. Decoding everything of even length as UTF-16 turned an address like
+/// `172.24.160.3` into two-byte nonsense whenever its length happened to be
+/// even.
 pub fn decode_wsl_output(bytes: &[u8]) -> String {
-    // A lone odd byte means this is not UTF-16; fall back rather than lose it.
-    if bytes.len() % 2 != 0 {
+    if bytes.len() % 2 != 0 || !bytes.contains(&0) {
         return String::from_utf8_lossy(bytes).into_owned();
     }
     let units: Vec<u16> = bytes
@@ -321,6 +520,139 @@ pub fn venv_path() -> String {
     format!("{LINUX_HOME}/venv")
 }
 
+/// Where the distribution records which dependency set its venv holds.
+pub fn stamp_path() -> String {
+    format!("{LINUX_HOME}/.bionodulo-stamp")
+}
+
+/// Where the Linux interpreter writes compiled modules. The sources are read
+/// from the Windows drive, where writing them next to the source is slow and,
+/// in a per-machine install, not allowed.
+pub fn pycache_path() -> String {
+    format!("{LINUX_HOME}/pycache")
+}
+
+/// What `engine_probe_script` prints for a venv interpreter that is there.
+const ENGINE_PRESENT: &str = "engine-present";
+const ENGINE_ABSENT: &str = "engine-absent";
+/// What `configure_script` prints when it replaced `/etc/wsl.conf`.
+const CONF_WRITTEN: &str = "wsl-conf-written";
+
+/// `sh` text that says whether the venv interpreter exists and, when it does,
+/// prints the dependency stamp.
+pub fn engine_probe_script() -> String {
+    format!(
+        "if [ -x {} ]; then echo {ENGINE_PRESENT}; cat {} 2>/dev/null; echo; \
+         else echo {ENGINE_ABSENT}; fi",
+        linux_python(),
+        stamp_path()
+    )
+}
+
+/// Read the answer of [`engine_probe_script`]: whether the interpreter is
+/// there (`None` when the script did not get to say), and the stamp.
+pub fn parse_engine_probe(output: &str) -> (Option<bool>, Option<String>) {
+    let mut lines = output.lines().map(str::trim).filter(|line| !line.is_empty());
+    while let Some(line) = lines.next() {
+        if line == ENGINE_ABSENT {
+            return (Some(false), None);
+        }
+        if line == ENGINE_PRESENT {
+            return (Some(true), lines.next().filter(|stamp| is_stamp(stamp)).map(str::to_string));
+        }
+    }
+    (None, None)
+}
+
+/// A dependency stamp is a SHA-256 in lower-case hex.
+pub fn is_stamp(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// `sh` text that prepares the distribution: the workspace on ext4, and a
+/// `/etc/wsl.conf` that keeps the Windows PATH out. The file is replaced only
+/// when it differs, and the script says so, because WSL reads it when the
+/// distribution starts: the caller then has to stop the distribution.
+pub fn configure_script() -> String {
+    format!(
+        "set -e; mkdir -p {LINUX_HOME}/workspace; \
+         printf '[automount]\\nenabled=true\\n[interop]\\nappendWindowsPath=false\\n' \
+         > {LINUX_HOME}/wsl.conf.new; \
+         if cmp -s {LINUX_HOME}/wsl.conf.new /etc/wsl.conf; then rm -f {LINUX_HOME}/wsl.conf.new; \
+         else mv {LINUX_HOME}/wsl.conf.new /etc/wsl.conf; echo {CONF_WRITTEN}; fi"
+    )
+}
+
+/// `sh` text that installs the system Python and creates the venv.
+pub fn system_script() -> String {
+    format!(
+        "set -e; export DEBIAN_FRONTEND=noninteractive; apt-get -q update; \
+         apt-get -q install -y python3 python3-venv python3-pip; python3 -m venv {}",
+        venv_path()
+    )
+}
+
+/// `sh` text that installs the engine from `linux_backend` (a Linux path)
+/// into the venv. The stamp goes first: an install that stops half-way must
+/// not leave a stamp that calls the environment complete.
+pub fn install_script(linux_backend: &str) -> String {
+    format!(
+        "set -e; rm -f {}; {}/bin/pip install --progress-bar off -e {}",
+        stamp_path(),
+        venv_path(),
+        shell_quote(linux_backend)
+    )
+}
+
+/// `sh` text that records `stamp` as the installed dependency set.
+pub fn write_stamp_script(stamp: &str) -> Result<String, String> {
+    if !is_stamp(stamp) {
+        return Err(format!("not a dependency stamp: {stamp:?}"));
+    }
+    Ok(format!("set -e; printf %s '{stamp}' > {}", stamp_path()))
+}
+
+/// What the engine check imports: the backend itself and the server it runs
+/// on.
+pub const VERIFY_IMPORTS: &str = "import bionodulo, uvicorn, fastapi";
+
+/// One line of a tool's output, as shown and kept: wsl.exe writes its own
+/// messages as UTF-16, whose NUL halves are dropped, and a line end or a
+/// byte-order mark is not part of the line. `None` for a line left empty.
+pub fn clean_line(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let line = text.replace(['\u{0}', '\u{feff}'], "");
+    let line = line.trim_end();
+    (!line.trim_start().is_empty()).then(|| line.to_string())
+}
+
+/// What the user is told when a setup step failed: the step, and the last
+/// lines its tool printed, with credentials masked (package installers echo
+/// the addresses they fetch from).
+pub fn step_failure(step: &str, tail: &[String]) -> String {
+    if tail.is_empty() {
+        return format!("{step} failed, and printed nothing to explain why.");
+    }
+    let lines: Vec<_> = tail.iter().map(|line| crate::log_mask::mask_secrets(line)).collect();
+    format!("{step} failed:\n{}", lines.join("\n"))
+}
+
+/// What the distribution still needs before the engine can be installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvisionPlan {
+    /// Download and import the root filesystem.
+    pub import: bool,
+    /// Install the system Python and create the venv.
+    pub system_python: bool,
+}
+
+/// `wsl --import` refuses a name that is taken, and the distribution holds
+/// the local workspace and results, so one that is registered is never
+/// imported again; its system step runs again only while the venv is missing.
+pub fn provision_plan(registered: bool, engine_present: bool) -> ProvisionPlan {
+    ProvisionPlan { import: !registered, system_python: !registered || !engine_present }
+}
+
 /// The Linux interpreter that runs the backend.
 pub fn linux_python() -> String {
     format!("{}/bin/python", venv_path())
@@ -348,25 +680,46 @@ pub fn install_dir(app_data: &Path) -> PathBuf {
 /// reported as "not available".
 pub mod runtime {
     use super::*;
+    use std::collections::VecDeque;
     use std::process::Stdio;
     use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
     use tokio::process::Command;
 
-    /// Where the rootfs is fetched from when local execution is first set up.
-    /// A minimal userland only: pixi and the environment locks provide the
-    /// tools, exactly as they do on Linux and macOS.
-    /// Note the `releases/` segment: the sibling `wsl/noble/current/` path
-    /// publishes only manifests, and 404s for the tarball. That mistake made
-    /// provisioning impossible on every machine until CI ran it.
-    const ROOTFS_URL: &str = "https://cloud-images.ubuntu.com/wsl/releases/noble/current/\
+    use crate::download;
+
+    /// The root filesystem local execution is set up from: a minimal userland
+    /// only, because pixi and the environment locks provide the tools, exactly
+    /// as they do on Linux and macOS.
+    ///
+    /// A dated release directory, not `current/`, so that the checksum below
+    /// keeps describing the file. Note the `releases/` segment: the sibling
+    /// `wsl/noble/current/` path publishes only manifests, and 404s for the
+    /// tarball.
+    pub const ROOTFS_URL: &str = "https://cloud-images.ubuntu.com/wsl/releases/noble/20240423/\
 ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
+    /// From the `SHA256SUMS` file published in that directory. Changing the
+    /// image means changing both constants together.
+    pub const ROOTFS_SHA256: &str = "8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea";
+    const ROOTFS_FILE: &str = "rootfs.tar.gz";
 
     const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+    /// The first command inside the distribution also boots the WSL virtual
+    /// machine, which on a cold or busy computer takes far longer than a
+    /// probe.
+    const BOOT_TIMEOUT: Duration = Duration::from_secs(120);
     /// A signal is sent at shutdown, when the window is already closing.
     const SIGNAL_TIMEOUT: Duration = Duration::from_secs(10);
     const IMPORT_TIMEOUT: Duration = Duration::from_secs(600);
     /// apt plus a pip install of the engine; slow on a cold machine.
     const SETUP_TIMEOUT: Duration = Duration::from_secs(1800);
+    /// The engine's imports, read from the Windows drive on first use.
+    const VERIFY_TIMEOUT: Duration = Duration::from_secs(300);
+    /// How long a backend left over from an earlier run gets to shut down
+    /// after TERM, in fifths of a second.
+    const STRAY_WAIT_FIFTHS: u32 = 25;
+    /// Lines of a failed step that are quoted back.
+    const FAILURE_TAIL_LINES: usize = 12;
 
     fn wsl_command() -> Command {
         // Mutated only on Windows, where creation_flags suppresses the console
@@ -391,99 +744,265 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         Ok((out.status.success(), text))
     }
 
-    /// Determine what, if anything, blocks local execution.
-    pub async fn readiness() -> WslReadiness {
-        // `--status` fails outright when the optional component is absent,
-        // which is the only case needing administrator rights.
-        let Ok((ok, status)) = run(&["--status".to_string()], PROBE_TIMEOUT).await else {
-            return unavailable_reason().await;
-        };
-        if !ok {
-            return unavailable_reason().await;
-        }
+    fn sh(script: String) -> Vec<String> {
+        exec_args("/", "sh", &["-lc".to_string(), script])
+    }
 
-        match run(&["--list".into(), "--quiet".into()], PROBE_TIMEOUT).await {
-            Ok((true, listed)) if parse_distro_list(&listed).iter().any(|d| d == DISTRO) => {
-                if status.contains("Default Version: 1") {
-                    WslReadiness::Version1Only
-                } else {
-                    WslReadiness::Ready
+    /// Send every line of `stream` down `lines`. Bytes that are not UTF-8 are
+    /// replaced rather than ending the reader: a reader that stopped would
+    /// leave the pipe full and block the tool on its next write.
+    async fn forward_lines(
+        stream: impl AsyncRead + Unpin,
+        lines: tokio::sync::mpsc::UnboundedSender<String>,
+    ) {
+        let mut reader = BufReader::new(stream);
+        let mut buffer = Vec::new();
+        loop {
+            buffer.clear();
+            match reader.read_until(b'\n', &mut buffer).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {
+                    if let Some(line) = clean_line(&buffer) {
+                        if lines.send(line).is_err() {
+                            return;
+                        }
+                    }
                 }
             }
-            _ => WslReadiness::DistroMissing,
         }
     }
 
-    /// Import the private distribution and install the backend runtime in it.
+    /// Run wsl.exe and hand every line it or its tool prints to `on_line` as
+    /// it arrives. Returns whether it succeeded and its last lines, for the
+    /// failure message.
+    async fn run_streaming(
+        args: &[String],
+        timeout: Duration,
+        on_line: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<(bool, Vec<String>), String> {
+        let mut cmd = wsl_command();
+        cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| format!("wsl.exe not available: {e}"))?;
+
+        let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        if let Some(out) = child.stdout.take() {
+            tokio::spawn(forward_lines(out, sender.clone()));
+        }
+        if let Some(err) = child.stderr.take() {
+            tokio::spawn(forward_lines(err, sender.clone()));
+        }
+        // The readers hold the only senders left: the channel closes when
+        // both pipes have.
+        drop(sender);
+
+        let mut tail = VecDeque::with_capacity(FAILURE_TAIL_LINES);
+        let finished = tokio::time::timeout(timeout, async {
+            while let Some(line) = lines.recv().await {
+                on_line(&line);
+                if tail.len() == FAILURE_TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(line);
+            }
+            child.wait().await
+        })
+        .await;
+        match finished {
+            Ok(status) => Ok((status.map_err(|e| e.to_string())?.success(), tail.into())),
+            Err(_) => {
+                let _ = child.start_kill();
+                Err(format!("wsl.exe timed out after {}s", timeout.as_secs()))
+            }
+        }
+    }
+
+    /// One setup step inside the distribution, with its output shown as log
+    /// lines.
+    async fn step(
+        what: &str,
+        args: &[String],
+        timeout: Duration,
+        on_event: &mut (dyn FnMut(SetupEvent<'_>) + Send),
+    ) -> Result<(), String> {
+        let (ok, tail) = run_streaming(args, timeout, &mut |line| on_event(SetupEvent::Log(line))).await?;
+        if ok {
+            Ok(())
+        } else {
+            Err(step_failure(what, &tail))
+        }
+    }
+
+    /// What one readiness check found.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Readiness {
+        pub state: WslReadiness,
+        /// `wsl --status` succeeded: WSL itself works on this computer.
+        pub wsl_answers: bool,
+        /// Whether the distribution's venv interpreter exists; `None` when
+        /// the distribution was not asked or did not answer.
+        pub engine_present: Option<bool>,
+        /// The dependency stamp of the distribution's venv, when it has one.
+        pub stamp: Option<String>,
+    }
+
+    /// Determine what, if anything, blocks local execution. `worked_before`
+    /// says whether WSL has answered on this installation before.
+    pub async fn readiness(worked_before: bool) -> Readiness {
+        // `--status` fails outright when the optional component is absent,
+        // which is the only case needing administrator rights.
+        let wsl_answers = matches!(run(&["--status".to_string()], PROBE_TIMEOUT).await, Ok((true, _)));
+        let mut probe = Probe {
+            wsl_answers,
+            restart_flagged: false,
+            worked_before,
+            version: None,
+            engine_present: None,
+        };
+        let mut stamp = None;
+        if wsl_answers {
+            probe.version = registered_version_now().await;
+            if probe.version.is_some_and(|version| version != 1) {
+                (probe.engine_present, stamp) = engine_probe().await;
+            }
+        } else if !worked_before {
+            probe.restart_flagged = reboot_pending().await;
+        }
+        Readiness {
+            state: readiness_of(&probe),
+            wsl_answers,
+            engine_present: probe.engine_present,
+            stamp,
+        }
+    }
+
+    async fn registered_version_now() -> Option<u8> {
+        match run(&["--list".into(), "--verbose".into()], PROBE_TIMEOUT).await {
+            Ok((true, listed)) => registered_version(&listed),
+            _ => None,
+        }
+    }
+
+    async fn engine_probe() -> (Option<bool>, Option<String>) {
+        match run(&sh(engine_probe_script()), BOOT_TIMEOUT).await {
+            Ok((_, output)) => parse_engine_probe(&output),
+            Err(error) => {
+                log::warn!("[wsl] the distribution could not be asked about its engine: {error}");
+                (None, None)
+            }
+        }
+    }
+
+    /// Import the private distribution and install its system Python, doing
+    /// only what is still missing: a distribution that is registered is kept
+    /// as it is, with its workspace and results.
     ///
     /// Needs no administrator rights and does not use the Microsoft Store, so
     /// it still works on machines where Store installs are blocked by policy.
     pub async fn provision(
         app_data: &Path,
-        mut on_progress: impl FnMut(&str),
+        on_event: &mut (dyn FnMut(SetupEvent<'_>) + Send),
     ) -> Result<(), String> {
         let dir = install_dir(app_data);
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        let tarball = dir.join("rootfs.tar.gz");
+        let archive = dir.join(ROOTFS_FILE);
 
-        if !tarball.exists() {
-            on_progress("Downloading Linux userland...");
-            let bytes = reqwest::get(ROOTFS_URL)
-                .await
-                .map_err(|e| format!("failed to download the Linux userland: {e}"))?
-                .error_for_status()
-                .map_err(|e| format!("failed to download the Linux userland: {e}"))?
-                .bytes()
-                .await
-                .map_err(|e| format!("failed to download the Linux userland: {e}"))?;
-            // Write to a temporary name first so an interrupted download is not
-            // mistaken for a complete one on the next attempt.
-            let partial = dir.join("rootfs.tar.gz.partial");
-            std::fs::write(&partial, &bytes).map_err(|e| e.to_string())?;
-            std::fs::rename(&partial, &tarball).map_err(|e| e.to_string())?;
+        let registered = registered_version_now().await.is_some();
+        let engine_present = registered && engine_probe().await.0 == Some(true);
+        let plan = provision_plan(registered, engine_present);
+
+        if plan.import {
+            if let Some(problem) = disk_space_problem(crate::paths::free_disk_space(&dir), &dir) {
+                return Err(problem);
+            }
+            download_rootfs(&archive, on_event).await?;
+            on_event(SetupEvent::Phase {
+                phase: SetupPhase::Import,
+                label: "Importing the Linux environment…",
+                within: 0.0,
+            });
+            step("Importing the Linux environment", &import_args(&dir, &archive), IMPORT_TIMEOUT, on_event)
+                .await?;
+        }
+        // The archive is only what the import reads. One that an earlier
+        // version left next to the disk image goes too.
+        for leftover in [archive.clone(), download::partial_path(&archive)] {
+            let _ = std::fs::remove_file(leftover);
         }
 
-        on_progress("Importing the Linux environment...");
-        let (ok, output) = run(&import_args(&dir, &tarball), IMPORT_TIMEOUT).await?;
-        if !ok {
-            return Err(format!("wsl --import failed: {}", output.trim()));
-        }
-
-        on_progress("Preparing the environment...");
+        on_event(SetupEvent::Phase {
+            phase: SetupPhase::System,
+            label: "Preparing the Linux environment…",
+            within: 0.0,
+        });
         // Workspace and Python live on ext4. /mnt/c costs roughly 10x per file
         // operation, and a run touches a great many files.
-        let prepare = format!(
-            "set -e; mkdir -p {LINUX_HOME}/workspace; \
-             printf '[automount]\\nenabled=true\\n[interop]\\nappendWindowsPath=false\\n' \
-             > /etc/wsl.conf"
-        );
-        let (ok, output) = run(
-            &exec_args("/", "sh", &["-lc".to_string(), prepare]),
-            PROBE_TIMEOUT,
-        )
-        .await?;
+        let (ok, output) = run(&sh(configure_script()), BOOT_TIMEOUT).await?;
         if !ok {
-            return Err(format!("environment setup failed: {}", output.trim()));
+            return Err(format!("Preparing the Linux environment failed: {}", output.trim()));
+        }
+        if output.contains(CONF_WRITTEN) {
+            // wsl.conf is read when the distribution starts; the steps below
+            // must already run without the Windows PATH.
+            let (ok, output) = run(&["--terminate".to_string(), DISTRO.to_string()], PROBE_TIMEOUT).await?;
+            if !ok {
+                return Err(format!("wsl --terminate failed: {}", output.trim()));
+            }
         }
 
-        on_progress("Installing Python (a few minutes)...");
-        let python = "set -e; export DEBIAN_FRONTEND=noninteractive; \
-             apt-get update -qq; apt-get install -y -qq python3 python3-venv python3-pip; \
-             python3 -m venv "
-            .to_string()
-            + &venv_path();
-        let (ok, output) = run(
-            &exec_args("/", "sh", &["-lc".to_string(), python]),
-            SETUP_TIMEOUT,
-        )
-        .await?;
-        if !ok {
-            return Err(format!("Python setup failed: {}", output.trim()));
+        if plan.system_python {
+            on_event(SetupEvent::Phase {
+                phase: SetupPhase::System,
+                label: "Installing Python (a few minutes)…",
+                within: 0.1,
+            });
+            step("Installing Python", &sh(system_script()), SETUP_TIMEOUT, on_event).await?;
         }
         Ok(())
     }
 
-    /// Install the backend into the distribution's virtualenv.
+    /// Fetch the pinned root filesystem to `archive`, straight to disk, and
+    /// accept it only with the pinned checksum.
+    async fn download_rootfs(
+        archive: &Path,
+        on_event: &mut (dyn FnMut(SetupEvent<'_>) + Send),
+    ) -> Result<(), String> {
+        on_event(SetupEvent::Phase {
+            phase: SetupPhase::Download,
+            label: &download_label(0, None),
+            within: 0.0,
+        });
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let source = download::Source {
+            url: ROOTFS_URL,
+            sha256: ROOTFS_SHA256,
+            what: "the Linux environment",
+        };
+        // The connection reports every network chunk; the page is told once
+        // per percent.
+        let mut reported = None;
+        let mut on_progress = |done: u64, total: Option<u64>| {
+            let within = match total {
+                Some(total) if total > 0 => done as f64 / total as f64,
+                _ => 0.0,
+            };
+            let percent = (within * 100.0) as u32;
+            if reported != Some(percent) {
+                reported = Some(percent);
+                on_event(SetupEvent::Phase {
+                    phase: SetupPhase::Download,
+                    label: &download_label(done, total),
+                    within,
+                });
+            }
+        };
+        download::fetch_verified(&client, source, archive, download::BACKOFF, &mut on_progress).await
+    }
+
+    /// Install the backend into the distribution's virtualenv, check that it
+    /// imports, and record `stamp` as the dependency set it now holds.
     ///
     /// Installed editable from the Windows-side resources directory so an app
     /// update takes effect without re-provisioning. The cost is that Python
@@ -491,38 +1010,41 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
     /// because the workspace and the pixi environments are on ext4.
     pub async fn install_backend(
         backend_dir: &Path,
-        mut on_progress: impl FnMut(&str),
+        stamp: &str,
+        on_event: &mut (dyn FnMut(SetupEvent<'_>) + Send),
     ) -> Result<(), String> {
-        on_progress("Installing the workflow engine...");
+        let record_stamp = write_stamp_script(stamp)?;
         let linux_backend = to_wsl_path(backend_dir)?;
-        let script = format!(
-            "set -e; {}/bin/pip install --quiet -e {}",
-            venv_path(),
-            shell_quote(&linux_backend)
-        );
-        let (ok, output) = run(
-            &exec_args("/", "sh", &["-lc".to_string(), script]),
+        on_event(SetupEvent::Phase {
+            phase: SetupPhase::Engine,
+            label: "Installing the workflow engine…",
+            within: 0.0,
+        });
+        step(
+            "Installing the workflow engine",
+            &sh(install_script(&linux_backend)),
             SETUP_TIMEOUT,
+            on_event,
         )
         .await?;
-        if !ok {
-            return Err(format!("engine install failed: {}", output.trim()));
-        }
-        Ok(())
-    }
 
-    /// Tell "WSL was never enabled" apart from "enabled, awaiting a restart".
-    ///
-    /// The installer records the flag after enabling the Windows features,
-    /// which do not take effect until Windows restarts. Reporting that as a
-    /// missing installation would send the user to run an elevated command
-    /// they have already effectively run.
-    async fn unavailable_reason() -> WslReadiness {
-        if reboot_pending().await {
-            WslReadiness::RebootRequired
-        } else {
-            WslReadiness::NotInstalled
+        on_event(SetupEvent::Phase {
+            phase: SetupPhase::Verify,
+            label: "Checking the workflow engine…",
+            within: 0.0,
+        });
+        let verify = exec_args("/", &linux_python(), &["-c".to_string(), VERIFY_IMPORTS.to_string()]);
+        step("Checking the workflow engine", &verify, VERIFY_TIMEOUT, on_event).await?;
+        let (ok, output) = run(&sh(record_stamp), PROBE_TIMEOUT).await?;
+        if !ok {
+            return Err(format!("Recording the installed components failed: {}", output.trim()));
         }
+        on_event(SetupEvent::Phase {
+            phase: SetupPhase::Verify,
+            label: "The workflow engine is ready.",
+            within: 1.0,
+        });
+        Ok(())
     }
 
     async fn reboot_pending() -> bool {
@@ -557,8 +1079,8 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
     /// Stop the backend that `child` (the wsl.exe running it) started.
     ///
     /// TERM inside the distribution lets the backend shut down cleanly, and
-    /// wsl.exe exits with it. If it is still there after `grace`, KILL inside
-    /// the distribution and end wsl.exe as well.
+    /// wsl.exe exits with it. If it is still there after `grace`, end it and
+    /// everything it started inside the distribution, and wsl.exe as well.
     pub async fn stop_backend(
         child: &mut tokio::process::Child,
         bind_host: &str,
@@ -568,7 +1090,9 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         signal_backend("TERM", bind_host, port).await;
         if tokio::time::timeout(grace, child.wait()).await.is_err() {
             log::warn!("[wsl] backend still running {}s after TERM; killing it", grace.as_secs());
-            signal_backend("KILL", bind_host, port).await;
+            if let Err(error) = run(&sh(kill_tree_script(bind_host, port)), SIGNAL_TIMEOUT).await {
+                log::warn!("[wsl] could not kill the backend: {error}");
+            }
             let _ = child.start_kill();
             let _ = child.wait().await;
         }
@@ -578,6 +1102,25 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         match run(&signal_backend_args(signal, bind_host, port), SIGNAL_TIMEOUT).await {
             Ok(_) => {}
             Err(error) => log::warn!("[wsl] could not send {signal} to the backend: {error}"),
+        }
+    }
+
+    /// End a backend that is still listening on one of `ports` inside the
+    /// distribution although no shell runs it: the shell crashed, or wsl.exe
+    /// ended while the Linux process went on. Left alone it holds the port,
+    /// and the start that follows would find its home taken by itself.
+    pub async fn end_stray_backends(bind_host: &str, ports: &[u16]) {
+        if ports.is_empty() {
+            return;
+        }
+        let script = end_strays_script(bind_host, ports, STRAY_WAIT_FIFTHS);
+        match run(&sh(script), PROBE_TIMEOUT).await {
+            Ok((_, output)) => {
+                for line in output.lines().filter(|line| line.starts_with("ended ")) {
+                    log::warn!("[wsl] a backend left from an earlier run was {line}");
+                }
+            }
+            Err(error) => log::warn!("[wsl] could not look for a backend left from an earlier run: {error}"),
         }
     }
 
@@ -821,27 +1364,289 @@ mod tests {
         assert_eq!(args[v + 1], "2");
     }
 
+    /// What `wsl --list --verbose` printed on a Windows 11 machine.
+    const LISTING: &str = "  NAME              STATE           VERSION\r\n\
+                           * docker-desktop    Stopped         2\r\n\
+                           \x20 BioNodulo         Stopped         2\r\n\
+                           \x20 Ubuntu-Sky        Running         2\r\n";
+
     #[test]
-    fn distro_list_ignores_the_default_marker_and_blanks() {
-        let listed = parse_distro_list("Ubuntu (Default)\r\n\r\nBioNodulo\r\n");
-        assert_eq!(listed, vec!["Ubuntu", "BioNodulo"]);
+    fn the_version_comes_from_our_own_row_of_the_listing() {
+        assert_eq!(registered_version(LISTING), Some(2));
+        assert_eq!(registered_version(&LISTING.replace("Stopped         2\r\n  Ubuntu", "Stopped         1\r\n  Ubuntu")), Some(1));
+        // Our distribution as the default one, and in a translated listing.
+        assert_eq!(registered_version("* BioNodulo    Running    2\r\n"), Some(2));
+        assert_eq!(registered_version("  NOMBRE      ESTADO      VERSIÓN\n  BioNodulo   Detenido    1\n"), Some(1));
     }
 
     #[test]
-    fn distro_list_survives_utf16_leftovers() {
-        let listed = parse_distro_list("\u{feff}BioNodulo\u{0}\n");
-        assert_eq!(listed, vec!["BioNodulo"]);
+    fn a_distribution_that_is_not_listed_has_no_version() {
+        assert_eq!(registered_version("  NAME      STATE    VERSION\r\n* Ubuntu    Stopped  2\r\n"), None);
+        assert_eq!(registered_version(""), None);
+        // Another distribution's version is not ours, and a name that only
+        // starts like ours is another distribution.
+        assert_eq!(registered_version("* Ubuntu  Stopped  1\n  BioNodulo-old  Stopped  1\n"), None);
+        assert_eq!(
+            registered_version("Windows Subsystem for Linux has no installed distributions.\r\n"),
+            None
+        );
     }
 
     #[test]
-    fn wsl_output_is_decoded_from_utf16le() {
-        let bytes: Vec<u8> = "BioNodulo".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert_eq!(decode_wsl_output(&bytes), "BioNodulo");
+    fn the_listing_survives_utf16_leftovers_and_an_unreadable_version() {
+        assert_eq!(registered_version("\u{feff}  BioNodulo\u{0}  Stopped  2\u{0}\n"), Some(2));
+        // The import pins version 2.
+        assert_eq!(registered_version("  BioNodulo  Stopped\n"), Some(2));
+    }
+
+    fn utf16(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
     }
 
     #[test]
-    fn odd_length_output_falls_back_to_utf8() {
+    fn wsl_exes_own_messages_are_decoded_from_utf16le() {
+        assert_eq!(decode_wsl_output(&utf16("BioNodulo")), "BioNodulo");
+        assert_eq!(registered_version(&decode_wsl_output(&utf16(LISTING))), Some(2));
+    }
+
+    #[test]
+    fn output_of_a_linux_tool_is_read_as_utf8_whatever_its_length() {
         assert_eq!(decode_wsl_output(b"abc"), "abc");
+        // Fourteen bytes: as UTF-16 this would be seven unrelated characters,
+        // and the address would be lost.
+        let hostname = b"172.24.160.3 \n";
+        assert_eq!(hostname.len() % 2, 0);
+        assert_eq!(parse_vm_ip(&decode_wsl_output(hostname)).as_deref(), Some("172.24.160.3"));
+        assert_eq!(decode_wsl_output("Paquete instalado ✓\n".as_bytes()), "Paquete instalado ✓\n");
+    }
+
+    #[test]
+    fn a_streamed_line_loses_its_utf16_halves_and_its_line_end() {
+        assert_eq!(clean_line(b"Collecting fastapi\r\n").as_deref(), Some("Collecting fastapi"));
+        let wsl_message = utf16("The operation timed out.\r\n");
+        assert_eq!(clean_line(&wsl_message).as_deref(), Some("The operation timed out."));
+        assert_eq!(clean_line(b"  indented stays\n").as_deref(), Some("  indented stays"));
+        for empty in [&b""[..], b"\n", b"\r\n", b"\0\n\0", b"   \n"] {
+            assert_eq!(clean_line(empty), None, "{empty:?}");
+        }
+    }
+
+    fn probe(wsl_answers: bool, version: Option<u8>, engine_present: Option<bool>) -> Probe {
+        Probe { wsl_answers, restart_flagged: false, worked_before: false, version, engine_present }
+    }
+
+    #[test]
+    fn readiness_follows_what_the_probes_found() {
+        assert_eq!(readiness_of(&probe(true, Some(2), Some(true))), WslReadiness::Ready);
+        assert_eq!(readiness_of(&probe(true, None, None)), WslReadiness::DistroMissing);
+        assert_eq!(readiness_of(&probe(true, Some(1), None)), WslReadiness::Version1Only);
+        assert_eq!(readiness_of(&probe(true, Some(2), Some(false))), WslReadiness::EngineMissing);
+        assert_eq!(readiness_of(&probe(false, None, None)), WslReadiness::NotInstalled);
+    }
+
+    #[test]
+    fn a_distribution_that_could_not_be_asked_is_not_called_incomplete() {
+        // A slow boot of the virtual machine must not send the user to setup.
+        assert_eq!(readiness_of(&probe(true, Some(2), None)), WslReadiness::Ready);
+    }
+
+    #[test]
+    fn the_restart_flag_counts_only_until_wsl_has_answered_once() {
+        let flagged = Probe { restart_flagged: true, ..probe(false, None, None) };
+        assert_eq!(readiness_of(&flagged), WslReadiness::RebootRequired);
+        // The installer's flag stays in the registry for good. Once WSL has
+        // worked here, a later failure is not a pending restart.
+        let later = Probe { worked_before: true, ..flagged };
+        assert_eq!(readiness_of(&later), WslReadiness::NotInstalled);
+        // And a flag never hides a WSL that answers.
+        let working = Probe { restart_flagged: true, ..probe(true, Some(2), Some(true)) };
+        assert_eq!(readiness_of(&working), WslReadiness::Ready);
+    }
+
+    #[test]
+    fn the_engine_probe_reports_the_interpreter_and_the_stamp() {
+        let stamp = "0123456789abcdef".repeat(4);
+        assert_eq!(
+            parse_engine_probe(&format!("engine-present\n{stamp}\n\n")),
+            (Some(true), Some(stamp.clone()))
+        );
+        // No stamp yet: a venv from a version that wrote none.
+        assert_eq!(parse_engine_probe("engine-present\n\n"), (Some(true), None));
+        assert_eq!(parse_engine_probe("engine-present\nnot a stamp\n"), (Some(true), None));
+        assert_eq!(parse_engine_probe("engine-absent\n"), (Some(false), None));
+        // wsl.exe failed before the script ran: nothing is known.
+        assert_eq!(parse_engine_probe("Error code: Wsl/Service/CreateInstance/E_FAIL"), (None, None));
+        assert_eq!(parse_engine_probe(""), (None, None));
+        // A login shell may print something first.
+        assert_eq!(
+            parse_engine_probe(&format!("Welcome\nengine-present\n{stamp}\n")),
+            (Some(true), Some(stamp))
+        );
+    }
+
+    #[test]
+    fn the_engine_probe_looks_at_the_venv_interpreter_and_the_stamp_file() {
+        let script = engine_probe_script();
+        assert!(script.contains("[ -x /opt/bionodulo/venv/bin/python ]"), "{script}");
+        assert!(script.contains("cat /opt/bionodulo/.bionodulo-stamp"), "{script}");
+    }
+
+    #[test]
+    fn only_a_sha256_is_written_as_a_stamp() {
+        let stamp = "ab".repeat(32);
+        assert_eq!(
+            write_stamp_script(&stamp).unwrap(),
+            format!("set -e; printf %s '{stamp}' > /opt/bionodulo/.bionodulo-stamp")
+        );
+        // The stamp is put into shell text, so nothing else is accepted.
+        for bad in ["", "abc", &"AB".repeat(32), &format!("{}'; rm -rf /; '", "a".repeat(48))] {
+            assert!(write_stamp_script(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_install_forgets_the_old_stamp_before_it_changes_anything() {
+        let script = install_script("/mnt/c/Program Files/BioNodulo/bionodulo-backend");
+        let forget = script.find("rm -f /opt/bionodulo/.bionodulo-stamp").expect("stamp removed");
+        let install = script.find("/opt/bionodulo/venv/bin/pip install").expect("pip install");
+        assert!(forget < install, "{script}");
+        assert!(script.starts_with("set -e;"), "{script}");
+        assert!(script.ends_with("-e '/mnt/c/Program Files/BioNodulo/bionodulo-backend'"), "{script}");
+        // pip's lines are what the wizard's log shows.
+        assert!(!script.contains("--quiet"), "{script}");
+    }
+
+    /// wsl.exe hands its arguments on with Windows quoting rules, which a
+    /// double quote does not survive unchanged.
+    #[test]
+    fn no_script_needs_a_double_quote() {
+        let stamp = "ab".repeat(32);
+        for script in [
+            engine_probe_script(),
+            configure_script(),
+            system_script(),
+            install_script("/mnt/c/O'Brien/My Data"),
+            write_stamp_script(&stamp).unwrap(),
+            kill_tree_script("0.0.0.0", 8300),
+            end_strays_script("0.0.0.0", &[8300, 8301], 25),
+        ] {
+            assert!(!script.contains('"'), "{script}");
+        }
+        for script in [kill_tree_script("0.0.0.0", 8300), end_strays_script("0.0.0.0", &[8300], 25)] {
+            assert!(!script.contains('\\'), "{script}");
+        }
+    }
+
+    #[test]
+    fn the_configuration_is_written_only_when_it_differs() {
+        let script = configure_script();
+        assert!(script.contains("mkdir -p /opt/bionodulo/workspace"), "{script}");
+        assert!(script.contains("appendWindowsPath=false"), "{script}");
+        assert!(script.contains("cmp -s /opt/bionodulo/wsl.conf.new /etc/wsl.conf"), "{script}");
+        let unchanged = script.find("then rm -f").unwrap();
+        let written = script.find("echo wsl-conf-written").unwrap();
+        assert!(unchanged < written, "only the replacing branch reports: {script}");
+    }
+
+    #[test]
+    fn a_registered_distribution_is_never_imported_again() {
+        assert_eq!(provision_plan(false, false), ProvisionPlan { import: true, system_python: true });
+        // Registered with its venv: nothing but the engine install follows.
+        assert_eq!(provision_plan(true, true), ProvisionPlan { import: false, system_python: false });
+        // Registered, but an earlier setup stopped before the venv existed.
+        assert_eq!(provision_plan(true, false), ProvisionPlan { import: false, system_python: true });
+    }
+
+    #[test]
+    fn the_phases_cover_the_bar_in_order_without_gaps() {
+        let spans: Vec<_> = SetupPhase::ALL.iter().map(|phase| phase.span()).collect();
+        assert_eq!(spans, [(0.0, 0.35), (0.35, 0.45), (0.45, 0.70), (0.70, 0.95), (0.95, 1.0)]);
+        for pair in SetupPhase::ALL.windows(2) {
+            assert_eq!(pair[0].span().1, pair[1].span().0, "{pair:?}");
+        }
+        assert_eq!(SetupPhase::Download.fraction(0.5), 0.175);
+        assert_eq!(SetupPhase::Verify.fraction(1.0), 1.0);
+        // A tool that reports more than everything does not push the bar on.
+        assert_eq!(SetupPhase::Download.fraction(7.0), 0.35);
+        assert_eq!(SetupPhase::Engine.fraction(-1.0), 0.70);
+        let ids: Vec<_> = SetupPhase::ALL.iter().map(|phase| phase.id()).collect();
+        assert_eq!(ids, ["download", "import", "system", "engine", "verify"]);
+    }
+
+    #[test]
+    fn the_download_headline_counts_megabytes() {
+        const MIB: u64 = 1024 * 1024;
+        assert_eq!(
+            download_label(120 * MIB, Some(356_739_129)),
+            "Downloading the Linux environment (120 of 341 MB)…"
+        );
+        assert_eq!(download_label(0, None), "Downloading the Linux environment (0 MB)…");
+    }
+
+    #[test]
+    fn setup_refuses_a_drive_without_room_and_says_how_much_is_needed() {
+        let dir = Path::new(r"C:\Users\a\AppData\Roaming\com.bionodulo.desktop\wsl\BioNodulo");
+        let problem = disk_space_problem(Some(3 * 1024 * 1024 * 1024), dir).expect("too little");
+        assert!(problem.contains("3.0 GB free"), "{problem}");
+        assert!(problem.contains("needs 8 GB"), "{problem}");
+        assert!(problem.contains("com.bionodulo.desktop"), "{problem}");
+        assert_eq!(disk_space_problem(Some(MIN_FREE_BYTES), dir), None);
+        assert_eq!(disk_space_problem(Some(u64::MAX), dir), None);
+        // A system that does not say is not a full disk.
+        assert_eq!(disk_space_problem(None, dir), None);
+    }
+
+    #[test]
+    fn a_failed_step_quotes_its_last_lines_without_credentials() {
+        let tail = vec![
+            "Looking in indexes: https://ci:hunter2@pypi.example.org/simple".to_string(),
+            "ERROR: No matching distribution found for fastapi".to_string(),
+        ];
+        let text = step_failure("Installing the workflow engine", &tail);
+        assert!(text.starts_with("Installing the workflow engine failed:\n"), "{text}");
+        assert!(text.contains("No matching distribution found"), "{text}");
+        assert!(!text.contains("hunter2"), "{text}");
+        assert!(step_failure("Installing Python", &[]).contains("printed nothing"));
+    }
+
+    #[test]
+    fn the_root_filesystem_is_pinned_to_a_dated_release_and_its_checksum() {
+        assert!(runtime::ROOTFS_URL.starts_with("https://cloud-images.ubuntu.com/wsl/releases/noble/20240423/"));
+        assert!(!runtime::ROOTFS_URL.contains("/current/"), "a moving address has no checksum");
+        assert!(is_stamp(runtime::ROOTFS_SHA256), "a lower-case sha256");
+    }
+
+    #[test]
+    fn a_stray_backend_is_asked_to_stop_before_its_tree_is_ended() {
+        let script = end_strays_script("0.0.0.0", &[8300, 8301], 25);
+        let pattern = backend_pattern("0.0.0.0", 8300);
+        let term = script.find(&format!("pkill -TERM -f '{pattern}'")).expect("TERM first");
+        let kill = script.find("kill -KILL").expect("then KILL");
+        assert!(term < kill, "{script}");
+        assert!(script.contains("[ $n -lt 25 ]"), "{script}");
+        assert!(script.contains("echo ended 8300") && script.contains("echo ended 8301"), "{script}");
+        assert_eq!(end_strays_script("0.0.0.0", &[], 25), "");
+    }
+
+    #[test]
+    fn the_tree_is_ended_children_first() {
+        let script = kill_tree_script("0.0.0.0", 8300);
+        let children = script.find("for c in $(pgrep -P $1); do end_tree $c; done").expect("children");
+        let itself = script.find("kill -KILL $1").expect("the process itself");
+        assert!(children < itself, "{script}");
+        assert!(script.ends_with("; true"), "nothing to end is not a failure: {script}");
+    }
+
+    #[test]
+    fn the_stopping_scripts_do_not_match_themselves() {
+        // pgrep -f sees the shell that runs the script, whose command line
+        // holds the pattern as text.
+        for port in [830, 8300] {
+            let pattern = backend_pattern("0.0.0.0", port);
+            for script in [kill_tree_script("0.0.0.0", port), end_strays_script("0.0.0.0", &[port], 25)] {
+                assert!(!pattern_matches(&pattern, &format!("sh -lc {script}")), "{script}");
+            }
+        }
     }
 
     #[test]
@@ -879,6 +1684,7 @@ mod tests {
             WslReadiness::RebootRequired,
             WslReadiness::DistroMissing,
             WslReadiness::Version1Only,
+            WslReadiness::EngineMissing,
         ]
         .iter()
         .map(|s| s.state_key())
@@ -893,7 +1699,21 @@ mod tests {
     fn readiness_messages_name_the_next_action() {
         assert!(WslReadiness::NotInstalled.message().contains("wsl --install"));
         assert!(WslReadiness::NotInstalled.message().contains("administrator"));
-        assert!(WslReadiness::Version1Only.message().contains("--set-default-version 2"));
+        // Our own distribution is converted, not WSL's default changed.
+        assert!(WslReadiness::Version1Only.message().contains("wsl --set-version BioNodulo 2"));
+        assert!(WslReadiness::EngineMissing.message().contains("keeps the workspace and results"));
+    }
+
+    #[test]
+    fn a_distribution_that_is_there_can_be_set_up_again_or_removed() {
+        for state in [WslReadiness::Ready, WslReadiness::EngineMissing, WslReadiness::Version1Only] {
+            assert!(state.registered(), "{state:?}");
+        }
+        for state in [WslReadiness::DistroMissing, WslReadiness::NotInstalled, WslReadiness::RebootRequired] {
+            assert!(!state.registered(), "{state:?}");
+        }
+        assert!(WslReadiness::EngineMissing.user_fixable());
+        assert_eq!(WslReadiness::EngineMissing.state_key(), "engine-missing");
     }
 
     #[test]

@@ -235,6 +235,36 @@ pub fn workspace_path(app: &AppHandle) -> PathBuf {
     data_root(app).join("workspace")
 }
 
+/// Where the backend's Python writes compiled modules. The sources are in the
+/// install directory, which a standard user cannot write to, so without this
+/// every launch compiles every imported module again.
+pub fn pycache_path(app: &AppHandle) -> PathBuf {
+    data_root(app).join("pycache")
+}
+
+/// Free bytes on the drive that holds `dir`, as far as this user may use
+/// them; `None` when the system does not say.
+#[cfg(windows)]
+pub fn free_disk_space(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut available: u64 = 0;
+    // SAFETY: `wide` is a NUL-terminated path and `available` a valid out
+    // pointer; the two totals are not asked for.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    (ok != 0).then_some(available)
+}
+
+/// Only asked before the Linux environment is imported, which happens on
+/// Windows alone.
+#[cfg(not(windows))]
+pub fn free_disk_space(_dir: &Path) -> Option<u64> {
+    None
+}
+
 /// The platform log directory. The shell's own log (tauri-plugin-log, `LogDir`
 /// target) and `backend.log` both live here, so "Open logs" shows both.
 pub fn logs_path(app: &AppHandle) -> PathBuf {
@@ -486,6 +516,14 @@ mod tests {
             assert!(venv_was_built_by(&ok, &missing_bundle));
             assert!(!venv_was_built_by(&dead, &missing_bundle));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_free_space_of_an_existing_folder_is_known() {
+        let free = free_disk_space(&std::env::temp_dir()).expect("the temp drive answers");
+        assert!(free > 0);
+        assert_eq!(free_disk_space(Path::new(r"Q:\no-such-drive-here\x")), None);
     }
 
     #[test]

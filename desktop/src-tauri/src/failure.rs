@@ -30,6 +30,9 @@ pub enum FailureAction {
     RepairEnvironment,
     /// Go back to the first-run page and build the environment again.
     RunSetup,
+    /// Open the local-execution page, which shows what is wrong with WSL or
+    /// the distribution and sets it up again.
+    LocalExecutionSetup,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -44,6 +47,15 @@ pub struct ShellError {
 
 /// What the supervisor says when a backend that was already running exits.
 pub const STOPPED_AFTER_START: &str = "The backend stopped after it had started";
+
+/// What the supervisor says when local execution is on but WSL or the
+/// distribution is not in a state to start the backend; the readiness message
+/// follows after a colon.
+pub const LOCAL_EXECUTION_NOT_READY: &str = "Local execution is not ready";
+
+/// What the supervisor says when the packages could not be brought up to date
+/// after an app update; the installer's error follows after a colon.
+pub const COMPONENTS_NOT_UPDATED: &str = "BioNodulo's components could not be updated";
 
 /// Classify a startup failure from its error text and the backend's last lines.
 ///
@@ -75,6 +87,28 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
             None,
         );
     }
+    if let Some(reason) = said_after(&error, LOCAL_EXECUTION_NOT_READY) {
+        return make(
+            FailureKind::WslUnavailable,
+            "Local execution is not ready on this PC",
+            format!(
+                "{reason}\nLocal execution setup shows its state and can set it up again; the \
+                 workspace and results that are there are kept."
+            ),
+            Some(FailureAction::LocalExecutionSetup),
+        );
+    }
+    if error.contains(COMPONENTS_NOT_UPDATED) {
+        return make(
+            FailureKind::SetupFailed,
+            COMPONENTS_NOT_UPDATED,
+            "BioNodulo was updated, and the packages it runs on have to be brought up to date \
+             before it starts. That needs the internet. Repairing the environment tries again; \
+             the details below say what stopped it."
+                .into(),
+            Some(FailureAction::RepairEnvironment),
+        );
+    }
     if lower.contains("could not be rebuilt") || lower.contains("could not be repaired") {
         // Under WSL the environment that was being repaired is the one inside
         // the distribution, and the error says so.
@@ -102,18 +136,8 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
             Some(FailureAction::RunSetup),
         );
     }
-    const WSL_SIGNS: [&str; 5] = [
-        "wsl/",
-        "wsl_e_",
-        "there is no distribution with the supplied name",
-        "windows subsystem for linux has no installed distributions",
-        "windows subsystem for linux has not been enabled",
-    ];
-    if WSL_SIGNS.iter().any(|s| lower.contains(s)) {
-        let said = matching_line(&all, |l| {
-            let l = l.to_lowercase();
-            WSL_SIGNS.iter().any(|s| l.contains(s))
-        });
+    if all.lines().any(is_wsl_complaint) {
+        let said = matching_line(&all, is_wsl_complaint);
         return make(
             FailureKind::WslUnavailable,
             "The Linux environment for local workflows did not start",
@@ -183,6 +207,42 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
 const TIMEOUT_DETAIL: &str = "It was still starting when the time ran out. A first launch, a slow \
     disk or an antivirus scan can cause this: retry. If it keeps happening, copy the diagnostics \
     into a bug report.";
+
+/// The text after `prefix` and its colon in the first line of `error` that
+/// holds it.
+fn said_after<'a>(error: &'a str, prefix: &str) -> Option<&'a str> {
+    let line = error.lines().find(|line| line.contains(prefix))?;
+    let rest = &line[line.find(prefix)? + prefix.len()..];
+    Some(rest.trim_start_matches(':').trim())
+}
+
+/// Whether wsl.exe itself wrote `line`: one of its error codes
+/// (`Wsl/Service/CreateInstance/E_FAIL`, `WSL_E_DEFAULT_DISTRO_NOT_FOUND`) or
+/// one of its sentences. A path with a `wsl/` folder in it, as in a Python
+/// traceback, is not that.
+fn is_wsl_complaint(line: &str) -> bool {
+    const SENTENCES: [&str; 3] = [
+        "there is no distribution with the supplied name",
+        "windows subsystem for linux has no installed distributions",
+        "windows subsystem for linux has not been enabled",
+    ];
+    let lower = line.to_lowercase();
+    line.contains("WSL_E_")
+        || SENTENCES.iter().any(|sentence| lower.contains(sentence))
+        || line.split_whitespace().any(is_wsl_error_code)
+}
+
+/// `Wsl/` followed by the parts of an error code, which hold letters, digits
+/// and underscores only: no file name has that shape.
+fn is_wsl_error_code(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '/');
+    word.strip_prefix("Wsl/").is_some_and(|code| {
+        !code.is_empty()
+            && code.split('/').all(|part| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+    })
+}
 
 fn last_non_empty_line(text: &str) -> &str {
     text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("")
@@ -369,6 +429,78 @@ mod tests {
             &tail(&["There is no distribution with the supplied name."]),
         );
         assert_eq!(e.kind, FailureKind::WslUnavailable);
+    }
+
+    #[test]
+    fn a_path_with_a_wsl_folder_is_not_a_wsl_failure() {
+        // A traceback from a backend whose files, or whose user, have "wsl/"
+        // in a path used to be reported as "WSL unavailable", ahead of the
+        // missing module that was the real cause.
+        let e = classify_failure(
+            "Backend exited (exit code: 1) before becoming ready.",
+            &tail(&[
+                "Traceback (most recent call last):",
+                "  File \"/mnt/c/Users/x/tools/wsl/bionodulo-backend/main.py\", line 3, in <module>",
+                "  File \"C:/dev/Wsl/runner.py\", line 9, in start",
+                "ModuleNotFoundError: No module named 'uvicorn'",
+            ]),
+        );
+        assert_eq!(e.kind, FailureKind::MissingModule);
+        assert_eq!(e.action, Some(FailureAction::RepairEnvironment));
+
+        for line in [
+            "Error code: Wsl/Service/CreateInstance/E_FAIL",
+            "Código de error: Wsl/Service/0x8007019e.",
+            "Error: 0x80370102 Wsl/WSL_E_DEFAULT_DISTRO_NOT_FOUND",
+            "WSL_E_DISTRO_NOT_FOUND",
+        ] {
+            assert!(is_wsl_complaint(line), "{line}");
+        }
+        for line in [
+            "  File \"/home/u/wsl/tool.py\", line 1",
+            "reading Wsl/notes.txt",
+            "cd /opt/wsl/ && ls",
+            "Wsl/",
+        ] {
+            assert!(!is_wsl_complaint(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn local_execution_that_is_not_ready_leads_to_its_setup_page() {
+        let message = crate::wsl::WslReadiness::EngineMissing.message();
+        let e = classify_failure(&format!("{LOCAL_EXECUTION_NOT_READY}: {message}"), &[]);
+        assert_eq!(e.kind, FailureKind::WslUnavailable);
+        assert_eq!(e.action, Some(FailureAction::LocalExecutionSetup));
+        assert!(e.detail.starts_with(&message), "{}", e.detail);
+        assert!(e.detail.contains("are kept"), "{}", e.detail);
+        assert_eq!(serde_json::to_value(&e).unwrap()["action"], "local_execution_setup");
+        // Every state that stops a start under WSL gets the same way out.
+        for state in [
+            crate::wsl::WslReadiness::NotInstalled,
+            crate::wsl::WslReadiness::RebootRequired,
+            crate::wsl::WslReadiness::DistroMissing,
+            crate::wsl::WslReadiness::Version1Only,
+        ] {
+            let e = classify_failure(&format!("{LOCAL_EXECUTION_NOT_READY}: {}", state.message()), &[]);
+            assert_eq!(e.action, Some(FailureAction::LocalExecutionSetup), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_update_of_the_components_offers_repair_whatever_the_installer_printed() {
+        let e = classify_failure(
+            &format!(
+                "{COMPONENTS_NOT_UPDATED}: uv pip install exited with code 1:\n\
+                 error: Failed to fetch: https://pypi.org/simple/fastapi/\n\
+                 ModuleNotFoundError: No module named 'hatchling'"
+            ),
+            &tail(&["Error code: Wsl/Service/CreateInstance/E_FAIL"]),
+        );
+        assert_eq!(e.kind, FailureKind::SetupFailed);
+        assert_eq!(e.action, Some(FailureAction::RepairEnvironment));
+        assert_eq!(e.headline, COMPONENTS_NOT_UPDATED);
+        assert!(e.message.contains("Failed to fetch"), "{}", e.message);
     }
 
     #[test]
