@@ -47,7 +47,7 @@ from bionodulo.core.config import (
     env_flag,
 )
 from bionodulo.core.events import EventHub
-from bionodulo.core.workspace import ensure_examples_link, resolve_workspace_root
+from bionodulo.core.workspace import resolve_workspace_root
 from bionodulo.execution.headless import build_executor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
@@ -236,13 +236,11 @@ def create_app() -> FastAPI:
 
     # In shared-editor mode the process is stateless and may run on a read-only
     # filesystem (AWS Lambda): its workspace is writable scratch under
-    # BIONODULO_ROOT (point it at /tmp), and the examples are not linked in.
+    # BIONODULO_ROOT (point it at /tmp).
     project_dir = Path(__file__).resolve().parent
     workspace_root = resolve_workspace_root(project_dir)
     settings = Settings.from_env(workspace_root)
     settings.ensure_directories()
-    if not editor_mode:
-        ensure_examples_link(workspace_root, project_dir)
 
     # Node registry. In shared-editor mode we load BUILTINS ONLY — never load
     # arbitrary custom node code into the shared multi-tenant process.
