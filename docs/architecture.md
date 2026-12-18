@@ -59,6 +59,12 @@ never sees it. A node id that cannot name a folder, a registry definition and
 a broken data contract keep their 400 answers. The assistant's `run_workflow`
 uses the same check.
 
+A subgraph's inner workflow has parameters of its own: validation checks its
+`{{name}}` references against what it declares and `subgraph_seed`, and the
+run and the dry run hand it its seed and nothing else
+(`inner_run_parameters` in `bionodulo/execution/engine/subgraph.py`), so the
+values a run is started with belong to the outer level.
+
 Local execution, HPC submission and cloud workers have different runtime
 requirements. The shared editor mode serves catalog and editing endpoints
 without creating a local execution queue or loading user custom-node code.

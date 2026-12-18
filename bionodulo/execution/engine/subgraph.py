@@ -55,14 +55,9 @@ async def dry_run_subgraph(
 
     subgraph_id = str(node.get("id", "") or "")
     inner_seed = subgraph_seed(workflow_parameters, subgraph_id)
-    inner_options = {
-        key: value
-        for key, value in (options or {}).items()
-        if key in ("parameters", "api_secrets")
-    }
-    inner_parameters = dict(inner_options.get("parameters") or {})
-    inner_parameters["subgraph_seed"] = inner_seed
-    inner_options["parameters"] = inner_parameters
+    inner_options: dict[str, Any] = {"parameters": inner_run_parameters(inner_seed)}
+    if "api_secrets" in (options or {}):
+        inner_options["api_secrets"] = options["api_secrets"]
 
     output_ports = subgraph_ports(params.get("output_ports"))
     fed_slots: dict[str, set[str]] = {}
@@ -194,6 +189,17 @@ def subgraph_seed(workflow_parameters: dict[str, Any], subgraph_node_id: str) ->
     return int(digest[:8], 16) & 0x7FFFFFFF
 
 
+def inner_run_parameters(inner_seed: int) -> dict[str, Any]:
+    """The run values a subgraph's inner workflow is given: its seed, and nothing of the level around it.
+
+    The inner workflow binds the parameters it declares itself, as validation
+    checks its ``{{name}}`` references against those and ``subgraph_seed``
+    only. The run and the dry run hand the inner level the same values, so
+    the preview of an inner step shows what the step is called with.
+    """
+    return {"subgraph_seed": inner_seed}
+
+
 async def execute_subgraph_node(
     executor: WorkflowExecutor,
     ctx: ExecutionContext,
@@ -260,7 +266,7 @@ async def execute_subgraph_node(
         force=bool(parent_options.get("force", False)),
         options={
             "api_secrets": dict(ctx.api_secrets),
-            "parameters": {"subgraph_seed": inner_seed},
+            "parameters": inner_run_parameters(inner_seed),
             "stop_on_error": bool(parent_options.get("stop_on_error", True)),
             "embed_provenance": bool(parent_options.get("embed_provenance", True)),
         },

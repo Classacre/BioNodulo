@@ -94,6 +94,23 @@ class InProcess(_Tool):
         return {"outputs": {"out": context.node_id}}
 
 
+class Takes:
+    """A step that records the values it is called with."""
+
+    RETURN_NAMES = ("out",)
+    RETURN_TYPES = ("ANY",)
+    called_with: dict[str, dict[str, Any]] = {}
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"value": ("ANY", {})}, "optional": {"seed": ("ANY", {})}, "hidden": {}}
+
+    async def run(self, context: Any, value: Any = None, seed: Any = None, **_: Any) -> dict[str, Any]:
+        await asyncio.sleep(0)
+        Takes.called_with[context.scoped_id] = {"value": value, "seed": seed}
+        return {"outputs": {"out": value}}
+
+
 class _Registry:
     classes: dict[str, type] = {
         "bwa": Bwa,
@@ -102,6 +119,7 @@ class _Registry:
         "unnameable": Unnameable,
         "plain": Plain,
         "in_process": InProcess,
+        "takes": Takes,
     }
 
     def get(self, node_type: str) -> type | None:
@@ -112,6 +130,7 @@ class _Registry:
 def _record_started_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     STARTED.clear()
     InProcess.ran = []
+    Takes.called_with = {}
     monkeypatch.setattr(pixi, "get_pixi_path", lambda: PIXI)
 
     async def started(*, cmd: list[str], node_id: str, **_: Any) -> dict[str, Any]:
@@ -369,3 +388,57 @@ async def test_always_isolation_runs_inner_tools_once_the_environment_is_install
     assert result["status"] == "completed", result
     assert STARTED["sort"] == [*_prefix(manifest), "samtools", "--version"]
     assert STARTED["sv"] == [*_prefix(manifest, "-e", "manta"), "configManta.py", "--version"]
+
+
+# The outer level declares depth; the inner level declares width of its own.
+WITH_PARAMETERS = {
+    "parameters": [{"name": "depth", "default": 10}],
+    "nodes": [
+        {"id": "top", "type": "takes", "inputs": {"value": {"value": "{{depth}}"}}},
+        {
+            "id": "sg",
+            "type": "subgraph",
+            "params": {
+                "workflow": {
+                    "parameters": [{"name": "width", "default": 5}],
+                    "nodes": [
+                        {
+                            "id": "in",
+                            "type": "takes",
+                            "inputs": {
+                                "value": {"value": "{{depth}}/{{width}}"},
+                                "seed": {"value": "{{subgraph_seed}}"},
+                            },
+                        }
+                    ],
+                    "edges": [],
+                },
+                "input_ports": [],
+                "output_ports": [],
+            },
+        },
+    ],
+    "edges": [],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parameters", [{}, {"depth": 30, "width": 7}], ids=["defaults", "values given"])
+async def test_the_preview_of_an_inner_step_shows_what_the_step_is_called_with(
+    tmp_path: Path, parameters: dict[str, Any],
+) -> None:
+    # An inner level binds its own parameters and its seed only, the run and
+    # the dry run alike: the values a run is started with are the outer
+    # level's.
+    options = {"parameters": parameters}
+    executor = _executor(tmp_path, "off")
+
+    preview = await executor.dry_run("preview", WITH_PARAMETERS, options=options)
+    result = await executor.execute("run", WITH_PARAMETERS, options=options, force=True)
+
+    assert result["status"] == "completed", result
+    planned = {entry["node_id"]: entry["inputs"] for entry in preview["nodes"]}
+    assert planned["sg/in"] == Takes.called_with["sg/in"]
+    assert Takes.called_with["sg/in"]["value"] == "{{depth}}/5"
+    assert isinstance(Takes.called_with["sg/in"]["seed"], int)
+    assert planned["top"]["value"] == Takes.called_with["top"]["value"] == parameters.get("depth", 10)
