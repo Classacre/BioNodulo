@@ -7,6 +7,7 @@ pub mod command_list;
 mod commands;
 mod deeplink;
 mod discovery;
+mod download;
 mod failure;
 mod log_mask;
 mod main_window;
@@ -153,12 +154,11 @@ pub fn run() {
                 .state::<Supervisor>()
                 .remember_earlier_use(port::EarlierUse::from_settings(first_run, wsl_mode_enabled(&handle)));
 
-            // Decided from a flag and a file check only: this runs on the main
-            // thread before the window exists.
-            let page = main_window::initial_page(
-                first_run,
-                paths::venv_python(&paths::venv_path(&handle)).exists(),
-            );
+            // Decided from a flag only: this runs on the main thread before
+            // the window exists. Whether the runtime this start uses is there
+            // (the venv on this computer, or the one inside the WSL
+            // distribution) is the supervisor's to find out.
+            let page = main_window::initial_page(first_run);
             main_window::build(app, page)?;
 
             if page == "loading.html" {
@@ -379,6 +379,24 @@ pub fn wsl_mode_enabled(app: &tauri::AppHandle) -> bool {
     matches!(settings::get(app, "localExecution"), serde_json::Value::Bool(true))
 }
 
+/// Internal settings key: `wsl --status` has succeeded on this installation.
+const WSL_HAS_ANSWERED: &str = "wslHasAnswered";
+
+/// What, if anything, blocks local execution through WSL right now.
+///
+/// Remembers the first time WSL answers. The installer's "restart pending"
+/// flag stays in the registry until the app is uninstalled, so only an
+/// installation where WSL never worked may read a failure as a pending
+/// restart.
+pub async fn local_execution_readiness(app: &tauri::AppHandle) -> wsl::runtime::Readiness {
+    let answered_before = matches!(settings::get(app, WSL_HAS_ANSWERED), serde_json::Value::Bool(true));
+    let readiness = wsl::runtime::readiness(answered_before).await;
+    if readiness.wsl_answers && !answered_before {
+        settings::set_internal(app, WSL_HAS_ANSWERED, serde_json::Value::Bool(true));
+    }
+    readiness
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,6 +415,29 @@ mod tests {
             &local_page_target("error.html", Some(&editor)),
             Some("http://127.0.0.1:8188")
         ));
+    }
+
+    /// `BUNDLED_PAGES_ORIGIN` is Tauri's default for pages embedded in the
+    /// app. A development server, or a window declared in the configuration
+    /// (which could ask for the https scheme), would serve them elsewhere.
+    #[test]
+    fn the_configuration_keeps_the_bundled_pages_at_tauris_default_origin() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(config["build"].get("devUrl"), None, "a development server changes the origin");
+        let pages = config["build"]["frontendDist"].as_array().expect("the pages are listed one by one");
+        assert!(pages.iter().any(|page| page == "../frontend/error.html"), "{pages:?}");
+        assert_eq!(
+            config["app"]["windows"],
+            serde_json::json!([]),
+            "the main window is built in main_window.rs, where no scheme is chosen"
+        );
+        let expected = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        assert_eq!(BUNDLED_PAGES_ORIGIN, expected);
     }
 
     #[test]

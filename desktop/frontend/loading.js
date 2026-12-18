@@ -4,7 +4,8 @@
 // The page can open after startup has begun, so it first reads what it missed
 // (get_startup_state, get_python_logs) and then follows the events:
 //   startup:progress — the whole startup state, with a growing `rev`
-//   setup:progress   — provision.rs, when the Python environment is rebuilt
+//   setup:phase      — a step of building or updating the environment
+//   setup:log        — one line a tool printed while doing so
 //   python:log       — one backend output line, with a growing `seq`
 // Events that arrive while the backfill is in flight are held and applied
 // after it, skipping any the backfill already covered.
@@ -12,6 +13,10 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const STEP_ORDER = ["check_env", "start_process", "health_wait"];
+// A stage without a row of its own is shown on another stage's row. Bringing
+// the packages up to date after an app update is part of getting the
+// environment ready.
+const ROW_OF_STAGE = { update_components: "check_env" };
 const MAX_LOG_LINES = 500;
 
 const $ = (id) => document.getElementById(id);
@@ -34,14 +39,19 @@ function setStepDetail(key, text) {
 }
 
 let shownRev = -1;
-let currentStage = STEP_ORDER[0];
+let currentRow = STEP_ORDER[0];
+// What the shell says the current stage is doing; a setup phase is shown
+// after it while the environment is built or updated.
+let stageLabel = "";
 
 function renderState(state) {
   if (!state || typeof state.rev !== "number" || state.rev <= shownRev) return;
   shownRev = state.rev;
-  const index = STEP_ORDER.indexOf(state.stage);
+  const row = ROW_OF_STAGE[state.stage] || state.stage;
+  const index = STEP_ORDER.indexOf(row);
   if (index < 0) return;
-  currentStage = state.stage;
+  currentRow = row;
+  stageLabel = state.label || "";
   STEP_ORDER.forEach((key, i) => {
     if (i < index) {
       setStepState(key, "done");
@@ -52,14 +62,16 @@ function renderState(state) {
     }
   });
   if (state.error) {
-    setStepState(state.stage, "error");
-    setStepDetail(state.stage, state.error.headline || state.label);
-  } else if (state.done) {
-    setStepState(state.stage, "done");
-    setStepDetail(state.stage, "");
+    setStepState(row, "error");
+    setStepDetail(row, state.error.headline || state.label);
+  } else if (state.done && row === state.stage) {
+    setStepState(row, "done");
+    setStepDetail(row, "");
   } else {
-    setStepState(state.stage, "active");
-    setStepDetail(state.stage, state.label);
+    // A stage shown on another row leaves that row active when it is done:
+    // the stage the row belongs to has not said so yet.
+    setStepState(row, "active");
+    setStepDetail(row, state.label);
   }
 }
 
@@ -94,18 +106,29 @@ function whenReady(handle) {
   return (event) => (held ? held.push(() => handle(event.payload)) : handle(event.payload));
 }
 
-// A rebuild of the Python environment reports through setup:progress; show it
-// under the environment step so the user knows why startup takes longer.
-function onSetupProgress(payload) {
-  const { phase, message } = payload || {};
-  if (!phase || !message) return;
-  if (currentStage === "check_env") setStepDetail("check_env", message);
-  appendLog("[setup] " + message);
+// Building or updating the environment reports its steps as phases; show the
+// current one under the environment step, after what the shell said it is
+// doing ("Updating components: Installing dependencies…"), so the user knows
+// why startup takes longer. What the tools print goes to the log only.
+function onSetupPhase(payload) {
+  const { label } = payload || {};
+  if (typeof label !== "string" || !label) return;
+  if (currentRow === "check_env") {
+    const doing = stageLabel.replace(/…$/, "");
+    setStepDetail("check_env", doing && doing !== label.replace(/…$/, "") ? `${doing}: ${label}` : label);
+  }
+  appendLog("[setup] " + label);
+}
+
+function onSetupLog(payload) {
+  const { line } = payload || {};
+  if (typeof line === "string") appendLog("[setup] " + line);
 }
 
 const subscribed = Promise.all([
   listen("startup:progress", whenReady(renderState)),
-  listen("setup:progress", whenReady(onSetupProgress)),
+  listen("setup:phase", whenReady(onSetupPhase)),
+  listen("setup:log", whenReady(onSetupLog)),
   listen("python:log", whenReady(appendBackendLine)),
 ]);
 
