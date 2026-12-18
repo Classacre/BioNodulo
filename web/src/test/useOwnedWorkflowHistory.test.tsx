@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useOwnedWorkflowHistory, useOwnershipEpoch } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+import { useOwnershipEpoch } from '../state/ownership';
 import type { Workflow } from '../types';
 
 function graph(id: string, label: string): Workflow {

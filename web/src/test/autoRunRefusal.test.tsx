@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { submitWorkflowRun, type RunSubmissionHost } from '../features/runs/runSubmission';
-import { useQueueMode } from '../hooks/workflow/useQueueMode';
+import { queueModeAtom, useQueueMode } from '../hooks/workflow/useQueueMode';
 import i18n from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
 import { runSubmittingAtom } from '../state/runAtoms';
@@ -58,12 +58,13 @@ async function wait(ms: number) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(toast, 'error');
-  localStorage.setItem('bionodulo.queueMode', 'change');
+  store.set(queueModeAtom, 'change');
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  store.set(queueModeAtom, 'manual');
   localStorage.clear();
   dismissAllNotifications();
   store.set(runSubmittingAtom, false);

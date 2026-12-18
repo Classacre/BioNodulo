@@ -1224,7 +1224,7 @@ and their limits.
 
 ## Source and generated files
 
-`templates/`, `examples/` and `tests/fixtures/` contain committed inputs.
+`templates/`, `data/` and `tests/fixtures/` contain committed inputs.
 `bionodulo/nodes/generated/` and the node index/metadata files contain generated
 artifacts consumed by the application or validation tools. Maintain them with
 the [catalog scripts](../scripts/README.md), rather than editing them by hand.

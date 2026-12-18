@@ -299,8 +299,7 @@ EDITOR_WORKFLOW: dict[str, Any] = {
     "comments": [], "cloudPending": False, "cloudRequestId": "req-1",
 }
 SHIPPED_WORKFLOWS = sorted(
-    [*(REPO / "templates").glob("*.json"), *(REPO / "examples" / "workflows").glob("*.json"),
-     *(REPO / "tests" / "fixtures").rglob("workflow.json")],
+    [*(REPO / "templates").glob("*.json"), *(REPO / "tests" / "fixtures").rglob("workflow.json")],
     key=lambda path: path.as_posix(),
 )
 
@@ -338,7 +337,7 @@ def test_every_field_the_editor_s_types_declare_is_a_field_the_check_allows() ->
 
 
 def test_the_shipped_workflows_are_all_there() -> None:
-    assert len(SHIPPED_WORKFLOWS) >= 25
+    assert len(SHIPPED_WORKFLOWS) >= 24
     assert sum(path.parent.name == "templates" for path in SHIPPED_WORKFLOWS) >= 23
 
 

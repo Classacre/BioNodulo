@@ -51,7 +51,7 @@ interface ParkedSession {
   activeIndex: number;
   restored: boolean;
   tabRecordReady: boolean;
-  loadError: boolean;
+  loadError: number;
   queue: ParkedQueue;
 }
 
@@ -104,7 +104,11 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   // State, not just a ref: the effect that records open tabs has to re-run
   // when restoration finishes.
   const [restored, setRestored] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  // Which failure to load the remembered tabs is in effect: 0 for none, else
+  // a number no earlier failure of this page had, so each is said once.
+  const [loadError, setLoadError] = useState(0);
+  const loadFailures = useRef(0);
+  const loadFailed = useCallback(() => setLoadError(loadFailures.current += 1), []);
   // Dedups the load of the tabs that were open last time.
   const loadStarted = useRef(false);
   // The open-tab record may be rewritten only once every remembered tab is
@@ -128,7 +132,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       setWorkflows(prev => prev.map(item => item.id === draftId ? { ...item, cloudRequestId: requestId } : item));
     },
     onCreated: (draftId, rowId, closed) => {
-      setLoadError(false);
+      setLoadError(0);
       setWorkflows(prev => {
         const draftIndex = prev.findIndex(item => item.id === draftId);
         if (draftIndex < 0) return prev;
@@ -205,7 +209,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     tabRecordReady.current = Boolean(returning?.tabRecordReady);
     setQueue(next);
     setRestored(Boolean(returning?.restored));
-    setLoadError(Boolean(returning?.loadError));
+    setLoadError(returning?.loadError ?? 0);
     onOwnerChange();
     setWorkflows(recovered);
     setActiveIndexState(Math.max(0, Math.min(returning?.activeIndex ?? 0, recovered.length - 1)));
@@ -287,7 +291,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
             return next.length ? next : [emptyWorkflow()];
           });
           tabRecordReady.current = true;
-          setLoadError(false);
+          setLoadError(0);
           setRestored(true);
           return;
         }
@@ -302,7 +306,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
           // A transient fetch failure must not replace the remembered tabs
           // with the local placeholder on the next visit.
           keepDrafts();
-          setLoadError(true);
+          loadFailed();
           setRestored(true);
           return;
         }
@@ -344,20 +348,21 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
           if (!openRows.has(row.wf.id)) queue.trackServerRow(row.wf, row.revision);
         }
         tabRecordReady.current = opened.length === ids.length;
-        setLoadError(opened.length !== ids.length);
+        if (opened.length === ids.length) setLoadError(0);
+        else loadFailed();
         setRestored(true);
       } catch (err) {
         if (!queue.alive()) return;
         logError('cloud.workflows.load', err);
         keepDrafts();
-        setLoadError(true);
+        loadFailed();
         // Let a DOI import fall back to a local draft if cloud restoration
         // fails; otherwise it remains queued forever behind `restored`.
         setRestored(true);
       }
     })();
   }, [editorMode, workflows, cloudScope, scopeChanging, queue, selectionEpoch, activeId, current, isLocalHistory, setWorkflows,
-    setActiveIndexState]);
+    setActiveIndexState, loadFailed]);
 
   // Remember which tabs are open, so the next visit restores this set and not
   // whatever happens to be recent. Every edit replaces `workflows`, but the
@@ -461,7 +466,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       if (!queue.alive()) return false;
       const wf = normalizeWorkflow(row);
       queue.trackServerRow(wf, cloudWorkflowRevision(row));
-      setLoadError(false);
+      setLoadError(0);
       workflowDocuments.announceLeave();
       setWorkflows(prev => {
         const existing = prev.findIndex(w => w.id === id);
@@ -609,7 +614,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     signedOutWork: editorMode && !scope && !scopeChanging ? isSignedOutWork : null,
     saveStates: masked ? NO_SAVE_STATES : saveStates,
     restored: !scopeChanging && restored,
-    loadError: !scopeChanging && loadError,
+    loadError: scopeChanging ? 0 : loadError,
     retryCloudSave, addCloudWorkflow, openCloudWorkflow, newCloudWorkflow, loadLatest, saveAsCopy, saveNow,
     persistForRun, revisionForRun, setShared,
   };

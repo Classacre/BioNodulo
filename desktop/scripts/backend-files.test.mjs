@@ -39,7 +39,7 @@ test("staging preserves runtime assets and excludes local state", async t => {
     "bionodulo/nodes/generated/semantic_contracts.json",
     "bionodulo/nodes/generated/catalog.lock.json",
     "web/dist/index.html", "templates/data/smoke/reads.fastq",
-    "templates/workflow.json", "examples/workflows/example.json",
+    "templates/workflow.json",
   ];
   const required = [
     ...BACKEND_ENTRIES.filter(entry => !BACKEND_DIRECTORY_ENTRIES.has(entry)),
@@ -49,7 +49,8 @@ test("staging preserves runtime assets and excludes local state", async t => {
     ".env.local", "runs/run-1/result.json", "workspace/collab.db",
     "best_so_far/best.json", "reports/private.json", "docs/plan.md",
     "web/src/App.tsx", "web/node_modules/dependency/index.js",
-    "data/private.csv", "bionodulo/__pycache__/module.pyc", "bionodulo/.env",
+    "data/private.csv", "examples/workflows/example.json",
+    "bionodulo/__pycache__/module.pyc", "bionodulo/.env",
     "bionodulo/environments/locks/tool/.pixi/envs/default/bin/python",
     "docs/help/getting-started.md",
     ...BUILD_ONLY_FILES,

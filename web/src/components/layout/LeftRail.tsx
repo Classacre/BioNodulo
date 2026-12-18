@@ -1,5 +1,5 @@
 import '../../styles/ux/shell.css';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, memo, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
@@ -105,7 +105,7 @@ const BOTTOM_GROUPS: ReadonlySet<PanelDescriptor['group']> = new Set(['status', 
  * bottom Issues (while there are any), Help, the console and the account
  * panels.
  */
-export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
+function LeftRail({ panels = PANELS }: { panels?: readonly PanelDescriptor[] }) {
   const { t } = useTranslation();
   const openPanels = useAtomValue(openPanelsAtom);
   const pinned = useAtomValue(railPinnedAtom);
@@ -155,3 +155,6 @@ export default function LeftRail({ panels = PANELS }: { panels?: readonly PanelD
     </nav>
   );
 }
+
+// It reads all it shows from the layout, the commands and their context: a render of the shell does not draw it.
+export default memo(LeftRail);

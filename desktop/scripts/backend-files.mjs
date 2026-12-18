@@ -7,22 +7,16 @@ export const BACKEND_DIRECTORY_ENTRIES = new Set([
   "bionodulo",
   "web/dist",
   "templates",
-  "examples/workflows",
 ]);
 
 const BUNDLED_DATA_FILES = [
   "constructs.tsv",
   "egfp_u55762.fasta",
   "glori/GSM6432590_293T-mRNA-1_35bp_m2.totalm6A.FDR.csv.gz",
-  "glori/GSM6432591_293T-mRNA-2_35bp_m2.totalm6A.FDR.csv.gz",
-  "glori/GSM6432592_293T-UN_expression.csv.gz",
   "hsapiens_codon_usage.tsv",
   "il12b_nm002187.fasta",
   "insulin_nm000207.fasta",
   "luc_m15077.fasta",
-  "openvaccine/RYOS1_50C_0000.rdat",
-  "openvaccine/RYOS1_MG50_0000.rdat",
-  "openvaccine/RYOS1_MGPH_0000.rdat",
   "openvaccine/RYOS_FULL_23Jul2021.json",
   "rbd_nc045512_22517_23185.fasta",
   "samples.csv",

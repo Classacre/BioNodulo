@@ -16,5 +16,11 @@ export default addSurfaceStrings({
     applyToNodes_other: 'Apply to {{count}} nodes',
     resetFieldTitle: "Don't change this parameter",
     variesPlaceholder: '[varies]',
+    appliedTitle: 'Bulk edit applied',
+    appliedParamCount_one: '{{count}} param',
+    appliedParamCount_other: '{{count}} params',
+    appliedNodeCount_one: '{{count}} node',
+    appliedNodeCount_other: '{{count}} nodes',
+    appliedMessage: '{{params}} -> {{nodes}}',
   },
 });
