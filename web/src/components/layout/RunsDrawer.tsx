@@ -2,7 +2,8 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'r
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { RunRecord, CloudRunOutput, ObjectInfo } from '../../types';
+import type { RunOutput, RunOutputs } from '@bionodulo/contract';
+import type { RunRecord, ObjectInfo } from '../../types';
 import { openModal } from '../../features/modals/modalRegistry';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
@@ -110,7 +111,7 @@ function bucketHistory(history: RunRecord[]): HistoryBucket[] {
 }
 
 /** A cloud run's committed outputs, each downloaded through a fresh verified link. */
-function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: CloudRunOutput[] }; t: TFunction; locale?: string }) {
+function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: RunOutput[] }; t: TFunction; locale?: string }) {
   const cloudConfig = useAtomValue(cloudConfigAtom);
   const invite = useAtomValue(cloudInviteSessionAtom);
   const openCloudPreview = useSetAtom(cloudPreviewSelectionAtom);
@@ -127,13 +128,13 @@ function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: Cl
     setDownloadingKey(null);
     return () => { downloadOwner.current = null; };
   }, [downloadEpoch]);
-  const downloadOutput = async (output: CloudRunOutput) => {
+  const downloadOutput = async (output: RunOutput) => {
     setDownloadError('');
     setDownloadingKey(output.key);
     try {
       // Signed links expire. Recheck the committed manifest and get a fresh link
       // at the moment of download rather than trusting a saved run record URL.
-      const { outputs } = await call<{ outputs: CloudRunOutput[] }>(`/runs/${encodeURIComponent(run.run_id)}/outputs`);
+      const { outputs } = await call<RunOutputs>(`/runs/${encodeURIComponent(run.run_id)}/outputs`);
       if (downloadOwner.current !== downloadEpoch) return;
       const current = outputs.find(item => item.key === output.key);
       if (!current?.url) throw new Error(t('runsDrawer.outputUnavailable'));
@@ -207,7 +208,7 @@ const RunCard = memo(function RunCard({ run, expanded, onToggle, actions, queueP
           )}
         </div>
       )}
-      {run.cloud_outputs && <CloudOutputs run={run as RunRecord & { cloud_outputs: CloudRunOutput[] }} t={t} locale={locale} />}
+      {run.cloud_outputs && <CloudOutputs run={run as RunRecord & { cloud_outputs: RunOutput[] }} t={t} locale={locale} />}
     </RunRow>
   );
 });

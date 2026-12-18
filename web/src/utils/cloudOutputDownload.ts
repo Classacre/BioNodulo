@@ -1,4 +1,4 @@
-import type { CloudRunOutput } from '../types';
+import type { RunOutput } from '@bionodulo/contract';
 import { safeHttpsUrl } from '../mcp/hostUtils';
 import { getMcpRuntime } from '../mcp/runtime';
 
@@ -6,7 +6,7 @@ import { getMcpRuntime } from '../mcp/runtime';
  * The server signs Content-Disposition: attachment so cross-origin files also
  * download when browsers ignore the anchor's download attribute.
  */
-export async function openVerifiedCloudDownload(output: CloudRunOutput): Promise<void> {
+export async function openVerifiedCloudDownload(output: RunOutput): Promise<void> {
   const url = safeHttpsUrl(output.url);
   const runtime = getMcpRuntime();
   if (runtime) {

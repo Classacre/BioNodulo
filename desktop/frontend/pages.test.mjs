@@ -25,17 +25,19 @@ test("first run has no data-directory control", () => {
 test("the first-run log keeps at most 500 lines", async () => {
   const page = loadPage("first-run", { commands: {} });
   await flush();
-  for (let n = 1; n <= 520; n++) page.emit("setup:progress", { phase: "deps", message: `uv line ${n}` });
+  for (let n = 1; n <= 520; n++) page.emit("setup:log", { line: `uv line ${n}` });
   const log = page.$("log").childNodes;
   assert.equal(log.length, 500);
   assert.equal(log[0].textContent, "uv line 21\n");
 });
 
-test("setup on Windows installs the engine again into a distribution that is already there", async () => {
+test("setup on Windows builds one environment: the Linux one when local execution can be set up", async () => {
   for (const [status, expected] of [
-    [{ requiresWsl: true, state: "ready", userFixable: true, enabled: false }, true],
-    [{ requiresWsl: true, state: "distro-missing", userFixable: true, enabled: false }, true],
-    [{ requiresWsl: false, state: "ready", userFixable: true, enabled: true }, false],
+    // A distribution that is already there gets the engine installed again.
+    [{ requiresWsl: true, state: "ready", userFixable: true, enabled: false }, ["setup_local_execution"]],
+    [{ requiresWsl: true, state: "distro-missing", userFixable: true, enabled: false }, ["setup_local_execution"]],
+    [{ requiresWsl: true, state: "engine-missing", userFixable: true, enabled: true }, ["setup_local_execution"]],
+    [{ requiresWsl: false, state: "ready", userFixable: true, enabled: true }, ["run_setup"]],
   ]) {
     const page = loadPage("first-run", {
       commands: {
@@ -47,7 +49,8 @@ test("setup on Windows installs the engine again into a distribution that is alr
     await flush();
     await Promise.all(page.$("start").click());
     await flush();
-    assert.equal(page.commandsCalled().includes("setup_local_execution"), expected, JSON.stringify(status));
+    const installs = page.commandsCalled().filter((c) => c === "run_setup" || c === "setup_local_execution");
+    assert.deepEqual(installs, expected, JSON.stringify(status));
     assert.equal(page.$("doneTitle").textContent, "Setup complete");
   }
 });

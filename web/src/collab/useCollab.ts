@@ -93,7 +93,7 @@ type Renewal = { token: string; expiresAt: number | null };
 async function renewRoomToken(workflowId: string): Promise<Renewal> {
   const guest = guestSessionFor(workflowId);
   if (guest) {
-    if (!guest.runToken) throw new WebsiteApiError('This invitation cannot be renewed', 401);
+    if (!guest.renewalToken) throw new WebsiteApiError('This invitation cannot be renewed', 401);
     const renewed = await renewGuestRoom(guest);
     const expiresAt = roomExpiryMs(renewed.expiresAt);
     const store = getDefaultStore();
@@ -105,7 +105,7 @@ async function renewRoomToken(workflowId: string): Promise<Renewal> {
         roomToken: renewed.token,
         roomHost: renewed.host,
         roomExpiresAt: expiresAt,
-        runToken: renewed.runToken ?? guest.runToken,
+        renewalToken: renewed.renewalToken ?? guest.renewalToken,
       });
     }
     return { token: renewed.token, expiresAt };

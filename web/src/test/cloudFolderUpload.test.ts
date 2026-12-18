@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const websiteMocks = vi.hoisted(() => ({ presignCloudUpload: vi.fn() }));
+const websiteMocks = vi.hoisted(() => ({ presignCloudUpload: vi.fn(), call: vi.fn() }));
 const clientMocks = vi.hoisted(() => {
   class ApiError extends Error {
     constructor(message: string, public status: number, public statusText: string, public body: unknown) {
@@ -35,12 +35,14 @@ describe('folder inputs staged for a cloud run', () => {
     const { setLanguage } = await import('../i18n');
     await setLanguage('en');
     websiteMocks.presignCloudUpload.mockResolvedValue({ url: 'https://storage.example.test/upload', key: 'uploads/team/reads.tar' });
+    websiteMocks.call.mockResolvedValue({ key: 'uploads/team/reads.tar' });
+    clientMocks.apiGet.mockResolvedValue({ direction: 'upload', name: 'reads.tar', loaded: 2048, total: 2048, status: 'done' });
   });
 
   it('says which hidden entries the upload leaves out', async () => {
     clientMocks.apiPost.mockImplementation(async (path: string) => path === '/workspace/cloud-directory-archive'
       ? { ...prepared, excluded: 5, excluded_paths: ['.git', '.DS_Store', '.cache', 'sub/.hidden', '.venv'] }
-      : { transfer_id: 'backend-transfer', total: 2048, status: 'done' });
+      : { transfer_id: 'backend-transfer', total: 2048 });
 
     await expect(uploadWorkspaceDirectoryToCloud('workspace/reads', 'reads')).resolves.toBe('uploads/team/reads.tar');
 
@@ -52,7 +54,7 @@ describe('folder inputs staged for a cloud run', () => {
   it('adds no note when nothing is left out', async () => {
     clientMocks.apiPost.mockImplementation(async (path: string) => path === '/workspace/cloud-directory-archive'
       ? { ...prepared, excluded: 0, excluded_paths: [] }
-      : { transfer_id: 'backend-transfer', total: 2048, status: 'done' });
+      : { transfer_id: 'backend-transfer', total: 2048 });
 
     await uploadWorkspaceDirectoryToCloud('workspace/reads', 'reads');
 

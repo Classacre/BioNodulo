@@ -1,8 +1,9 @@
 import i18n from '../i18n';
-import type { CloudRunOutput, RunRecord, Workflow } from '../types';
+import type { RunOutput } from '@bionodulo/contract';
+import type { RunRecord, Workflow } from '../types';
 
 export const CLOUD_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
-export type CloudPreviewOutput = Omit<CloudRunOutput, 'url'>;
+export type CloudPreviewOutput = Omit<RunOutput, 'url'>;
 export type CloudPreviewKind = 'image' | 'html' | 'text';
 
 export function parseCloudPreviewGraph(value: unknown): RunRecord['cloud_preview_graph'] | undefined {
@@ -34,7 +35,7 @@ export function latestCloudRunForWorkflow(runs: RunRecord[], workflowId?: string
 }
 
 /** Recognize both the worker's automatic ROCrate and an explicit ROCrate node. */
-export function cloudExecutedGraphOutput(outputs: CloudRunOutput[], teamId: string, runId: string, observedNodeIds: Iterable<string>): CloudRunOutput | undefined {
+export function cloudExecutedGraphOutput(outputs: RunOutput[], teamId: string, runId: string, observedNodeIds: Iterable<string>): RunOutput | undefined {
   const prefix = `${teamId}/${runId}/`;
   const observed = new Set(observedNodeIds);
   return outputs.find(output => output.name === 'bionodulo-workflow.json' && output.size <= CLOUD_PREVIEW_MAX_BYTES
@@ -46,7 +47,7 @@ export function cloudExecutedGraphOutput(outputs: CloudRunOutput[], teamId: stri
     });
 }
 
-export function cloudPreviewKind(output: Pick<CloudRunOutput, 'name'>): CloudPreviewKind | null {
+export function cloudPreviewKind(output: Pick<RunOutput, 'name'>): CloudPreviewKind | null {
   const ext = output.name.split('.').pop()?.toLowerCase();
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext || '')) return 'image';
   if (['html', 'htm'].includes(ext || '')) return 'html';
@@ -54,7 +55,7 @@ export function cloudPreviewKind(output: Pick<CloudRunOutput, 'name'>): CloudPre
   return null;
 }
 
-export function withoutCloudDownloadUrl(output: CloudRunOutput): CloudPreviewOutput {
+export function withoutCloudDownloadUrl(output: RunOutput): CloudPreviewOutput {
   const { url: _url, ...metadata } = output;
   return metadata;
 }

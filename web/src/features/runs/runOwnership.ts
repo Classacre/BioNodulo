@@ -13,7 +13,8 @@
 
 import { atom, getDefaultStore } from 'jotai';
 import { useEffect } from 'react';
-import { CLOUD_RUN_SUBMISSION_TIMEOUT_MS, type CloudRunSummary } from '../../api/website';
+import type { RunSummary } from '@bionodulo/contract';
+import { CLOUD_RUN_SUBMISSION_TIMEOUT_MS } from '../../api/website';
 import { getRuns, isActiveRun } from '../../state/runs';
 import type { RunRecord } from '../../types';
 
@@ -159,7 +160,7 @@ export interface LostSubmission {
  * nothing says which one this request started, and none is taken.
  */
 export function lostSubmissionRun(
-  summaries: ReadonlyArray<Pick<CloudRunSummary, 'id' | 'workflowId' | 'createdAt' | 'mine'>>,
+  summaries: ReadonlyArray<Pick<RunSummary, 'id' | 'workflowId' | 'createdAt' | 'mine'>>,
   { workflowId, knownRunIds, givenUpAt }: LostSubmission,
 ): string | null {
   const earliest = givenUpAt - CLOUD_RUN_SUBMISSION_TIMEOUT_MS - LOST_SUBMISSION_CLOCK_SLACK_MS;

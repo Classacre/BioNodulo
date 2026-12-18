@@ -9,7 +9,8 @@ vi.mock('../api/website', async importOriginal => ({
 }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
-import { rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
+import { rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import { CloudSaveQueue, cloudDraftsKey, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
 import { WorkflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';

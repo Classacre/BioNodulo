@@ -7,8 +7,9 @@
 //! it reaches the in-memory buffer, a log file, a page or the clipboard.
 //!
 //! Hand-written rather than a regex: the shell has no regex dependency, and the
-//! three rules below only need ASCII scanning. A masked value becomes `***`,
-//! which none of the rules matches again, so masking twice changes nothing.
+//! rules below only need ASCII scanning, each in one pass over the line. A
+//! masked value becomes `***`, which masks to itself, so masking twice changes
+//! nothing.
 
 use std::borrow::Cow;
 
@@ -51,6 +52,11 @@ const SECRET_WORDS: [&str; 14] = [
 /// A bearer value shorter than this is ordinary text ("Bearer auth").
 const MIN_BEARER_CHARS: usize = 8;
 
+/// How far back from a secret word its name is read (`DB_PASSWORD`,
+/// `--registry-token`). Without a limit a line that is one long name full of
+/// secret words is read again from every one of them.
+const MAX_NAME_BYTES: usize = 64;
+
 /// `line` with every credential value replaced by [`MASK`].
 pub fn mask_secrets(line: &str) -> Cow<'_, str> {
     if !might_hold_a_secret(line) {
@@ -58,6 +64,8 @@ pub fn mask_secrets(line: &str) -> Cow<'_, str> {
     }
     let masked = mask_query_values(line);
     let masked = mask_bearer_values(&masked);
+    let masked = mask_url_user_info(&masked);
+    let masked = mask_curl_passwords(&masked);
     let masked = mask_keyword_values(&masked);
     if masked == line {
         Cow::Borrowed(line)
@@ -66,12 +74,13 @@ pub fn mask_secrets(line: &str) -> Cow<'_, str> {
     }
 }
 
-/// Cheap test so the common line is not copied three times.
+/// Cheap test so the common line is not copied once per rule.
 fn might_hold_a_secret(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    ["token", "code", "sig", "pass", "secret", "bearer", "api", "key"]
+    ["token", "code", "sig", "pass", "secret", "bearer", "api", "key", "curl"]
         .iter()
         .any(|word| lower.contains(word))
+        || (line.contains("://") && line.contains('@'))
 }
 
 /// Replace the given byte ranges (sorted, not overlapping) with [`MASK`].
@@ -164,6 +173,120 @@ fn mask_bearer_values(text: &str) -> String {
     replace_ranges(text, &ranges)
 }
 
+/// Where the part of a URL that names its host ends.
+fn ends_authority(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'/' | b'?' | b'#' | b'"' | b'\'' | b'<' | b'>')
+}
+
+/// `https://deploy:hunter2@pypi.example.org/simple` ->
+/// `https://***@pypi.example.org/simple`: the user name goes too, a lone one
+/// is usually a token.
+fn mask_url_user_info(text: &str) -> String {
+    const MARK: &[u8] = b"://";
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i + MARK.len() <= bytes.len() {
+        if &bytes[i..i + MARK.len()] != MARK {
+            i += 1;
+            continue;
+        }
+        let start = i + MARK.len();
+        let mut end = start;
+        while end < bytes.len() && bytes[end] != b'@' && !ends_authority(bytes[end]) {
+            end += 1;
+        }
+        let after_a_scheme = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
+        if after_a_scheme && end > start && end < bytes.len() && bytes[end] == b'@' {
+            ranges.push((start, end));
+        }
+        i = end.max(start);
+    }
+    replace_ranges(text, &ranges)
+}
+
+fn skip_blanks(bytes: &[u8], mut p: usize) -> usize {
+    while p < bytes.len() && (bytes[p] == b' ' || bytes[p] == b'\t') {
+        p += 1;
+    }
+    p
+}
+
+/// Where the value of curl's user flag starting at `i` begins: `-u`, a group
+/// of short flags that ends in it (`-sSu`), `--user` or `--proxy-user`,
+/// followed by `=`, blanks or, for the short form, the value itself.
+/// `--user-agent` is not one.
+fn curl_user_value(bytes: &[u8], i: usize) -> Option<usize> {
+    for long in [&b"--proxy-user"[..], b"--user"] {
+        if bytes[i..].starts_with(long) {
+            let p = i + long.len();
+            return match bytes.get(p) {
+                Some(b'=') => Some(p + 1),
+                Some(b' ' | b'\t') => Some(skip_blanks(bytes, p)),
+                _ => None,
+            };
+        }
+    }
+    let mut p = i + 1;
+    while p < bytes.len() && bytes[p].is_ascii_alphabetic() && !matches!(bytes[p], b'u' | b'U') {
+        p += 1;
+    }
+    if !matches!(bytes.get(p), Some(b'u' | b'U')) {
+        return None;
+    }
+    p += 1;
+    Some(if bytes.get(p) == Some(&b'=') { p + 1 } else { skip_blanks(bytes, p) })
+}
+
+/// `curl -u alice:s3cret https://host` -> `curl -u alice:*** https://host`.
+/// Only on a line that names curl: other programs give `-u` another meaning
+/// (`pip install -U git+https://host/x`).
+fn mask_curl_passwords(text: &str) -> String {
+    let mut ranges = Vec::new();
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        if line.contains("curl") {
+            curl_password_ranges(text.as_bytes(), line_start, line_start + line.len(), &mut ranges);
+        }
+        line_start += line.len();
+    }
+    replace_ranges(text, &ranges)
+}
+
+/// The passwords of curl's user flags between `from` and `to`, added to `ranges`.
+fn curl_password_ranges(bytes: &[u8], from: usize, to: usize, ranges: &mut Vec<(usize, usize)>) {
+    let bytes = &bytes[..to];
+    let mut i = from;
+    while i < bytes.len() {
+        let starts_flag = bytes[i] == b'-' && i > 0 && bytes[i - 1].is_ascii_whitespace();
+        let Some(value) = starts_flag.then(|| curl_user_value(bytes, i)).flatten() else {
+            i += 1;
+            continue;
+        };
+        let quote = bytes.get(value).copied().filter(|b| matches!(b, b'"' | b'\''));
+        let ends = |b: u8| match quote {
+            Some(q) => b == q || b == b'\n',
+            None => b.is_ascii_whitespace() || matches!(b, b'"' | b'\''),
+        };
+        let name = if quote.is_some() { value + 1 } else { value };
+        let mut colon = name;
+        while colon < bytes.len() && bytes[colon] != b':' && !ends(bytes[colon]) {
+            colon += 1;
+        }
+        let mut end = colon;
+        if bytes.get(colon) == Some(&b':') {
+            end = colon + 1;
+            while end < bytes.len() && !ends(bytes[end]) {
+                end += 1;
+            }
+            if end > colon + 1 {
+                ranges.push((colon + 1, end));
+            }
+        }
+        i = end.max(i + 1);
+    }
+}
+
 /// The keyword of [`SECRET_WORDS`] that starts at `i`, if one does there.
 fn keyword_at(bytes: &[u8], i: usize) -> Option<usize> {
     if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
@@ -228,6 +351,18 @@ fn value_range(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
         .then_some((from, end))
 }
 
+/// Where the name that the secret word at `i` ends begins (`DB_` in
+/// `DB_PASSWORD`, `--registry-` in `--registry-token`), read back at most
+/// [`MAX_NAME_BYTES`].
+fn name_start(bytes: &[u8], i: usize) -> usize {
+    let earliest = i.saturating_sub(MAX_NAME_BYTES);
+    let mut start = i;
+    while start > earliest && matches!(bytes[start - 1], b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9') {
+        start -= 1;
+    }
+    start
+}
+
 /// `DB_PASSWORD=tiger`, `"token": "abc"`, `--api-key abc` -> the value masked.
 fn mask_keyword_values(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -238,10 +373,7 @@ fn mask_keyword_values(text: &str) -> String {
             i += 1;
             continue;
         };
-        let mut name_start = i;
-        while name_start > 0 && matches!(bytes[name_start - 1], b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9') {
-            name_start -= 1;
-        }
+        let name_start = name_start(bytes, i);
         match value_after_keyword(bytes, name_start, end).and_then(|start| value_range(bytes, start)) {
             Some((from, to)) => {
                 ranges.push((from, to));
@@ -310,8 +442,75 @@ mod tests {
     }
 
     #[test]
+    fn the_user_info_of_a_url_is_masked() {
+        for (line, expected) in [
+            (
+                "Looking in indexes: https://deploy:hunter2@pypi.example.org/simple",
+                "Looking in indexes: https://***@pypi.example.org/simple",
+            ),
+            (
+                "  Downloading git+https://ghp_abc123@github.com/org/repo.git (2.1 MB)",
+                "  Downloading git+https://***@github.com/org/repo.git (2.1 MB)",
+            ),
+            (
+                "--index-url=\"https://u:p%40ss@host:8443/simple/\" --extra-index-url https://a:b@other/x",
+                "--index-url=\"https://***@host:8443/simple/\" --extra-index-url https://***@other/x",
+            ),
+            ("Zoë https://ü:ö@host/ä", "Zoë https://***@host/ä"),
+        ] {
+            assert_eq!(masked(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_password_of_a_curl_user_flag_is_masked() {
+        for (line, expected) in [
+            ("curl -u alice:s3cret https://host/x", "curl -u alice:*** https://host/x"),
+            ("curl -sSu alice:s3cret https://host/x", "curl -sSu alice:*** https://host/x"),
+            ("curl -ualice:s3cret https://host/x", "curl -ualice:*** https://host/x"),
+            ("curl --user=alice:s3cret https://host/x", "curl --user=alice:*** https://host/x"),
+            ("curl --user 'alice:two words' https://host/x", "curl --user 'alice:***' https://host/x"),
+            ("curl --proxy-user \"bob:pw 1\" -x proxy:3128 https://host/x", "curl --proxy-user \"bob:***\" -x proxy:3128 https://host/x"),
+            ("$ curl -fsSL -U bob:pw1 host && curl -u carol:pw2 host", "$ curl -fsSL -U bob:*** host && curl -u carol:*** host"),
+        ] {
+            assert_eq!(masked(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_user_flag_is_curls_only_on_a_line_that_names_curl() {
+        let report = "$ pip install -U git+https://host/pkg.git\n$ curl -u alice:s3cret https://host/x\n$ sort -u names:list\n";
+        assert_eq!(
+            masked(report),
+            "$ pip install -U git+https://host/pkg.git\n$ curl -u alice:*** https://host/x\n$ sort -u names:list\n"
+        );
+        // A quoted value does not run on into the next line.
+        assert_eq!(masked("curl -u 'alice:pw\nnext: line"), "curl -u 'alice:***\nnext: line");
+    }
+
+    #[test]
+    fn a_name_is_read_back_a_bounded_way_from_its_secret_word() {
+        let flag = format!("run --{}token abc123", "registry-".repeat(6));
+        assert_eq!(masked(&flag), format!("run --{}token ***", "registry-".repeat(6)));
+
+        // One long name full of secret words: each is read back the same
+        // bounded distance, not to the start of the line.
+        let line = "token_".repeat(50_000);
+        let bytes = line.as_bytes();
+        for i in [0, 6, 60, 600, bytes.len() - 6] {
+            assert!(i - name_start(bytes, i) <= MAX_NAME_BYTES, "from {i}");
+        }
+        assert_eq!(masked(&line), line);
+    }
+
+    #[test]
     fn ordinary_lines_are_returned_unchanged() {
         for line in [
+            "see http://example.org/docs and write to help@example.org",
+            "curl --user-agent=bionodulo:1.0 -o out.txt https://host/x",
+            "curl -sS https://host/x -o update.tar.gz",
+            "ssh -u alice:pw host",
+            "user@host:~$ ls ://",
             "INFO:     Uvicorn running on http://0.0.0.0:8300 (Press CTRL+C to quit)",
             "INFO:     127.0.0.1:5000 - \"GET /api/runs?status=running&limit=20 HTTP/1.1\" 200 OK",
             "INFO:     127.0.0.1:5000 - \"WebSocket /ws\" [accepted]",
@@ -337,6 +536,8 @@ mod tests {
             "\"WebSocket /ws?token=abc.def.ghi\" [accepted]",
             "Authorization: Bearer eyJhbGci.payload.sig-value",
             "DB_PASSWORD=tiger123 and api_key=\"x1\"",
+            "pip install --index-url https://deploy:hunter2@pypi.example.org/simple x",
+            "curl -u alice:s3cret https://host/x",
         ] {
             let once = masked(line);
             assert_eq!(masked(&once), once);

@@ -53,6 +53,8 @@
         border-radius: 999px; padding: 2px 8px; margin-left: 8px; vertical-align: middle;
       }
       .error { color: #f87171; }
+      /* Rules above that set "display" would otherwise show a hidden element. */
+      [hidden] { display: none; }
     </style>
   </head>
   <body>
@@ -61,6 +63,7 @@
       <section id="step-welcome" class="step active">
         <h1>Welcome to BioNodulo</h1>
         <p class="sub">Visual bioinformatics workflows, node by node. Let's set up your local environment.</p>
+        <p id="welcomeNote" class="msg" hidden></p>
         <div class="actions">
           <button id="start" type="button">Install &amp; Continue</button>
         </div>
@@ -68,30 +71,45 @@
 
       <!-- Step 2: installing -->
       <section id="step-install" class="step">
-        <h1>Setting up Python environment</h1>
-        <p class="sub">Creating an isolated environment and installing dependencies with uv. This runs once.</p>
+        <h1 id="installTitle">Setting up Python environment</h1>
+        <p id="installSub" class="sub">Creating an isolated environment and installing dependencies with uv. This runs once.</p>
         <div class="progress-wrap"><div id="bar" class="progress-bar"></div></div>
-        <div id="phase" class="msg">Preparing…<span id="elapsed" class="elapsed"></span></div>
+        <!-- The headline and the timer are siblings: writing the headline
+             must not remove the timer. -->
+        <div class="msg"><span id="phase">Preparing…</span><span id="elapsed" class="elapsed"></span></div>
         <div id="hint" class="hint"></div>
         <div id="log" class="log" aria-live="polite"></div>
       </section>
 
       <!-- Step 3 (Windows only): local execution could not be set up.
-           Reached only on failure. The normal path provisions silently after
-           the Python step, because local is the default on Windows. -->
+           Reached only on failure. The normal path sets it up without asking,
+           because local is the default on Windows. -->
       <section id="step-local" class="step">
         <h1>Local execution isn't available yet</h1>
         <p class="sub" id="localDetail"></p>
         <div class="choice recommended">
           <div class="choice-title">Run on the cloud meanwhile</div>
           <p class="choice-body">
-            Nothing to install. Workflows run on Linux machines and results come back to
-            the app. You can set up local execution later in Settings.
+            Workflows run on Linux machines and results come back to the app. BioNodulo
+            itself still needs its Python environment on this PC, which "Continue" installs.
           </p>
         </div>
         <div class="actions">
           <button id="retryLocal" class="secondary" type="button">Try again</button>
           <button id="skipLocal" type="button">Continue</button>
+        </div>
+      </section>
+
+      <!-- Local execution after first run. The editor opens this page as
+           first-run.html#local-execution; it is not one of the wizard's steps. -->
+      <section id="step-manage" class="step">
+        <h1>Local execution</h1>
+        <p id="manageStatus" class="sub">Checking…</p>
+        <p id="manageNote" class="msg" hidden></p>
+        <div class="actions">
+          <button id="manageReset" class="secondary" type="button" hidden>Remove…</button>
+          <button id="manageSetup" class="secondary" type="button" hidden>Set up</button>
+          <button id="manageBack" type="button">Back to the app</button>
         </div>
       </section>
 

@@ -8,7 +8,6 @@ const row = { id: 'workflow', name: 'Cloud graph', description: null, definition
 function fixture(review: ConfirmPaidRun = vi.fn(async () => true)) {
   const tool = vi.fn(async (name: string, args: RecordValue = {}) => {
     if (name === 'get_account_info') return { id: 'user', name: 'User', team: { id: String(args.team_id || 'team'), name: 'Team' } };
-    if (name === 'get_credit_balance') return { plan: 'free', remaining: 10, monthlyCredits: 200 };
     if (name !== 'cloud_editor_request') throw new Error(`Unexpected tool ${name}`);
     const body = args.path === '/api/billing/credits' ? { remaining: 10 }
       : args.path === '/api/billing/estimate' ? { allowed: true, creditsPerHour: 5, vcpu: 1, ramGb: 4 }
@@ -19,14 +18,21 @@ function fixture(review: ConfirmPaidRun = vi.fn(async () => true)) {
   const host = { connect: vi.fn(async () => {}), tool, onOpen: vi.fn(() => () => {}),
     context: vi.fn(async () => {}), message: vi.fn(async () => {}), openLink: vi.fn(async () => {}),
   } as unknown as WorkbenchHost;
-  return { tool, host, runtime: new McpCloudRuntime(host, review) };
+  // The revision each open tab is based on, as the editor's document store holds it.
+  const tabs = new Map<string, string>();
+  const runtime = new McpCloudRuntime(host, review);
+  runtime.readTabRevisions(id => tabs.get(id));
+  return { tool, host, tabs, runtime };
 }
+const runBody = (extra: RecordValue = {}) => JSON.stringify({ workflowId: 'workflow', expectedWorkflowUpdatedAt: row.updatedAt, ...extra });
 afterEach(() => { installMcpRuntime(undefined); vi.unstubAllGlobals(); });
 describe('Full cloud app MCP transport', () => {
   it('boots as the cloud editor with verified identity and no Clerk credentials', async () => {
     const { runtime, tool } = fixture();
     const config = await runtime.connect();
-    expect(config).toMatchObject({ cloudMode: true, editorMode: true, user: { id: 'user' }, team: { id: 'team' }, plan: 'free', clerkPublishableKey: null, oauth: null });
+    expect(config).toEqual({ editorMode: true, user: { id: 'user', name: 'User', email: '' }, team: { id: 'team', name: 'Team' },
+      accountUrl: 'https://bionodulo.com', clerkPublishableKey: null, oauth: null });
+    expect(tool.mock.calls.map(([name]) => name)).toEqual(['get_account_info']);
     const before = tool.mock.calls.length;
     expect(await (await runtime.request('editor', '/api/config')).json()).toEqual(config);
     expect(tool).toHaveBeenCalledTimes(before);
@@ -44,19 +50,26 @@ describe('Full cloud app MCP transport', () => {
     const { runtime, tool } = fixture();
     await expect(runtime.request('website', path)).rejects.toThrow(); expect(tool).not.toHaveBeenCalled();
   });
-  it('requires a saved revision and does not adopt a background read over that baseline', async () => {
+  it('refuses a write that names no revision, and sends the one a write names', async () => {
     const { runtime, tool } = fixture(); await runtime.connect();
-    await expect(runtime.request('website', '/workflows/workflow', { method: 'PUT', body: '{}' })).rejects.toThrow('revision');
-    await runtime.request('website', '/workflows/workflow');
-    tool.mockImplementationOnce(async () => ({ status: 200, content_type: 'application/json', body: { success: true, data: { ...row, updatedAt: '2026-10-01T01:00:00Z' } } }));
-    await runtime.request('website', '/workflows/workflow');
-    await runtime.request('website', '/workflows/workflow', { method: 'PUT', body: JSON.stringify({ definition: row.definition }) });
+    await expect(runtime.request('website', '/workflows/workflow', { method: 'PUT', body: JSON.stringify({ definition: row.definition }) }))
+      .rejects.toThrow('revision');
+    expect(tool.mock.calls.filter(([, args]) => args?.method === 'PUT')).toHaveLength(0);
+    await runtime.request('website', '/workflows/workflow', { method: 'PUT', body: JSON.stringify({ definition: row.definition, expectedUpdatedAt: row.updatedAt }) });
     expect(tool).toHaveBeenLastCalledWith('cloud_editor_request', expect.objectContaining({ body: { definition: row.definition, expectedUpdatedAt: row.updatedAt } }));
+  });
+  it('refuses to review a paid run that names no revision', async () => {
+    const review = vi.fn(async () => true);
+    const { runtime, tool, tabs } = fixture(review); await runtime.connect(); tabs.set('workflow', row.updatedAt);
+    await expect(runtime.request('website', '/runs', { method: 'POST', body: JSON.stringify({ workflowId: 'workflow' }) }))
+      .rejects.toThrow('Save the workflow');
+    expect(review).not.toHaveBeenCalled();
+    expect(tool.mock.calls.filter(([, args]) => args?.path === '/api/runs')).toHaveLength(0);
   });
   it('requires explicit review, charges once and preserves the reviewed revision', async () => {
     const review = vi.fn(async () => true);
-    const { runtime, tool } = fixture(review); await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
-    await runtime.request('website', '/runs', { method: 'POST', body: JSON.stringify({ workflowId: 'workflow', compute: { vcpu: 1, ramGb: 4 } }) });
+    const { runtime, tool, tabs } = fixture(review); await runtime.connect(); tabs.set('workflow', row.updatedAt);
+    await runtime.request('website', '/runs', { method: 'POST', body: runBody({ compute: { vcpu: 1, ramGb: 4 } }) });
     expect(review).toHaveBeenCalledWith({ workflowId: 'workflow', teamId: 'team', remaining: 10, creditsPerHour: 5, vcpu: 1, ramGb: 4 });
     const submitted = tool.mock.calls.filter(([, args]) => args?.path === '/api/runs');
     expect(submitted).toHaveLength(1);
@@ -64,8 +77,8 @@ describe('Full cloud app MCP transport', () => {
   });
   it('lets the review of a run the website refused (409) cover its one resubmission, and nothing else', async () => {
     const review = vi.fn(async () => true);
-    const { runtime, tool } = fixture(review);
-    await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
+    const { runtime, tool, tabs } = fixture(review);
+    await runtime.connect(); tabs.set('workflow', row.updatedAt);
     const answers = [409, 200, 409, 409];
     tool.mockImplementation(async (name: string, args: RecordValue = {}) => {
       if (name !== 'cloud_editor_request') throw new Error(`Unexpected tool ${name}`);
@@ -77,13 +90,13 @@ describe('Full cloud app MCP transport', () => {
       return { status: 200, content_type: 'application/json', body };
     });
     const submit = (compute = { vcpu: 1, ramGb: 4 }) => runtime.request('website', '/runs', {
-      method: 'POST', body: JSON.stringify({ workflowId: 'workflow', compute, expectedWorkflowUpdatedAt: 'any' }),
+      method: 'POST', body: runBody({ compute, expectedWorkflowUpdatedAt: tabs.get('workflow') }),
     });
     const sent = () => tool.mock.calls.filter(([, args]) => args?.path === '/api/runs').map(([, args]) => args?.body);
 
     expect((await submit()).status).toBe(409);
     // The editor re-reads the row, finds what was to run at a newer revision and submits once more.
-    runtime.acceptRevision('workflow', '2026-10-01T02:00:00Z');
+    tabs.set('workflow', '2026-10-01T02:00:00Z');
     runtime.allowResubmission('workflow');
     expect((await submit()).status).toBe(200);
     expect(review).toHaveBeenCalledOnce();
@@ -99,15 +112,15 @@ describe('Full cloud app MCP transport', () => {
   });
   it('reviews a submission the editor did not mark as a resubmission, and a second resubmission', async () => {
     const review = vi.fn(async () => true);
-    const { runtime, tool } = fixture(review);
-    await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
+    const { runtime, tool, tabs } = fixture(review);
+    await runtime.connect(); tabs.set('workflow', row.updatedAt);
     tool.mockImplementation(async (name: string, args: RecordValue = {}) => {
       if (name !== 'cloud_editor_request') throw new Error(`Unexpected tool ${name}`);
       if (args.path === '/api/runs') return { status: 409, content_type: 'application/json', body: { success: false } };
       const body = args.path === '/api/billing/credits' ? { remaining: 10 } : { allowed: true, creditsPerHour: 5, vcpu: 1, ramGb: 4 };
       return { status: 200, content_type: 'application/json', body };
     });
-    const submit = () => runtime.request('website', '/runs', { method: 'POST', body: JSON.stringify({ workflowId: 'workflow' }) });
+    const submit = () => runtime.request('website', '/runs', { method: 'POST', body: runBody() });
 
     await submit();
     await submit();
@@ -121,8 +134,8 @@ describe('Full cloud app MCP transport', () => {
   });
   it('forwards GPU compute to the cost estimate and shows the GPU count in review', async () => {
     const review = vi.fn(async () => true);
-    const { runtime, tool } = fixture(review);
-    await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
+    const { runtime, tool, tabs } = fixture(review);
+    await runtime.connect(); tabs.set('workflow', row.updatedAt);
     tool.mockImplementation(async (name: string, args: RecordValue = {}) => {
       if (name !== 'cloud_editor_request') throw new Error(`Unexpected tool ${name}`);
       const body = args.path === '/api/billing/credits' ? { remaining: 10 }
@@ -130,8 +143,8 @@ describe('Full cloud app MCP transport', () => {
         : { success: true, data: { runId: 'gpu-run' } };
       return { status: 200, content_type: 'application/json', body };
     });
-    await runtime.request('website', '/runs', { method: 'POST', body: JSON.stringify({
-      workflowId: 'workflow', resourceProfile: 'gpu', compute: { vcpu: 8, ramGb: 64, gpuCount: 1 },
+    await runtime.request('website', '/runs', { method: 'POST', body: runBody({
+      resourceProfile: 'gpu', compute: { vcpu: 8, ramGb: 64, gpuCount: 1 },
       customVcpu: 8, customMemoryGb: 64, gpuCount: 1,
     }) });
     expect(tool).toHaveBeenCalledWith('cloud_editor_request', expect.objectContaining({
@@ -142,39 +155,48 @@ describe('Full cloud app MCP transport', () => {
       path: '/api/runs', body: expect.objectContaining({ gpuCount: 1, confirmCreditUse: true }),
     }));
   });
+  it('sends a paid run only while the editor lends it the revisions of its tabs', async () => {
+    const review = vi.fn(async () => true);
+    const { runtime, tool, tabs } = fixture(review); await runtime.connect(); tabs.set('workflow', row.updatedAt);
+    const stopReading = runtime.readTabRevisions(id => tabs.get(id));
+    stopReading();
+    await expect(runtime.request('website', '/runs', { method: 'POST', body: runBody() })).rejects.toThrow('changed during review');
+    expect(tool.mock.calls.filter(([, args]) => args?.path === '/api/runs')).toHaveLength(0);
+  });
   it('does not submit after cancellation, a changed revision or an aborted review', async () => {
     for (const scenario of ['cancel', 'revision', 'abort']) {
       const abort = new AbortController();
-      let runtime: McpCloudRuntime;
+      let tabs: Map<string, string>;
       const current = fixture(async () => {
-        if (scenario === 'revision') runtime.acceptRevision('workflow', 'new');
+        if (scenario === 'revision') tabs.set('workflow', 'new');
         if (scenario === 'abort') abort.abort();
         return scenario !== 'cancel';
-      }); runtime = current.runtime;
-      await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
-      await expect(runtime.request('website', '/runs', { method: 'POST', body: JSON.stringify({ workflowId: 'workflow' }), signal: abort.signal })).rejects.toThrow();
+      }); tabs = current.tabs;
+      const runtime: McpCloudRuntime = current.runtime;
+      await runtime.connect(); tabs.set('workflow', row.updatedAt);
+      await expect(runtime.request('website', '/runs', { method: 'POST', body: runBody(), signal: abort.signal })).rejects.toThrow();
       expect(current.tool.mock.calls.filter(([, args]) => args?.path === '/api/runs')).toHaveLength(0);
     }
   });
   it('rejects team switches during review and concurrent run submissions', async () => {
     let release!: (value: boolean) => void;
-    const { runtime, tool } = fixture(() => new Promise(resolve => { release = resolve; }));
-    await runtime.connect(); runtime.acceptRevision('workflow', row.updatedAt);
-    const pending = runtime.request('website', '/runs', { method: 'POST', body: JSON.stringify({ workflowId: 'workflow' }) });
+    const { runtime, tool, tabs } = fixture(() => new Promise(resolve => { release = resolve; }));
+    await runtime.connect(); tabs.set('workflow', row.updatedAt);
+    const pending = runtime.request('website', '/runs', { method: 'POST', body: runBody() });
     await vi.waitFor(() => expect(release).toBeDefined());
     await expect(runtime.selectTeam('another')).rejects.toThrow('switching teams');
     await expect(runtime.request('website', '/runs', { method: 'POST', body: '{}' })).rejects.toThrow('already in progress');
     release(false); await expect(pending).rejects.toThrow('cancelled');
     expect(tool.mock.calls.filter(([, args]) => args?.path === '/api/runs')).toHaveLength(0);
   });
-  it('does not write stale response revisions after a team change', async () => {
+  it('refuses an answer that arrives after a team change', async () => {
     const { runtime, tool } = fixture(); await runtime.connect();
     let release!: (value: unknown) => void;
     tool.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }) as never);
     const pending = runtime.request('website', '/workflows/workflow');
     await runtime.selectTeam('another');
     release({ status: 200, body: { success: true, data: row }, content_type: 'application/json' });
-    await expect(pending).rejects.toThrow('destination changed'); expect(runtime.revisions.size).toBe(0);
+    await expect(pending).rejects.toThrow('destination changed');
   });
   it('sends redacted workflow context to the host and propagates message failures', async () => {
     const { runtime, host } = fixture();

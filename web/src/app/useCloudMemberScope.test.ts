@@ -5,7 +5,7 @@ import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteS
 import type { CloudConfig } from '../state/appAtoms';
 import { useCloudMemberScope } from './useCloudMemberScope';
 
-const config = { editorMode: true, cloudMode: true, user: { id: 'user' }, team: { id: 'team' } } as unknown as CloudConfig;
+const config = { editorMode: true, user: { id: 'user' }, team: { id: 'team' } } as unknown as CloudConfig;
 const invite = (member: boolean) => ({ workflowId: 'wf', member, role: 'editor' }) as unknown as CloudInviteSession;
 
 afterEach(() => { getDefaultStore().set(cloudInviteSessionAtom, null); });

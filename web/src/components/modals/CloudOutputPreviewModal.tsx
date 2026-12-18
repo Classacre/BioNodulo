@@ -10,7 +10,7 @@ import { CLOUD_PREVIEW_MAX_BYTES, cloudHtmlPreviewFallback, cloudPreviewKind, sa
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
 import { useOwnershipEpoch } from '../../state/ownership';
 import { FullscreenOverlay } from '../ui/FullscreenOverlay';
-import type { CloudRunOutput } from '../../types';
+import type { RunOutputs } from '@bionodulo/contract';
 import '../../i18n/locales/en-surfaces/cloudPreview';
 
 export default function CloudOutputPreviewModal() {
@@ -70,7 +70,7 @@ export default function CloudOutputPreviewModal() {
   const download = async () => {
     setDownloadError(null);
     try {
-      const { outputs } = await call<{ outputs: CloudRunOutput[] }>(`/runs/${encodeURIComponent(selection.runId)}/outputs`);
+      const { outputs } = await call<RunOutputs>(`/runs/${encodeURIComponent(selection.runId)}/outputs`);
       if (currentSelection.current !== selection || currentDownloadOwner.current !== downloadEpoch) return;
       const output = outputs.find(item => item.key === selection.output.key);
       if (!output?.url) throw new Error(t('cloudPreview.outputUnavailable'));

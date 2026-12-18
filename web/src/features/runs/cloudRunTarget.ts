@@ -2,13 +2,13 @@
 // local workflow id is generated in this browser and names no cloud row, so
 // the desktop remembers the row it created, per account and team.
 
+import type { WorkflowSaved } from '@bionodulo/contract';
 import {
   createCloudWorkflowRow,
   getCurrentUser,
   saveCloudWorkflow,
   WebsiteApiError,
   type CloudWriteContext,
-  type WorkflowRow,
 } from '../../api/website';
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
@@ -75,7 +75,7 @@ async function runOnCloudOwner(writeContext: CloudWriteContext | null): Promise<
   return { expectedUserId: me.id, expectedTeamId: me.team.id };
 }
 
-function sameInstant(a: string | undefined, b: string | undefined): boolean {
+function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
   return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
 }
 
@@ -95,7 +95,7 @@ export async function persistRunOnCloudTarget(
   const remember = (row: RunTargetRow | null) => {
     if (key) writeRunTarget(storageKey, key, row && { userId: owner.expectedUserId, teamId: owner.expectedTeamId, ...row });
   };
-  const rememberRow = (row: WorkflowRow) => remember(row.updatedAt ? { cloudId: row.id, updatedAt: row.updatedAt } : null);
+  const rememberRow = (row: Pick<WorkflowSaved, 'id' | 'updatedAt'>) => remember(row.updatedAt ? { cloudId: row.id, updatedAt: row.updatedAt } : null);
   const update = async (cloudId: string, expectedUpdatedAt: string) => {
     rememberRow(await saveCloudWorkflow({ ...wf, id: cloudId }, { ...owner, expectedUpdatedAt }));
     return cloudId;
@@ -123,7 +123,7 @@ export async function persistRunOnCloudTarget(
     // A replay returns the row as it is now, not this definition. It takes
     // this definition only if nothing changed it since it was created.
     const replayed = await create(target.requestId);
-    if (sameInstant(replayed.createdAt, replayed.updatedAt)) return update(replayed.id, replayed.updatedAt!);
+    if (sameInstant(replayed.createdAt, replayed.updatedAt)) return update(replayed.id, replayed.updatedAt);
   }
   const created = await create(createRequestId());
   rememberRow(created);

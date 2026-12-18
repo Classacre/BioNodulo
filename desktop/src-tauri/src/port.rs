@@ -180,7 +180,23 @@ pub fn stored_port(value: &Value, min: u16) -> Option<u16> {
 
 /// True when `port` can be bound on 127.0.0.1 right now.
 pub fn is_port_free(port: u16) -> bool {
-    TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)).is_ok()
+    bind_loopback(port).is_ok()
+}
+
+fn bind_loopback(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+}
+
+/// Whether `port` cannot be bound because Windows keeps it for itself: a
+/// port inside an excluded port range (Hyper-V and WSL reserve such ranges at
+/// boot) is refused with "access denied", with no program listening on it.
+/// Waiting for a program to close does not free such a port.
+pub fn is_reserved_by_the_system(port: u16) -> bool {
+    bind_loopback(port).is_err_and(|error| refused_as_reserved(&error))
+}
+
+fn refused_as_reserved(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
 }
 
 fn ephemeral_port() -> std::io::Result<u16> {
@@ -214,6 +230,22 @@ pub const TRY_AGAIN: &str = "Try again";
 const COMFYUI_PORT: u16 = 8188;
 pub const CONTINUE_AWAY: &str = "Continue on a temporary address";
 
+/// What is said instead of [`away_question`] when Windows itself keeps the
+/// home port: there is no program to close, so trying again is not offered.
+pub fn reserved_notice(home: u16) -> String {
+    format!(
+        "BioNodulo keeps your open workflows, preferences and cloud sign-in at its usual \
+         address, which uses port {home}. Windows has reserved that port for itself, so \
+         BioNodulo starts on a temporary address this time. This usually ends after a restart \
+         of Windows (`netsh int ipv4 show excludedportrange protocol=tcp` lists the reserved \
+         ranges).\n\n\
+         Nothing is lost: your usual workflows, preferences and sign-in are kept and come back \
+         once BioNodulo can use port {home} again. Work done on the temporary address is kept \
+         there and is shown the next time BioNodulo has to use it. To move a workflow from one \
+         to the other, save it to a file and open it there."
+    )
+}
+
 /// The question asked before a launch away from home.
 pub fn away_question(home: u16, holder: Option<&Holder>) -> String {
     let by = match holder {
@@ -232,12 +264,17 @@ pub fn away_question(home: u16, holder: Option<&Holder>) -> String {
     )
 }
 
-/// The `shell.log` line of a launch away from home.
-pub fn away_log_line(choice: &Choice, holder: Option<&Holder>) -> String {
+/// The `shell.log` line of a launch away from home. `reserved` says that no
+/// program holds the port: Windows keeps it in an excluded port range.
+pub fn away_log_line(choice: &Choice, holder: Option<&Holder>, reserved: bool) -> String {
     let home = choice.home_port();
-    let by = holder.map_or_else(String::new, |holder| format!(" by {}", describe_holder(holder)));
+    let why = match holder {
+        Some(holder) => format!("is in use by {}", describe_holder(holder)),
+        None if reserved => "is reserved by Windows (an excluded port range)".to_string(),
+        None => "is in use".to_string(),
+    };
     format!(
-        "home port {home} is in use{by}, so the backend uses the temporary port {}: the editor \
+        "home port {home} {why}, so the backend uses the temporary port {}: the editor \
          opens without the workflows, preferences and sign-in kept for port {home}, which come \
          back at a launch with port {home} free",
         choice.port
@@ -261,8 +298,7 @@ pub fn holder_of(_port: u16) -> Option<Holder> {
 mod windows {
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
-        TCP_TABLE_OWNER_PID_LISTENER,
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -280,9 +316,11 @@ mod windows {
         let table = listening_table()?;
         let header = std::mem::size_of::<u32>();
         let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_PID>();
-        // SAFETY: the buffer is at least as long as the header (checked in
-        // listening_table) and u32-aligned, the alignment of the table.
-        let count = unsafe { (*table.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>()).dwNumEntries };
+        // The table starts with its row count (`dwNumEntries`), a u32 like
+        // the buffer's elements. Read as that one number: a reference to the
+        // whole table type would also cover a first row that may not be
+        // there.
+        let count = *table.first()?;
         let bytes = table.len() * std::mem::size_of::<u32>();
         let count = (count as usize).min(bytes.saturating_sub(header) / row_size);
         // SAFETY: `count` rows fit in the buffer after the header (clamped
@@ -501,10 +539,46 @@ mod tests {
         assert_eq!(describe_holder(&relay), "a program running inside WSL");
         assert_eq!(describe_holder(&Holder { pid: 4, name: None }), "process 4");
         let choice = Choice { port: 8189, place: Place::Away { home: 8188 } };
-        let line = away_log_line(&choice, Some(&relay));
+        let line = away_log_line(&choice, Some(&relay), false);
         assert!(line.starts_with("home port 8188 is in use by a program running inside WSL"), "{line}");
         assert!(line.contains("temporary port 8189"), "{line}");
-        assert!(away_log_line(&choice, None).starts_with("home port 8188 is in use, so"));
+        assert!(away_log_line(&choice, None, false).starts_with("home port 8188 is in use, so"));
+    }
+
+    #[test]
+    fn a_port_windows_reserved_is_not_blamed_on_another_program() {
+        // What bind() answers inside an excluded port range.
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(refused_as_reserved(&denied));
+        #[cfg(windows)]
+        assert!(refused_as_reserved(&std::io::Error::from_raw_os_error(10013)), "WSAEACCES");
+        assert!(!refused_as_reserved(&std::io::Error::from(std::io::ErrorKind::AddrInUse)));
+
+        let notice = reserved_notice(8750);
+        assert!(notice.contains("Windows has reserved that port for itself"), "{notice}");
+        assert!(notice.contains("after a restart of Windows"), "{notice}");
+        assert!(notice.contains("netsh int ipv4 show excludedportrange"), "{notice}");
+        assert!(notice.contains("Nothing is lost"), "{notice}");
+        // Closing a program and trying again cannot help, so neither is said.
+        assert!(!notice.contains("another program"), "{notice}");
+        assert!(!notice.contains(TRY_AGAIN), "{notice}");
+
+        let choice = Choice { port: 8189, place: Place::Away { home: 8750 } };
+        let line = away_log_line(&choice, None, true);
+        assert!(line.starts_with("home port 8750 is reserved by Windows (an excluded port range), so"), "{line}");
+        // A program that is found is named, whatever bind() said.
+        let holder = Holder { pid: 4, name: None };
+        assert!(away_log_line(&choice, Some(&holder), true).starts_with("home port 8750 is in use by process 4"));
+    }
+
+    #[test]
+    fn a_port_a_program_holds_is_not_called_reserved() {
+        let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert!(!is_port_free(port));
+        assert!(!is_reserved_by_the_system(port));
+        drop(held);
+        assert!(!is_reserved_by_the_system(port), "a free port is not reserved either");
     }
 
     #[cfg(windows)]
@@ -566,6 +640,12 @@ mod tests {
         drop(comfy);
 
         // The next launch with 8188 free is home again, where the old drafts are.
+        if !base_can_be_freed {
+            eprintln!(
+                "SKIPPED: another program holds port {BASE} on this machine, so the launch that \
+                 finds it free again was not exercised"
+            );
+        }
         if base_can_be_freed {
             let back = launch(&mut settings, upgrader, BASE);
             assert_eq!(back, Choice { port: BASE, place: Place::Home });

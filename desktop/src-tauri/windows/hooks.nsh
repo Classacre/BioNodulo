@@ -12,12 +12,28 @@
 ; the app detects the situation at first run, explains it, and offers cloud
 ; execution instead.
 
+; The folder that holds the 64-bit wsl.exe and dism.exe, in $3.
+;
+; The installer and the uninstaller are 32-bit programs (Tauri builds them
+; from NSIS's x86 stub). On 64-bit Windows such a program asking for
+; System32 is handed SysWOW64, which has no wsl.exe at all and a 32-bit
+; dism.exe that refuses to service a 64-bit system. Sysnative is the real
+; System32 as a 32-bit program sees it.
+!macro BIONODULO_SYSTEM_FOLDER
+  ${If} ${RunningX64}
+    StrCpy $3 "$WINDIR\Sysnative"
+  ${Else}
+    StrCpy $3 "$SYSDIR"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   DetailPrint "Checking for Windows Subsystem for Linux..."
+  !insertmacro BIONODULO_SYSTEM_FOLDER
 
   ; A non-zero exit means WSL is absent or its features are disabled. wsl.exe
   ; exists as a stub even then, so presence of the binary proves nothing.
-  nsExec::ExecToStack '"$SYSDIR\wsl.exe" --status'
+  nsExec::ExecToStack '"$3\wsl.exe" --status'
   Pop $0
   ${If} $0 == 0
     DetailPrint "WSL is already enabled."
@@ -29,7 +45,7 @@
   ; Preferred path on Windows 11: enables both features and installs the
   ; kernel. --no-distribution keeps us from installing an Ubuntu the user did
   ; not ask for; BioNodulo imports its own private distribution later.
-  nsExec::ExecToLog '"$SYSDIR\wsl.exe" --install --no-distribution'
+  nsExec::ExecToLog '"$3\wsl.exe" --install --no-distribution'
   Pop $0
   ${If} $0 == 0
     StrCpy $1 "1"
@@ -40,10 +56,10 @@
   ; two optional components directly. This is exactly what `wsl --install`
   ; does, and it needs neither the Store nor the network.
   DetailPrint "Falling back to enabling Windows features directly..."
-  nsExec::ExecToLog '"$SYSDIR\dism.exe" /online /enable-feature \
+  nsExec::ExecToLog '"$3\dism.exe" /online /enable-feature \
     /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart'
   Pop $0
-  nsExec::ExecToLog '"$SYSDIR\dism.exe" /online /enable-feature \
+  nsExec::ExecToLog '"$3\dism.exe" /online /enable-feature \
     /featurename:VirtualMachinePlatform /all /norestart'
   Pop $2
 
@@ -62,8 +78,7 @@
     "BioNodulo could not enable WSL2 on this PC, so workflows cannot run locally yet.$\n$\n\
      This usually means hardware virtualization is turned off in the BIOS or UEFI \
      settings, or that company policy restricts it.$\n$\n\
-     You can still run workflows on the cloud, which needs no setup. To retry local \
-     setup later, use Settings inside the app."
+     You can still run workflows on the cloud, which needs no setup."
   Goto wsl_done
 
 wsl_enabled:
@@ -91,7 +106,8 @@ wsl_done:
   ; rely on elsewhere.
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
-    nsExec::ExecToLog '"$SYSDIR\wsl.exe" --unregister BioNodulo'
+    !insertmacro BIONODULO_SYSTEM_FOLDER
+    nsExec::ExecToLog '"$3\wsl.exe" --unregister BioNodulo'
     Pop $0
   ${EndIf}
   DeleteRegValue HKLM "Software\BioNodulo" "WslRebootPending"

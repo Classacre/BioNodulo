@@ -31,7 +31,7 @@ const inSession = (connection: Partial<CollabConnection> = {}) => {
 const badge = () => document.querySelector<HTMLElement>('.collab-badge')!;
 const label = () => badge().querySelector('.collab-badge-label');
 const menuItems = () => screen.getAllByRole('menuitem').map(item => item.textContent);
-const hostedEditor = { editorMode: true, cloudMode: false, user: { id: 'u' }, accountUrl: null } as unknown as CloudConfig;
+const hostedEditor = { editorMode: true, user: { id: 'u' }, accountUrl: null } as unknown as CloudConfig;
 
 let detach: (() => void) | null = null;
 /** Opens a room with `names` in it besides this person. */

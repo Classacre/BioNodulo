@@ -85,8 +85,10 @@ under VPN filter drivers, and historically on ports at or below 3088. So:
 
 Local setup is optional, so a failure is not a failed installation — first-run
 reports "Setup complete, without local execution" and the app remains usable on
-the cloud. `reset_local_execution` unregisters the distribution for a clean
-retry.
+the cloud. After first run, the editor's "Local execution" entry opens the
+local-execution page, where "Set up" runs the same setup again and "Remove…"
+(`reset_local_execution`, after a native confirmation) unregisters the
+distribution for a clean retry.
 
 `localExecution` is only recorded as enabled once **both** provisioning and the
 engine install succeed. A half-provisioned distribution the app believes is

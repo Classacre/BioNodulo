@@ -66,7 +66,7 @@ function workflow(partial: Partial<Workflow> = {}): Workflow {
 }
 
 function cloudConfig(team: string, user = 'user-a'): CloudConfig {
-  return { editorMode: true, cloudMode: true, user: { id: user }, team: { id: team } } as CloudConfig;
+  return { editorMode: true, user: { id: user }, team: { id: team } } as CloudConfig;
 }
 
 function privateSessions(marker: string) {
@@ -82,7 +82,7 @@ describe('AIWorkflowModal i18n', () => {
     loggingMock.logError.mockReset();
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(streamAIChat).mockClear();
-    getDefaultStore().set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    getDefaultStore().set(cloudConfigAtom, { editorMode: false } as CloudConfig);
     getDefaultStore().set(cloudInviteSessionAtom, null);
   });
 
@@ -98,7 +98,7 @@ describe('AIWorkflowModal i18n', () => {
     // Ctrl+Z reaches the graph only when no overlay is in the way.
     const commands = installTestCommands(); onTestFinished(commands.dispose);
     const onGraphUndo = commands.services.undo;
-    const store = createStore(); store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    const store = createStore(); store.set(cloudConfigAtom, { editorMode: false } as CloudConfig);
     const wf = workflow();
     // The right dock keeps the assistant mounted while the window has no room for it.
     const content = (hidden: boolean) => <Provider store={store}><div className="right-dock" inert={hidden}>
@@ -215,7 +215,7 @@ describe('AIWorkflowModal i18n', () => {
       finish = () => { onStep({ type: 'reply', content: 'Arrived' }); resolve(); };
     }));
     onTestFinished(() => { vi.mocked(streamAIChat).mockReset(); });
-    const store = createStore(); store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    const store = createStore(); store.set(cloudConfigAtom, { editorMode: false } as CloudConfig);
     const content = (hidden: boolean) => <Provider store={store}>
       <AIWorkflowModal workflow={workflow()} presentationHidden={hidden} onClose={() => undefined} onApplyWorkflow={() => undefined} />
     </Provider>;
@@ -313,7 +313,7 @@ describe('AIWorkflowModal i18n', () => {
     store.set(cloudConfigAtom, null);
     render(<Provider store={store}><AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={() => undefined} /></Provider>);
     expect(screen.queryByText('LEGACY_PRIVATE')).not.toBeInTheDocument();
-    act(() => store.set(cloudConfigAtom, { editorMode: true, cloudMode: true, user: null, team: null } as CloudConfig));
+    act(() => store.set(cloudConfigAtom, { editorMode: true, user: null, team: null } as CloudConfig));
     expect(screen.queryByText('LEGACY_PRIVATE')).not.toBeInTheDocument();
     expect(screen.queryByText('TEAM_PRIVATE')).not.toBeInTheDocument();
     expect(screen.queryByText('TEAM_PRIVATE.csv')).not.toBeInTheDocument();

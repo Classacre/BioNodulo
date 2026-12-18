@@ -1,33 +1,90 @@
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::supervisor::{PythonStatus, StartupState, Supervisor};
-use crate::{failure, paths, provision, settings};
+use crate::{deeplink, failure, paths, port, provision, security, settings};
 
-#[tauri::command]
-pub fn get_paths(app: AppHandle) -> Value {
-    // Under WSL the workspace lives on ext4 inside the distribution, so the
-    // Windows-visible path is a \\wsl.localhost share rather than a drive
-    // path. Without this the user has no way to open their own results.
-    let workspace: Value = if crate::wsl_mode_enabled(&app) {
-        Value::String(crate::wsl::windows_share_path(&crate::wsl::linux_workspace()))
-    } else {
-        serde_json::json!(paths::workspace_path(&app))
-    };
-    serde_json::json!({
-        "userData": paths::data_root(&app),
-        "workspace": workspace,
-        "venv": paths::venv_path(&app),
-        "logs": paths::logs_path(&app),
-        "temp": std::env::temp_dir(),
-        "downloads": app.path().download_dir().ok(),
-    })
+/// The DOM event raised in the editor while an update downloads; its detail
+/// is `{downloaded, total, finished}` (bytes; `total` is null when unknown).
+pub const UPDATE_PROGRESS_EVENT: &str = "bionodulo:update-progress";
+
+/// The bundled page that sets local execution up, in its after-first-run mode.
+const LOCAL_EXECUTION_PAGE: &str = "first-run.html#local-execution";
+
+/// How long the editor gets to send what it has not saved when it is left for
+/// a bundled page, before the backend that takes those requests is stopped.
+const EDITOR_LEAVE_WAIT: Duration = Duration::from_millis(500);
+
+const NOT_ON_THIS_PLATFORM: &str = "Local execution needs no setup on this platform.";
+
+/// Windows opened by `open_in_window` so far; names each one.
+static VIEW_WINDOWS: AtomicU64 = AtomicU64::new(0);
+
+/// Set while an update is being asked about, downloaded or installed.
+static UPDATING: AtomicBool = AtomicBool::new(false);
+/// Set while the editor is being left for the local-execution page.
+static OPENING_SETUP: AtomicBool = AtomicBool::new(false);
+
+/// One run at a time of a command that asks a question and then acts: a page
+/// that calls it again meanwhile is refused instead of stacking dialogs and
+/// starting the work twice. Released when dropped.
+struct OneAtATime(&'static AtomicBool);
+
+impl OneAtATime {
+    fn claim(flag: &'static AtomicBool) -> Result<Self, String> {
+        if flag.swap(true, Ordering::SeqCst) {
+            Err("This is already under way.".into())
+        } else {
+            Ok(OneAtATime(flag))
+        }
+    }
 }
 
-#[tauri::command]
-pub fn set_setting(app: AppHandle, key: String, value: Value) -> bool {
-    settings::set_checked(&app, &key, value)
+impl Drop for OneAtATime {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Ask a question in a native dialog over the main window. The page that
+/// caused the question does not draw it and cannot answer it; closing the
+/// dialog is a no.
+async fn confirm(app: &AppHandle, question: String, yes: &str, no: &str) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let mut dialog = app
+        .dialog()
+        .message(question)
+        .title("BioNodulo")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(yes.into(), no.into()));
+    if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(move |yes| {
+        let _ = answer.send(yes);
+    });
+    answered.await.unwrap_or(false)
+}
+
+/// Run `action` only after `answer` was yes. Every command that removes,
+/// replaces or interrupts something goes through here with [`confirm`] as the
+/// answer, so no page can reach the action by calling the command alone.
+async fn only_if_confirmed<T>(
+    answer: impl Future<Output = bool>,
+    action: impl Future<Output = Result<T, String>>,
+) -> Result<Option<T>, String> {
+    if !answer.await {
+        return Ok(None);
+    }
+    action.await.map(Some)
 }
 
 /// The backend's newest output and the sequence number of the last line, so a
@@ -101,38 +158,40 @@ pub async fn repair_environment(app: AppHandle) -> Result<(), String> {
         };
         match repaired {
             Ok(()) => crate::start_backend_and_load(&app).await,
-            // "could not be repaired" sends the user to setup, which sets the
-            // distribution up again when it is missing.
-            Err(e) => crate::show_startup_failure(
-                &app,
-                &format!("The Python environment could not be repaired: {e}"),
-            ),
+            Err(e) => crate::show_startup_failure(&app, &repair_failure_text(target, &e)),
         }
     });
     Ok(())
 }
 
+/// What the error page is given when a repair failed. "could not be repaired"
+/// is what sends the user to setup (see `failure::classify_failure`), which
+/// sets the distribution up again when it is missing; the text names the
+/// environment that was being repaired.
+fn repair_failure_text(target: RepairTarget, error: &str) -> String {
+    let environment = match target {
+        RepairTarget::Distribution => "Linux",
+        RepairTarget::NativeUpdate | RepairTarget::NativeSetup => "Python",
+    };
+    format!("The {environment} environment could not be repaired: {error}")
+}
+
 /// Reinstall the engine into the distribution's venv, the same install that
 /// local-execution setup runs.
 async fn repair_distribution(app: &AppHandle) -> Result<(), String> {
-    let readiness = crate::wsl::runtime::readiness().await;
+    let readiness = crate::local_execution_readiness(app).await.state;
     if readiness != crate::wsl::WslReadiness::Ready {
         return Err(readiness.message());
     }
-    let backend = paths::backend_path(app);
-    crate::wsl::runtime::install_backend(&backend, |m| notify_wsl_progress(app, m)).await
+    install_engine(app).await
 }
 
-fn notify_wsl_progress(app: &AppHandle, message: &str) {
-    let _ = tauri::Emitter::emit(
-        app,
-        "setup:progress",
-        provision::SetupProgress {
-            phase: "wsl".into(),
-            message: message.into(),
-            fraction: None,
-        },
-    );
+/// Install the engine into the distribution and record which dependency set
+/// it now holds, with the progress shown on the page.
+async fn install_engine(app: &AppHandle) -> Result<(), String> {
+    let backend = paths::backend_path(app);
+    let stamp = provision::deps_stamp(&backend)?;
+    crate::wsl::runtime::install_backend(&backend, &stamp, &mut |event| provision::report_wsl(app, event)).await
 }
 
 /// Everything a bug report about a failed start needs, with credentials
@@ -169,12 +228,6 @@ fn diagnostics_text(
 }
 
 #[tauri::command]
-pub async fn update_dependencies(app: AppHandle) -> Result<Value, String> {
-    provision::update_dependencies(&app).await?;
-    Ok(serde_json::json!({ "success": true }))
-}
-
-#[tauri::command]
 pub async fn run_setup(app: AppHandle) -> Result<Value, String> {
     provision::setup(&app).await?;
     Ok(serde_json::json!({ "success": true }))
@@ -189,39 +242,42 @@ pub async fn complete_setup(app: AppHandle) -> Result<Value, String> {
     Ok(serde_json::json!({ "success": true }))
 }
 
+/// Open a web or mail address, or one of this app's own links, with the
+/// program the operating system uses for it.
 #[tauri::command]
 pub fn open_external(app: AppHandle, url: String) -> bool {
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("https:")
-        || lower.starts_with("http:")
-        || lower.starts_with("mailto:")
-        || lower.starts_with("bionodulo:")
-    {
-        let _ = app.opener().open_url(url, None::<&str>);
-        true
-    } else {
-        log::warn!("[ipc] refused open_external for {url}");
-        false
+    match security::external_url(&url) {
+        Some(target) => {
+            let _ = app.opener().open_url(target.as_str(), None::<&str>);
+            true
+        }
+        None => {
+            log::warn!("[ipc] refused open_external for {url}");
+            false
+        }
     }
 }
 
+fn next_view_window_label() -> String {
+    format!("view-{}", VIEW_WINDOWS.fetch_add(1, Ordering::Relaxed) + 1)
+}
+
+/// Show one of the backend's pages (an image, a report) in a window of its
+/// own. Such a window may call no command at all: what it shows can be a
+/// report written by a tool.
+///
+/// Async on purpose: building a window inside a synchronous command deadlocks
+/// on Windows.
 #[tauri::command]
-pub fn open_in_window(app: AppHandle, url: String, title: String) {
+pub async fn open_in_window(app: AppHandle, url: String, title: String) -> Result<(), String> {
+    use tauri::webview::NewWindowResponse;
     use tauri::WebviewWindowBuilder;
-    // Unique-enough label: timestamp in milliseconds.
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let label = format!("view-{ts}");
-    let parsed = match url.parse::<tauri::Url>() {
-        Ok(u) => u,
-        Err(e) => {
-            log::warn!("[ipc] open_in_window: bad URL {url:?}: {e}");
-            return;
-        }
+    let Some(page) = security::backend_page(&url, crate::backend_origin_opt().as_deref()) else {
+        log::warn!("[ipc] refused open_in_window for {url}");
+        return Err("Only a page of BioNodulo itself can be shown in a window.".into());
     };
-    let _ = WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(parsed))
+    let browser = app.clone();
+    WebviewWindowBuilder::new(&app, next_view_window_label(), tauri::WebviewUrl::External(page))
         .title(&title)
         .inner_size(1200.0, 800.0)
         .on_navigation(|u| {
@@ -230,7 +286,74 @@ pub fn open_in_window(app: AppHandle, url: String, title: String) {
                 crate::backend_origin_opt().as_deref(),
             )
         })
-        .build();
+        .on_new_window(move |url, _features| {
+            crate::open_in_browser(&browser, &url);
+            NewWindowResponse::Deny
+        })
+        .build()
+        .map(|_| ())
+        .map_err(|e| format!("The window could not be opened: {e}"))
+}
+
+/// Show a file or folder of the workspace in the system file manager, selected
+/// in its folder. Nothing is opened or started, whatever the path names, and a
+/// path outside the workspace the backend reports is refused.
+#[tauri::command]
+pub async fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
+    let sup = app.state::<Supervisor>();
+    if sup.status() != PythonStatus::Running {
+        return Err("BioNodulo's backend is not running.".into());
+    }
+    let via_wsl = crate::wsl_mode_enabled(&app);
+    let root = as_the_shell_sees_it(&backend_workspace_root(&sup.server_url()).await?, via_wsl)?;
+    let path = as_the_shell_sees_it(&path, via_wsl)?;
+    // Resolving links reads the disk, under WSL across the VM boundary.
+    let target = tauri::async_runtime::spawn_blocking(move || security::resolve_inside(&path, &root))
+        .await
+        .map_err(|e| e.to_string())??;
+    app.opener()
+        .reveal_item_in_dir(security::without_verbatim_prefix(target))
+        .map_err(|e| format!("The file manager could not be opened: {e}"))
+}
+
+/// Ask the backend where its workspace is: a config file can move it away
+/// from the folder the shell started it with.
+async fn backend_workspace_root(server_url: &str) -> Result<String, String> {
+    let unreachable = |e: reqwest::Error| format!("The backend did not say where its workspace is: {e}");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(unreachable)?;
+    let body = client
+        .get(format!("{server_url}/api/workspace/root"))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(unreachable)?
+        .bytes()
+        .await
+        .map_err(unreachable)?;
+    workspace_root_in(&body).ok_or_else(|| "The backend did not say where its workspace is.".to_string())
+}
+
+/// The `root` of the backend's `GET /api/workspace/root` answer.
+fn workspace_root_in(body: &[u8]) -> Option<String> {
+    let answer: Value = serde_json::from_slice(body).ok()?;
+    let root = answer.get("root")?.as_str()?;
+    (!root.is_empty()).then(|| root.to_string())
+}
+
+/// A location the backend named, as a path this process can open. Under WSL
+/// the backend names places inside the distribution, which Windows reaches
+/// through the distribution's share; a Windows path is not one of those.
+fn as_the_shell_sees_it(location: &str, via_wsl: bool) -> Result<PathBuf, String> {
+    if !via_wsl {
+        return Ok(PathBuf::from(location));
+    }
+    if !location.starts_with('/') || location.contains('\\') {
+        return Err("That location is outside the workspace.".into());
+    }
+    Ok(PathBuf::from(crate::wsl::windows_share_path(location)))
 }
 
 #[tauri::command]
@@ -261,10 +384,11 @@ pub async fn get_local_execution_status(app: AppHandle) -> Value {
             "state": "ready",
             "message": "Local execution runs natively on this platform.",
             "userFixable": true,
+            "registered": false,
         });
     }
 
-    let readiness = crate::wsl::runtime::readiness().await;
+    let readiness = crate::local_execution_readiness(&app).await.state;
     serde_json::json!({
         "supported": true,
         "requiresWsl": true,
@@ -272,28 +396,32 @@ pub async fn get_local_execution_status(app: AppHandle) -> Value {
         "state": readiness.state_key(),
         "message": readiness.message(),
         "userFixable": readiness.user_fixable(),
+        "registered": readiness.registered(),
     })
 }
 
 /// Provision the private WSL2 distribution and install the engine into it.
 ///
 /// A distribution that is already there is kept, with its workspace and
-/// results: only the engine is installed again. That is what "Run setup
-/// again" needs after a failed start, and what brings local execution back
-/// after the settings were reset.
+/// results: only what is missing in it is done, and the engine is installed
+/// again. That is what "Run setup again" needs after a failed start, what
+/// finishes a setup that stopped half-way, and what brings local execution
+/// back after the settings were reset.
 #[tauri::command]
 pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("Local execution needs no setup on this platform.".into());
     }
-    let data = paths::data_root(&app);
-    let backend = paths::backend_path(&app);
+    // Nothing may be running from the environment that is installed again.
+    // The pages that call this are shown with the backend stopped already.
+    app.state::<Supervisor>().stop().await?;
 
-    let readiness = crate::wsl::runtime::readiness().await;
-    if needs_import(&readiness) {
-        crate::wsl::runtime::provision(&data, |m| notify_wsl_progress(&app, m)).await?;
+    let readiness = crate::local_execution_readiness(&app).await.state;
+    if needs_provisioning(&readiness)? {
+        let data = paths::data_root(&app);
+        crate::wsl::runtime::provision(&data, &mut |event| provision::report_wsl(&app, event)).await?;
     }
-    crate::wsl::runtime::install_backend(&backend, |m| notify_wsl_progress(&app, m)).await?;
+    install_engine(&app).await?;
 
     // Only recorded once both steps succeeded: a half-provisioned distribution
     // that the app believes is ready fails every run instead of offering setup.
@@ -301,28 +429,117 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether setup must import the distribution. `wsl --import` refuses a name
-/// that is taken, so a registered distribution is never imported again.
-pub fn needs_import(readiness: &crate::wsl::WslReadiness) -> bool {
-    *readiness != crate::wsl::WslReadiness::Ready
+/// Whether setup has to work on the distribution itself before the engine is
+/// installed, or the reason setup cannot go on from here. A distribution that
+/// is ready gets the engine installed again and nothing else; provisioning
+/// itself never imports over one that is registered.
+pub fn needs_provisioning(readiness: &crate::wsl::WslReadiness) -> Result<bool, String> {
+    use crate::wsl::WslReadiness::{
+        DistroMissing, EngineMissing, NotInstalled, Ready, RebootRequired, Version1Only,
+    };
+    match readiness {
+        Ready => Ok(false),
+        DistroMissing | EngineMissing => Ok(true),
+        // Nothing the app can do without the user: enabling WSL, restarting
+        // Windows, or converting the distribution.
+        NotInstalled | RebootRequired | Version1Only => Err(readiness.message()),
+    }
 }
 
-/// Remove the private distribution so setup can be retried from scratch.
+const RESET_QUESTION: &str = "Remove the Linux environment for local execution?\n\n\
+    This deletes the BioNodulo WSL distribution together with the local workspace and every \
+    result of a workflow that ran on this computer. It cannot be undone. Workflows run on the \
+    cloud until local execution is set up again.";
+
+/// Remove the private distribution so setup can start from scratch. Asks in a
+/// native dialog first; answers whether the distribution was removed.
 #[tauri::command]
-pub async fn reset_local_execution(app: AppHandle) -> Result<(), String> {
-    settings::set_internal(&app, "localExecution", Value::Bool(false));
+pub async fn reset_local_execution(app: AppHandle) -> Result<bool, String> {
     if !cfg!(windows) {
-        return Ok(());
+        return Err(NOT_ON_THIS_PLATFORM.into());
     }
+    let removed = only_if_confirmed(
+        confirm(&app, RESET_QUESTION.into(), "Remove", "Keep"),
+        remove_distribution(&app),
+    )
+    .await?;
+    Ok(removed.is_some())
+}
+
+async fn remove_distribution(app: &AppHandle) -> Result<(), String> {
+    // A backend still running inside the distribution would be cut off and
+    // reported as a crash.
+    app.state::<Supervisor>().stop().await?;
+    settings::set_internal(app, "localExecution", Value::Bool(false));
     crate::wsl::runtime::unregister().await
 }
 
-/// Whether a newer release is published, without downloading it.
-///
-/// The updater plugin, its signing key and the signed `latest.json` feed have
-/// been configured since the Tauri migration, but nothing ever asked it a
-/// question -- so the app shipped with a working auto-updater that never
-/// updated anything. This is the missing call.
+const OPEN_SETUP_QUESTION: &str = "Open local execution setup?\n\n\
+    The editor closes while setup is open and BioNodulo's engine stops, so workflows that are \
+    running on this computer are stopped. Workflows on the cloud keep running. \"Back to the \
+    app\" starts the engine and opens the editor again.";
+
+/// Leave the editor for the bundled local-execution page, where setup and
+/// removal live. Asks in a native dialog first; answers whether it opened.
+#[tauri::command]
+pub async fn open_local_execution_setup(app: AppHandle) -> Result<bool, String> {
+    if !cfg!(windows) {
+        return Err(NOT_ON_THIS_PLATFORM.into());
+    }
+    let _one = OneAtATime::claim(&OPENING_SETUP)?;
+    let opened = only_if_confirmed(
+        confirm(&app, OPEN_SETUP_QUESTION.into(), "Open setup", "Cancel"),
+        leave_editor_for_setup(&app),
+    )
+    .await?;
+    Ok(opened.is_some())
+}
+
+/// Setup reinstalls the engine the backend runs on, and removal deletes the
+/// distribution it runs in, so the backend does not run while that page shows.
+async fn leave_editor_for_setup(app: &AppHandle) -> Result<(), String> {
+    crate::show_local_page(app, LOCAL_EXECUTION_PAGE);
+    tokio::time::sleep(EDITOR_LEAVE_WAIT).await;
+    app.state::<Supervisor>().stop().await
+}
+
+/// What the editor needs to know about the shell it runs in.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopInfo {
+    version: String,
+    backend_url: String,
+    /// `windows`, `macos` or `linux`.
+    platform: &'static str,
+    /// Whether workflows can run on this computer as far as the settings say:
+    /// always true outside Windows, and on Windows once local execution is
+    /// set up.
+    local_execution: bool,
+    /// The port the backend listens on and the editor's home port; they differ
+    /// while the editor runs on a temporary address.
+    address: Option<port::BackendAddress>,
+}
+
+#[tauri::command]
+pub fn get_desktop_info(app: AppHandle, sup: State<'_, Supervisor>) -> DesktopInfo {
+    DesktopInfo {
+        version: app.package_info().version.to_string(),
+        backend_url: sup.server_url(),
+        platform: std::env::consts::OS,
+        local_execution: !cfg!(windows) || crate::wsl_mode_enabled(&app),
+        address: sup.startup_state().address,
+    }
+}
+
+/// The `bionodulo://` link waiting for the editor, if any; each link is
+/// handed out once.
+#[tauri::command]
+pub fn take_pending_deep_link() -> Option<String> {
+    deeplink::take_pending()
+}
+
+/// Whether a newer release is published, without downloading it. The editor
+/// asks once it has loaded.
 ///
 /// Returns `available: false` rather than an error when the check itself fails:
 /// a user who is offline, or behind a proxy that blocks GitHub, should not be
@@ -356,36 +573,128 @@ pub async fn check_for_update(app: AppHandle) -> Value {
     })
 }
 
-/// Download and install the pending update, then restart into it.
+fn update_question(new_version: &str, current_version: &str) -> String {
+    format!(
+        "Install BioNodulo {new_version}?\n\n\
+         BioNodulo {current_version} closes and starts again as the new version. Workflows \
+         that are running on this computer are stopped; workflows on the cloud keep running."
+    )
+}
+
+/// Which steps of a download the editor is told about: every whole percent
+/// when the size is known, every mebibyte otherwise. The updater reports
+/// every network chunk, far more often than a progress bar can show.
+#[derive(Default)]
+struct DownloadMeter {
+    downloaded: u64,
+    reported_step: Option<u64>,
+}
+
+impl DownloadMeter {
+    const UNSIZED_STEP_BYTES: u64 = 1024 * 1024;
+
+    /// Count a chunk; the event detail when this one is worth telling.
+    fn add(&mut self, chunk: usize, total: Option<u64>) -> Option<Value> {
+        self.downloaded = self.downloaded.saturating_add(chunk as u64);
+        let step = match total {
+            Some(total) if total > 0 => self.downloaded.saturating_mul(100) / total,
+            _ => self.downloaded / Self::UNSIZED_STEP_BYTES,
+        };
+        if self.reported_step == Some(step) {
+            return None;
+        }
+        self.reported_step = Some(step);
+        Some(serde_json::json!({ "downloaded": self.downloaded, "total": total, "finished": false }))
+    }
+}
+
+/// Install the published update and restart into it, after the person agreed
+/// in a native dialog that names the version. Answers `false` when they did
+/// not; an answer of `true` is never seen, the app has restarted by then.
 ///
 /// Signature verification is the plugin's job and is not optional: the feed is
 /// signed with the minisign key baked into tauri.conf.json, so a tampered or
 /// substituted artifact fails here rather than being installed.
 #[tauri::command]
-pub async fn install_update(app: AppHandle) -> Result<(), String> {
+pub async fn request_update_install(app: AppHandle) -> Result<bool, String> {
     #[cfg(desktop)]
     {
         use tauri_plugin_updater::UpdaterExt;
-        let updater = app.updater().map_err(|e| e.to_string())?;
-        let update = updater
+        let _one = OneAtATime::claim(&UPDATING)?;
+        let update = app
+            .updater()
+            .map_err(|e| e.to_string())?
             .check()
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "No update is available.".to_string())?;
-
-        update
-            .download_and_install(|_chunk, _total| {}, || {})
-            .await
-            .map_err(|e| format!("Could not install the update: {e}"))?;
-
-        // The backend is a child process; restarting the app replaces it too.
-        app.restart();
+        let question = update_question(&update.version, &app.package_info().version.to_string());
+        let installed = only_if_confirmed(
+            confirm(&app, question, "Install and restart", "Not now"),
+            install_update(&app, &update),
+        )
+        .await?;
+        Ok(installed.is_some())
     }
     #[cfg(not(desktop))]
     {
         let _ = &app;
         Err("Updates are only available in the desktop app.".into())
     }
+}
+
+/// Download with the editor still usable, then stop the backend, install and
+/// restart. A failed download changes nothing.
+#[cfg(desktop)]
+async fn install_update(app: &AppHandle, update: &tauri_plugin_updater::Update) -> Result<(), String> {
+    let mut meter = DownloadMeter::default();
+    let progress_app = app.clone();
+    let package = update
+        .download(
+            move |chunk, total| {
+                if let Some(detail) = meter.add(chunk, total) {
+                    crate::notify_editor(&progress_app, UPDATE_PROGRESS_EVENT, detail);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("Could not download the update: {e}"))?;
+    let size = package.len();
+    crate::notify_editor(
+        app,
+        UPDATE_PROGRESS_EVENT,
+        serde_json::json!({ "downloaded": size, "total": size, "finished": true }),
+    );
+
+    // The installer replaces files the backend has open. On Windows the
+    // updater also ends this process itself as soon as the installer runs,
+    // without the exit handler that stops the backend.
+    app.state::<Supervisor>().stop().await?;
+    if let Err(error) = update.install(package) {
+        let failure = format!("Could not install the update: {error}");
+        log::error!("[update] {failure}");
+        // The editor lost its backend above and cannot show this itself.
+        tell(app, &format!("{failure}\n\nBioNodulo starts again in the version it had."));
+        crate::restart_through_loading(app).await?;
+        return Err(failure);
+    }
+    app.restart()
+}
+
+/// Say something in a native message box over the main window.
+#[cfg(desktop)]
+fn tell(app: &AppHandle, message: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    let mut dialog = app
+        .dialog()
+        .message(message)
+        .title("BioNodulo")
+        .kind(MessageDialogKind::Error);
+    if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(|_| {});
 }
 
 #[cfg(test)]
@@ -402,15 +711,165 @@ mod tests {
     }
 
     #[test]
-    fn setup_keeps_a_distribution_that_is_already_there() {
-        assert!(!needs_import(&WslReadiness::Ready));
-        for readiness in [
-            WslReadiness::DistroMissing,
-            WslReadiness::Version1Only,
-            WslReadiness::NotInstalled,
-            WslReadiness::RebootRequired,
+    fn a_failed_repair_names_its_environment_and_still_leads_to_setup() {
+        for (target, environment) in [
+            (RepairTarget::Distribution, "Linux"),
+            (RepairTarget::NativeUpdate, "Python"),
+            (RepairTarget::NativeSetup, "Python"),
         ] {
-            assert!(needs_import(&readiness), "{readiness:?}");
+            let text = repair_failure_text(target, "pip exited 1");
+            assert_eq!(text, format!("The {environment} environment could not be repaired: pip exited 1"));
+            let shown = failure::classify_failure(&text, &[]);
+            assert_eq!(shown.kind, failure::FailureKind::SetupFailed, "{text}");
+            assert_eq!(shown.action, Some(failure::FailureAction::RunSetup), "{text}");
+            assert!(shown.headline.contains(environment), "{}", shown.headline);
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_happens_without_a_yes() {
+        use std::sync::atomic::AtomicBool;
+        let ran = AtomicBool::new(false);
+        let action = async {
+            ran.store(true, Ordering::SeqCst);
+            Ok::<_, String>("removed")
+        };
+        assert_eq!(only_if_confirmed(async { false }, action).await, Ok(None));
+        assert!(!ran.load(Ordering::SeqCst), "the action ran although the answer was no");
+    }
+
+    #[tokio::test]
+    async fn a_yes_runs_the_action_and_hands_back_its_result() {
+        assert_eq!(
+            only_if_confirmed(async { true }, async { Ok::<_, String>("removed") }).await,
+            Ok(Some("removed"))
+        );
+        assert_eq!(
+            only_if_confirmed(async { true }, async { Err::<(), _>("wsl said no".to_string()) }).await,
+            Err("wsl said no".to_string())
+        );
+    }
+
+    #[test]
+    fn a_command_that_asks_and_acts_runs_once_at_a_time() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let first = OneAtATime::claim(&FLAG).unwrap();
+        assert!(OneAtATime::claim(&FLAG).is_err(), "a second run started beside the first");
+        drop(first);
+        assert!(OneAtATime::claim(&FLAG).is_ok(), "the first run did not release its turn");
+    }
+
+    #[test]
+    fn the_questions_say_what_is_about_to_be_lost() {
+        let update = update_question("0.2.0", "0.1.1-alpha.10");
+        assert!(update.starts_with("Install BioNodulo 0.2.0?"), "{update}");
+        assert!(update.contains("BioNodulo 0.1.1-alpha.10 closes"), "{update}");
+        assert!(update.contains("running on this computer are stopped"), "{update}");
+
+        assert!(RESET_QUESTION.contains("deletes the BioNodulo WSL distribution"));
+        assert!(RESET_QUESTION.contains("every result of a workflow that ran on this computer"));
+        assert!(RESET_QUESTION.contains("cannot be undone"));
+
+        assert!(OPEN_SETUP_QUESTION.contains("running on this computer are stopped"));
+    }
+
+    #[test]
+    fn a_download_is_reported_once_per_percent() {
+        let mut meter = DownloadMeter::default();
+        let total = Some(1_000_000);
+        let mut reports = Vec::new();
+        for _ in 0..10_000 {
+            reports.extend(meter.add(100, total));
+        }
+        assert_eq!(reports.len(), 101, "0 % to 100 %");
+        assert_eq!(reports[0], serde_json::json!({ "downloaded": 100, "total": 1_000_000, "finished": false }));
+        assert_eq!(reports[100]["downloaded"], serde_json::json!(1_000_000));
+    }
+
+    #[test]
+    fn a_download_of_unknown_size_is_reported_once_per_mebibyte() {
+        let mut meter = DownloadMeter::default();
+        let mut reports = Vec::new();
+        for total in [None, Some(0)] {
+            for _ in 0..1024 {
+                reports.extend(meter.add(4096, total));
+            }
+        }
+        // 8 MiB in 4 KiB chunks: the first chunk, then each whole mebibyte.
+        assert_eq!(reports.len(), 9);
+        assert_eq!(reports[0], serde_json::json!({ "downloaded": 4096, "total": null, "finished": false }));
+    }
+
+    #[test]
+    fn each_view_window_gets_a_label_of_its_own() {
+        let labels: Vec<String> = (0..3).map(|_| next_view_window_label()).collect();
+        let number = |label: &String| label.strip_prefix("view-").unwrap().parse::<u64>().unwrap();
+        assert!(number(&labels[0]) < number(&labels[1]) && number(&labels[1]) < number(&labels[2]), "{labels:?}");
+    }
+
+    #[test]
+    fn the_workspace_root_is_read_from_the_backends_answer() {
+        assert_eq!(
+            workspace_root_in(br#"{"root": "/opt/bionodulo/workspace", "runs_dir": "/opt/bionodulo/workspace/runs"}"#),
+            Some("/opt/bionodulo/workspace".to_string())
+        );
+        for body in [&br#"{"root": ""}"#[..], br#"{"root": 3}"#, br#"{"detail": "Not Found"}"#, b"<html>", b""] {
+            assert_eq!(workspace_root_in(body), None, "{}", String::from_utf8_lossy(body));
+        }
+    }
+
+    #[test]
+    fn a_backend_location_becomes_a_path_the_shell_can_open() {
+        assert_eq!(
+            as_the_shell_sees_it(r"C:\Users\a\workspace\runs\r1", false),
+            Ok(PathBuf::from(r"C:\Users\a\workspace\runs\r1"))
+        );
+        assert_eq!(
+            as_the_shell_sees_it("/opt/bionodulo/workspace/runs/r1", true),
+            Ok(PathBuf::from(r"\\wsl.localhost\BioNodulo\opt\bionodulo\workspace\runs\r1"))
+        );
+        // Under WSL the backend only ever names places inside the distribution.
+        for windows_path in [r"C:\Windows\System32", r"\\server\share\x", "runs/r1", r"/opt\..\..\x", ""] {
+            assert!(as_the_shell_sees_it(windows_path, true).is_err(), "{windows_path}");
+        }
+    }
+
+    #[test]
+    fn the_editor_is_told_about_the_shell_in_its_own_spelling() {
+        let info = DesktopInfo {
+            version: "0.1.1-alpha.10".into(),
+            backend_url: "http://127.0.0.1:8189".into(),
+            platform: "windows",
+            local_execution: true,
+            address: Some(port::BackendAddress { port: 8189, home_port: 8188 }),
+        };
+        assert_eq!(
+            serde_json::to_value(&info).unwrap(),
+            serde_json::json!({
+                "version": "0.1.1-alpha.10",
+                "backendUrl": "http://127.0.0.1:8189",
+                "platform": "windows",
+                "localExecution": true,
+                "address": { "port": 8189, "home_port": 8188 },
+            })
+        );
+    }
+
+    #[test]
+    fn setup_keeps_a_distribution_that_is_already_there() {
+        // Ready: the engine is installed again, nothing else is touched.
+        assert_eq!(needs_provisioning(&WslReadiness::Ready), Ok(false));
+        // Not there, or there without its Python environment: provisioning
+        // does what is missing (and never imports over a registered one, see
+        // wsl::provision_plan).
+        assert_eq!(needs_provisioning(&WslReadiness::DistroMissing), Ok(true));
+        assert_eq!(needs_provisioning(&WslReadiness::EngineMissing), Ok(true));
+    }
+
+    #[test]
+    fn setup_stops_with_the_reason_when_only_the_user_can_go_on() {
+        for readiness in [WslReadiness::NotInstalled, WslReadiness::RebootRequired, WslReadiness::Version1Only] {
+            assert_eq!(needs_provisioning(&readiness), Err(readiness.message()), "{readiness:?}");
         }
     }
 
