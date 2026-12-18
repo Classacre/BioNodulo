@@ -42,14 +42,19 @@ const replies: Record<string, unknown> = {
   '/api/history': { history: [] },
 };
 
-beforeAll(() => {
+let App: typeof import('../App').default;
+
+beforeAll(async () => {
   Element.prototype.scrollIntoView = vi.fn();
   localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({ version: 1, activeIndex: 0, workflows: [open] }));
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost').pathname;
     return new Response(JSON.stringify(replies[path] ?? {}), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
-});
+  // The editor is imported once the stored tab and the replies are in place.
+  // Its first transform takes seconds, which belong to no assertion of the test.
+  App = (await import('../App')).default;
+}, 60_000);
 
 afterAll(() => {
   vi.unstubAllGlobals();
@@ -69,7 +74,6 @@ function editValue(nodeId: string, value: string) {
 
 describe('an edit of the open workflow', () => {
   it('draws neither the top bar nor the rail, and the tab strip only for the tab\'s save state', async () => {
-    const { default: App } = await import('../App');
     render(createElement(App));
     await waitFor(() => expect(document.querySelector('.react-flow__pane')).not.toBeNull(), { timeout: 10_000 });
     await waitFor(() => expect(getCommandContext()?.services.getActiveWorkflow().id).toBe('wf-renders'));
