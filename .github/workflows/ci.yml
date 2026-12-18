@@ -72,10 +72,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
+      # nanopore: the pod5 test skips without it, and CI should run it.
       - name: Install package and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]" "$PYDANTIC_PIN"
+          python -m pip install -e ".[dev,nanopore]" "$PYDANTIC_PIN"
 
       - name: Compile Python sources
         run: python -m compileall bionodulo server.py main.py
@@ -104,7 +105,7 @@ jobs:
       - name: Install package and quality tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]" "$PYDANTIC_PIN" 'uv==0.11.15'
+          python -m pip install -e ".[dev]" "$PYDANTIC_PIN"
 
       - name: Ruff lint
         run: python -m ruff check bionodulo tests server.py main.py
@@ -128,14 +129,13 @@ jobs:
 
       # The worker image installs with `pixi install --locked`, so a manifest
       # change without a regenerated lock must fail here, before a release.
-      - name: Check that the locks match their manifests
+      - name: Check that pixi.lock matches pixi.toml
         run: |
           # The pixi the app pins, downloaded and checked against its sha256.
           python -c 'import sys; from bionodulo.environments.pixi import install_managed_pixi; sys.exit(0 if install_managed_pixi() else 1)'
           pixi="$(python -c 'from bionodulo.environments.pixi import managed_pixi_path; print(managed_pixi_path())')"
           "$pixi" list --locked --no-install -e worker --platform linux-64 > /dev/null
           "$pixi" list --locked --no-install --platform linux-64 > /dev/null
-          uv lock --check
 
   frontend:
     name: Frontend

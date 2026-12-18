@@ -225,19 +225,44 @@ def validate_lock(content: bytes, environment_name: str = "alignment-tools") -> 
     )
 
 
-def test_guard_accepts_repository_lock_emitted_by_pinned_pixi_0681() -> None:
+@pytest.mark.parametrize("environment_name", ["default", "worker"])
+def test_guard_accepts_repository_lock_emitted_by_pinned_pixi_0681(environment_name: str) -> None:
     repository_root = Path(__file__).resolve().parents[1]
     content = (repository_root / "pixi.lock").read_bytes()
 
     selected = pixi_lock_guard.validate_pixi_lock(
         content,
-        environment_name="default",
+        environment_name=environment_name,
         resolver_platform="linux-64",
     )
 
-    assert len(selected) > 100
+    # The worker's base set alone is about fifty conda and PyPI records.
+    assert len(selected) > 40
     assert any(package.kind == "conda" and package.name == "python" for package in selected)
     assert any(package.kind == "pypi" and package.name == "numpy" for package in selected)
+
+
+PIXI_075_VIRTUAL_PACKAGES = b"  virtual-packages:\n  - __unix=0=0\n  - __linux=4.18\n  - __glibc=2.28\n  - __archspec=0=x86_64\n"
+
+
+def test_guard_accepts_virtual_packages_in_the_order_pinned_pixi_writes() -> None:
+    # bionodulo/environments/locks/895ab4720eff4948/pixi.lock, which pixi 0.75.0
+    # reproduces byte for byte from its pixi.toml, lists them in this order.
+    content = lockfile().replace(b"- name: linux-64\n", b"- name: linux-64\n" + PIXI_075_VIRTUAL_PACKAGES, 1)
+
+    assert validate_lock(content)
+
+    repository_root = Path(__file__).resolve().parents[1]
+    committed = (repository_root / "bionodulo/environments/locks/895ab4720eff4948/pixi.lock").read_bytes()
+    assert pixi_lock_guard.validate_pixi_lock(committed, environment_name="default", resolver_platform="linux-64")
+
+
+def test_guard_rejects_a_repeated_virtual_package() -> None:
+    repeated = PIXI_075_VIRTUAL_PACKAGES + b"  - __unix=0=0\n"
+    content = lockfile().replace(b"- name: linux-64\n", b"- name: linux-64\n" + repeated, 1)
+
+    with pytest.raises(ValueError, match="virtual-packages must be unique"):
+        validate_lock(content)
 
 
 def test_lock_v7_requires_exact_bytes() -> None:

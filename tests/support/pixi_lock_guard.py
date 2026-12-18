@@ -586,8 +586,10 @@ def _validate_platforms(value: object, *, resolver_platform: str) -> set[str]:
         subdir = _optional_text(platform.get("subdir"), label="pixi.lock platform subdir", maximum=64) or name
         if "virtual-packages" in platform:
             virtual_packages = _string_sequence(platform["virtual-packages"], label="virtual-packages", maximum=256)
-            if virtual_packages != tuple(sorted(set(virtual_packages))):
-                raise ValueError("pixi.lock virtual-packages must be unique and canonically ordered")
+            # Uniqueness only: pixi 0.75 writes this list in its own order
+            # (__unix, __linux, __glibc, __archspec), not sorted.
+            if len(virtual_packages) != len(set(virtual_packages)):
+                raise ValueError("pixi.lock virtual-packages must be unique")
         names.append(name)
         effective_subdirs[name] = subdir
     if names != sorted(set(names)):
