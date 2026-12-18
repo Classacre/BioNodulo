@@ -112,6 +112,20 @@ test("a missing interpreter offers Run setup again, which opens the wizard", asy
   assert.deepEqual(page.replaced, ["first-run.html"]);
 });
 
+test("local execution that is not ready offers its setup page", async () => {
+  const page = loadPage("error", {
+    commands: { get_startup_state: () => failure("wsl_unavailable", "local_execution_setup") },
+  });
+  await flush();
+  const action = page.$("action");
+  assert.equal(action.hidden, false);
+  assert.equal(action.textContent, "Open local execution setup");
+  action.click();
+  await flush();
+  assert.deepEqual(page.replaced, ["first-run.html#local-execution"]);
+  assert.ok(!page.commandsCalled().includes("repair_environment"));
+});
+
 test("Copy diagnostics copies the shell's report", async () => {
   const copied = [];
   const page = loadPage("error", {

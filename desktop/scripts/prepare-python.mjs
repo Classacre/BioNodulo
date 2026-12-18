@@ -9,11 +9,12 @@
 //
 // Run this once per build machine before `tauri build`. Idempotent.
 import { mkdir, rm, chmod, copyFile, readdir } from "node:fs/promises";
-import { existsSync, createWriteStream } from "node:fs";
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -22,6 +23,37 @@ const PY_VERSION = process.env.BIONODULO_PY_VERSION || "3.12.8";
 const UV_VERSION = process.env.BIONODULO_UV_VERSION || "0.5.11";
 // python-build-standalone release tag matching the Python version above.
 const PBS_TAG = process.env.BIONODULO_PBS_TAG || "20241219";
+
+// SHA-256 of every archive this script may fetch, by release and file name,
+// one per operating system and architecture that has a published build. Both
+// tools end up inside the installer, so a file that does not match fails the
+// build. A version override needs its checksums added here first.
+//
+// uv publishes `<asset>.sha256` next to each asset of a release.
+const UV_SHA256 = {
+  "0.5.11": {
+    "uv-x86_64-pc-windows-msvc.zip": "3e8203e6434b45427f20824419f8d8d53f970a76d94ccdcad07f8498fa01a9d0",
+    "uv-x86_64-apple-darwin.tar.gz": "7e23d1d892c23f9e74245c4fd3d3e246438ce9b34460f85eee61f784de137b0b",
+    "uv-aarch64-apple-darwin.tar.gz": "695f3640d5b1a4e28de7e36e3a2e14072852dcc6c70bf9e4deec6ada00d516b4",
+    "uv-x86_64-unknown-linux-gnu.tar.gz": "14411de26cdea5f5139fafaf2b675b1c633e744dd49c6d6a9fc8817ec065158b",
+    "uv-aarch64-unknown-linux-gnu.tar.gz": "055c329c38a93c01d378349d51cb4d521d1998c8a79355ddc00f863ce451942f",
+  },
+};
+// python-build-standalone publishes one `SHA256SUMS` file per release.
+const PBS_SHA256 = {
+  "20241219": {
+    "cpython-3.12.8+20241219-x86_64-pc-windows-msvc-install_only.tar.gz":
+      "de7e417d1abc46f187790a06a1a691532793f509e0b7f8be79cec25c5fb5f108",
+    "cpython-3.12.8+20241219-x86_64-apple-darwin-install_only.tar.gz":
+      "ab7a99c78c8afaf74e4ee2d2c696bb47b08ac76836608279729665a9162feb46",
+    "cpython-3.12.8+20241219-aarch64-apple-darwin-install_only.tar.gz":
+      "f6a470078ddebdecfc94c8de65d4cab8ac06ef0d78e5388d3499463c0dccca93",
+    "cpython-3.12.8+20241219-x86_64-unknown-linux-gnu-install_only.tar.gz":
+      "e172c063cdad4ab016f78834b1ef9fedfac80aae08918188fe6ebb3b325ce347",
+    "cpython-3.12.8+20241219-aarch64-unknown-linux-gnu-install_only.tar.gz":
+      "a62471474659e7aed1f96a5526d535f5b04fe0db631992974b5c10ee7c0e2999",
+  },
+};
 
 function osKey() {
   if (process.platform === "win32") return "windows";
@@ -60,20 +92,7 @@ function pythonAsset() {
   }
 }
 
-async function download(url, dest) {
-  console.log(`[prepare-python] downloading ${url}`);
-  const res = await fetch(url, { redirect: "follow" });
-  if (!res.ok) throw new Error(`download failed ${res.status} for ${url}`);
-  await mkdir(path.dirname(dest), { recursive: true });
-  const file = createWriteStream(dest);
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    file.write(Buffer.from(value));
-  }
-  await new Promise((resolve, reject) => file.end((err) => (err ? reject(err) : resolve())));
-}
+const log = (message) => console.log(`[prepare-python] ${message}`);
 
 function runCmd(cmd, args, cwd) {
   return new Promise((resolve, reject) => {
@@ -108,7 +127,12 @@ async function prepareUv() {
     return;
   }
   const tmp = path.join(os.tmpdir(), `uv-${Date.now()}-${url}`);
-  await download(`https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${url}`, tmp);
+  await downloadVerified(
+    `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${url}`,
+    tmp,
+    pinnedSha256(UV_SHA256, UV_VERSION, url),
+    { log }
+  );
   const extractDir = path.join(os.tmpdir(), `uv-extract-${Date.now()}`);
   await extract(tmp, extractDir);
 
@@ -133,9 +157,11 @@ async function preparePython() {
     return;
   }
   const tmp = path.join(os.tmpdir(), `py-${Date.now()}.tar.gz`);
-  await download(
+  await downloadVerified(
     `https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/${asset}`,
-    tmp
+    tmp,
+    pinnedSha256(PBS_SHA256, PBS_TAG, asset),
+    { log }
   );
   await mkdir(destDir, { recursive: true });
   // install_only archives extract a top-level `python/` dir; flatten it.

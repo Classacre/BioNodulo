@@ -18,8 +18,19 @@ from bionodulo.execution.engine.artifacts import (
 )
 from bionodulo.execution.engine.mute_bypass import EmptyOutputs
 from bionodulo.execution.engine.node_policy import continues_on_fail
-from bionodulo.execution.engine.plan import ExecutionPlan
-from bionodulo.execution.events import LOG, NODE_BYPASS, NODE_SKIP, NODE_SKIPPED_CANCELLED, RUN_COMPLETE, RUN_START
+from bionodulo.execution.engine.plan import ExecutionPlan, leaves_its_body
+from bionodulo.execution.events import (
+    LOG,
+    NODE_BYPASS,
+    NODE_EVENTS,
+    NODE_SKIP,
+    NODE_SKIPPED_CANCELLED,
+    RUN_COMPLETE,
+    RUN_START,
+    SCOPE_OUTER,
+    SCOPE_SUBGRAPH,
+)
+from bionodulo.workflow.graph import edge_source, edge_target
 
 if TYPE_CHECKING:
     from bionodulo.execution.executor import WorkflowExecutor
@@ -37,7 +48,16 @@ class RunState:
     bypassed nodes in front of it (see :func:`start_run`). *node_outputs*
     holds what each node handed on, *node_inactive_outputs* the ports a node
     left without a value and *node_withheld_outputs* those of them that go
-    back to a mute or bypass inside a subgraph.
+    back to a mute or bypass inside a subgraph or a body.
+
+    One pass through the body of a loop or try/catch node is a state of its
+    own, made from the state around it (see
+    :class:`~bionodulo.execution.engine.control_flow.BodyRunner`), so the
+    nodes of a body go through the same stages as the nodes of the outer
+    graph. *scope*, *scoped_prefix* and *event_tags* say where the nodes of
+    this state run and are put on their events; *hidden_inputs* holds what a
+    loop hands the body nodes that declare it; *node_records* is where the
+    nodes' outcomes are kept, ``run_metadata["nodes"]`` for the run itself.
     """
 
     executor: WorkflowExecutor
@@ -63,6 +83,25 @@ class RunState:
     skipped_nodes: set[str] = field(default_factory=set)
     previews: list[dict[str, Any]] = field(default_factory=list)
     cancelled_at: str | None = None
+    scope: str = SCOPE_OUTER
+    scoped_prefix: str = ""
+    event_tags: dict[str, Any] = field(default_factory=dict)
+    hidden_inputs: dict[str, Any] = field(default_factory=dict)
+    node_records: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def in_body(self) -> bool:
+        """Whether this is a pass through the body of a loop or try/catch node."""
+        return self.scope not in (SCOPE_OUTER, SCOPE_SUBGRAPH)
+
+    def scope_tags(self, node_id: str) -> dict[str, Any]:
+        """Where *node_id* runs, as each of its events says it."""
+        return scope_tags(node_id, self.scope, self.scoped_prefix, self.event_tags)
+
+    def record_event(self, event_type: str, payload: dict[str, Any]) -> None:
+        """Write a node event to the durable run-event log, with where the node runs."""
+        tagged = {**payload, **self.scope_tags(str(payload["node_id"]))}
+        record_run_event(self.executor.run_store, self.run_id, event_type, tag_subgraph_path(self.run_metadata, tagged))
 
     def note_cancelled_at(self, node_id: str) -> None:
         """Keep the first node that saw the cancellation."""
@@ -108,7 +147,7 @@ class RunState:
         summary = output_summary(result.get("outputs"))
         if summary:
             entry["output_summary"] = summary
-        self.run_metadata["nodes"][node_id] = entry
+        self.node_records[node_id] = entry
 
     def note_empty_outputs(self) -> None:
         """Put in the run's log and metadata what muted and bypassed nodes kept from running.
@@ -134,6 +173,23 @@ class RunState:
             )
 
 
+def scope_tags(node_id: str, scope: str, scoped_prefix: str, event_tags: dict[str, Any]) -> dict[str, Any]:
+    """What an event about *node_id* says of where the node runs."""
+    tags = {"scope": scope, **event_tags}
+    if scoped_prefix:
+        tags["scoped_id"] = f"{scoped_prefix}{node_id}"
+    return tags
+
+
+def with_scope(
+    event: str, data: dict[str, Any], scope: str, scoped_prefix: str, event_tags: dict[str, Any]
+) -> dict[str, Any]:
+    """*data* of a node event with where its node runs, unless a level further in has said so already."""
+    if event not in NODE_EVENTS or "scope" in data or "node_id" not in data:
+        return data
+    return {**data, **scope_tags(str(data["node_id"]), scope, scoped_prefix, event_tags)}
+
+
 def start_run(
     executor: WorkflowExecutor,
     run_id: str,
@@ -149,11 +205,25 @@ def start_run(
     input_overrides: dict[str, dict[str, Any]],
     run_root: Path,
     subgraph_path: str,
+    scoped_prefix: str = "",
 ) -> RunState:
-    """Build the state of a planned run and announce its start."""
+    """Build the state of a planned run and announce its start.
+
+    *scoped_prefix* is set for the inner run of a subgraph: the place of the
+    subgraph's own step, which the events of the inner nodes are named behind.
+    """
     empty_outputs = EmptyOutputs(plan.edges, plan.all_nodes)
+    for source, ports in plan.inner_outputs.items():
+        outside = {
+            edge_target(edge)
+            for edge in plan.edges
+            if edge_source(edge) == source and leaves_its_body(edge, plan.owner_of)
+        }
+        empty_outputs.add(source, "inner", ports, plan.owner_of[source], readers=outside)
+    scope = SCOPE_SUBGRAPH if subgraph_path else SCOPE_OUTER
 
     def emit_and_note(event: str, data: dict[str, Any]) -> None:
+        data = with_scope(event, data, scope, scoped_prefix, {})
         empty_outputs.observe(event, data)
         emit(event, data)
         # A bypass looks like a completed step on the canvas, so the log
@@ -200,6 +270,12 @@ def start_run(
         stop_on_error=stop_on_error,
         run_metadata=run_metadata,
         empty_outputs=empty_outputs,
+        # What a body node hands on exists only inside its body: outside it
+        # the connection carries nothing, like any other empty output.
+        node_inactive_outputs={source: set(ports) for source, ports in plan.inner_outputs.items()},
+        scope=scope,
+        scoped_prefix=scoped_prefix,
+        node_records=run_metadata["nodes"],
     )
     state.emit(RUN_START, {"run_id": run_id, "total_nodes": len(plan.order)})
     return state
@@ -220,12 +296,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
         node_type = plan.nodes.get(unstarted_id, {}).get("type", "unknown")
         state.record_node(unstarted_id, {"status": "skipped_cancelled"}, cache_key=None)
         state.emit(NODE_SKIP, {"run_id": run_id, "node_id": unstarted_id, "reason": "skipped_cancelled"})
-        record_run_event(
-            executor.run_store,
-            run_id,
-            NODE_SKIPPED_CANCELLED,
-            tag_subgraph_path(run_metadata, {"node_id": unstarted_id, "node_type": node_type}),
-        )
+        state.record_event(NODE_SKIPPED_CANCELLED, {"node_id": unstarted_id, "node_type": node_type})
 
     def result(status: str, artifacts: list[dict[str, Any]]) -> dict[str, Any]:
         return {
