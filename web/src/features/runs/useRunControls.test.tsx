@@ -1,0 +1,118 @@
+import { act, render, renderHook } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import type { TFunction } from 'i18next';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
+import { queueModeAtom } from '../../hooks/workflow/useQueueMode';
+import { cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
+import { openWorkflowAtom } from '../../state/openTab';
+import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
+import { canvasRunScopeAtom } from '../../state/runs';
+import type { Workflow } from '../../types';
+import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
+import { QueueModeRunner } from './QueueModeRunner';
+import { useRunControls, type RunControlsInput } from './useRunControls';
+
+const submission = vi.hoisted(() => ({ submitWorkflowRun: vi.fn(async () => ['run-1']) }));
+vi.mock('./runSubmission', async importOriginal => ({ ...(await importOriginal<typeof import('./runSubmission')>()), ...submission }));
+
+const store = getDefaultStore();
+const t = ((key: string) => key) as unknown as TFunction;
+const flow = (name: string, value = 'a'): Workflow => ({
+  id: 'wf', version: '1', app: 'bionodulo', name, description: '',
+  nodes: [{ id: 'step', type: 'fastqc', position: [0, 0], params: { value } }], edges: [], groups: [],
+});
+const cloudRuns = { poll: vi.fn(), rememberSource: vi.fn(), reconcileSubmission: vi.fn(), canvasSources: new Map() } as unknown as CloudRunMonitor;
+
+function input(patch: Partial<RunControlsInput> = {}): RunControlsInput {
+  return {
+    editorMode: false, objectInfo: {}, workflow: flow('First'),
+    submission: { validate: vi.fn(), resolve: vi.fn(), submit: vi.fn() }, cloudRuns,
+    cloudAccount: { signedIn: true, configured: true, signInDialog: null },
+    openCloudWorkflow: vi.fn(async () => true), addWorkflow: vi.fn(() => 'copy'), canvasRef: { current: null },
+    nodeNames: new Map(), t, ...patch,
+  };
+}
+
+beforeEach(() => submission.submitWorkflowRun.mockClear());
+afterEach(() => {
+  store.set(dryRunPreviewAtom, false);
+  store.set(resumeCheckpointAtom, null);
+  store.set(batchCountAtom, 1);
+  store.set(openWorkflowAtom, null);
+  store.set(queueModeAtom, 'manual');
+  store.set(cloudConfigAtom, null);
+  vi.useRealTimers();
+});
+
+describe('the run controls', () => {
+  it('run the open workflow as it is when pressed, with the run menu\'s batch, dry run and checkpoint', async () => {
+    const { result, rerender } = renderHook((props: RunControlsInput) => useRunControls(props), { initialProps: input() });
+    const controls = result.current;
+    rerender(input({ workflow: flow('Edited') }));
+    expect(result.current.run).toBe(controls.run);
+
+    const checkpoint = { id: 'cp' } as unknown as CheckpointRecord;
+    store.set(batchCountAtom, 3);
+    store.set(dryRunPreviewAtom, true);
+    store.set(resumeCheckpointAtom, { label: 'run-1 / align', checkpoint });
+    await act(async () => { await result.current.run(); });
+    expect(submission.submitWorkflowRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ workflow: expect.objectContaining({ name: 'Edited' }), mode: 'local', batch: 3, dryRun: true, resumeCheckpoint: checkpoint }),
+      expect.objectContaining({ editorMode: false, cloudRuns }),
+    );
+    expect(submission.submitWorkflowRun.mock.calls[0][0]).not.toHaveProperty('trigger', 'auto');
+
+    await act(async () => { await result.current.runAuto(); });
+    expect(submission.submitWorkflowRun.mock.calls[1][0]).toMatchObject({ trigger: 'auto' });
+    await act(async () => { await result.current.runSelected(['step']); });
+    expect(submission.submitWorkflowRun.mock.calls[2][0]).toMatchObject({ targetNodes: ['step'], mode: 'local' });
+  });
+
+  it('send every run of the hosted editor to the cloud, and give its Runs panel no queue to change', () => {
+    const { result } = renderHook(() => useRunControls(input({ editorMode: true })));
+    void result.current.run();
+    expect(submission.submitWorkflowRun.mock.calls[0][0]).toMatchObject({ mode: 'cloud' });
+    expect(result.current.panel).toMatchObject({ allowCompare: false, outputFolders: false });
+    for (const handler of ['onMoveRun', 'onClearQueue', 'onClearHistory', 'onDeleteHistoryEntry'] as const) {
+      expect(result.current.panel[handler]).toBeUndefined();
+    }
+  });
+
+  it('ask for a cloud account before the desktop runs on the cloud', async () => {
+    const signInDialog = vi.fn();
+    const { result } = renderHook(() => useRunControls(input({ cloudAccount: { signedIn: false, configured: true, signInDialog } })));
+    await act(async () => { await result.current.runOnCloud(); });
+    expect(signInDialog).toHaveBeenCalledOnce();
+    expect(submission.submitWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it('tell the canvas which workflow\'s run it paints', () => {
+    const workflow = flow('Painted');
+    renderHook(() => useRunControls(input({ workflow })));
+    expect(store.get(canvasRunScopeAtom)).toMatchObject({ workflow, editorMode: false });
+  });
+});
+
+describe('the queue mode runner', () => {
+  it('runs the open tab once after an edit in "On change" mode, and not in the hosted editor', async () => {
+    vi.useFakeTimers();
+    store.set(queueModeAtom, 'change');
+    store.set(openWorkflowAtom, flow('Open'));
+    const triggerRun = vi.fn(async () => []);
+    render(<QueueModeRunner triggerRun={triggerRun} />);
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).not.toHaveBeenCalled();
+
+    act(() => store.set(openWorkflowAtom, flow('Open', 'edited')));
+    // A move, or the same values again, is no edit of what runs.
+    act(() => store.set(openWorkflowAtom, flow('Open', 'edited')));
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).toHaveBeenCalledOnce();
+
+    act(() => store.set(cloudConfigAtom, { cloudMode: false, editorMode: true } as CloudConfig));
+    act(() => store.set(openWorkflowAtom, flow('Open', 'edited in the cloud')));
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(triggerRun).toHaveBeenCalledOnce();
+  });
+});

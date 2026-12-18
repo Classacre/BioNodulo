@@ -18,7 +18,7 @@ import {
   type RunRequest,
   type RunSubmissionHost,
 } from '../features/runs/runSubmission';
-import { useQueueMode } from '../hooks/workflow/useQueueMode';
+import { queueModeAtom, useQueueMode } from '../hooks/workflow/useQueueMode';
 import { useWorkflowRuntimeArtifacts } from '../hooks/workflow/useWorkflowRuntimeArtifacts';
 import { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
@@ -217,7 +217,7 @@ afterEach(() => {
   setRuns([]);
   store.set(ownRunIdsAtom, new Set<string>());
   store.set(canvasRunScopeAtom, { workflow: null, editorMode: false, cloudSources: new Map() });
-  localStorage.removeItem('bionodulo.queueMode');
+  store.set(queueModeAtom, 'manual');
 });
 
 describe.each(SOURCES)('a run started by $name', ({ start, cloud }) => {

@@ -33,6 +33,14 @@ from typing import Any
 import pytest
 
 from bionodulo.execution import executor as executor_module
+from bionodulo.execution.engine.mute_bypass import body_result_source
+from bionodulo.execution.engine.plan import (
+    body_nodes_in_workflow_order,
+    body_sinks,
+    find_loop_body,
+    loop_body_edge_map,
+    loop_body_order,
+)
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -343,16 +351,24 @@ async def test_the_result_step_is_chosen_once_from_the_body_and_skips_what_never
         _edge("loop", "iteration", "main", "value"),
         _edge("reference", "out", "main", "reference"),
     ]
-    body_ids = executor._find_loop_body("loop", edges, all_nodes)
-    body_nodes = executor._body_nodes_in_workflow_order(body_ids, all_nodes)
-    body_order = executor._loop_body_order(body_nodes, edges)
+    body_ids = find_loop_body(executor.registry, "loop", edges, all_nodes)
+    body_nodes = body_nodes_in_workflow_order(body_ids, all_nodes)
+    body_order = loop_body_order(body_nodes, edges)
 
     def source(skipped: set[str]) -> str | None:
-        return executor._body_result_source(
-            "loop", body_nodes, executor._loop_body_edge_map(body_ids, edges), body_order, skipped, {}, all_nodes, edges
+        return body_result_source(
+            executor.registry,
+            "loop",
+            body_nodes,
+            loop_body_edge_map(body_ids, edges),
+            body_order,
+            skipped,
+            {},
+            all_nodes,
+            edges,
         )
 
-    assert executor._body_sinks(body_order, edges) == ["qc", "main", "report"]
+    assert body_sinks(body_order, edges) == ["qc", "main", "report"]
     assert source(set()) == "main"
     # A step the enclosing scope keeps from running is known before the loop starts too.
     assert source({"reference"}) is None

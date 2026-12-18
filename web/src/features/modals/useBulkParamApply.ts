@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '../../state/notifications';
 import type { Workflow, WorkflowNode } from '../../types';
+import '../../i18n/locales/en-surfaces/paramBulk';
 
 export interface BulkParamChange {
   key: string;

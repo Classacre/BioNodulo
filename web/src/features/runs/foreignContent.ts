@@ -36,19 +36,21 @@ function linksOf(edges: readonly WorkflowEdge[]): unknown[] {
 }
 
 /**
- * A step with its values and flags. A node that only draws counts by its flags
- * alone, and only while one is on: a muted reroute stops the steps that read
- * through it, while its place, a note's text or a frame's title run nothing.
+ * A step with its values and flags, or null for a node that is no step. A node
+ * that only draws counts by its flags alone, and only while one is on: a muted
+ * reroute stops the steps that read through it, while its place, a note's text
+ * or a frame's title run nothing.
  */
+function stepOf(node: WorkflowNode): unknown[] | null {
+  const muted = isFlagOn(node, 'muted');
+  const bypassed = isFlagOn(node, 'bypassed');
+  if (!isDrawingOnly(node)) return [node.id, node.type, runParams(node), muted, bypassed];
+  if (muted || bypassed) return [node.id, node.type, null, muted, bypassed];
+  return null;
+}
+
 function stepsOf(nodes: readonly WorkflowNode[]): unknown[] {
-  const steps: unknown[] = [];
-  for (const node of nodes) {
-    const muted = isFlagOn(node, 'muted');
-    const bypassed = isFlagOn(node, 'bypassed');
-    if (!isDrawingOnly(node)) steps.push([node.id, node.type, runParams(node), muted, bypassed]);
-    else if (muted || bypassed) steps.push([node.id, node.type, null, muted, bypassed]);
-  }
-  return steps;
+  return nodes.map(stepOf).filter(step => step !== null);
 }
 
 /** A node's values as a run reads them: a subgraph's own workflow by what it runs, at every level. */
@@ -64,14 +66,37 @@ const inKeyOrder = (_key: string, value: unknown) => (value && typeof value === 
   ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
   : value);
 
+// What each node object and each link list gave a content key. An edit makes
+// a new node object (and a new list when the links change), never changes one
+// in place, so the key of an edited workflow writes the edited node again and
+// reads the others from here: a keystroke costs one node, not the graph.
+const writtenSteps = new WeakMap<WorkflowNode, string>();
+const writtenLinks = new WeakMap<readonly WorkflowEdge[], string>();
+
+function writtenStep(node: WorkflowNode): string {
+  let written = writtenSteps.get(node);
+  if (written === undefined) {
+    const step = stepOf(node);
+    written = step === null ? '' : JSON.stringify(step, inKeyOrder);
+    writtenSteps.set(node, written);
+  }
+  return written;
+}
+
 /**
  * What a run of the workflow is made of: its steps with their values, whether
  * each is muted or bypassed (a reroute, note or frame too), and the links
  * between them. A note's text, a frame's title and the place of a node are
- * not part of it.
+ * not part of it. Two keys are equal exactly when that is the same.
  */
 export function runContentKey(workflow: Pick<Workflow, 'id' | 'nodes' | 'edges'>): string {
-  return JSON.stringify({ id: workflow.id, nodes: stepsOf(workflow.nodes), edges: linksOf(workflow.edges) }, inKeyOrder);
+  let links = writtenLinks.get(workflow.edges);
+  if (links === undefined) {
+    links = JSON.stringify(linksOf(workflow.edges));
+    writtenLinks.set(workflow.edges, links);
+  }
+  const steps = workflow.nodes.map(writtenStep).filter(Boolean).join(',');
+  return `${JSON.stringify(workflow.id ?? null)}|[${steps}]|${links}`;
 }
 
 function readStored(): string[] {

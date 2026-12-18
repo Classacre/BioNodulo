@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
+import type { SampleSheetRun } from '../components/modals/BatchSampleSheetModal';
 import type { PanelId } from '../features/panels/panelRegistry';
 import type { ClosedTab } from '../features/workflow/closedTabs';
 import type { RecentWorkflow } from '../state/recentWorkflows';
 import type { WorkflowSnippet } from '../state/workflowSnippets';
-import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
+import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { isDrawingOnly } from '../utils/drawingOnly';
 
 /** Dialogs a command can open. The shell owns their state. */
@@ -82,6 +83,24 @@ export interface CommandServices {
   /** The ways out of a cloud save that someone else overtook or whose row was deleted, for tab `id`. */
   loadLatest(id: string): void | Promise<void>;
   saveMineAsCopy(id: string): void | Promise<void>;
+  /** Opens a workflow the person brought (a file, a share link) in a tab of its own, or into the shared tab it is for. */
+  importWorkflow(workflow: Workflow): void;
+  /** The workflow went out whole, in a file that can be imported again: a local tab that holds exactly that is saved. */
+  markExported(workflow: Workflow): void;
+  /** Runs the open workflow once per row of a sample sheet; resolves to the ids of the runs it started. */
+  runSampleSheet(samples: SampleSheetRun[]): Promise<readonly string[]>;
+  /**
+   * The open workflow's nodes after an edit made from them as shown: what it
+   * changed is applied, also to the open room, and a node that changed
+   * meanwhile keeps its change.
+   */
+  editNodes(nodes: WorkflowNode[]): void;
+  /** Puts this workflow into the open tab in place of what it holds (a restored version). */
+  replaceOpenWorkflow(workflow: Workflow): void;
+  /** Opens a cloud workflow of the account in a tab of its own (the hosted editor). */
+  openCloudWorkflow(id: string): void;
+  /** Creates a cloud workflow of the account in a tab of its own (the hosted editor). */
+  newCloudWorkflow(): void;
 }
 
 /**
@@ -107,6 +126,13 @@ export interface CommandContext {
   activeWorkflowId: string | null;
   /** The open workflow has something in the Issues panel; absent reads as nothing. */
   hasIssues?: boolean;
+  /**
+   * What the open workflow holds, as hasSteps and hasNodes see it: a step,
+   * nodes that only draw, or nothing. The rules read the workflow itself; a
+   * change of this draws the controls that show them (the Run button) again,
+   * so an edit that keeps it draws none of them. Absent reads as unknown.
+   */
+  openWorkflowHolds?: 'steps' | 'nodes' | 'nothing';
   readonly hasSelection: boolean;
   readonly canvas: WorkflowCanvasRef | null;
   services: CommandServices;
@@ -160,7 +186,8 @@ function sameFlags(a: CommandContext, b: CommandContext): boolean {
     && a.readOnlyViewer === b.readOnlyViewer
     && Boolean(a.hostGuest) === Boolean(b.hostGuest)
     && a.activeWorkflowId === b.activeWorkflowId
-    && Boolean(a.hasIssues) === Boolean(b.hasIssues);
+    && Boolean(a.hasIssues) === Boolean(b.hasIssues)
+    && a.openWorkflowHolds === b.openWorkflowHolds;
 }
 
 // Descriptors, not values: `canvas` and `hasSelection` are usually getters and

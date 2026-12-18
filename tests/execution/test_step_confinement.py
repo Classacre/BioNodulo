@@ -33,6 +33,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from bionodulo.core.paths import plain_name_problem
+from bionodulo.execution.engine.artifacts import step_folder
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.subprocess_runner import run_subprocess
 from bionodulo.nodes.base import BaseNode
@@ -761,8 +762,8 @@ def test_a_step_folder_that_a_link_leads_out_of_the_run_folder_is_refused(tmp_pa
         pytest.skip("this account may not create symbolic links")
 
     with pytest.raises(ValueError, match="Node 'step'.*outside"):
-        WorkflowExecutor._step_folder(run_folder, "step")
-    assert WorkflowExecutor._step_folder(run_folder, "other") == run_folder / "other"
+        step_folder(run_folder, "step")
+    assert step_folder(run_folder, "other") == run_folder / "other"
 
 
 # --- start-up files of the programs a step starts -------------------------------

@@ -725,7 +725,7 @@ HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
     "a type given as a search alias: the executor finds no class": (_workflow({**CMD, "type": "shell"}), SHAPE, False),
     "a type that is a placeholder: the executor never fills a type": (
         {**_workflow({**CMD, "type": "{{t}}"}), "parameters": [{"name": "t", "value": "generic_command"}]}, SHAPE, False),
-    "a class named on the node: the executor finds nothing to run": (_workflow({**CMD, "_node_class": "generic_command"}), SHAPE, False),
+    "a class named on the node: the executor runs the node's type": (_workflow({**CMD, "_node_class": "generic_command"}), SHAPE, True),
     "a command step that also holds a workflow, which an earlier check read as a subgraph": (
         _workflow({**CMD, "params": {**CMD["params"], "workflow": {"nodes": [dict(STRING)], "edges": []}}}), STEP, True),
     # where a node's values are

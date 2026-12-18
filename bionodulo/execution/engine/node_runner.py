@@ -1,0 +1,834 @@
+"""Running one node of a run.
+
+:func:`process_node` takes a node of the outer graph through the stages
+(:func:`gate_node`, :func:`prepare_node`, :func:`replay_cache_hit`,
+:func:`run_node`, :func:`finish_node`, :func:`fail_node`); :func:`run_one_node`
+is the node's own work under a retry policy, and :func:`execute_node` one
+attempt of it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dis
+import enum
+import json
+import logging
+import time
+import traceback
+import weakref
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from bionodulo.core.credentials import redact_error_text
+from bionodulo.execution.engine import control_flow
+from bionodulo.execution.engine.artifacts import (
+    collect_previews,
+    make_step_folder,
+    record_run_event,
+    registered_previews,
+    replayed_previews,
+    tag_subgraph_path,
+)
+from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
+from bionodulo.execution.engine.env_prefix import env_prefix_for_node
+from bionodulo.execution.engine.inputs import (
+    note_ignored_run_plumbing,
+    resolve_file_paths,
+    resolve_inputs,
+    with_defaults,
+)
+from bionodulo.execution.engine.mute_bypass import (
+    announce_skip,
+    apply_skip_downstream,
+    bypass_node,
+    inactive_output_ports,
+    skip_decision,
+)
+from bionodulo.execution.engine.node_policy import (
+    auto_scale_threads,
+    bump_memory_directive,
+    cache_policy,
+    continues_on_fail,
+    declared_hidden_inputs,
+    error_code,
+    error_outputs_for,
+    node_cache_key,
+    node_class_for,
+    retry_delay,
+    retry_matches_exception,
+    retry_policy_for_node,
+    upstream_node_ids,
+    without_run_plumbing,
+)
+from bionodulo.execution.engine.run_state import RunState
+from bionodulo.execution.engine.subgraph import execute_subgraph_node, is_subgraph_node
+from bionodulo.execution.errors import NodeCancelledError, NodeMemoryError
+from bionodulo.execution.events import (
+    NODE_CACHE_HIT,
+    NODE_COMPLETE,
+    NODE_ERROR,
+    NODE_ESCALATE,
+    NODE_FINISHED,
+    NODE_RESUME,
+    NODE_RETRY,
+    NODE_START,
+    RUN_CANCELLED,
+)
+from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
+from bionodulo.workflow.ui_nodes import node_flag
+
+if TYPE_CHECKING:
+    from bionodulo.execution.executor import WorkflowExecutor
+
+logger = logging.getLogger(__name__)
+
+
+# Holds its keys (run functions) weakly so node classes defined at runtime
+# (tests, custom nodes) can still be collected.
+_RUN_AWAITS_CACHE: weakref.WeakKeyDictionary[Any, bool] = weakref.WeakKeyDictionary()
+
+
+# Opcodes that suspend a coroutine (await, async for, async with) across the
+# supported Python versions: SETUP_ASYNC_WITH is pre-3.11, and from 3.14 on
+# async with awaits through GET_AWAITABLE instead of BEFORE_ASYNC_WITH.
+_AWAIT_OPCODES = frozenset(
+    {
+        "GET_AWAITABLE",
+        "GET_AITER",
+        "GET_ANEXT",
+        "BEFORE_ASYNC_WITH",
+        "SETUP_ASYNC_WITH",
+        "END_ASYNC_FOR",
+        "SEND",
+    }
+)
+
+
+def _function_body_awaits(function: Any) -> bool:
+    """Return True when the body of an ``async def`` awaits anything.
+
+    Decided from the function's bytecode, so no source is read or parsed.
+    Only the function's own code object counts: a nested function, lambda or
+    generator expression is a separate code object, and a comment or a string
+    produces no instruction. A callable without bytecode is assumed to await.
+    """
+    try:
+        instructions = dis.get_instructions(function)
+    except TypeError:
+        return True
+    return any(instruction.opname in _AWAIT_OPCODES for instruction in instructions)
+
+
+async def execute_node(
+    executor: WorkflowExecutor,
+    ctx: ExecutionContext,
+    node: dict[str, Any],
+    inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Execute a single node via its ``run()`` method."""
+    if is_subgraph_node(node):
+        return await execute_subgraph_node(executor, ctx, node, inputs)
+    node_class = node_class_for(executor.registry, node)
+    if node_class is not None and hasattr(node_class, "run"):
+        kwargs = {**inputs, **ctx.params}
+        hidden_inputs = declared_hidden_inputs(node_class)
+        kwargs = {
+            k: v
+            for k, v in kwargs.items()
+            if not str(k).startswith("_") or k in hidden_inputs
+        }
+        kept = without_run_plumbing(node_class, kwargs)
+        if len(kept) != len(kwargs):
+            note_ignored_run_plumbing(ctx, sorted(set(kwargs) - set(kept)))
+        kwargs = resolve_file_paths(executor.workspace_dir, node_class, kept)
+        node_instance = node_class()
+        if asyncio.iscoroutinefunction(node_class.run) and run_body_awaits(
+            node_class.run
+        ):
+            raw = await node_instance.run(context=ctx, **kwargs)
+        elif asyncio.iscoroutinefunction(node_class.run):
+            # Declared async but never awaits (a widespread builtin bug
+            # class): the body executes synchronously on the first send, so
+            # awaiting it inline would run blocking work on the server's
+            # event loop. Execute it in a worker thread on a private loop
+            # instead, exactly like a plain sync node body.
+            def _run_coro() -> Any:
+                return asyncio.run(node_instance.run(context=ctx, **kwargs))
+
+            raw = await asyncio.to_thread(_run_coro)
+        else:
+            # Run synchronous (often CPU- or IO-bound) node bodies off the
+            # event loop so a single blocking node cannot stall the server,
+            # the queue, or sibling nodes running concurrently.
+            raw = await asyncio.to_thread(node_instance.run, context=ctx, **kwargs)
+        return normalize_result(raw, node_class)
+
+    raise RuntimeError(
+        f"Node class not found for '{node.get('type', 'unknown')}'. "
+        "Ensure the node is registered in the node registry."
+    )
+
+
+def run_body_awaits(run_method: Any) -> bool:
+    """Return True when an async ``run`` body actually awaits something.
+
+    Many builtin nodes declare ``async def run`` yet contain no ``await``;
+    such bodies execute their entire (often blocking) body inline when
+    awaited, stalling the server's event loop for the duration of the
+    node. Inspecting the bytecode separates genuinely cooperative coroutines
+    from misdeclared synchronous ones. The answer is kept per function, so
+    the bytecode is scanned once per node class rather than on every
+    execution.
+    """
+    function = getattr(run_method, "__func__", run_method)
+    try:
+        return _RUN_AWAITS_CACHE[function]
+    except (KeyError, TypeError):
+        pass
+    awaits = _function_body_awaits(function)
+    try:
+        _RUN_AWAITS_CACHE[function] = awaits
+    except TypeError:
+        pass
+    return awaits
+
+
+async def run_one_node(
+    ctx: ExecutionContext,
+    node: dict[str, Any],
+    inputs: dict[str, Any],
+    policy: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Run one node's own work under a retry policy and return its result.
+
+    The work is the node's ``run()``, or the inner workflow of a subgraph. It
+    is repeated while *policy* (see
+    :func:`~bionodulo.execution.engine.node_policy.retry_policy_for_node`)
+    allows another attempt for the failure; ``None`` means one attempt. The
+    result carries the number of attempts, and so does the exception that
+    ends them. A cancelled run is never retried.
+    """
+    executor = ctx.executor
+    if executor is None:
+        raise RuntimeError(f"Node '{ctx.node_id}' has no executor to run in")
+    max_retries = max(0, int(policy.get("max_retries", 0) or 0)) if policy else 0
+    max_attempts = max_retries + 1
+    attempts = 0
+
+    while True:
+        attempts += 1
+        try:
+            result = await execute_node(executor, ctx, node, inputs)
+            result["attempts"] = attempts
+            return result
+        except NodeCancelledError:
+            raise
+        except Exception as exc:
+            if attempts >= max_attempts or not retry_matches_exception(policy, exc):
+                setattr(exc, "attempts", attempts)
+                raise
+            next_attempt = attempts + 1
+            ctx.emit(
+                NODE_RETRY,
+                {
+                    "run_id": ctx.run_id,
+                    "node_id": ctx.node_id,
+                    "attempt": next_attempt,
+                    "max_attempts": max_attempts,
+                },
+            )
+            record_run_event(
+                executor.run_store,
+                ctx.run_id,
+                NODE_RETRY,
+                tag_subgraph_path(
+                    ctx.run_metadata,
+                    {
+                        "node_id": ctx.node_id,
+                        "attempt": next_attempt,
+                        "max_attempts": max_attempts,
+                        "error_code": error_code(exc),
+                    },
+                ),
+            )
+            if isinstance(exc, NodeMemoryError):
+                apply_memory_escalation(executor.run_store, ctx, policy, next_attempt)
+            delay = retry_delay(policy, attempts)
+            if delay > 0:
+                await asyncio.sleep(delay)
+
+
+def apply_memory_escalation(
+    run_store: Any,
+    ctx: ExecutionContext,
+    policy: dict[str, Any] | None,
+    attempt: int,
+) -> None:
+    """Record (and where possible apply) a memory escalation on OOM retry.
+
+    The multiplier is only honoured where the engine can actually deliver
+    it today: nodes exposing a ``memory`` directive parameter (the
+    ``hpc_submit_job`` family feeds it straight into the scheduler's mem
+    directive, so the resubmission carries the bumped value). Nodes without
+    such a parameter record the escalation intent only — no fake bumps.
+    """
+    escalate = policy.get("escalate") if isinstance(policy, dict) else None
+    multiplier = 1.0
+    if isinstance(escalate, dict):
+        try:
+            multiplier = max(1.0, float(escalate.get("memory_multiplier", 1.0) or 1.0))
+        except (TypeError, ValueError):
+            multiplier = 1.0
+    elif escalate is None:
+        return
+    applied = False
+    bumped = ""
+    current = ctx.params.get("memory")
+    if multiplier > 1.0 and isinstance(current, str) and current:
+        bumped = bump_memory_directive(current, multiplier)
+        if bumped and bumped != current:
+            ctx.params["memory"] = bumped
+            applied = True
+    record = {
+        "node_id": ctx.node_id,
+        "attempt": attempt,
+        "memory_multiplier": multiplier,
+        "applied": applied,
+    }
+    if applied:
+        record["memory"] = bumped
+    ctx.run_metadata.setdefault("escalations", []).append(record)
+    ctx.emit(NODE_ESCALATE, {"run_id": ctx.run_id, **record})
+    record_run_event(run_store, ctx.run_id, NODE_ESCALATE, tag_subgraph_path(ctx.run_metadata, record))
+
+
+def normalize_result(
+    raw: Any,
+    node_class: Any,
+) -> dict[str, Any]:
+    """Normalize node return value to dict format expected by the executor."""
+    if isinstance(raw, dict):
+        outputs = raw.get("outputs")
+        if not isinstance(outputs, dict):
+            raise ValueError("Node result dict must return an 'outputs' mapping")
+        return raw
+    if isinstance(raw, tuple):
+        return_names = getattr(node_class, "RETURN_NAMES", ()) or ()
+        outputs: dict[str, Any] = {}
+        for idx, val in enumerate(raw):
+            name = return_names[idx] if idx < len(return_names) else f"output_{idx}"
+            outputs[name] = val
+        return {"outputs": outputs}
+    if raw is None:
+        raise ValueError("Node did not return outputs")
+    # Single scalar value
+    return_names = getattr(node_class, "RETURN_NAMES", ()) or ()
+    name = return_names[0] if return_names else "default"
+    return {"outputs": {name: raw}}
+
+
+def inline_output_validation_rules(node: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    ui = node.get("ui")
+    if not isinstance(ui, dict):
+        return {}
+    validation = ui.get("validation")
+    if not isinstance(validation, dict):
+        return {}
+    outputs = validation.get("outputs")
+    if not isinstance(outputs, dict):
+        return {}
+    rules: dict[str, dict[str, Any]] = {}
+    for output_name, raw_rule in outputs.items():
+        if not isinstance(raw_rule, dict):
+            continue
+        if raw_rule.get("enabled") is False:
+            continue
+        rules[str(output_name)] = dict(raw_rule)
+    return rules
+
+
+async def apply_inline_output_validations(
+    *,
+    ctx: ExecutionContext,
+    node: dict[str, Any],
+    outputs: dict[str, Any],
+) -> dict[str, Any]:
+    rules = inline_output_validation_rules(node)
+    if not rules:
+        return outputs
+
+    try:
+        from bionodulo.nodes.builtin.workflow_enhancement import DataValidatorNode
+    except Exception as exc:  # pragma: no cover - import failure is environment-specific
+        raise RuntimeError(f"Inline validation could not load Data Validator: {exc}") from exc
+
+    validator = DataValidatorNode()
+    validation_records = ctx.run_metadata.setdefault("inline_validations", [])
+    for output_name, rule in rules.items():
+        if output_name not in outputs:
+            raise RuntimeError(f"Inline validation output '{output_name}' not found for node '{ctx.node_id}'")
+        validator_kwargs = without_run_plumbing(DataValidatorNode, dict(rule))
+        validator_kwargs.pop("enabled", None)
+        validator_kwargs["input"] = outputs[output_name]
+        validator_kwargs.setdefault("fail_on_error", True)
+        _, passed, report, report_file, _ = await validator.run(context=ctx, **validator_kwargs)
+        validation_records.append(
+            {
+                "node_id": ctx.node_id,
+                "output": output_name,
+                "passed": bool(passed),
+                "report": report,
+                "report_file": report_file,
+            }
+        )
+    return outputs
+
+
+class NodeOutcome(enum.Enum):
+    """How a node of the outer graph left the stages."""
+
+    DONE = "done"  # ran, was replayed from the cache, restored from a checkpoint or bypassed
+    SKIPPED = "skipped"  # muted, or fed by a connection that carries nothing
+    FAILED = "failed"  # failed, and the run goes on
+    STOP = "stop"  # cancelled, or failed in a run that stops on the first error
+
+
+@dataclass
+class NodeStep:
+    """One node on its way through the stages, and what each stage worked out for the next."""
+
+    node_id: str
+    node: dict[str, Any]
+    node_type: str
+    node_class: Any = None
+    started_at: float = 0.0
+    inputs: dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
+    upstream_keys: dict[str, str | None] = field(default_factory=dict)
+    cache_key: str | None = None
+    marker: dict[str, Any] | None = None
+    ctx: ExecutionContext | None = None
+
+    def context(self) -> ExecutionContext:
+        if self.ctx is None:
+            raise RuntimeError(f"Node '{self.node_id}' was not prepared")
+        return self.ctx
+
+
+async def process_node(state: RunState, index: int, node_id: str) -> str:
+    """Take one node of the outer graph through the stages.
+
+    This is what the scheduler calls per node: ``"stop"`` ends the
+    dispatching of further nodes, ``"done"`` lets the nodes behind this one
+    start.
+    """
+    node = state.plan.nodes[node_id]
+    step = NodeStep(node_id=node_id, node=node, node_type=node.get("type", "unknown"))
+    outcome = gate_node(state, step, index)
+    if outcome is None:
+        outcome = await prepare_node(state, step)
+    if outcome is None and step.marker is not None:
+        outcome = await replay_cache_hit(state, step, step.marker)
+    if outcome is None:
+        try:
+            await finish_node(state, step, await run_node(state, step))
+            outcome = NodeOutcome.DONE
+        except NodeCancelledError:
+            outcome = cancel_node(state, step)
+        except Exception as exc:
+            outcome = fail_node(state, step, exc)
+    return "stop" if outcome is NodeOutcome.STOP else "done"
+
+
+def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None:
+    """Decide whether the node runs at all; ``None`` when it does.
+
+    A cancelled run stops here. The node a run resumes from is restored from
+    its checkpoint, a muted node and one fed by a connection that carries
+    nothing are skipped, and a bypassed node hands its main input on. The
+    node's inputs are resolved here because a bypass needs them.
+    """
+    run_id, node_id, node, plan = state.run_id, step.node_id, step.node, state.plan
+    registry = state.executor.registry
+    if state.cancel_event.is_set():
+        state.emit(RUN_CANCELLED, {"run_id": run_id, "node_id": node_id})
+        state.note_cancelled_at(node_id)
+        return NodeOutcome.STOP
+
+    # Already skipped by a flow-control node upstream (skip_downstream).
+    if node_id in state.skipped_nodes and node_id in state.node_results:
+        return NodeOutcome.SKIPPED
+
+    resume = plan.resume
+    if resume is not None and node_id == resume.node_id:
+        state.emit(
+            NODE_RESUME,
+            {"run_id": run_id, "node_id": node_id, "checkpoint": resume.checkpoint, "outputs": resume.outputs},
+        )
+        state.record_node(
+            node_id,
+            {"status": "resumed", "outputs": resume.outputs, "checkpoint": resume.checkpoint},
+            cache_key=None,
+        )
+        state.node_outputs[node_id] = resume.outputs
+        state.node_cache_keys[node_id] = None
+        return NodeOutcome.DONE
+
+    step.started_at = time.time()
+    state.emit(
+        NODE_START,
+        {
+            "run_id": run_id,
+            "node_id": node_id,
+            "node_type": step.node_type,
+            "progress": f"{index + 1}/{len(plan.order)}",
+        },
+    )
+    # Durable start time: the run log reports when each step actually ran,
+    # after a reload as much as live.
+    record_run_event(
+        state.executor.run_store,
+        run_id,
+        NODE_START,
+        tag_subgraph_path(state.run_metadata, {"node_id": node_id, "node_type": step.node_type}),
+    )
+
+    step.node_class = node_class_for(registry, node)
+    skip = skip_decision(
+        registry,
+        node_id,
+        node,
+        step.node_class,
+        plan.edge_map,
+        state.skipped_nodes,
+        state.node_inactive_outputs,
+        plan.all_nodes,
+        plan.edges,
+    )
+    if skip is not None:
+        state.node_results[node_id] = announce_skip(state.emit, run_id, node_id, skip)
+        state.skipped_nodes.add(node_id)
+        return NodeOutcome.SKIPPED
+
+    try:
+        step.inputs = resolve_inputs(
+            registry,
+            node_id,
+            node,
+            plan.edge_map,
+            state.node_outputs,
+            plan.workflow_parameters,
+            input_overrides=state.input_overrides,
+        )
+    except Exception as exc:
+        return _fail_before_run(state, step, f"Input resolution failed for {node_id}: {exc}")
+
+    if node_flag(node, "bypassed"):
+        state.node_results[node_id] = bypass_node(
+            registry,
+            state.emit,
+            run_id,
+            node_id,
+            node,
+            plan.edge_map,
+            state.node_outputs,
+            step.inputs,
+            state.input_overrides,
+            plan.edges,
+            state.node_inactive_outputs,
+        )
+        state.node_outputs[node_id] = state.node_results[node_id]["outputs"]
+        return NodeOutcome.DONE
+    return None
+
+
+def _fail_before_run(state: RunState, step: NodeStep, reason: str) -> NodeOutcome:
+    """Record a node that failed before its own work started.
+
+    It is announced with ``node_error``, not with the run-level ``error``:
+    only that turns the node red on the canvas. It is stored like any other
+    failure, so the run log and the run history can still say why after the
+    live stream is gone.
+    """
+    message = redact_error_text(reason)
+    state.emit(NODE_ERROR, {"run_id": state.run_id, "node_id": step.node_id, "error": message})
+    state.record_node(
+        step.node_id,
+        {"status": "failed", "error": message},
+        cache_key=None,
+        started_at=step.started_at,
+        error=message,
+    )
+    state.failed_nodes.add(step.node_id)
+    return NodeOutcome.STOP if state.stop_on_error else NodeOutcome.FAILED
+
+
+async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
+    """Work out what the node runs on: parameters, cache key, step folder, environment and context."""
+    executor, plan = state.executor, state.plan
+    node_id, node, node_class = step.node_id, step.node, step.node_class
+    params = with_defaults(node, step.inputs, node_class, plan.workflow_parameters)
+    step.params = auto_scale_threads(params)
+
+    for edge in plan.edge_map.get(node_id, []):
+        source = edge_source(edge)
+        step.upstream_keys[f"{source}:{edge_source_port(edge)}->{edge_target_port(edge)}"] = (
+            state.node_cache_keys.get(source)
+        )
+
+    # A subgraph, a loop and a try/catch node always run again: what they
+    # run inside keeps its own caching.
+    forced = (
+        state.force
+        or node_id in state.force_nodes
+        or is_subgraph_node(node)
+        or executes_loop_body(node_class)
+        or executes_try_catch_branches(node_class)
+        or cache_policy(node_class) == "always_run"
+    )
+    if not forced:
+        # Keyed on content fingerprints instead of absolute paths, so a
+        # rerun in a fresh run directory still hits entries from an earlier
+        # run whose inputs are byte-identical. Hashing reads the input
+        # files, so it runs off the event loop.
+        step.cache_key = await asyncio.to_thread(
+            node_cache_key,
+            executor,
+            node_type=step.node_type,
+            node_class=node_class,
+            params=step.params,
+            inputs=step.inputs,
+            upstream_keys=step.upstream_keys,
+        )
+    state.node_cache_keys[node_id] = step.cache_key
+
+    try:
+        node_dir = make_step_folder(state.run_root, node_id)
+    except ValueError as exc:
+        return _fail_before_run(state, step, str(exc))
+
+    # A key that does not depend on paths lets a rerun hit entries written
+    # by an earlier run, whose outputs point at that run's directory. The
+    # lookup treats an entry whose files were cleaned up as a miss, so the
+    # node then runs again under this run.
+    step.marker = executor.cache.lookup(step.cache_key) if step.cache_key is not None else None
+    step.ctx = ExecutionContext(
+        run_id=state.run_id,
+        node_id=node_id,
+        node_type=step.node_type,
+        node_dir=node_dir,
+        workspace_dir=executor.workspace_dir,
+        params=step.params,
+        api_secrets=api_secrets_for_options(executor.settings, state.options),
+        emit=state.emit,
+        cancel_event=state.cancel_event,
+        env_prefix=env_prefix_for_node(executor.registry, node, plan.workflow_env),
+        run_metadata=state.run_metadata,
+        executor=executor,
+        registry=executor.registry,
+        hpc_backend=executor.hpc_backend,
+        workflow_env=plan.workflow_env,
+    )
+    return None
+
+
+async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, Any]) -> NodeOutcome:
+    """Hand on the outputs an earlier execution stored for the same key instead of running the node."""
+    run_id, node_id, node_class = state.run_id, step.node_id, step.node_class
+    ctx = step.context()
+    cached_outputs = await apply_inline_output_validations(ctx=ctx, node=step.node, outputs=marker.get("outputs", {}))
+    inactive = inactive_output_ports(marker, cached_outputs, node_class)
+    if inactive:
+        state.node_inactive_outputs[node_id] = inactive
+    apply_skip_downstream(
+        run_id, node_id, marker, node_class, state.plan.nodes, state.node_results, state.skipped_nodes, state.emit
+    )
+    state.emit(
+        NODE_CACHE_HIT,
+        {"run_id": run_id, "node_id": node_id, "cache_key": step.cache_key, "outputs": cached_outputs},
+    )
+    state.record_node(
+        node_id,
+        {"status": "cached", "cache_key": step.cache_key, "outputs": cached_outputs},
+        cache_key=step.cache_key,
+        started_at=step.started_at,
+    )
+    # Replay pointer: a cached node materialises no files under this run,
+    # so consumers that scan the run tree (campaign results, audits) see an
+    # empty folder for a fully replayed branch. A small pointer file records
+    # where the real outputs live without copying them.
+    try:
+        ctx.node_dir.mkdir(parents=True, exist_ok=True)
+        (ctx.node_dir / "replay.json").write_text(
+            json.dumps({"cache_key": step.cache_key, "outputs": cached_outputs}, sort_keys=True),
+            encoding="utf-8",
+        )
+    except OSError:
+        logger.debug("replay pointer not written for %s", node_id, exc_info=True)
+    # Durable progress record: a healthy run must leave evidence in the run
+    # events, not just workspace files. Live-only events made a 15 hour
+    # field run indistinguishable from a hang.
+    record_run_event(
+        state.executor.run_store,
+        run_id,
+        NODE_CACHE_HIT,
+        tag_subgraph_path(state.run_metadata, {"node_id": node_id, "node_type": step.node_type}),
+    )
+    state.node_outputs[node_id] = cached_outputs
+    state.previews.extend(replayed_previews(ctx, {**marker, "outputs": cached_outputs}, node_class))
+    return NodeOutcome.DONE
+
+
+async def run_node(state: RunState, step: NodeStep) -> dict[str, Any]:
+    """Do the node's own work and return its result.
+
+    A loop or try/catch node runs its body nodes itself; any other node runs
+    under the nearest retry policy upstream of it.
+    """
+    executor, plan, node_id = state.executor, state.plan, step.node_id
+    ctx = step.context()
+    if executes_loop_body(step.node_class):
+        return await control_flow.execute_loop_node(
+            executor,
+            ctx=ctx,
+            node=step.node,
+            inputs=step.inputs,
+            all_nodes=plan.all_nodes,
+            edges=plan.edges,
+            body_node_ids=plan.loop_bodies.get(node_id, set()),
+            node_outputs=state.node_outputs,
+            outer_skipped=state.skipped_nodes,
+            outer_inactive=state.node_inactive_outputs,
+            options=state.options,
+            emit=state.emit,
+        )
+    if executes_try_catch_branches(step.node_class):
+        return await control_flow.execute_try_catch_node(
+            executor,
+            ctx=ctx,
+            node=step.node,
+            inputs=step.inputs,
+            all_nodes=plan.all_nodes,
+            edges=plan.edges,
+            branch_node_ids=plan.try_catch_regions.get(node_id, {"try": set(), "catch": set()}),
+            node_outputs=state.node_outputs,
+            outer_skipped=state.skipped_nodes,
+            outer_inactive=state.node_inactive_outputs,
+            options=state.options,
+            emit=state.emit,
+        )
+    policy = retry_policy_for_node(node_id, upstream_node_ids(node_id, plan.upstream_of), state.run_metadata)
+    return await run_one_node(ctx, step.node, step.inputs, policy)
+
+
+async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -> None:
+    """Record a node that ran: its outputs, cache entry, previews and events."""
+    run_id, node_id, node_class = state.run_id, step.node_id, step.node_class
+    ctx = step.context()
+    outputs = await apply_inline_output_validations(ctx=ctx, node=step.node, outputs=result.get("outputs", {}))
+    result["outputs"] = outputs
+    inactive = inactive_output_ports(result, outputs, node_class)
+    if inactive:
+        state.node_inactive_outputs[node_id] = inactive
+        # A port left empty by a branch not taken skips its consumers like
+        # any other, without a warning.
+        withheld = list(result.get("withheld_outputs") or ()) if is_subgraph_node(step.node) else []
+        if withheld:
+            state.node_withheld_outputs[node_id] = withheld
+            state.empty_outputs.add(
+                node_id,
+                "subgraph",
+                withheld,
+                "; ".join(result["subgraph"]["empty_outputs"][port] for port in withheld),
+            )
+    skip_downstream = apply_skip_downstream(
+        run_id, node_id, result, node_class, state.plan.nodes, state.node_results, state.skipped_nodes, state.emit
+    )
+    attempts = result.get("attempts", 1)
+    state.record_node(
+        node_id,
+        {"status": "completed", "outputs": outputs, "cache_key": step.cache_key, "attempts": attempts},
+        cache_key=step.cache_key,
+        started_at=step.started_at,
+    )
+    # Durable progress record, as for a cache hit.
+    record_run_event(
+        state.executor.run_store,
+        run_id,
+        NODE_FINISHED,
+        tag_subgraph_path(
+            state.run_metadata,
+            {"node_id": node_id, "node_type": step.node_type, "attempts": attempts},
+        ),
+    )
+    state.node_outputs[node_id] = outputs
+    if step.cache_key is not None:
+        state.executor.cache.write_marker(
+            cache_key=step.cache_key,
+            outputs=outputs,
+            params=step.params,
+            inputs=step.inputs,
+            upstream_keys=step.upstream_keys,
+            inactive_outputs=sorted(inactive) if inactive else None,
+            skip_downstream=sorted(skip_downstream) if skip_downstream else None,
+            previews=registered_previews(ctx),
+        )
+    state.previews.extend(collect_previews(ctx, result, node_class))
+    state.emit(NODE_COMPLETE, {"run_id": run_id, "node_id": node_id, "outputs": outputs})
+
+
+def cancel_node(state: RunState, step: NodeStep) -> NodeOutcome:
+    """Record a node whose work stopped because the run was cancelled.
+
+    A subprocess was killed, or a loop or try/catch body stopped. The node
+    is cancelled, not failed, and nothing more is dispatched.
+    """
+    state.cancel_event.set()
+    state.note_cancelled_at(step.node_id)
+    state.record_node(step.node_id, {"status": "cancelled"}, cache_key=step.cache_key, started_at=step.started_at)
+    return NodeOutcome.STOP
+
+
+def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
+    """Record a node whose work failed.
+
+    The reason often quotes the command line that failed. It leaves the
+    engine in the ``node_error`` event, the durable run event, the node's
+    result, run_metadata.json and the error outputs of a continue-on-fail
+    node, all masked.
+    """
+    run_id, node_id, node = state.run_id, step.node_id, step.node
+    trace = redact_error_text(traceback.format_exc())
+    message = redact_error_text(f"Execution failed for {node_id}: {exc}")
+    attempts = getattr(exc, "attempts", 1)
+    state.emit(NODE_ERROR, {"run_id": run_id, "node_id": node_id, "error": message, "traceback": trace})
+    record_run_event(
+        state.executor.run_store,
+        run_id,
+        NODE_ERROR,
+        tag_subgraph_path(
+            state.run_metadata,
+            {"node_id": node_id, "error": message, "error_code": error_code(exc), "attempts": attempts},
+        ),
+    )
+    failure: dict[str, Any] = {"status": "failed", "error": message, "traceback": trace, "attempts": attempts}
+    goes_on = continues_on_fail(node)
+    handed_on = error_outputs_for(node=node, error=exc, message=message, traceback_text=trace, attempts=attempts)
+    if goes_on:
+        failure["continue_on_fail"] = True
+        failure["outputs"] = handed_on
+    state.record_node(
+        node_id,
+        failure,
+        cache_key=step.cache_key,
+        started_at=step.started_at,
+        error=message,
+        attempts=attempts,
+    )
+    state.failed_nodes.add(node_id)
+    if goes_on:
+        state.node_outputs[node_id] = handed_on
+        return NodeOutcome.FAILED
+    return NodeOutcome.STOP if state.stop_on_error else NodeOutcome.FAILED
