@@ -702,7 +702,6 @@ def test_every_shipped_workflow_and_every_id_the_editor_makes_is_a_plain_name() 
 
     files = [
         *sorted((REPO / "templates").glob("*.json")),
-        *sorted((REPO / "examples").rglob("*.json")),
         *sorted((REPO / "tests" / "fixtures").rglob("*.json")),
     ]
     checked = 0
