@@ -140,7 +140,7 @@ async def test_a_node_muted_in_the_editor_does_not_run(tmp_path: Path) -> None:
     assert Source.calls == []
     assert _statuses(result) == {"src": "muted", "sink": "skipped"}
     assert result["node_results"]["sink"]["reason"] == "inactive_branch"
-    assert ("node_skip", {"run_id": "run", "node_id": "src", "reason": "muted"}) in events
+    assert ("node_skip", {"run_id": "run", "node_id": "src", "reason": "muted", "scope": "outer"}) in events
 
 
 @pytest.mark.asyncio
@@ -189,6 +189,7 @@ async def test_a_bypassed_node_passes_its_fed_input_through_by_type(tmp_path: Pa
             "outputs": {"trimmed": "S7.fastq"},
             "passed": {"trimmed": "reads"},
             "inactive_outputs": ["kept", "report"],
+            "scope": "outer",
         },
     ) in events
     assert Sink.received == {"reads_sink": "S7.fastq"}

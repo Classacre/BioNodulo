@@ -35,6 +35,8 @@ class ExecutionContext:
         registry: The active node registry for type resolution.
         workflow_env: The run's environment decision, handed on to the
             nodes of loop and try/catch bodies.
+        scope_tags: Where this node runs (``scope``, and ``scoped_id`` when
+            it does not run in the run's own graph), as its events say it.
     """
 
     run_id: str
@@ -52,9 +54,15 @@ class ExecutionContext:
     registry: Any | None = field(default=None, repr=False)
     hpc_backend: Any | None = field(default=None, repr=False)
     workflow_env: WorkflowEnv | None = field(default=None, repr=False)
+    scope_tags: dict[str, Any] = field(default_factory=dict, repr=False)
 
     # Mutable state set during execution
     _previews: list[dict[str, Any]] = field(default_factory=list, repr=False)
+
+    @property
+    def scoped_id(self) -> str:
+        """This node's id behind the loop passes, try/catch branches and subgraphs it runs in."""
+        return str(self.scope_tags.get("scoped_id") or self.node_id)
 
     def log(self, level: str, message: str) -> None:
         """Emit a log message for this node."""

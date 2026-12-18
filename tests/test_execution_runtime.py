@@ -691,6 +691,145 @@ async def test_run_queue_retry_resumes_from_latest_checkpoint_after_failure(tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_retried_run_does_not_keep_the_session_of_the_run_it_repeats() -> None:
+    class Executor:
+        async def execute(self, **_: Any) -> dict[str, Any]:
+            return {"status": "completed"}
+
+    queue = RunQueue(executor=Executor(), max_concurrent=1)
+    try:
+        await queue.submit(
+            {"nodes": [], "edges": []}, run_id="original", metadata={"name": "Mine", "client_session_id": "tab-1"}
+        )
+        await queue.retry("original", new_run_id="by-someone")
+        await queue.retry("original", new_run_id="by-the-assistant", client_session_id="assistant")
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
+
+        assert queue.get_run("original")["client_session_id"] == "tab-1"
+        # Whoever asked for the retry, it was not necessarily the first tab.
+        assert queue.get_run("by-someone")["client_session_id"] is None
+        assert queue.get_run("by-the-assistant")["client_session_id"] == "assistant"
+        assert queue.get_run("by-someone")["workflow_name"] == "Mine"
+    finally:
+        await queue.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_run_queue_keeps_live_node_states_for_the_steps_of_the_run_only() -> None:
+    """A node in a loop body or a subgraph reports once per pass; it is not a step of the run."""
+
+    class Executor:
+        def __init__(self) -> None:
+            self.reported = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def execute(self, emit: Any, **_: Any) -> dict[str, Any]:
+            emit("node_start", {"node_id": "loop", "node_type": "foreach", "scope": "outer"})
+            body = {"scope": "loop_body", "scoped_id": "loop@0001/work", "loop_parent": "loop", "iteration": 1}
+            emit("node_start", {"node_id": "work", "node_type": "tool", **body})
+            emit("node_error", {"node_id": "work", "error": "one item failed", **body})
+            emit("node_start", {"node_id": "inner", "scope": "subgraph", "scoped_id": "sg/inner", "subgraph_path": "sg"})
+            # An engine that does not say where a node runs means the run's own graph.
+            emit("node_complete", {"node_id": "before", "outputs": {}})
+            self.reported.set()
+            await self.release.wait()
+            return {"status": "completed"}
+
+    executor = Executor()
+    seen: list[tuple[str, dict[str, Any]]] = []
+    queue = RunQueue(executor=executor, max_concurrent=1, emit=lambda event, data: seen.append((event, data)))
+    try:
+        await queue.submit({"nodes": [{"id": "loop", "type": "foreach"}], "edges": []}, run_id="looped")
+        await asyncio.wait_for(executor.reported.wait(), timeout=1.0)
+
+        statuses = {entry["node_id"]: entry["status"] for entry in queue.get_run("looped")["node_statuses"]}
+        assert statuses == {"loop": "running", "before": "completed"}
+        # The events themselves still reach every listener.
+        assert [data["node_id"] for event, data in seen if event in ("node_start", "node_error")] == [
+            "loop",
+            "work",
+            "work",
+            "inner",
+        ]
+    finally:
+        executor.release.set()
+        await queue.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_between_leaving_the_wait_list_and_starting_stops_the_run() -> None:
+    class Executor:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def execute(self, **_: Any) -> dict[str, Any]:
+            self.calls += 1
+            return {"status": "completed"}
+
+    executor = Executor()
+    seen: list[tuple[str, dict[str, Any]]] = []
+    queue = RunQueue(executor=executor, max_concurrent=1, emit=lambda event, data: seen.append((event, data)))
+    start_run = queue._run_request
+
+    async def cancel_then_start(request: Any) -> None:
+        # The run has left the wait list and counts as running; its task has not begun.
+        assert await queue.cancel(request.run_id) is True
+        await start_run(request)
+
+    queue._run_request = cancel_then_start  # type: ignore[method-assign]
+    try:
+        await queue.submit({"nodes": [], "edges": []}, run_id="stopped")
+        await asyncio.wait_for(queue.drain(), timeout=1.0)
+
+        assert executor.calls == 0
+        stopped = queue.get_run("stopped")
+        assert (stopped["status"], stopped["started_at"]) == ("cancelled", None)
+        names = [event for event, data in seen if data.get("run_id") == "stopped"]
+        assert "queue_start" not in names
+        assert [data["status"] for event, data in seen if event == "queue_finish"] == ["cancelled"]
+    finally:
+        await queue.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_run_retention_is_applied_off_the_event_loop(tmp_path: Path) -> None:
+    """The first prune copies the database and deletes in bulk: the loop must stay free meanwhile."""
+    import threading
+
+    from bionodulo.execution.run_store import RunStore
+
+    class Executor:
+        workspace_dir = tmp_path
+
+        async def execute(self, **_: Any) -> dict[str, Any]:
+            return {"status": "completed"}
+
+    store = RunStore(tmp_path / "runs.db")
+    pruned_on: list[bool] = []
+    prune = store.prune
+
+    def recording_prune(keep: int, executing: Any = ()) -> int:
+        pruned_on.append(threading.current_thread() is threading.main_thread())
+        return prune(keep, executing=executing)
+
+    store.prune = recording_prune  # type: ignore[method-assign]
+    queue = RunQueue(executor=Executor(), max_concurrent=1, store=store, retention=1)
+    try:
+        for run_id in ("first", "second", "third"):
+            await queue.submit({"nodes": [], "edges": []}, run_id=run_id)
+        await asyncio.wait_for(queue.drain(), timeout=5.0)
+        for _ in range(100):
+            if len(pruned_on) >= 3:
+                break
+            await asyncio.sleep(0.02)
+
+        assert pruned_on and not any(pruned_on)
+        assert [summary["run_id"] for summary in store.list_summaries(None, 10, 0)[0]] == ["third"]
+    finally:
+        await queue.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_executor_dry_run_preview_plans_command_outputs_and_cache(tmp_path: Path) -> None:
     class PreviewCommandNode(CommandNode):
         NODE_ID = "preview_command"
@@ -1630,7 +1769,10 @@ async def test_workflow_executor_retries_downstream_node_after_retry_policy(tmp_
     assert result["outputs"]["flaky"]["out"] == "reads:attempt-2"
     assert result["node_results"]["flaky"]["attempts"] == 2
     assert FlakyNode.attempts == 2
-    assert ("node_retry", {"run_id": "retry-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2}) in events
+    assert (
+        "node_retry",
+        {"run_id": "retry-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2, "scope": "outer"},
+    ) in events
 
 
 @pytest.mark.asyncio
@@ -1723,7 +1865,7 @@ async def test_workflow_executor_retry_policy_applies_to_branch_descendants(tmp_
     assert FlakyNode.attempts == 2
     assert (
         "node_retry",
-        {"run_id": "retry-descendant-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2},
+        {"run_id": "retry-descendant-run", "node_id": "flaky", "attempt": 2, "max_attempts": 2, "scope": "outer"},
     ) in events
 
 

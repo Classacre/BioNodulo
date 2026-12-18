@@ -1389,6 +1389,31 @@
           "default": null,
           "description": "The node's title in the workflow, added by the worker.",
           "title": "Node Name"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the node runs; absent in events of engines that do not say. Count progress from outer only."
+        },
+        "scoped_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The node's place when it does not run in the run's own graph: the steps around it and its id, joined by '/', a loop pass as <loop id>@<pass number> and a try/catch branch as <id>@try-<attempt> or <id>@catch (for example 'loop@0003/align').",
+          "title": "Scoped Id"
         }
       },
       "required": [
@@ -1396,6 +1421,17 @@
       ],
       "title": "NodeEventPayload",
       "type": "object"
+    },
+    "NodeScope": {
+      "description": "Where the node of a node event runs.\n\nOnly ``outer`` nodes are steps of the run's own graph, the ones a\nprogress count is made of. A node in the body of a loop or in a branch\nof a try/catch node is run by that node, once per pass, and a node inside\na subgraph belongs to the subgraph's step.",
+      "enum": [
+        "outer",
+        "loop_body",
+        "try_catch",
+        "subgraph"
+      ],
+      "title": "NodeScope",
+      "type": "string"
     },
     "NodeUi": {
       "additionalProperties": true,
