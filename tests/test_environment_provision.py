@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +180,44 @@ async def test_an_install_that_leaves_a_prefix_missing_is_a_failure(
     assert result.ok is False
     assert "missing" in result.message
     assert not (tmp_path / ".bionodulo-lock-sha256").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_provisioned_pixi_sees_none_of_the_credentials_of_the_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The credentials a cloud worker carries while it provisions (run token,
+    # storage keys, forwarded AI keys): an install may run a package's build
+    # scripts, which must not be able to read them.
+    secrets = (
+        "BIONODULO_RUN_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY", "NCBI_API_KEY", "BIONODULO_LLM_API_KEY", "BIONODULO_NIM_API_KEY",
+    )
+    for name in secrets:
+        monkeypatch.setenv(name, "stand-in")
+    monkeypatch.setenv("BIONODULO_PROBE_SETTING", "kept")
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    seen = tmp_path / "seen.json"
+    # The pixi started is this Python, which runs the file named like the
+    # subcommand from the environment folder.
+    (env_dir / "install").write_text(
+        "import json, os, pathlib\n"
+        f"pathlib.Path({str(seen)!r}).write_text(json.dumps(sorted(os.environ)), encoding='utf-8')\n"
+        "pathlib.Path('.pixi', 'envs', 'default', 'bin').mkdir(parents=True)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(pixi, "get_pixi_path", lambda: Path(sys.executable))
+    monkeypatch.setattr(pixi, "host_conda_subdir", lambda: "linux-64")
+
+    result = await provision.provision(
+        WorkflowEnvironmentPlan(default_packages=("samtools",)), env_dir, allow_solve=False,
+    )
+
+    assert result.ok is True, result
+    names = {name.upper() for name in json.loads(seen.read_text(encoding="utf-8"))}
+    assert "BIONODULO_PROBE_SETTING" in names
+    assert names.isdisjoint(secrets)
 
 
 async def _settled(installer: DependencyInstaller, job_id: str) -> Any:

@@ -255,7 +255,11 @@ isolation `always`, a step that needs a package and would start its tool
 while the environment is not installed fails there
 (`ExecutionContext.run_command`), instead of taking the tool from the system
 PATH. Named environments, pins, existing installs and committed locks are
-covered in `docs/design/subgraph-environments.md`.
+covered in `docs/design/subgraph-environments.md`. Pixi itself starts with the
+process's environment without its credentials, as a tool step does
+(`bionodulo/environments/pixi.py`): an install may run a package's build
+scripts, and a cloud worker provisions with its run token and storage keys in
+its environment.
 
 ### Result cache keys
 
