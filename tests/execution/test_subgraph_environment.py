@@ -3,11 +3,13 @@
 One run, one environment: the plan of a workflow holds the tools of every
 level inside it, and every nested level runs its tools in the environment
 the run decided when it started. Nothing here solves or installs with pixi:
-an environment counts as installed when its manifest and its prefixes exist.
+an environment counts as installed when its manifest and its prefixes exist,
+and the command a step starts is recorded instead of started.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,55 +26,82 @@ from bionodulo.environments.plan import (
 )
 from bionodulo.environments.store import get_env_dir
 from bionodulo.execution import executor as executor_module
+from bionodulo.execution.engine import context as context_module
 from bionodulo.execution.executor import WorkflowExecutor
 from scripts.audit_template_environment_locks import audit_template_environment_locks
 
 PIXI = Path("/opt/pixi")
 TEMPLATES = Path(__file__).resolve().parents[2] / "templates"
 
+# The command each step started, by node id (the ids are unique across levels here).
+STARTED: dict[str, list[str]] = {}
+
 
 class _Tool:
-    """A node that starts a tool: it records the prefix it was handed instead of starting one."""
+    """A step that starts its program through its context, as a tool node does."""
 
     RETURN_NAMES = ("out",)
     RETURN_TYPES = ("ANY",)
     REQUIRED_CONDA_PACKAGES: list[str] = []
-    started: dict[str, list[str]] = {}
+    PROGRAM = ""
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
         return {"required": {}, "optional": {}, "hidden": {}}
 
-    def run(self, context: Any, **_: Any) -> dict[str, Any]:
-        _Tool.started[context.scoped_id] = list(context.env_prefix)
+    async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+        await context.run_command([self.PROGRAM, "--version"])
         return {"outputs": {"out": context.node_id}}
 
 
 class Bwa(_Tool):
     REQUIRED_CONDA_PACKAGES = ["bwa"]
+    PROGRAM = "bwa"
 
 
 class Samtools(_Tool):
     REQUIRED_CONDA_PACKAGES = ["samtools"]
+    PROGRAM = "samtools"
 
 
 class Manta(_Tool):
     REQUIRED_CONDA_PACKAGES = ["manta"]
     ENVIRONMENT = {"type": "pixi", "name": "manta"}
+    PROGRAM = "configManta.py"
 
 
 class Unnameable(_Tool):
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     ENVIRONMENT = {"type": "pixi", "name": "Not A Name"}
+    PROGRAM = "samtools"
 
 
 class Plain(_Tool):
-    """A step that needs no tool."""
+    """A step that starts a program it declares no package for."""
+
+    PROGRAM = "echo"
+
+
+class InProcess(_Tool):
+    """A step that declares a package but works in the app's own Python: it starts no command."""
+
+    REQUIRED_CONDA_PACKAGES = ["numpy"]
+    ran: list[str] = []
+
+    async def run(self, context: Any, **_: Any) -> dict[str, Any]:
+        await asyncio.sleep(0)
+        InProcess.ran.append(context.scoped_id)
+        return {"outputs": {"out": context.node_id}}
 
 
 class _Registry:
     classes: dict[str, type] = {
-        "bwa": Bwa, "samtools": Samtools, "manta": Manta, "unnameable": Unnameable, "plain": Plain,
+        "bwa": Bwa,
+        "samtools": Samtools,
+        "manta": Manta,
+        "unnameable": Unnameable,
+        "plain": Plain,
+        "in_process": InProcess,
     }
 
     def get(self, node_type: str) -> type | None:
@@ -80,9 +109,16 @@ class _Registry:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_records(monkeypatch: pytest.MonkeyPatch) -> None:
-    _Tool.started = {}
+def _record_started_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    STARTED.clear()
+    InProcess.ran = []
     monkeypatch.setattr(pixi, "get_pixi_path", lambda: PIXI)
+
+    async def started(*, cmd: list[str], node_id: str, **_: Any) -> dict[str, Any]:
+        STARTED[node_id] = list(cmd)
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(context_module, "run_subprocess", started)
 
 
 def _subgraph(node_id: str, *nodes: dict[str, Any]) -> dict[str, Any]:
@@ -133,6 +169,13 @@ def _install(workspace: Path, plan: WorkflowEnvironmentPlan) -> Path:
 
 def _prefix(manifest: Path, *environment: str) -> list[str]:
     return [str(PIXI), "run", "--locked", "--manifest-path", str(manifest), *environment, "--"]
+
+
+def _refusal(env_id: str) -> str:
+    return (
+        f"Environment isolation is set to always, but this workflow's environment {env_id} is not installed: "
+        "the step's tool is not started from the system PATH. Install the workflow's tools and run it again."
+    )
 
 
 def test_the_plan_of_a_workflow_holds_the_tools_of_its_subgraphs_at_every_depth() -> None:
@@ -186,7 +229,7 @@ async def test_an_unreadable_environment_declaration_inside_a_subgraph_stops_the
 
     assert result["status"] == "failed"
     assert "Invalid environment declaration: invalid named Pixi environment" in result["error"]
-    assert _Tool.started == {}
+    assert STARTED == {}
 
 
 def test_a_workflow_without_subgraphs_keeps_its_environment_id() -> None:
@@ -222,10 +265,10 @@ async def test_a_tool_inside_a_subgraph_starts_in_the_environment_of_the_run(tmp
     result = await _executor(tmp_path).execute("nested", NESTED, force=True)
 
     assert result["status"] == "completed", result
-    assert _Tool.started == {
-        "index": _prefix(manifest),
-        "sg/sort": _prefix(manifest),
-        "sg/deeper/sv": _prefix(manifest, "-e", "manta"),
+    assert STARTED == {
+        "index": [*_prefix(manifest), "bwa", "--version"],
+        "sort": [*_prefix(manifest), "samtools", "--version"],
+        "sv": [*_prefix(manifest, "-e", "manta"), "configManta.py", "--version"],
     }
 
 
@@ -268,37 +311,53 @@ async def test_without_an_installed_environment_auto_isolation_runs_inner_tools_
     result = await _executor(tmp_path, "auto").execute("not-installed", NESTED, force=True)
 
     assert result["status"] == "completed", result
-    assert _Tool.started == {"index": [], "sg/sort": [], "sg/deeper/sv": []}
+    assert STARTED == {
+        "index": ["bwa", "--version"],
+        "sort": ["samtools", "--version"],
+        "sv": ["configManta.py", "--version"],
+    }
 
 
 @pytest.mark.asyncio
 async def test_always_isolation_refuses_to_start_an_inner_tool_without_the_environment(tmp_path: Path) -> None:
-    inner_only = _workflow({"id": "label", "type": "plain"}, _subgraph("sg", {"id": "sort", "type": "samtools"}))
-    env_id = get_environment_plan_id(workflow_to_environment_plan(inner_only, _Registry()))
+    inner_tool = _workflow({"id": "label", "type": "plain"}, _subgraph("sg", {"id": "sort", "type": "samtools"}))
+    env_id = get_environment_plan_id(workflow_to_environment_plan(inner_tool, _Registry()))
     events: list[tuple[str, dict[str, Any]]] = []
 
     result = await _executor(tmp_path, "always").execute(
-        "always", inner_only, force=True, emit=lambda event, data: events.append((event, data))
+        "always", inner_tool, force=True, emit=lambda event, data: events.append((event, data))
     )
 
     assert result["status"] == "failed"
-    assert _Tool.started == {"label": []}
-    errors = [data for event, data in events if event == "node_error" and data.get("scoped_id") == "sg/sort"]
-    assert len(errors) == 1
-    assert errors[0]["error"] == (
-        f"Environment isolation is set to always, but this workflow's environment {env_id} is not installed: "
-        "the step is not started with the tools of the system PATH. Install the workflow's tools and run it again."
-    )
-    assert "sg" in result["metadata"]["failed_nodes"]
+    # A program the workflow declares no package for is not the environment's to provide.
+    assert STARTED == {"label": ["echo", "--version"]}
+    errors = [data["error"] for event, data in events if event == "node_error" and data.get("scoped_id") == "sg/sort"]
+    assert errors == [f"Execution failed for sort: {_refusal(env_id)}"]
+    assert result["metadata"]["failed_nodes"] == ["sg"]
 
 
 @pytest.mark.asyncio
 async def test_always_isolation_refuses_a_top_level_tool_as_well(tmp_path: Path) -> None:
-    result = await _executor(tmp_path, "always").execute("always-top", _workflow({"id": "sort", "type": "samtools"}))
+    workflow = _workflow({"id": "sort", "type": "samtools"})
+    env_id = get_environment_plan_id(workflow_to_environment_plan(workflow, _Registry()))
+
+    result = await _executor(tmp_path, "always").execute("always-top", workflow)
 
     assert result["status"] == "failed"
-    assert _Tool.started == {}
-    assert "Environment isolation is set to always" in result["node_results"]["sort"]["error"]
+    assert STARTED == {}
+    assert result["node_results"]["sort"]["error"] == f"Execution failed for sort: {_refusal(env_id)}"
+
+
+@pytest.mark.asyncio
+async def test_always_isolation_lets_a_step_that_starts_no_command_run_without_the_environment(
+    tmp_path: Path,
+) -> None:
+    workflow = _workflow(_subgraph("sg", {"id": "score", "type": "in_process"}))
+
+    result = await _executor(tmp_path, "always").execute("always-in-process", workflow, force=True)
+
+    assert result["status"] == "completed", result
+    assert InProcess.ran == ["sg/score"]
 
 
 @pytest.mark.asyncio
@@ -308,4 +367,5 @@ async def test_always_isolation_runs_inner_tools_once_the_environment_is_install
     result = await _executor(tmp_path, "always").execute("always-installed", NESTED, force=True)
 
     assert result["status"] == "completed", result
-    assert _Tool.started["sg/sort"] == _prefix(manifest)
+    assert STARTED["sort"] == [*_prefix(manifest), "samtools", "--version"]
+    assert STARTED["sv"] == [*_prefix(manifest, "-e", "manta"), "configManta.py", "--version"]

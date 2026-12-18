@@ -26,11 +26,14 @@ that one environment.
 - **Isolation.** `off`: tools from the system PATH, as before. `auto`: inside
   the environment once it is installed, otherwise from the system PATH, as
   before. `always`: inside the environment; while it is not installed, a step
-  that needs a package fails before it starts, with a message that names the
-  environment, instead of taking whatever version of the tool the computer
-  has (before this change `always` behaved like `auto`). A step that needs no
-  package, a step replayed from the cache and a declarative CWL step (it brings
-  its own verified runtime) are not affected.
+  that needs a package fails when it would start its tool, with a message that
+  names the environment, instead of taking whatever version of the tool the
+  computer has (before this change `always` behaved like `auto`). The check
+  sits where the system PATH would be used, in `ExecutionContext.run_command`.
+  A step that starts no command (one that works in the app's own Python, as
+  ROBUST Designer's numpy steps do), a step that needs no package, a step
+  replayed from the cache and a declarative CWL step (it brings its own
+  verified runtime) are not affected.
 
 ## Named environments and pins on an inner level
 

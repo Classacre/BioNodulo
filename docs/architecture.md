@@ -245,8 +245,9 @@ readiness answer of `/api/workflow/validate` and the cloud worker provision
 that one environment. A run decides once, from the workflow that was
 started, whether its tools run inside it (`resolve_workflow_env`), and loop
 and try/catch bodies and subgraphs at any depth use that decision. With
-isolation `always`, a step that needs a package fails before it starts while
-the environment is not installed, instead of taking the tool from the system
+isolation `always`, a step that needs a package and would start its tool
+while the environment is not installed fails there
+(`ExecutionContext.run_command`), instead of taking the tool from the system
 PATH. Named environments, pins, existing installs and committed locks are
 covered in `docs/design/subgraph-environments.md`.
 

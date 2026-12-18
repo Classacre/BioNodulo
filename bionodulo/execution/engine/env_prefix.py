@@ -21,7 +21,8 @@ class WorkflowEnv:
 
     ``ready`` is true only when environment isolation is on and the workflow's
     pixi environment is fully installed; otherwise tools run from the system
-    PATH, except under isolation ``always`` (see
+    PATH, except under isolation ``always``, where a step whose packages
+    belong in the environment starts no command (see
     :func:`missing_environment_reason`). A half-installed environment still
     has a ``pixi.toml``, and wrapping commands in ``pixi run`` against it
     would make every node retry a solve that already failed. ``env_id`` names
@@ -74,13 +75,14 @@ def _runs_its_own_runtime(env_spec: Any) -> bool:
 
 
 def missing_environment_reason(registry: Any, node: dict[str, Any], workflow_env: WorkflowEnv | None) -> str | None:
-    """Why *node* may not start, or ``None`` when it may.
+    """Why *node* may not start a command from the system PATH, or ``None`` when it may.
 
-    Under isolation ``always`` a step whose tools belong in the run's
-    environment never starts from the system PATH: while that environment
-    is not installed, another version of the tool on the computer could
-    produce results that look valid. A step that needs no package, and a
-    declarative CWL step (it brings its own verified runtime), may start.
+    Under isolation ``always`` the tools of a step whose packages belong in
+    the run's environment never come from the system PATH: while that
+    environment is not installed, another version of the tool on the
+    computer could produce results that look valid. A step that needs no
+    package, and a declarative CWL step (it brings its own verified
+    runtime), may start its command.
     """
     if workflow_env is None or workflow_env.isolation != "always" or workflow_env.ready:
         return None
@@ -89,8 +91,8 @@ def missing_environment_reason(registry: Any, node: dict[str, Any], workflow_env
         return None
     return (
         f"Environment isolation is set to always, but this workflow's environment {workflow_env.env_id} is not "
-        "installed: the step is not started with the tools of the system PATH. Install the workflow's tools and "
-        "run it again."
+        "installed: the step's tool is not started from the system PATH. Install the workflow's tools and run it "
+        "again."
     )
 
 
