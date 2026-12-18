@@ -25,6 +25,7 @@ from starlette.types import Scope
 from bionodulo import __version__
 from bionodulo.api.rate_limits import RateLimitExceeded, SlowAPIMiddleware, limiter
 from bionodulo.api.routes import router
+from bionodulo.api.routes.system_stats import prime_cpu_percent
 from bionodulo.api.ai_routes import ai_router
 from bionodulo.api.gates import (
     EditorLockdownMiddleware,
@@ -37,7 +38,6 @@ from bionodulo.api.gates import (
 )
 from bionodulo.api.log_masking import install_request_log_masking
 from bionodulo.api.settings_routes import settings_router
-from bionodulo.api.system_stats import prime_cpu_percent
 from bionodulo.core.config import (
     CloudSettings,
     Settings,
@@ -86,6 +86,10 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         run_queue: RunQueue | None = getattr(app.state, "run_queue", None)
         if run_queue is not None:
             await run_queue.shutdown()
+
+        cloud_transfers = getattr(app.state, "cloud_transfers", None)
+        if cloud_transfers is not None:
+            cloud_transfers.shutdown()
 
         dependency_installer = getattr(app.state, "dependency_installer", None)
         if dependency_installer is not None:

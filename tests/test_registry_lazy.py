@@ -878,7 +878,7 @@ def test_catalogue_is_served_as_gzip_or_identity_with_the_same_content(
     ],
 )
 def test_gzip_is_sent_only_to_clients_that_accept_it(accept_encoding: str | None, expected: bool) -> None:
-    from bionodulo.api.routes import _accepts_gzip
+    from bionodulo.api.routes.registry import _accepts_gzip
 
     assert _accepts_gzip(accept_encoding) is expected
 

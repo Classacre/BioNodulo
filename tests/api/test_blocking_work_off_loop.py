@@ -6,13 +6,14 @@ import asyncio
 import tarfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from bionodulo.api import routes
+from bionodulo.api.routes import runs, workflow, workspace
+from bionodulo.api.services import cloud_transfer
 
 
 def _on_event_loop() -> bool:
@@ -36,14 +37,14 @@ def app_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Simp
 
     calls: dict[str, list[bool]] = {}
 
-    def watch(name: str) -> None:
-        original: Callable[..., Any] = getattr(routes, name)
+    def watch(module: ModuleType, name: str) -> None:
+        original: Callable[..., Any] = getattr(module, name)
 
         def _watched(*args: Any, **kwargs: Any) -> Any:
             calls.setdefault(name, []).append(_on_event_loop())
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(routes, name, _watched)
+        monkeypatch.setattr(module, name, _watched)
 
     monkeypatch.setenv("BIONODULO_ROOT", str(workspace))
     monkeypatch.delenv("BIONODULO_CONFIG", raising=False)
@@ -53,32 +54,32 @@ def app_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Simp
 
 
 def test_directory_archive_is_scanned_and_written_off_the_loop(app_client: SimpleNamespace) -> None:
-    app_client.watch("_scan_cloud_directory")
-    app_client.watch("_write_cloud_directory_archive")
+    app_client.watch(cloud_transfer, "scan_cloud_directory")
+    app_client.watch(cloud_transfer, "write_cloud_directory_archive")
 
     response = app_client.http.post("/api/workspace/cloud-directory-archive", json={"path": "project"})
 
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["entries"] == 3 and body["name"] == "project.tar"
-    record = routes._CLOUD_DIRECTORY_ARCHIVES.pop(body["archive_id"])
+    record = app_client.http.app.state.cloud_transfers.take_archive(body["archive_id"])
     try:
         assert record["size"] == body["size"]
         with tarfile.open(record["path"]) as archive:
             assert sorted(archive.getnames()) == ["nested", "nested/ref.fa", "reads.fq"]
     finally:
         Path(record["path"]).unlink(missing_ok=True)
-    assert app_client.calls == {"_scan_cloud_directory": [False], "_write_cloud_directory_archive": [False]}
+    assert app_client.calls == {"scan_cloud_directory": [False], "write_cloud_directory_archive": [False]}
 
 
 def test_directory_info_is_scanned_off_the_loop(app_client: SimpleNamespace) -> None:
-    app_client.watch("_scan_cloud_directory")
+    app_client.watch(cloud_transfer, "scan_cloud_directory")
 
     response = app_client.http.post("/api/workspace/cloud-directory-info", json={"path": "project"})
 
     assert response.status_code == 200, response.text
     assert response.json()["entries"] == 3
-    assert app_client.calls == {"_scan_cloud_directory": [False]}
+    assert app_client.calls == {"scan_cloud_directory": [False]}
 
 
 def test_a_refused_directory_still_answers_with_its_status(app_client: SimpleNamespace) -> None:
@@ -91,8 +92,8 @@ def test_a_refused_directory_still_answers_with_its_status(app_client: SimpleNam
 
 
 def test_workflow_validation_and_readiness_run_off_the_loop(app_client: SimpleNamespace) -> None:
-    app_client.watch("validate_selection")
-    app_client.watch("_environment_readiness")
+    app_client.watch(workflow, "validate_selection")
+    app_client.watch(workflow, "_environment_readiness")
 
     response = app_client.http.post("/api/workflow/validate", json={"workflow": {"nodes": [], "edges": []}})
 
@@ -102,7 +103,7 @@ def test_workflow_validation_and_readiness_run_off_the_loop(app_client: SimpleNa
 
 
 def test_the_check_before_a_run_is_queued_runs_off_the_loop(app_client: SimpleNamespace) -> None:
-    app_client.watch("validate_for_run")
+    app_client.watch(runs, "validate_for_run")
 
     response = app_client.http.post(
         "/api/runs", json={"workflow": {"nodes": [], "edges": []}, "name": "Empty", "dry_run": True}
@@ -113,7 +114,7 @@ def test_the_check_before_a_run_is_queued_runs_off_the_loop(app_client: SimpleNa
 
 
 def test_workspace_listing_runs_off_the_loop(app_client: SimpleNamespace) -> None:
-    app_client.watch("_list_directory")
+    app_client.watch(workspace, "_list_directory")
 
     response = app_client.http.get("/api/workspace/files", params={"path": "project"})
 
@@ -125,7 +126,7 @@ def test_workspace_listing_runs_off_the_loop(app_client: SimpleNamespace) -> Non
 
 
 def test_an_upload_is_written_off_the_loop(app_client: SimpleNamespace) -> None:
-    app_client.watch("_save_upload")
+    app_client.watch(workspace, "_save_upload")
     payload = bytes(range(256)) * 9000  # larger than one copy chunk
 
     response = app_client.http.post(

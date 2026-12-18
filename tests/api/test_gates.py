@@ -338,7 +338,7 @@ def _request(app: Any, headers: dict[str, str]) -> Request:
 
 
 def test_execute_gate_denies_an_id_less_workflow_from_the_tunnel(tunnel_app: tuple[Any, TestClient]) -> None:
-    from bionodulo.api.routes import _require_execute_permission
+    from bionodulo.api.deps import require_execute_permission
     from bionodulo.collab.auth import create_token
 
     app, _client = tunnel_app
@@ -346,11 +346,11 @@ def test_execute_gate_denies_an_id_less_workflow_from_the_tunnel(tunnel_app: tup
 
     assert is_tunnel_request(_request(app, {**owner, **TUNNEL}))
     with pytest.raises(HTTPException) as denied:
-        _require_execute_permission(_request(app, {**owner, **TUNNEL}), None)
+        require_execute_permission(_request(app, {**owner, **TUNNEL}), None)
     assert denied.value.status_code == 403
     # The same token from the host's own address keeps today's behaviour.
     assert not is_tunnel_request(_request(app, owner))
-    assert _require_execute_permission(_request(app, owner), None)["sub"] == "host-user"
+    assert require_execute_permission(_request(app, owner), None)["sub"] == "host-user"
 
 
 def test_public_config_keeps_its_key_set(isolated_env: Path) -> None:

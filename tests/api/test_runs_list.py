@@ -193,7 +193,7 @@ def test_the_log_of_one_node_and_the_tail_of_each_output(tmp_path: Path) -> None
 
 @pytest.mark.parametrize("count", [1, 3, 7])
 def test_reading_the_last_lines_stops_at_the_byte_limit(tmp_path: Path, count: int) -> None:
-    from bionodulo.api.routes import _read_last_lines
+    from bionodulo.api.routes.run_logs import _read_last_lines
 
     log = tmp_path / "stdout.log"
     log.write_text("".join(f"line {index}\n" for index in range(5)) + "\n", encoding="utf-8")

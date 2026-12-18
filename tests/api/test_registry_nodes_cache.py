@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from bionodulo.api import routes
+from bionodulo.api.routes import registry as registry_routes
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.registry_catalog import generate_catalog
@@ -67,14 +68,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("BIONODULO_REGISTRY_CATALOG", str(catalog))
 
     builds: list[int] = []
-    build = routes._build_accession_links
+    build = registry_routes._build_accession_links
 
     def _counting_build(catalogue: dict[str, Any]) -> dict[str, tuple[str, ...]]:
         builds.append(len(catalogue))
         return build(catalogue)
 
-    monkeypatch.setattr(routes, "_build_accession_links", _counting_build)
-    monkeypatch.setattr(routes, "_ACCESSION_LINKS", None)
+    monkeypatch.setattr(registry_routes, "_build_accession_links", _counting_build)
+    monkeypatch.setattr(registry_routes, "_ACCESSION_LINKS", None)
     registry = NodeRegistry.create_isolated()
     registry.register(_TrimmerNode)
     app = FastAPI()

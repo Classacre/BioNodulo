@@ -56,7 +56,7 @@ def test_run_logs_paginates(monkeypatch, tmp_path) -> None:
 
 
 def test_run_logs_caps_huge_file(monkeypatch, tmp_path) -> None:
-    from bionodulo.api.routes import LOG_MAX_BYTES_PER_FILE
+    from bionodulo.api.routes.run_logs import LOG_MAX_BYTES_PER_FILE
     from server import create_app
 
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))

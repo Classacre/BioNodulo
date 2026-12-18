@@ -82,10 +82,8 @@ def test_cloud_directory_routes_refuse_a_directory_holding_a_protected_file(
     assert response.json()["detail"] == f"Directory contains a protected file: {PROTECTED_PROJECTS[project]}"
 
 
-def _archive_names(archive_id: str) -> list[str]:
-    from bionodulo.api import routes
-
-    record = routes._CLOUD_DIRECTORY_ARCHIVES.pop(archive_id)
+def _archive_names(client: TestClient, archive_id: str) -> list[str]:
+    record = client.app.state.cloud_transfers.take_archive(archive_id)
     archive_path = Path(record["path"])
     try:
         with tarfile.open(fileobj=io.BytesIO(archive_path.read_bytes()), mode="r:") as archive:
@@ -108,19 +106,19 @@ def test_cloud_directory_routes_leave_out_and_report_hidden_entries(
     assert archive.status_code == 200
     assert archive.json()["entries"] == 1
     assert archive.json()["excluded_paths"] == excluded
-    assert _archive_names(archive.json()["archive_id"]) == ["reads.txt"]
+    assert _archive_names(client, archive.json()["archive_id"]) == ["reads.txt"]
 
 
 def test_cloud_directory_info_caps_the_list_of_excluded_entries(
     workspace_client: tuple[TestClient, Path],
 ) -> None:
-    from bionodulo.api import routes
+    from bionodulo.api.services.cloud_transfer import CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED
 
     client, workspace = workspace_client
     many = workspace / "many-hidden"
     many.mkdir()
     (many / "reads.txt").write_text("ACGT\n", encoding="utf-8")
-    count = routes._CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED + 25
+    count = CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED + 25
     for index in range(count):
         (many / f"._{index:03d}.fq").write_text("x", encoding="utf-8")
 
@@ -129,7 +127,7 @@ def test_cloud_directory_info_caps_the_list_of_excluded_entries(
     assert info.status_code == 200
     assert info.json()["excluded"] == count
     assert info.json()["excluded_paths"] == [
-        f"._{index:03d}.fq" for index in range(routes._CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED)
+        f"._{index:03d}.fq" for index in range(CLOUD_DIRECTORY_MAX_EXCLUDED_LISTED)
     ]
 
 
@@ -156,7 +154,7 @@ def test_clean_directory_archive_holds_exactly_the_directory(workspace_client: t
 
     response = client.post("/api/workspace/cloud-directory-archive", json={"path": "clean"})
 
-    assert _archive_names(response.json()["archive_id"]) == [
+    assert _archive_names(client, response.json()["archive_id"]) == [
         "nested", "keys.txt", "nested/ref.fa", "notes.env.md", "reads.fq",
     ]
 
