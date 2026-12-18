@@ -6,14 +6,18 @@ on every platform. The tests that start Git Bash itself run on Windows only.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from bionodulo.execution import posix_shell
+from bionodulo.execution.engine import context as context_module
+from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.posix_shell import (
     PosixShellUnavailableError,
     find_posix_shell,
@@ -165,6 +169,45 @@ def test_a_miss_is_not_remembered_and_a_find_is(monkeypatch: pytest.MonkeyPatch)
         posix_shell_program()
     assert posix_shell_program() == r"C:\Git\bin\bash.exe"
     assert posix_shell_program() == r"C:\Git\bin\bash.exe"
+
+
+def _step(tmp_path: Path, env_prefix: list[str]) -> ExecutionContext:
+    step = tmp_path / "step"
+    step.mkdir(exist_ok=True)
+    return ExecutionContext(
+        run_id="run", node_id="tool", node_type="tool", node_dir=step, workspace_dir=tmp_path, params={},
+        api_secrets={}, emit=lambda event, data: None, cancel_event=asyncio.Event(), env_prefix=env_prefix,
+    )
+
+
+@pytest.fixture
+def _no_shell_anywhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> str:
+        raise PosixShellUnavailableError()
+
+    monkeypatch.setattr(context_module, "posix_shell_program", missing)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_no_shell_anywhere")
+async def test_without_a_shell_a_shell_command_inside_an_environment_fails_before_it_starts(tmp_path: Path) -> None:
+    started = tmp_path / "started"
+    prefix = [sys.executable, "-c", f"open({str(started)!r}, 'w').close()", "--"]
+
+    with pytest.raises(PosixShellUnavailableError, match="Git for Windows"):
+        await _step(tmp_path, prefix).run_command("echo hello")
+
+    assert not started.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_no_shell_anywhere")
+async def test_without_a_shell_a_list_command_and_a_step_without_an_environment_still_run(tmp_path: Path) -> None:
+    listed = await _step(tmp_path, [sys.executable]).run_command(["-c", "print('listed')"])
+    plain = await _step(tmp_path, []).run_command("echo plain")
+
+    assert listed["stdout"].strip() == "listed"
+    assert plain["stdout"].strip() == "plain"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the behaviour off Windows")
