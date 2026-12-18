@@ -34,6 +34,7 @@ from bionodulo.core.credentials import (
     restore_masked,
 )
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, new_run_id, plain_name_problem, safe_run_dir
+from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
 
@@ -1525,13 +1526,14 @@ async def _get_run_history(ctx: ToolContext, limit: int | None = 10, **kwargs: A
 
 def _run_readiness(ctx: ToolContext, workflow: dict[str, Any], options: dict[str, Any]) -> dict[str, Any] | None:
     """Why the workflow cannot be queued, or None: the check of POST /api/runs (validate_for_run)."""
-    from bionodulo.workflow.validation import validate_for_run
-
     refusal = validate_for_run(
         workflow, ctx.registry, check_semantics=getattr(ctx.executor, "check_semantics", None), options=options,
     )
-    if refusal is None:
-        return None
+    return None if refusal is None else _refusal_answer(refusal)
+
+
+def _refusal_answer(refusal: RunRefusal) -> dict[str, Any]:
+    """What run_workflow and retry_run answer when the check of POST /api/runs refuses the workflow."""
     if refusal.kind == "invalid":
         result = refusal.detail
         return {"error": "Workflow is invalid; fix these before running.", "validation_errors": result.errors,
@@ -2330,6 +2332,8 @@ async def _retry_run(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, 
         )
     try:
         new_run_id = await queue.retry(run_id)
+    except RunRefusedError as exc:
+        return _refusal_answer(exc.refusal)
     except Exception as exc:
         return {"error": f"Retry failed: {exc}"}
     return {"retried_from": run_id, "run_id": new_run_id}

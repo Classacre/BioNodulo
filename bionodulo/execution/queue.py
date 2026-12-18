@@ -44,6 +44,7 @@ from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.run_store import TERMINAL_STATUSES, RunStore
 from bionodulo.workflow.graph import edge_source, edge_target, topological_sort
 from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +363,42 @@ class RunQueue:
             logger.exception("Failed to read run events for %s", run_id)
             return []
 
+    def _refusal(self, workflow: dict[str, Any], options: dict[str, Any]) -> RunRefusal | None:
+        """The check of ``POST /api/runs`` (:func:`validate_for_run`) with this queue's engine.
+
+        The node classes and the data-contract check are the engine's; an
+        engine without a registry gets the structural check only, as a run
+        submitted where none is at hand does. It may import node modules.
+        """
+        return validate_for_run(
+            workflow,
+            getattr(self.executor, "registry", None),
+            check_semantics=getattr(self.executor, "check_semantics", None),
+            options=options,
+        )
+
+    def _recovery_refused(self, req: RunRequest, options: dict[str, Any]) -> bool:
+        """Whether a stored run must not run again after a restart, because the check refuses it.
+
+        Such a run is kept as interrupted, with the reasons under
+        ``metadata["recovery_refused"]``. A workflow the check cannot even
+        read is refused too: recovery goes on with the other runs.
+        """
+        try:
+            refusal = self._refusal(req.workflow, options)
+        except Exception as exc:
+            logger.exception("Could not check run %s after restart", req.run_id)
+            refusal = RunRefusal("refused", f"The stored workflow could not be checked: {exc}")
+        if refusal is None:
+            return False
+        reasons = refusal.reasons()
+        req.status = RunStatus.INTERRUPTED
+        req.finished_at = req.finished_at or time.time()
+        req.metadata = {**req.metadata, "recovery_refused": reasons}
+        logger.warning("Run %s is not run again after restart: %s", req.run_id, "; ".join(reasons))
+        self._persist(req)
+        return True
+
     def _on_interrupt_policy(self) -> str:
         """Recovery mode from ``settings.execution.on_interrupt``."""
         settings = getattr(self.executor, "settings", None)
@@ -379,7 +416,9 @@ class RunQueue:
         docs/decisions/0001) interrupted runs that have a locatable checkpoint
         are resubmitted with ``resume_checkpoint`` set and metadata tagged
         ``resumed_after_interrupt``; runs that were still pending are re-enqueued
-        instead of only becoming history. Finally the retention setting, when
+        instead of only becoming history. A run the check of ``POST /api/runs``
+        refuses is neither: it stays in history as interrupted, with the reasons
+        under ``metadata["recovery_refused"]``. Finally the retention setting, when
         set, is applied to the store. Returns a summary dict with the
         interrupted run_ids, the count restored into history, and the run_ids
         auto-resumed / re-enqueued.
@@ -411,8 +450,12 @@ class RunQueue:
             if auto_resume and status is RunStatus.PENDING:
                 # Never-started run: re-enqueue under its original id instead
                 # of only restoring it as (interrupted) history.
-                if self._enqueue_recovered(req, event_type=QUEUE_REQUEUED):
-                    requeued_ids.append(run_id)
+                if not self._recovery_refused(req, req.options):
+                    if self._enqueue_recovered(req, event_type=QUEUE_REQUEUED):
+                        requeued_ids.append(run_id)
+                    continue
+                self._record_history(req)
+                restored += 1
                 continue
 
             self._record_history(req)
@@ -425,13 +468,15 @@ class RunQueue:
             checkpoint = CheckpointManifest(self.executor.workspace_dir).latest_for_run(run_id)
             if checkpoint is None:
                 continue
+            options = dict(req.options)
+            options["resume_checkpoint"] = checkpoint
+            if self._recovery_refused(req, options):
+                continue
             resume_id = f"{run_id}_resume_{uuid.uuid4().hex[:6]}"
             metadata = dict(req.metadata)
             metadata["resumed_after_interrupt"] = True
             metadata["interrupted_run_id"] = run_id
             metadata.setdefault("name", f"{run_id} resume")
-            options = dict(req.options)
-            options["resume_checkpoint"] = checkpoint
             resume_req = RunRequest(
                 run_id=resume_id,
                 workflow=req.workflow,
@@ -669,6 +714,9 @@ class RunQueue:
         The new run belongs to whoever asks for it: *client_session_id* names
         that editor, and without it the run names none. It never keeps the
         session of the run it repeats, which another client may have started.
+        The stored workflow passes the check of ``POST /api/runs`` first: a run
+        stored by an older version may not; then :class:`RunRefusedError` is
+        raised and nothing is queued.
         """
         async with self._lock:
             original = self._find(run_id)
@@ -685,6 +733,9 @@ class RunQueue:
             force = original.force
             status = original.status
 
+        refusal = await asyncio.to_thread(self._refusal, workflow, options)
+        if refusal is not None:
+            raise RunRefusedError(refusal)
         metadata["retry_of"] = run_id
         metadata.setdefault("name", f"{run_id} retry")
         metadata.pop("client_session_id", None)
