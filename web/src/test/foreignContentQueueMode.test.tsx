@@ -17,7 +17,7 @@ import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { submitWorkflowRun, type RunSubmissionHost } from '../features/runs/runSubmission';
 import { workflowDocuments } from '../features/workflow/documents';
 import { LOCAL_WORKFLOWS_KEY } from '../features/workflow/localWorkflowStore';
-import { queueContentOpened, useQueueMode } from '../hooks/workflow/useQueueMode';
+import { queueContentOpened, queueModeAtom, useQueueMode } from '../hooks/workflow/useQueueMode';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { collabRoomIdAtom } from '../state/collabSession';
 import { runSubmittingAtom } from '../state/runAtoms';
@@ -132,7 +132,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   foreignContent.reload();
-  localStorage.setItem('bionodulo.queueMode', 'change');
+  store.set(queueModeAtom, 'change');
   store.set(cloudConfigAtom, null);
   store.set(collabRoomIdAtom, null);
   store.set(runsAtom, []);
@@ -400,7 +400,7 @@ describe('a reload', () => {
 
 describe('instant mode', () => {
   it('repeats a run of the person\'s own content, not one the room changed while it ran', async () => {
-    localStorage.setItem('bionodulo.queueMode', 'instant');
+    store.set(queueModeAtom, 'instant');
     let latest: RunRecord | undefined;
     const triggerRun = vi.fn();
     const editor = mountEditor(wf('wf', 'Mine', [fastqc()]), triggerRun, () => latest);

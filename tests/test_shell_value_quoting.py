@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 from bionodulo.ai.tools import _check_findings
+from bionodulo.execution.engine.dry_run import dry_run_command
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.nodes.command_node import (
     CommandNode,
@@ -573,9 +574,7 @@ async def test_a_workflow_cannot_choose_the_folder_a_step_runs_in(
 
 
 def test_a_preview_renders_the_command_as_the_run_does(tmp_path: Path) -> None:
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_registry())
-
-    command = executor._dry_run_command(CodeBuiltTool, {"reads": "r.fq", "delimiter": ";", "extra": ["id"]}, tmp_path)
+    command = dry_run_command(CodeBuiltTool, {"reads": "r.fq", "delimiter": ";", "extra": ["id"]}, tmp_path)
 
     assert isinstance(command, str)
     assert "--delimiter ';' id >" in command

@@ -1,6 +1,6 @@
 import '../../styles/ux/shell.css';
 import '../../styles/ux/tabs.css';
-import { useState, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
@@ -19,7 +19,7 @@ export interface WorkflowTab {
   save: TabSave;
 }
 
-interface WorkflowTabsProps {
+export interface WorkflowTabsProps {
   tabs: readonly WorkflowTab[];
   active: number;
   onChange: (index: number) => void;
@@ -64,7 +64,7 @@ function saveActions(tab: WorkflowTab): MenuItem[] {
   }
 }
 
-export default function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onRename, onDuplicate, onReorder }: WorkflowTabsProps) {
+function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onRename, onDuplicate, onReorder }: WorkflowTabsProps) {
   const { t } = useTranslation();
   // Menu, rename target and keyboard focus are held by tab id: indices shift
   // when tabs close, reorder, or arrive from a cloud restore meanwhile.
@@ -466,3 +466,6 @@ function WorkflowTabItem({
     </div>
   );
 }
+
+// Drawn again only when a tab, the open tab or a handler changes, not on an edit of the open workflow.
+export default memo(WorkflowTabs);

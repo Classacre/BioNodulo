@@ -16,7 +16,7 @@ import {
 import { normalizeWorkflow, type OpenWorkflow } from '../features/workflow/openWorkflow';
 import { saveStateText } from '../features/workflow/saveState';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
-import { dismissAllNotifications } from '../state/notifications';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import i18n from '../i18n';
 
 function node(id: string, params: Record<string, unknown> = {}): WorkflowNode {
@@ -219,6 +219,26 @@ describe('a tab whose workflow another window changed', () => {
       ['Shared', { by: 'the other window' }], ['Shared (my copy)', { by: 'this window' }],
     ]);
     expect(result.current.workflows.map(item => result.current.saveStateOf(item.id))).toEqual(['saved', 'saved']);
+  });
+
+  it('makes no copy for "Keep mine as a copy" when the other window closed the workflow meanwhile, and says so', async () => {
+    const { result } = await editorWith([wf('w', 'Shared', [node('a')]), wf('v', 'Other', [node('v1')])]);
+    act(() => otherWindowStores('w', { by: 'the other window' }));
+    act(() => result.current.updateWorkflow(0, { nodes: [node('a', { by: 'this window' })] }));
+    await tick(LOCAL_SAVE_DELAY_MS);
+    expect(result.current.saveStateOf('w')).toBe('conflict');
+    // The other window closes w: its record no longer holds it.
+    const other = openWindow();
+    other.writer.schedule(other.tabs.filter(item => item.id !== 'w'), 0);
+    other.writer.flush();
+
+    await act(async () => { await result.current.saveAsCopy('w'); });
+    await tick(LOCAL_SAVE_DELAY_MS);
+    expect(result.current.workflows.map(item => item.name)).toEqual(['Shared', 'Other']);
+    expect(result.current.workflows[0].nodes[0].params).toEqual({ by: 'this window' });
+    expect(getNotificationsSnapshot().map(item => item.title)).toContain(i18n.t('workflowTabs.otherWindowClosed'));
+    // This tab's content is stored again.
+    expect(storedNodes('w')).toEqual([['a', { by: 'this window' }]]);
   });
 
   it('asks nothing when the page is left with only an older version on screen, but does with an unwritten edit', async () => {

@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 from bionodulo.execution import executor as executor_module
+from bionodulo.execution.engine.plan import body_nodes_in_workflow_order, body_sinks
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -206,11 +207,11 @@ def test_a_body_is_ordered_by_the_workflow_not_by_the_set() -> None:
     all_nodes = {node_id: {"id": node_id} for node_id in ("loop", "fastqc", "align_and_save", "multiqc", "after")}
     body = {"multiqc", "align_and_save", "fastqc"}
 
-    ordered = WorkflowExecutor._body_nodes_in_workflow_order(body, all_nodes)
+    ordered = body_nodes_in_workflow_order(body, all_nodes)
 
     assert list(ordered) == ["fastqc", "align_and_save", "multiqc"]
     # An id the workflow no longer has is left out, as before.
-    assert list(WorkflowExecutor._body_nodes_in_workflow_order(body | {"gone"}, all_nodes)) == list(ordered)
+    assert list(body_nodes_in_workflow_order(body | {"gone"}, all_nodes)) == list(ordered)
 
 
 def test_the_sinks_of_a_body_are_the_nodes_no_other_body_node_reads() -> None:
@@ -221,7 +222,7 @@ def test_the_sinks_of_a_body_are_the_nodes_no_other_body_node_reads() -> None:
         _edge("save", "out", "after"),
     ]
 
-    assert WorkflowExecutor._body_sinks(["align", "qc", "save"], edges) == ["qc", "save"]
+    assert body_sinks(["align", "qc", "save"], edges) == ["qc", "save"]
 
 
 if __name__ == "__main__":

@@ -10,9 +10,9 @@ from bionodulo.execution import events
 
 PACKAGE = Path(__file__).resolve().parents[2] / "bionodulo"
 # emit("name", ...), self.emit("name", ...), and the executor's durable-only
-# writes, _record_run_event(run_id, "name", ...).
+# writes, record_run_event(run_store, run_id, "name", ...).
 _LITERAL_EVENT = re.compile(
-    r"\b(?:emit\(\s*|_record_run_event\(\s*[A-Za-z_][\w.]*\s*,\s*)\"(?P<name>[^\"]+)\""
+    r"\b(?:emit\(\s*|record_run_event\(\s*[A-Za-z_][\w.]*\s*,\s*[A-Za-z_][\w.]*\s*,\s*)\"(?P<name>[^\"]+)\""
 )
 
 
@@ -29,9 +29,18 @@ def _literal_event_names() -> dict[str, set[str]]:
 
 def test_every_literal_event_name_is_in_the_contract() -> None:
     found = _literal_event_names()
-    assert {"start", "node_start", "node_complete", "node_error", "log"} <= set(found), sorted(found)
+    assert {"log", "install.log", "install.progress"} <= set(found), sorted(found)
     unknown = {name: sorted(where) for name, where in found.items() if name not in set(RunEventType)}
     assert not unknown, f"add these names to RunEventType in bionodulo/contract/run_events.py: {unknown}"
+
+
+def test_the_executor_names_its_events_through_the_constants() -> None:
+    written_out = {
+        name: sorted(where)
+        for name, where in _literal_event_names().items()
+        if any(path == "execution/executor.py" or path.startswith("execution/engine/") for path in where)
+    }
+    assert not written_out, f"use the constants of bionodulo/execution/events.py: {written_out}"
 
 
 def test_the_engine_constants_are_the_contract_names() -> None:

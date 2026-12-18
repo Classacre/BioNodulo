@@ -19,7 +19,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bionodulo.core.credentials import redact_secret_text
-from bionodulo.execution import executor as executor_module
+from bionodulo.execution.engine import artifacts, node_policy
+from bionodulo.execution.engine.subgraph import subgraph_seed
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -943,7 +944,7 @@ BYPASSED_IN_A_SUBGRAPH: dict[str, tuple[dict[str, Any], Any]] = {
         "unplanned.fastq",
     ),
     "fed by a value set on the subgraph node": (_bypassed_without_a_connected_port(reads="typed.fastq"), "typed.fastq"),
-    "fed by the subgraph's seed": (_bypassed_behind_the_seed_port(), WorkflowExecutor._subgraph_seed({}, "sub")),
+    "fed by the subgraph's seed": (_bypassed_behind_the_seed_port(), subgraph_seed({}, "sub")),
     "port not connected": (_bypassed_without_a_connected_port(), None),
     "exported output it cannot fill": (
         _exporting([_node("t", "trim", None, bypassed=True)], [], "t.reads", "t.report"),
@@ -1178,7 +1179,7 @@ async def test_run_metadata_holds_no_secret_from_a_node_output_or_error(tmp_path
 
 
 def test_a_key_cut_by_the_summary_window_is_not_kept_in_part() -> None:
-    window = executor_module.OUTPUT_SUMMARY_SCAN_CHARS
+    window = artifacts.OUTPUT_SUMMARY_SCAN_CHARS
     # Everything before the token is masked or short, so the summary is not
     # full when it reaches the token, which starts ten characters before the
     # end of the searched window: too little of it to be recognised.
@@ -1186,11 +1187,11 @@ def test_a_key_cut_by_the_summary_window_is_not_kept_in_part() -> None:
     value = masked + "k " * ((window - 10 - len(masked)) // 2) + TOKEN + " and the rest of a long output"
     assert value[:window].endswith(TOKEN[:10])
 
-    summary = WorkflowExecutor._output_summary({"text": value})["text"]
+    summary = artifacts.output_summary({"text": value})["text"]
 
     assert summary.startswith("*** *** ") and summary.rstrip().endswith("k")
     assert TOKEN[:6] not in summary
-    assert len(summary) < executor_module.OUTPUT_SUMMARY_MAX_CHARS
+    assert len(summary) < artifacts.OUTPUT_SUMMARY_MAX_CHARS
 
 
 LATEST_MODEL = "model_v1"
@@ -1237,7 +1238,7 @@ async def test_an_input_types_default_follows_a_change_between_two_runs(
     # inside a run, and nothing is kept for the next one.
     assert after_first == 1
     assert NewestModel.evaluations == 2
-    assert executor_module._RUN_INPUT_TYPES.get() is None
+    assert node_policy._RUN_INPUT_TYPES.get() is None
 
 
 @pytest.mark.asyncio
