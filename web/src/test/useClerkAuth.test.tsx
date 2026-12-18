@@ -66,12 +66,9 @@ describe('useClerkAuth token refresh', () => {
       .mockResolvedValueOnce('refreshed-token');
     const store = createStore();
     store.set(cloudConfigAtom, {
-      cloudMode: false,
       editorMode: false,
       user: null,
       team: null,
-      plan: null,
-      credits: null,
       accountUrl: null,
       clerkPublishableKey: 'pk_test_example',
       oauth: null,
@@ -113,12 +110,9 @@ describe('useClerkAuth token refresh', () => {
     }));
     const store = createStore();
     store.set(cloudConfigAtom, {
-      cloudMode: false,
       editorMode: false,
       user: null,
       team: null,
-      plan: null,
-      credits: null,
       accountUrl: null,
       clerkPublishableKey: 'pk_test_example',
       oauth: null,

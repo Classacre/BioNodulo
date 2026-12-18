@@ -1,12 +1,12 @@
 import type { TFunction } from 'i18next';
+import type { RunOutputs, RunSnapshot } from '@bionodulo/contract';
 import {
   call as callWebsite,
   CloudRunPollingError,
   getCloudOutputPreview,
   getCloudRunForPolling,
-  type CloudRunSnapshot,
 } from '../../api/website';
-import type { CloudRunOutput, LogEntry, RunRecord } from '../../types';
+import type { LogEntry, RunRecord } from '../../types';
 import { cloudExecutedGraphOutput, parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import {
   buildCloudNodeStatuses,
@@ -47,7 +47,7 @@ export interface CloudLogFollower {
   /** The `logsFrom` of the next request: the stored length received so far. */
   readonly offset: number;
   /** The text an answer adds to what was received before; '' when it adds nothing. */
-  take(snapshot: Pick<CloudRunSnapshot, 'logs' | 'logsLength' | 'logsReset'>): string;
+  take(snapshot: Pick<RunSnapshot, 'logs' | 'logsLength' | 'logsReset'>): string;
 }
 
 /**
@@ -315,7 +315,7 @@ export function createCloudRunPoller({
           cloudRunPollers.current.delete(runId);
           if (snap.status === 'completed') {
             try {
-              const result = await callWebsite<{ outputs: CloudRunOutput[] }>(`/runs/${encodeURIComponent(runId)}/outputs`);
+              const result = await callWebsite<RunOutputs>(`/runs/${encodeURIComponent(runId)}/outputs`);
               if (generation !== cloudRunPollGeneration.current) return;
               updateRun(runId, { cloud_outputs: result.outputs });
               // The executed ROCrate workflow is immutable committed evidence;

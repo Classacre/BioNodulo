@@ -7,7 +7,8 @@ import type { RunRecord, Workflow } from '../types';
 import { collectLocalInputArtifacts } from '../utils/workflowFiles';
 import { apiRequest } from './client';
 import { getMcpRuntime } from '../mcp/runtime';
-import { CloudRunSubmissionError, submitCloudRun as requestCloudRun, type CloudRunInputs } from './website';
+import type { RunCompute, RunInputs } from '@bionodulo/contract';
+import { CloudRunSubmissionError, submitCloudRun as requestCloudRun } from './website';
 
 export interface RunOptions {
   no_cache?: boolean;
@@ -19,12 +20,12 @@ export interface RunOptions {
   dry_run?: boolean;
   resume_checkpoint?: Record<string, unknown>;
   /** Cloud compute selection (preset or custom CPU/RAM) for the Batch run. */
-  compute?: { resourceProfile?: string; compute?: { vcpu: number; ramGb: number } };
+  compute?: RunCompute;
   /** Local "Run on Cloud": take the cloud submit path even when not in editor
    *  mode (persist to the team DB + submit to Batch instead of the local host). */
   forceCloud?: boolean;
   /** Cloud run inputs (e.g. uploaded-file key map from the pre-flight). */
-  inputs?: CloudRunInputs;
+  inputs?: RunInputs;
 }
 
 /** The cloud workflow a run is submitted for. */
@@ -139,7 +140,6 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     run_id: res.runId,
     status: 'submitted',
     cloud: true,
-    dashboard_url: res.dashboardUrl,
     name: options?.name,
     workflow_name: wf.name,
   } as unknown as RunRecord;

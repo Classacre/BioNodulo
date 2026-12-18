@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CloudRunSnapshot } from '../api/website';
+import type { RunSnapshot } from '@bionodulo/contract';
 import {
   createCloudLogFollower,
   createCloudRunPoller,
@@ -44,8 +44,8 @@ class ServerLog {
     this.stored = `${LOG_TRUNCATION_LINE}\n${kept.join('')}`;
   }
 
-  answer(logsFrom: number | undefined): CloudRunSnapshot {
-    const base: CloudRunSnapshot = {
+  answer(logsFrom: number | undefined): RunSnapshot {
+    const base: RunSnapshot = {
       id: 'run-a', workflowId: 'wf', status: 'running', logs: this.stored, workflowContext: null,
       createdAt: new Date().toISOString(), errorMessage: null, completedAt: null,
       durationMs: null, creditsUsed: null, outputLocation: null,
@@ -371,7 +371,8 @@ describe('the log follower', () => {
 describe('the run snapshot request', () => {
   it('sends logsFrom and refuses a malformed logsLength', async () => {
     const actual = await vi.importActual<typeof import('../api/website')>('../api/website');
-    actual.configureWebsiteApi(null);
+    const { configureWebsiteApi } = await import('../api/session');
+    configureWebsiteApi(null);
     const body = { id: 'run-a', status: 'running', logs: 'x', logsLength: 1, logsReset: true, createdAt: null,
       errorMessage: null, completedAt: null, creditsUsed: null, durationMs: null, outputLocation: null };
     const fetchMock = vi.fn().mockImplementation(async () => ({ ok: true, json: async () => body }));

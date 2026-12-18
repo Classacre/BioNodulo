@@ -25,9 +25,9 @@ const writeContext = { expectedUserId: 'user-a', expectedTeamId: 'team-a' };
 
 function setup() {
   const store = createStore();
-  store.set(cloudConfigAtom, { cloudMode: false, editorMode: true,
+  store.set(cloudConfigAtom, { editorMode: true,
     user: { id: 'user-a', name: 'A', email: 'a@example.test' },
-    team: { id: 'team-a', name: 'A' }, plan: null, credits: null, accountUrl: null,
+    team: { id: 'team-a', name: 'A' }, accountUrl: null,
     clerkPublishableKey: null, oauth: null });
   function Wrapper({ children }: { children: ReactNode }) { return <Provider store={store}>{children}</Provider>; }
   const hook = renderHook(() => {

@@ -35,10 +35,10 @@ function renderPanel({ signedIn, accountUrl = null, clerk = signedOutClerk }: {
   const store = createStore();
   store.set(authUserAtom, null);
   store.set(cloudConfigAtom, {
-    cloudMode: true, editorMode: true,
+    editorMode: true,
     user: signedIn ? { id: 'user-1', name: 'Ada', email: 'ada@example.test' } : null,
     team: signedIn ? { id: 'team-1', name: 'Lab' } : null,
-    plan: null, credits: null, accountUrl, clerkPublishableKey: null, oauth: null,
+    accountUrl, clerkPublishableKey: null, oauth: null,
   });
   return render(<Provider store={store}><UserPanel onClose={() => {}} clerkAuth={clerk} /></Provider>);
 }

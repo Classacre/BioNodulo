@@ -120,7 +120,7 @@ describe('CommentsPanel (Yjs-backed)', () => {
     const { default: CommentsPanel } = await import('../collab/CommentsPanel');
     const store = createStore();
     const invite: CloudInviteSession = { workflowId: 'same', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: null, roomToken: null, roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest' };
+      room: null, roomToken: null, roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest' };
     store.set(cloudInviteSessionAtom, invite);
     let finish!: (ok: boolean) => void;
     dialogMocks.confirmDialog.mockImplementation(() => new Promise<boolean>(resolve => { finish = resolve; }));

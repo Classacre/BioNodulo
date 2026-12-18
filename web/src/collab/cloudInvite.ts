@@ -5,12 +5,13 @@
  * website's PUBLIC /api/collab/join. Guests receive the workflow definition,
  * a pre-minted collab room token (injected into useCollab instead of the
  * team mint), a display-name identity and an opaque redeemed-session
- * runToken. Guests cannot submit runs; the website accepts runToken only as
+ * renewalToken. Guests cannot submit runs; the website accepts it only as
  * the credential that renews the guest's room token (renewGuestRoom).
  *
  * Logged-in members of the owning team get member:true and the SPA uses its
  * normal team path instead.
  */
+import type { CollabJoin, CollabToken } from '@bionodulo/contract';
 import { call } from '../api/website';
 import { storeGuestName, type CloudInviteSession } from '../auth/inviteSession';
 
@@ -22,24 +23,20 @@ export function roomExpiryMs(expiresAt: number): number {
   return expiresAt < 1e11 ? expiresAt * 1000 : expiresAt;
 }
 
-interface JoinResponse {
-  member: boolean;
-  role: 'viewer' | 'editor';
-  identity?: { name: string; kind: 'guest' | 'member' };
-  workflow: { id: string; name: string; definition: unknown };
-  room: string;
-  token: string;
-  host: string;
-  expiresAt: number;
-  runToken?: string | null;
+/**
+ * The credential a guest renews its room token with. A website from before the
+ * field was renamed sends it as runToken only.
+ */
+function renewalTokenOf(answer: Pick<CollabToken, 'renewalToken' | 'runToken'>): string | null {
+  return answer.renewalToken ?? answer.runToken ?? null;
 }
 
 /** Redeem an invite. Throws on invalid/expired/revoked tokens (404). */
 export async function joinCloudInvite(
   inviteToken: string,
   name?: string | null,
-): Promise<{ session: CloudInviteSession; workflow: JoinResponse['workflow'] }> {
-  const data = await call<JoinResponse>('/collab/join', {
+): Promise<{ session: CloudInviteSession; workflow: CollabJoin['workflow'] }> {
+  const data = await call<CollabJoin>('/collab/join', {
     method: 'POST',
     body: JSON.stringify({ invite: inviteToken, ...(name ? { name } : {}) }),
   });
@@ -55,7 +52,7 @@ export async function joinCloudInvite(
       roomToken: data.member ? null : data.token,
       roomHost: data.member ? null : data.host,
       roomExpiresAt: data.member ? null : roomExpiryMs(data.expiresAt),
-      runToken: data.runToken ?? null,
+      renewalToken: renewalTokenOf(data),
       name: guestName,
     },
     workflow: data.workflow,
@@ -73,14 +70,9 @@ export async function createCloudInvite(
   });
 }
 
-/** A guest's renewed room access, with the credential for the renewal after it. */
-export interface GuestRoomRenewal {
-  room: string;
-  token: string;
-  host: string;
-  expiresAt: number;
-  /** Replaces the session's runToken: each one is good for one room-token lifetime. */
-  runToken?: string | null;
+/** A guest's renewed room access, with the credential for the renewal after it (each one is good for one room-token lifetime). */
+export interface GuestRoomRenewal extends Pick<CollabToken, 'room' | 'token' | 'host' | 'expiresAt'> {
+  renewalToken: string | null;
 }
 
 /**
@@ -88,10 +80,11 @@ export interface GuestRoomRenewal {
  * website checks the invitation again, so a revoked one is refused (404); a
  * website without the route answers 401.
  */
-export function renewGuestRoom(session: CloudInviteSession): Promise<GuestRoomRenewal> {
-  return call<GuestRoomRenewal>('/collab/token', {
+export async function renewGuestRoom(session: CloudInviteSession): Promise<GuestRoomRenewal> {
+  const renewed = await call<CollabToken>('/collab/token', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${session.runToken}` },
+    headers: { Authorization: `Bearer ${session.renewalToken}` },
     body: JSON.stringify({ workflowId: session.workflowId }),
   });
+  return { ...renewed, renewalToken: renewalTokenOf(renewed) };
 }
