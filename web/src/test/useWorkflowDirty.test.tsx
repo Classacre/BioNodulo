@@ -67,6 +67,19 @@ describe('unsaved changes of a local tab', () => {
     expect(dirty(result)).toEqual(['a', 'b']);
   });
 
+  it('are none in a tab an older build stored with its frames as groups: opened, they are frames, and there is nothing to undo', () => {
+    localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({ version: 1, activeIndex: 0, workflows: [
+      { ...workflow('framed', [{ ...node('inside'), position: [20, 60] }]),
+        groups: [{ id: 'g', name: 'Older', position: [0, 0], width: 400, height: 300, color: '#fff', collapsed: false }] },
+      { ...workflow('listless', [node('x')]), groups: [] },
+    ] }));
+    const { result } = editor();
+    expect(result.current.activeWorkflow.nodes.map(item => [item.id, item.parentId])).toEqual([['g', undefined], ['inside', 'g']]);
+    expect(result.current.workflows.every(wf => !('groups' in wf))).toBe(true);
+    expect(dirty(result)).toEqual([]);
+    expect(result.current.history.canUndo()).toBe(false);
+  });
+
   it('are gone when the workflow is back in its saved state', () => {
     seed(['a']);
     const { result } = editor();
