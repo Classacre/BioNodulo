@@ -29,7 +29,6 @@ dependencies = [
     "packaging>=23.2",
     "python-multipart>=0.0.9",
     "websockets>=12.0",
-    "aiofiles>=23.0",
     "pyyaml>=6.0.1",
     "httpx>=0.27.0",
     "psutil>=5.9.0",
@@ -59,10 +58,23 @@ dev = [
     # same in CI and in every development environment.
     "ruff==0.15.13",
     "mypy==2.1.0",
-    "pod5>=0.3.44",
+    # scripts/relayout_templates.py draws the template thumbnails, and the
+    # thumbnail tests measure titles with the same fonts.
+    "pillow>=10.0",
     # zoneinfo has no OS timezone database on Windows; the trigger-schedule
     # tests resolve real IANA zones.
     "tzdata>=2024.1; platform_system == 'Windows'",
+]
+# The environment lock cache and the reference cache read S3-compatible object
+# storage (R2, OCI, AWS). The cloud worker gets boto3 from pixi.toml; this floor
+# matches its pin.
+cloud = [
+    "boto3>=1.43.50",
+]
+# Reading ONT raw signal in-process (the pod5_subset node). A native wheel, so
+# it stays out of the default and dev installs.
+nanopore = [
+    "pod5>=0.3.44",
 ]
 
 [project.scripts]
@@ -70,13 +82,6 @@ bionodulo = "bionodulo.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["bionodulo"]
-
-[tool.hatch.metadata]
-allow-direct-references = true
-
-[dependency-groups]
-# Keep uv sync and pip install -e '.[dev]' on the same development dependencies.
-dev = ["bionodulo[dev]"]
 
 [tool.ruff]
 line-length = 120

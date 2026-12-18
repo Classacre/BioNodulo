@@ -16,8 +16,32 @@ cd web
 npm ci
 ```
 
-Alternatively, `uv sync --locked` installs the same development dependencies
-from `uv.lock`. The `dev` group reuses the package's `dev` extra.
+Optional extras: `cloud` adds boto3 for the S3-compatible environment-lock and
+reference caches, and `nanopore` adds pod5 for in-process ONT signal reading
+(for example `pip install -e ".[dev,nanopore]"`).
+
+### Dependencies and locks
+
+Each artifact has one rule:
+
+- The app, the editor image and the desktop backend install from
+  `pyproject.toml`, which holds lower bounds (floors), not a lock. Only ruff and
+  mypy are pinned exactly, so lint and the type-check ratchet count the same
+  everywhere.
+- `pixi.toml` and `pixi.lock` describe only the cloud worker's environment
+  (`pixi install --locked -e worker`). After any change to `pixi.toml`, run
+  `pixi lock` with the pixi version the app pins
+  (`PIXI_VERSION` in `bionodulo/environments/pixi.py`), commit the new
+  `pixi.lock` in the same change, and check it with `make locks-check`.
+- `mcp/uv.lock` locks the MCP server package.
+- The environment locks under `bionodulo/environments/locks/` were made with the
+  pinned pixi. Moving that pin is its own change: re-validate the committed
+  locks with the new version (`make catalog-check` audits the template locks)
+  in the same change.
+
+A test (`tests/test_declared_dependencies.py`) fails when the application code
+imports a third-party module that neither `pyproject.toml` nor the worker's
+`pixi.toml` declares.
 
 ## Run
 
