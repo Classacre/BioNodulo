@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
+import { GROUP_DEFAULT_SIZE } from '../utils/nodeColor';
 import {
   NODE_HEADER_H, NODE_NOTE_TEXT_W, NODE_NOTE_WIDTH, NODE_TEXT_BOX_TEXT_W, NODE_WIDTH, wrappedLineCount,
 } from '../utils/nodeLayout';
@@ -32,7 +33,7 @@ function boxesOf(workflow: Workflow, objectInfo: ObjectInfo): { nodes: Box[]; fr
   for (const node of workflow.nodes) {
     const [x, y] = node.position;
     if (node.type === 'group') {
-      frames.push({ id: node.id, x, y, w: node.ui?.width ?? 320, h: node.ui?.height ?? 200 });
+      frames.push({ id: node.id, x, y, w: node.ui?.width ?? GROUP_DEFAULT_SIZE.width, h: node.ui?.height ?? GROUP_DEFAULT_SIZE.height });
       continue;
     }
     const meta = objectInfo[node.type] ?? node.node_info ?? null;
@@ -76,7 +77,7 @@ function node(id: string, type: string, position: [number, number], params: Reco
 }
 
 function workflowOf(nodes: WorkflowNode[]): Workflow {
-  return { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Layout', nodes, edges: [], groups: [] } as unknown as Workflow;
+  return { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Layout', nodes, edges: [] } as unknown as Workflow;
 }
 
 describe('shipped template layouts', () => {

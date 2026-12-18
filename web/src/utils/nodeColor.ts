@@ -7,6 +7,9 @@ const FALLBACK_COLOR = '#64748b';
 /** The colour of a frame (a group node) that has none of its own. */
 export const GROUP_DEFAULT_COLOR = '#6366f1';
 
+/** The size of a frame that has none of its own. */
+export const GROUP_DEFAULT_SIZE = { width: 320, height: 200 } as const;
+
 // Categories the node table does not know (registry-generated nodes, nodes
 // saved by older versions) get a colour from a substring search on category +
 // id + display name before falling back to slate gray. Order matters: first
