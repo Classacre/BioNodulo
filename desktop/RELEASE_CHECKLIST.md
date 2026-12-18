@@ -133,7 +133,9 @@ right-click, Inspect). In the editor's console start with
     opens the file manager with that folder selected, also with local
     execution on (a `\\wsl.localhost\BioNodulo\...` folder). A path outside the
     workspace (`C:\\Windows`, `/etc`) rejects with "outside the workspace"; a
-    script or program inside the workspace is selected, never started.
+    script or program inside the workspace is selected, never started. On
+    Windows with local execution off, `\\\\no-such-host.invalid\\share\\x`
+    rejects the same way and at once, without the pause of a network lookup.
 23. Links to other sites (Help, Documentation; Release notes; the cloud
     sign-in) open in the system browser and leave no extra app window behind,
     on Windows, macOS and Linux.

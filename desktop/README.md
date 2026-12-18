@@ -113,7 +113,10 @@ What the list is built on:
 - `reveal_path` selects the item in the file manager and never opens or starts
   it. The path is resolved (links followed) and must lie inside the workspace
   root the backend answers at `GET /api/workspace/root`; under WSL2 both are
-  Linux paths and are reached through `\\wsl.localhost\BioNodulo`.
+  Linux paths and are reached through `\\wsl.localhost\BioNodulo`. A path on
+  another drive or share than the workspace is refused from its text, before
+  the disk is asked: looking up `\\host\share\x` would make Windows sign in to
+  `host` with the person's account.
 - A link that asks for a new window (`window.open`, `target="_blank"`) opens
   in the system browser when it is `http` or `https` and is dropped otherwise;
   the shell opens no window for it.

@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 
 use tauri::Url;
 
@@ -92,9 +93,17 @@ pub fn validated_deep_link(raw: &str) -> Option<String> {
 /// Where `path` really is, when that is inside `root`. Links are followed
 /// before the comparison, so a link inside the folder that points out of it is
 /// refused, like `..` steps and a neighbour whose name only starts the same.
+///
+/// A path on another drive or share is refused before anything is looked up:
+/// asking Windows about `\\host\share\x` (also written `\\?\UNC\host\...`, or
+/// `\\host@SSL\...` for WebDAV) makes it sign in to that host with the
+/// person's account, and a page chooses `path`.
 pub fn resolve_inside(path: &Path, root: &Path) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err("Only a full path can be shown.".into());
+    }
+    if !on_the_same_volume(path, root) {
+        return Err("That location is outside the workspace.".into());
     }
     let root = std::fs::canonicalize(root)
         .map_err(|e| format!("The workspace folder could not be read: {e}"))?;
@@ -104,6 +113,25 @@ pub fn resolve_inside(path: &Path, root: &Path) -> Result<PathBuf, String> {
         Ok(target)
     } else {
         Err("That location is outside the workspace.".into())
+    }
+}
+
+/// The drive or share a Windows path starts on (`C:`, `\\server\share`), as it
+/// is written. A path has none on other systems.
+fn volume_of(path: &Path) -> Option<&OsStr> {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.as_os_str()),
+        _ => None,
+    }
+}
+
+/// Whether both paths are written with the same drive or share, whatever the
+/// case of its letters. Read from the text alone: the disk is not asked.
+fn on_the_same_volume(path: &Path, root: &Path) -> bool {
+    match (volume_of(path), volume_of(root)) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -312,6 +340,46 @@ mod tests {
         assert!(resolve_inside(&run, &scratch.0.join("no-workspace"))
             .unwrap_err()
             .contains("workspace folder could not be read"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_on_another_share_or_drive_is_refused_before_anything_is_looked_up() {
+        // This workspace is not on disk: any answer but "outside" would mean
+        // the disk, or the network, was asked before the path was refused.
+        let workspace = Path::new(r"C:\bionodulo-test-no-such-folder\workspace");
+        for elsewhere in [
+            r"\\attacker.invalid\share\x",
+            r"\\ATTACKER.invalid\C$\bionodulo-test-no-such-folder\workspace\x",
+            "//attacker.invalid/share/x",
+            r"\\?\UNC\attacker.invalid\share\x",
+            r"\\.\UNC\attacker.invalid\share\x",
+            r"\\?\GLOBALROOT\Device\Mup\attacker.invalid\share\x",
+            r"\\attacker.invalid@SSL\share\x",
+            r"\\attacker.invalid@SSL@8443\DavWWWRoot\x",
+            r"\\attacker.invalid@8080\share\x",
+            r"D:\bionodulo-test-no-such-folder\workspace\x",
+        ] {
+            let refused = resolve_inside(Path::new(elsewhere), workspace).unwrap_err();
+            assert!(refused.contains("outside the workspace"), "{elsewhere}: {refused}");
+        }
+        // The workspace's own drive in the other case is no other drive: this
+        // one gets as far as the workspace folder, which is not there.
+        let refused = resolve_inside(Path::new(r"c:\bionodulo-test-no-such-folder\workspace\x"), workspace).unwrap_err();
+        assert!(refused.contains("workspace folder could not be read"), "{refused}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_or_share_is_the_same_whatever_the_case_of_its_letters() {
+        let same = |a: &str, b: &str| on_the_same_volume(Path::new(a), Path::new(b));
+        assert!(same(r"c:\Users\a", r"C:\workspace"));
+        assert!(same(r"\\WSL.LOCALHOST\bionodulo\opt\x", r"\\wsl.localhost\BioNodulo\opt\bionodulo\workspace"));
+        assert!(!same(r"\\wsl.localhost\Ubuntu\opt\x", r"\\wsl.localhost\BioNodulo\opt\bionodulo\workspace"));
+        assert!(!same(r"\\nas\home\x", r"\\nas\backup\workspace"));
+        assert!(!same(r"\\C\share\x", r"C:\workspace"));
+        assert!(!same(r"C:\workspace\x", r"\\nas\home\workspace"));
+        assert!(!same(r"C:\workspace\x", "workspace"));
     }
 
     #[test]
