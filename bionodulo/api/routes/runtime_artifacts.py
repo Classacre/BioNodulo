@@ -14,8 +14,7 @@ from bionodulo.core.config import Settings
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.paths import new_run_id
 from bionodulo.execution.checkpoints import CheckpointManifest
-from bionodulo.nodes.builtin.workflow_enhancement import PauseResumeNode
-from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+from bionodulo.execution.pause_state import PauseStateStore
 
 router = APIRouter()
 
@@ -138,21 +137,28 @@ def _read_workflow_trigger_file(path: Path) -> dict[str, Any]:
 
 def _resolve_pause_request_path(settings: Settings, body: PauseRequestResolveRequest) -> Path:
     pause_dir = _pause_requests_dir(settings).resolve()
-    if body.pause_file:
-        candidate = (settings.project_root / body.pause_file).resolve()
-    elif body.run_id and body.node_id:
-        candidate = (pause_dir / f"{body.run_id}__{body.node_id}.json").resolve()
-    elif body.node_id:
-        candidate = (pause_dir / f"{body.node_id}.json").resolve()
-    else:
-        raise HTTPException(status_code=400, detail="run_id and node_id, node_id, or pause_file is required")
+    # The names the pause node writes its requests under.
+    store = PauseStateStore(pause_dir)
+    required = "run_id and node_id, node_id, or pause_file is required"
+    try:
+        if body.pause_file:
+            candidate = (settings.project_root / body.pause_file).resolve()
+        elif body.run_id and body.node_id:
+            candidate = store.path_for(body.run_id, body.node_id).resolve()
+        elif body.node_id:
+            candidate = store.path_for("", body.node_id).resolve()
+        else:
+            raise HTTPException(status_code=400, detail=required)
+    except ValueError as exc:
+        # A node id of blanks names no request.
+        raise HTTPException(status_code=400, detail=required) from exc
 
     try:
         candidate.relative_to(pause_dir)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="pause request must be inside the workspace pause_requests directory") from exc
     if not candidate.exists() and body.run_id and body.node_id and not body.pause_file:
-        legacy_candidate = (pause_dir / f"{body.node_id}.json").resolve()
+        legacy_candidate = store.path_for("", body.node_id).resolve()
         try:
             legacy_candidate.relative_to(pause_dir)
         except ValueError as exc:
@@ -227,8 +233,8 @@ async def resolve_pause_request(state: State, body: PauseRequestResolveRequest) 
     """Persist an approve/reject decision for a workspace pause request."""
     pause_file = _resolve_pause_request_path(state.settings, body)
     try:
-        pause_request = PauseResumeNode.resolve_pause_request(
-            pause_file,
+        pause_request = PauseStateStore(pause_file.parent).resolve(
+            pause_file=pause_file,
             action=body.action,
             reviewer=body.reviewer,
             comment=body.comment,
@@ -270,6 +276,10 @@ async def evaluate_workflow_triggers(
     # same way as POST /runs when collaboration is enabled.
     if body.submit_runs:
         require_execute_permission(request, None)
+    # The runner reads its schedules through the trigger node's code, which the
+    # registry loads on first use rather than at start-up.
+    from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+
     trigger_dir = _workflow_triggers_dir(state.settings)
     errors: list[dict[str, str]] = []
     try:

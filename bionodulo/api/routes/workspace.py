@@ -73,12 +73,12 @@ async def list_workspace_files(state: State, path: str = "") -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if not target.exists():
-        raise HTTPException(status_code=404, detail=f"Path not found: \\\'{path}\\\'")
+        raise HTTPException(status_code=404, detail=f"Path not found: '{path}'")
 
     try:
         entries = await asyncio.to_thread(_list_directory, target, settings.project_root)
     except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=f"Permission denied: \\\'{path}\\\'") from exc
+        raise HTTPException(status_code=403, detail=f"Permission denied: '{path}'") from exc
 
     return {
         "path": str(target.relative_to(settings.project_root)),
@@ -145,9 +145,9 @@ async def read_file(state: State, path: str) -> Any:
     reject_sensitive_workspace_path(target, settings)
 
     if not target.exists():
-        raise HTTPException(status_code=404, detail=f"File not found: \\\'{path}\\\'")
+        raise HTTPException(status_code=404, detail=f"File not found: '{path}'")
     if not target.is_file():
-        raise HTTPException(status_code=400, detail=f"Not a file: \\\'{path}\\\'")
+        raise HTTPException(status_code=400, detail=f"Not a file: '{path}'")
 
     # Size limit: 10MB
     if target.stat().st_size > 10 * 1024 * 1024:

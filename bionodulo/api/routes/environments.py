@@ -23,7 +23,7 @@ from bionodulo.environments.store import (
 )
 from bionodulo.execution.events import INSTALL_LOG
 from bionodulo.manager.diagnostics import invalidate_host_diagnostics
-from bionodulo.manager.resolver import _resolve_workflow_async
+from bionodulo.manager.resolver import resolve_workflow_async
 from bionodulo.workflow.validation import validate_workflow
 
 router = APIRouter()
@@ -68,7 +68,7 @@ async def manager_diagnose(state: State, body: ManagerDiagnoseRequest) -> dict[s
     registry = state.registry
     settings = state.settings
     result = validate_workflow(body.workflow, registry)
-    report = await _resolve_workflow_async(
+    report = await resolve_workflow_async(
         body.workflow, registry, settings.project_root,
         env_isolation=settings.execution.env_isolation,
     )
@@ -102,7 +102,7 @@ async def manager_resolve(request: Request, state: State, body: DependencyTreeRe
     Returns required packages, environment status, and any missing nodes.
     """
     settings = state.settings
-    report = await _resolve_workflow_async(
+    report = await resolve_workflow_async(
         body.workflow, state.registry, settings.project_root,
         env_isolation=settings.execution.env_isolation,
     )

@@ -190,7 +190,7 @@ async def workflow_import(state: State, body: ImportWorkflowRequest) -> dict[str
             from bionodulo.converter.galaxy_converter import import_from_galaxy as galaxy_import
             workflow = await asyncio.to_thread(galaxy_import, content)
         else:
-            raise HTTPException(status_code=400, detail=f"Unsupported import format: \\'{source}\\'")
+            raise HTTPException(status_code=400, detail=f"Unsupported import format: '{source}'")
 
         structural = any(
             isinstance(node, dict) and node.get("meta", {}).get("import_status") == "structural_only"

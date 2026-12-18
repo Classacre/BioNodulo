@@ -43,6 +43,18 @@ def _safe_run_dir(settings: Settings, run_id: str) -> Path:
         raise HTTPException(status_code=400, detail="Invalid run id") from exc
 
 
+async def _load_run_metadata(settings: Settings, run_id: str) -> Any:
+    """The ``run_metadata.json`` a finished run left: 404 when there is none, 500 when it cannot be read."""
+    meta_path = _safe_run_dir(settings, run_id) / "run_metadata.json"
+    if not meta_path.exists():
+        raise HTTPException(status_code=404, detail=f"Run metadata not found: '{run_id}'")
+    try:
+        return json.loads(await asyncio.to_thread(meta_path.read_text, encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("Could not read run metadata for %s: %s", run_id, exc)
+        raise HTTPException(status_code=500, detail="Could not read run metadata") from exc
+
+
 def _read_log_tail(log_path: Path, max_bytes: int) -> tuple[str, bool]:
     """Read at most *max_bytes* from the end of a log file.
 
@@ -419,16 +431,7 @@ async def get_run_report(state: State, run_id: str) -> PlainTextResponse:
     """Render the provenance HTML execution report for a finished run."""
     from bionodulo.provenance import generate_execution_report
 
-    settings = state.settings
-    run_dir = _safe_run_dir(settings, run_id)
-    meta_path = run_dir / "run_metadata.json"
-    if not meta_path.exists():
-        raise HTTPException(status_code=404, detail=f"Run metadata not found: '{run_id}'")
-    try:
-        run_metadata = json.loads(await asyncio.to_thread(meta_path.read_text, encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("Could not read run metadata for %s: %s", run_id, exc)
-        raise HTTPException(status_code=500, detail="Could not read run metadata") from exc
+    run_metadata = await _load_run_metadata(state.settings, run_id)
 
     html_text = generate_execution_report(run_metadata, include_artifacts=True)
     return PlainTextResponse(html_text, media_type="text/html; charset=utf-8")
@@ -450,16 +453,7 @@ async def get_run_manifest(state: State, run_id: str) -> JSONResponse:
     """Return the JSON provenance manifest for a finished run."""
     from bionodulo.provenance import generate_provenance_report
 
-    settings = state.settings
-    run_dir = _safe_run_dir(settings, run_id)
-    meta_path = run_dir / "run_metadata.json"
-    if not meta_path.exists():
-        raise HTTPException(status_code=404, detail=f"Run metadata not found: '{run_id}'")
-    try:
-        run_metadata = json.loads(await asyncio.to_thread(meta_path.read_text, encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("Could not read run metadata for %s: %s", run_id, exc)
-        raise HTTPException(status_code=500, detail="Could not read run metadata") from exc
+    run_metadata = await _load_run_metadata(state.settings, run_id)
 
     workflow: dict[str, Any] = {}
     node_results: dict[str, dict[str, Any]] = {}
