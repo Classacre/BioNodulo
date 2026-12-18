@@ -14,6 +14,7 @@ first check: the libraries they import are provisioned per workflow.
 from __future__ import annotations
 
 import ast
+import functools
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -74,13 +75,16 @@ def _python_files(*roots: Path) -> Iterator[Path]:
             yield from sorted(root.rglob("*.py"))
 
 
-def _imported_modules(path: Path) -> Iterator[str]:
+# Parsing the whole package (about 2,000 files) once serves every test here.
+@functools.cache
+def _imported_modules(path: Path) -> tuple[str, ...]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    modules: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            yield from (alias.name for alias in node.names)
+            modules.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            yield node.module
+            modules.append(node.module)
         elif (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
@@ -89,7 +93,8 @@ def _imported_modules(path: Path) -> Iterator[str]:
             and isinstance(node.args[0], ast.Constant)
             and isinstance(node.args[0].value, str)
         ):
-            yield node.args[0].value
+            modules.append(node.args[0].value)
+    return tuple(modules)
 
 
 def _third_party(module: str) -> bool:
