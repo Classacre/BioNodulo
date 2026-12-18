@@ -59,7 +59,6 @@ function workflow(partial: Partial<Workflow> = {}): Workflow {
     description: partial.description ?? '',
     nodes: partial.nodes ?? [],
     edges: partial.edges ?? [],
-    groups: partial.groups ?? [],
     outputs: partial.outputs ?? {},
     environment: partial.environment,
     dependencies: partial.dependencies,

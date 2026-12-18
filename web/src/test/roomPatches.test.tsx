@@ -149,7 +149,7 @@ function editorInRoom(start: Workflow, known: Partial<RoomHost> = {}) {
   const receive = (update: Uint8Array) => Y.applyUpdate(doc, update, 'remote');
   // What this editor writes into its room, entry by entry, for its own edits.
   const written: string[] = [];
-  for (const kind of ['nodes', 'edges', 'groups', 'comments', 'meta']) {
+  for (const kind of ['nodes', 'edges', 'comments', 'meta']) {
     doc.getMap(kind).observe(event => {
       if (event.transaction.origin === 'local') written.push(...Array.from(event.changes.keys.keys()).map(key => `${kind}:${key}`));
     });
@@ -491,6 +491,41 @@ describe('undo of an assistant Apply inside a room', () => {
     act(() => api.current!.history.redo());
     expect(api.current!.activeWorkflow.nodes.map(item => item.id)).toEqual(['qc', 'trim']);
     expect(roomIds()).toEqual(['qc', 'trim']);
+    view.unmount();
+  });
+});
+
+describe('a viewer of a room', () => {
+  beforeEach(() => {
+    transport.COLLAB_TRANSPORT = 'local';
+    localStorage.clear();
+    workflowDocuments.reset();
+    connection.state = connection.closed;
+    store.set(cloudConfigAtom, localEditor);
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined: { workflowId: 'wf', role: 'viewer' } });
+    store.set(collabRequestsAtom, []);
+    store.set(authUserAtom, { id: 'user-1', name: 'Ada', color: '#123456' });
+    store.set(showAuthDialogAtom, false);
+    store.set(requestedWorkflowIdAtom, null);
+  });
+  afterEach(() => {
+    act(() => dismissCollab());
+    store.set(cloudConfigAtom, null);
+  });
+
+  it('writes no whole new content into the room: the room keeps what it holds', async () => {
+    localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({ workflows: [workflow('wf', 'Shared', [step('qc', 0)])], activeIndex: 0 }));
+    const api: { current: Editor | null } = { current: null };
+    const view = render(<EditorWithRoom api={api} />);
+    const docs = connection.docs as RoomDocs;
+    const doc = docs.open('wf', () => new Y.Doc());
+    workflowToDoc(workflow('wf', 'Shared', [step('qc', 0)]), doc);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    await waitFor(() => expect(docs.get('wf')?.sync?.bound).toBe(true));
+    expect(collabRoom.current?.canWrite()).toBe(false);
+
+    act(() => collabRoom.current?.replaceWorkflow(workflow('wf', 'Shared', [step('qc', 0), step('trim', 300)])));
+    expect(Array.from(doc.getMap('nodes').keys())).toEqual(['qc']);
     view.unmount();
   });
 });

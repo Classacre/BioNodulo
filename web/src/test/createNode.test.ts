@@ -136,7 +136,7 @@ describe('selecting a new node', () => {
 describe('addNodesToActiveWorkflow', () => {
   function graph(): Workflow {
     return {
-      id: 'wf', name: 'Adds', app: 'bionodulo', version: '2.0', groups: [], outputs: {},
+      id: 'wf', name: 'Adds', app: 'bionodulo', version: '2.0', outputs: {},
       nodes: [{ id: 'reads', type: 'input_fastq', position: [0, 0], params: {} }],
       edges: [],
     };

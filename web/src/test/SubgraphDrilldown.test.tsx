@@ -37,7 +37,6 @@ function makeWorkflow() {
         edges: [
           { id: 'e-xy', from: { node: 'innerX', output: 'result' }, to: { node: 'innerY', input: 'data' } },
         ],
-        groups: [],
         outputs: {},
       },
       input_ports: [{ name: 'in__innerX__data', type: 'ANY', innerNodeId: 'innerX', innerSlot: 'data' }],

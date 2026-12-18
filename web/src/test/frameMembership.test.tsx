@@ -148,7 +148,7 @@ const AppCanvas = forwardRef<AppHandle, { initial: Workflow }>(function AppCanva
 
 let workflowCount = 0;
 const workflowOf = (nodes: WorkflowNode[]): Workflow => ({
-  id: `frames-${(workflowCount += 1)}`, name: 'Frames', app: 'bionodulo', version: '2.0', groups: [], outputs: {}, nodes, edges: [],
+  id: `frames-${(workflowCount += 1)}`, name: 'Frames', app: 'bionodulo', version: '2.0', outputs: {}, nodes, edges: [],
 });
 
 async function mountCanvas(nodes: WorkflowNode[]): Promise<RefObject<AppHandle>> {

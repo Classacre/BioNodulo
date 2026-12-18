@@ -86,7 +86,6 @@ function makeHarness(fetchImpl: typeof fetch, signedIn = false): Harness {
     description: '',
     nodes: [],
     edges: [],
-    groups: [],
     outputs: {},
     parameters: [],
   };

@@ -6,7 +6,7 @@ import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { Workflow } from '../types';
 
 function workflow(id: string): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes: [], edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes: [], edges: [], outputs: {}, parameters: [] };
 }
 
 function seedLocalTabs(ids: string[], activeIndex: number) {

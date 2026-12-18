@@ -9,7 +9,7 @@ import type { RunRecord, Workflow } from '../types';
 const store = getDefaultStore();
 
 const workflow: Workflow = {
-  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', groups: [], edges: [], nodes: [],
+  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', edges: [], nodes: [],
 };
 
 function Title({ name, unsaved }: { name: string; unsaved: boolean }) {

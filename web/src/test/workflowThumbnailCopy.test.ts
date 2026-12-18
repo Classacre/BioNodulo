@@ -8,7 +8,6 @@ const emptyWorkflow: Workflow = {
   description: '',
   nodes: [],
   edges: [],
-  groups: [],
   outputs: {},
 };
 

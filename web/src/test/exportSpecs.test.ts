@@ -26,7 +26,7 @@ const {
 const fixture: Workflow = {
   id: 'wf-qc', version: '2.0', app: 'bionodulo', name: 'My QC flow', description: '',
   nodes: [{ id: 'fastqc_1', type: 'fastqc', position: [0, 0], params: { threads: 2 } }],
-  edges: [], groups: [], outputs: {}, parameters: [],
+  edges: [], outputs: {}, parameters: [],
 };
 
 beforeEach(() => {

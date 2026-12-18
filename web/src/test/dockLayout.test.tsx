@@ -859,7 +859,7 @@ describe('the panel dock', () => {
 });
 
 describe('the right dock', () => {
-  const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes: [], edges: [], groups: [] };
+  const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes: [], edges: [] };
   const props = (): Omit<RightDockProps, 'dock' | 'assistantKept'> => ({
     runs: {} as RightDockProps['runs'],
     comments: { comments: [], currentUser: { id: 'u', name: 'U', color: '#000' }, focusNode: vi.fn() } as unknown as RightDockProps['comments'],
@@ -993,7 +993,7 @@ describe('the assistant\'s width', () => {
         assistantKept={layout.assistantKept}
         runs={{} as RightDockProps['runs']}
         comments={{} as RightDockProps['comments']}
-        workflow={{ id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes: [], edges: [], groups: [] }}
+        workflow={{ id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes: [], edges: [] }}
         applyWorkflow={vi.fn()}
         aiDrawerRef={aiDrawerRef}
       />

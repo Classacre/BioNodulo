@@ -146,8 +146,6 @@ def _normalize_workflow(workflow: dict[str, Any], workflow_id: str | None = None
         wf["nodes"] = list(nodes.values()) if isinstance(nodes, dict) else []
     if not isinstance(wf.get("edges"), list):
         wf["edges"] = []
-    if not isinstance(wf.get("groups"), list):
-        wf["groups"] = []
     if not isinstance(wf.get("outputs"), dict):
         wf["outputs"] = {}
     return wf
@@ -392,7 +390,7 @@ def _get_workflow_summary(ctx: ToolContext, full: bool | None = False, **kwargs:
         "description": wf.get("description", ""),
         "node_count": len(nodes),
         "edge_count": len(edges),
-        "group_count": len(wf.get("groups") or []),
+        "group_count": _frame_count(nodes),
         "node_type_counts": node_types,
         "nodes": node_list,
     }
@@ -817,10 +815,32 @@ def _set_workflow_description(ctx: ToolContext, description: str, **kwargs: Any)
 
 
 # ---------------------------------------------------------------------------
-# Compositional tools: groups, notes, templates, subgraphs, flow control
+# Compositional tools: frames, notes, templates, subgraphs, flow control
 # ---------------------------------------------------------------------------
 
-_GROUP_PADDING = 60.0
+# A frame drawn around nodes, as the canvas draws one around a selection
+# (web/src/components/canvas/model/layout.ts): the room it leaves around its
+# nodes and above them for its title. A node's size is the one it was given,
+# else the canvas's default width and the height of a node with a few fields.
+_FRAME_PADDING = 30.0
+_FRAME_HEADER = 26.0
+_NODE_DEFAULT_SIZE = (220.0, 120.0)
+_NOTE_DEFAULT_WIDTH = 260.0
+
+
+def _frame_count(nodes: list[Any]) -> int:
+    """How many frames (nodes of type ``group``) a workflow level holds."""
+    return sum(1 for node in nodes if isinstance(node, dict) and node.get("type") == "group")
+
+
+def _node_size(node: dict[str, Any]) -> tuple[float, float]:
+    ui = node.get("ui") if isinstance(node.get("ui"), dict) else {}
+    default_width = _NOTE_DEFAULT_WIDTH if node.get("type") == "note" else _NODE_DEFAULT_SIZE[0]
+    sizes = []
+    for key, default in (("width", default_width), ("height", _NODE_DEFAULT_SIZE[1])):
+        value = ui.get(key)
+        sizes.append(float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else default)
+    return sizes[0], sizes[1]
 
 
 def _slugify(value: str) -> str:
@@ -911,41 +931,60 @@ def _add_group(
     color: str | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Add a visual group rectangle computed from the included nodes' bbox."""
+    """Draw a frame (a node of type ``group``) around the named nodes, which it then holds.
+
+    The frame is as large as the nodes' boxes with the padding the canvas
+    gives a frame made around a selection; ``position`` puts its top-left
+    corner elsewhere, and the frame still reaches the right and bottom edges
+    of every node. A frame holds no other frame, as on the canvas.
+    """
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
     ids = [str(nid) for nid in (node_ids or [])]
     if not name or not str(name).strip():
         return {"error": "Group name must not be empty."}
     if not ids:
         return {"error": "Provide at least one node ID to group."}
-    known = {node.get("id") for node in wf["nodes"] if isinstance(node, dict)}
-    missing = [nid for nid in ids if nid not in known]
+    by_id = {node.get("id"): node for node in wf["nodes"] if isinstance(node, dict)}
+    missing = [nid for nid in ids if nid not in by_id]
     if missing:
         return {"error": f"Unknown node IDs: {', '.join(missing)}"}
+    frames = [nid for nid in ids if by_id[nid].get("type") == "group"]
+    if frames:
+        return {"error": f"A frame cannot hold another frame: {', '.join(frames)}"}
 
-    positions = [pos for node in wf["nodes"] if node.get("id") in ids for pos in [_node_position(node)] if pos]
-    xs = [pos[0] for pos in positions] or [0.0]
-    ys = [pos[1] for pos in positions] or [0.0]
-    width = max(xs) - min(xs) + 2 * _GROUP_PADDING
-    height = max(ys) - min(ys) + 2 * _GROUP_PADDING
+    boxes = []
+    for nid in ids:
+        pos = _node_position(by_id[nid]) or [0.0, 0.0]
+        width, height = _node_size(by_id[nid])
+        boxes.append((pos[0], pos[1], pos[0] + width, pos[1] + height))
+    left = min(box[0] for box in boxes) - _FRAME_PADDING
+    top = min(box[1] for box in boxes) - _FRAME_PADDING - _FRAME_HEADER
+    right = max(box[2] for box in boxes) + _FRAME_PADDING
+    bottom = max(box[3] for box in boxes) + _FRAME_PADDING
     if position and len(position) >= 2:
-        top_left = [float(position[0]), float(position[1])]
-    else:
-        top_left = [min(xs) - _GROUP_PADDING, min(ys) - _GROUP_PADDING]
+        left, top = float(position[0]), float(position[1])
+        right = max(right, left)
+        bottom = max(bottom, top)
 
-    group = {
+    frame = {
         "id": _new_id("group"),
-        "name": str(name),
-        "position": top_left,
-        "width": width,
-        "height": height,
-        "node_ids": ids,
-        "color": color or "#6366f1",
-        "collapsed": False,
+        "type": "group",
+        "position": [round(left), round(top)],
+        "params": {},
+        "ui": {
+            "title": str(name),
+            "color": color or "#6366f1",
+            "width": round(right - left),
+            "height": round(bottom - top),
+        },
     }
-    wf["groups"].append(group)
+    # A parent comes before the nodes in it.
+    wf["nodes"] = [frame] + [
+        {**node, "parentId": frame["id"]} if isinstance(node, dict) and node.get("id") in ids else node
+        for node in wf["nodes"]
+    ]
     ctx.workflow = wf
-    return {"workflow": wf, "added_group": group}
+    return {"workflow": wf, "added_group": frame}
 
 
 def _add_note(ctx: ToolContext, text: str, position: list[float] | None = None, **kwargs: Any) -> dict[str, Any]:
@@ -1021,7 +1060,7 @@ def _save_as_template(
         "path": str(path),
         "category": template["category"],
         "node_count": len(template.get("nodes", [])),
-        "group_count": len(template.get("groups", [])),
+        "group_count": _frame_count(template.get("nodes", [])),
         "note": (
             "The template is now available to load_template and add_subgraph_instance."
             + ("" if slug == requested else
@@ -1030,32 +1069,11 @@ def _save_as_template(
     }
 
 
-def _split_groups_for_extraction(
-    wf: dict[str, Any],
-    selected: set[str],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Split groups into (inner, outer): inner groups cover only selected nodes.
-
-    Mirrors the web canvas rule — a group moves into the subgraph when every
-    node inside its bounding box is part of the selection.
-    """
-    inner: list[dict[str, Any]] = []
-    outer: list[dict[str, Any]] = []
-    for group in wf.get("groups") or []:
-        try:
-            gx, gy = float(group["position"][0]), float(group["position"][1])
-            gx2 = gx + float(group.get("width", 0))
-            gy2 = gy + float(group.get("height", 0))
-        except (KeyError, TypeError, ValueError, IndexError):
-            outer.append(group)
-            continue
-        covered = [
-            node.get("id")
-            for node in wf["nodes"]
-            if (pos := _node_position(node)) and gx <= pos[0] <= gx2 and gy <= pos[1] <= gy2
-        ]
-        (inner if covered and all(nid in selected for nid in covered) else outer).append(group)
-    return inner, outer
+def _outside_frame(node: dict[str, Any], frames: set[str]) -> dict[str, Any]:
+    """*node* out of its frame when that frame is not among *frames* (it stays on the other level)."""
+    if node.get("parentId") is None or node.get("parentId") in frames:
+        return node
+    return {key: value for key, value in node.items() if key != "parentId"}
 
 
 def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs: Any) -> dict[str, Any]:
@@ -1063,8 +1081,9 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
 
     Follows the same pattern as ``web/src/utils/subgraph.ts``: edges entering
     or leaving the selection become ports named ``in__<node>__<slot>`` /
-    ``out__<node>__<slot>``, inner edges/groups move into the embedded
-    workflow, and the parent's external edges are rewired onto the new node.
+    ``out__<node>__<slot>``, inner edges move into the embedded workflow
+    (a frame with the nodes, each node keeping its frame only where the frame
+    moves too), and the parent's external edges are rewired onto the new node.
     """
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
     selected = [str(nid) for nid in (node_ids or [])]
@@ -1124,15 +1143,14 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
         if (edge.get("from") or {}).get("node") in selected_set
         and (edge.get("to") or {}).get("node") in selected_set
     ]
-    inner_groups, outer_groups = _split_groups_for_extraction(wf, selected_set)
+    selected_frames = {nid for nid in selected if nodes_by_id[nid].get("type") == "group"}
     inner_workflow = {
         "version": "2.0",
         "app": "bionodulo",
         "name": str(name),
         "description": "",
-        "nodes": [copy.deepcopy(nodes_by_id[nid]) for nid in selected],
+        "nodes": [_outside_frame(copy.deepcopy(nodes_by_id[nid]), selected_frames) for nid in selected],
         "edges": inner_edges,
-        "groups": inner_groups,
         "outputs": {},
     }
 
@@ -1182,10 +1200,14 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
         else:
             new_edges.append(copy.deepcopy(edge))
 
-    wf["nodes"] = [node for node in wf["nodes"] if node.get("id") not in selected_set]
+    staying_frames = {
+        node.get("id") for node in wf["nodes"] if node.get("type") == "group" and node.get("id") not in selected_set
+    }
+    wf["nodes"] = [
+        _outside_frame(node, staying_frames) for node in wf["nodes"] if node.get("id") not in selected_set
+    ]
     wf["nodes"].append(subgraph_node)
     wf["edges"] = new_edges
-    wf["groups"] = outer_groups
     ctx.workflow = wf
     return {
         "workflow": wf,
@@ -3111,10 +3133,10 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ToolDefinition("set_workflow_description", "Set the workflow description.", [ToolParameter("description", "string", "New workflow description")], _set_workflow_description, mutates=True),
     ToolDefinition(
         "add_group",
-        "Add a visual group rectangle around related nodes to organize the canvas. The bounding box is computed from the included nodes' positions.",
+        "Draw a frame (a node of type 'group') around related nodes to organize the canvas; the frame holds them and moves with them. It is sized to the nodes' boxes. Frames never execute.",
         [
-            ToolParameter("name", "string", "Group label"),
-            ToolParameter("node_ids", "array", "Node IDs to include in the group"),
+            ToolParameter("name", "string", "Frame title"),
+            ToolParameter("node_ids", "array", "IDs of the nodes the frame holds (no frames)"),
             ToolParameter("position", "array", "Optional [x, y] top-left override", required=False, default=None),
             ToolParameter("color", "string", "Optional hex color", required=False, default=None),
         ],
@@ -3133,7 +3155,7 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "save_as_template",
-        "Save the workflow as the user has applied it (including its groups and outputs) as a new reusable JSON template in the templates directory. Refused while this chat has drafted changes the user has not applied. An existing template is never replaced: a name already taken gets a numbered id. The saved template is immediately available to load_template and add_subgraph_instance.",
+        "Save the workflow as the user has applied it (including its frames and outputs) as a new reusable JSON template in the templates directory. Refused while this chat has drafted changes the user has not applied. An existing template is never replaced: a name already taken gets a numbered id. The saved template is immediately available to load_template and add_subgraph_instance.",
         [
             ToolParameter("name", "string", "Template name"),
             ToolParameter("description", "string", "What the template does"),

@@ -11,7 +11,7 @@ vi.mock('../../state/dialogs', () => ({ promptDialog: asked.answer }));
 
 const t = ((key: string) => key) as unknown as TFunction;
 const workflow: Workflow = {
-  id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', groups: [],
+  id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '',
   nodes: ['a', 'b', 'c'].map(id => ({ id, type: 'fastqc', position: [0, 0] as [number, number], params: {} })),
   edges: [
     { id: 'ab', from: { node: 'a', output: 'out' }, to: { node: 'b', input: 'in' } },

@@ -29,7 +29,7 @@ vi.mock('../features/workflow/saveState', async importOriginal => {
 const step = (id: string, threads: number): WorkflowNode => ({ id, type: 'string_primitive', position: [0, 0], params: { value: String(threads) } });
 const open: Workflow = {
   id: 'wf-renders', version: '2.0', app: 'bionodulo', name: 'Renders', description: '',
-  nodes: [step('first', 1), step('second', 2)], edges: [], groups: [], outputs: {}, parameters: [],
+  nodes: [step('first', 1), step('second', 2)], edges: [], outputs: {}, parameters: [],
 };
 
 const replies: Record<string, unknown> = {

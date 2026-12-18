@@ -3,6 +3,7 @@ import { workflowDefinition } from '../../api/website';
 import i18n from '../../i18n';
 import { usableEdges, withEdgeIds } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
+import { framesFromLegacyGroups } from './legacyGroups';
 import { normalizeWorkflowPortAliases } from '../../utils/workflowPortCompatibility';
 
 /** A workflow held open in a tab. Every entry path assigns it an id. */
@@ -13,7 +14,8 @@ function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boole
 }
 
 /**
- * Bring a workflow into the shape every tab holds. A workflow that already has
+ * Bring a workflow into the shape every tab holds, the frames an older build
+ * listed as groups included (legacyGroups.ts). A workflow that already has
  * that shape comes back as the same object, and unchanged nodes and edges keep
  * their arrays, so an edit elsewhere does not invalidate every memo keyed on
  * them.
@@ -25,13 +27,14 @@ export function normalizeWorkflow(wf: Workflow): OpenWorkflow {
   const edges = withEdgeIds(usableEdges(wf));
   const parameters = Array.isArray(wf.parameters) ? wf.parameters : [];
   const unchanged = id === wf.id && nodes === wf.nodes && edges === wf.edges && parameters === wf.parameters;
-  return normalizeWorkflowPortAliases<OpenWorkflow>(unchanged ? wf as OpenWorkflow : { ...wf, id, nodes, edges, parameters });
+  const shaped = framesFromLegacyGroups(unchanged ? wf as OpenWorkflow : { ...wf, id, nodes, edges, parameters });
+  return normalizeWorkflowPortAliases<OpenWorkflow>(shaped);
 }
 
 export function emptyWorkflow(): OpenWorkflow {
   return {
     id: createWorkflowId(), version: '2.0', app: 'bionodulo', name: i18n.t('common.untitled'), description: '',
-    nodes: [], edges: [], groups: [], outputs: {}, parameters: [],
+    nodes: [], edges: [], outputs: {}, parameters: [],
   };
 }
 
@@ -77,7 +80,7 @@ export function workflowSaveKey(wf: Workflow): string {
  */
 export function isSubstantiveDraft(wf: Workflow): boolean {
   const holds = (value: object | undefined) => Boolean(value) && Object.keys(value!).length > 0;
-  return Boolean(wf.cloudPending || wf.nodes?.length || wf.edges?.length || wf.groups?.length
+  return Boolean(wf.cloudPending || wf.nodes?.length || wf.edges?.length
     || wf.parameters?.length || wf.comments?.length || holds(wf.environment) || holds(wf.dependencies)
     || holds(wf.outputs) || wf.description?.trim() || wf.name !== i18n.t('common.untitled'));
 }

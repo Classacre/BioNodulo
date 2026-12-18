@@ -37,7 +37,7 @@ const session = () => store.get(collabSessionAtom);
 const toasts = () => getNotificationsSnapshot().map(toast => ({ tone: toast.tone, title: toast.title, message: toast.message }));
 
 function workflow(id = 'wf-open'): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name: 'Open', description: '', nodes: [], edges: [], groups: [], outputs: {} };
+  return { id, version: '2.0', app: 'bionodulo', name: 'Open', description: '', nodes: [], edges: [], outputs: {} };
 }
 
 /** The editor around the session: one tab on screen. */

@@ -49,7 +49,7 @@ const workflow: Workflow = {
     { id: 'b', type: 'bwa', position: [0, 0], params: { threads: 2 } },
     { id: 'c', type: 'bwa', position: [0, 0], params: { threads: 2 } },
   ],
-  edges: [], groups: [],
+  edges: [],
 };
 
 /** The modal ModalHost shows, as it reads it. */
@@ -163,7 +163,7 @@ describe('useRestoreVersion', () => {
 
   it('replaces the graph and hands the result to the open room', () => {
     const replaceWorkflow = vi.fn();
-    collabRoom.current = { replaceWorkflow } as unknown as CollabRoomSync;
+    collabRoom.current = { replaceWorkflow, canWrite: () => true } as unknown as CollabRoomSync;
     const updateWorkflow = vi.fn();
     const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
 
@@ -175,6 +175,34 @@ describe('useRestoreVersion', () => {
     expect(restored.id).toBe('wf');
     expect(restored.nodes.map(node => node.id)).toEqual(['a']);
     expect(replaceWorkflow).toHaveBeenCalledWith(restored);
+  });
+
+  it('refuses a viewer, who may not change the room, and says why', () => {
+    dismissAllNotifications();
+    const replaceWorkflow = vi.fn();
+    collabRoom.current = { replaceWorkflow, canWrite: () => false } as unknown as CollabRoomSync;
+    const updateWorkflow = vi.fn();
+    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
+    result.current({ nodes: { a: workflow.nodes[0] }, edges: [] });
+    expect(updateWorkflow).not.toHaveBeenCalled();
+    expect(replaceWorkflow).not.toHaveBeenCalled();
+    expect(getNotificationsSnapshot().map(item => item.title)).toEqual([
+      'You joined as a viewer: only an editor can restore a version.',
+    ]);
+    dismissAllNotifications();
+  });
+
+  it('restores the groups of a version an older editor saved as frames', () => {
+    const updateWorkflow = vi.fn();
+    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
+    result.current({
+      nodes: { a: { ...workflow.nodes[0], position: [20, 60] } }, edges: [],
+      groups: { g: { id: 'g', name: 'Older frame', position: [0, 0], width: 400, height: 300, color: '#22c55e', collapsed: false } },
+    });
+    const restored = updateWorkflow.mock.calls[0][0] as Workflow;
+    expect('groups' in restored).toBe(false);
+    expect(restored.nodes.map(node => [node.id, node.type, node.parentId])).toEqual([['g', 'group', undefined], ['a', workflow.nodes[0].type, 'g']]);
+    expect(restored.nodes[0].ui).toMatchObject({ title: 'Older frame', color: '#22c55e' });
   });
 
   it('restores into the tab alone when no room is open', () => {

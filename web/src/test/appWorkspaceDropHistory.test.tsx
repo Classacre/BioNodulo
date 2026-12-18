@@ -19,7 +19,7 @@ const inputFile = {
 } as unknown as ObjectInfo;
 
 function graph(): Workflow {
-  return { id: 'paste', name: 'Paste', app: 'bionodulo', version: '2.0', groups: [], outputs: {},
+  return { id: 'paste', name: 'Paste', app: 'bionodulo', version: '2.0', outputs: {},
     nodes: [{ id: 'kept', type: 'debug', position: [0, 0], params: {} }], edges: [] };
 }
 

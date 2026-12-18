@@ -32,12 +32,19 @@ def test_each_part_of_the_workflow_is_read_with_the_names_a_saved_document_uses(
 
 
 def test_a_field_the_editor_omits_from_the_contract_s_document_is_not_returned() -> None:
-    narrowed = SOURCE.replace("    groups: WorkflowGroup[];\n", "")
-    assert narrowed != SOURCE
-
+    # A saved document may still hold the groups older editors wrote; the editor
+    # reads them as frame nodes and its own model has no such field.
     assert "groups" in set(contract.Workflow.model_fields)
-    assert "groups" not in editor_workflow_fields(source=narrowed)
-    assert {"nodes", "edges"} <= editor_workflow_fields(source=narrowed)
+    assert "groups" not in editor_workflow_fields()
+    assert {"nodes", "edges"} <= editor_workflow_fields()
+
+    source = (
+        "import type { Workflow as WorkflowDocument } from '@bionodulo/contract';\n"
+        "export type Workflow = Omit<WorkflowDocument, 'groups' | 'outputs'>;\n"
+    )
+    fields = editor_workflow_fields(source=source)
+    assert not {"groups", "outputs"} & fields
+    assert {"nodes", "edges"} <= fields
 
 
 def test_a_field_only_picked_is_returned_and_one_the_editor_adds_is_returned() -> None:

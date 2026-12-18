@@ -14,7 +14,7 @@ import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
 const workflow: Workflow = {
   id: 'wf-validate', version: '2.0', app: 'bionodulo', name: 'Validate me', description: '',
-  nodes: [], edges: [], groups: [], outputs: {},
+  nodes: [], edges: [], outputs: {},
 };
 
 function deferred<T>() {

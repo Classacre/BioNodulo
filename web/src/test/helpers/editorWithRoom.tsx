@@ -24,10 +24,9 @@ export function EditorWithRoom({ api }: { api: { current: Editor | null } }) {
     apply: state => {
       collabRoom.current?.onNodesChanged(state.nodes);
       collabRoom.current?.onEdgesChanged(state.edges);
-      collabRoom.current?.onGroupsChanged(state.groups);
       collabRoom.current?.onParametersChanged(state.parameters);
       latest.current.editWorkflow(latest.current.activeIndex, {
-        nodes: state.nodes, edges: state.edges, groups: state.groups, parameters: state.parameters,
+        nodes: state.nodes, edges: state.edges, parameters: state.parameters,
       });
     },
   });

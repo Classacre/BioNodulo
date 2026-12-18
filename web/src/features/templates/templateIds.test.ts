@@ -4,7 +4,7 @@ import { remapTemplateWorkflow } from './templateIds';
 
 function template(): Workflow {
   return {
-    id: 'template', name: 'Template', app: 'bionodulo', version: '2.0', groups: [], parameters: [],
+    id: 'template', name: 'Template', app: 'bionodulo', version: '2.0', parameters: [],
     nodes: [
       { id: 'reads', type: 'input_fastq', position: [40, 60], params: {}, parentId: 'phase' },
       { id: 'phase', type: 'group', position: [0, 0], params: {}, ui: { title: 'Phase', width: 600, height: 400 } },

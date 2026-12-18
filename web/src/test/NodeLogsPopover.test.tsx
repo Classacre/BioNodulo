@@ -97,7 +97,7 @@ describe('NodeLogsPopover', () => {
       run_id, workflow_id, status: 'completed', workflow_name: run_id, node_statuses: [], node_outputs: {},
       execution_plan: [], previews: {}, artifacts: {},
     });
-    const open = { id: 'wf-open', name: 'Open', version: '2.0', app: 'bionodulo', nodes: [], edges: [], groups: [] } as unknown as Workflow;
+    const open = { id: 'wf-open', name: 'Open', version: '2.0', app: 'bionodulo', nodes: [], edges: [] } as unknown as Workflow;
     renderWith([
       entry('node-a', 'own run line', 'info', 'run-own', '2026-08-02T11:00:00.000Z'),
       entry('node-a', 'imported copy line', 'info', 'run-copy', '2026-08-02T12:00:00.000Z'),

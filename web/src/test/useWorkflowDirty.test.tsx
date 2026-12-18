@@ -15,7 +15,7 @@ function node(id: string): WorkflowNode {
 }
 
 function workflow(id: string, nodes: WorkflowNode[] = []): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes, edges: [], outputs: {}, parameters: [] };
 }
 
 function seed(ids: string[], activeIndex = 0) {
@@ -34,7 +34,7 @@ function editor() {
     const history = useOwnedWorkflowHistory({
       owner: 'local', documentId: tabs.activeWorkflow.id, workflow: tabs.activeWorkflow, getViewport: () => undefined,
       apply: value => tabs.updateWorkflow(tabs.activeIndex, {
-        nodes: value.nodes, edges: value.edges, groups: value.groups, parameters: value.parameters,
+        nodes: value.nodes, edges: value.edges, parameters: value.parameters,
       }),
     });
     // An edit made on the canvas: queued for history, then written to the tab.
@@ -65,6 +65,19 @@ describe('unsaved changes of a local tab', () => {
     expect(dirty(result)).toEqual(['a']);
     act(() => result.current.edit([]));
     expect(dirty(result)).toEqual(['a', 'b']);
+  });
+
+  it('are none in a tab an older build stored with its frames as groups: opened, they are frames, and there is nothing to undo', () => {
+    localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({ version: 1, activeIndex: 0, workflows: [
+      { ...workflow('framed', [{ ...node('inside'), position: [20, 60] }]),
+        groups: [{ id: 'g', name: 'Older', position: [0, 0], width: 400, height: 300, color: '#fff', collapsed: false }] },
+      { ...workflow('listless', [node('x')]), groups: [] },
+    ] }));
+    const { result } = editor();
+    expect(result.current.activeWorkflow.nodes.map(item => [item.id, item.parentId])).toEqual([['g', undefined], ['inside', 'g']]);
+    expect(result.current.workflows.every(wf => !('groups' in wf))).toBe(true);
+    expect(dirty(result)).toEqual([]);
+    expect(result.current.history.canUndo()).toBe(false);
   });
 
   it('are gone when the workflow is back in its saved state', () => {

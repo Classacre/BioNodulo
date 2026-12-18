@@ -283,7 +283,6 @@ describe('VersionHistory i18n', () => {
       .mockResolvedValueOnce({
         nodes: { added: [], removed: [], modified: [] },
         edges: { added: [], removed: [], modified: [] },
-        groups: { added: [], removed: [], modified: [] },
         meta_changes: {},
       });
 

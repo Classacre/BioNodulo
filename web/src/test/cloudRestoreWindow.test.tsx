@@ -41,7 +41,7 @@ function workflow(id: string, name: string, nodeIds: string[] = []): OpenWorkflo
   return normalizeWorkflow({
     id, version: '2.0', app: 'bionodulo', name, description: '',
     nodes: nodeIds.map(nodeId => ({ id: nodeId, type: 'bwa_mem', position: [0, 0], params: {} })),
-    edges: [], groups: [], outputs: {}, parameters: [],
+    edges: [], outputs: {}, parameters: [],
   });
 }
 
@@ -381,7 +381,7 @@ describe('an assistant change applied to a hosted tab', () => {
       const history = useOwnedWorkflowHistory({
         owner: 'team-a', documentId: tabs.activeWorkflow.id, workflow: tabs.activeWorkflow, getViewport: () => undefined,
         apply: value => tabs.updateWorkflow(tabs.activeIndex, {
-          nodes: value.nodes, edges: value.edges, groups: value.groups, parameters: value.parameters,
+          nodes: value.nodes, edges: value.edges, parameters: value.parameters,
         }),
       });
       return { ...tabs, history };

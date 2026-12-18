@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { VersionDiffResult } from '../collab/types';
 
-const populatedDiff: VersionDiffResult = {
+// The engine also names what changed in the map an older editor kept a room's
+// groups in. Read, those groups are frames among the nodes: the dialog lists
+// no groups of their own.
+const populatedDiff = {
   nodes: {
     added: ['node-added'],
     removed: ['node-removed'],
@@ -22,12 +25,11 @@ const populatedDiff: VersionDiffResult = {
   meta_changes: {
     name: { before: 'Old', after: 'New' },
   },
-};
+} as VersionDiffResult;
 
 const emptyDiff: VersionDiffResult = {
   nodes: { added: [], removed: [], modified: [] },
   edges: { added: [], removed: [], modified: [] },
-  groups: { added: [], removed: [], modified: [] },
   meta_changes: {},
 };
 
@@ -49,21 +51,19 @@ describe('VersionDiff i18n', () => {
 
     expect(screen.getByText('Diferencias de versiones')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cerrar' })).toBeInTheDocument();
-    expect(screen.getAllByText('(7 cambiados)')).toHaveLength(2);
+    expect(screen.getAllByText('(5 cambiados)')).toHaveLength(2);
     expect(screen.getByText('+ Nodo añadido')).toBeInTheDocument();
     expect(screen.getByText('- Nodo eliminado')).toBeInTheDocument();
     expect(screen.getAllByText('~ Nodo modificado')).toHaveLength(2);
     expect(screen.getByText('+ Enlace añadido')).toBeInTheDocument();
     expect(screen.getByText('- Enlace eliminado')).toBeInTheDocument();
     expect(screen.getAllByText('~ Enlace modificado')).toHaveLength(2);
-    expect(screen.getByText('+ Grupo añadido')).toBeInTheDocument();
-    expect(screen.getByText('- Grupo eliminado')).toBeInTheDocument();
-    expect(screen.getAllByText('~ Grupo modificado')).toHaveLength(2);
+    expect(screen.queryByText(/Grupo/)).not.toBeInTheDocument();
     expect(screen.getByText('~ Metadatos: name (antes)')).toBeInTheDocument();
     expect(screen.getByText('~ Metadatos: name (después)')).toBeInTheDocument();
-    expect(screen.getByText('3 añadidos')).toBeInTheDocument();
-    expect(screen.getByText('3 eliminados')).toBeInTheDocument();
-    expect(screen.getByText('4 modificados')).toBeInTheDocument();
+    expect(screen.getByText('2 añadidos')).toBeInTheDocument();
+    expect(screen.getByText('2 eliminados')).toBeInTheDocument();
+    expect(screen.getByText('3 modificados')).toBeInTheDocument();
 
     rerender(
       <VersionDiff

@@ -13,7 +13,7 @@ function graph(id = 'doc-a'): Workflow {
     nodes: ['B', 'C', 'note'].map((text, index) => ({ id: `n${index}`, type: 'string_format',
       position: [index * 400, 0], params: { template: text } })),
     edges: [{ id: 'e1', from: { node: 'n0', output: 'text' }, to: { node: 'n1', input: 'template' } }],
-    groups: [], parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
+    parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
 }
 function key(target: EventTarget, value = 'z', modifiers: KeyboardEventInit = {}) {
   const event = new KeyboardEvent('keydown', { key: value, ctrlKey: true, bubbles: true, cancelable: true, ...modifiers });
