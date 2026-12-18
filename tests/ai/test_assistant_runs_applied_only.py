@@ -242,12 +242,12 @@ async def test_a_chat_turn_that_drafts_a_shell_command_and_runs_it_queues_nothin
 def route_client(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     from fastapi.testclient import TestClient
 
-    from bionodulo.api import ai_routes
+    from bionodulo.api.app_state import AppState
     from server import create_app
 
     queue = _RecordingQueue()
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path_factory.mktemp("applied-only-route")))
-    monkeypatch.setattr(ai_routes, "_get_run_queue", lambda request: queue)
+    monkeypatch.setattr(AppState, "run_queue", property(lambda self: queue))
     with TestClient(create_app()) as client:
         yield client, queue
 
