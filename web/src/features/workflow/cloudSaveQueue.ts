@@ -35,6 +35,7 @@
 // state, so a tab that counts as saved holds what a run of its revision
 // executes.
 
+import type { WorkflowRow } from '@bionodulo/contract';
 import {
   cloudWorkflowRevision,
   createCloudWorkflow,
@@ -45,14 +46,12 @@ import {
   WebsiteApiError,
   workflowDefinition,
   type CloudWriteContext,
-  type WorkflowRow,
 } from '../../api/website';
 import i18n from '../../i18n';
-import { getMcpRuntime } from '../../mcp/runtime';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
 import type { DocumentBaseline, SaveStatus, WorkflowDocuments } from './documents';
-import { createRequestId, isSubstantiveDraft, normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
+import { createRequestId, isSubstantiveDraft, normalizeWorkflow, stableJson, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
 
 /**
  * A tab whose content is not confirmed saved: waiting, on its way, refused, or
@@ -136,17 +135,6 @@ export function clearCloudDrafts(storageKey: string | null): void {
 
 function sameInstant(a: string | undefined, b: string | undefined): boolean {
   return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
-}
-
-/** JSON with the fields of every object in one order, undefined ones left out. */
-export function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(item => stableJson(item)).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const fields = value as Record<string, unknown>;
-    return `{${Object.keys(fields).filter(name => fields[name] !== undefined).sort()
-      .map(name => `${JSON.stringify(name)}:${stableJson(fields[name])}`).join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
 }
 
 // Two independent 32-bit hashes and the length: enough to tell content apart,
@@ -618,8 +606,6 @@ export class CloudSaveQueue {
     const savedKey = this.documents.savedKey(id);
     const moved = savedKey !== undefined && (savedKey === rowKey || storedContentId(savedKey) === storedContentId(rowKey));
     this.documents.rebase(id, revision, moved ? undefined : rowKey);
-    // Inside an MCP host the bridge names the revision of every write itself.
-    getMcpRuntime()?.acceptRevision(id, revision);
   }
 
   /**
@@ -647,7 +633,6 @@ export class CloudSaveQueue {
     const rowKey = workflowSaveKey(row);
     const held = storedContentId(rowKey);
     if (held === storedContentId(key)) {
-      getMcpRuntime()?.acceptRevision(id, revision);
       this.confirm(id, key, revision);
       return 'stored';
     }

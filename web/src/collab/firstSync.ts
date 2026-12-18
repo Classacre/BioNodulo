@@ -11,7 +11,7 @@
 //          then are applied onto the room's
 //   ask    nothing says which is newer: the person is asked (see RoomQuestion)
 
-import { stableJson } from '../features/workflow/cloudSaveQueue';
+import { stableJson } from '../features/workflow/openWorkflow';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import {
   comparedEntry, edgeKey, serializeParameters, storedEntries, type RoomContent, type RoomStamp,

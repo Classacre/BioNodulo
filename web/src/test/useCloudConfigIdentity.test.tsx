@@ -26,9 +26,8 @@ const mocks = vi.hoisted(() => {
 });
 vi.mock('@clerk/clerk-js', () => ({ Clerk: mocks.Clerk }));
 vi.mock('../api/client', () => ({ apiGet: mocks.apiGet }));
-vi.mock('../api/website', () => ({
-  getCurrentUser: mocks.getCurrentUser, configureWebsiteApi: mocks.configureWebsiteApi,
-}));
+vi.mock('../api/website', () => ({ getCurrentUser: mocks.getCurrentUser }));
+vi.mock('../api/session', () => ({ configureWebsiteApi: mocks.configureWebsiteApi }));
 vi.mock('../auth/userColor', () => ({ getUserColor: () => '#123456' }));
 vi.mock('../auth/authStorage', () => ({
   clearToken: mocks.clearToken, setAuthUser: mocks.setAuthUser, setToken: mocks.setToken,
@@ -39,7 +38,7 @@ vi.mock('../hooks/cloud/desktopOAuth', () => ({ initDesktopOAuth: mocks.initDesk
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 const config: CloudConfig = {
-  cloudMode: false, editorMode: true, user: null, team: null, plan: null, credits: null,
+  editorMode: true, user: null, team: null,
   accountUrl: null, clerkPublishableKey: 'pk_test_example', oauth: null,
 };
 const me = (user = 'a', org = user) => ({
@@ -274,16 +273,23 @@ describe('cloud identity recovery after Clerk readiness', () => {
     expect(mocks.getCurrentUser).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['local', 'injected'] as const)('preserves %s mode without Clerk or shared-editor identity reads', async mode => {
-    mocks.apiGet.mockResolvedValue({ ...config, editorMode: false,
-      cloudMode: mode === 'injected', clerkPublishableKey: mode === 'injected' ? 'pk_test_example' : null,
-      user: mode === 'injected' ? { id: 'injected-user', name: 'Injected', email: '' } : null,
-      team: mode === 'injected' ? { id: 'injected-team', name: 'Team' } : null });
+  it('preserves local mode without Clerk or shared-editor identity reads', async () => {
+    mocks.apiGet.mockResolvedValue({ ...config, editorMode: false, clerkPublishableKey: null, user: null, team: null });
     const { store, unmount } = mount();
     await waitFor(() => expect(store.get(cloudConfigAtom)).not.toBeNull());
     expect(mocks.Clerk).not.toHaveBeenCalled();
     expect(mocks.getCurrentUser).not.toHaveBeenCalled();
-    expect(store.get(authUserAtom)?.id ?? null).toBe(mode === 'injected' ? 'injected-user' : null);
+    expect(store.get(authUserAtom)).toBeNull();
+    unmount();
+  });
+
+  it('signs nobody in from an account a local configuration names: the account comes from the website', async () => {
+    mocks.apiGet.mockResolvedValue({ ...config, editorMode: false, clerkPublishableKey: null,
+      user: { id: 'named-user', name: 'Named', email: '' }, team: { id: 'named-team', name: 'Team' } });
+    const { store, unmount } = mount();
+    await waitFor(() => expect(store.get(cloudConfigAtom)).not.toBeNull());
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(store.get(authUserAtom)).toBeNull();
     unmount();
   });
 });

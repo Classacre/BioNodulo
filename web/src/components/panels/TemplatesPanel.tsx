@@ -12,6 +12,7 @@ import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
 import { getTemplateUsageMap, recordTemplateUse, subscribeTemplateUsage } from '../../state/templateUsage';
 import { getOrRenderTemplateThumbnail } from '../../state/templateThumbnails';
 import { apiGet } from '../../api/client';
+import { isMcpApp } from '../../mcp/hostUtils';
 import { logError } from '../../state/logging';
 import { missingTemplateAtom } from '../../features/templates/templateDeepLink';
 import { fetchTemplateList, type TemplateCardInfo } from '../../features/templates/templateList';
@@ -52,7 +53,7 @@ const ALL_CATEGORY = '__all__';
 function templateThumbnailUrl(template: TemplateCardInfo): string | undefined {
   // The shared app can render thumbnails from workflow JSON without a second
   // authenticated image transport inside the host sandbox.
-  if (document.documentElement.dataset.mcpApp === 'true') return undefined;
+  if (isMcpApp(document, window.location.search)) return undefined;
   return template.thumbnail_url || template.thumbnail || template.preview_url;
 }
 

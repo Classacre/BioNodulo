@@ -64,7 +64,7 @@ afterEach(() => act(() => dismissCollab()));
 
 describe('a collaboration unit whose code could not be loaded', () => {
   it('shows an error that can be closed, after which nothing is pending and the next request loads the code again', async () => {
-    store.set(cloudConfigAtom, { editorMode: true, cloudMode: false, user: { id: 'user-1' } } as unknown as CloudConfig);
+    store.set(cloudConfigAtom, { editorMode: true, user: { id: 'user-1' } } as unknown as CloudConfig);
     store.set(authUserAtom, { id: 'user-1', name: 'Ada', color: '#123456' });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     unitCode.failing = true;

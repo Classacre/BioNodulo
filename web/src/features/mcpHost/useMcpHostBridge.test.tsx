@@ -8,10 +8,10 @@ import { getRuns, setRuns } from '../../state/runs';
 import type { Workflow } from '../../types';
 import { useMcpHostBridge, type McpHostBridgeInput } from './useMcpHostBridge';
 
-const website = vi.hoisted(() => ({ getCloudRun: vi.fn() }));
+const website = vi.hoisted(() => ({ getCloudRunForPolling: vi.fn() }));
 vi.mock('../../api/website', async importOriginal => ({
   ...await importOriginal<typeof import('../../api/website')>(),
-  getCloudRun: website.getCloudRun,
+  getCloudRunForPolling: website.getCloudRunForPolling,
 }));
 
 const t = ((key: string) => key) as unknown as TFunction;
@@ -39,7 +39,7 @@ function input(patch: Partial<McpHostBridgeInput> = {}): McpHostBridgeInput {
 const failures = () => getNotificationsSnapshot().filter(item => item.title === 'mcpHost.cloudRunLoadFailed');
 
 beforeEach(() => {
-  website.getCloudRun.mockReset();
+  website.getCloudRunForPolling.mockReset();
   dismissAllNotifications();
 });
 afterEach(() => {
@@ -49,7 +49,7 @@ afterEach(() => {
 
 describe('a cloud run the MCP host asks to see', () => {
   it('is tried once per request when it cannot be read, however often the open workflow changes', async () => {
-    website.getCloudRun.mockResolvedValue(null);
+    website.getCloudRunForPolling.mockRejectedValue(new Error('Cloud status check failed (404).'));
     const { open } = host();
     const { rerender } = renderHook((props: McpHostBridgeInput) => useMcpHostBridge(props), { initialProps: input() });
 
@@ -58,18 +58,18 @@ describe('a cloud run the MCP host asks to see', () => {
     for (const id of ['wf', 'other', 'wf']) {
       await act(async () => { rerender(input({ activeWorkflow: { ...workflow(id), name: `${id} edited` } })); });
     }
-    expect(website.getCloudRun).toHaveBeenCalledOnce();
+    expect(website.getCloudRunForPolling).toHaveBeenCalledOnce();
     expect(failures()).toHaveLength(1);
 
     // The host asks again: that is a new request, tried again.
     dismissAllNotifications();
     await act(async () => { open({ workflow_id: 'wf', run_id: 'gone' }); });
-    await vi.waitFor(() => expect(website.getCloudRun).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(website.getCloudRunForPolling).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(failures()).toHaveLength(1));
   });
 
   it('is listed and followed once it can be read, and not added again on the next render', async () => {
-    website.getCloudRun.mockResolvedValue({
+    website.getCloudRunForPolling.mockResolvedValue({
       id: 'run', workflowId: 'wf', status: 'running', logs: '', errorMessage: null, createdAt: '2026-12-01T00:00:00Z',
       workflowContext: { executionNodeIds: ['a'], workflowName: 'Cloud graph' },
     });
@@ -83,11 +83,11 @@ describe('a cloud run the MCP host asks to see', () => {
     expect(getRuns().map(run => [run.run_id, run.status, run.workflow_name])).toEqual([['run', 'running', 'Cloud graph']]);
 
     await act(async () => { rerender({ ...props, activeWorkflow: { ...workflow('wf'), name: 'edited' } }); });
-    expect(website.getCloudRun).toHaveBeenCalledOnce();
+    expect(website.getCloudRunForPolling).toHaveBeenCalledOnce();
   });
 
   it('opens the workflow a run belongs to before it lists the run', async () => {
-    website.getCloudRun.mockResolvedValue({ id: 'run', workflowId: 'theirs', status: 'completed', logs: '', errorMessage: null, createdAt: null });
+    website.getCloudRunForPolling.mockResolvedValue({ id: 'run', workflowId: 'theirs', status: 'completed', logs: '', errorMessage: null, createdAt: null });
     const { open } = host();
     const props = input();
     const { rerender } = renderHook((current: McpHostBridgeInput) => useMcpHostBridge(current), { initialProps: props });
@@ -98,12 +98,12 @@ describe('a cloud run the MCP host asks to see', () => {
 
     await act(async () => { rerender({ ...props, activeWorkflow: workflow('theirs') }); });
     await vi.waitFor(() => expect(props.pollCloudRun).toHaveBeenCalledOnce());
-    expect(website.getCloudRun).toHaveBeenCalledTimes(2);
+    expect(website.getCloudRunForPolling).toHaveBeenCalledTimes(2);
   });
 
   it('is idle outside an MCP host', () => {
     const { result } = renderHook(() => useMcpHostBridge(input()));
     expect(result.current.onHostFullscreen).toBeUndefined();
-    expect(website.getCloudRun).not.toHaveBeenCalled();
+    expect(website.getCloudRunForPolling).not.toHaveBeenCalled();
   });
 });

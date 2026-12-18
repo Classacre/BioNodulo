@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertUploadOrigin, decodeToolResult, isMcpApp, listItems, safeHttpsUrl } from './hostUtils';
+import { assertUploadOrigin, decodeToolResult, isMcpApp, safeHttpsUrl } from './hostUtils';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import { defaultsFor } from '../utils';
 import { contextDraft } from './context';
@@ -34,9 +34,7 @@ describe('MCP host boundary', () => {
       decodeToolResult({ content: [{ type: 'text', text: '<html>failure</html>' }] }),
     ).toThrow('unreadable');
   });
-  it('requires list records and supports legacy JSON text results', () => {
-    expect(listItems({ items: [1, 2] })).toEqual([1, 2]);
-    expect(() => listItems([])).toThrow('list response');
+  it('supports legacy JSON text results', () => {
     expect(decodeToolResult({ content: [{ type: 'text', text: '{"id":"one"}' }] })).toEqual({
       id: 'one',
     });

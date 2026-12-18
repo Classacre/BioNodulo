@@ -219,8 +219,8 @@ async function settle(milliseconds = 0) {
 }
 
 const signedOutConfig = {
-  cloudMode: false, editorMode: true, user: null, team: null,
-  plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+  editorMode: true, user: null, team: null,
+  accountUrl: null, clerkPublishableKey: null, oauth: null,
 };
 const accountA = { user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' } };
 

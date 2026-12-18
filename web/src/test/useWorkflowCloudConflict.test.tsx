@@ -65,9 +65,9 @@ function row(id: string, name: string): StoredRow {
 function cloudEditor() {
   const store = createStore();
   store.set(cloudConfigAtom, {
-    cloudMode: false, editorMode: true,
+    editorMode: true,
     user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' },
-    plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+    accountUrl: null, clerkPublishableKey: null, oauth: null,
   });
   const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
   return renderHook(() => useWorkflow(), { wrapper });

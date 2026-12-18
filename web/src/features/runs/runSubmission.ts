@@ -9,6 +9,7 @@
 // workflow, a run this computer's engine queued for the assistant or a due
 // trigger.
 
+import type { RunInputs } from '@bionodulo/contract';
 import { getDefaultStore } from 'jotai';
 import type { AIChatStep } from '../../api/aiChat';
 import { apiGet } from '../../api/client';
@@ -19,12 +20,11 @@ import {
   uploadWorkspaceDirectoryToCloud,
   uploadWorkspaceFileToCloud,
 } from '../../api/cloudFiles';
-import { CloudRunSubmissionError, listCloudFiles, type CloudRunInputs } from '../../api/website';
+import { CloudRunSubmissionError, listCloudFiles } from '../../api/website';
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
 import i18n from '../../i18n';
 import { isCuratedTemplateInputArtifact } from '../../localTemplates';
-import { record } from '../../mcp/hostUtils';
 import { getSetting } from '../../settings/store';
 import { computeSpecAtom } from '../../state/appAtoms';
 import { confirmDialog, promptDialog } from '../../state/dialogs';
@@ -40,6 +40,7 @@ import { maybeSuggestCloud } from '../../utils/cloudSuggestion';
 import { specToRunBody } from '../../utils/computeSpec';
 import { isDrawingOnly } from '../../utils/drawingOnly';
 import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
+import { isUsableCloudUpload } from '../../utils/workspacePaths';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { confirmMissingTools, passesIssueGate } from '../issues/useRunGate';
@@ -256,7 +257,7 @@ export async function stageCloudRunInputs(
   workflow: Workflow,
   parameters: Record<string, unknown>,
   { editorMode, objectInfo }: Pick<RunSubmissionHost, 'editorMode' | 'objectInfo'>,
-): Promise<CloudRunInputs | undefined> {
+): Promise<RunInputs | undefined> {
   const localArtifacts = collectLocalInputArtifacts(workflow, parameters, objectInfo, { includeCloudUploads: editorMode });
   if (localArtifacts.length === 0) return undefined;
 
@@ -264,10 +265,8 @@ export async function stageCloudRunInputs(
     const uploads = localArtifacts.filter(artifact => !isCuratedTemplateInputArtifact(artifact));
     if (uploads.length === 0) return undefined;
     const cloudFiles = await listCloudFiles();
-    const available = new Set(cloudFiles
-      .filter(file => !record(file).verificationPending && file.key.startsWith('uploads/'))
-      .map(file => file.key));
-    const artifacts: NonNullable<CloudRunInputs['artifacts']> = {};
+    const available = new Set(cloudFiles.filter(isUsableCloudUpload).map(file => file.key));
+    const artifacts: NonNullable<RunInputs['artifacts']> = {};
     for (const artifact of uploads) {
       if (!available.has(artifact.path)) {
         throw new Error(i18n.t('console.actions.cloudInputNotVerified', { name: baseName(artifact.path) }));
@@ -286,7 +285,7 @@ export async function stageCloudRunInputs(
       throw new Error(i18n.t('console.actions.cloudInputUploadCancelled'));
     }
   }
-  const artifacts: NonNullable<CloudRunInputs['artifacts']> = {};
+  const artifacts: NonNullable<RunInputs['artifacts']> = {};
   for (const { path, kind } of sized) {
     const key = await (kind === 'directory'
       ? uploadWorkspaceDirectoryToCloud(path, baseName(path))
@@ -318,7 +317,7 @@ function plannedRuns(request: RunRequest, parameters: Record<string, unknown>): 
   }));
 }
 
-function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inputs: CloudRunInputs | undefined): RunOptions {
+function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inputs: RunInputs | undefined): RunOptions {
   const wholeWorkflow = kind === 'run' || kind === 'runOnCloud';
   return {
     name: planned.name,
@@ -375,7 +374,7 @@ async function reportDryRun(result: RunRecord): Promise<DryRunSummary> {
 function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunRequest, host: RunSubmissionHost): string | undefined {
   const { workflow } = planned;
   const name = result.workflow_name || planned.name;
-  const cloud = result as RunRecord & { cloud?: boolean; dashboard_url?: string };
+  const cloud = result as RunRecord & { cloud?: boolean };
   if (!cloud.cloud) {
     registerRun(pendingRunRecord({
       run_id: result.run_id, workflow_id: workflow.id, workflow_name: name,
@@ -389,7 +388,6 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
     node_id: 'engine',
     level: 'info',
     message: i18n.t('console.actions.cloudRunSubmitted'),
-    detail: cloud.dashboard_url || '',
     timestamp: new Date().toISOString(),
   });
   if (!result.run_id) return undefined;
@@ -397,7 +395,7 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
   host.cloudRuns.rememberSource(result.run_id, workflow);
   registerRun(pendingRunRecord({
     run_id: result.run_id, workflow_id: workflow.id, workflow_name: name, execution_plan: executionPlan,
-    options: { cloud: true, dashboard_url: cloud.dashboard_url },
+    options: { cloud: true },
     cloud_preview_graph: parseCloudPreviewGraph(workflow),
   }));
   // Its end is reported from the polled snapshot, as a local run's events report theirs.

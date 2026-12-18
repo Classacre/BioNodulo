@@ -48,9 +48,8 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
   const cloudAccount = useAtomValue(cloudAccountAtom);
   const [spec, setSpec] = useAtom(computeSpecAtom);
   const [auto, setAuto] = useAtom(computeAutoAtom);
-  // The team's plan from the billing API; /api/config carries one only when an
-  // orchestrator launched this instance with a plan.
-  const plan = cloudAccount?.plan ?? cloudConfig?.plan ?? null;
+  // The team's plan from the billing API.
+  const plan = cloudAccount?.plan ?? null;
   const accountUrl = cloudConfig?.accountUrl ?? null;
 
   const caps = useMemo(() => capsForPlanName(plan), [plan]);

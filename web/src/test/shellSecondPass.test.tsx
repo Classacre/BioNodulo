@@ -87,7 +87,7 @@ const dockProps = {
 
 beforeEach(async () => {
   Element.prototype.scrollIntoView = vi.fn();
-  store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+  store.set(cloudConfigAtom, { editorMode: false } as CloudConfig);
   chat.steps = [];
   chat.release = null;
   resetLayout(1440);

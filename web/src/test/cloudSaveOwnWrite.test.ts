@@ -170,9 +170,9 @@ async function settle(milliseconds = 0) {
 function signedIn() {
   const store = createStore();
   store.set(cloudConfigAtom, {
-    cloudMode: false, editorMode: true,
+    editorMode: true,
     user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' },
-    plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+    accountUrl: null, clerkPublishableKey: null, oauth: null,
   });
   return ({ children }: { children: ReactNode }) => createElement(Provider, { store }, children);
 }
@@ -236,6 +236,18 @@ describe('a cloud save conflicts only with a write that is not the tab\'s own', 
     const bareRead = rowToWorkflow({ id: 'wf', name: bare.name, description: null,
       definition: JSON.parse(JSON.stringify(workflowDefinition(bare))) as WorkflowRow['definition'] });
     expect(storedContentId(workflowSaveKey(bareRead))).toBe(storedContentId(workflowSaveKey(bare)));
+  });
+
+  it('reads a row back in the store\'s key order as the content the tab saved, with nothing to write', () => {
+    const { queue } = editor();
+    queue.trackServerRow(loaded, START);
+    const readBack = rowToWorkflow({
+      id: 'wf', name: loaded.name, description: loaded.description || null, updatedAt: START,
+      definition: asStored(JSON.parse(JSON.stringify(workflowDefinition(loaded)))) as WorkflowRow['definition'],
+    });
+    expect(JSON.stringify(workflowDefinition(readBack))).not.toBe(JSON.stringify(workflowDefinition(loaded)));
+    expect(workflowSaveKey(readBack)).toBe(workflowSaveKey(loaded));
+    expect(queue.isDirty(normalizeWorkflow(readBack))).toBe(false);
   });
 
   it('ends saved after a retry of a save that was stored but whose answer was lost', async () => {
@@ -456,7 +468,7 @@ describe('a run does not write a workflow that has no unsaved change', () => {
   });
 
   it('inside an MCP host, marks that second submission as part of the attempt the person reviewed', async () => {
-    const runtime = { allowResubmission: vi.fn(), acceptRevision: vi.fn() };
+    const runtime = { allowResubmission: vi.fn() };
     installMcpRuntime(runtime as unknown as McpCloudRuntime);
     try {
       const { queue, run } = editor();
@@ -675,7 +687,6 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     calls = [];
     runtime = new McpCloudRuntime(mcpHost(site, calls));
     runtime.teamId = 'team-a';
-    runtime.acceptRevision('wf', START);
     installMcpRuntime(runtime);
   });
   afterEach(() => {
@@ -705,13 +716,14 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     await settle(8000);
     expect(documents.isConflicted('wf')).toBe(false);
     expect(adopt).not.toHaveBeenCalled();
-    // The tab and the host bridge go on from the revision the lost save produced.
+    // The tab goes on from the revision the lost save produced, which holds what the tab holds.
     expect(documents.updatedAt('wf')).toBe(lostRevision);
-    expect(runtime.revisions.get('wf')).toBe(lostRevision);
+    expect(queue.isDirty(edited)).toBe(false);
 
+    // So a retry has nothing to write.
     queue.retry(edited);
     await settle();
-    expect(site.puts.at(-1)).toEqual({ status: 200, name: 'Edit 1', expected: lostRevision });
+    expect(site.puts.map(put => put.status)).toEqual(['lost']);
     expect(queue.getStates()).toEqual({});
     stop();
   });
@@ -740,7 +752,6 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     site.saveElsewhere(open);
     const first = site.revision();
     queue.trackServerRow(open, first);
-    runtime.acceptRevision('wf', first);
     // The host's model saves a change (update_workflow keeps the stored key), and the clean tab takes it.
     site.saveElsewhere(withSecret(loaded, 'Renamed by the host', 'real-key-1'));
     const { adopt, stop } = polled(queue, open);
@@ -751,17 +762,29 @@ describe('a newer revision seen by the poll inside an MCP host', () => {
     expect(taken.nodes[0].params).toMatchObject({ api_key: 'real-key-1' });
     expect(JSON.stringify(taken)).not.toContain('***');
     expect(revision).toBe(site.revision());
-    expect(runtime.revisions.get('wf')).toBe(site.revision());
     expect(calls).not.toContain('get_workflow');
     stop();
   });
 
+  it('lends a paid run\'s review the revision the tab is at, while the editor is open', async () => {
+    const { queue } = editor();
+    queue.trackServerRow(loaded, START);
+    const lent = vi.spyOn(runtime, 'readTabRevisions');
+    const { stop } = polled(queue, loaded);
+    const reader = lent.mock.calls[0][0];
+    expect(reader('wf')).toBe(START);
+    queue.adopt(loaded, '2026-11-19T11:00:00.000Z');
+    expect(reader('wf')).toBe('2026-11-19T11:00:00.000Z');
+    stop();
+  });
+
   it('reads the row without moving the revision the poll compares with', async () => {
-    runtime.acceptRevision('wf', START);
+    const { queue, documents } = editor();
+    queue.trackServerRow(loaded, START);
     site.saveElsewhere({ ...loaded, name: 'Theirs' });
     const row = await runtime.readWorkflow('wf');
     expect(row).toMatchObject({ id: 'wf', name: 'Theirs', updatedAt: site.revision() });
-    expect(runtime.revisions.get('wf')).toBe(START);
+    expect(documents.updatedAt('wf')).toBe(START);
   });
 });
 
@@ -939,7 +962,7 @@ describe('the ways out of a conflict, in the editor', () => {
       await act(async () => { await hook.result.current.loadLatest('wf'); });
       expect(hook.result.current.activeWorkflow.name).toBe('Theirs');
       expect(hook.result.current.activeWorkflow.nodes[0].params).toMatchObject({ api_key: 'real-key-2' });
-      expect(runtime.revisions.get('wf')).toBe(site.revision());
+      expect(workflowDocuments.updatedAt('wf')).toBe(site.revision());
       expect(calls).toEqual(['cloud_editor_request']);
 
       // The next edit saves the stored key, not a mask.

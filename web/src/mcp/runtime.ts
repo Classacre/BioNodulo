@@ -1,4 +1,4 @@
-import type { WorkflowRow } from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
 import type { CloudConfig } from '../state/appAtoms';
 import type { Workflow } from '../types';
 import { record, type OpenContext, type WorkbenchHost } from './hostUtils';
@@ -50,10 +50,19 @@ function runRequestKey(args: Record<string, unknown>): string {
   return JSON.stringify(Object.keys(asked).sort().map(key => [key, asked[key]]));
 }
 
-/** The existing cloud editor's transport. It never stores an account token,
- * sends cookies, patches fetch, or treats a host connection as a local backend. */
+/** The revision of a saved workflow that the open tab of it is based on, as the editor's document store holds it. */
+export type TabRevision = (workflowId: string) => string | undefined;
+
+const NO_TAB_REVISION: TabRevision = () => undefined;
+
+/**
+ * The existing cloud editor's transport. It never stores an account token,
+ * sends cookies, patches fetch, or treats a host connection as a local backend.
+ * A write of a saved workflow and a paid run name the revision the tab is
+ * based on, which the editor's document store holds (features/workflow/documents.ts);
+ * the editor lends the runtime its reader (readTabRevisions).
+ */
 export class McpCloudRuntime {
-  readonly revisions = new Map<string, string>();
   teamId?: string;
   config?: CloudConfig;
   initialContext?: OpenContext;
@@ -65,6 +74,7 @@ export class McpCloudRuntime {
   private refusedRun?: ApprovedRun;
   /** That run, while the editor submits it once more (see allowResubmission). */
   private resubmission?: ApprovedRun;
+  private tabRevision = NO_TAB_REVISION;
 
   constructor(readonly host: WorkbenchHost, private readonly review = confirmPaidRun) {
     host.onOpen(context => {
@@ -85,21 +95,28 @@ export class McpCloudRuntime {
     const team = record(account.team);
     if (typeof account.id !== 'string' || typeof team.id !== 'string')
       throw new Error('BioNodulo did not return a verified cloud account and team. Reconnect the app.');
-    const balance = await this.host.tool('get_credit_balance', { team_id: team.id }).catch(() => ({}));
     if (selection !== this.teamSelection || this.runPending) throw new Error('The cloud destination changed while connecting. Try opening the team again.');
     this.scopeEpoch += 1;
     this.teamId = team.id;
-    this.revisions.clear();
-    this.config = {
-      cloudMode: true, editorMode: true,
+    const config: CloudConfig = {
+      editorMode: true,
       user: { id: account.id, name: String(account.name || account.email || account.id), email: String(account.email || '') },
       team: { id: team.id, name: String(team.name || team.id) },
-      plan: typeof record(balance).plan === 'string' ? String(record(balance).plan) : null,
-      credits: { remaining: typeof record(balance).remaining === 'number' ? Number(record(balance).remaining) : null, total: typeof record(balance).monthlyCredits === 'number' ? Number(record(balance).monthlyCredits) : null },
       accountUrl: 'https://bionodulo.com',
       clerkPublishableKey: null, oauth: null,
     };
-    return this.config;
+    this.config = config;
+    return config;
+  }
+
+  /**
+   * Where the runtime reads the revision each open tab is based on: a paid run
+   * is sent only if its tab is still at the revision the run named once the
+   * person has approved it. Returns the way to take the reader back.
+   */
+  readTabRevisions(reader: TabRevision): () => void {
+    this.tabRevision = reader;
+    return () => { if (this.tabRevision === reader) this.tabRevision = NO_TAB_REVISION; };
   }
 
   onOpen(listener: (context: OpenContext) => void): () => void {
@@ -107,8 +124,6 @@ export class McpCloudRuntime {
     if (this.initialContext) listener(this.initialContext);
     return () => { this.listeners.delete(listener); };
   }
-
-  acceptRevision(id: string, revision: string): void { this.revisions.set(id, revision); }
 
   /**
    * The editor submits a run the website refused (409) once more, against the
@@ -125,8 +140,7 @@ export class McpCloudRuntime {
 
   /**
    * A saved workflow row as it is stored, read through the app-only transport. The host's get_workflow answers the
-   * definition with its secrets masked, and a tab that took that row as saved would write the masks over them. The
-   * row's revision is not recorded: whoever reads it decides whether the tab takes it (acceptRevision).
+   * definition with its secrets masked, and a tab that took that row as saved would write the masks over them.
    */
   async readWorkflow(id: string): Promise<WorkflowRow> {
     const reply = await this.call('website', apiPath(`/api/workflows/${encodeURIComponent(id)}`), 'GET');
@@ -166,11 +180,8 @@ export class McpCloudRuntime {
       body = JSON.parse(init.body);
     }
     const workflowId = surface === 'website' ? /^\/api\/workflows\/([^/?]+)$/.exec(normalized)?.[1] : undefined;
-    if (workflowId && method === 'PUT') {
-      const revision = this.revisions.get(workflowId);
-      if (!revision) throw new Error('Read the saved workflow before updating it. Its revision is unavailable.');
-      body = { ...record(body), expectedUpdatedAt: revision };
-    }
+    if (workflowId && method === 'PUT' && !record(body).expectedUpdatedAt)
+      throw new Error('Read the saved workflow before updating it. Its revision is unavailable.');
     let reply: CloudReply;
     if (surface === 'website' && normalized === '/api/runs' && method === 'POST') {
       if (this.runPending) throw new Error('A paid run review or submission is already in progress.');
@@ -181,7 +192,7 @@ export class McpCloudRuntime {
       try {
         const args = record(body);
         const id = String(args.workflowId || '');
-        const revision = this.revisions.get(id);
+        const revision = typeof args.expectedWorkflowUpdatedAt === 'string' ? args.expectedWorkflowUpdatedAt : '';
         if (!id || !revision || !this.teamId) throw new Error('Save the workflow before reviewing a paid run.');
         const asked: ApprovedRun = { workflowId: id, request: runRequestKey(args), teamId: this.teamId, epoch };
         const approved = resubmission !== undefined && resubmission.workflowId === asked.workflowId
@@ -197,7 +208,7 @@ export class McpCloudRuntime {
           throw new Error(String(estimate.error || 'Your plan or credit balance does not allow this cloud run.'));
         if (!approved && !await this.review({ workflowId: id, teamId: this.teamId, remaining: Number(balance.remaining), creditsPerHour: Number(estimate.creditsPerHour), vcpu: Number(estimate.vcpu), ramGb: Number(estimate.ramGb), ...(estimate.gpuCount ? { gpuCount: Number(estimate.gpuCount) } : {}) }))
           throw new Error('Paid run cancelled. No compute was submitted.');
-        if (this.scopeEpoch !== epoch || this.teamId !== destination || this.revisions.get(id) !== revision)
+        if (this.scopeEpoch !== epoch || this.teamId !== destination || this.tabRevision(id) !== revision)
           throw new Error('The saved workflow or team changed during review. Review the current run again; no compute was submitted.');
         if (init.signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');
         reply = await this.call(surface, normalized, method, { ...args, confirmCreditUse: true, expectedWorkflowUpdatedAt: revision });
@@ -207,13 +218,6 @@ export class McpCloudRuntime {
     } else reply = await this.call(surface, normalized, method, body);
     if (this.scopeEpoch !== epoch || this.teamId !== destination) throw new Error('The cloud destination changed while the request was in progress.');
     if (init.signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');
-    if (surface === 'website' && reply.status >= 200 && reply.status < 300) {
-      const envelope = record(reply.body);
-      const row = record(envelope.success === true ? envelope.data : envelope);
-      if (typeof row.id === 'string' && typeof row.updatedAt === 'string' &&
-          (method === 'POST' || method === 'PUT' || !this.revisions.has(row.id)))
-        this.revisions.set(row.id, row.updatedAt);
-    }
     const contentType = reply.content_type || 'application/json';
     return new Response(reply.status === 204 ? null : contentType.includes('json') ? JSON.stringify(reply.body) : String(reply.body ?? ''), {
       status: reply.status, headers: { 'content-type': contentType },

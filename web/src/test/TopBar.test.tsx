@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installMcpRuntime, type McpCloudRuntime } from '../mcp/runtime';
 import { cloudAccountAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { rightDockAtom } from '../features/layout/dockLayout';
 import { openPanelsAtom } from '../state/layoutAtoms';
@@ -156,25 +157,32 @@ describe('TopBar', () => {
     expect(commands.services.runOnCloud).toHaveBeenCalledOnce();
   });
 
-  it('shows the cloud account and its credits only in cloud mode with a signed-in user', async () => {
+  it('shows the cloud account and its credits only inside an MCP host with a signed-in user', async () => {
     const config = {
-      cloudMode: true, editorMode: false, user: { id: 'u1', name: 'Ada', email: 'ada@example.org' },
-      credits: { remaining: 40, total: 500 }, accountUrl: 'https://cloud.example.org',
+      editorMode: true, user: { id: 'u1', name: 'Ada', email: 'ada@example.org' },
+      team: { id: 't1', name: 'Lab' }, accountUrl: 'https://cloud.example.org',
     } as unknown as CloudConfig;
-
     const { container } = await renderTopBar();
-    expect(container.querySelector('.cloud-account')).toBeNull();
 
+    // The hosted editor names the account in the Account panel, not here.
     act(() => store.set(cloudConfigAtom, config));
-    expect(screen.getByText('Ada')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /40 credits/ })).toHaveAttribute('href', 'https://cloud.example.org/dashboard/billing');
-
-    // The billing poller's balance wins over the one /api/config started with.
-    act(() => store.set(cloudAccountAtom, { plan: 'pro', credits: { remaining: 12, total: 500 } }));
-    expect(screen.getByRole('link', { name: /12 credits/ })).toBeInTheDocument();
-
-    act(() => store.set(cloudConfigAtom, { ...config, user: null } as unknown as CloudConfig));
     expect(container.querySelector('.cloud-account')).toBeNull();
+
+    installMcpRuntime({} as McpCloudRuntime);
+    try {
+      act(() => store.set(cloudConfigAtom, { ...config }));
+      expect(screen.getByText('Ada')).toBeInTheDocument();
+      expect(container.querySelector('.cloud-account-credits')).toBeNull();
+
+      // The credits are the billing poller's.
+      act(() => store.set(cloudAccountAtom, { plan: 'pro', credits: { remaining: 12, total: 500 } }));
+      expect(screen.getByRole('link', { name: /12 credits/ })).toHaveAttribute('href', 'https://cloud.example.org/dashboard/billing');
+
+      act(() => store.set(cloudConfigAtom, { ...config, user: null } as unknown as CloudConfig));
+      expect(container.querySelector('.cloud-account')).toBeNull();
+    } finally {
+      installMcpRuntime(undefined);
+    }
   });
 
   it('keeps the dry run, the resume checkpoint and the queue mode under More', async () => {
@@ -216,7 +224,7 @@ describe('TopBar', () => {
   });
 
   it('offers the hosted editor only the batch sheet under More', async () => {
-    store.set(cloudConfigAtom, { cloudMode: false, editorMode: true } as CloudConfig);
+    store.set(cloudConfigAtom, { editorMode: true } as CloudConfig);
     commands.setContext({ editorMode: true });
     await renderTopBar({ queueMode: 'instant', dryRunPreview: true, onQueueModeChange: () => undefined });
 

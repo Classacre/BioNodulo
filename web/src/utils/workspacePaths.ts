@@ -1,7 +1,7 @@
 // Paths and files of the workspace as the Workspace panel and the file
 // picker of a node both read them. A small module of its own, so the canvas
 // does not pull the lazily loaded panel into its chunk.
-import type { CloudFile } from '../api/website';
+import type { CloudFile } from '@bionodulo/contract';
 
 /**
  * The workspace API answers with paths relative to its configured root, in
@@ -17,6 +17,6 @@ export function workspaceRelativePath(path: string): string {
  * whose upload has been verified. One still pending is neither dragged nor
  * offered until a retry verifies it.
  */
-export function isUsableCloudUpload(file: CloudFile & { verificationPending?: boolean }): boolean {
+export function isUsableCloudUpload(file: Pick<CloudFile, 'key' | 'verificationPending'>): boolean {
   return file.key.startsWith('uploads/') && !file.verificationPending;
 }

@@ -50,8 +50,8 @@ function editor(openCloudWorkflow = vi.fn(async () => true)) {
 }
 
 const signedIn = { id: 'user-1', name: 'Ada', color: '#123456' };
-const cloudEditor = { editorMode: true, cloudMode: false, user: { id: 'user-1' } } as unknown as CloudConfig;
-const localHost = { editorMode: false, cloudMode: false, user: null } as unknown as CloudConfig;
+const cloudEditor = { editorMode: true, user: { id: 'user-1' } } as unknown as CloudConfig;
+const localHost = { editorMode: false, user: null } as unknown as CloudConfig;
 
 beforeEach(() => {
   vi.clearAllMocks();

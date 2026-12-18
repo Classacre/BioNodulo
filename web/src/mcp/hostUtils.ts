@@ -47,13 +47,6 @@ export function decodeToolResult<T>(result: {
   }
 }
 
-export function listItems<T>(value: unknown): T[] {
-  const items = record(value).items;
-  if (!Array.isArray(items))
-    throw new Error('Expected a BioNodulo list response. Refresh or reconnect the app.');
-  return items as T[];
-}
-
 export function isMcpApp(document: Pick<Document, 'documentElement'>, search: string): boolean {
   return (
     document.documentElement.dataset.mcpApp === 'true' ||

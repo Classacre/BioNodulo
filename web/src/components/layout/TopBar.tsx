@@ -13,6 +13,7 @@ import { useCommand } from '../../commands/useCommand';
 import { blockerCountAtom } from '../../features/issues/issuesStore';
 import type { QueuePause } from '../../features/runs/foreignContent';
 import { openPanel } from '../../features/layout/layoutActions';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
 import { assistantMarkAtom, rightDockWaiting, shellLayoutAtom } from '../../features/layout/shellLayout';
@@ -39,18 +40,18 @@ export interface TopBarProps {
 }
 
 /**
- * The signed-in cloud user and their credits, linking to billing. Shown only
- * where the cloud injects the user (cloud mode); null in local and self-hosted
- * editors.
+ * The signed-in cloud user and their credits, linking to billing. Shown inside
+ * an MCP host, which acts for the account and team it connected; the hosted
+ * editor and the desktop app name the account in the Account panel instead.
  */
 function useCloudAccount() {
   const config = useAtomValue(cloudConfigAtom);
   const account = useAtomValue(cloudAccountAtom);
-  if (!config?.cloudMode || !config.user?.id) return null;
+  if (!getMcpRuntime() || !config?.user?.id) return null;
   return {
     userName: config.user.name ?? '',
     userEmail: config.user.email ?? '',
-    creditsRemaining: account?.credits.remaining ?? config.credits?.remaining ?? null,
+    creditsRemaining: account?.credits.remaining ?? null,
     accountUrl: config.accountUrl,
   };
 }

@@ -1,16 +1,31 @@
 // What the editor asks the host for before its application code has arrived:
 // the node catalogue and the runtime configuration. Both requests then run
 // while the browser downloads the App chunk, and the hooks that need the
-// answers (useObjectInfo, useCloudConfig) take the requests over.
+// answers (useObjectInfo, useCloudConfig) take the requests over. The hosted
+// editor's build carries its configuration and asks for none.
 
 import { apiGet } from './api/client';
 import { prefetchObjectInfo } from './api/objectInfoPrefetch';
+import { isHostedEditorBuild } from './hostedBuild';
 import type { CloudConfig } from './state/appAtoms';
 
 let configRequest: Promise<CloudConfig | null> | null = null;
 
+/**
+ * The configuration a hosted editor's build carries. Null for a desktop or
+ * self-hosted build, which asks its backend, and for a hosted build made
+ * without the Clerk key, which asks the website for it: without Clerk the
+ * hosted editor's session would lapse a minute after the page loads.
+ */
+export function buildTimeCloudConfig(): CloudConfig | null {
+  const clerkPublishableKey = (import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ?? '').trim();
+  if (!isHostedEditorBuild() || !clerkPublishableKey) return null;
+  return { editorMode: true, user: null, team: null, accountUrl: null, clerkPublishableKey, oauth: null };
+}
+
 function requestCloudConfig(): Promise<CloudConfig | null> {
-  return apiGet<CloudConfig>('/api/config', { anonymous: true });
+  const built = buildTimeCloudConfig();
+  return built ? Promise.resolve(built) : apiGet<CloudConfig>('/api/config', { anonymous: true });
 }
 
 /** Starts the start-up requests. Only the editor page calls it: an MCP-app page reads both through its host. */

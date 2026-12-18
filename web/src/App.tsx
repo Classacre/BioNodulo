@@ -111,8 +111,8 @@ export default function App() {
   const { objectInfo, loading: objectInfoLoading, error: objectInfoError, refresh: refreshObjectInfo, registerNode } = useObjectInfo();
   const { failures: registryRestoreFailures, retry: retryRegistryRestore } = useRegistryNodeHydration(workflows, objectInfo, registerNode);
 
-  // Cloud-launch config (auto-login + account snapshot). No-op in local mode.
-  const { cloudConfig, cloudMode, editorMode, syncClerkIdentity } = useCloudConfig();
+  // The runtime configuration, and the signed-in cloud account of a cloud editor.
+  const { cloudConfig, editorMode, syncClerkIdentity } = useCloudConfig();
   // True once /api/config has resolved (success or fallback). Host-only boot
   // polls wait for this so they don't fire in the sub-second window before
   // editorMode is known — otherwise the cloud editor briefly hits host-only
@@ -544,7 +544,7 @@ export default function App() {
   // panel, the marks on the canvas and the run gate read it.
   useIssueSources({
     workflow: activeWorkflow, objectInfo, resolveReport, resolve,
-    localHost: hostFeaturesEnabled, hostChecks: hostFeaturesEnabled && !cloudMode,
+    localHost: hostFeaturesEnabled, hostChecks: hostFeaturesEnabled,
   });
   const missingDependencyNodeIds = useAtomValue(missingToolNodeIdsAtom);
   const hasIssues = useAtomValue(issueCountAtom) > 0;

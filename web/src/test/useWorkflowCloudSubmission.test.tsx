@@ -30,7 +30,7 @@ import { writeOpenWorkflows } from '../state/openWorkflows';
 function desktopWrapper() {
   const store = createStore();
   store.set(cloudConfigAtom, {
-    cloudMode: false, editorMode: false, user: null, team: null, plan: null, credits: null,
+    editorMode: false, user: null, team: null,
     accountUrl: 'https://cloud.example.test', clerkPublishableKey: null, oauth: null,
   });
   return ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
@@ -441,9 +441,9 @@ describe('a run in the cloud editor', () => {
   function cloudEditor() {
     const store = createStore();
     store.set(cloudConfigAtom, {
-      cloudMode: false, editorMode: true,
+      editorMode: true,
       user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' },
-      plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+      accountUrl: null, clerkPublishableKey: null, oauth: null,
     });
     const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
     return renderHook(() => useWorkflow(), { wrapper });

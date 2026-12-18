@@ -355,10 +355,12 @@ describe('a room on the cloud transport', () => {
     const guest = (overrides: Partial<CloudInviteSession> = {}): CloudInviteSession => ({
       workflowId: 'workflow-1', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
       room: 'team:workflow-1', roomToken: 'guest-token', roomHost: 'guests.example', roomExpiresAt: Date.now() + 3_600_000,
-      runToken: 'bns_first', name: 'Guest', ...overrides,
+      renewalToken: 'bns_first', name: 'Guest', ...overrides,
     });
-    const renewed = (token: string, runToken: string) => ({
-      success: true, room: 'team:workflow-1', token, host: 'guests.example', expiresAt: seconds(Date.now() + 3_600_000), runToken,
+    // The website sends the credential under both names until the editor it serves reads the new one.
+    const renewed = (token: string, renewalToken: string) => ({
+      room: 'team:workflow-1', token, host: 'guests.example', expiresAt: seconds(Date.now() + 3_600_000),
+      renewalToken, runToken: renewalToken,
     });
 
     it('opens with the room access the invitation gave', async () => {
@@ -383,7 +385,7 @@ describe('a room on the cloud transport', () => {
       expect(website.call).toHaveBeenCalledWith('/collab/token', expect.objectContaining({
         method: 'POST', headers: { Authorization: 'Bearer bns_first' },
       }));
-      expect(store.get(cloudInviteSessionAtom)).toMatchObject({ roomToken: 'guest-token-2', runToken: 'bns_second' });
+      expect(store.get(cloudInviteSessionAtom)).toMatchObject({ roomToken: 'guest-token-2', renewalToken: 'bns_second' });
       // The renewed session does not open another room.
       expect(result.current.room).toBe(room);
       expect(opened()).toHaveLength(1);
@@ -397,6 +399,19 @@ describe('a room on the cloud transport', () => {
       }));
     });
 
+    it('takes the credential from a website that sends it under its old name only', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      store.set(cloudInviteSessionAtom, guest());
+      const { provider } = await openRoom();
+      act(() => provider.connect());
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      const { renewalToken: _renamed, ...older } = renewed('guest-token-2', 'bns_second');
+      website.call.mockResolvedValueOnce(older);
+      await act(async () => { provider.fail(); await Promise.resolve(); });
+      await waitFor(() => expect(provider.params.token).toBe('guest-token-2'));
+      expect(store.get(cloudInviteSessionAtom)?.renewalToken).toBe('bns_second');
+    });
+
     it('shows the session as ended when the invitation was revoked or the website cannot renew it', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       store.set(cloudInviteSessionAtom, guest());
@@ -408,7 +423,7 @@ describe('a room on the cloud transport', () => {
       }
       await waitFor(() => expect(result.current.error).toBe('collab.connectionSessionEnded'));
       expect(result.current.connecting).toBe(false);
-      expect(store.get(cloudInviteSessionAtom)?.runToken).toBe('bns_first');
+      expect(store.get(cloudInviteSessionAtom)?.renewalToken).toBe('bns_first');
     });
 
     it("renews at once when the invitation's room token has already run out", async () => {

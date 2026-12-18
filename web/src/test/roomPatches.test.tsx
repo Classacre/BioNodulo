@@ -80,7 +80,7 @@ vi.mock('../api/website', async importOriginal => ({
 }));
 
 const store = getDefaultStore();
-const localEditor = { editorMode: false, cloudMode: false, user: null } as unknown as CloudConfig;
+const localEditor = { editorMode: false, user: null } as unknown as CloudConfig;
 
 function step(id: string, x: number, params: Record<string, unknown> = {}): WorkflowNode {
   return { id, type: 'fastqc', position: [x, 0], params };

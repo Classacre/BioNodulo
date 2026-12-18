@@ -371,7 +371,8 @@ describe('the log follower', () => {
 describe('the run snapshot request', () => {
   it('sends logsFrom and refuses a malformed logsLength', async () => {
     const actual = await vi.importActual<typeof import('../api/website')>('../api/website');
-    actual.configureWebsiteApi(null);
+    const { configureWebsiteApi } = await import('../api/session');
+    configureWebsiteApi(null);
     const body = { id: 'run-a', status: 'running', logs: 'x', logsLength: 1, logsReset: true, createdAt: null,
       errorMessage: null, completedAt: null, creditsUsed: null, durationMs: null, outputLocation: null };
     const fetchMock = vi.fn().mockImplementation(async () => ({ ok: true, json: async () => body }));

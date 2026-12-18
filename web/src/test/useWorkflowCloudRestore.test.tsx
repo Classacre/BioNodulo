@@ -35,10 +35,10 @@ const writeContext = { expectedUserId: 'user-a', expectedTeamId: 'team-a' };
 function cloudWrapper(userId = 'user-a', teamId = 'team-a', onStore?: (store: ReturnType<typeof createStore>) => void) {
   const store = createStore();
   store.set(cloudConfigAtom, {
-    cloudMode: false, editorMode: true,
+    editorMode: true,
     user: { id: userId, name: userId, email: `${userId}@example.test` },
-    team: { id: teamId, name: teamId }, plan: null,
-    credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+    team: { id: teamId, name: teamId },
+    accountUrl: null, clerkPublishableKey: null, oauth: null,
   });
   onStore?.(store);
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -410,8 +410,8 @@ describe('cloud workflow restoration', () => {
     website.listCloudWorkflows.mockResolvedValue([]);
     openTabs.readOpenWorkflows.mockReturnValue([]);
     const store = createStore();
-    store.set(cloudConfigAtom, { cloudMode: false, editorMode: true, user: null, team: null,
-      plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null });
+    store.set(cloudConfigAtom, { editorMode: true, user: null, team: null,
+      accountUrl: null, clerkPublishableKey: null, oauth: null });
     const Wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
     const { result } = renderHook(() => useWorkflow(), { wrapper: Wrapper });
     expect(website.listCloudWorkflows).not.toHaveBeenCalled();
@@ -430,8 +430,8 @@ describe('cloud workflow restoration', () => {
     website.listCloudWorkflows.mockResolvedValue([]);
     openTabs.readOpenWorkflows.mockReturnValue([]);
     const store = createStore();
-    store.set(cloudConfigAtom, { cloudMode: false, editorMode: true, user: null, team: null,
-      plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null });
+    store.set(cloudConfigAtom, { editorMode: true, user: null, team: null,
+      accountUrl: null, clerkPublishableKey: null, oauth: null });
     const Wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
     const { result } = renderHook(() => useWorkflow(), { wrapper: Wrapper });
     let draftId = '';
@@ -706,8 +706,8 @@ describe('the cloud editor while no account is known', () => {
   const SIGNED_OUT_KEY = 'bionodulo.cloud.drafts.signed-out';
   const ACCOUNT_KEY = 'bionodulo.cloud.drafts.user-a.team-a';
   const storedNames = (key: string) => (JSON.parse(localStorage.getItem(key) || '[]') as Workflow[]).map(wf => wf.name);
-  const signedOut = { cloudMode: false, editorMode: true, user: null, team: null,
-    plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null };
+  const signedOut = { editorMode: true, user: null, team: null,
+    accountUrl: null, clerkPublishableKey: null, oauth: null };
   const accountA = { user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' } };
 
   function editorWithoutAccount(config: typeof signedOut = signedOut) {
@@ -813,7 +813,7 @@ describe('the cloud editor while no account is known', () => {
     const { store, result } = editorWithoutAccount();
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
     };
     act(() => {
       result.current.updateWorkflow(0, { ...workflow('shared-by-another-team'), name: 'Their workflow', description: 'shared' });
@@ -830,7 +830,7 @@ describe('the cloud editor while no account is known', () => {
     expect(result.current.workflows.map(wf => wf.name)).toEqual(['Made while signed out']);
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
     };
     // The shared workflow is put into the tab that is on screen.
     act(() => {

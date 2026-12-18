@@ -28,7 +28,8 @@ export interface AwarenessState {
   };
 }
 
-export interface Comment {
+// A type, not an interface: a saved workflow document holds its comments as plain objects.
+export type Comment = {
   id: string;
   workflow_id: string;
   node_id: string | null;
@@ -41,7 +42,7 @@ export interface Comment {
   created_at: string;
   updated_at: string;
   replies: Comment[];
-}
+};
 
 export interface WorkflowVersion {
   id: string;

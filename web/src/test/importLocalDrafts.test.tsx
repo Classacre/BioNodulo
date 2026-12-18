@@ -35,7 +35,7 @@ const STORED = JSON.stringify({
 });
 
 const SIGNED_OUT: CloudConfig = {
-  cloudMode: false, editorMode: true, user: null, team: null, plan: null, credits: null,
+  editorMode: true, user: null, team: null,
   accountUrl: null, clerkPublishableKey: null, oauth: null,
 };
 const SIGNED_IN: CloudConfig = {
