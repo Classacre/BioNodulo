@@ -25,6 +25,7 @@ from bionodulo.core.credentials import REDACTED, _name_words, is_secret_key, red
 from bionodulo.execution.engine.dry_run import redact_command
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.command_node import CommandNode
+
 from tests.contract.test_secret_keys import (
     _OTHER_SEPARATORS,
     _catalogue_parameters,

@@ -18,6 +18,7 @@ from bionodulo.execution.engine.artifacts import collect_previews
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.nodes.builtin.qc_family.qualimap_bamqc import QualiMapNode
 
+
 # ---------------------------------------------------------------------------
 # Standalone helper
 # ---------------------------------------------------------------------------
