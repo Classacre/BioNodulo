@@ -33,7 +33,7 @@ from bionodulo.execution.engine.artifacts import (
     tag_subgraph_path,
 )
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
-from bionodulo.execution.engine.env_prefix import env_prefix_for_node
+from bionodulo.execution.engine.env_prefix import env_prefix_for_node, missing_environment_reason
 from bionodulo.execution.engine.inputs import (
     note_ignored_run_plumbing,
     resolve_file_paths,
@@ -614,6 +614,10 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     # lookup treats an entry whose files were cleaned up as a miss, so the
     # node then runs again under this run.
     step.marker = executor.cache.lookup(step.cache_key) if step.cache_key is not None else None
+    if step.marker is None:
+        refused = missing_environment_reason(executor.registry, node, plan.workflow_env)
+        if refused is not None:
+            return _fail_before_run(state, step, refused)
     step.ctx = ExecutionContext(
         run_id=state.run_id,
         node_id=node_id,

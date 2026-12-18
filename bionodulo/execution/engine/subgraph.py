@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.engine.env_prefix import WorkflowEnv
 from bionodulo.execution.events import RUN_COMPLETE, RUN_START
 from bionodulo.execution.subprocess_runner import CommandCancelledError
 
@@ -25,6 +26,7 @@ async def dry_run_subgraph(
     options: dict[str, Any],
     workflow_parameters: dict[str, Any],
     fed_ports: set[str],
+    workflow_env: WorkflowEnv | None,
 ) -> dict[str, Any]:
     """Plan a subgraph node's embedded workflow for dry_run.
 
@@ -34,6 +36,8 @@ async def dry_run_subgraph(
     executables/GPU requirements are aggregated for the caller to merge
     into the workflow-level ``requirements``. *fed_ports* names the input
     ports the run would hand a value; the ``seed`` port always gets one.
+    The inner tools are planned in *workflow_env*, the environment of the
+    run around the subgraph.
     """
     empty: dict[str, Any] = {
         "nodes": [],
@@ -78,6 +82,7 @@ async def dry_run_subgraph(
         _nested=True,
         _fed_slots=fed_slots,
         _read_slots=read_slots,
+        _workflow_env=workflow_env,
     )
     if preview.get("status") == "failed":
         return {**empty, "error": str(preview.get("error", ""))}
@@ -198,10 +203,10 @@ async def execute_subgraph_node(
     """Execute a subgraph node's embedded workflow inside the same run.
 
     The inner execution reuses this executor (same run_id, cache,
-    cancel_event) with a recursion context: its artifacts root at the
-    subgraph node's own directory, its events are tagged with the nested
-    ``subgraph_path``, and the parent's resolved port inputs are mapped
-    onto the inner nodes via ``input_overrides``.
+    cancel_event, environment) with a recursion context: its artifacts
+    root at the subgraph node's own directory, its events are tagged with
+    the nested ``subgraph_path``, and the parent's resolved port inputs are
+    mapped onto the inner nodes via ``input_overrides``.
     """
     raw_params = node.get("params")
     params = raw_params if isinstance(raw_params, dict) else {}
@@ -265,6 +270,7 @@ async def execute_subgraph_node(
         _run_dir=ctx.node_dir,
         _subgraph_path=child_path,
         _scoped_prefix=f"{ctx.scoped_id}/",
+        _workflow_env=ctx.workflow_env,
     )
 
     inner_status = str(inner_result.get("status", ""))

@@ -81,7 +81,8 @@ class ExecutionPlan:
     its result back on; the retry policy of a body node is found along it.
 
     *workflow_env* is the environment of the run, decided once. A nested
-    level (a subgraph's inner run) builds its own plan and so its own value.
+    level (a subgraph's inner run) builds its own plan and is handed the
+    same value.
     """
 
     workflow_parameters: dict[str, Any]

@@ -34,7 +34,7 @@ class ExecutionContext:
         executor: The active workflow executor instance.
         registry: The active node registry for type resolution.
         workflow_env: The run's environment decision, handed on to the
-            nodes of loop and try/catch bodies.
+            nodes of loop and try/catch bodies and to a subgraph's inner run.
         scope_tags: Where this node runs (``scope``, and ``scoped_id`` when
             it does not run in the run's own graph), as its events say it.
     """

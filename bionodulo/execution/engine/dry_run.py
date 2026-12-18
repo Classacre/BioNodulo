@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import REDACTED, redact_tree
 from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
-from bionodulo.execution.engine.env_prefix import env_prefix_for_node, resolve_workflow_env
+from bionodulo.execution.engine.env_prefix import WorkflowEnv, env_prefix_for_node, resolve_workflow_env
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.execution.engine.control_flow import (
     LOOP_RESULT_PORTS,
@@ -261,6 +261,7 @@ async def preview_run(
     nested: bool = False,
     fed_slots: dict[str, set[str]] | None = None,
     read_slots: dict[str, set[str]] | None = None,
+    workflow_env: WorkflowEnv | None = None,
 ) -> dict[str, Any]:
     """Return a no-execute preview of node commands, outputs, cache, and environments.
 
@@ -287,7 +288,8 @@ async def preview_run(
     *fed_slots* holds, per inner node, the inputs the subgraph's input ports
     feed, and *read_slots* the outputs its output ports read. A bypassed
     inner node passes a fed input on and leaves a read output empty exactly
-    as it does for an edge.
+    as it does for an edge. It is also handed *workflow_env*, the
+    environment of the run around it, which its tools run in.
     """
     options = options or {}
     force_nodes = force_nodes or set()
@@ -304,10 +306,12 @@ async def preview_run(
             "error": "; ".join(violation.explanation() for violation in semantics.violations),
             "semantics": semantics.to_dict(),
         }
+
+    def decide_env() -> WorkflowEnv:
+        return workflow_env if workflow_env is not None else resolve_workflow_env(executor, workflow)
+
     try:
-        plan = build_execution_plan(
-            workflow, options, executor.registry, resolve_env=lambda: resolve_workflow_env(executor, workflow)
-        )
+        plan = build_execution_plan(workflow, options, executor.registry, resolve_env=decide_env)
     except PlanError as exc:
         return {"status": "failed", "run_id": run_id, "error": str(exc)}
 
@@ -498,6 +502,7 @@ async def preview_run(
                     options=options,
                     workflow_parameters=workflow_parameters,
                     fed_ports=fed_ports,
+                    workflow_env=plan.workflow_env,
                 )
                 plan_entry["inner_node_count"] = inner_preview["node_count"]
                 if inner_preview["error"]:
