@@ -6,7 +6,6 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_store::{Store, StoreExt};
 
 use crate::port;
-use crate::security::is_renderer_writable_setting;
 
 pub const STORE_FILE: &str = "bionodulo-settings.json";
 
@@ -134,15 +133,6 @@ pub fn get(app: &AppHandle, key: &str) -> Value {
     store(app)
         .and_then(|store| store.get(key))
         .unwrap_or_else(|| defaults().get(key).cloned().unwrap_or(Value::Null))
-}
-
-pub fn set_checked(app: &AppHandle, key: &str, value: Value) -> bool {
-    if !is_renderer_writable_setting(key) {
-        log::warn!("[settings] refused renderer write for disallowed key {key}");
-        return false;
-    }
-    set_internal(app, key, value);
-    true
 }
 
 pub fn set_internal(app: &AppHandle, key: &str, value: Value) {

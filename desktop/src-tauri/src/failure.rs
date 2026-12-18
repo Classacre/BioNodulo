@@ -76,9 +76,16 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
         );
     }
     if lower.contains("could not be rebuilt") || lower.contains("could not be repaired") {
+        // Under WSL the environment that was being repaired is the one inside
+        // the distribution, and the error says so.
+        let headline = if lower.contains("the linux environment could not be") {
+            "The Linux environment could not be rebuilt"
+        } else {
+            "The Python environment could not be rebuilt"
+        };
         return make(
             FailureKind::SetupFailed,
-            "The Python environment could not be rebuilt",
+            headline,
             "Something stopped the reinstall (the details below say what). Running setup \
              again starts from a clean environment."
                 .into(),
@@ -337,7 +344,12 @@ mod tests {
             let e = classify_failure(error, &[]);
             assert_eq!(e.kind, FailureKind::SetupFailed, "{error}");
             assert_eq!(e.action, Some(FailureAction::RunSetup));
+            assert_eq!(e.headline, "The Python environment could not be rebuilt");
         }
+        let e = classify_failure("The Linux environment could not be repaired: pip exited 1", &[]);
+        assert_eq!(e.kind, FailureKind::SetupFailed);
+        assert_eq!(e.action, Some(FailureAction::RunSetup));
+        assert_eq!(e.headline, "The Linux environment could not be rebuilt");
     }
 
     #[test]

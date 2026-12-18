@@ -23,11 +23,14 @@ pub struct SetupProgress {
 }
 
 fn progress(app: &AppHandle, phase: &str, message: impl Into<String>, fraction: Option<f64>) {
+    let message: String = message.into();
     let _ = app.emit(
         "setup:progress",
         SetupProgress {
             phase: phase.into(),
-            message: message.into(),
+            // uv prints the index addresses it installs from, and a private
+            // index carries its credentials in the address.
+            message: crate::log_mask::mask_secrets(&message).into_owned(),
             fraction,
         },
     );
