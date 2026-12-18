@@ -239,13 +239,24 @@ fn curl_user_value(bytes: &[u8], i: usize) -> Option<usize> {
 }
 
 /// `curl -u alice:s3cret https://host` -> `curl -u alice:*** https://host`.
+/// Only on a line that names curl: other programs give `-u` another meaning
+/// (`pip install -U git+https://host/x`).
 fn mask_curl_passwords(text: &str) -> String {
-    if !text.contains("curl") {
-        return text.to_string();
-    }
-    let bytes = text.as_bytes();
     let mut ranges = Vec::new();
-    let mut i = 0;
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        if line.contains("curl") {
+            curl_password_ranges(text.as_bytes(), line_start, line_start + line.len(), &mut ranges);
+        }
+        line_start += line.len();
+    }
+    replace_ranges(text, &ranges)
+}
+
+/// The passwords of curl's user flags between `from` and `to`, added to `ranges`.
+fn curl_password_ranges(bytes: &[u8], from: usize, to: usize, ranges: &mut Vec<(usize, usize)>) {
+    let bytes = &bytes[..to];
+    let mut i = from;
     while i < bytes.len() {
         let starts_flag = bytes[i] == b'-' && i > 0 && bytes[i - 1].is_ascii_whitespace();
         let Some(value) = starts_flag.then(|| curl_user_value(bytes, i)).flatten() else {
@@ -274,7 +285,6 @@ fn mask_curl_passwords(text: &str) -> String {
         }
         i = end.max(i + 1);
     }
-    replace_ranges(text, &ranges)
 }
 
 /// The keyword of [`SECRET_WORDS`] that starts at `i`, if one does there.
@@ -465,6 +475,17 @@ mod tests {
         ] {
             assert_eq!(masked(line), expected, "{line}");
         }
+    }
+
+    #[test]
+    fn a_user_flag_is_curls_only_on_a_line_that_names_curl() {
+        let report = "$ pip install -U git+https://host/pkg.git\n$ curl -u alice:s3cret https://host/x\n$ sort -u names:list\n";
+        assert_eq!(
+            masked(report),
+            "$ pip install -U git+https://host/pkg.git\n$ curl -u alice:*** https://host/x\n$ sort -u names:list\n"
+        );
+        // A quoted value does not run on into the next line.
+        assert_eq!(masked("curl -u 'alice:pw\nnext: line"), "curl -u 'alice:***\nnext: line");
     }
 
     #[test]
