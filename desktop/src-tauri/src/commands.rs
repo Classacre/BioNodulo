@@ -417,6 +417,9 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     }
     let data = paths::data_root(&app);
     let backend = paths::backend_path(&app);
+    // Nothing may be running from the environment that is installed again.
+    // The pages that call this are shown with the backend stopped already.
+    app.state::<Supervisor>().stop().await?;
 
     let readiness = crate::wsl::runtime::readiness().await;
     if needs_import(&readiness) {
