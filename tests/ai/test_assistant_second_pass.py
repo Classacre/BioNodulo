@@ -36,6 +36,7 @@ import bionodulo.ai.tools as tools_module
 from bionodulo.ai import skills
 from bionodulo.ai.assistant import BIONODULO_SYSTEM_PROMPT
 from bionodulo.ai.tools import ALLOW_CODE_TOOLS_SETTING, ToolContext, aexecute_tool, execute_tool
+from bionodulo.contract import workflow as contract_workflow
 from bionodulo.core.config import SettingsManager
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
@@ -323,11 +324,20 @@ async def test_what_the_editor_writes_is_a_form_the_assistant_checks_and_starts(
 
 
 def test_every_field_the_editor_s_types_declare_is_a_field_the_check_allows() -> None:
+    # The editor's types are the contract's documents (exported to contract/index.ts)
+    # with the few fields a tab adds of its own written beside them in types.ts.
     types = (REPO / "web" / "src" / "types.ts").read_text(encoding="utf-8")
+    documents = {
+        "Workflow": contract_workflow.Workflow,
+        "WorkflowNode": contract_workflow.WorkflowNode,
+        "WorkflowEdge": contract_workflow.WorkflowEdge,
+        "WorkflowParameter": contract_workflow.WorkflowParameter,
+    }
 
-    def fields(interface: str) -> set[str]:
-        body = types.split(f"export interface {interface} {{", 1)[1].split("\n}\n", 1)[0]
-        return set(re.findall(r"^  (\w+)\??:", body, flags=re.MULTILINE))
+    def fields(name: str) -> set[str]:
+        declared = {field.alias or key for key, field in documents[name].model_fields.items()}
+        body = types.split(f"export type {name} = ", 1)[1].split("\n\n", 1)[0]
+        return declared | set(re.findall(r"^ +(\w+)\??:", body, flags=re.MULTILINE))
 
     assert fields("Workflow") <= tools_module._WORKFLOW_KEYS
     assert fields("WorkflowNode") <= tools_module._NODE_KEYS
