@@ -235,6 +235,21 @@ A branch that an if/else or switch did not take is ordinary control flow: its
 consumers are skipped with `inactive_branch` in the same way, inside a subgraph
 or outside it, and no warning is written.
 
+### The environment a run's tools use
+
+A workflow has one pixi environment, content-addressed by the packages its
+tool nodes need at every level: the nodes inside its subgraphs count as its
+own (`nodes_at_every_level` and `workflow_to_environment_plan` in
+`bionodulo/environments/plan.py`). Install, `/api/manager/resolve`, the
+readiness answer of `/api/workflow/validate` and the cloud worker provision
+that one environment. A run decides once, from the workflow that was
+started, whether its tools run inside it (`resolve_workflow_env`), and loop
+and try/catch bodies and subgraphs at any depth use that decision. With
+isolation `always`, a step that needs a package fails before it starts while
+the environment is not installed, instead of taking the tool from the system
+PATH. Named environments, pins, existing installs and committed locks are
+covered in `docs/design/subgraph-environments.md`.
+
 ### Result cache keys
 
 A node's cache key (`CacheStore.compute_key` in
