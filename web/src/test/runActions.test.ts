@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
+import { ApiError } from '../api/client';
 import { CANCELLED_RUNS_TOAST_ID, runFeedback, runToastId } from '../features/runFeedback/runFeedback';
 import { isOwnRunId, ownRunIdsAtom } from '../features/runs/runOwnership';
 import { getRuns, setRuns } from '../state/runs';
@@ -99,6 +100,27 @@ describe('startup queue and history', () => {
     // Retried here, so Stop and the run messages treat it as own, whoever ran the first one.
     expect(isOwnRunId('again')).toBe(true);
     expect(runFeedback.phaseOf('again')).toBe('queued');
+  });
+
+  it('says why the engine refused a retry: its message and the first three errors', async () => {
+    const errors = ['Edge from a', 'Edge into b', 'Node c missing', 'Node d missing'];
+    mocks.apiPost.mockRejectedValue(new ApiError('HTTP 422 Unprocessable Entity', 422, 'Unprocessable Entity', {
+      detail: { message: 'The workflow is not valid: fix these before running it', errors, node_errors: {}, graph_errors: [] },
+    }));
+    const retry = createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() });
+
+    expect(await retry(run({ run_id: 'stored', status: 'error' }))).toBeUndefined();
+
+    expect(toastSpies.error).toHaveBeenCalledExactlyOnceWith('Could not retry run', {
+      message: 'The workflow is not valid: fix these before running it: Edge from a; Edge into b; Node c missing',
+    });
+    expect(getRuns()).toEqual([]);
+  });
+
+  it('shows any other failed retry as its own text', async () => {
+    mocks.apiPost.mockRejectedValue(new ApiError('HTTP 404 Not Found', 404, 'Not Found', { detail: "Run 'gone' not found" }));
+    await createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() })(run({ run_id: 'gone' }));
+    expect(toastSpies.error).toHaveBeenCalledExactlyOnceWith('Could not retry run', { message: 'HTTP 404 Not Found' });
   });
 
   it('drops a payload that fails validation instead of mapping it', () => {
