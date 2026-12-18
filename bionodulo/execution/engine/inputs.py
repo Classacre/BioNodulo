@@ -11,10 +11,29 @@ from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 
-# Names the executor itself hands a node's run: the step's own folder and the
-# run's context. A value a workflow gives or links under one of them is dropped
-# unless the node's type declares an input of that name.
-RUN_PLUMBING = frozenset({"output_dir", "context"})
+# What an edge delivers when its source has no value for it.
+NO_VALUE: Any = object()
+
+
+def edge_value(edge: Any, node_outputs: dict[str, dict[str, Any]]) -> Any:
+    """The value *edge* delivers from the outputs recorded so far, or :data:`NO_VALUE`.
+
+    The source's output of that name, else its ``default`` output. A source
+    that recorded no outputs (it failed and the run went on), or that ran
+    without returning that output, delivers nothing: the consumer then keeps
+    the value it holds itself for that input. This is the one place that
+    rule is decided; a source that was muted, bypassed or skipped never gets
+    this far, because its consumer is skipped first.
+    """
+    outputs = node_outputs.get(edge_source(edge))
+    if outputs is None:
+        return NO_VALUE
+    port = edge_source_port(edge)
+    if port in outputs:
+        return outputs[port]
+    if "default" in outputs:
+        return outputs["default"]
+    return NO_VALUE
 
 
 # Types that indicate a file or directory path parameter
@@ -81,22 +100,6 @@ def resolve_single_path(workspace_dir: Path, path_str: str) -> str:
     return path_str
 
 
-def without_run_plumbing(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
-    """``values`` without the run plumbing a workflow gave or linked, unless the type declares it as an input.
-
-    The executor alone says where a step runs: ``output_dir`` would become
-    the folder a tool runs in and writes to (another step's, or the
-    server's when empty), and ``context`` is the run's own context.
-    """
-    input_types = declared_input_types(node_class) or {}
-    declared = {
-        str(name)
-        for section in ("required", "optional", "hidden")
-        for name in input_types.get(section) or {}
-    }
-    return {key: value for key, value in values.items() if key not in RUN_PLUMBING or key in declared}
-
-
 def note_ignored_run_plumbing(ctx: ExecutionContext, names: list[str]) -> None:
     """Warn once per step, in its log and in the run's metadata, that the workflow's values for *names* were dropped.
 
@@ -156,26 +159,18 @@ def resolve_inputs(
         edge_count[edge_target_port(edge)] = edge_count.get(edge_target_port(edge), 0) + 1
     collected_list: dict[str, list[Any]] = {}
     for edge in edge_map.get(node_id, []):
-        src = edge_source(edge)
-        src_port = edge_source_port(edge)
         tgt_port = edge_target_port(edge)
-
-        if src in node_outputs:
-            upstream_out = node_outputs[src]
-            if src_port in upstream_out:
-                value = upstream_out[src_port]
-            elif "default" in upstream_out:
-                value = upstream_out["default"]
+        value = edge_value(edge, node_outputs)
+        if value is NO_VALUE:
+            continue
+        if tgt_port in list_ports and edge_count.get(tgt_port, 0) > 1:
+            bucket = collected_list.setdefault(tgt_port, [])
+            if isinstance(value, (list, tuple)):
+                bucket.extend(value)
             else:
-                continue
-            if tgt_port in list_ports and edge_count.get(tgt_port, 0) > 1:
-                bucket = collected_list.setdefault(tgt_port, [])
-                if isinstance(value, (list, tuple)):
-                    bucket.extend(value)
-                else:
-                    bucket.append(value)
-            else:
-                inputs[tgt_port] = value
+                bucket.append(value)
+        else:
+            inputs[tgt_port] = value
 
     for port, values in collected_list.items():
         inputs[port] = values

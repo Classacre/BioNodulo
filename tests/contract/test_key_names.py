@@ -22,9 +22,9 @@ from bionodulo.contract.secret_keys import (
     SECRET_KEY_ENDINGS,
 )
 from bionodulo.core.credentials import REDACTED, _name_words, is_secret_key, redact_tree
+from bionodulo.execution.engine.dry_run import redact_command
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.command_node import CommandNode
-
 from tests.contract.test_secret_keys import (
     _OTHER_SEPARATORS,
     _catalogue_parameters,
@@ -244,19 +244,19 @@ async def test_the_dry_run_shows_a_key_column_and_masks_a_short_password_only_wh
 
 
 def test_a_short_secret_attached_to_a_one_letter_option_is_masked() -> None:
-    assert WorkflowExecutor._redact_command(["mysql", "-uroot", "-ppw1", "db"], {"password": "pw1"}) == [
+    assert redact_command(["mysql", "-uroot", "-ppw1", "db"], {"password": "pw1"}) == [
         "mysql", "-uroot", f"-p{REDACTED}", "db",
     ]
-    assert WorkflowExecutor._redact_command(
+    assert redact_command(
         ["sshpass", "-pab12", "ssh", "host"], {"ssh_password": "ab12"}
     ) == ["sshpass", f"-p{REDACTED}", "ssh", "host"]
-    assert WorkflowExecutor._redact_command("mysql -uroot -ppw1 db && echo '-ppw1'", {"password": "pw1"}) == (
+    assert redact_command("mysql -uroot -ppw1 db && echo '-ppw1'", {"password": "pw1"}) == (
         f"mysql -uroot -p{REDACTED} db && echo '-p{REDACTED}'"
     )
     # The option's letter must start the argument or word, and the secret must end there.
     params = {"password": "1"}
     command = ["tool", "-t12", "x-p1", "a.-p1", "--p1", "sample_1.tsv", "-p1"]
-    assert WorkflowExecutor._redact_command(command, params) == [
+    assert redact_command(command, params) == [
         "tool", "-t12", "x-p1", "a.-p1", "--p1", "sample_1.tsv", f"-p{REDACTED}",
     ]
 
@@ -267,7 +267,7 @@ def test_a_long_secret_is_masked_inside_any_argument() -> None:
     command = [
         "curl", f"https://host/x?token={token}&page=1", f"-p{token}", f"--header=Bearer {token}", "examples/1.txt",
     ]
-    assert WorkflowExecutor._redact_command(command, params) == [
+    assert redact_command(command, params) == [
         "curl", f"https://host/x?token={REDACTED}&page=1", f"-p{REDACTED}", f"--header=Bearer {REDACTED}",
         "examples/1.txt",
     ]
@@ -275,7 +275,7 @@ def test_a_long_secret_is_masked_inside_any_argument() -> None:
         "cat > auth.json <<'JSON'\n{\"db_password\": \"example\"}\nJSON\n"
         f"tool --db 'mongodb://root:example@host' --examples examples/ --url 'https://h/?t={token}'"
     )
-    assert WorkflowExecutor._redact_command(shell, params) == (
+    assert redact_command(shell, params) == (
         "cat > auth.json <<'JSON'\n{\"db_password\": \"***\"}\nJSON\n"
         "tool --db 'mongodb://root:***@host' --examples examples/ --url 'https://h/?t=***'"
     )

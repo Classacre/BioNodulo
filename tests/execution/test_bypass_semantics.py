@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from bionodulo.core.credentials import redact_secret_text
 from bionodulo.execution.engine import artifacts, node_policy
+from bionodulo.execution.engine.subgraph import subgraph_seed
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -943,7 +944,7 @@ BYPASSED_IN_A_SUBGRAPH: dict[str, tuple[dict[str, Any], Any]] = {
         "unplanned.fastq",
     ),
     "fed by a value set on the subgraph node": (_bypassed_without_a_connected_port(reads="typed.fastq"), "typed.fastq"),
-    "fed by the subgraph's seed": (_bypassed_behind_the_seed_port(), WorkflowExecutor._subgraph_seed({}, "sub")),
+    "fed by the subgraph's seed": (_bypassed_behind_the_seed_port(), subgraph_seed({}, "sub")),
     "port not connected": (_bypassed_without_a_connected_port(), None),
     "exported output it cannot fill": (
         _exporting([_node("t", "trim", None, bypassed=True)], [], "t.reads", "t.report"),
@@ -1186,7 +1187,7 @@ def test_a_key_cut_by_the_summary_window_is_not_kept_in_part() -> None:
     value = masked + "k " * ((window - 10 - len(masked)) // 2) + TOKEN + " and the rest of a long output"
     assert value[:window].endswith(TOKEN[:10])
 
-    summary = WorkflowExecutor._output_summary({"text": value})["text"]
+    summary = artifacts.output_summary({"text": value})["text"]
 
     assert summary.startswith("*** *** ") and summary.rstrip().endswith("k")
     assert TOKEN[:6] not in summary

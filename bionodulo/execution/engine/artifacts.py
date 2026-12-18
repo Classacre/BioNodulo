@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +108,37 @@ def step_folder(root: Path, node_id: str) -> Path:
     return folder
 
 
+# CreateDirectory refuses a path of this many characters or more unless long
+# paths are enabled for the machine and the program.
+WINDOWS_FOLDER_PATH_LIMIT = 248
+
+
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
+def make_step_folder(root: Path, node_id: str) -> Path:
+    """Create the folder :func:`step_folder` names and return it, or raise ValueError that says why it cannot be.
+
+    On Windows without long paths a workspace path plus a long node id can
+    pass the limit for a folder; the system then answers with an error that
+    names neither the node nor the limit.
+    """
+    folder = step_folder(root, node_id)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        length = len(str(folder.resolve()))
+        if _on_windows() and length >= WINDOWS_FOLDER_PATH_LIMIT:
+            raise ValueError(
+                f"Node '{printable_name(node_id)}' cannot work in {folder}: the path is {length} characters long, "
+                f"and Windows allows fewer than {WINDOWS_FOLDER_PATH_LIMIT} for a folder unless long paths are "
+                "enabled. Use a workspace folder with a shorter path, or a shorter node id."
+            ) from exc
+        raise ValueError(f"Node '{printable_name(node_id)}' cannot work in {folder}: {exc}") from exc
+    return folder
+
+
 def collect_previews(
     ctx: ExecutionContext,
     result: dict[str, Any],
@@ -122,28 +154,35 @@ def collect_previews(
     if not automatic_previews_enabled(node_class):
         return list(ctx._previews)
 
-    previews: list[dict[str, Any]] = []
+    all_previews = _file_previews(ctx.node_id, result.get("outputs", {})) + ctx._previews
+    head_preview = maybe_head_preview(ctx, result, all_previews)
+    if head_preview is not None:
+        all_previews.append(head_preview)
+    return all_previews
 
-    for port, path in result.get("outputs", {}).items():
+
+def _file_previews(node_id: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
+    """One preview per output file that exists and that the preview route can show as it is."""
+    previews: list[dict[str, Any]] = []
+    for port, path in outputs.items():
         paths = path if isinstance(path, (list, tuple)) else [path]
         for p_str in paths:
             if not isinstance(p_str, (str, Path)):
                 continue
             p = Path(p_str)
             if path_exists(p) and p.suffix.lower() in PREVIEWABLE_EXTENSIONS:
-                previews.append(
-                    {
-                        "path": str(p),
-                        "label": f"{ctx.node_id}/{port}",
-                        "node_id": ctx.node_id,
-                    }
-                )
+                previews.append({"path": str(p), "label": f"{node_id}/{port}", "node_id": node_id})
+    return previews
 
-    all_previews = previews + ctx._previews
-    head_preview = maybe_head_preview(ctx, result, all_previews)
-    if head_preview is not None:
-        all_previews.append(head_preview)
-    return all_previews
+
+def output_previews(node_id: str, outputs: dict[str, Any], node_class: type[Any] | None) -> list[dict[str, Any]]:
+    """The previews of a node whose outputs were replayed from the cache.
+
+    Some HTML reports are directory bundles whose relative assets the
+    single-file preview route cannot serve: a class that turns automatic
+    previews off gets none here either.
+    """
+    return _file_previews(node_id, outputs) if automatic_previews_enabled(node_class) else []
 
 
 def automatic_previews_enabled(node_class: type[Any] | None) -> bool:

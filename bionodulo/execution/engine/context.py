@@ -11,6 +11,7 @@ from bionodulo.core.credentials import (
     merge_api_secrets,
 )
 from bionodulo.execution.engine.env_prefix import WorkflowEnv
+from bionodulo.execution.events import LOG, PREVIEW
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
 
 
@@ -57,7 +58,7 @@ class ExecutionContext:
 
     def log(self, level: str, message: str) -> None:
         """Emit a log message for this node."""
-        self.emit("log", {"node_id": self.node_id, "level": level, "message": message})
+        self.emit(LOG, {"node_id": self.node_id, "level": level, "message": message})
 
     def resolve_secret(self, key: str) -> str | None:
         """Resolve an API secret by *key*."""
@@ -71,7 +72,7 @@ class ExecutionContext:
             "node_id": self.node_id,
         }
         self._previews.append(preview)
-        self.emit("preview", preview)
+        self.emit(PREVIEW, preview)
 
     @staticmethod
     def _wrap_with_env_prefix(

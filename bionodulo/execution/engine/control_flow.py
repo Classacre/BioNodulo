@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING, Any, Callable
 from bionodulo.core.credentials import (
     redact_error_text,
 )
-from bionodulo.execution.engine.artifacts import step_folder
+from bionodulo.execution.engine import node_runner
+from bionodulo.execution.engine.artifacts import make_step_folder
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
 from bionodulo.execution.engine.env_prefix import env_prefix_for_node
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
@@ -23,8 +24,7 @@ from bionodulo.execution.engine.mute_bypass import (
     skip_decision,
     unfed_body_result,
 )
-from bionodulo.execution.engine.node_policy import declared_hidden_inputs, node_class_for
-from bionodulo.execution.engine.node_runner import execute_node
+from bionodulo.execution.engine.node_policy import attached_node_class, declared_hidden_inputs, node_class_for
 from bionodulo.execution.engine.plan import (
     body_nodes_in_workflow_order,
     find_loop_body,
@@ -36,6 +36,7 @@ from bionodulo.execution.engine.plan import (
 from bionodulo.execution.errors import (
     NodeCancelledError,
 )
+from bionodulo.execution.events import NODE_COMPLETE, NODE_ERROR, NODE_START
 from bionodulo.workflow.control_flow import executes_loop_body
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
@@ -76,7 +77,7 @@ async def execute_body_node(
             options=options,
             emit=emit,
         )
-    return await execute_node(executor, ctx, node, inputs)
+    return await node_runner.execute_node(executor, ctx, node, inputs)
 
 
 async def execute_loop_node(
@@ -128,7 +129,7 @@ async def execute_loop_node(
         )
 
     if not body_node_ids:
-        return await execute_node(executor, ctx, node, inputs)
+        return await node_runner.execute_node(executor, ctx, node, inputs)
 
     items = coerce_loop_items(inputs.get("items", []))
     iteration_mode = str(inputs.get("iteration_mode", "single") or "single")
@@ -172,7 +173,7 @@ async def execute_loop_node(
                 body_class = node_class_for(executor.registry, body_node)
                 visible_iteration = iteration_index + 1
                 emit(
-                    "node_start",
+                    NODE_START,
                     {
                         "run_id": ctx.run_id,
                         "node_id": body_node_id,
@@ -237,10 +238,9 @@ async def execute_loop_node(
                     body_params["_loop_state"] = loop_state
                 if "_iteration" in hidden_inputs:
                     body_params["_iteration"] = iteration_index
-                body_dir = step_folder(
+                body_dir = make_step_folder(
                     ctx.node_dir / "iterations" / f"{visible_iteration:04d}", body_node_id
-                )
-                body_dir.mkdir(parents=True, exist_ok=True)
+                    )
                 body_ctx = ExecutionContext(
                     run_id=ctx.run_id,
                     node_id=body_node_id,
@@ -281,7 +281,7 @@ async def execute_loop_node(
                     local_inactive_outputs[body_node_id] = inactive_outputs
                 local_outputs[body_node_id] = outputs
                 emit(
-                    "node_complete",
+                    NODE_COMPLETE,
                     {
                         "run_id": ctx.run_id,
                         "node_id": body_node_id,
@@ -308,7 +308,7 @@ async def execute_loop_node(
             all_succeeded = False
             reason = redact_error_text(str(exc))
             emit(
-                "node_error",
+                NODE_ERROR,
                 {
                     "run_id": ctx.run_id,
                     "node_id": ctx.node_id,
@@ -355,7 +355,7 @@ async def execute_while_loop_node(
 ) -> dict[str, Any]:
     """Execute a WhileLoop node by re-running its body until complete."""
     if not body_node_ids:
-        return await execute_node(executor, ctx, node, inputs)
+        return await node_runner.execute_node(executor, ctx, node, inputs)
 
     body_nodes = body_nodes_in_workflow_order(body_node_ids, all_nodes)
     body_edge_map = loop_body_edge_map(body_node_ids, edges)
@@ -365,7 +365,7 @@ async def execute_while_loop_node(
         ctx.node_id, body_nodes, body_edge_map, body_order, outer_skipped, outer_inactive, all_nodes, edges
     )
     current_value = inputs.get("value")
-    loop_result = await execute_node(executor, ctx, node, inputs)
+    loop_result = await node_runner.execute_node(executor, ctx, node, inputs)
     flow_control = loop_result.get("flow_control", {})
     loop_state = dict(flow_control.get("loop_state", {})) if isinstance(flow_control, dict) else {}
 
@@ -388,7 +388,7 @@ async def execute_while_loop_node(
             body_type = str(body_node.get("type", "unknown"))
             body_class = node_class_for(executor.registry, body_node)
             emit(
-                "node_start",
+                NODE_START,
                 {
                     "run_id": ctx.run_id,
                     "node_id": body_node_id,
@@ -453,10 +453,9 @@ async def execute_while_loop_node(
                 body_params["_loop_state"] = loop_state
             if "_iteration" in hidden_inputs:
                 body_params["_iteration"] = visible_iteration - 1
-            body_dir = step_folder(
+            body_dir = make_step_folder(
                 ctx.node_dir / "iterations" / f"{visible_iteration:04d}", body_node_id
-            )
-            body_dir.mkdir(parents=True, exist_ok=True)
+                )
             body_ctx = ExecutionContext(
                 run_id=ctx.run_id,
                 node_id=body_node_id,
@@ -493,7 +492,7 @@ async def execute_while_loop_node(
                 local_inactive_outputs[body_node_id] = inactive_outputs
             local_outputs[body_node_id] = outputs
             emit(
-                "node_complete",
+                NODE_COMPLETE,
                 {
                     "run_id": ctx.run_id,
                     "node_id": body_node_id,
@@ -558,7 +557,7 @@ async def execute_while_loop_node(
             ),
         }
         loop_ctx = replace(ctx, params={**ctx.params, **loop_inputs})
-        loop_result = await execute_node(executor, loop_ctx, node, loop_inputs)
+        loop_result = await node_runner.execute_node(executor, loop_ctx, node, loop_inputs)
         flow_control = loop_result.get("flow_control", {})
         loop_state = dict(flow_control.get("loop_state", {})) if isinstance(flow_control, dict) else loop_state
 
@@ -566,13 +565,13 @@ async def execute_while_loop_node(
 
 
 def is_while_loop_node(node: dict[str, Any]) -> bool:
-    node_class = node.get("_node_class")
+    node_class = attached_node_class(node)
     node_id = str(getattr(node_class, "NODE_ID", "") or node.get("type", ""))
     return node_id == "while_loop" or node_id.endswith("/while_loop")
 
 
 def is_parallel_for_node(node: dict[str, Any]) -> bool:
-    node_class = node.get("_node_class")
+    node_class = attached_node_class(node)
     node_id = str(getattr(node_class, "NODE_ID", "") or node.get("type", ""))
     return node_id == "parallel_for" or node_id.endswith("/parallel_for")
 
@@ -594,9 +593,9 @@ async def execute_parallel_for_node(
 ) -> dict[str, Any]:
     """Execute a ParallelFor body subgraph and gather its body results."""
     if not body_node_ids:
-        return await execute_node(executor, ctx, node, inputs)
+        return await node_runner.execute_node(executor, ctx, node, inputs)
 
-    initial = await execute_node(executor, ctx, node, inputs)
+    initial = await node_runner.execute_node(executor, ctx, node, inputs)
     flow_control = initial.get("flow_control", {})
     chunks = flow_control.get("chunks", []) if isinstance(flow_control, dict) else []
     if not isinstance(chunks, list):
@@ -639,7 +638,7 @@ async def execute_parallel_for_node(
                     body_type = str(body_node.get("type", "unknown"))
                     body_class = node_class_for(executor.registry, body_node)
                     emit(
-                        "node_start",
+                        NODE_START,
                         {
                             "run_id": ctx.run_id,
                             "node_id": body_node_id,
@@ -704,10 +703,9 @@ async def execute_parallel_for_node(
                         body_params["_loop_state"] = loop_state
                     if "_iteration" in hidden_inputs:
                         body_params["_iteration"] = chunk_index
-                    body_dir = step_folder(
+                    body_dir = make_step_folder(
                         ctx.node_dir / "parallel" / f"{visible_iteration:04d}", body_node_id
-                    )
-                    body_dir.mkdir(parents=True, exist_ok=True)
+                        )
                     body_ctx = ExecutionContext(
                         run_id=ctx.run_id,
                         node_id=body_node_id,
@@ -725,7 +723,7 @@ async def execute_parallel_for_node(
                         hpc_backend=ctx.hpc_backend,
                         workflow_env=ctx.workflow_env,
                     )
-                    body_result = await execute_node(executor, body_ctx, body_node, body_inputs)
+                    body_result = await node_runner.execute_node(executor, body_ctx, body_node, body_inputs)
                     outputs = body_result.get("outputs", {})
                     inactive_outputs = inactive_output_ports(
                         body_result,
@@ -736,7 +734,7 @@ async def execute_parallel_for_node(
                         local_inactive_outputs[body_node_id] = inactive_outputs
                     local_outputs[body_node_id] = outputs
                     emit(
-                        "node_complete",
+                        NODE_COMPLETE,
                         {
                             "run_id": ctx.run_id,
                             "node_id": body_node_id,
@@ -763,7 +761,7 @@ async def execute_parallel_for_node(
                 raise
             except Exception as exc:
                 emit(
-                    "node_error",
+                    NODE_ERROR,
                     {
                         "run_id": ctx.run_id,
                         "node_id": ctx.node_id,
@@ -789,7 +787,7 @@ async def execute_parallel_for_node(
 
     loop_inputs = {**inputs, "_parallel_results": parallel_results}
     loop_ctx = replace(ctx, params={**ctx.params, **loop_inputs})
-    gathered = await execute_node(executor, loop_ctx, node, loop_inputs)
+    gathered = await node_runner.execute_node(executor, loop_ctx, node, loop_inputs)
     if not all_succeeded and isinstance(gathered.get("outputs"), dict):
         gathered["outputs"]["all_succeeded"] = False
     return gathered
@@ -936,7 +934,7 @@ async def execute_try_catch_node(
     emit: Callable[[str, dict[str, Any]], None],
 ) -> dict[str, Any]:
     """Execute a Try/Catch control node and its internal branch subgraphs."""
-    initial = await execute_node(executor, ctx, node, inputs)
+    initial = await node_runner.execute_node(executor, ctx, node, inputs)
     try_value = initial.get("outputs", {}).get("try")
     retry_count = 0
 
@@ -1065,7 +1063,7 @@ async def execute_try_catch_phase(
         "_catch_result": catch_result,
         "_retry_count": retry_count,
     }
-    return await execute_node(executor, replace(ctx, params=params), node, inputs)
+    return await node_runner.execute_node(executor, replace(ctx, params=params), node, inputs)
 
 
 async def execute_try_catch_branch(
@@ -1109,7 +1107,7 @@ async def execute_try_catch_branch(
         body_type = str(body_node.get("type", "unknown"))
         body_class = node_class_for(executor.registry, body_node)
         emit(
-            "node_start",
+            NODE_START,
             {
                 "run_id": ctx.run_id,
                 "node_id": body_node_id,
@@ -1169,8 +1167,7 @@ async def execute_try_catch_branch(
             body_class,
             ctx.run_metadata.get("workflow_parameters", {}),
         )
-        body_dir = step_folder(ctx.node_dir / "try_catch" / branch_run_id, body_node_id)
-        body_dir.mkdir(parents=True, exist_ok=True)
+        body_dir = make_step_folder(ctx.node_dir / "try_catch" / branch_run_id, body_node_id)
         body_ctx = ExecutionContext(
             run_id=ctx.run_id,
             node_id=body_node_id,
@@ -1188,7 +1185,7 @@ async def execute_try_catch_branch(
             hpc_backend=ctx.hpc_backend,
             workflow_env=ctx.workflow_env,
         )
-        body_result = await execute_node(executor, body_ctx, body_node, body_inputs)
+        body_result = await node_runner.execute_node(executor, body_ctx, body_node, body_inputs)
         outputs = body_result.get("outputs", {})
         inactive_outputs = inactive_output_ports(
             body_result,
@@ -1199,7 +1196,7 @@ async def execute_try_catch_branch(
             local_inactive_outputs[body_node_id] = inactive_outputs
         local_outputs[body_node_id] = outputs
         emit(
-            "node_complete",
+            NODE_COMPLETE,
             {
                 "run_id": ctx.run_id,
                 "node_id": body_node_id,

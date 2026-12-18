@@ -6,6 +6,7 @@ import functools
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
 from bionodulo.execution.engine.node_policy import (
     allows_inactive_inputs,
     declared_input_types,
@@ -21,6 +22,7 @@ from bionodulo.execution.engine.plan import (
     loop_body_order,
     try_catch_branch_edge_map,
 )
+from bionodulo.execution.events import NODE_BYPASS, NODE_SKIP
 from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
@@ -79,10 +81,10 @@ class EmptyOutputs:
 
     def observe(self, event: str, data: dict[str, Any]) -> None:
         # Events of a subgraph's inner run belong to that run's own record.
-        if event not in ("node_skip", "node_bypass") or data.get("subgraph_path"):
+        if event not in (NODE_SKIP, NODE_BYPASS) or data.get("subgraph_path"):
             return
         node_id = str(data.get("node_id", ""))
-        if event == "node_bypass":
+        if event == NODE_BYPASS:
             self.add(
                 node_id,
                 "bypassed",
@@ -552,13 +554,13 @@ def announce_skip(
             }
             if "why_nothing_passed" in body_record:
                 bypass_event["why_nothing_passed"] = body_record["why_nothing_passed"]
-            emit("node_bypass", bypass_event)
+            emit(NODE_BYPASS, bypass_event)
         else:
             announce_skip(emit, run_id, body_node_id, body_record)
     event = {"run_id": run_id, "node_id": node_id, "reason": record.get("reason", record["status"])}
     if "upstream" in record:
         event["upstream"] = record["upstream"]
-    emit("node_skip", {**event, **scope})
+    emit(NODE_SKIP, {**event, **scope})
     return record
 
 
@@ -649,7 +651,7 @@ def apply_skip_downstream(
         skipped_nodes.add(node_id)
         applied.add(node_id)
         emit(
-            "node_skip",
+            NODE_SKIP,
             {
                 "run_id": run_id,
                 "node_id": node_id,
@@ -723,10 +725,7 @@ def bypass_outputs(
 
     fed_ports: set[str] = set()
     for edge in edge_map.get(node_id, []):
-        upstream = node_outputs.get(edge_source(edge))
-        if planned or (
-            upstream is not None and (edge_source_port(edge) in upstream or "default" in upstream)
-        ):
+        if planned or edge_value(edge, node_outputs) is not NO_VALUE:
             fed_ports.add(edge_target_port(edge))
     fed_ports.update((input_overrides or {}).get(node_id, {}))
 
@@ -774,5 +773,5 @@ def bypass_node(
         event["inactive_outputs"] = sorted(inactive)
     if why:
         event["why_nothing_passed"] = why
-    emit("node_bypass", event)
+    emit(NODE_BYPASS, event)
     return {"status": "bypassed", "outputs": outputs, "passed": passed}

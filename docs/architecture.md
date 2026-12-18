@@ -297,8 +297,8 @@ inside the subgraph's folder; for the steps of a loop or try/catch body,
 body. A workflow cannot move it.
 
 - The names the engine hands a node itself are not workflow values. A value
-  a workflow gives or links under `output_dir` or `context` (`_RUN_PLUMBING`
-  in `bionodulo/execution/executor.py`) is dropped before the node runs, at
+  a workflow gives or links under `output_dir` or `context` (`RUN_PLUMBING`
+  in `bionodulo/execution/engine/node_policy.py`) is dropped before the node runs, at
   every depth: a parameter, the `{"value": ...}` form, a workflow parameter,
   a link, a subgraph port, a step of a loop or try/catch body. A type that
   declares an input of that name keeps its value. The run goes on; the

@@ -14,6 +14,10 @@ import pytest
 from bionodulo.api.app_state import AppState
 from bionodulo.api.schemas import RunCreateRequest
 from bionodulo.execution.cache import CacheStore
+from bionodulo.execution.engine.env_prefix import env_prefix_for_node, resolve_workflow_env
+from bionodulo.execution.engine.inputs import resolve_inputs
+from bionodulo.execution.engine.node_policy import overrides_is_changed
+from bionodulo.execution.engine.node_runner import execute_node, run_body_awaits
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.subprocess_runner import run_subprocess
@@ -167,7 +171,6 @@ def test_executor_fans_in_multiple_edges_for_exact_typed_multiple_port(tmp_path:
         def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
             return {"required": {"files": ("FILE", {"multiple": True})}}
 
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
     node = {"id": "target", "type": "multi_file", "_node_class": MultiFileNode}
     edges = [
         {
@@ -180,7 +183,8 @@ def test_executor_fans_in_multiple_edges_for_exact_typed_multiple_port(tmp_path:
         },
     ]
 
-    resolved = executor._resolve_inputs(
+    resolved = resolve_inputs(
+        None,
         "target",
         node,
         {"target": edges},
@@ -2311,14 +2315,14 @@ def test_env_prefix_skips_unready_env(tmp_path: Path) -> None:
     node = {"id": "n1", "type": "tool", "_node_class": ToolNode}
 
     # No manifest at all -> system PATH.
-    assert executor._env_prefix_for_node(node, executor._workflow_env(workflow)) == []
+    assert env_prefix_for_node(executor.registry, node, resolve_workflow_env(executor, workflow)) == []
 
     # Manifest present but env never installed -> still system PATH (no pixi run).
     env_dir = get_env_dir(get_environment_plan_id(workflow_to_environment_plan(workflow, Registry())), tmp_path)
     env_dir.mkdir(parents=True, exist_ok=True)
     (env_dir / "pixi.toml").write_text("[workspace]\n", encoding="utf-8")
-    assert executor._workflow_env(workflow).ready is False
-    assert executor._env_prefix_for_node(node, executor._workflow_env(workflow)) == []
+    assert resolve_workflow_env(executor, workflow).ready is False
+    assert env_prefix_for_node(executor.registry, node, resolve_workflow_env(executor, workflow)) == []
 
 
 def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(
@@ -2365,7 +2369,7 @@ def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
     node = {"id": "sv", "type": "manta", "_node_class": MantaNode}
 
-    assert executor._env_prefix_for_node(node, executor._workflow_env(workflow)) == [
+    assert env_prefix_for_node(executor.registry, node, resolve_workflow_env(executor, workflow)) == [
         "/opt/pixi",
         "run",
         "--locked",
@@ -2430,7 +2434,7 @@ def test_misdeclared_async_node_does_not_stall_event_loop(tmp_path: Path) -> Non
         node = {"id": "n1", "type": "blocking_async", "_node_class": BlockingAsyncNode}
         ctx = SimpleNamespace(params={})
         heartbeat = asyncio.create_task(_heartbeat())
-        result = await executor._execute_node(ctx, node, {})
+        result = await execute_node(executor, ctx, node, {})
         await heartbeat
         return result
 
@@ -2489,15 +2493,15 @@ def test_run_body_awaits_detection() -> None:
 </html>"""
             return {"outputs": {"html": html}}
 
-    assert WorkflowExecutor._run_body_awaits(GenuinelyAsyncNode.run) is True
-    assert WorkflowExecutor._run_body_awaits(FakeAsyncNode.run) is False
-    assert WorkflowExecutor._run_body_awaits(MentionsAwaitNode.run) is False
-    assert WorkflowExecutor._run_body_awaits(NestedAwaitNode.run) is False
-    assert WorkflowExecutor._run_body_awaits(AsyncComprehensionNode.run) is True
-    assert WorkflowExecutor._run_body_awaits(AsyncContextNode.run) is True
-    assert WorkflowExecutor._run_body_awaits(ColumnZeroStringNode.run) is False
+    assert run_body_awaits(GenuinelyAsyncNode.run) is True
+    assert run_body_awaits(FakeAsyncNode.run) is False
+    assert run_body_awaits(MentionsAwaitNode.run) is False
+    assert run_body_awaits(NestedAwaitNode.run) is False
+    assert run_body_awaits(AsyncComprehensionNode.run) is True
+    assert run_body_awaits(AsyncContextNode.run) is True
+    assert run_body_awaits(ColumnZeroStringNode.run) is False
     # The decision is kept per function: the bytecode is not scanned again.
-    assert WorkflowExecutor._run_body_awaits(GenuinelyAsyncNode.run) is True
+    assert run_body_awaits(GenuinelyAsyncNode.run) is True
 
 
 def _settings(**execution: Any) -> SimpleNamespace:
@@ -2660,10 +2664,10 @@ def test_only_an_own_is_changed_counts_as_an_override() -> None:
     class Plain(BaseNode):
         NODE_ID = "be_plain_is_changed_probe"
 
-    assert WorkflowExecutor._overrides_is_changed(SeedNode) is True
-    assert WorkflowExecutor._overrides_is_changed(Plain) is False
-    assert WorkflowExecutor._overrides_is_changed(object) is False
-    assert WorkflowExecutor._overrides_is_changed(None) is False
+    assert overrides_is_changed(SeedNode) is True
+    assert overrides_is_changed(Plain) is False
+    assert overrides_is_changed(object) is False
+    assert overrides_is_changed(None) is False
 
 
 def _flow_foreach() -> Any:

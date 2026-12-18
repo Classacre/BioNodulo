@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.events import RUN_COMPLETE, RUN_START
 from bionodulo.execution.subprocess_runner import CommandCancelledError
 
 if TYPE_CHECKING:
@@ -241,7 +242,7 @@ async def execute_subgraph_node(
         # bookkeeping stays internal so consumers tracking run-level state
         # see exactly one of each from the outermost execution. Events
         # already tagged by a deeper subgraph keep their deeper path.
-        if event in ("start", "complete"):
+        if event in (RUN_START, RUN_COMPLETE):
             return
         if "subgraph_path" in data:
             ctx.emit(event, data)

@@ -53,14 +53,13 @@ from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.workflow.graph import (
     WorkflowGraph,
     cycle_message,
+    cycle_nodes,
     edge_source,
     edge_target,
     topological_order,
-    cycle_nodes,
     upstream_nodes,
 )
 from bionodulo.workflow.ui_nodes import is_parameter_spec, is_ui_only, node_flag
-
 
 WORKFLOW_PARAMETER_REFERENCE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}")
 NODE_LOCAL_TEMPLATE_FIELDS = {
@@ -721,7 +720,7 @@ def _iter_workflow_parameter_references(value: Any, path: str) -> list[tuple[str
 def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str, Any]:
     """The part of ``workflow`` a run of ``target_nodes`` executes: the targets and every node they read from.
 
-    The same part the executor plans (``WorkflowExecutor._upstream_closure``).
+    The same part the executor plans (``bionodulo.execution.engine.plan.upstream_closure``).
     A target the workflow does not have refuses the run there, and here
     (ValueError).
     """

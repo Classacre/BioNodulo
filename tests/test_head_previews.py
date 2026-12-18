@@ -14,9 +14,9 @@ from typing import Any
 import pytest
 
 from bionodulo.execution import head_preview as hp
+from bionodulo.execution.engine.artifacts import collect_previews
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.nodes.builtin.qc_family.qualimap_bamqc import QualiMapNode
-
 
 # ---------------------------------------------------------------------------
 # Standalone helper
@@ -151,15 +151,14 @@ def test_qualimap_bundle_opts_out_of_automatic_single_file_previews(tmp_path: Pa
         emit=lambda *_: None,
         cancel_event=asyncio.Event(),
     )
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
     result = {"outputs": {"report": str(report), "report_dir": str(report_dir)}}
 
     assert QualiMapNode.AUTO_PREVIEW is False
-    assert executor._collect_previews(ctx, result, QualiMapNode) == []
+    assert collect_previews(ctx, result, QualiMapNode) == []
     assert not (report_dir / "_head_preview").exists()
 
     ctx.register_preview(manual, label="Bundle-aware preview")
-    assert executor._collect_previews(ctx, result, QualiMapNode) == [
+    assert collect_previews(ctx, result, QualiMapNode) == [
         {
             "path": str(manual),
             "label": "Bundle-aware preview",

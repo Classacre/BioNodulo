@@ -87,6 +87,28 @@ def declared_input_types(node_class: Any) -> dict[str, Any] | None:
     return spec
 
 
+# Names the executor itself hands a node's run: the step's own folder and the
+# run's context. A value a workflow gives or links under one of them is dropped
+# unless the node's type declares an input of that name.
+RUN_PLUMBING = frozenset({"output_dir", "context"})
+
+
+def without_run_plumbing(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` without the run plumbing a workflow gave or linked, unless the type declares it as an input.
+
+    The executor alone says where a step runs: ``output_dir`` would become
+    the folder a tool runs in and writes to (another step's, or the
+    server's when empty), and ``context`` is the run's own context.
+    """
+    input_types = declared_input_types(node_class) or {}
+    declared = {
+        str(name)
+        for section in ("required", "optional", "hidden")
+        for name in input_types.get(section) or {}
+    }
+    return {key: value for key, value in values.items() if key not in RUN_PLUMBING or key in declared}
+
+
 def cache_hash_mode(settings: Any) -> str:
     """Input-file fingerprint mode for cache keys: 'fast', 'strong', or 'off'.
 
@@ -139,10 +161,12 @@ def node_cache_key(
         if isinstance(value, float) and math.isnan(value):
             return None
         is_changed = str(value)
+    # A workflow's value for the step's folder or the run's context never
+    # reaches the node, so it does not make a different key either.
     return executor.cache.compute_key(
         node_type=node_type,
-        params=params,
-        inputs=inputs,
+        params=without_run_plumbing(node_class, params),
+        inputs=without_run_plumbing(node_class, inputs),
         upstream_keys=upstream_keys,
         tool_version=cache_version(node_class),
         hash_mode=cache_hash_mode(executor.settings),
@@ -217,8 +241,20 @@ def error_outputs_for(
     return {port: values.get(port, None) for port in output_ports}
 
 
+def attached_node_class(node: dict[str, Any]) -> type | None:
+    """The class a caller attached to *node* as ``_node_class``, if it is one.
+
+    Only a class counts, as in validation. A workflow read from JSON cannot
+    carry one, so a ``_node_class`` value in a submitted payload never takes
+    the place of the node's type.
+    """
+    attached = node.get("_node_class")
+    return attached if isinstance(attached, type) else None
+
+
 def node_class_for(registry: Any, node: dict[str, Any]) -> Any:
-    node_class = node.get("_node_class")
+    """The class that runs *node*: an attached one, else the registry's class for the node's type."""
+    node_class: Any = attached_node_class(node)
     if node_class is None and registry is not None and hasattr(registry, "get"):
         node_class = registry.get(str(node.get("type", "unknown")))
     return node_class
