@@ -120,6 +120,7 @@ class WorkflowExecutor:
         *,
         _run_dir: Path | None = None,
         _subgraph_path: str = "",
+        _scoped_prefix: str = "",
     ) -> dict[str, Any]:
         """Execute a workflow.
 
@@ -138,6 +139,9 @@ class WorkflowExecutor:
                 execution; defaults to ``workspace/runs/<run_id>``.
             _subgraph_path: Internal — dot-joined chain of subgraph node IDs
                 this execution is nested under ("" at the top level).
+            _scoped_prefix: Internal — the place of the subgraph node this
+                execution is nested under, which the events of its nodes are
+                named behind ("" at the top level).
 
         Returns:
             Execution result dict with ``status``, ``outputs``, ``previews``,
@@ -188,6 +192,7 @@ class WorkflowExecutor:
             input_overrides=input_overrides or {},
             run_root=run_root,
             subgraph_path=_subgraph_path,
+            scoped_prefix=_scoped_prefix,
         )
         await drive_node_scheduler(
             execution_order=plan.order,

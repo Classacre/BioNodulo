@@ -15,11 +15,11 @@ from bionodulo.execution.engine.node_policy import (
 )
 from bionodulo.execution.engine.plan import (
     body_nodes_in_workflow_order,
+    body_order,
     body_sinks,
     find_loop_body,
     find_try_catch_branch,
     loop_body_edge_map,
-    loop_body_order,
     try_catch_branch_edge_map,
 )
 from bionodulo.execution.events import NODE_BYPASS, NODE_SKIP
@@ -47,9 +47,14 @@ class EmptyOutputs:
     writes none, so a chain that is muted on purpose stays quiet.
 
     A branch that a flow-control node did not take is ordinary control flow
-    and writes no warning, at any depth: a subgraph is added only for the
-    ports a muted or bypassed node inside it left empty, and a skipped node is
-    counted only when the connection it names goes back to such a node.
+    and writes no warning, at any depth: a subgraph, a loop and a try/catch
+    node are added only for the ports a muted or bypassed node inside them
+    left empty, and a skipped node is counted only when the connection it
+    names goes back to such a node.
+
+    A node inside a loop or try/catch body hands its outputs on inside that
+    body only. One that a node outside the body is connected to is added
+    with the cause ``inner``: that connection carries nothing.
 
     A bypassed node still hands data on, so it also says what it passed:
     :meth:`bypass_note` gives its line for the run log.
@@ -69,16 +74,21 @@ class EmptyOutputs:
         self._cause_of_skip: dict[str, str] = {}
         self._bypassed: dict[str, dict[str, Any]] = {}
 
-    def add(self, node_id: str, cause: str, outputs: Any = None, why: str = "") -> None:
+    def add(
+        self, node_id: str, cause: str, outputs: Any = None, why: str = "", readers: set[str] | None = None
+    ) -> None:
         """Record that *node_id* left *outputs* (default: all of them) without a value.
 
         Only outputs something is connected to are kept: an empty output
-        nobody reads is not worth a warning.
+        nobody reads is not worth a warning. *readers* names the nodes that
+        find the outputs empty when not everything connected to them does.
         """
         connected = self._connected.get(node_id, set())
         empty = sorted(connected if outputs is None else connected.intersection(outputs))
         if empty or outputs is None:
-            self._sources.setdefault(node_id, {"cause": cause, "outputs": empty, "why": why, "skipped_nodes": []})
+            self._sources.setdefault(
+                node_id, {"cause": cause, "outputs": empty, "why": why, "skipped_nodes": [], "readers": readers}
+            )
 
     def observe(self, event: str, data: dict[str, Any]) -> None:
         # Events of a subgraph's inner run belong to that run's own record.
@@ -109,17 +119,19 @@ class EmptyOutputs:
     def _withholds(self, node_id: str, port: Any) -> bool:
         """Whether a skip that names *port* of *node_id* goes back to a mute or bypass.
 
-        Every output a muted or bypassed node leaves empty does. A subgraph
-        can also leave a port empty because a branch inside it was not taken,
-        so of a subgraph only the ports it was added for count.
+        Every output of a muted node does. Any other node also hands on
+        outputs that are not empty, or that are empty because a branch was
+        not taken, so of those only the ports the node was added for count.
         """
         source = self._sources.get(node_id)
-        return source is not None and (source["cause"] != "subgraph" or port in source["outputs"])
+        return source is not None and (source["cause"] == "muted" or port in source["outputs"])
 
-    def _read_by_a_live_node(self, node_id: str, outputs: list[str]) -> bool:
-        """Whether a node that is not muted itself reads one of *outputs* of *node_id*."""
+    def _read_by_a_live_node(self, node_id: str, outputs: list[str], readers: set[str] | None) -> bool:
+        """Whether a node that is not muted itself finds one of *outputs* of *node_id* empty."""
         return any(
-            reader not in self._muted for port in outputs for reader in self._readers.get((node_id, port), ())
+            reader not in self._muted and (readers is None or reader in readers)
+            for port in outputs
+            for reader in self._readers.get((node_id, port), ())
         )
 
     def bypass_note(self, data: dict[str, Any]) -> dict[str, Any] | None:
@@ -170,7 +182,7 @@ class EmptyOutputs:
         for node_id, source in self._sources.items():
             outputs: list[str] = source["outputs"]
             skipped: list[str] = source["skipped_nodes"]
-            if not skipped and not self._read_by_a_live_node(node_id, outputs):
+            if not skipped and not self._read_by_a_live_node(node_id, outputs, source["readers"]):
                 continue
             named = f"output{'s' if len(outputs) != 1 else ''} {', '.join(outputs)}" if outputs else "outputs"
             why = f" ({source['why']})" if source["why"] else ""
@@ -178,8 +190,15 @@ class EmptyOutputs:
                 message = f'Muted node "{node_id}" did not run: its {named} carr{"ies" if len(outputs) == 1 else "y"} nothing.'
             elif source["cause"] == "bypassed":
                 message = f'Bypassed node "{node_id}" left its {named} empty{why}.'
-            else:
+            elif source["cause"] == "subgraph":
                 message = f'Subgraph "{node_id}" left its {named} empty{why}.'
+            elif source["cause"] == "inner":
+                message = (
+                    f'Node "{node_id}" runs inside "{source["why"]}": its {named} cannot be read outside it.'
+                    f' Connect an output of "{source["why"]}" instead.'
+                )
+            else:
+                message = f'"{node_id}" left its {named} empty{why}.'
             if skipped:
                 listed = ", ".join(skipped[:8]) + (f" and {len(skipped) - 8} more" if len(skipped) > 8 else "")
                 message += (
@@ -235,8 +254,8 @@ def skip_decision(
     source was muted or skipped or left that output inactive. Such a node
     is skipped with ``inactive_branch``; it never runs on its own widget
     value, its ``INPUT_TYPES`` default or ``None`` in place of the
-    connection. A loop or try/catch node is skipped the same way when its
-    body could never hand back a result.
+    connection. A loop or try/catch node is skipped the same way when no
+    node of its body would run.
 
     The returned record is the node's result. For a skipped control node
     it also lists, under ``body``, the records of the body nodes that are
@@ -277,24 +296,22 @@ def unfed_body_result(
     within: frozenset[str] = frozenset(),
     branch: str = "try",
 ) -> tuple[dict[str, str] | None, dict[str, dict[str, Any]]]:
-    """Find the connection that keeps a control node's body from returning a result.
+    """Find the connection that shows a control node's body has nothing to run.
 
-    What the body nodes do that is the same for every iteration is known
-    before the body starts (:func:`judge_body`). When the nodes that do
-    not run include every node that feeds one of the control node's result
-    inputs, running the body would only hand back a made-up empty result.
-    Without such an edge the body is judged by its sinks, the body nodes
-    no other body node reads: only when none of them runs is there nothing
-    to run the body for, so a muted side step next to a working one never
-    stops the loop. A bypassed sink that passes nothing on still runs the
-    steps before it, unless something reads the outputs it leaves empty.
-    The connection named for a skip by the sinks is a sink a mute or a
-    bypass stopped, when there is one. Returns that connection and the
-    records of the body nodes that carry nothing, or ``(None, {})``. A
-    try/catch node is judged by its try *branch* before it starts; its
-    catch branch runs only after a failure and is judged then. *within*
-    holds the control nodes already being judged, so two loops wired into
-    each other's bodies cannot recurse forever.
+    What the body nodes do that is the same for every pass is known before
+    the body starts (:func:`judge_body`). A control node is never kept from
+    running by what is muted, bypassed or skipped inside its body as long as
+    one body node would still run, or would pass something on when bypassed:
+    the steps before a muted last step run, and the body then hands back no
+    result. Only when no node of the body is left is there nothing to run
+    the control node for. The connection named then is a link into the
+    control node's result that carries nothing, or else a body sink (a node
+    no other body node reads) that a mute or a bypass stopped, when there is
+    one. Returns that connection and the records of the body nodes, or
+    ``(None, {})``. A try/catch node is judged by its try *branch* before it
+    starts; its catch branch runs only after a failure and is judged then.
+    *within* holds the control nodes already being judged, so two loops
+    wired into each other's bodies cannot recurse forever.
     """
     if control_node_id in within:
         return None, {}
@@ -302,78 +319,59 @@ def unfed_body_result(
         body_node_ids = find_loop_body(registry, control_node_id, edges, all_nodes)
         body_edge_map = loop_body_edge_map(body_node_ids, edges)
     elif executes_try_catch_branches(node_class):
-        body_node_ids = find_try_catch_branch(control_node_id, branch, f"_{branch}_result", edges, all_nodes)
+        body_node_ids = find_try_catch_branch(
+            registry, control_node_id, branch, f"_{branch}_result", edges, all_nodes
+        )
         body_edge_map = try_catch_branch_edge_map(control_node_id, branch, body_node_ids, edges)
     else:
         return None, {}
     body_nodes = body_nodes_in_workflow_order(body_node_ids, all_nodes)
     try:
-        body_order = loop_body_order(body_nodes, edges)
+        order = body_order(body_nodes, edges)
     except ValueError:
         return None, {}
 
     within = within | {control_node_id}
     judged = judge_body(
         registry,
-        body_nodes, body_edge_map, body_order, skipped_nodes, node_inactive_outputs, all_nodes, edges, within
+        body_nodes, body_edge_map, order, skipped_nodes, node_inactive_outputs, all_nodes, edges, within
     )
-    if not judged.records:
+    if not judged.records or any(
+        node_id not in judged.not_running and node_id not in judged.fills_nothing for node_id in order
+    ):
         return None, {}
 
-    def carries_nothing(edge: dict[str, Any]) -> bool:
-        source = edge_source(edge)
-        return source in judged.not_running or edge_source_port(edge) in judged.empty_ports.get(source, ())
-
-    result_edges: dict[str, list[dict[str, Any]]] = {}
     for edge in edges:
         if edge_target(edge) == control_node_id and edge_source(edge) in body_nodes:
-            result_edges.setdefault(edge_target_port(edge), []).append(edge)
-    for port_edges in result_edges.values():
-        if all(carries_nothing(edge) for edge in port_edges):
-            return (
-                {"source_node": edge_source(port_edges[0]), "source_output": edge_source_port(port_edges[0])},
-                judged.records,
+            return {"source_node": edge_source(edge), "source_output": edge_source_port(edge)}, judged.records
+    sinks = body_sinks(order, edges)
+    cause = next(
+        (
+            sink
+            for sink in reversed(sinks)
+            if emptied_by_mute_or_bypass(
+                registry,
+                sink,
+                None,
+                body_edge_map,
+                judged.not_running,
+                judged.empty_ports,
+                all_nodes,
+                edges,
+                within,
+                frozenset(),
             )
-    if not result_edges:
-        sinks = body_sinks(body_order, edges)
-
-        def stops(sink: str) -> bool:
-            if sink in judged.not_running:
-                return True
-            left_empty = judged.empty_ports.get(sink, set())
-            return sink in judged.fills_nothing and any(
-                edge_source(edge) == sink and edge_source_port(edge) in left_empty for edge in edges
-            )
-
-        if sinks and all(stops(sink) for sink in sinks):
-            cause = next(
-                (
-                    sink
-                    for sink in reversed(sinks)
-                    if emptied_by_mute_or_bypass(
-                        registry,
-                        sink,
-                        None,
-                        body_edge_map,
-                        judged.not_running,
-                        judged.empty_ports,
-                        all_nodes,
-                        edges,
-                        within,
-                        frozenset(),
-                    )
-                ),
-                sinks[-1],
-            )
-            return {"source_node": cause}, judged.records
-    return None, {}
+        ),
+        sinks[-1],
+    )
+    return {"source_node": cause}, judged.records
 
 
 def judge_body(
     registry: Any,
     body_nodes: dict[str, dict[str, Any]],
     body_edge_map: dict[str, list[dict[str, Any]]],
-    body_order: list[str],
+    order: list[str],
     skipped_nodes: set[str],
     node_inactive_outputs: dict[str, set[str]],
     all_nodes: dict[str, dict[str, Any]],
@@ -388,8 +386,14 @@ def judge_body(
     holds the control nodes being judged, the one that owns this body
     included.
     """
-    judged = BodyJudgement(records={}, not_running=set(skipped_nodes), empty_ports=dict(node_inactive_outputs))
-    for body_node_id in body_order:
+    # Inside its own body a body node's outputs are read like any other's,
+    # whatever the level around the body was told about them.
+    judged = BodyJudgement(
+        records={},
+        not_running=set(skipped_nodes),
+        empty_ports={node_id: ports for node_id, ports in node_inactive_outputs.items() if node_id not in body_nodes},
+    )
+    for body_node_id in order:
         body_node = body_nodes[body_node_id]
         decision = skip_decision(
             registry,
@@ -425,45 +429,6 @@ def judge_body(
                     record["why_nothing_passed"] = why
                 judged.records[body_node_id] = record
     return judged
-
-
-def body_result_source(
-    registry: Any,
-    control_node_id: str,
-    body_nodes: dict[str, dict[str, Any]],
-    body_edge_map: dict[str, list[dict[str, Any]]],
-    body_order: list[str],
-    skipped_nodes: set[str],
-    node_inactive_outputs: dict[str, set[str]],
-    all_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-) -> str | None:
-    """Return the body node whose output is the body's result when no edge names one.
-
-    It is chosen once, before the body starts, never per item: the last
-    sink of the body in the order the body runs, passing over the sinks
-    that hand nothing on in any iteration (muted, stopped by the enclosing
-    scope, or bypassed without filling an output). An item for which this
-    node does not run hands back an empty result, never the output of
-    another body node. ``None`` when no sink is left.
-    """
-    judged = judge_body(
-        registry,
-        body_nodes,
-        body_edge_map,
-        body_order,
-        skipped_nodes,
-        node_inactive_outputs,
-        all_nodes,
-        edges,
-        frozenset({control_node_id}),
-    )
-    handing_on = [
-        sink
-        for sink in body_sinks(body_order, edges)
-        if sink not in judged.not_running and sink not in judged.fills_nothing
-    ]
-    return handing_on[-1] if handing_on else None
 
 
 def emptied_by_mute_or_bypass(

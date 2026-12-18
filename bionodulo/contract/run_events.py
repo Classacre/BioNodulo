@@ -62,6 +62,21 @@ class RunEventType(StrEnum):
     INSTALL_PROGRESS = "install.progress"
 
 
+class NodeScope(StrEnum):
+    """Where the node of a node event runs.
+
+    Only ``outer`` nodes are steps of the run's own graph, the ones a
+    progress count is made of. A node in the body of a loop or in a branch
+    of a try/catch node is run by that node, once per pass, and a node inside
+    a subgraph belongs to the subgraph's step.
+    """
+
+    OUTER = "outer"
+    LOOP_BODY = "loop_body"
+    TRY_CATCH = "try_catch"
+    SUBGRAPH = "subgraph"
+
+
 class LogLevel(StrEnum):
     """Level of a log line the worker reports."""
 
@@ -112,6 +127,18 @@ class NodeEventPayload(OpenModel):
 
     node_id: str
     node_name: str | None = Field(default=None, description="The node's title in the workflow, added by the worker.")
+    scope: NodeScope | None = Field(
+        default=None,
+        description="Where the node runs; absent in events of engines that do not say. Count progress from outer only.",
+    )
+    scoped_id: str | None = Field(
+        default=None,
+        description=(
+            "The node's place when it does not run in the run's own graph: the steps around it and its id, "
+            "joined by '/', a loop pass as <loop id>@<pass number> and a try/catch branch as <id>@try-<attempt> "
+            "or <id>@catch (for example 'loop@0003/align')."
+        ),
+    )
 
 
 class LogLine(ContractModel):
