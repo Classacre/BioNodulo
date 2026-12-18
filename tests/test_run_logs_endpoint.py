@@ -56,7 +56,7 @@ def test_run_logs_paginates(monkeypatch, tmp_path) -> None:
 
 
 def test_run_logs_caps_huge_file(monkeypatch, tmp_path) -> None:
-    from bionodulo.api.routes import LOG_MAX_BYTES_PER_FILE
+    from bionodulo.api.routes.run_logs import LOG_MAX_BYTES_PER_FILE
     from server import create_app
 
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
@@ -68,3 +68,36 @@ def test_run_logs_caps_huge_file(monkeypatch, tmp_path) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert "node_a/stderr.log" in body["truncated_files"]
+
+
+def test_run_logs_keep_a_note_of_a_step_without_a_section(monkeypatch, tmp_path) -> None:
+    """A result step noted by a loop inside a loop's body has no section: its line ends the run's log."""
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    _make_run(tmp_path, "run_noted")
+    meta_path = tmp_path / "runs" / "run_noted" / "run_metadata.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["result_steps"] = [
+        {"node_id": "node_a", "step": "x", "message": "node_a takes x"},
+        {"node_id": "inner_loop", "step": "y", "message": "inner_loop takes y"},
+    ]
+    meta["subgraph_notes"] = [
+        {"subgraph_path": "node_a.deep", "node_id": "t", "level": "warn", "message": "deep warning"},
+        {"subgraph_path": "", "node_id": "t", "level": "info", "message": "a note without a path is dropped"},
+    ]
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    with TestClient(create_app()) as client:
+        body = client.get("/api/runs/run_noted/logs").json()
+
+    assert [(line["node_id"], line["level"], line["message"]) for line in body["logs"]] == [
+        ("engine", "info", "Workflow started (1 nodes)"),
+        ("node_a", "info", "Node completed"),
+        ("node_a", "info", "node_a takes x"),
+        ("node_a", "warn", "deep warning"),
+        ("inner_loop", "info", "inner_loop takes y"),
+        ("engine", "success", "Workflow completed"),
+    ]
+    assert body["logs"][3]["subgraph_path"] == "node_a.deep"
+    assert body["logs"][3]["inner_node_id"] == "t"

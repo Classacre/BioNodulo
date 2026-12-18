@@ -786,3 +786,57 @@ async def test_the_stored_run_log_shows_what_a_bypass_passed_on(tmp_path: Path, 
         ("engine", "success", "Workflow completed"),
     ]
     assert body["logs"][-3]["timestamp"] == body["finished_at"]
+
+
+def _subgraph(node_id: str, inner: dict[str, Any], inner_node_id: str) -> dict[str, Any]:
+    """A subgraph node around *inner*, whose reads go into *inner_node_id*'s r1 and come out of its trimmed_r1."""
+    port = {"innerNodeId": inner_node_id, "type": "FASTQ"}
+    return _node(
+        node_id,
+        "subgraph",
+        {
+            "workflow": inner,
+            "input_ports": [{"name": "reads", "innerSlot": "r1", **port}],
+            "output_ports": [{"name": "trimmed", "innerSlot": "trimmed_r1", **port}],
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_stored_run_log_shows_a_bypass_inside_a_subgraph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The inner run writes the line to its own metadata; the outer one keeps it for the log read after a reload."""
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    inner = {"nodes": [_node("t", "paired_trim", None, bypassed=True)], "edges": []}
+    # The same subgraph, unfed, one level deeper: its line comes up with the whole path.
+    nested = {"nodes": [_subgraph("deep", inner, "t")], "edges": []}
+    workflow = {
+        "nodes": [
+            _node("src", "files"),
+            _subgraph("sub", inner, "t"),
+            _node("nest", "subgraph", {"workflow": nested, "input_ports": [], "output_ports": []}),
+            _node("after", "sink"),
+        ],
+        "edges": [_edge("src", "r1", "sub", "reads"), _edge("sub", "trimmed", "after", "value")],
+    }
+    result = await _executor(tmp_path).execute("run_subgraph_bypass", workflow, force=True)
+    assert result["status"] == "completed"
+    assert "bypassed" not in result["metadata"]
+
+    with TestClient(create_app()) as client:
+        body = client.get("/api/runs/run_subgraph_bypass/logs").json()
+        only_sub = client.get("/api/runs/run_subgraph_bypass/logs", params={"node_id": "sub"}).json()
+
+    line = "Bypassed t: trimmed_r1 carries input r1; left empty: report, trimmed_r2"
+    kept = [
+        (entry["node_id"], entry["level"], entry["message"], entry.get("subgraph_path"), entry.get("inner_node_id"))
+        for entry in body["logs"]
+        if "subgraph_path" in entry
+    ]
+    unfed = "Bypassed t: passed nothing on (no input carries a value); left empty: report, trimmed_r1, trimmed_r2"
+    # Each with its subgraph node's section, in the order the two ran.
+    assert sorted(kept) == [("nest", "info", unfed, "nest.deep", "t"), ("sub", "info", line, "sub", "t")]
+    # The line is the subgraph node's: it comes with that node's log, right after its status line.
+    sub_lines = [entry["message"] for entry in only_sub["logs"]]
+    assert sub_lines[:2] == ["Node completed", line]

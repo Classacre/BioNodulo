@@ -617,14 +617,14 @@ def _collect_node_type_usages(
         usages.setdefault(node_type, []).append(f"{id_prefix}{node_id}")
 
 
-async def _resolve_workflow_async(
+async def resolve_workflow_async(
     workflow: dict[str, Any],
     registry: Any,
     workspace_dir: str | Path = "./workspace",
     *,
     env_isolation: str = "auto",
 ) -> ResolutionReport:
-    """Async implementation of dependency resolution."""
+    """Resolve the dependencies of a workflow; what :func:`resolve_workflow` runs, for callers already on an event loop."""
     report = ResolutionReport(env_isolation=env_isolation)
     from bionodulo.nodes.registry_catalog import registry_execution_blockers
 
@@ -804,6 +804,6 @@ def resolve_workflow(
     """Resolve dependencies for a workflow.
 
     This is a synchronous wrapper around the async implementation.
-    Callers inside an async context should await _resolve_workflow_async directly.
+    Callers inside an async context should await resolve_workflow_async directly.
     """
-    return asyncio.run(_resolve_workflow_async(workflow, registry, workspace_dir, env_isolation=env_isolation))
+    return asyncio.run(resolve_workflow_async(workflow, registry, workspace_dir, env_isolation=env_isolation))

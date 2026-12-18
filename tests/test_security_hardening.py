@@ -392,8 +392,8 @@ def test_editor_mode_insecure_optout_boots_ungated(
 def test_editor_mode_blocks_code_loading_routes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """C2: in shared-editor mode the upload/reload/manager/hpc routes must be
-    403'd at the ASGI layer (the upload->reload->exec_module RCE path)."""
+    """C2: in shared-editor mode the routes that write files or install programs
+    are 403'd at the ASGI layer, routes the editor itself serves included."""
     from server import create_app
 
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
@@ -404,16 +404,10 @@ def test_editor_mode_blocks_code_loading_routes(
     with TestClient(create_app()) as client:
         # Even WITH the valid proxy secret, these routes are hard-blocked (403),
         # not merely gated — editor mode must never load/mutate code.
-        assert client.post("/api/manager/reload", headers=hdr).status_code == 403
-        assert (
-            client.post("/api/workspace/upload", headers=hdr).status_code == 403
-        )
-        assert (
-            client.post(
-                "/api/manager/install-git", json={}, headers=hdr
-            ).status_code
-            == 403
-        )
+        for path in ("/api/workspace/upload", "/api/host_status/install-pixi", "/api/manager/ensure-workflow-env"):
+            # Each is a route the editor mounts, so the 403 is the lockdown's, not a missing route.
+            assert any(getattr(route, "path", None) == path for route in client.app.routes), path
+            assert client.post(path, json={}, headers=hdr).status_code == 403, path
 
 
 def test_editor_mode_disables_anonymous_token(

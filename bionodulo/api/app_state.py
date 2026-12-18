@@ -1,4 +1,4 @@
-"""Shared FastAPI app-state dependency helpers."""
+"""Typed access to what ``create_app`` keeps on ``app.state``."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from bionodulo.core.workspace import resolve_workspace_root
 
@@ -14,13 +14,17 @@ from bionodulo.core.workspace import resolve_workspace_root
 # imported where they are first built, so the shared editor, which never
 # builds them, never loads them.
 if TYPE_CHECKING:
+    from bionodulo.api.services.cloud_transfer import CloudTransferService
     from bionodulo.collab.audit import AuditLogger
     from bionodulo.collab.models import CollabStore
     from bionodulo.collab.permissions import PermissionChecker
     from bionodulo.collab.presence import PresenceManager
     from bionodulo.collab.rate_limiter import RateLimiter
+    from bionodulo.core.config import CloudSettings, Settings, SettingsManager
+    from bionodulo.core.events import EventHub
     from bionodulo.environments.provision import DependencyInstaller
     from bionodulo.execution.queue import RunQueue
+    from bionodulo.nodes.registry import NodeRegistry
 
 
 @dataclass(frozen=True)
@@ -40,20 +44,40 @@ class AppState:
         return resolve_workspace_root()
 
     @property
-    def settings(self) -> Any:
+    def registry(self) -> NodeRegistry:
+        return self.state.node_registry
+
+    @property
+    def settings(self) -> Settings:
         return self.state.settings
 
     @property
-    def settings_manager(self) -> Any:
+    def settings_manager(self) -> SettingsManager:
         return self.state.settings_manager
+
+    @property
+    def event_hub(self) -> EventHub:
+        return self.state.event_hub
 
     @property
     def run_queue(self) -> RunQueue | None:
         """The run queue; None in the shared editor, which executes nothing."""
         return getattr(self.state, "run_queue", None)
 
+    def require_run_queue(self) -> RunQueue:
+        """The run queue, or the 503 a backend without one answers every run request with."""
+        queue = self.run_queue
+        if queue is None:
+            # Shared-editor mode: this backend does not execute workflows. Runs are
+            # submitted to the cloud Batch runner from the client instead.
+            raise HTTPException(
+                status_code=503,
+                detail="This editor does not run workflows; runs execute in the cloud.",
+            )
+        return queue
+
     @property
-    def cloud_settings(self) -> Any:
+    def cloud_settings(self) -> CloudSettings:
         """Deployment mode and public sign-in configuration (CloudSettings).
 
         Created in ``create_app``; falls back to an empty CloudSettings for
@@ -123,6 +147,17 @@ class AppState:
             manager = PresenceManager()
             self.state.presence_manager = manager
         return manager
+
+    @property
+    def cloud_transfers(self) -> CloudTransferService:
+        """Transfers between the workspace and cloud storage, made on first use."""
+        transfers = getattr(self.state, "cloud_transfers", None)
+        if transfers is None:
+            from bionodulo.api.services.cloud_transfer import CloudTransferService
+
+            transfers = CloudTransferService()
+            self.state.cloud_transfers = transfers
+        return transfers
 
     @property
     def dependency_installer(self) -> DependencyInstaller:

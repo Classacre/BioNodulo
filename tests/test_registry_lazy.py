@@ -124,7 +124,6 @@ def test_app_start_and_catalogue_request_import_no_builtin(tmp_path: Path) -> No
         def builtin_modules():
             return {name for name in sys.modules if name.startswith("bionodulo.nodes.builtin.")}
 
-        # The execution engine imports a few shared helper modules itself.
         imported_with_server = builtin_modules()
         app = server.create_app()
         with TestClient(app) as client:
@@ -132,7 +131,7 @@ def test_app_start_and_catalogue_request_import_no_builtin(tmp_path: Path) -> No
         print(json.dumps({
             "status": response.status_code,
             "ids": len(response.json()),
-            "imported_with_server": len(imported_with_server),
+            "imported_with_server": sorted(imported_with_server),
             "imported_by_startup": sorted(builtin_modules() - imported_with_server),
             "registered": len(app.state.node_registry.all()),
         }))
@@ -144,7 +143,7 @@ def test_app_start_and_catalogue_request_import_no_builtin(tmp_path: Path) -> No
     assert result["ids"] == len(NODE_INDEX)
     assert result["imported_by_startup"] == []
     assert result["registered"] == 0
-    assert result["imported_with_server"] < 100
+    assert result["imported_with_server"] == []
 
 
 def test_lookup_imports_only_the_module_that_defines_the_node(tmp_path: Path) -> None:
@@ -878,7 +877,7 @@ def test_catalogue_is_served_as_gzip_or_identity_with_the_same_content(
     ],
 )
 def test_gzip_is_sent_only_to_clients_that_accept_it(accept_encoding: str | None, expected: bool) -> None:
-    from bionodulo.api.routes import _accepts_gzip
+    from bionodulo.api.routes.registry import _accepts_gzip
 
     assert _accepts_gzip(accept_encoding) is expected
 
