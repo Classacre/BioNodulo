@@ -1,4 +1,4 @@
-"""A loop with a muted side step runs the same way after every server start.
+"""A loop with a muted step runs the same way after every server start.
 
 A loop's body is found as a set of node ids. Its iteration order follows
 Python's string hashing, which is seeded anew for every process, and that
@@ -8,6 +8,14 @@ result, the whole loop ran after one backend start and was skipped after the
 next. The cases below therefore run in fresh interpreters with
 ``PYTHONHASHSEED`` 0 to 5 and must give one outcome, the right one, in all of
 them. Run as a script, this module prints that outcome as JSON.
+
+The right outcome: a muted step never keeps the steps beside or before it
+from running, so the loop runs as long as one body node does. Without a link
+into the loop's result, the result of an item is the output of the body's
+last step, which follows from the graph alone. When that step is the muted
+one, no item has a result: the loop still counts its items, the node that
+reads its results is skipped, and the run warns about it. It never hands on
+another step's output in its place.
 """
 
 from __future__ import annotations
@@ -109,32 +117,35 @@ CASES: dict[str, dict[str, Any]] = {
 }
 
 RAN = {"loop": "completed", "after": "completed", "collect": "completed"}
+NO_RESULTS = {"loop": "completed", "after": "completed", "collect": "skipped inactive_branch"}
 SKIPPED = {"loop": "skipped inactive_branch", "after": "skipped inactive_branch", "collect": "skipped inactive_branch"}
 ALIGNED = ["align(S1)", "align(S2)"]
 
 # "body" is what ran inside the loop, in order; "behind" is what the two steps
 # behind the loop were handed (they run side by side, in no fixed order).
 EXPECTED: dict[str, dict[str, Any]] = {
+    # The working step is the last one of the body: its output is the result.
     "muted side step listed before the working step": {
         "run": RAN,
         "body": [["align", "S1"], ["align", "S2"]],
         "behind": {"after": 2, "collect": ALIGNED},
-        "plan": {},
+        "plan": {"qc": "muted"},
         "warnings": [],
     },
+    # The muted step is the last one: the loop runs and has no results.
     "muted side step listed after the working step": {
-        "run": RAN,
+        "run": NO_RESULTS,
         "body": [["align", "S1"], ["align", "S2"]],
-        "behind": {"after": 2, "collect": ALIGNED},
-        "plan": {},
-        "warnings": [],
+        "behind": {"after": 2},
+        "plan": {"qc": "muted", "collect": "skipped"},
+        "warnings": [["loop", ["collect"]]],
     },
     "muted leaf deeper than the working branch": {
-        "run": RAN,
+        "run": NO_RESULTS,
         "body": [["align", "S1"], ["prepare", "S1"], ["align", "S2"], ["prepare", "S2"]],
-        "behind": {"after": 2, "collect": ALIGNED},
-        "plan": {},
-        "warnings": [],
+        "behind": {"after": 2},
+        "plan": {"report": "muted", "collect": "skipped"},
+        "warnings": [["loop", ["collect"]]],
     },
     "the only body node muted": {
         "run": SKIPPED,
@@ -143,12 +154,13 @@ EXPECTED: dict[str, dict[str, Any]] = {
         "plan": {"loop": "skipped", "after": "skipped", "collect": "skipped"},
         "warnings": [["align", ["loop", "after", "collect"]]],
     },
+    # The step before the muted ends still runs for every item.
     "every end of the body muted": {
-        "run": SKIPPED,
-        "body": [],
-        "behind": {},
-        "plan": {"loop": "skipped", "after": "skipped", "collect": "skipped"},
-        "warnings": [["save", ["loop", "after", "collect"]]],
+        "run": NO_RESULTS,
+        "body": [["align", "S1"], ["align", "S2"]],
+        "behind": {"after": 2},
+        "plan": {"qc": "muted", "save": "muted", "collect": "skipped"},
+        "warnings": [["loop", ["collect"]]],
     },
 }
 
@@ -182,7 +194,7 @@ def _all_outcomes(workspace: Path) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_a_loop_with_a_muted_side_step_gives_one_outcome_for_every_hash_seed(tmp_path: Path, seed: int) -> None:
+def test_a_loop_with_a_muted_step_gives_one_outcome_for_every_hash_seed(tmp_path: Path, seed: int) -> None:
     # The interpreter under test must import the same engine as this one.
     source_root = Path(executor_module.__file__).resolve().parents[2]
     completed = subprocess.run(

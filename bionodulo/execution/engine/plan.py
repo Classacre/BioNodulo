@@ -18,7 +18,12 @@ from typing import TYPE_CHECKING, Any
 
 from bionodulo.execution.engine.inputs import resolve_workflow_parameters
 from bionodulo.execution.engine.node_policy import coerce_node_id_set, declared_hidden_inputs, node_class_for
-from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
+from bionodulo.workflow.control_flow import (
+    LOOP_BODY_PORTS,
+    TRY_CATCH_PORTS,
+    executes_loop_body,
+    executes_try_catch_branches,
+)
 from bionodulo.workflow.graph import (
     EdgeRef,
     cycle_nodes,
@@ -26,6 +31,7 @@ from bionodulo.workflow.graph import (
     edge_source_port,
     edge_target,
     edge_target_port,
+    reachable,
     topological_order,
 )
 from bionodulo.workflow.ui_nodes import is_ui_only
@@ -67,6 +73,13 @@ class ExecutionPlan:
     wait for the outer providers of its body, which *edge_map* does not: no
     value travels along those.
 
+    *owner_of* names, for every node a control node runs itself, that control
+    node. What such a node hands on exists only inside its control node's
+    body: *inner_outputs* lists the outputs something outside that body is
+    connected to, which carry nothing there. *reads_from* is every node's
+    direct providers anywhere in the workflow, without the links a body hands
+    its result back on; the retry policy of a body node is found along it.
+
     *workflow_env* is the environment of the run, decided once. A nested
     level (a subgraph's inner run) builds its own plan and so its own value.
     """
@@ -82,6 +95,9 @@ class ExecutionPlan:
     order: list[str]
     loop_bodies: dict[str, set[str]]
     try_catch_regions: dict[str, dict[str, set[str]]]
+    owner_of: dict[str, str]
+    inner_outputs: dict[str, set[str]]
+    reads_from: dict[str, list[str]]
     resume: ResumeState | None = None
     workflow_env: WorkflowEnv | None = None
 
@@ -177,9 +193,27 @@ def build_execution_plan(
     loop_bodies = find_loop_bodies(registry, all_nodes, edges)
     try_catch_regions = find_try_catch_regions(registry, all_nodes, edges)
     owner_of = _body_owners(loop_bodies, try_catch_regions)
-    nodes = {node_id: node for node_id, node in all_nodes.items() if node_id not in owner_of}
+    leaving = [edge for edge in edges if leaves_its_body(edge, owner_of)]
+    # A provider a loop pulled into its body (a constant, a state reader)
+    # depends on nothing the loop hands out, so a node outside the body may
+    # read it as well: it then also runs once in the outer graph.
+    behind_the_loop = {
+        owner: body_walk(registry, owner, LOOP_BODY_PORTS, edges, all_nodes)
+        for owner in {owner_of[edge_source(edge)] for edge in leaving}
+        if owner in loop_bodies
+    }
+    shared = {
+        edge_source(edge)
+        for edge in leaving
+        if edge_source(edge) not in behind_the_loop.get(owner_of[edge_source(edge)], all_nodes)
+    }
+    nodes = {node_id: node for node_id, node in all_nodes.items() if node_id not in owner_of or node_id in shared}
     outer_edges = [edge for edge in edges if edge_source(edge) in nodes and edge_target(edge) in nodes]
     waits = control_ordering_links(nodes, edges, owner_of)
+    inner_outputs: dict[str, set[str]] = {}
+    for edge in leaving:
+        if edge_source(edge) not in shared:
+            inner_outputs.setdefault(edge_source(edge), set()).add(edge_source_port(edge))
 
     resume: ResumeState | None = None
     checkpoint = options.get("resume_checkpoint")
@@ -207,6 +241,17 @@ def build_execution_plan(
     for source, control_node in waits:
         upstream_of[control_node].append(source)
         downstream_of[source].append(control_node)
+    # A connection out of a body carries nothing outside it. The node it goes
+    # into is told so like for any other empty connection, so the link is one
+    # of its inputs here although no value and no ordering comes with it.
+    for edge in leaving:
+        target = edge_target(edge)
+        if edge_source(edge) in inner_outputs and target in edge_map and (resume is None or target != resume.node_id):
+            edge_map[target].append(edge)
+    reads_from: dict[str, list[str]] = {}
+    for edge in edges:
+        if owner_of.get(edge_source(edge)) != edge_target(edge):
+            reads_from.setdefault(edge_target(edge), []).append(edge_source(edge))
 
     ordering = [*outer_edges, *(EdgeRef(source, None, control_node, None) for source, control_node in waits)]
     held_back = cycle_nodes(nodes, ordering)
@@ -226,6 +271,9 @@ def build_execution_plan(
         order=topological_order(nodes, ordering),
         loop_bodies=loop_bodies,
         try_catch_regions=try_catch_regions,
+        owner_of=owner_of,
+        inner_outputs=inner_outputs,
+        reads_from=reads_from,
         resume=resume,
         workflow_env=workflow_env,
     )
@@ -244,6 +292,26 @@ def _body_owners(
         for body_node_id in branches.get("try", set()) | branches.get("catch", set()):
             owner_of.setdefault(body_node_id, owner)
     return owner_of
+
+
+def leaves_its_body(edge: Any, owner_of: dict[str, str]) -> bool:
+    """Whether *edge* starts at a body node and ends outside the body that node runs in.
+
+    The link back into the control node is how the body hands on its result,
+    and a body nested deeper inside reads the bodies around it: neither
+    leaves.
+    """
+    owner = owner_of.get(edge_source(edge))
+    target = edge_target(edge)
+    if owner is None or target == owner:
+        return False
+    seen: set[str] = set()
+    while target in owner_of and target not in seen:
+        seen.add(target)
+        target = owner_of[target]
+        if target == owner:
+            return False
+    return True
 
 
 def control_ordering_links(
@@ -295,19 +363,9 @@ def _restrict_for_resume(
         reads[target].append(source)
         feeds[source].append(target)
 
-    def reach(start: set[str], step: dict[str, list[str]]) -> set[str]:
-        found = set(start)
-        queue = deque(start)
-        while queue:
-            for neighbour in step[queue.popleft()]:
-                if neighbour not in found:
-                    found.add(neighbour)
-                    queue.append(neighbour)
-        return found
-
-    rerun = reach({resume_node_id}, feeds)
+    rerun = reachable({resume_node_id}, feeds)
     providers = {source for node_id in rerun - {resume_node_id} for source in reads[node_id]} - rerun
-    kept = rerun | reach(providers, reads)
+    kept = rerun | reachable(providers, reads)
     return (
         {node_id: node for node_id, node in nodes.items() if node_id in kept},
         [
@@ -335,38 +393,50 @@ def find_loop_bodies(
     return bodies
 
 
+def body_walk(
+    registry: Any,
+    control_node_id: str,
+    body_ports: tuple[str, ...],
+    edges: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+) -> set[str]:
+    """The nodes downstream of the *body_ports* of a control node.
+
+    The walk never enters the control node itself, so a link back into it
+    does not pull it into its own body. It passes a loop or try/catch node
+    nested in the body by that node's ordinary outputs only: what follows
+    the ports that start the nested node's own body belongs to the nested
+    node, which runs it itself.
+    """
+    own_ports: dict[str, tuple[str, ...]] = {}
+    for node_id, node in nodes.items():
+        node_class = node_class_for(registry, node)
+        if executes_loop_body(node_class):
+            own_ports[node_id] = LOOP_BODY_PORTS
+        elif executes_try_catch_branches(node_class):
+            own_ports[node_id] = TRY_CATCH_PORTS
+    first: list[str] = []
+    feeds: dict[str, list[str]] = {}
+    for edge in edges:
+        source, target = edge_source(edge), edge_target(edge)
+        if target not in nodes or target == control_node_id:
+            continue
+        port = edge_source_port(edge)
+        if source == control_node_id:
+            if port in body_ports:
+                first.append(target)
+        elif port not in own_ports.get(source, ()):
+            feeds.setdefault(source, []).append(target)
+    return reachable(first, feeds)
+
+
 def find_loop_body(
     registry: Any,
     loop_node_id: str,
     edges: list[dict[str, Any]],
     nodes: dict[str, dict[str, Any]],
 ) -> set[str]:
-    body: set[str] = set()
-    queue: deque[str] = deque()
-    for edge in edges:
-        if edge_source(edge) != loop_node_id:
-            continue
-        if edge_source_port(edge) != "iteration":
-            continue
-        target = edge_target(edge)
-        if target in nodes and target != loop_node_id:
-            body.add(target)
-            queue.append(target)
-
-    while queue:
-        current = queue.popleft()
-        # Nested loop nodes own their own bodies; stop the outer body at
-        # the nested node so its feedback edges stay out of this graph.
-        if current != loop_node_id and executes_loop_body(node_class_for(registry, nodes.get(current, {}))):
-            continue
-        for edge in edges:
-            if edge_source(edge) != current:
-                continue
-            next_node = edge_target(edge)
-            if next_node == loop_node_id or next_node not in nodes or next_node in body:
-                continue
-            body.add(next_node)
-            queue.append(next_node)
+    body = body_walk(registry, loop_node_id, LOOP_BODY_PORTS, edges, nodes)
 
     # State providers: nodes that declare the hidden ``_loop_state`` input
     # (e.g. read-only counter_accumulator readers) but sit upstream of the
@@ -418,17 +488,7 @@ def upstream_closure(
         tgt = edge_target(edge)
         if src in nodes and tgt in nodes:
             upstream_of[tgt].append(src)
-
-    required = set(target_nodes)
-    queue = deque(target_nodes)
-    while queue:
-        current = queue.popleft()
-        for upstream in upstream_of.get(current, []):
-            if upstream in required:
-                continue
-            required.add(upstream)
-            queue.append(upstream)
-    return required
+    return reachable(target_nodes, upstream_of)
 
 
 def load_checkpoint_payload(checkpoint_entry: dict[str, Any]) -> dict[str, Any]:
@@ -472,67 +532,44 @@ def find_try_catch_regions(
         if not executes_try_catch_branches(node_class_for(registry, node)):
             continue
         regions[node_id] = {
-            "try": find_try_catch_branch(node_id, "try", "_try_result", edges, nodes),
-            "catch": find_try_catch_branch(node_id, "catch", "_catch_result", edges, nodes),
+            "try": find_try_catch_branch(registry, node_id, "try", "_try_result", edges, nodes),
+            "catch": find_try_catch_branch(registry, node_id, "catch", "_catch_result", edges, nodes),
         }
     return regions
 
 
 def find_try_catch_branch(
+    registry: Any,
     control_node_id: str,
     branch_port: str,
     return_port: str,
     edges: list[dict[str, Any]],
     nodes: dict[str, dict[str, Any]],
 ) -> set[str]:
-    reachable: set[str] = set()
-    queue: deque[str] = deque()
-    for edge in edges:
-        if edge_source(edge) != control_node_id or edge_source_port(edge) != branch_port:
-            continue
-        target = edge_target(edge)
-        if target in nodes and target != control_node_id:
-            reachable.add(target)
-            queue.append(target)
+    """The nodes of one branch of a try/catch node.
 
-    while queue:
-        current = queue.popleft()
-        for edge in edges:
-            if edge_source(edge) != current:
-                continue
-            next_node = edge_target(edge)
-            if next_node == control_node_id or next_node not in nodes or next_node in reachable:
-                continue
-            reachable.add(next_node)
-            queue.append(next_node)
-
+    Everything downstream of the branch port, or, when the branch hands a
+    result back, only what that result is made from. The body of a loop or
+    try/catch node nested in the branch is not part of it.
+    """
+    downstream = body_walk(registry, control_node_id, (branch_port,), edges, nodes)
     return_sources = {
         edge_source(edge)
         for edge in edges
         if edge_target(edge) == control_node_id
         and edge_target_port(edge) == return_port
-        and edge_source(edge) in reachable
+        and edge_source(edge) in downstream
     }
     if not return_sources:
-        return reachable
+        return downstream
 
-    reverse_edges: dict[str, list[str]] = {node_id: [] for node_id in reachable}
+    made_from: dict[str, list[str]] = {}
     for edge in edges:
         source = edge_source(edge)
         target = edge_target(edge)
-        if source in reachable and target in reachable:
-            reverse_edges.setdefault(target, []).append(source)
-
-    branch: set[str] = set(return_sources)
-    queue = deque(return_sources)
-    while queue:
-        current = queue.popleft()
-        for upstream in reverse_edges.get(current, []):
-            if upstream in branch:
-                continue
-            branch.add(upstream)
-            queue.append(upstream)
-    return branch
+        if source in downstream and target in downstream:
+            made_from.setdefault(target, []).append(source)
+    return reachable(return_sources, made_from)
 
 
 def loop_body_edge_map(
@@ -580,10 +617,11 @@ def body_sinks(body_order: list[str], edges: list[dict[str, Any]]) -> list[str]:
     return [node_id for node_id in body_order if node_id not in read]
 
 
-def loop_body_order(
+def body_order(
     body_nodes: dict[str, dict[str, Any]],
     edges: list[dict[str, Any]],
 ) -> list[str]:
+    """The order a body's nodes run in, or ValueError when they form a cycle."""
     upstream_of: dict[str, list[str]] = {node_id: [] for node_id in body_nodes}
     downstream_of: dict[str, list[str]] = {node_id: [] for node_id in body_nodes}
     for edge in edges:
@@ -613,21 +651,6 @@ def try_catch_branch_edge_map(
             continue
         edge_map[target].append(edge)
     return edge_map
-
-
-def try_catch_branch_order(
-    body_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-) -> list[str]:
-    upstream_of: dict[str, list[str]] = {node_id: [] for node_id in body_nodes}
-    downstream_of: dict[str, list[str]] = {node_id: [] for node_id in body_nodes}
-    for edge in edges:
-        source = edge_source(edge)
-        target = edge_target(edge)
-        if source in body_nodes and target in body_nodes:
-            upstream_of[target].append(source)
-            downstream_of[source].append(target)
-    return topological_sort(body_nodes, upstream_of, downstream_of)
 
 
 def topological_sort(

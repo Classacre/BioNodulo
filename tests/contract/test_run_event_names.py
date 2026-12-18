@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from bionodulo.contract.run_events import RunEventType, SocketMessageType
+from bionodulo.contract.run_events import NodeScope, RunEventType, SocketMessageType
 from bionodulo.execution import events
 
 PACKAGE = Path(__file__).resolve().parents[2] / "bionodulo"
@@ -46,7 +46,7 @@ def test_the_executor_names_its_events_through_the_constants() -> None:
 def test_the_engine_constants_are_the_contract_names() -> None:
     constants = {
         name: value for name, value in vars(events).items()
-        if name.isupper() and isinstance(value, str) and name != "RESYNC"
+        if name.isupper() and isinstance(value, str) and name != "RESYNC" and not name.startswith("SCOPE_")
     }
     contract = {member.name: member.value for member in (*RunEventType, *SocketMessageType)}
     assert constants == contract
@@ -54,8 +54,17 @@ def test_the_engine_constants_are_the_contract_names() -> None:
     assert events.RESYNC not in contract.values()
 
 
+def test_the_engine_scopes_are_the_contract_scopes() -> None:
+    scopes = {
+        name.removeprefix("SCOPE_"): value for name, value in vars(events).items() if name.startswith("SCOPE_")
+    }
+    assert scopes == {member.name: member.value for member in NodeScope}
+
+
 def test_every_event_group_is_made_of_contract_names() -> None:
     names = set(RunEventType)
     for group in (events.RUN_TERMINAL_EVENTS, events.NODE_TERMINAL_EVENTS, events.DURABLE_EVENTS,
-                  events.DROPPABLE_EVENTS):
+                  events.DROPPABLE_EVENTS, events.NODE_EVENTS):
         assert group <= names
+    # Every event named for a node says where the node runs.
+    assert events.NODE_EVENTS == {name for name in names if name.startswith("node_")}

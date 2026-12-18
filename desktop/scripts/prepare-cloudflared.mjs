@@ -5,17 +5,41 @@
 //
 // Run once per build machine before tauri build. Idempotent.
 import { mkdir, rm, chmod, copyFile } from "node:fs/promises";
-import { existsSync, createWriteStream } from "node:fs";
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 
 const CLOUDFLARED_VERSION =
   process.env.BIONODULO_CLOUDFLARED_VERSION || "2024.12.2";
+
+// SHA-256 of every file this script may fetch, by release and file name, one
+// per operating system and architecture that has a published build. The
+// binary ends up inside the installer, so a file that does not match fails
+// the build. A version override needs its checksums added here first.
+//
+// The Windows and Linux values are those of the "SHA256 Checksums" list in
+// the release notes. For the two macOS archives that list gives the checksum
+// of the `cloudflared` binary inside, not of the `.tgz` that is downloaded,
+// so the values here are of the archives themselves; when they were recorded,
+// the binary in each had the checksum the release notes give (amd64
+// a990c257...5a6c, arm64 dd7504a9...5cdc). Check the same way when updating:
+//   curl -sL <url> | sha256sum
+//   curl -sL <url> | tar -xzOf - cloudflared | sha256sum
+const CLOUDFLARED_SHA256 = {
+  "2024.12.2": {
+    "cloudflared-windows-amd64.exe": "c2f4a3c3ea4c62eed562ede027d586a6044d35517e335e642f4e9783e651e4a3",
+    "cloudflared-darwin-amd64.tgz": "71b17468bab0426b20959d4eeadfff3658d07c636beea472539e0781381559cc",
+    "cloudflared-darwin-arm64.tgz": "30eb982ab6dda1e12dbc17b3a9d51c80362874544032930055354965b1930621",
+    "cloudflared-linux-amd64": "5237675a5e806120729acc78c5be02f9db5f406717699587abfa72b49b39fe40",
+    "cloudflared-linux-arm64": "96e8f95e878c1d4154d91c42781749ab66ca8088f1f3e6e6bc78c25c921e6b64",
+  },
+};
 
 function osKey() {
   if (process.platform === "win32") return "windows";
@@ -49,21 +73,6 @@ function cloudflaredAsset() {
         extract: false,
       };
   }
-}
-
-async function download(url, dest) {
-  console.log(`[prepare-cloudflared] downloading ${url}`);
-  const res = await fetch(url, { redirect: "follow" });
-  if (!res.ok) throw new Error(`download failed ${res.status} for ${url}`);
-  await mkdir(path.dirname(dest), { recursive: true });
-  const file = createWriteStream(dest);
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    file.write(Buffer.from(value));
-  }
-  await new Promise((resolve, reject) => file.end((err) => (err ? reject(err) : resolve())));
 }
 
 function runCmd(cmd, args, cwd) {
@@ -118,7 +127,9 @@ async function prepareCloudflared() {
 
   const releaseUrl = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${url}`;
   const tmp = path.join(os.tmpdir(), `cloudflared-${Date.now()}-${url}`);
-  await download(releaseUrl, tmp);
+  await downloadVerified(releaseUrl, tmp, pinnedSha256(CLOUDFLARED_SHA256, CLOUDFLARED_VERSION, url), {
+    log: (message) => console.log(`[prepare-cloudflared] ${message}`),
+  });
 
   await mkdir(destDir, { recursive: true });
 

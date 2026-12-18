@@ -1,3 +1,12 @@
+import type {
+  NodeUi,
+  RunOutput,
+  RunSubmissionContext,
+  Workflow as WorkflowDocument,
+  WorkflowEdge as WorkflowEdgeDocument,
+  WorkflowNode as WorkflowNodeDocument,
+  WorkflowParameter as WorkflowParameterDocument,
+} from '@bionodulo/contract';
 import type { Comment } from './collab/types';
 import type { NodeKnowledge } from './utils/nodeKnowledge';
 
@@ -112,93 +121,46 @@ export interface ObjectInfo {
   [nodeId: string]: NodeMetadata;
 }
 
-export interface WorkflowNode {
-  id: string;
-  type: string;
-  position: [number, number];
+/**
+ * A part of a saved workflow as a tab holds it: the fields the contract
+ * declares (contract/index.ts), without the room the contract leaves for keys
+ * it does not know, and without null, which the editor never writes.
+ */
+type Held<T> = { [K in keyof T as string extends K ? never : K]: Exclude<T[K], null> };
+
+/** A node as a tab holds it: its parameters always present, and the catalogue entry the canvas attaches. */
+export type WorkflowNode = Omit<Held<WorkflowNodeDocument>, 'params' | 'ui'> & {
   params: Record<string, unknown>;
+  ui?: Held<NodeUi>;
   node_info?: NodeMetadata;
-  // Optional parent reference. Today reroutes use it to inherit the group
-  // of the edge they were inserted on so move/select operations on the
-  // group also move the reroute. Subgraph nodes can use the same field.
-  parentId?: string;
-  ui?: {
-    title?: string;
-    color?: string;
-    shape?: 'round' | 'box' | 'card';
-    collapsed?: boolean;
-    previewCollapsed?: boolean;
-    pinned?: boolean;
-    muted?: boolean;
-    bypassed?: boolean;
-    output?: boolean;
-    /** Parameters an older editor gave a connection point ("Add input").
-     *  Every parameter has one now, so the editor reads past this and never
-     *  writes it; saved workflows keep it, and the export converters read it. */
-    promotedInputs?: string[];
-    /** How far the parameters a node hides are opened: those under "N more", or those and "Advanced". */
-    paramsExpanded?: 'more' | 'all';
-    /** Parameters the user keeps on the node whatever their value. */
-    shownParams?: string[];
-    width?: number;
-    height?: number;
-    validation?: {
-      outputs?: Record<string, {
-        enabled?: boolean;
-        expected_format?: string;
-        min_size_bytes?: number;
-        max_size_bytes?: number;
-        required_fields?: string;
-        min_records?: number;
-        checksum_expected?: string;
-        fail_on_error?: boolean;
-      }>;
-    };
+};
+
+export type WorkflowEdge = Held<WorkflowEdgeDocument>;
+
+export type WorkflowParameter = Held<WorkflowParameterDocument>;
+
+/** A workflow as a tab holds it: the contract's document with the fields every tab is given filled in. */
+export type Workflow = Omit<Held<WorkflowDocument>, 'nodes' | 'edges' | 'groups' | 'parameters' | 'comments'>
+  & Required<Pick<Held<WorkflowDocument>, 'version' | 'app' | 'name' | 'description' | 'outputs'>>
+  & {
+    nodes: WorkflowNode[];
+    edges: WorkflowEdge[];
+    parameters?: WorkflowParameter[];
+    /**
+     * Collaboration comments, stored flat (threads via parent_id). Persisted with
+     * the workflow and synced in real time through the collab Yjs doc when a
+     * session is active. `replies` is always empty in storage (derived for UI).
+     */
+    comments?: Comment[];
+    /**
+     * Cloud editor: true while the server row for this tab is still being
+     * created (optimistic new-tab). The debounced cloud save must skip these —
+     * PUTting the client-generated temp id would 404.
+     */
+    cloudPending?: boolean;
+    /** Stable create request UUID for a local cloud draft; never sent in workflow definitions. */
+    cloudRequestId?: string;
   };
-}
-
-export interface WorkflowEdge {
-  id: string;
-  from: { node: string; output: string };
-  to: { node: string; input: string };
-}
-
-export interface WorkflowParameter {
-  name: string;
-  type: string;
-  required?: boolean;
-  default?: unknown;
-  value?: unknown;
-  description?: string;
-}
-
-export interface Workflow {
-  id?: string;
-  version: string;
-  app: string;
-  name: string;
-  description: string;
-  nodes: WorkflowNode[];
-  edges: WorkflowEdge[];
-  outputs: Record<string, string>;
-  environment?: Record<string, unknown>;
-  dependencies?: Record<string, string>;
-  parameters?: WorkflowParameter[];
-  /**
-   * Collaboration comments, stored flat (threads via parent_id). Persisted with
-   * the workflow and synced in real time through the collab Yjs doc when a
-   * session is active. `replies` is always empty in storage (derived for UI).
-   */
-  comments?: Comment[];
-  /**
-   * Cloud editor: true while the server row for this tab is still being
-   * created (optimistic new-tab). The debounced cloud save must skip these —
-   * PUTting the client-generated temp id would 404.
-   */
-  cloudPending?: boolean;
-  /** Stable create request UUID for a local cloud draft; never sent in workflow definitions. */
-  cloudRequestId?: string;
-}
 
 /**
  * Why a node did not run (or did not finish): an earlier node failed, the run
@@ -228,13 +190,6 @@ export interface NodeStatus {
 /** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */
 export type NodeOutputValue = string | number | boolean | null;
 
-/** Server-owned submission metadata, independent of later saved-graph edits. */
-export interface CloudRunContext {
-  schemaVersion: 1;
-  workflowName: string | null;
-  executionNodeIds: string[] | null;
-}
-
 export interface RunRecord {
   run_id: string;
   workflow_id?: string;
@@ -258,11 +213,11 @@ export interface RunRecord {
     last_successful_check_at?: string;
   };
   /** Committed cloud outputs returned by the verified run-output endpoint. */
-  cloud_outputs?: CloudRunOutput[];
+  cloud_outputs?: RunOutput[];
   /** Only IDs, types and edges captured at submission or a verified executed artifact. */
   cloud_preview_graph?: { nodes: Pick<WorkflowNode, 'id' | 'type'>[]; edges: WorkflowEdge[] };
-  /** Null marks a legacy snapshot whose plan can only be observed in logs. */
-  cloud_workflow_context?: CloudRunContext | null;
+  /** What the website recorded when the run was submitted; null marks a legacy snapshot whose plan can only be observed in logs. */
+  cloud_workflow_context?: RunSubmissionContext | null;
   credits_used?: number;
   duration_ms?: number;
 }
@@ -272,15 +227,6 @@ export interface RunRecord {
  * ('change'), or when the previous run of the open workflow completes ('instant').
  */
 export type QueueMode = 'manual' | 'change' | 'instant';
-
-export interface CloudRunOutput {
-  key: string;
-  name: string;
-  size: number;
-  sha256: string;
-  contentType?: string;
-  url: string;
-}
 
 export interface LogEntry {
   run_id: string;

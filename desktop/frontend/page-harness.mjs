@@ -139,9 +139,10 @@ export function flush() {
  * Load `<page>.html` and run `<page>.js` in it.
  *
  * `commands` maps a command name to a function of its arguments (its result,
- * or a thrown error, becomes the invoke promise). `search` is location.search.
+ * or a thrown error, becomes the invoke promise). `search` is location.search
+ * and `hash` is location.hash.
  */
-export function loadPage(page, { commands = {}, search = "", clipboard } = {}) {
+export function loadPage(page, { commands = {}, search = "", hash = "", clipboard } = {}) {
   const root = parseHtml(readPage(`${page}.html`));
   const byId = new Map();
   for (const node of root.descendants()) if (node.id) byId.set(node.id, node);
@@ -176,7 +177,7 @@ export function loadPage(page, { commands = {}, search = "", clipboard } = {}) {
   };
   const context = {
     document,
-    location: { search, replace: (url) => replaced.push(url) },
+    location: { search, hash, replace: (url) => replaced.push(url) },
     navigator: { clipboard },
     URLSearchParams,
     console,

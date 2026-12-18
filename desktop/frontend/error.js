@@ -16,6 +16,12 @@ const ACTIONS = {
     label: "Run setup again",
     run: async () => { location.replace("first-run.html"); },
   },
+  local_execution_setup: {
+    label: "Open local execution setup",
+    // The page that shows the state of WSL and of BioNodulo's Linux
+    // environment and sets it up again. The backend is not running here.
+    run: async () => { location.replace("first-run.html#local-execution"); },
+  },
 };
 
 function errText(err) {

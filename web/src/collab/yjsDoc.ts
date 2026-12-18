@@ -1,7 +1,8 @@
 import type * as Y from 'yjs';
 import type { Workflow, WorkflowNode, WorkflowEdge, WorkflowParameter } from '../types';
 import type { Comment } from './types';
-import { digest, stableJson } from '../features/workflow/cloudSaveQueue';
+import { digest } from '../features/workflow/cloudSaveQueue';
+import { stableJson } from '../features/workflow/openWorkflow';
 import { framesFromLegacyGroups } from '../features/workflow/legacyGroups';
 import i18n from '../i18n';
 

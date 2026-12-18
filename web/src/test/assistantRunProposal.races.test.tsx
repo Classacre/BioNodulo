@@ -111,7 +111,7 @@ describe('pressing Run on a proposed run', () => {
     localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(streamAIChat).mockReset();
-    getDefaultStore().set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    getDefaultStore().set(cloudConfigAtom, { editorMode: false } as CloudConfig);
     getDefaultStore().set(cloudInviteSessionAtom, null);
     const { setLanguage } = await import('../i18n');
     await setLanguage('en');
@@ -228,7 +228,7 @@ describe('two proposals for one workflow', () => {
     localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(streamAIChat).mockReset();
-    getDefaultStore().set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    getDefaultStore().set(cloudConfigAtom, { editorMode: false } as CloudConfig);
     getDefaultStore().set(cloudInviteSessionAtom, null);
     const { setLanguage } = await import('../i18n');
     await setLanguage('en');
@@ -295,7 +295,7 @@ describe('the line the model reads about a decided proposal', () => {
     localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(streamAIChat).mockReset();
-    getDefaultStore().set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    getDefaultStore().set(cloudConfigAtom, { editorMode: false } as CloudConfig);
     getDefaultStore().set(cloudInviteSessionAtom, null);
     const { setLanguage } = await import('../i18n');
     await setLanguage('en');

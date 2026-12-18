@@ -525,7 +525,6 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         const hostRow = await runtime.readWorkflow(id);
         if (!queue.alive() || runtime.teamId !== teamId) return false;
         if (!hostRow.updatedAt || hostRow.id !== id) throw new Error('Invalid cloud workflow revision');
-        runtime.acceptRevision(id, hostRow.updatedAt);
         row = rowToWorkflow(hostRow);
       } else {
         row = await getCloudWorkflow(id);

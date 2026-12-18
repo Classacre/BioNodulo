@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
-import { getCloudRun } from '../../api/website';
+import { getCloudRunForPolling } from '../../api/website';
 import { record } from '../../mcp/hostUtils';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudConfigAtom, requestedWorkflowIdAtom } from '../../state/appAtoms';
@@ -96,9 +96,9 @@ export function useMcpHostBridge({
     if (hostRun.workflowId && activeWorkflowId !== hostRun.workflowId) return;
     actedOn.current.add(hostRun);
     monitoredHostRuns.current.add(hostRun.id);
-    // getCloudRun answers null for a run it cannot read, whatever the reason. It
-    // reads the run's whole log once, to show where each step got to.
-    void getCloudRun(hostRun.id).then(snapshot => {
+    // A run that cannot be read, whatever the reason, is reported once. Its
+    // whole log is read once, to show where each step got to.
+    void getCloudRunForPolling(hostRun.id, new AbortController().signal).catch(() => null).then(snapshot => {
       if (!snapshot) {
         monitoredHostRuns.current.delete(hostRun.id);
         toast.error(t('mcpHost.cloudRunLoadFailed'));

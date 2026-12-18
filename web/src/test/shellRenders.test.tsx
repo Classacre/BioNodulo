@@ -33,7 +33,7 @@ const open: Workflow = {
 };
 
 const replies: Record<string, unknown> = {
-  '/api/config': { cloudMode: false, editorMode: false },
+  '/api/config': { editorMode: false },
   '/api/settings': {},
   '/api/host_status': { ready: true, checks: {}, missing_required: [], missing_optional: [], message: 'ready' },
   '/api/object_info': {},

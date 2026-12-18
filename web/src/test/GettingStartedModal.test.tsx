@@ -7,7 +7,7 @@ import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
 import { DOCS_URL, RELEASE_NOTES_URL, REPORT_ISSUE_URL } from '../utils/links';
 import { installTestCommands } from './helpers/commands';
 
-const LOCAL = { editorMode: false, cloudMode: false } as CloudConfig;
+const LOCAL = { editorMode: false } as CloudConfig;
 
 describe('Help > Welcome', () => {
   let fetchSpy: ReturnType<typeof vi.fn>;
@@ -119,7 +119,7 @@ describe('Help > Welcome', () => {
 
   it('replaces recent names immediately on team, account, and guest transitions', async () => {
     const store = getDefaultStore();
-    const a = { editorMode: true, cloudMode: true, user: { id: 'a' }, team: { id: 'a' } } as CloudConfig;
+    const a = { editorMode: true, user: { id: 'a' }, team: { id: 'a' } } as CloudConfig;
     const b = { ...a, team: { id: 'b' } } as CloudConfig;
     rememberRecentWorkflow({ id: 'same', name: 'A private graph', source: 'import', thumbnailUrl: 'data:image/svg+xml,A' }, resolveBrowserStorageScope(a));
     rememberRecentWorkflow({ id: 'same', name: 'B private graph', source: 'import' }, resolveBrowserStorageScope(b));

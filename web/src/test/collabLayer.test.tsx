@@ -65,7 +65,7 @@ vi.mock('../settings/store', () => ({
 
 const store = getDefaultStore();
 const signedIn = { id: 'user-1', name: 'Ada', color: '#123456' };
-const cloudEditor = { editorMode: true, cloudMode: false, user: { id: 'user-1' } } as unknown as CloudConfig;
+const cloudEditor = { editorMode: true, user: { id: 'user-1' } } as unknown as CloudConfig;
 
 function node(id: string): WorkflowNode {
   return { id, type: 'fastqc', position: [0, 0], params: {} };
@@ -309,7 +309,7 @@ describe('what the save queue is told about a live cloud room', () => {
   });
 
   it('never names a room of the app\'s own backend, whose tabs are not cloud rows', () => {
-    store.set(cloudConfigAtom, { editorMode: false, cloudMode: false, user: null } as unknown as CloudConfig);
+    store.set(cloudConfigAtom, { editorMode: false, user: null } as unknown as CloudConfig);
     const { props, awareness } = liveRoom();
     act(() => { peer(awareness); });
     expect(vi.mocked(props.setSharedWorkflow).mock.calls.every(([id]) => id === null)).toBe(true);

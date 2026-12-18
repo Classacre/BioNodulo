@@ -95,7 +95,7 @@ describe('a run the assistant proposed', () => {
     localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(streamAIChat).mockReset();
-    getDefaultStore().set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+    getDefaultStore().set(cloudConfigAtom, { editorMode: false } as CloudConfig);
     getDefaultStore().set(cloudInviteSessionAtom, null);
     const { setLanguage } = await import('../i18n');
     await setLanguage('en');

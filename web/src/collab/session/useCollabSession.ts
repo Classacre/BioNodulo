@@ -108,12 +108,11 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
   const settingsReady = useSettingsReady();
   const configResolved = config !== null;
   const editorMode = Boolean(config?.editorMode);
-  // In the hosted editor and in a cloud launch the identity comes from the
-  // website session, so there is no guest sign-in to do.
-  const accountIdentity = editorMode || Boolean(config?.cloudMode && config.user?.id);
+  // In the hosted editor the identity comes from the website session, so there
+  // is no guest sign-in to do.
   const {
     authUser, authReady, showAuthDialog, setShowAuthDialog, handleAuthLogin, handleAuthClose,
-  } = useAuth({ collabEnabled: session.status !== 'idle', settingsReady, cloudMode: accountIdentity });
+  } = useAuth({ collabEnabled: session.status !== 'idle', settingsReady, accountIdentity: editorMode });
   const setAuthUser = useSetAtom(authUserAtom);
   const setRequestedWorkflowId = useSetAtom(requestedWorkflowIdAtom);
   const setInviteSession = useSetAtom(cloudInviteSessionAtom);

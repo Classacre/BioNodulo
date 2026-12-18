@@ -9,7 +9,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
-import { listCloudRunSummaries, type CloudRunSummary } from '../../api/website';
+import type { RunSummary } from '@bionodulo/contract';
+import { listCloudRunSummaries } from '../../api/website';
 import type { CloudInviteSession } from '../../auth/inviteSession';
 import { useCloudScopeReset } from '../../hooks/cloud/useCloudLogStorage';
 import { getMcpRuntime } from '../../mcp/runtime';
@@ -62,7 +63,7 @@ export interface CloudRunMonitorOptions {
   t: TFunction;
 }
 
-function restoredRecord(summary: CloudRunSummary): RunRecord {
+function restoredRecord(summary: RunSummary): RunRecord {
   return {
     run_id: summary.id, workflow_id: summary.workflowId || undefined,
     // An empty name keeps a name already captured, or gives a legacy run a
@@ -158,7 +159,7 @@ export function useCloudRunMonitor({
   // `follow`: a run to poll even when it has already ended, so that its end is
   // reported (the run of a lost submission that has been found again), and the
   // workflow it was started from when that is not its cloud row (a desktop tab).
-  const registerSummaries = useCallback((summaries: CloudRunSummary[], follow?: { runId: string; workflowId?: string }) => {
+  const registerSummaries = useCallback((summaries: RunSummary[], follow?: { runId: string; workflowId?: string }) => {
     // Registration prepends; newest-first API results are reversed so the most
     // recent runs stay at the top of the Runs panel.
     for (const summary of [...summaries].reverse()) {

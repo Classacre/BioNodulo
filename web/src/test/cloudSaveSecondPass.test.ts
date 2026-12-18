@@ -24,9 +24,8 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import { apiGet, apiGetText, apiPost } from '../api/client';
 import { submitCloudRun, type CloudRunHost } from '../api/runs';
-import {
-  CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow,
-} from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
+import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import { templateLinkFillsOpenTab } from '../components/panels/templateReplace';
@@ -219,8 +218,8 @@ async function settle(milliseconds = 0) {
 }
 
 const signedOutConfig = {
-  cloudMode: false, editorMode: true, user: null, team: null,
-  plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+  editorMode: true, user: null, team: null,
+  accountUrl: null, clerkPublishableKey: null, oauth: null,
 };
 const accountA = { user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' } };
 

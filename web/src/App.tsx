@@ -63,7 +63,7 @@ export default function App() {
   // The configuration (/api/config): null until it answered. Host-only polls
   // wait for it, so the hosted editor never asks for what only a host serves;
   // a guest of someone else's host is refused its event stream, queue and status.
-  const { cloudConfig, cloudMode, editorMode, syncClerkIdentity } = useCloudConfig();
+  const { cloudConfig, editorMode, syncClerkIdentity } = useCloudConfig();
   const configResolved = cloudConfig !== null;
   const hostGuest = isTunnelGuest(cloudConfig);
   const hostFeaturesEnabled = configResolved && !editorMode && !hostGuest;
@@ -171,7 +171,7 @@ export default function App() {
   useWorkflowSnapshot({ workflow, storageScope: storage.scope, objectInfo });
   useWorkflowChecks({
     workflow, activeIndex, objectInfo, validate: tabs.validate, resolve: tabs.resolve, resolveReport: tabs.resolveReport,
-    clearResolveReport: tabs.clearResolveReport, hostGuest, localHost: hostFeaturesEnabled, hostChecks: hostFeaturesEnabled && !cloudMode,
+    clearResolveReport: tabs.clearResolveReport, hostGuest, localHost: hostFeaturesEnabled, hostChecks: hostFeaturesEnabled,
   });
   const missingDependencyNodeIds = useAtomValue(missingToolNodeIdsAtom);
   const collabLayer = useCollabLayer({

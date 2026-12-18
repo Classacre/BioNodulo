@@ -1,19 +1,21 @@
-"""A bypassed last step does not skip its loop, and an item's result never comes from another step.
+"""A bypassed or muted last step does not skip its loop, and an item's result never comes from another step.
 
 Two loop cases went wrong once loop bodies were judged by their sinks:
 
 - A body whose last step is bypassed and passes nothing on (a BAM to HTML
-  report, say) was taken for a body that could hand back nothing, so the whole
-  loop was skipped, the working steps before the report never ran, and the
-  run said "completed" without a warning. The loop runs again; only when a
-  bypass or a mute really keeps the body from running is it skipped, and the
-  run then names the step and every node skipped because of it.
+  report, say), or is muted, was taken for a body that could hand back
+  nothing, so the whole loop was skipped, the working steps before the report
+  never ran, and the run said "completed" without a warning. The loop runs;
+  it is skipped only when no node of its body would run at all, and the run
+  then names the step and every node skipped because of it.
 - Without an edge into the loop's result, the step whose output is an item's
   result was picked per item: an item for which an if/else in the body did not
   reach the main step handed back the output of an always-running side step
-  (a QC report) as its result. The step is now chosen once per loop, the last
-  sink of the body, and such an item hands back an empty result, as it did
-  before the step was picked per item.
+  (a QC report) as its result. The step is chosen once per loop, the last
+  sink of the body, and an item for which it did not run has no result: it
+  is left out of the loop's results. When no item has one, the nodes that
+  read the results are skipped, with a warning when a mute or a bypass is
+  the reason.
 
 The cases run in fresh interpreters with ``PYTHONHASHSEED`` 0 to 5 and must
 give one outcome in all of them. Run as a script, this module prints that
@@ -33,14 +35,9 @@ from typing import Any
 import pytest
 
 from bionodulo.execution import executor as executor_module
-from bionodulo.execution.engine.mute_bypass import body_result_source
-from bionodulo.execution.engine.plan import (
-    body_nodes_in_workflow_order,
-    body_sinks,
-    find_loop_body,
-    loop_body_edge_map,
-    loop_body_order,
-)
+from bionodulo.execution.engine.control_flow import body_of
+from bionodulo.execution.engine.plan import build_execution_plan
+from bionodulo.execution.engine.run_state import start_run
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -217,43 +214,45 @@ CASES: dict[str, dict[str, Any]] = {
     },
 }
 
-RAN = {"loop": "completed", "after": "completed", "collect": "completed"}
+NO_RESULTS = {"loop": "completed", "after": "completed", "collect": "skipped inactive_branch"}
 SKIPPED = {"loop": "skipped inactive_branch", "after": "skipped inactive_branch", "collect": "skipped inactive_branch"}
 REPORT_LINE = "Bypassed last: passed nothing on (main input bam is BAM, output report needs HTML); left empty: report"
-# An item hands back the main step's output, or an empty result when the
-# if/else did not reach it: never the side step's output.
-MAIN_OR_EMPTY = {
+# An item hands back the main step's output, and nothing when the if/else did
+# not reach that step: never the side step's output, and no empty stand-in.
+MAIN_ONLY = {
     "run": {"loop": "completed", "collect": "completed"},
     "body": [["side", "S1"], ["main", "S1"], ["side", "S2"]],
-    "behind": {"collect": ["main(S1)", {}]},
-    "lines": [],
+    "behind": {"collect": ["main(S1)"]},
+    # Two steps end the body and neither is wired to the result: the log says which one is taken.
+    "lines": ['No link hands a result back to "loop": it takes the output of "main", the last step of its body.'],
     "warnings": [],
 }
 
 # "body" is what ran inside the loop, in order; "behind" is what the steps
 # behind it were handed.
 EXPECTED: dict[str, dict[str, Any]] = {
+    # The steps before the report run for every item; no item has a result.
     "bypassed report ends the body": {
-        "run": RAN,
+        "run": NO_RESULTS,
         "body": [["align", "S1"], ["align", "S2"]],
-        "behind": {"after": 2, "collect": [{}, {}]},
+        "behind": {"after": 2},
         "lines": [REPORT_LINE],
-        "warnings": [],
+        "warnings": [["loop", ["collect"]]],
     },
+    # A last step without outputs has no result either, bypassed or not.
     "bypassed step without outputs ends the body": {
-        "run": RAN,
+        "run": NO_RESULTS,
         "body": [["align", "S1"], ["align", "S2"]],
-        "behind": {"after": 2, "collect": [{}, {}]},
+        "behind": {"after": 2},
         "lines": ["Bypassed last: passed nothing on (it has no outputs)"],
         "warnings": [],
     },
-    # A muted last step still keeps its loop from running, and says so.
     "muted report ends the body": {
-        "run": SKIPPED,
-        "body": [],
-        "behind": {},
+        "run": NO_RESULTS,
+        "body": [["align", "S1"], ["align", "S2"]],
+        "behind": {"after": 2},
         "lines": [],
-        "warnings": [["last", ["loop", "after", "collect"]]],
+        "warnings": [["loop", ["collect"]]],
     },
     "bypassed step that passes nothing feeds the last one": {
         "run": SKIPPED,
@@ -262,15 +261,16 @@ EXPECTED: dict[str, dict[str, Any]] = {
         "lines": ["Bypassed convert: passed nothing on (main input bam is BAM, output report needs HTML); left empty: report"],
         "warnings": [["convert", ["align", "loop", "after", "collect"]]],
     },
-    "foreach, main step listed last": MAIN_OR_EMPTY,
-    "foreach, side step listed last": MAIN_OR_EMPTY,
-    "parallel_for, main step listed last": MAIN_OR_EMPTY,
-    "parallel_for, side step listed last": MAIN_OR_EMPTY,
+    "foreach, main step listed last": MAIN_ONLY,
+    "foreach, side step listed last": MAIN_ONLY,
+    "parallel_for, main step listed last": MAIN_ONLY,
+    "parallel_for, side step listed last": MAIN_ONLY,
+    # A branch not taken is ordinary control flow: no output, no warning.
     "try/catch whose main step is not reached": {
-        "run": {"try": "completed", "collect": "completed"},
+        "run": {"try": "completed", "collect": "skipped inactive_branch"},
         "body": [["side", "S2"]],
-        "behind": {"collect": {}},
-        "lines": [],
+        "behind": {},
+        "lines": ['No link hands a result back to "try": it takes the output of "main", the last step of its try branch.'],
         "warnings": [],
     },
 }
@@ -327,51 +327,53 @@ def test_loops_with_a_bypassed_or_unreached_last_step_give_one_outcome_for_every
     assert json.loads(completed.stdout.strip().splitlines()[-1]) == EXPECTED
 
 
-@pytest.mark.asyncio
-async def test_the_result_step_is_chosen_once_from_the_body_and_skips_what_never_runs(tmp_path: Path) -> None:
-    """The last sink of the body, passing over a muted one and a bypassed one that fills nothing."""
+@pytest.mark.parametrize("flags", [{}, {"qc": {"muted": True}, "report": {"bypassed": True}}])
+def test_the_result_step_follows_from_the_graph_of_the_body_alone(tmp_path: Path, flags: dict[str, Any]) -> None:
+    """The last sink of the body in the order it runs, whatever is muted or bypassed."""
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=Registry())
-    all_nodes = {
-        node_id: _node(node_id, node_type, **ui)
-        for node_id, node_type, ui in (
-            ("start", "tool", {}),
-            ("reference", "tool", {}),
-            ("loop", "foreach", {}),
-            ("align", "align", {}),
-            ("qc", "tool", {"muted": True}),
-            ("report", "report", {"bypassed": True}),
-            ("main", "tool", {}),
-        )
+    workflow = {
+        "nodes": [
+            _node(node_id, node_type, **flags.get(node_id, {}))
+            for node_id, node_type in (
+                ("start", "tool"),
+                ("reference", "tool"),
+                ("loop", "foreach"),
+                ("align", "align"),
+                ("qc", "tool"),
+                ("report", "report"),
+                ("main", "tool"),
+            )
+        ],
+        "edges": [
+            _edge("start", "out", "reference", "value"),
+            _edge("loop", "iteration", "align", "value"),
+            _edge("loop", "iteration", "qc", "value"),
+            _edge("align", "bam", "report", "bam"),
+            _edge("loop", "iteration", "main", "value"),
+            _edge("reference", "out", "main", "reference"),
+        ],
     }
-    edges = [
-        _edge("start", "out", "reference", "value"),
-        _edge("loop", "iteration", "align", "value"),
-        _edge("loop", "iteration", "qc", "value"),
-        _edge("align", "bam", "report", "bam"),
-        _edge("loop", "iteration", "main", "value"),
-        _edge("reference", "out", "main", "reference"),
-    ]
-    body_ids = find_loop_body(executor.registry, "loop", edges, all_nodes)
-    body_nodes = body_nodes_in_workflow_order(body_ids, all_nodes)
-    body_order = loop_body_order(body_nodes, edges)
+    plan = build_execution_plan(workflow, {}, executor.registry)
+    state = start_run(
+        executor,
+        "run",
+        workflow,
+        plan,
+        semantics={},
+        force=True,
+        force_nodes=set(),
+        options={},
+        cancel_event=asyncio.Event(),
+        emit=lambda event, data: None,
+        input_overrides={},
+        run_root=tmp_path / "runs" / "run",
+        subgraph_path="",
+    )
 
-    def source(skipped: set[str]) -> str | None:
-        return body_result_source(
-            executor.registry,
-            "loop",
-            body_nodes,
-            loop_body_edge_map(body_ids, edges),
-            body_order,
-            skipped,
-            {},
-            all_nodes,
-            edges,
-        )
+    body = body_of(state, "loop", plan.loop_bodies["loop"])
 
-    assert body_sinks(body_order, edges) == ["qc", "main", "report"]
-    assert source(set()) == "main"
-    # A step the enclosing scope keeps from running is known before the loop starts too.
-    assert source({"reference"}) is None
+    assert body.sinks == ["qc", "main", "report"]
+    assert body.result_source == "report"
 
 
 if __name__ == "__main__":

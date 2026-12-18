@@ -5,6 +5,8 @@
 // re-validates + re-prices on submit, so this is purely for UX — never trusted
 // for billing.
 
+import type { RunCompute } from '@bionodulo/contract';
+
 export type ResourceProfile =
   | 'micro' | 'small' | 'medium' | 'large' | 'gpu' | 'xlarge' | 'extreme';
 
@@ -175,21 +177,10 @@ export function sizeAllowed(caps: ComputeCaps, vcpu: number, ramGb: number): boo
  * customVcpu/customMemoryGb when it differs from the base. Legacy CPU profile
  * specs still map to their custom dims for backward compatibility.
  */
-export function specToRunBody(spec: ComputeSpec): {
-  resourceProfile?: string;
-  compute?: { vcpu: number; ramGb: number };
-  customVcpu?: number;
-  customMemoryGb?: number;
-  gpuCount?: number;
-} {
+export function specToRunBody(spec: ComputeSpec): RunCompute {
   if (spec.kind === 'gpu') {
     const { vcpu, ramGb, gpuCount } = clampGpuSpec(spec.vcpu, spec.ramGb, spec.gpuCount ?? 1);
-    const body: {
-      resourceProfile: string;
-      customVcpu?: number;
-      customMemoryGb?: number;
-      gpuCount?: number;
-    } = { resourceProfile: 'gpu' };
+    const body: RunCompute = { resourceProfile: 'gpu' };
     // The GPU BASE dims need no override; anything else sizes the worker.
     if (vcpu !== GPU_BASE_VCPU || ramGb !== GPU_BASE_RAM_GB) {
       body.customVcpu = vcpu;

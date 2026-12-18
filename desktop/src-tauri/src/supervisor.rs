@@ -11,7 +11,8 @@ use tokio::process::{Child, Command};
 
 use crate::backend_log::BackendLog;
 use crate::discovery::{self, Discovery};
-use crate::failure::{ShellError, STOPPED_AFTER_START};
+use crate::failure::{ShellError, COMPONENTS_NOT_UPDATED, LOCAL_EXECUTION_NOT_READY, STOPPED_AFTER_START};
+use crate::provision::{self, BeforeStart, NativeVenv, Runtime};
 use crate::{paths, port, settings, wsl};
 
 const MAX_LOG_LINES: usize = 2000;
@@ -91,7 +92,9 @@ impl PythonStatus {
 /// already shows.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct StartupState {
-    /// `check_env`, `start_process` or `health_wait`.
+    /// `check_env`, `update_components` (only when the packages have to be
+    /// brought up to date after an app update), `start_process` or
+    /// `health_wait`.
     pub stage: String,
     pub label: String,
     pub done: bool,
@@ -224,7 +227,17 @@ impl Launch {
     /// The backend's environment. The Host allowlist turns on the backend's
     /// guard against DNS rebinding: without it a web page can point a name it
     /// controls at this unauthenticated API.
-    fn env(&self, py_path: String, venv_dir: String, cloudflared: Option<String>) -> Vec<(String, String)> {
+    ///
+    /// `pycache` is where Python keeps compiled modules: the sources sit in
+    /// the install directory, which a standard user cannot write to, so
+    /// without it every launch compiles every imported module again.
+    fn env(
+        &self,
+        py_path: String,
+        venv_dir: String,
+        pycache: String,
+        cloudflared: Option<String>,
+    ) -> Vec<(String, String)> {
         let allowed_hosts = if self.via_wsl {
             wsl::allowed_hosts(self.vm_ip.as_deref())
         } else {
@@ -233,6 +246,7 @@ impl Launch {
         let mut envs: Vec<(String, String)> = vec![
             ("PYTHONPATH".into(), py_path),
             ("PYTHONUNBUFFERED".into(), "1".into()),
+            ("PYTHONPYCACHEPREFIX".into(), pycache),
             ("VIRTUAL_ENV".into(), venv_dir),
             ("BIONODULO_HOST".into(), self.bind_host().into()),
             ("BIONODULO_PORT".into(), self.port.to_string()),
@@ -423,7 +437,18 @@ impl Supervisor {
     }
 
     async fn launch(&self, app: &AppHandle) -> Result<(), String> {
-        self.progress(app, "check_env", "Checking Python environment…", false);
+        // Local execution on Windows runs the backend inside WSL2, because
+        // bioconda publishes no Windows packages. That changes three things:
+        // the environment that has to be there is the one inside the
+        // distribution, the process is launched through wsl.exe, and the
+        // socket has to be reachable across the VM boundary.
+        let via_wsl = crate::wsl_mode_enabled(app);
+        let checking = if via_wsl {
+            "Checking the Linux environment…"
+        } else {
+            "Checking Python environment…"
+        };
+        self.progress(app, "check_env", checking, false);
 
         let venv = paths::venv_path(app);
         let python = paths::venv_python(&venv);
@@ -432,36 +457,14 @@ impl Supervisor {
         let workspace = paths::workspace_path(app);
         let logs = paths::logs_path(app);
 
-        if !python.exists() {
-            return Err(format!(
-                "Python interpreter not found at \"{}\". Run first-run setup.",
-                python.display()
-            ));
-        }
-        // Existing is not the same as working. After an upgrade the venv can
-        // still point at an interpreter the previous installation owned, and
-        // launching it exits 103 with "No Python at ..." -- an error about a
-        // path the user never chose. Rebuild instead of spawning it.
-        if !paths::venv_is_usable(app, &venv) {
-            log::warn!("[supervisor] venv at {} cannot start; rebuilding", venv.display());
-            self.progress(app, "check_env", "Rebuilding the Python environment…", false);
-            crate::provision::setup(app)
-                .await
-                .map_err(|err| format!("The Python environment could not be rebuilt: {err}"))?;
-        }
-        self.progress(app, "check_env", "Python environment ready", true);
         if !main_script.exists() {
             return Err(format!(
                 "Backend entry script not found at \"{}\".",
                 main_script.display()
             ));
         }
+        self.prepare_runtime(app, via_wsl).await?;
 
-        // Local execution on Windows runs the backend inside WSL2, because
-        // bioconda publishes no Windows packages. That changes two things: the
-        // process is launched through wsl.exe, and the socket has to be
-        // reachable across the VM boundary.
-        let via_wsl = crate::wsl_mode_enabled(app);
         // The backend's Host allowlist has to name the distribution's own
         // address before it starts, for the fallback when loopback forwarding
         // is broken, so it is resolved now, beside the port choice.
@@ -482,6 +485,15 @@ impl Supervisor {
             log::info!("[supervisor] port {home} is the home port: earlier versions kept the editor's data there");
             settings::set_internal(app, keys.home, serde_json::json!(home));
             stored.home = Some(home);
+        }
+        if via_wsl {
+            // Ending wsl.exe does not end the Linux process: after a crash of
+            // the shell, or a restart of the WSL service, a backend of ours
+            // can still hold the port inside the distribution. It is ended
+            // here rather than asked about as "another program".
+            let mut ports: Vec<u16> = [stored.home, stored.away].into_iter().flatten().collect();
+            ports.dedup();
+            wsl::runtime::end_stray_backends(WSL_BIND_HOST, &ports).await;
         }
         let choice = self.settle_port(app, stored, base_port).await?;
         let free = choice.port;
@@ -537,12 +549,18 @@ impl Supervisor {
             venv.to_string_lossy().into_owned()
         };
 
+        let pycache = if via_wsl {
+            wsl::pycache_path()
+        } else {
+            paths::pycache_path(app).to_string_lossy().into_owned()
+        };
+
         let app_args = launch.app_args(&project_root);
         // cloudflared is a Windows executable, so it cannot be launched from
         // inside the distribution. Sharing a workflow falls back to the cloud
         // path there rather than silently pointing at an unrunnable binary.
         let cloudflared = (cf.exists() && !via_wsl).then(|| cf.to_string_lossy().into_owned());
-        let envs = launch.env(py_path, venv_dir, cloudflared);
+        let envs = launch.env(py_path, venv_dir, pycache, cloudflared);
 
         let mut cmd = if via_wsl {
             let mut c = Command::new("wsl.exe");
@@ -632,6 +650,85 @@ impl Supervisor {
         }
     }
 
+    /// Make sure the runtime this start uses is there and holds the packages
+    /// the bundled backend asks for. Only that runtime: with local execution
+    /// on, the venv on Windows runs nothing, so it is neither required nor
+    /// built; it is built here at the first start with local execution off.
+    async fn prepare_runtime(&self, app: &AppHandle, via_wsl: bool) -> Result<(), String> {
+        let backend = paths::backend_path(app);
+        let bundled = provision::deps_stamp(&backend)?;
+        let (runtime, installed) = if via_wsl {
+            let readiness = crate::local_execution_readiness(app).await;
+            if readiness.state != wsl::WslReadiness::Ready {
+                return Err(format!("{LOCAL_EXECUTION_NOT_READY}: {}", readiness.state.message()));
+            }
+            // Versions that kept the archive the distribution was imported
+            // from left it next to the disk image.
+            wsl::remove_import_archive(&paths::data_root(app));
+            if readiness.engine_present.is_none() {
+                // The distribution did not answer in time (a slow boot of the
+                // virtual machine), so its stamp was not read either. That is
+                // no reason to reinstall its packages: the start itself says
+                // what is wrong with it, if anything is.
+                log::warn!("[supervisor] the distribution did not say which packages it holds; starting as it is");
+                self.progress(app, "check_env", "Linux environment ready", true);
+                return Ok(());
+            }
+            (Runtime::Distribution, readiness.stamp)
+        } else {
+            let venv = paths::venv_path(app);
+            // Existing is not the same as working. After an upgrade the venv
+            // can still point at an interpreter the previous installation
+            // owned, and launching it exits 103 with "No Python at ..." -- an
+            // error about a path the user never chose.
+            let state = if !paths::venv_python(&venv).exists() {
+                NativeVenv::Missing
+            } else if paths::venv_is_usable(app, &venv) {
+                NativeVenv::Usable
+            } else {
+                NativeVenv::Unusable
+            };
+            (Runtime::Native(state), provision::installed_stamp(&venv))
+        };
+
+        match provision::before_start(runtime, installed.as_deref(), &bundled) {
+            BeforeStart::Start => {
+                let ready = if via_wsl {
+                    "Linux environment ready"
+                } else {
+                    "Python environment ready"
+                };
+                self.progress(app, "check_env", ready, true);
+            }
+            BeforeStart::BuildEnvironment => {
+                let building = if runtime == Runtime::Native(NativeVenv::Missing) {
+                    "Setting up the Python environment…"
+                } else {
+                    "Rebuilding the Python environment…"
+                };
+                log::warn!("[supervisor] no usable venv at {}; building it", paths::venv_path(app).display());
+                self.progress(app, "check_env", building, false);
+                provision::rebuild(app)
+                    .await
+                    .map_err(|err| format!("The Python environment could not be rebuilt: {err}"))?;
+                self.progress(app, "check_env", "Python environment ready", true);
+            }
+            BeforeStart::UpdateComponents => {
+                log::info!("[supervisor] the environment holds another dependency set than this version asks for; updating it");
+                self.progress(app, "update_components", "Updating components", false);
+                let updated = if via_wsl {
+                    wsl::runtime::install_backend(&backend, &bundled, &mut |event| provision::report_wsl(app, event))
+                        .await
+                } else {
+                    provision::sync_dependencies(app).await
+                };
+                updated.map_err(|err| format!("{COMPONENTS_NOT_UPDATED}: {err}"))?;
+                self.progress(app, "update_components", "Components up to date", true);
+            }
+        }
+        Ok(())
+    }
+
     /// The port for this start. When the home port is taken, the person is
     /// asked first: wait for it, or run on the temporary address. A launch
     /// away from home is always logged.
@@ -647,10 +744,20 @@ impl Supervisor {
         }
         let mut choice = choose()?;
         let mut holder = None;
+        let mut reserved = false;
         while let port::Place::Away { home } = choice.place {
             holder = port::holder_of(home);
-            self.progress(app, "start_process", &format!("Port {home} is in use by another program"), false);
-            if !ask_to_wait_for_home(app, port::away_question(home, holder.as_ref())).await {
+            // No program to close: Windows keeps the port, and "Try again"
+            // could never succeed.
+            reserved = holder.is_none() && port::is_reserved_by_the_system(home);
+            let wait = if reserved {
+                self.progress(app, "start_process", &format!("Port {home} is reserved by Windows"), false);
+                home_port_dialog(app, port::reserved_notice(home), false).await
+            } else {
+                self.progress(app, "start_process", &format!("Port {home} is in use by another program"), false);
+                home_port_dialog(app, port::away_question(home, holder.as_ref()), true).await
+            };
+            if !wait {
                 log::info!("[supervisor] continuing on a temporary address, as chosen");
                 if let Some(away) = stored.away.filter(|&away| away != home) {
                     wait_until_free(away, PORT_RELEASE_WAIT).await;
@@ -662,7 +769,7 @@ impl Supervisor {
             choice = choose()?;
         }
         if let port::Place::Away { .. } = choice.place {
-            log::warn!("[supervisor] {}", port::away_log_line(&choice, holder.as_ref()));
+            log::warn!("[supervisor] {}", port::away_log_line(&choice, holder.as_ref(), reserved));
         }
         Ok(choice)
     }
@@ -881,30 +988,34 @@ impl Supervisor {
     }
 }
 
-/// Ask whether to wait for the home port ("Try again") or to continue on a
-/// temporary address. Closing the dialog continues: the app should start.
-async fn ask_to_wait_for_home(app: &AppHandle, question: String) -> bool {
+/// Say that the home port cannot be used and, with `offer_retry`, ask whether
+/// to wait for it ("Try again") or to continue on a temporary address. Without
+/// it the only button continues. Closing the dialog continues too: the app
+/// should start. Answers whether to try the home port again.
+async fn home_port_dialog(app: &AppHandle, text: String, offer_retry: bool) -> bool {
     use tauri::Manager;
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     let (answer, answered) = tokio::sync::oneshot::channel();
+    let buttons = if offer_retry {
+        MessageDialogButtons::OkCancelCustom(port::TRY_AGAIN.into(), port::CONTINUE_AWAY.into())
+    } else {
+        MessageDialogButtons::OkCustom(port::CONTINUE_AWAY.into())
+    };
     let mut dialog = app
         .dialog()
-        .message(question)
+        .message(text)
         .title("BioNodulo")
         .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            port::TRY_AGAIN.into(),
-            port::CONTINUE_AWAY.into(),
-        ));
+        .buttons(buttons);
     if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
         // A dialog over a window that is not shown yet would be hidden too.
         crate::main_window::reveal(&window);
         dialog = dialog.parent(&window);
     }
-    dialog.show(move |try_again| {
-        let _ = answer.send(try_again);
+    dialog.show(move |first_button| {
+        let _ = answer.send(first_button);
     });
-    answered.await.unwrap_or(false)
+    answered.await.unwrap_or(false) && offer_retry
 }
 
 /// Wait, briefly, for a port we used last time to be released.
@@ -1227,7 +1338,21 @@ mod tests {
     }
 
     fn launch_env(launch: &Launch) -> Vec<(String, String)> {
-        launch.env("/backend".into(), "/venv".into(), None)
+        launch.env("/backend".into(), "/venv".into(), "/pycache".into(), None)
+    }
+
+    #[test]
+    fn compiled_modules_go_to_a_folder_the_user_can_write() {
+        let native = Launch { via_wsl: false, port: 8188, vm_ip: None };
+        let envs = native.env("/b".into(), "/v".into(), r"C:\Users\a\AppData\Roaming\x\pycache".into(), None);
+        assert_eq!(
+            env_value(&envs, "PYTHONPYCACHEPREFIX"),
+            Some(r"C:\Users\a\AppData\Roaming\x\pycache")
+        );
+        // Inside the distribution it is on ext4, not on the Windows drive the
+        // sources are read from.
+        assert_eq!(wsl::pycache_path(), "/opt/bionodulo/pycache");
+        assert!(!wsl::pycache_path().starts_with("/mnt/"));
     }
 
     #[test]
@@ -1259,7 +1384,7 @@ mod tests {
     #[test]
     fn the_environment_keeps_cors_on_the_loopback_origin_and_cloudflared_when_given() {
         let launch = Launch { via_wsl: true, port: 8300, vm_ip: Some("172.24.60.3".into()) };
-        let envs = launch.env("/b".into(), "/v".into(), Some("C:\\cf.exe".into()));
+        let envs = launch.env("/b".into(), "/v".into(), "/p".into(), Some("C:\\cf.exe".into()));
         assert_eq!(
             env_value(&envs, "BIONODULO_CORS_ORIGINS"),
             Some("http://127.0.0.1:8300,https://cloud.bionodulo.com")

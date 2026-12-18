@@ -285,7 +285,7 @@ describe('a sample sheet', () => {
 
 describe('cloud runs', () => {
   const cloudResult = (runId: string) => ({
-    run_id: runId, status: 'submitted', cloud: true, dashboard_url: `https://cloud.example/runs/${runId}`, workflow_name: 'RNA-seq QC',
+    run_id: runId, status: 'submitted', cloud: true, workflow_name: 'RNA-seq QC',
   }) as unknown as RunRecord;
 
   it('sends Run on Cloud with its uploaded inputs and the compute choice, and follows the run it started', async () => {
@@ -305,15 +305,13 @@ describe('cloud runs', () => {
     expect(options).not.toHaveProperty('no_cache');
     expect(h.cloudRuns.rememberSource).toHaveBeenCalledExactlyOnceWith('cloud-1', workflow);
     expect(getRuns()[0]).toMatchObject({
-      run_id: 'cloud-1', workflow_id: 'wf-open', status: 'pending', options: { cloud: true, dashboard_url: 'https://cloud.example/runs/cloud-1' },
+      run_id: 'cloud-1', workflow_id: 'wf-open', status: 'pending', options: { cloud: true },
     });
     expect(h.cloudRuns.poll).toHaveBeenCalledExactlyOnceWith('cloud-1', expect.objectContaining({
       workflow_id: 'wf-open', execution_plan: ['reads_00000001', 'qc_00000002'],
     }));
     expect(isOwnRunId('cloud-1')).toBe(true);
-    expect(logLines()).toEqual([expect.objectContaining({
-      run_id: 'cloud-1', node_id: 'engine', detail: 'https://cloud.example/runs/cloud-1',
-    })]);
+    expect(logLines()).toEqual([expect.objectContaining({ run_id: 'cloud-1', node_id: 'engine', level: 'info' })]);
   });
 
   const uploaded: Workflow = { ...workflow, nodes: [{ ...workflow.nodes[0], params: { file: 'uploads/reads.fq' } }, ...workflow.nodes.slice(1)] };

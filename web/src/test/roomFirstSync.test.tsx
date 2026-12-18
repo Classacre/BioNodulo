@@ -582,10 +582,10 @@ describe('parameters and comments', () => {
 
 const store = getDefaultStore();
 const cloudEditor = {
-  cloudMode: false, editorMode: true, user: { id: 'user-a', name: 'A', email: 'a@example.test' },
-  team: { id: 'team-a', name: 'A' }, plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+  editorMode: true, user: { id: 'user-a', name: 'A', email: 'a@example.test' },
+  team: { id: 'team-a', name: 'A' }, accountUrl: null, clerkPublishableKey: null, oauth: null,
 } as unknown as CloudConfig;
-const localEditor = { editorMode: false, cloudMode: false, user: null } as unknown as CloudConfig;
+const localEditor = { editorMode: false, user: null } as unknown as CloudConfig;
 
 /**
  * The hosted editor with one team workflow open, and the website's row of it:

@@ -110,7 +110,7 @@ describe('the queue mode runner', () => {
     act(() => { vi.advanceTimersByTime(2000); });
     expect(triggerRun).toHaveBeenCalledOnce();
 
-    act(() => store.set(cloudConfigAtom, { cloudMode: false, editorMode: true } as CloudConfig));
+    act(() => store.set(cloudConfigAtom, { editorMode: true } as CloudConfig));
     act(() => store.set(openWorkflowAtom, flow('Open', 'edited in the cloud')));
     act(() => { vi.advanceTimersByTime(2000); });
     expect(triggerRun).toHaveBeenCalledOnce();

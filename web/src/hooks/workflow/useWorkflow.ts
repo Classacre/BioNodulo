@@ -13,8 +13,9 @@ import { workflowDocuments } from '../../features/workflow/documents';
 import { offerLocalDraftImport } from '../../features/workflow/importLocalDrafts';
 import { loadLocalWorkflows, LocalWorkflowWriter } from '../../features/workflow/localWorkflowStore';
 import {
-  createRequestId, emptyWorkflow, isHostedEditorBuild, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
+  createRequestId, emptyWorkflow, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
 } from '../../features/workflow/openWorkflow';
+import { isHostedEditorBuild } from '../../hostedBuild';
 import { cloudSaveState, isStored, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
 import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices';
 import { useCloudWorkflows } from '../../features/workflow/useCloudWorkflows';

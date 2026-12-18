@@ -9,15 +9,6 @@ import { normalizeWorkflowPortAliases } from '../../utils/workflowPortCompatibil
 /** A workflow held open in a tab. Every entry path assigns it an id. */
 export type OpenWorkflow = Workflow & { id: string };
 
-/**
- * The hosted editor is built with the address of its API; a desktop or
- * self-hosted build is not. Known before the first request, unlike the
- * editor mode the backend reports.
- */
-export function isHostedEditorBuild(): boolean {
-  return Boolean(import.meta.env.VITE_EDITOR_API_BASE);
-}
-
 function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boolean {
   return Boolean(node && typeof node.id === 'string');
 }
@@ -47,6 +38,17 @@ export function emptyWorkflow(): OpenWorkflow {
   };
 }
 
+/** JSON with the fields of every object in one order, undefined ones left out. */
+export function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(item => stableJson(item)).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const fields = value as Record<string, unknown>;
+    return `{${Object.keys(fields).filter(name => fields[name] !== undefined).sort()
+      .map(name => `${JSON.stringify(name)}:${stableJson(fields[name])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
 // Tabs the user is not editing keep their object identity across updates, so
 // their keys are computed once rather than on every edit of another tab.
 const saveKeyCache = new WeakMap<Workflow, string>();
@@ -54,12 +56,14 @@ const saveKeyCache = new WeakMap<Workflow, string>();
 /**
  * Stable key of exactly what saveCloudWorkflow PUTs. Two workflows with the
  * same key hold the same saved content, so a tab whose key equals the key of
- * its last save has nothing unsaved.
+ * its last save has nothing unsaved. The fields are in one order: the
+ * website's store returns a definition with its keys in another, and the
+ * content is the same.
  */
 export function workflowSaveKey(wf: Workflow): string {
   let key = saveKeyCache.get(wf);
   if (key === undefined) {
-    key = JSON.stringify({
+    key = stableJson({
       name: wf.name || 'Untitled',
       description: wf.description || null,
       definition: workflowDefinition(wf),

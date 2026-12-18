@@ -85,7 +85,7 @@ describe('WorkspacePanel', () => {
     const runtime = { teamId: 'a', request: (service: string, path: string, init: RequestInit) => path === '/files' ? request(service, path, init) : Promise.resolve(Response.json({})), host: { tool: vi.fn() }, openLink: vi.fn() };
     runtimeMock.current = runtime;
     const store = getDefaultStore();
-    const config = (team: string) => ({ editorMode: true, cloudMode: true, user: { id: 'user' }, team: { id: team } } as CloudConfig);
+    const config = (team: string) => ({ editorMode: true, user: { id: 'user' }, team: { id: team } } as CloudConfig);
     store.set(cloudConfigAtom, config('a'));
     render(<WorkspacePanel onClose={() => undefined} />);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
@@ -106,7 +106,7 @@ describe('WorkspacePanel', () => {
   it('clears signed-link rows and the old download menu on account and guest changes', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     const store = getDefaultStore();
-    const config = (user: string | null) => ({ editorMode: true, cloudMode: true,
+    const config = (user: string | null) => ({ editorMode: true,
       user: user ? { id: user } : null, team: user ? { id: 'a' } : null } as CloudConfig);
     const openLink = vi.fn();
     const request = vi.fn().mockResolvedValueOnce(Response.json({ success: true, data: [
@@ -206,8 +206,8 @@ describe('WorkspacePanel', () => {
   it('uses cloud files only in editor mode without requesting local workspace endpoints', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
     getDefaultStore().set(cloudConfigAtom, {
-      cloudMode: true, editorMode: true, user: null, team: null, plan: null,
-      credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+      editorMode: true, user: null, team: null,
+      accountUrl: null, clerkPublishableKey: null, oauth: null,
     });
     fetchSpy.mockResolvedValue(new Response(JSON.stringify({ success: true, data: [] }), {
       status: 200, headers: { 'Content-Type': 'application/json' },
@@ -218,23 +218,25 @@ describe('WorkspacePanel', () => {
     expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/workspace/'))).toBe(false);
   });
 
-  it('uses MCP host file tools, verifies browser uploads, and exposes upload keys for canvas drag', async () => {
+  it('lists, presigns and verifies cloud files through the MCP host, and exposes upload keys for canvas drag', async () => {
     const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
-    const tool = vi.fn(async (name: string) => {
-      if (name === 'get_upload_url') return { key: 'uploads/team-a/new.fastq', url: 'https://uploads.example/new' };
-      return {};
-    });
+    const tool = vi.fn(async () => ({}));
     const openLink = vi.fn().mockResolvedValue(undefined);
-    const request = vi.fn(async () => Response.json({ success: true, data: [
-      { key: 'uploads/team-a/reads.fastq', name: 'reads.fastq', size: 3, source: 'upload', url: 'https://files.example/reads' },
-      { key: 'uploads/team-a/pending.fastq', name: 'pending.fastq', size: 3, source: 'upload', verificationPending: true, url: '' },
-    ] }));
+    const request = vi.fn(async (_surface: string, path: string, init: RequestInit = {}) => {
+      if (path === '/files/presign') return Response.json({ success: true, data: { key: 'uploads/team-a/new.fastq', url: 'https://uploads.example/new', method: 'PUT' } });
+      if (path === '/files/complete') return Response.json({ success: true, data: JSON.parse(String(init.body)) });
+      return Response.json({ success: true, data: [
+        { key: 'uploads/team-a/reads.fastq', name: 'reads.fastq', size: 3, source: 'upload', url: 'https://files.example/reads' },
+        { key: 'uploads/team-a/pending.fastq', name: 'pending.fastq', size: 3, source: 'upload', verificationPending: true, url: '' },
+      ] });
+    });
     runtimeMock.current = { teamId: 'team-a', host: { tool }, request, openLink };
     const meta = document.createElement('meta');
     meta.name = 'bionodulo-upload-origins';
     meta.content = 'https://uploads.example';
     document.head.append(meta);
     fetchSpy.mockResolvedValue(new Response('', { status: 200 }));
+    const completed = () => request.mock.calls.filter(([, path]) => path === '/files/complete').map(([, , init]) => JSON.parse(String(init?.body)));
     try {
       render(<WorkspacePanel onClose={() => undefined} />);
       const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
@@ -246,11 +248,16 @@ describe('WorkspacePanel', () => {
       const pending = screen.getByText('pending.fastq').closest('.workspace-file-row')!;
       expect(pending).toHaveAttribute('draggable', 'false');
       fireEvent.doubleClick(pending);
-      await waitFor(() => expect(tool).toHaveBeenCalledWith('complete_upload', { team_id: 'team-a', key: 'uploads/team-a/pending.fastq' }));
+      await waitFor(() => expect(completed()).toEqual([{ key: 'uploads/team-a/pending.fastq' }]));
       const input = screen.getByLabelText('Choose cloud files');
       fireEvent.change(input, { target: { files: [new File(['abc'], 'new.fastq', { type: 'application/octet-stream' })] } });
-      await waitFor(() => expect(tool).toHaveBeenCalledWith('complete_upload', { team_id: 'team-a', key: 'uploads/team-a/new.fastq' }));
+      await waitFor(() => expect(completed()).toEqual([{ key: 'uploads/team-a/pending.fastq' }, { key: 'uploads/team-a/new.fastq' }]));
       expect(request).toHaveBeenCalledWith('website', '/files', {});
+      expect(request).toHaveBeenCalledWith('website', '/files/presign', expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ filename: 'new.fastq', contentType: 'application/octet-stream', size: 3 }),
+      }));
+      // The host's model-facing file tools are not the page's transport.
+      expect(tool).not.toHaveBeenCalled();
       expect(fetchSpy).toHaveBeenCalledWith('https://uploads.example/new', expect.objectContaining({ method: 'PUT', credentials: 'omit', redirect: 'error' }));
       expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/workspace/'))).toBe(false);
     } finally { meta.remove(); }

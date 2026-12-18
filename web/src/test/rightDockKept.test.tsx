@@ -135,7 +135,7 @@ beforeEach(async () => {
   replies = [];
   commentsWorkflowId = `wf-${expect.getState().currentTestName}`;
   Element.prototype.scrollIntoView = vi.fn();
-  store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+  store.set(cloudConfigAtom, { editorMode: false } as CloudConfig);
   vi.mocked(streamAIChat).mockReset().mockImplementation((_request, onStep, signal) => new Promise<void>((resolve, reject) => {
     signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
     replies.push({

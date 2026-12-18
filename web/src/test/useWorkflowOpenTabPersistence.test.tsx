@@ -29,10 +29,10 @@ function workflow(id: string): Workflow {
 function cloudWrapper() {
   const store = createStore();
   store.set(cloudConfigAtom, {
-    editorMode: true, cloudMode: false,
+    editorMode: true,
     user: { id: 'user-a', name: 'User', email: 'user@example.test' },
     team: { id: 'team-a', name: 'Team' },
-    plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+    accountUrl: null, clerkPublishableKey: null, oauth: null,
   });
   return { store, wrapper: ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider> };
 }
@@ -42,7 +42,7 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/');
   website.getCloudWorkflow.mockImplementation(async (id: string) => workflow(id));
   website.saveCloudWorkflow.mockResolvedValue({});
-  website.submitCloudRun.mockResolvedValue({ runId: 'test-run', dashboardUrl: '/runs/test-run' });
+  website.submitCloudRun.mockResolvedValue({ runId: 'test-run', status: 'queued' });
 });
 
 function useEditorIdentity() {
