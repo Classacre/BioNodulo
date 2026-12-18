@@ -277,3 +277,17 @@ def test_a_session_is_ended_only_by_who_may_share_the_room(app_client: tuple[Any
     guest_token, _guest_id = _token(client, "Guest", TUNNEL, invite)
     assert _join(client, _bearer(guest_token, TUNNEL), "wf-mine", invite).status_code == 200
     assert client.post("/api/collab/rooms/end", headers=stranger, json={"workflow_ids": ["bad id!"]}).status_code == 400
+
+
+def test_a_bad_room_id_ends_none_of_the_rooms_named_with_it(app_client: tuple[Any, TestClient]) -> None:
+    _app, client = app_client
+    host_token, _host_id = _token(client, "Host")
+    host = _bearer(host_token)
+    invite = _room(client, host, "wf-kept")
+
+    refused = client.post("/api/collab/rooms/end", headers=host, json={"workflow_ids": ["wf-kept", "bad id!"]})
+
+    assert refused.status_code == 400
+    # The valid room named first was not ended: its link still lets a guest in.
+    guest_token, _guest_id = _token(client, "Guest", TUNNEL, invite)
+    assert _join(client, _bearer(guest_token, TUNNEL), "wf-kept", invite).status_code == 200

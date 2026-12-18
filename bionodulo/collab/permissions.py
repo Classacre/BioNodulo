@@ -114,8 +114,9 @@ class PermissionChecker:
             self._sync_role(workflow_id, user_id, db_role)
             return db_role
 
-        # 3. Default: first user to touch a workflow becomes owner
-        #    (MVP heuristic — no real auth system yet)
+        # 3. No role. Reading a role never grants one: ownership comes only
+        #    from ensure_owner (a host starting a room for a workflow nobody
+        #    owns yet, or a visitor of an open room).
         return None
 
     def ensure_owner(self, workflow_id: str, user_id: str) -> None:

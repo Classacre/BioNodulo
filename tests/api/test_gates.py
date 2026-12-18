@@ -338,7 +338,7 @@ def _request(app: Any, headers: dict[str, str]) -> Request:
 
 
 def test_execute_gate_denies_an_id_less_workflow_from_the_tunnel(tunnel_app: tuple[Any, TestClient]) -> None:
-    from bionodulo.api.routes import _require_execute_permission
+    from bionodulo.api.deps import require_execute_permission
     from bionodulo.collab.auth import create_token
 
     app, _client = tunnel_app
@@ -346,11 +346,11 @@ def test_execute_gate_denies_an_id_less_workflow_from_the_tunnel(tunnel_app: tup
 
     assert is_tunnel_request(_request(app, {**owner, **TUNNEL}))
     with pytest.raises(HTTPException) as denied:
-        _require_execute_permission(_request(app, {**owner, **TUNNEL}), None)
+        require_execute_permission(_request(app, {**owner, **TUNNEL}), None)
     assert denied.value.status_code == 403
     # The same token from the host's own address keeps today's behaviour.
     assert not is_tunnel_request(_request(app, owner))
-    assert _require_execute_permission(_request(app, owner), None)["sub"] == "host-user"
+    assert require_execute_permission(_request(app, owner), None)["sub"] == "host-user"
 
 
 def test_public_config_keeps_its_key_set(isolated_env: Path) -> None:
@@ -359,10 +359,9 @@ def test_public_config_keeps_its_key_set(isolated_env: Path) -> None:
     with TestClient(server.create_app()) as client:
         config = client.get("/api/config").json()
     assert set(config) == {
-        "cloudMode", "editorMode", "user", "team", "plan", "credits", "accountUrl", "clerkPublishableKey", "oauth",
+        "editorMode", "user", "team", "accountUrl", "clerkPublishableKey", "oauth",
         "apiVersion", "capabilities", "tunnelGuest",
     }
-    assert config["cloudMode"] is False
     assert config["tunnelGuest"] is False
-    assert config["user"] is config["team"] is config["plan"] is config["credits"] is config["accountUrl"] is None
+    assert config["user"] is config["team"] is config["accountUrl"] is None
     assert config["oauth"]["clientId"]
