@@ -527,6 +527,7 @@ def test_a_failed_build_still_logs_out_and_keeps_its_exit_code(
     assert cs.main(argv, env=env, runner=fake, workspace=workspace) == 24
     assert fake.events == ["public-auth", "public-login", "deploy all ALLOW_PIN_UPDATE=1", "public-logout"]
     captured = capsys.readouterr()
+    assert "./deploy-backend.sh all failed with exit code 24" in captured.err
     assert not any(secret in captured.out + captured.err for secret in SECRETS)
 
 
@@ -583,6 +584,13 @@ def _deploy(fake: FakeRunner, **changes: str) -> None:
     options = {"repository": REPO, "app_sha": APP, "release_sha": RELEASE, "expected_master": MASTER}
     options.update(changes)
     cs.deploy(fake, fake.workspace, **options)
+
+
+def test_a_failed_git_command_is_named_by_its_subcommand(workspace: Path) -> None:
+    fake = FakeRunner(workspace)
+    fake.git = lambda args: (128, "")
+    with pytest.raises(cs.CommandFailed, match="^git rev-parse failed with exit code 128$"):
+        _deploy(fake)
 
 
 def test_deploy_pushes_the_release_commit_once(workspace: Path) -> None:

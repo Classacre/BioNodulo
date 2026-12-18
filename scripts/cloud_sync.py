@@ -139,7 +139,10 @@ RunnerType = Callable[..., Result]
 def check(runner: RunnerType, args: Sequence[str], **options: object) -> Result:
     result = runner(args, **options)
     if result.returncode != 0:
-        raise CommandFailed(" ".join(args[:2]), result.returncode)
+        # Name the program and its subcommand only: later arguments can be
+        # long or name private resources.
+        words = [args[0], *args[3:]] if args[:2] == ["git", "-C"] else list(args)
+        raise CommandFailed(" ".join(words[:2]), result.returncode)
     return result
 
 
