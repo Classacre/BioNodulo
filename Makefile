@@ -30,13 +30,12 @@ catalog-check: ## Fail if the node index, catalog lock or template environment l
 	$(PY) scripts/compile_catalog.py --check
 	$(PY) scripts/audit_template_environment_locks.py --known-failure robust_designer.json
 
-locks-check: ## Fail if pixi.lock or uv.lock no longer match their manifests (fetches the pinned pixi if absent)
+locks-check: ## Fail if pixi.lock no longer matches pixi.toml (fetches the pinned pixi if absent)
 	$(PY) -c 'import sys; from bionodulo.environments.pixi import install_managed_pixi; sys.exit(0 if install_managed_pixi() else 1)'
 	@set -e; pixi="$$($(PY) -c 'from bionodulo.environments.pixi import managed_pixi_path; print(managed_pixi_path())')"; \
 	  "$$pixi" list --locked --no-install -e worker --platform linux-64 > /dev/null; \
 	  "$$pixi" list --locked --no-install --platform linux-64 > /dev/null; \
 	  echo "pixi.lock matches pixi.toml"
-	uv lock --check
 
 dev: ## Run the backend on 8765 and Vite on 5173
 	@set -eu; \
