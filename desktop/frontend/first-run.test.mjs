@@ -264,6 +264,13 @@ test("a phase moves the headline and the bar; a log line only adds to the log", 
   setup.resolve(null);
   await Promise.all(clicked);
   await flush();
+
+  // A phase that arrives after setup was answered starts no timer.
+  assert.deepEqual(activeStep(page), ["manage"]);
+  const afterSetup = timer.mock.callCount();
+  page.emit("setup:phase", { id: "verify", label: "The workflow engine is ready.", fraction: 1 });
+  assert.equal(timer.mock.callCount(), afterSetup);
+  assert.equal(page.$("elapsed").textContent, "");
 });
 
 /** The wizard after "Install & Continue", with the commands it may call. */

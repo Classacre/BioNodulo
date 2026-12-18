@@ -121,6 +121,9 @@ function endProgress() {
 
 api.onSetupPhase((p) => {
   if (!p || typeof p.label !== "string") return;
+  // A phase that arrives after its setup has been answered must not start
+  // the timer of a step that is no longer shown.
+  if (!steps.install.classList.contains("active")) return;
   $("phase").textContent = p.label;
   if (typeof p.fraction === "number") {
     $("bar").style.width = Math.round(p.fraction * 100) + "%";
