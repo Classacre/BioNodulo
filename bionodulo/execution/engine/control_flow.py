@@ -1,136 +1,417 @@
-"""Loop, parallel-for, while and try/catch nodes, which run their body nodes themselves."""
+"""Loop, parallel-for, while and try/catch nodes, which run their body nodes themselves.
+
+Each of them hands its body to a :class:`BodyRunner`. One pass through a body
+(an iteration, a parallel chunk, one attempt of a try or catch branch) is a
+region: a run state of its own, made from the state the control node runs in.
+A body node goes through the stages of
+:mod:`~bionodulo.execution.engine.node_runner` on that state like a node of
+the outer graph on the run's, so mute, bypass, retry, thread scaling, output
+validation, previews and events are the same in both places, and a control
+node in a body runs its own body from there. The constructs keep what differs
+between them: what they iterate over, and what a failed pass means.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import (
     redact_error_text,
 )
 from bionodulo.execution.engine import node_runner
-from bionodulo.execution.engine.artifacts import make_step_folder
-from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
-from bionodulo.execution.engine.env_prefix import env_prefix_for_node
-from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
-from bionodulo.execution.engine.mute_bypass import (
-    announce_skip,
-    body_result_source,
-    bypass_node,
-    inactive_output_ports,
-    skip_decision,
-    unfed_body_result,
-)
-from bionodulo.execution.engine.node_policy import attached_node_class, declared_hidden_inputs, node_class_for
+from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
+from bionodulo.execution.engine.mute_bypass import emptied_by_mute_or_bypass, unfed_body_result
+from bionodulo.execution.engine.node_policy import attached_node_class, continues_on_fail, node_class_for
 from bionodulo.execution.engine.plan import (
+    ExecutionPlan,
     body_nodes_in_workflow_order,
-    find_loop_body,
+    body_order,
+    body_sinks,
     loop_body_edge_map,
-    loop_body_order,
     try_catch_branch_edge_map,
-    try_catch_branch_order,
 )
+from bionodulo.execution.engine.run_state import with_scope
 from bionodulo.execution.errors import (
     NodeCancelledError,
 )
-from bionodulo.execution.events import NODE_COMPLETE, NODE_ERROR, NODE_START
-from bionodulo.workflow.control_flow import executes_loop_body
+from bionodulo.execution.events import NODE_ERROR, SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
     node_flag,
 )
 
 if TYPE_CHECKING:
+    from bionodulo.execution.engine.run_state import RunState
     from bionodulo.execution.executor import WorkflowExecutor
 
+# What a pass through a body hands back when it has no result: the link into
+# the control node's result carried nothing, or the body's last step did not
+# run. It is never replaced by the output of another body node, by an empty
+# value or by ``None``.
+NO_RESULT: Any = object()
 
-async def execute_body_node(
-    executor: WorkflowExecutor,
-    *,
-    ctx: ExecutionContext,
-    node: dict[str, Any],
-    inputs: dict[str, Any],
-    all_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-    node_outputs: dict[str, dict[str, Any]],
-    outer_skipped: set[str],
-    outer_inactive: dict[str, set[str]],
-    options: dict[str, Any],
-    emit: Callable[[str, dict[str, Any]], None],
-) -> dict[str, Any]:
-    """Execute one loop-body node, recursing into nested loop nodes."""
-    if executes_loop_body(node_class_for(executor.registry, node)):
-        return await execute_loop_node(
-            executor,
-            ctx=ctx,
-            node=node,
-            inputs=inputs,
-            all_nodes=all_nodes,
-            edges=edges,
-            body_node_ids=find_loop_body(executor.registry, str(node.get("id", "")), edges, all_nodes),
-            node_outputs=node_outputs,
-            outer_skipped=outer_skipped,
-            outer_inactive=outer_inactive,
-            options=options,
-            emit=emit,
+# The inputs of a control node a body hands its result back on. A later group
+# is read only when no link goes into an earlier one.
+LOOP_RESULT_PORTS: tuple[tuple[str, ...], ...] = (("body_result", "_body_result"),)
+PARALLEL_RESULT_PORTS: tuple[tuple[str, ...], ...] = (("_parallel_results",), ("body_result", "_body_result"))
+
+
+@dataclass(frozen=True)
+class Body:
+    """The nodes one control node runs itself.
+
+    *plan* is the body as the graph a pass executes: its nodes in the order
+    of the workflow, the links into them and the order they run in. *returns*
+    holds the links from the body into the control node by the input they go
+    into, and *sinks* the body nodes no other body node reads, in the order
+    they run. The last of them is the *result_source*: its output is the
+    result when no link names one, so the result follows from the graph
+    alone, and muting or bypassing a step never makes another step's output
+    the result.
+    """
+
+    control_id: str
+    plan: ExecutionPlan
+    returns: dict[str, list[dict[str, Any]]]
+    sinks: list[str]
+
+    @property
+    def result_source(self) -> str | None:
+        return self.sinks[-1] if self.sinks else None
+
+
+def body_of(state: RunState, control_id: str, node_ids: set[str], branch: str | None = None) -> Body:
+    """The body of a loop node, or the *branch* of a try/catch node; ValueError when its nodes form a cycle."""
+    plan = state.plan
+    nodes = body_nodes_in_workflow_order(node_ids, plan.all_nodes)
+    if branch is None:
+        edge_map = loop_body_edge_map(node_ids, plan.edges)
+    else:
+        edge_map = try_catch_branch_edge_map(control_id, branch, node_ids, plan.edges)
+    order = body_order(nodes, plan.edges)
+    returns: dict[str, list[dict[str, Any]]] = {}
+    for edge in plan.edges:
+        if edge_target(edge) == control_id and edge_source(edge) in nodes:
+            returns.setdefault(edge_target_port(edge), []).append(edge)
+    return Body(
+        control_id=control_id,
+        # A body node's retry policy is looked for along what it reads from,
+        # in its body and beyond it; the outer graph does not hold body nodes.
+        plan=replace(
+            plan,
+            nodes=nodes,
+            edge_map=edge_map,
+            upstream_of=plan.reads_from,
+            downstream_of={},
+            order=order,
+            resume=None,
+        ),
+        returns=returns,
+        sinks=body_sinks(order, plan.edges),
+    )
+
+
+class BodyRunner:
+    """Runs the body of one control node, pass by pass.
+
+    *state* is the level the control node itself runs in (the run, or a
+    pass through the body around it) and *ctx* the control node's context.
+    *scope* is what the events of the body nodes say about where they run,
+    *kind* how a cancelled pass names the construct, and *loop_signals*
+    whether a break or continue node ends a pass early.
+    """
+
+    def __init__(
+        self,
+        state: RunState,
+        ctx: ExecutionContext,
+        body: Body,
+        *,
+        scope: str,
+        kind: str,
+        loop_signals: bool = False,
+    ) -> None:
+        self.state = state
+        self.ctx = ctx
+        self.body = body
+        self.scope = scope
+        self.kind = kind
+        self.loop_signals = loop_signals
+
+    def note_result_step(self, port_groups: tuple[tuple[str, ...], ...], where: str = "body") -> None:
+        """Say once per run which step's output is the result, when the body leaves that open.
+
+        A body with several last steps and no link into the control node's
+        result has no step that is the result by its wiring. The engine
+        takes the last one in the order the body runs; the log and the
+        run's metadata say which, because that choice is not visible on the
+        canvas.
+        """
+        step = self.body.result_source
+        if len(self.body.sinks) < 2 or any(self.body.returns.get(port) for ports in port_groups for port in ports):
+            return
+        noted = self.ctx.run_metadata.setdefault("result_steps", [])
+        if any(note["node_id"] == self.ctx.node_id and note["step"] == step for note in noted):
+            return
+        message = (
+            f'No link hands a result back to "{self.ctx.node_id}": it takes the output of "{step}", '
+            f"the last step of its {where}."
         )
-    return await node_runner.execute_node(executor, ctx, node, inputs)
+        noted.append({"node_id": self.ctx.node_id, "step": step, "message": message})
+        self.ctx.log("info", message)
+
+    def check_cancelled(self) -> None:
+        """Stop the construct when the run was cancelled: a cancel is not a failed pass."""
+        if self.ctx.cancel_event.is_set():
+            raise NodeCancelledError(f"{self.kind} {self.ctx.node_id} cancelled")
+
+    def open_region(
+        self,
+        segment: str,
+        folder: Path,
+        seed: dict[str, Any],
+        tags: dict[str, Any],
+        hidden: dict[str, Any] | None = None,
+    ) -> RunState:
+        """The state of one pass through the body.
+
+        The pass sees what the level around it has produced and skipped so
+        far, and *seed* as the outputs of its control node. What its own
+        nodes produce, skip and leave empty stays in it. Each body node
+        works in a folder of its own under *folder*, and its events are
+        named behind *segment* and carry *tags*. The nodes always run: a
+        result cached for one pass is not replayed for another.
+        """
+        state, body = self.state, self.body
+        scope, prefix = self.scope, f"{self.ctx.scoped_id}@{segment}/"
+        emit_around = state.emit
+
+        def emit(event: str, data: dict[str, Any]) -> None:
+            emit_around(event, with_scope(event, data, scope, prefix, tags))
+
+        return replace(
+            state,
+            plan=body.plan,
+            emit=emit,
+            run_root=folder,
+            force=True,
+            stop_on_error=True,
+            node_results={},
+            node_cache_keys={},
+            node_outputs={**state.node_outputs, body.control_id: seed},
+            # Inside its own body a body node's outputs are read like any
+            # other's, whatever the level around the body was told of them.
+            node_inactive_outputs={
+                node_id: ports
+                for node_id, ports in state.node_inactive_outputs.items()
+                if node_id not in body.plan.nodes
+            },
+            node_withheld_outputs=dict(state.node_withheld_outputs),
+            failed_nodes=set(),
+            skipped_nodes=set(state.skipped_nodes),
+            cancelled_at=None,
+            scope=scope,
+            scoped_prefix=prefix,
+            event_tags=tags,
+            hidden_inputs=hidden or {},
+            node_records={},
+        )
+
+    def open_pass(self, number: int, value: Any, loop_state: dict[str, Any]) -> RunState:
+        """The state of pass *number* of a loop, which hands *value* to its body."""
+        segment = f"{number:04d}"
+        return self.open_region(
+            segment,
+            pass_folder(self.ctx.node_dir, self.state.plan.all_nodes[self.ctx.node_id], segment),
+            {"iteration": value},
+            {"loop_parent": self.ctx.node_id, "iteration": number},
+            {"_loop_state": loop_state, "_iteration": number - 1},
+        )
+
+    async def run_step(self, region: RunState, index: int, node_id: str) -> dict[str, Any] | None:
+        """Take one body node through the stages every node goes through.
+
+        Returns the result of a node that ran, and ``None`` for one that
+        did not (muted, skipped or bypassed) or that failed and lets the
+        run go on. Any other failure is raised: what it means for the pass
+        is for the construct to say.
+        """
+        self.check_cancelled()
+        node = region.plan.nodes[node_id]
+        step = node_runner.NodeStep(node_id=node_id, node=node, node_type=str(node.get("type", "unknown")))
+        outcome = node_runner.gate_node(region, step, index)
+        if outcome is None:
+            outcome = await node_runner.prepare_node(region, step)
+        if outcome is None:
+            try:
+                result = await node_runner.run_node(region, step)
+                await node_runner.finish_node(region, step, result)
+                return result
+            except NodeCancelledError:
+                raise
+            except Exception as exc:
+                node_runner.fail_node(region, step, exc)
+                if not continues_on_fail(node):
+                    raise
+                return None
+        if node_id in region.failed_nodes:
+            # It failed before its own work started (an input, its folder).
+            raise RuntimeError(str(region.node_results[node_id].get("error") or f"Node '{node_id}' could not start"))
+        return None
+
+    async def run(self, region: RunState) -> str:
+        """Run the body once, in *region*; return the loop signal that ended the pass early, else ``"none"``."""
+        for index, node_id in enumerate(self.body.plan.order):
+            result = await self.run_step(region, index, node_id)
+            if self.loop_signals and result is not None:
+                signal = loop_control_signal(result)
+                if signal != "none":
+                    return signal
+        return "none"
+
+    def _carried(self, region: RunState, edge: dict[str, Any]) -> Any:
+        """What *edge* carried in this pass, or ``NO_VALUE``: its source did not run, or left that output empty."""
+        source = edge_source(edge)
+        if source not in region.node_outputs:
+            return NO_VALUE
+        if edge_source_port(edge) in region.node_inactive_outputs.get(source, ()):
+            return NO_VALUE
+        return edge_value(edge, region.node_outputs)
+
+    def fed_back(self, region: RunState, port: str, fallback: Any) -> Any:
+        """What the pass sent into input *port* of the control node; *fallback* when no link carried a value."""
+        values = [
+            value for edge in self.body.returns.get(port, ()) if (value := self._carried(region, edge)) is not NO_VALUE
+        ]
+        if len(values) == 1:
+            return values[0]
+        return values if values else fallback
+
+    def returned(self, region: RunState, port_groups: tuple[tuple[str, ...], ...]) -> Any:
+        """What the pass hands back to its control node, or ``NO_RESULT``.
+
+        With a link into one of the result inputs, the value that link
+        carried, and nothing when it carried none. Without one, the output
+        of the body's last step (its only value, or the mapping of its
+        outputs), and nothing when that step did not run in this pass or
+        has no output to hand on.
+        """
+        for ports in port_groups:
+            links = [edge for port in ports for edge in self.body.returns.get(port, ())]
+            if links:
+                values = [value for edge in links if (value := self._carried(region, edge)) is not NO_VALUE]
+                if len(values) == 1:
+                    return values[0]
+                return values if values else NO_RESULT
+        source = self.body.result_source
+        if source is None or source not in region.node_outputs:
+            return NO_RESULT
+        outputs = region.node_outputs[source]
+        if not outputs or set(outputs) <= region.node_inactive_outputs.get(source, set()):
+            return NO_RESULT
+        if len(outputs) == 1:
+            return next(iter(outputs.values()))
+        return outputs
+
+    def kept_back_by(self, region: RunState, port_groups: tuple[tuple[str, ...], ...]) -> str:
+        """Say which mute or bypass kept the body from handing back a result in *region*, or "" when none did."""
+        plan = region.plan
+        sources: list[tuple[str, Any]] = []
+        for ports in port_groups:
+            sources = [
+                (edge_source(edge), edge_source_port(edge))
+                for port in ports
+                for edge in self.body.returns.get(port, ())
+            ]
+            if sources:
+                break
+        if not sources and self.body.result_source is not None:
+            sources = [(self.body.result_source, None)]
+        for source, port in sources:
+            if not emptied_by_mute_or_bypass(
+                region.executor.registry,
+                source,
+                port,
+                plan.edge_map,
+                region.skipped_nodes,
+                region.node_inactive_outputs,
+                plan.all_nodes,
+                plan.edges,
+                frozenset({self.body.control_id}),
+                frozenset(),
+                region.node_withheld_outputs,
+            ):
+                continue
+            node = plan.all_nodes.get(source, {})
+            if node_flag(node, "muted"):
+                return f'its step "{source}" is muted'
+            if node_flag(node, "bypassed"):
+                return f'its step "{source}" is bypassed and passes nothing on'
+            return f'its step "{source}" did not run because of a muted or bypassed step'
+        return ""
+
+
+def pass_folder(control_dir: Path, control_node: dict[str, Any], segment: str) -> Path:
+    """Where the body nodes of a loop node work in the pass named *segment*, under the loop node's own folder."""
+    return control_dir / ("parallel" if is_parallel_for_node(control_node) else "iterations") / segment
+
+
+def first_pass_folder(control_dir: Path, control_node: dict[str, Any], branch: str | None = None) -> Path:
+    """Where the body nodes of a control node work in its first pass, which is the one a dry run plans."""
+    if branch is not None:
+        return control_dir / "try_catch" / ("try-1" if branch == "try" else branch)
+    return pass_folder(control_dir, control_node, "0001")
+
+
+def without_result(result: dict[str, Any], port: str, because: str) -> dict[str, Any]:
+    """Leave output *port* of a control node's *result* empty: no pass through its body handed a result back.
+
+    The nodes that read the port are then skipped like behind any other
+    empty connection, instead of running on an empty collection. *because*
+    names the muted or bypassed body node that is the reason, when one is
+    (:meth:`BodyRunner.kept_back_by`): the run then warns about it.
+    """
+    result["inactive_outputs"] = sorted({*(str(name) for name in result.get("inactive_outputs") or ()), port})
+    if because:
+        result["withheld_outputs"] = [port]
+        result["withheld_because"] = because
+    return result
 
 
 async def execute_loop_node(
-    executor: WorkflowExecutor,
-    *,
+    state: RunState,
     ctx: ExecutionContext,
     node: dict[str, Any],
     inputs: dict[str, Any],
-    all_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-    body_node_ids: set[str],
-    node_outputs: dict[str, dict[str, Any]],
-    outer_skipped: set[str],
-    outer_inactive: dict[str, set[str]],
-    options: dict[str, Any],
-    emit: Callable[[str, dict[str, Any]], None],
 ) -> dict[str, Any]:
-    """Execute a ForEach-style node by re-running its body subgraph."""
-    if is_while_loop_node(node):
-        return await execute_while_loop_node(
-            executor,
-            ctx=ctx,
-            node=node,
-            inputs=inputs,
-            all_nodes=all_nodes,
-            edges=edges,
-            body_node_ids=body_node_ids,
-            node_outputs=node_outputs,
-            outer_skipped=outer_skipped,
-            outer_inactive=outer_inactive,
-            options=options,
-            emit=emit,
-        )
-
-    if is_parallel_for_node(node):
-        return await execute_parallel_for_node(
-            executor,
-            ctx=ctx,
-            node=node,
-            inputs=inputs,
-            all_nodes=all_nodes,
-            edges=edges,
-            body_node_ids=body_node_ids,
-            node_outputs=node_outputs,
-            outer_skipped=outer_skipped,
-            outer_inactive=outer_inactive,
-            options=options,
-            emit=emit,
-        )
-
+    """Execute a foreach, while or parallel-for node by running its body once per pass."""
+    body_node_ids = state.plan.loop_bodies.get(ctx.node_id, set())
     if not body_node_ids:
-        return await node_runner.execute_node(executor, ctx, node, inputs)
+        return await node_runner.execute_node(state.executor, ctx, node, inputs)
+    body = body_of(state, ctx.node_id, body_node_ids)
+    if is_parallel_for_node(node):
+        runner = BodyRunner(state, ctx, body, scope=SCOPE_LOOP_BODY, kind="Parallel loop")
+        runner.note_result_step(PARALLEL_RESULT_PORTS)
+        return await run_parallel_for(runner, node, inputs)
+    runner = BodyRunner(state, ctx, body, scope=SCOPE_LOOP_BODY, kind="Loop", loop_signals=True)
+    runner.note_result_step(LOOP_RESULT_PORTS)
+    if is_while_loop_node(node):
+        return await run_while(runner, node, inputs)
+    return await run_foreach(runner, inputs)
 
+
+async def run_foreach(runner: BodyRunner, inputs: dict[str, Any]) -> dict[str, Any]:
+    """One pass per item or batch, in order.
+
+    A failed pass ends the loop; with ``stop_on_error`` off it is collected
+    as an error entry instead and the loop goes on.
+    """
+    ctx = runner.ctx
     items = coerce_loop_items(inputs.get("items", []))
     iteration_mode = str(inputs.get("iteration_mode", "single") or "single")
     collect_mode = str(inputs.get("collect_mode", "list") or "list")
@@ -141,165 +422,26 @@ async def execute_loop_node(
     if len(batches) > max_iterations:
         raise RuntimeError(f"Loop {ctx.node_id} would exceed max_iterations={max_iterations}")
 
-    body_nodes = body_nodes_in_workflow_order(body_node_ids, all_nodes)
-    body_edge_map = loop_body_edge_map(body_node_ids, edges)
-    body_order = loop_body_order(body_nodes, edges)
-    result_source = body_result_source(
-        executor.registry,
-        ctx.node_id, body_nodes, body_edge_map, body_order, outer_skipped, outer_inactive, all_nodes, edges
-    )
     collected: list[Any] = []
+    contributed = False
     processed_count = 0
     all_succeeded = True
     loop_state: dict[str, Any] = {}
+    region: RunState | None = None
 
     for iteration_index, batch in enumerate(batches):
-        if ctx.cancel_event.is_set():
-            raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
-        iteration_value: Any = batch if iteration_mode == "batch" else batch[0]
-        local_outputs: dict[str, dict[str, Any]] = {
-            ctx.node_id: {"iteration": iteration_value},
-        }
-        local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
-        local_skipped_nodes: set[str] = set(outer_skipped)
-        loop_signal = "none"
-
+        runner.check_cancelled()
+        region = runner.open_pass(iteration_index + 1, batch if iteration_mode == "batch" else batch[0], loop_state)
         try:
-            for body_node_id in body_order:
-                if ctx.cancel_event.is_set():
-                    raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
-                body_node = body_nodes[body_node_id]
-                body_type = str(body_node.get("type", "unknown"))
-                body_class = node_class_for(executor.registry, body_node)
-                visible_iteration = iteration_index + 1
-                emit(
-                    NODE_START,
-                    {
-                        "run_id": ctx.run_id,
-                        "node_id": body_node_id,
-                        "node_type": body_type,
-                        "loop_parent": ctx.node_id,
-                        "iteration": visible_iteration,
-                    },
-                )
-
-                skip = skip_decision(
-                    executor.registry,
-                    body_node_id,
-                    body_node,
-                    body_class,
-                    body_edge_map,
-                    local_skipped_nodes,
-                    local_inactive_outputs,
-                    all_nodes,
-                    edges,
-                )
-                if skip is not None:
-                    local_skipped_nodes.add(body_node_id)
-                    announce_skip(
-                        emit, ctx.run_id, body_node_id, skip, loop_parent=ctx.node_id, iteration=visible_iteration
-                    )
-                    continue
-
-                combined_outputs = {**node_outputs, **local_outputs}
-                body_inputs = resolve_inputs(
-                    executor.registry,
-                    body_node_id,
-                    body_node,
-                    body_edge_map,
-                    combined_outputs,
-                    ctx.run_metadata.get("workflow_parameters", {}),
-                )
-                if node_flag(body_node, "bypassed"):
-                    local_outputs[body_node_id] = bypass_node(
-                        executor.registry,
-                        emit,
-                        ctx.run_id,
-                        body_node_id,
-                        body_node,
-                        body_edge_map,
-                        combined_outputs,
-                        body_inputs,
-                        None,
-                        edges,
-                        local_inactive_outputs,
-                        loop_parent=ctx.node_id,
-                        iteration=visible_iteration,
-                    )["outputs"]
-                    continue
-                body_params = with_defaults(
-                    body_node,
-                    body_inputs,
-                    body_class,
-                    ctx.run_metadata.get("workflow_parameters", {}),
-                )
-                hidden_inputs = declared_hidden_inputs(body_class)
-                if "_loop_state" in hidden_inputs:
-                    body_params["_loop_state"] = loop_state
-                if "_iteration" in hidden_inputs:
-                    body_params["_iteration"] = iteration_index
-                body_dir = make_step_folder(
-                    ctx.node_dir / "iterations" / f"{visible_iteration:04d}", body_node_id
-                    )
-                body_ctx = ExecutionContext(
-                    run_id=ctx.run_id,
-                    node_id=body_node_id,
-                    node_type=body_type,
-                    node_dir=body_dir,
-                    workspace_dir=executor.workspace_dir,
-                    params=body_params,
-                    api_secrets=api_secrets_for_options(executor.settings, options),
-                    emit=emit,
-                    cancel_event=ctx.cancel_event,
-                    env_prefix=env_prefix_for_node(executor.registry, body_node, ctx.workflow_env),
-                    run_metadata=ctx.run_metadata,
-                    executor=ctx.executor or executor,
-                    registry=ctx.registry if ctx.registry is not None else executor.registry,
-                    hpc_backend=ctx.hpc_backend,
-                    workflow_env=ctx.workflow_env,
-                )
-                body_result = await execute_body_node(
-                    executor,
-                    ctx=body_ctx,
-                    node=body_node,
-                    inputs=body_inputs,
-                    all_nodes=all_nodes,
-                    edges=edges,
-                    node_outputs=combined_outputs,
-                    outer_skipped=local_skipped_nodes,
-                    outer_inactive=local_inactive_outputs,
-                    options=options,
-                    emit=emit,
-                )
-                outputs = body_result.get("outputs", {})
-                inactive_outputs = inactive_output_ports(
-                    body_result,
-                    outputs,
-                    body_class,
-                )
-                if inactive_outputs:
-                    local_inactive_outputs[body_node_id] = inactive_outputs
-                local_outputs[body_node_id] = outputs
-                emit(
-                    NODE_COMPLETE,
-                    {
-                        "run_id": ctx.run_id,
-                        "node_id": body_node_id,
-                        "outputs": outputs,
-                        "loop_parent": ctx.node_id,
-                        "iteration": visible_iteration,
-                    },
-                )
-                loop_signal = loop_control_signal(body_result)
-                if loop_signal in {"break", "continue"}:
-                    break
-
+            loop_signal = await runner.run(region)
             if loop_signal == "break":
                 processed_count += len(batch)
                 break
             if loop_signal != "continue":
-                body_value = loop_body_result(ctx.node_id, edges, local_outputs, body_order, result_source)
-                append_loop_result(collected, body_value, collect_mode)
+                body_value = runner.returned(region, LOOP_RESULT_PORTS)
+                if body_value is not NO_RESULT:
+                    append_loop_result(collected, body_value, collect_mode)
+                    contributed = True
             processed_count += len(batch)
         except NodeCancelledError:
             # A cancel is not a failed iteration: stop the loop now.
@@ -307,7 +449,7 @@ async def execute_loop_node(
         except Exception as exc:
             all_succeeded = False
             reason = redact_error_text(str(exc))
-            emit(
+            ctx.emit(
                 NODE_ERROR,
                 {
                     "run_id": ctx.run_id,
@@ -322,12 +464,10 @@ async def execute_loop_node(
                 {"iteration": iteration_index + 1, "error": reason},
                 collect_mode,
             )
+            contributed = True
             processed_count += len(batch)
 
-        if loop_signal == "break":
-            break
-
-    return {
+    result: dict[str, Any] = {
         "outputs": {
             "iteration": None,
             "results": collected,
@@ -336,181 +476,33 @@ async def execute_loop_node(
         },
         "inactive_outputs": ["iteration"],
     }
+    if region is not None and not contributed:
+        return without_result(result, "results", runner.kept_back_by(region, LOOP_RESULT_PORTS))
+    return result
 
 
-async def execute_while_loop_node(
-    executor: WorkflowExecutor,
-    *,
-    ctx: ExecutionContext,
-    node: dict[str, Any],
-    inputs: dict[str, Any],
-    all_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-    body_node_ids: set[str],
-    node_outputs: dict[str, dict[str, Any]],
-    outer_skipped: set[str],
-    outer_inactive: dict[str, set[str]],
-    options: dict[str, Any],
-    emit: Callable[[str, dict[str, Any]], None],
-) -> dict[str, Any]:
-    """Execute a WhileLoop node by re-running its body until complete."""
-    if not body_node_ids:
-        return await node_runner.execute_node(executor, ctx, node, inputs)
-
-    body_nodes = body_nodes_in_workflow_order(body_node_ids, all_nodes)
-    body_edge_map = loop_body_edge_map(body_node_ids, edges)
-    body_order = loop_body_order(body_nodes, edges)
-    result_source = body_result_source(
-        executor.registry,
-        ctx.node_id, body_nodes, body_edge_map, body_order, outer_skipped, outer_inactive, all_nodes, edges
-    )
+async def run_while(runner: BodyRunner, node: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any]:
+    """One pass per round until the loop node says it is complete. A failed pass fails the loop."""
+    executor, ctx = runner.state.executor, runner.ctx
     current_value = inputs.get("value")
     loop_result = await node_runner.execute_node(executor, ctx, node, inputs)
     flow_control = loop_result.get("flow_control", {})
     loop_state = dict(flow_control.get("loop_state", {})) if isinstance(flow_control, dict) else {}
+    contributed = False
+    region: RunState | None = None
 
     while isinstance(flow_control, dict) and not bool(flow_control.get("is_complete", True)):
         visible_iteration = int(loop_state.get("iteration", 0) or 0) + 1
-        if ctx.cancel_event.is_set():
-            raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
-
-        local_outputs: dict[str, dict[str, Any]] = {
-            ctx.node_id: {"iteration": current_value},
-        }
-        local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
-        local_skipped_nodes: set[str] = set(outer_skipped)
-        loop_signal = "none"
-
-        for body_node_id in body_order:
-            if ctx.cancel_event.is_set():
-                raise NodeCancelledError(f"Loop {ctx.node_id} cancelled")
-            body_node = body_nodes[body_node_id]
-            body_type = str(body_node.get("type", "unknown"))
-            body_class = node_class_for(executor.registry, body_node)
-            emit(
-                NODE_START,
-                {
-                    "run_id": ctx.run_id,
-                    "node_id": body_node_id,
-                    "node_type": body_type,
-                    "loop_parent": ctx.node_id,
-                    "iteration": visible_iteration,
-                },
-            )
-
-            skip = skip_decision(
-                executor.registry,
-                body_node_id,
-                body_node,
-                body_class,
-                body_edge_map,
-                local_skipped_nodes,
-                local_inactive_outputs,
-                all_nodes,
-                edges,
-            )
-            if skip is not None:
-                local_skipped_nodes.add(body_node_id)
-                announce_skip(
-                    emit, ctx.run_id, body_node_id, skip, loop_parent=ctx.node_id, iteration=visible_iteration
-                )
-                continue
-
-            combined_outputs = {**node_outputs, **local_outputs}
-            body_inputs = resolve_inputs(
-                executor.registry,
-                body_node_id,
-                body_node,
-                body_edge_map,
-                combined_outputs,
-                ctx.run_metadata.get("workflow_parameters", {}),
-            )
-            if node_flag(body_node, "bypassed"):
-                local_outputs[body_node_id] = bypass_node(
-                    executor.registry,
-                    emit,
-                    ctx.run_id,
-                    body_node_id,
-                    body_node,
-                    body_edge_map,
-                    combined_outputs,
-                    body_inputs,
-                    None,
-                    edges,
-                    local_inactive_outputs,
-                    loop_parent=ctx.node_id,
-                    iteration=visible_iteration,
-                )["outputs"]
-                continue
-            body_params = with_defaults(
-                body_node,
-                body_inputs,
-                body_class,
-                ctx.run_metadata.get("workflow_parameters", {}),
-            )
-            hidden_inputs = declared_hidden_inputs(body_class)
-            if "_loop_state" in hidden_inputs:
-                body_params["_loop_state"] = loop_state
-            if "_iteration" in hidden_inputs:
-                body_params["_iteration"] = visible_iteration - 1
-            body_dir = make_step_folder(
-                ctx.node_dir / "iterations" / f"{visible_iteration:04d}", body_node_id
-                )
-            body_ctx = ExecutionContext(
-                run_id=ctx.run_id,
-                node_id=body_node_id,
-                node_type=body_type,
-                node_dir=body_dir,
-                workspace_dir=executor.workspace_dir,
-                params=body_params,
-                api_secrets=api_secrets_for_options(executor.settings, options),
-                emit=emit,
-                cancel_event=ctx.cancel_event,
-                env_prefix=env_prefix_for_node(executor.registry, body_node, ctx.workflow_env),
-                run_metadata=ctx.run_metadata,
-                executor=ctx.executor or executor,
-                registry=ctx.registry if ctx.registry is not None else executor.registry,
-                hpc_backend=ctx.hpc_backend,
-                workflow_env=ctx.workflow_env,
-            )
-            body_result = await execute_body_node(
-                executor,
-                ctx=body_ctx,
-                node=body_node,
-                inputs=body_inputs,
-                all_nodes=all_nodes,
-                edges=edges,
-                node_outputs=combined_outputs,
-                outer_skipped=local_skipped_nodes,
-                outer_inactive=local_inactive_outputs,
-                options=options,
-                emit=emit,
-            )
-            outputs = body_result.get("outputs", {})
-            inactive_outputs = inactive_output_ports(body_result, outputs, body_class)
-            if inactive_outputs:
-                local_inactive_outputs[body_node_id] = inactive_outputs
-            local_outputs[body_node_id] = outputs
-            emit(
-                NODE_COMPLETE,
-                {
-                    "run_id": ctx.run_id,
-                    "node_id": body_node_id,
-                    "outputs": outputs,
-                    "loop_parent": ctx.node_id,
-                    "iteration": visible_iteration,
-                },
-            )
-            loop_signal = loop_control_signal(body_result)
-            if loop_signal in {"break", "continue"}:
-                break
+        runner.check_cancelled()
+        region = runner.open_pass(visible_iteration, current_value, loop_state)
+        loop_signal = await runner.run(region)
 
         if loop_signal == "break":
             processed = list(loop_state.get("processed", []))
             loop_state["iteration"] = visible_iteration
             loop_state["processed"] = processed
             loop_state["is_complete"] = True
-            return {
+            loop_result = {
                 "outputs": {
                     "results": processed,
                     "iterations": visible_iteration,
@@ -524,43 +516,35 @@ async def execute_while_loop_node(
                     "loop_state": dict(loop_state),
                 },
             }
+            break
 
-        body_result_value = loop_body_result(ctx.node_id, edges, local_outputs, body_order, result_source)
-        current_value = loop_feedback_value(
-            ctx.node_id,
-            "value",
-            edges,
-            local_outputs,
-            fallback=body_result_value,
+        body_value = runner.returned(region, LOOP_RESULT_PORTS)
+        # A pass without a result leaves the loop's value as it was.
+        current_value = runner.fed_back(region, "value", current_value if body_value is NO_RESULT else body_value)
+        body_result = (
+            None
+            if loop_signal == "continue"
+            else runner.fed_back(region, "_body_result", None if body_value is NO_RESULT else body_value)
         )
+        contributed = contributed or body_result is not None
         loop_inputs = {
             **inputs,
             "value": current_value,
             # A dedicated condition operand (convergence stopping) refreshes
             # per iteration like value; without feedback edges it keeps the
             # initial condition so the loop is purely value-driven.
-            "condition": loop_feedback_value(
-                ctx.node_id,
-                "condition",
-                edges,
-                local_outputs,
-                fallback=inputs.get("condition"),
-            ),
+            "condition": runner.fed_back(region, "condition", inputs.get("condition")),
             "_loop_state": loop_state,
             "_is_loop_iteration": True,
-            "_body_result": None if loop_signal == "continue" else loop_feedback_value(
-                ctx.node_id,
-                "_body_result",
-                edges,
-                local_outputs,
-                fallback=body_result_value,
-            ),
+            "_body_result": body_result,
         }
         loop_ctx = replace(ctx, params={**ctx.params, **loop_inputs})
         loop_result = await node_runner.execute_node(executor, loop_ctx, node, loop_inputs)
         flow_control = loop_result.get("flow_control", {})
         loop_state = dict(flow_control.get("loop_state", {})) if isinstance(flow_control, dict) else loop_state
 
+    if region is not None and not contributed:
+        return without_result(loop_result, "results", runner.kept_back_by(region, LOOP_RESULT_PORTS))
     return loop_result
 
 
@@ -576,25 +560,9 @@ def is_parallel_for_node(node: dict[str, Any]) -> bool:
     return node_id == "parallel_for" or node_id.endswith("/parallel_for")
 
 
-async def execute_parallel_for_node(
-    executor: WorkflowExecutor,
-    *,
-    ctx: ExecutionContext,
-    node: dict[str, Any],
-    inputs: dict[str, Any],
-    all_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-    body_node_ids: set[str],
-    node_outputs: dict[str, dict[str, Any]],
-    outer_skipped: set[str],
-    outer_inactive: dict[str, set[str]],
-    options: dict[str, Any],
-    emit: Callable[[str, dict[str, Any]], None],
-) -> dict[str, Any]:
-    """Execute a ParallelFor body subgraph and gather its body results."""
-    if not body_node_ids:
-        return await node_runner.execute_node(executor, ctx, node, inputs)
-
+async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any]:
+    """One pass per chunk, several at a time. A failed pass is a failed chunk: the others go on."""
+    executor, ctx = runner.state.executor, runner.ctx
     initial = await node_runner.execute_node(executor, ctx, node, inputs)
     flow_control = initial.get("flow_control", {})
     chunks = flow_control.get("chunks", []) if isinstance(flow_control, dict) else []
@@ -607,168 +575,32 @@ async def execute_parallel_for_node(
         except (TypeError, ValueError):
             max_concurrency = 1
 
-    body_nodes = body_nodes_in_workflow_order(body_node_ids, all_nodes)
-    body_edge_map = loop_body_edge_map(body_node_ids, edges)
-    body_order = loop_body_order(body_nodes, edges)
-    result_source = body_result_source(
-        executor.registry,
-        ctx.node_id, body_nodes, body_edge_map, body_order, outer_skipped, outer_inactive, all_nodes, edges
-    )
     loop_state: dict[str, Any] = {}
     semaphore = asyncio.Semaphore(max_concurrency)
+    regions: list[RunState] = []
 
-    async def run_chunk(chunk_index: int, chunk: Any) -> tuple[int, Any, bool]:
+    async def run_chunk(chunk_index: int, chunk: Any) -> tuple[Any, bool]:
         async with semaphore:
-            if ctx.cancel_event.is_set():
-                raise NodeCancelledError(f"Parallel loop {ctx.node_id} cancelled")
-
-            visible_iteration = chunk_index + 1
-            iteration_value: Any = chunk[0] if isinstance(chunk, list) and len(chunk) == 1 else chunk
-            local_outputs: dict[str, dict[str, Any]] = {
-                ctx.node_id: {"iteration": iteration_value},
-            }
-            local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
-            local_skipped_nodes: set[str] = set(outer_skipped)
-
+            runner.check_cancelled()
+            region = runner.open_pass(
+                chunk_index + 1, chunk[0] if isinstance(chunk, list) and len(chunk) == 1 else chunk, loop_state
+            )
+            regions.append(region)
             try:
-                for body_node_id in body_order:
-                    if ctx.cancel_event.is_set():
-                        raise NodeCancelledError(f"Parallel loop {ctx.node_id} cancelled")
-                    body_node = body_nodes[body_node_id]
-                    body_type = str(body_node.get("type", "unknown"))
-                    body_class = node_class_for(executor.registry, body_node)
-                    emit(
-                        NODE_START,
-                        {
-                            "run_id": ctx.run_id,
-                            "node_id": body_node_id,
-                            "node_type": body_type,
-                            "loop_parent": ctx.node_id,
-                            "iteration": visible_iteration,
-                        },
-                    )
-
-                    skip = skip_decision(
-                        executor.registry,
-                        body_node_id,
-                        body_node,
-                        body_class,
-                        body_edge_map,
-                        local_skipped_nodes,
-                        local_inactive_outputs,
-                        all_nodes,
-                        edges,
-                    )
-                    if skip is not None:
-                        local_skipped_nodes.add(body_node_id)
-                        announce_skip(
-                            emit, ctx.run_id, body_node_id, skip, loop_parent=ctx.node_id, iteration=visible_iteration
-                        )
-                        continue
-
-                    combined_outputs = {**node_outputs, **local_outputs}
-                    body_inputs = resolve_inputs(
-                        executor.registry,
-                        body_node_id,
-                        body_node,
-                        body_edge_map,
-                        combined_outputs,
-                        ctx.run_metadata.get("workflow_parameters", {}),
-                    )
-                    if node_flag(body_node, "bypassed"):
-                        local_outputs[body_node_id] = bypass_node(
-                            executor.registry,
-                            emit,
-                            ctx.run_id,
-                            body_node_id,
-                            body_node,
-                            body_edge_map,
-                            combined_outputs,
-                            body_inputs,
-                            None,
-                            edges,
-                            local_inactive_outputs,
-                            loop_parent=ctx.node_id,
-                            iteration=visible_iteration,
-                        )["outputs"]
-                        continue
-                    body_params = with_defaults(
-                        body_node,
-                        body_inputs,
-                        body_class,
-                        ctx.run_metadata.get("workflow_parameters", {}),
-                    )
-                    hidden_inputs = declared_hidden_inputs(body_class)
-                    if "_loop_state" in hidden_inputs:
-                        body_params["_loop_state"] = loop_state
-                    if "_iteration" in hidden_inputs:
-                        body_params["_iteration"] = chunk_index
-                    body_dir = make_step_folder(
-                        ctx.node_dir / "parallel" / f"{visible_iteration:04d}", body_node_id
-                        )
-                    body_ctx = ExecutionContext(
-                        run_id=ctx.run_id,
-                        node_id=body_node_id,
-                        node_type=body_type,
-                        node_dir=body_dir,
-                        workspace_dir=executor.workspace_dir,
-                        params=body_params,
-                        api_secrets=api_secrets_for_options(executor.settings, options),
-                        emit=emit,
-                        cancel_event=ctx.cancel_event,
-                        env_prefix=env_prefix_for_node(executor.registry, body_node, ctx.workflow_env),
-                        run_metadata=ctx.run_metadata,
-                        executor=ctx.executor or executor,
-                        registry=ctx.registry if ctx.registry is not None else executor.registry,
-                        hpc_backend=ctx.hpc_backend,
-                        workflow_env=ctx.workflow_env,
-                    )
-                    body_result = await node_runner.execute_node(executor, body_ctx, body_node, body_inputs)
-                    outputs = body_result.get("outputs", {})
-                    inactive_outputs = inactive_output_ports(
-                        body_result,
-                        outputs,
-                        body_class,
-                    )
-                    if inactive_outputs:
-                        local_inactive_outputs[body_node_id] = inactive_outputs
-                    local_outputs[body_node_id] = outputs
-                    emit(
-                        NODE_COMPLETE,
-                        {
-                            "run_id": ctx.run_id,
-                            "node_id": body_node_id,
-                            "outputs": outputs,
-                            "loop_parent": ctx.node_id,
-                            "iteration": visible_iteration,
-                        },
-                    )
-
-                return (
-                    chunk_index,
-                    loop_feedback_value(
-                        ctx.node_id,
-                        "_parallel_results",
-                        edges,
-                        local_outputs,
-                        fallback=loop_body_result(
-                            ctx.node_id, edges, local_outputs, body_order, result_source
-                        ),
-                    ),
-                    True,
-                )
+                await runner.run(region)
+                return runner.returned(region, PARALLEL_RESULT_PORTS), True
             except NodeCancelledError:
                 raise
             except Exception as exc:
-                emit(
+                ctx.emit(
                     NODE_ERROR,
                     {
                         "run_id": ctx.run_id,
                         "node_id": ctx.node_id,
-                        "error": redact_error_text(f"Parallel loop iteration {visible_iteration} failed: {exc}"),
+                        "error": redact_error_text(f"Parallel loop iteration {chunk_index + 1} failed: {exc}"),
                     },
                 )
-                return chunk_index, None, False
+                return None, False
 
     # Wait for every chunk before acting on a cancellation, so no chunk is
     # left running unobserved; each one stops at its next body node.
@@ -776,20 +608,22 @@ async def execute_parallel_for_node(
         *(run_chunk(chunk_index, chunk) for chunk_index, chunk in enumerate(chunks)),
         return_exceptions=True,
     )
-    chunk_results: list[tuple[int, Any, bool]] = []
+    chunk_results: list[tuple[Any, bool]] = []
     for outcome in outcomes:
         if isinstance(outcome, BaseException):
             raise outcome
         chunk_results.append(outcome)
-    chunk_results.sort(key=lambda item: item[0])
-    parallel_results = [result for _chunk_index, result, _succeeded in chunk_results]
-    all_succeeded = all(succeeded for _chunk_index, _result, succeeded in chunk_results)
+    # A failed chunk stays in the list as None; one without a result is left out.
+    parallel_results = [value for value, _succeeded in chunk_results if value is not NO_RESULT]
+    all_succeeded = all(succeeded for _value, succeeded in chunk_results)
 
     loop_inputs = {**inputs, "_parallel_results": parallel_results}
     loop_ctx = replace(ctx, params={**ctx.params, **loop_inputs})
     gathered = await node_runner.execute_node(executor, loop_ctx, node, loop_inputs)
     if not all_succeeded and isinstance(gathered.get("outputs"), dict):
         gathered["outputs"]["all_succeeded"] = False
+    if regions and not parallel_results:
+        return without_result(gathered, "results", runner.kept_back_by(regions[-1], PARALLEL_RESULT_PORTS))
     return gathered
 
 
@@ -838,74 +672,6 @@ def loop_batches(items: list[Any], iteration_mode: str, batch_size: int) -> list
     return [items[index:index + size] for index in range(0, len(items), size)]
 
 
-def last_sink_outputs(local_outputs: dict[str, dict[str, Any]], result_source: str | None) -> Any:
-    """Return what a body hands back when no edge names its result.
-
-    That is the output of *result_source*, the body's last sink as
-    :func:`body_result_source` chose it once for the whole loop: its only
-    value, or the mapping of its outputs. In an iteration where that node
-    did not run (an if/else in the body sent the item elsewhere) the result
-    is an empty mapping, as it was before the node was picked per item,
-    and never the output of another body node such as a QC step beside it.
-    """
-    outputs = local_outputs.get(result_source, {}) if result_source is not None else {}
-    if len(outputs) == 1:
-        return next(iter(outputs.values()))
-    return outputs
-
-
-def loop_body_result(
-    loop_node_id: str,
-    edges: list[dict[str, Any]],
-    local_outputs: dict[str, dict[str, Any]],
-    body_order: list[str],
-    result_source: str | None,
-) -> Any:
-    values: list[Any] = []
-    for edge in edges:
-        if edge_target(edge) != loop_node_id or edge_target_port(edge) not in {"body_result", "_body_result"}:
-            continue
-        source = edge_source(edge)
-        source_port = edge_source_port(edge)
-        outputs = local_outputs.get(source, {})
-        if source_port in outputs:
-            values.append(outputs[source_port])
-        elif "default" in outputs:
-            values.append(outputs["default"])
-    if len(values) == 1:
-        return values[0]
-    if values:
-        return values
-    if not body_order:
-        return None
-    return last_sink_outputs(local_outputs, result_source)
-
-
-def loop_feedback_value(
-    loop_node_id: str,
-    target_input: str,
-    edges: list[dict[str, Any]],
-    local_outputs: dict[str, dict[str, Any]],
-    fallback: Any = None,
-) -> Any:
-    values: list[Any] = []
-    for edge in edges:
-        if edge_target(edge) != loop_node_id or edge_target_port(edge) != target_input:
-            continue
-        source = edge_source(edge)
-        source_port = edge_source_port(edge)
-        outputs = local_outputs.get(source, {})
-        if source_port in outputs:
-            values.append(outputs[source_port])
-        elif "default" in outputs:
-            values.append(outputs["default"])
-    if len(values) == 1:
-        return values[0]
-    if values:
-        return values
-    return fallback
-
-
 def append_loop_result(collected: list[Any], value: Any, collect_mode: str) -> None:
     if collect_mode == "concat" and isinstance(value, (list, tuple)):
         collected.extend(value)
@@ -919,43 +685,22 @@ def append_loop_result(collected: list[Any], value: Any, collect_mode: str) -> N
 
 
 async def execute_try_catch_node(
-    executor: WorkflowExecutor,
-    *,
+    state: RunState,
     ctx: ExecutionContext,
     node: dict[str, Any],
     inputs: dict[str, Any],
-    all_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-    branch_node_ids: dict[str, set[str]],
-    node_outputs: dict[str, dict[str, Any]],
-    outer_skipped: set[str],
-    outer_inactive: dict[str, set[str]],
-    options: dict[str, Any],
-    emit: Callable[[str, dict[str, Any]], None],
 ) -> dict[str, Any]:
-    """Execute a Try/Catch control node and its internal branch subgraphs."""
+    """Execute a Try/Catch node: its try branch, again while it retries, and its catch branch after a failure."""
+    executor, plan = state.executor, state.plan
+    branch_node_ids = plan.try_catch_regions.get(ctx.node_id, {"try": set(), "catch": set()})
     initial = await node_runner.execute_node(executor, ctx, node, inputs)
     try_value = initial.get("outputs", {}).get("try")
     retry_count = 0
 
     while True:
         try:
-            try_result = await execute_try_catch_branch(
-                executor,
-                ctx=ctx,
-                control_node=node,
-                branch_name="try",
-                branch_value=try_value,
-                return_port="_try_result",
-                body_node_ids=branch_node_ids.get("try", set()),
-                all_nodes=all_nodes,
-                edges=edges,
-                node_outputs=node_outputs,
-                outer_skipped=outer_skipped,
-                outer_inactive=outer_inactive,
-                options=options,
-                emit=emit,
-                branch_run_id=f"try-{retry_count + 1}",
+            try_result, because = await run_try_catch_branch(
+                state, ctx, "try", try_value, branch_node_ids.get("try", set()), f"try-{retry_count + 1}"
             )
             phase = await execute_try_catch_phase(
                 executor,
@@ -963,10 +708,15 @@ async def execute_try_catch_node(
                 node,
                 inputs,
                 phase="try_result",
-                try_result=try_result,
+                # The node takes a missing result for a failure; a branch
+                # that ran and handed nothing back did not fail.
+                try_result={} if try_result is NO_RESULT else try_result,
                 try_error="",
                 retry_count=retry_count,
             )
+            if try_result is NO_RESULT and isinstance(phase.get("outputs"), dict):
+                phase["outputs"]["output"] = None
+                return without_result(phase, "output", because)
             return phase
         except NodeCancelledError:
             # A cancel must not reach the retry or catch phase.
@@ -998,11 +748,12 @@ async def execute_try_catch_node(
                     executor.registry,
                     ctx.node_id,
                     node_class_for(executor.registry, node),
-                    outer_skipped,
-                    outer_inactive,
-                    all_nodes,
-                    edges,
+                    state.skipped_nodes,
+                    state.node_inactive_outputs,
+                    plan.all_nodes,
+                    plan.edges,
                     branch="catch",
+                    withheld=state.node_withheld_outputs,
                 )
                 if unfed is not None:
                     # The handler cannot produce a result, so the failure
@@ -1011,24 +762,10 @@ async def execute_try_catch_node(
                         f"{try_error} (the catch branch cannot run: its node"
                         f" '{unfed['source_node']}' is muted or gets no input)"
                     ) from exc
-                catch_result = await execute_try_catch_branch(
-                    executor,
-                    ctx=ctx,
-                    control_node=node,
-                    branch_name="catch",
-                    branch_value=outputs.get("catch"),
-                    return_port="_catch_result",
-                    body_node_ids=branch_node_ids.get("catch", set()),
-                    all_nodes=all_nodes,
-                    edges=edges,
-                    node_outputs=node_outputs,
-                    outer_skipped=outer_skipped,
-                    outer_inactive=outer_inactive,
-                    options=options,
-                    emit=emit,
-                    branch_run_id="catch",
+                catch_result, because = await run_try_catch_branch(
+                    state, ctx, "catch", outputs.get("catch"), branch_node_ids.get("catch", set()), "catch"
                 )
-                return await execute_try_catch_phase(
+                caught = await execute_try_catch_phase(
                     executor,
                     ctx,
                     node,
@@ -1036,9 +773,12 @@ async def execute_try_catch_node(
                     phase="catch_result",
                     try_result=None,
                     try_error=str(outputs.get("error_info", try_error) or try_error),
-                    catch_result=catch_result,
+                    catch_result=None if catch_result is NO_RESULT else catch_result,
                     retry_count=int(outputs.get("retry_count", retry_count) or 0),
                 )
+                # The handler ran, so the failure is handled; the node still
+                # reports it, and has no output when the handler made none.
+                return without_result(caught, "output", because) if catch_result is NO_RESULT else caught
 
             raise RuntimeError(str(outputs.get("error_info", try_error) or try_error))
 
@@ -1066,172 +806,33 @@ async def execute_try_catch_phase(
     return await node_runner.execute_node(executor, replace(ctx, params=params), node, inputs)
 
 
-async def execute_try_catch_branch(
-    executor: WorkflowExecutor,
-    *,
+async def run_try_catch_branch(
+    state: RunState,
     ctx: ExecutionContext,
-    control_node: dict[str, Any],
     branch_name: str,
     branch_value: Any,
-    return_port: str,
     body_node_ids: set[str],
-    all_nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-    node_outputs: dict[str, dict[str, Any]],
-    outer_skipped: set[str],
-    outer_inactive: dict[str, set[str]],
-    options: dict[str, Any],
-    emit: Callable[[str, dict[str, Any]], None],
     branch_run_id: str,
-) -> Any:
+) -> tuple[Any, str]:
+    """Run one branch of a try/catch node once. A failure in it is raised.
+
+    Returns what the branch handed back, and, when that is ``NO_RESULT``,
+    the mute or bypass that is the reason ("" when none is). A branch
+    without nodes hands *branch_value* back.
+    """
     if not body_node_ids:
-        return branch_value
-
-    body_nodes = body_nodes_in_workflow_order(body_node_ids, all_nodes)
-    body_edge_map = try_catch_branch_edge_map(ctx.node_id, branch_name, body_node_ids, edges)
-    body_order = try_catch_branch_order(body_nodes, edges)
-    result_source = body_result_source(
-        executor.registry,
-        ctx.node_id, body_nodes, body_edge_map, body_order, outer_skipped, outer_inactive, all_nodes, edges
+        return branch_value, ""
+    return_ports = ((f"_{branch_name}_result",),)
+    runner = BodyRunner(
+        state, ctx, body_of(state, ctx.node_id, body_node_ids, branch_name), scope=SCOPE_TRY_CATCH, kind="Try/catch"
     )
-    local_outputs: dict[str, dict[str, Any]] = {
-        ctx.node_id: {branch_name: branch_value},
-    }
-    local_inactive_outputs: dict[str, set[str]] = dict(outer_inactive)
-    local_skipped_nodes: set[str] = set(outer_skipped)
-
-    for body_node_id in body_order:
-        if ctx.cancel_event.is_set():
-            raise NodeCancelledError(f"Try/catch {ctx.node_id} cancelled")
-        body_node = body_nodes[body_node_id]
-        body_type = str(body_node.get("type", "unknown"))
-        body_class = node_class_for(executor.registry, body_node)
-        emit(
-            NODE_START,
-            {
-                "run_id": ctx.run_id,
-                "node_id": body_node_id,
-                "node_type": body_type,
-                "try_catch_parent": ctx.node_id,
-                "branch": branch_name,
-            },
-        )
-
-        skip = skip_decision(
-            executor.registry,
-            body_node_id,
-            body_node,
-            body_class,
-            body_edge_map,
-            local_skipped_nodes,
-            local_inactive_outputs,
-            all_nodes,
-            edges,
-        )
-        if skip is not None:
-            local_skipped_nodes.add(body_node_id)
-            announce_skip(
-                emit, ctx.run_id, body_node_id, skip, try_catch_parent=ctx.node_id, branch=branch_name
-            )
-            continue
-
-        combined_outputs = {**node_outputs, **local_outputs}
-        body_inputs = resolve_inputs(
-            executor.registry,
-            body_node_id,
-            body_node,
-            body_edge_map,
-            combined_outputs,
-            ctx.run_metadata.get("workflow_parameters", {}),
-        )
-        if node_flag(body_node, "bypassed"):
-            local_outputs[body_node_id] = bypass_node(
-                executor.registry,
-                emit,
-                ctx.run_id,
-                body_node_id,
-                body_node,
-                body_edge_map,
-                combined_outputs,
-                body_inputs,
-                None,
-                edges,
-                local_inactive_outputs,
-                try_catch_parent=ctx.node_id,
-                branch=branch_name,
-            )["outputs"]
-            continue
-        body_params = with_defaults(
-            body_node,
-            body_inputs,
-            body_class,
-            ctx.run_metadata.get("workflow_parameters", {}),
-        )
-        body_dir = make_step_folder(ctx.node_dir / "try_catch" / branch_run_id, body_node_id)
-        body_ctx = ExecutionContext(
-            run_id=ctx.run_id,
-            node_id=body_node_id,
-            node_type=body_type,
-            node_dir=body_dir,
-            workspace_dir=executor.workspace_dir,
-            params=body_params,
-            api_secrets=api_secrets_for_options(executor.settings, options),
-            emit=emit,
-            cancel_event=ctx.cancel_event,
-            env_prefix=env_prefix_for_node(executor.registry, body_node, ctx.workflow_env),
-            run_metadata=ctx.run_metadata,
-            executor=ctx.executor or executor,
-            registry=ctx.registry if ctx.registry is not None else executor.registry,
-            hpc_backend=ctx.hpc_backend,
-            workflow_env=ctx.workflow_env,
-        )
-        body_result = await node_runner.execute_node(executor, body_ctx, body_node, body_inputs)
-        outputs = body_result.get("outputs", {})
-        inactive_outputs = inactive_output_ports(
-            body_result,
-            outputs,
-            body_class,
-        )
-        if inactive_outputs:
-            local_inactive_outputs[body_node_id] = inactive_outputs
-        local_outputs[body_node_id] = outputs
-        emit(
-            NODE_COMPLETE,
-            {
-                "run_id": ctx.run_id,
-                "node_id": body_node_id,
-                "outputs": outputs,
-                "try_catch_parent": ctx.node_id,
-                "branch": branch_name,
-            },
-        )
-
-    return try_catch_branch_result(ctx.node_id, return_port, edges, local_outputs, body_order, result_source)
-
-
-def try_catch_branch_result(
-    control_node_id: str,
-    return_port: str,
-    edges: list[dict[str, Any]],
-    local_outputs: dict[str, dict[str, Any]],
-    body_order: list[str],
-    result_source: str | None,
-) -> Any:
-    values: list[Any] = []
-    for edge in edges:
-        if edge_target(edge) != control_node_id or edge_target_port(edge) != return_port:
-            continue
-        source = edge_source(edge)
-        source_port = edge_source_port(edge)
-        outputs = local_outputs.get(source, {})
-        if source_port in outputs:
-            values.append(outputs[source_port])
-        elif "default" in outputs:
-            values.append(outputs["default"])
-    if len(values) == 1:
-        return values[0]
-    if values:
-        return values
-    if not body_order:
-        return None
-    return last_sink_outputs(local_outputs, result_source)
+    runner.note_result_step(return_ports, f"{branch_name} branch")
+    region = runner.open_region(
+        branch_run_id,
+        ctx.node_dir / "try_catch" / branch_run_id,
+        {branch_name: branch_value},
+        {"try_catch_parent": ctx.node_id, "branch": branch_name},
+    )
+    await runner.run(region)
+    result = runner.returned(region, return_ports)
+    return result, runner.kept_back_by(region, return_ports) if result is NO_RESULT else ""

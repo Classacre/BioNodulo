@@ -791,9 +791,15 @@ async def test_a_muted_node_in_a_loop_body_is_not_run(tmp_path: Path) -> None:
 
     result, events = await _run(tmp_path, workflow)
 
-    assert Align.calls == []
-    assert _skips(events, "second")[0]["reason"] == "muted"
-    assert result["node_results"]["control"]["upstream"] == {"source_node": "second", "source_output": "out"}
+    # The step before the muted one runs for every item; the loop has no
+    # results, because the link into its result carried nothing.
+    assert Align.calls == [("first", "S1", "chosen.fa"), ("first", "S2", "chosen.fa")]
+    assert [skip["reason"] for skip in _skips(events, "second")] == ["muted", "muted"]
+    control = result["node_results"]["control"]
+    assert control["status"] == "completed"
+    assert control["outputs"]["count"] == 2
+    assert control["inactive_outputs"] == ["iteration", "results"]
+    assert control["withheld_outputs"] == ["results"]
 
 
 @pytest.mark.asyncio

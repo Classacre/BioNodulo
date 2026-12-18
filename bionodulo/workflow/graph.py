@@ -14,7 +14,7 @@ try/catch nodes, read once per workflow.
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, NamedTuple
@@ -151,6 +151,18 @@ def topological_order(node_ids: Iterable[Any], edges: Iterable[Any]) -> list[str
 def cycle_nodes(node_ids: Iterable[Any], edges: Iterable[Any]) -> list[str]:
     """The nodes a cycle holds back (members of a cycle and what they feed), in declaration order."""
     return _kahn(node_ids, edges)[1]
+
+
+def reachable(start: Iterable[str], adjacency: Mapping[str, Iterable[str]]) -> set[str]:
+    """*start* and every node that following *adjacency* from it leads to."""
+    found = set(start)
+    pending = deque(found)
+    while pending:
+        for neighbour in adjacency.get(pending.popleft(), ()):
+            if neighbour not in found:
+                found.add(neighbour)
+                pending.append(neighbour)
+    return found
 
 
 def cycle_message(held_back: Iterable[str]) -> str:

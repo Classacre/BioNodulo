@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -162,18 +163,24 @@ def collect_previews(
     return all_previews
 
 
+def iter_output_paths(outputs: dict[str, Any]) -> Iterator[tuple[str, Path]]:
+    """Every path a node's outputs name that exists, with its port, in output order.
+
+    An output is a path or a list of them; anything else in it is not a file.
+    """
+    for port, value in outputs.items():
+        for item in value if isinstance(value, (list, tuple)) else [value]:
+            if isinstance(item, (str, Path)) and path_exists(Path(item)):
+                yield str(port), Path(item)
+
+
 def _file_previews(node_id: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
     """One preview per output file that exists and that the preview route can show as it is."""
-    previews: list[dict[str, Any]] = []
-    for port, path in outputs.items():
-        paths = path if isinstance(path, (list, tuple)) else [path]
-        for p_str in paths:
-            if not isinstance(p_str, (str, Path)):
-                continue
-            p = Path(p_str)
-            if path_exists(p) and p.suffix.lower() in PREVIEWABLE_EXTENSIONS:
-                previews.append({"path": str(p), "label": f"{node_id}/{port}", "node_id": node_id})
-    return previews
+    return [
+        {"path": str(path), "label": f"{node_id}/{port}", "node_id": node_id}
+        for port, path in iter_output_paths(outputs)
+        if path.suffix.lower() in PREVIEWABLE_EXTENSIONS
+    ]
 
 
 def output_previews(node_id: str, outputs: dict[str, Any], node_class: type[Any] | None) -> list[dict[str, Any]]:
@@ -250,22 +257,14 @@ def maybe_head_preview(
 
         # Pick the primary output deterministically: first existing output
         # file (by output-port order) that isn't already natively previewed.
-        primary: Path | None = None
-        for _port, path in result.get("outputs", {}).items():
-            paths = path if isinstance(path, (list, tuple)) else [path]
-            for p_str in paths:
-                if not isinstance(p_str, (str, Path)):
-                    continue
-                p = Path(p_str)
-                if not path_exists(p) or not p.is_file():
-                    continue
-                if head_preview_mod.should_skip_extension(p):
-                    continue
-                primary = p
-                break
-            if primary is not None:
-                break
-
+        primary = next(
+            (
+                path
+                for _port, path in iter_output_paths(result.get("outputs", {}))
+                if path.is_file() and not head_preview_mod.should_skip_extension(path)
+            ),
+            None,
+        )
         if primary is None:
             return None
 
@@ -293,23 +292,16 @@ def collect_artifacts(
     for node_id, result in node_results.items():
         if result.get("status") not in ("completed", "cached", "bypassed"):
             continue
-        outputs = result.get("outputs", {})
-        for port, path in outputs.items():
-            paths = path if isinstance(path, (list, tuple)) else [path]
-            for p_str in paths:
-                if not isinstance(p_str, (str, Path)):
-                    continue
-                p = Path(p_str)
-                if path_exists(p):
-                    artifacts.append(
-                        {
-                            "node_id": node_id,
-                            "node_type": nodes.get(node_id, {}).get("type", "unknown"),
-                        "port": port,
-                        "path": str(p),
-                        "size": p.stat().st_size,
-                    }
-                )
+        for port, path in iter_output_paths(result.get("outputs", {})):
+            artifacts.append(
+                {
+                    "node_id": node_id,
+                    "node_type": nodes.get(node_id, {}).get("type", "unknown"),
+                    "port": port,
+                    "path": str(path),
+                    "size": path.stat().st_size,
+                }
+            )
     return artifacts
 
 

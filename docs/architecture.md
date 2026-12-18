@@ -144,27 +144,65 @@ names a connection that a mute or a bypass emptied, directly or through nodes
 skipped because of one, whatever the order of its edges; only when there is
 none does it name the first connection (a branch that was not taken).
 
-A loop or try/catch node whose body could never return a result is skipped as
-well. With an edge into its result input that is the case when every such
-edge carries nothing. Without one the body is judged by its sinks, the body
-nodes no other body node reads: the node is skipped only when none of them
-runs, so a muted side step next to a working step does not stop the loop. A
-bypassed sink that passes nothing on does not stop it either (the steps before
-it run for every item), unless something reads the outputs it leaves empty.
-When the sinks do stop it, the skip names a sink that a mute or a bypass
-stopped, and the warning names that step and every node skipped because of it.
+A node in the body of a loop or try/catch node is run like a node of the
+outer graph. One pass through a body (an iteration, a parallel chunk, one
+attempt of a branch) has a state of its own, and each body node goes through
+the same stages on it (`BodyRunner` in
+`bionodulo/execution/engine/control_flow.py`): mute and bypass, the retry
+policy upstream of it, thread scaling, output validation, previews,
+continue-on-fail and the run's events. A loop or try/catch node among the
+body nodes runs its own body from there, at any depth, and its body nodes
+belong to it alone. A body node always runs: a result cached for one pass is
+not replayed for another. What a failed pass means is the construct's own
+rule: a foreach ends, or with `stop_on_error` off collects an error entry; a
+parallel_for counts a failed chunk; a while loop fails; a try/catch retries
+or runs its catch branch.
 
-Without an edge into its result input, the body's result is the output of one
-sink, chosen once before the body starts and never per item: the last sink in
-the order the body runs, passing over the sinks that hand nothing on in any
-iteration (muted, kept from running by the enclosing scope, or bypassed
-without filling an output). An item for which that sink does not run, because
-an if/else in the body sent it elsewhere, contributes an empty mapping, never
-the output of another step such as a QC report beside the main one; with no
-such sink left every item contributes one. A try/catch branch hands back its
-result the same way. A body's nodes are ordered by the workflow's node list
-before they are sorted by their connections, never by the iteration order of
-a set, so a run does not change with Python's hash seed.
+A loop or try/catch node is skipped only when no node of its body would run
+(or, bypassed, pass anything on). A muted, bypassed or skipped step never
+keeps the steps beside or before it from running. When the body is skipped
+this way, the skip names a link into the control node's result, or else a
+body node that a mute or a bypass stopped, and the warning names that step
+and every node skipped because of it.
+
+A pass hands back one result, or none. With a link into the control node's
+result input, it is the value that link carried in the pass, and nothing when
+it carried none (its source did not run, or left that output empty). Without
+such a link it is the output of the body's last step: the last node, in the
+order the body runs, that no other body node reads. That step follows from
+the graph alone, so muting or bypassing a step never makes another step's
+output the result; when a body has several last steps, the run log says which
+one is taken. A pass in which that step did not run, or that has no output,
+has no result. No result is not an empty value: a foreach and a parallel_for
+leave such a pass out of their results (a loop with an if/else works as a
+filter), a while loop keeps its value, and a try/catch node has no `output`.
+When no pass at all handed back a result, the control node's `results` (or
+`output`) carries nothing and the nodes that read it are skipped with
+`inactive_branch`, while its other outputs (`count`, `iterations`,
+`error_info`) stay live; the run warns when a mute or a bypass is the reason.
+A loop over no items hands on an empty list. A body's nodes are ordered by
+the workflow's node list before they are sorted by their connections, never
+by the iteration order of a set, so a run does not change with Python's hash
+seed.
+
+What a body node hands on exists inside its body only. A link from a body
+node to a node outside that body carries nothing: the outside node is skipped
+with `inactive_branch` (the dry run plans it so), and the run warns that the
+step runs inside the control node and names what was skipped. The one
+exception is a source a loop pulled into its body (a constant, a state
+reader): it depends on nothing the loop hands out, so it also runs once in
+the outer graph for the nodes that read it there.
+
+Every event about a node says where the node runs: `scope` is `outer` for a
+step of the run's own graph, `loop_body` or `try_catch` for a body node and
+`subgraph` for a node of a subgraph's inner workflow. An event from anywhere
+but the run's own graph also carries `scoped_id`, the node's id behind the
+steps it runs in (`loop@0003/align`, `guard@try-1/fetch`, `sub/align`,
+`loop@0001/sub/guard@catch/notify`), next to the `loop_parent` and `iteration`
+or `try_catch_parent` and `branch` it always had. A node id alone repeats
+there, once per pass, so a progress count is made of the `outer` events; the
+queue keeps live node states for those only. The names are declared in the
+contract (`NodeScope`) and in `bionodulo/execution/events.py`.
 
 A subgraph's exported port carries nothing when the inner node behind it did
 not run, or ran and left that output empty: a branch an inner if/else did not

@@ -38,6 +38,7 @@ from bionodulo.execution.events import (
     QUEUE_START,
     QUEUE_STATE,
     QUEUE_SUBMIT,
+    SCOPE_OUTER,
 )
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.run_store import TERMINAL_STATUSES, RunStore
@@ -290,22 +291,35 @@ class RunQueue:
         except Exception:
             logger.exception("Failed to delete run %s from store", run_id)
 
-    def _prune_store(self) -> None:
+    def _prune_store(self, executing: tuple[str, ...] | None = None) -> None:
         """Apply the retention setting to the store (nothing is deleted when it is 0).
 
         Called once a finished run is persisted as finished, so it counts. A
         run cancelled while it executes is stored as cancelled at once but is
-        spared until it has ended, with its whole event log.
+        spared until it has ended, with its whole event log. *executing* is
+        the runs that execute now, for a caller on another thread.
         """
         if self._store is None or not self._retention:
             return
         try:
-            removed = self._store.prune(self._retention, executing=tuple(self._running))
+            removed = self._store.prune(
+                self._retention, executing=tuple(self._running) if executing is None else executing
+            )
         except Exception:
             logger.exception("Failed to prune the run store")
             return
         if removed:
             logger.info("Run retention removed %d finished run(s) from the run store", removed)
+
+    async def _prune_store_off_loop(self) -> None:
+        """:meth:`_prune_store` for a running event loop.
+
+        The first prune copies the whole database and deletes every run
+        beyond the retention in one go; that work is done in a worker
+        thread, so events and requests are served meanwhile.
+        """
+        if self._store is not None and self._retention:
+            await asyncio.to_thread(self._prune_store, tuple(self._running))
 
     def _persist_event(self, run_id: str, event_type: str, payload: dict[str, Any]) -> None:
         """Mirror a queue-level event into the durable run-event log."""
@@ -555,7 +569,7 @@ class RunQueue:
         if to_persist is not None:
             self._persist(to_persist)
         if removed:
-            self._prune_store()
+            await self._prune_store_off_loop()
         if emit_id is not None:
             self.emit(QUEUE_CANCEL, {"run_id": emit_id, "timestamp": _now_iso()})
             self._emit_queue()
@@ -579,7 +593,7 @@ class RunQueue:
         for req in pending:
             self._persist(req)
         if pending:
-            self._prune_store()
+            await self._prune_store_off_loop()
         count = len(pending)
         self.emit(QUEUE_CLEAR, {"cleared": count})
         self._emit_queue()
@@ -647,8 +661,15 @@ class RunQueue:
         self._emit_queue()
         return snapshot
 
-    async def retry(self, run_id: str, new_run_id: str | None = None) -> str:
-        """Submit a new run using the stored workflow from an existing run."""
+    async def retry(
+        self, run_id: str, new_run_id: str | None = None, client_session_id: str | None = None
+    ) -> str:
+        """Submit a new run using the stored workflow from an existing run.
+
+        The new run belongs to whoever asks for it: *client_session_id* names
+        that editor, and without it the run names none. It never keeps the
+        session of the run it repeats, which another client may have started.
+        """
         async with self._lock:
             original = self._find(run_id)
             if original is None:
@@ -666,6 +687,9 @@ class RunQueue:
 
         metadata["retry_of"] = run_id
         metadata.setdefault("name", f"{run_id} retry")
+        metadata.pop("client_session_id", None)
+        if client_session_id:
+            metadata["client_session_id"] = client_session_id
         if status is RunStatus.FAILED and not options.get("resume_checkpoint"):
             resume_checkpoint = CheckpointManifest(self.executor.workspace_dir).latest_for_run(run_id)
             if resume_checkpoint is not None:
@@ -953,8 +977,11 @@ class RunQueue:
         status = _LIVE_NODE_STATUS.get(event)
         if event == NODE_SKIP:
             status = _SKIP_STATUS.get(str(data.get("reason")), "skipped")
-        # A subgraph's inner node ids can repeat the outer graph's ids.
-        if status is not None and isinstance(node_id, str) and node_id and not data.get("subgraph_path"):
+        # Only the steps of the run's own graph have a state here. A node in a
+        # loop or try/catch body reports once per pass, and a subgraph's inner
+        # node ids can repeat the outer graph's ids.
+        outer = data.get("scope", SCOPE_OUTER) == SCOPE_OUTER and not data.get("subgraph_path")
+        if status is not None and isinstance(node_id, str) and node_id and outer:
             node = request.live_nodes.setdefault(node_id, {})
             node["status"] = status
             if event == NODE_START and data.get("node_type"):
@@ -1044,7 +1071,7 @@ class RunQueue:
 
         self._persist(request)
         self._persist_event(request.run_id, QUEUE_FINISH, {"status": request.status.value})
-        self._prune_store()
+        await self._prune_store_off_loop()
         self.emit(QUEUE_FINISH, {**finish, "timestamp": _now_iso()})
         self._emit_queue()
 
