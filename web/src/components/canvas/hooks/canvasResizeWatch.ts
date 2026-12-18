@@ -51,8 +51,16 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
       window: { width: window.innerWidth, height: window.innerHeight },
     };
   };
+  const withIsland = (shot: Snapshot, bottom: number): Snapshot => ({
+    ...shot,
+    frame: { ...shot.frame, cover: { ...shot.frame.cover, edges: { ...shot.frame.cover.edges, bottom } } },
+  });
   const laidOut = (shot: Snapshot) => host.clientWidth > 0 && host.clientHeight > 0 && shot.frame.cover.width > 0;
-  // The island grows with a message: that is not a change of the canvas.
+  // The island grows and shrinks with a message, which is not a change of the
+  // canvas and moves nothing. So the frame before a change is taken with the
+  // island as it is now (it sits at a fixed distance above the canvas bottom):
+  // else a message that opened or closed it since the last change would move
+  // the view when a panel opens.
   const changed = (a: Snapshot, b: Snapshot) => a.frame.origin.x !== b.frame.origin.x || a.frame.origin.y !== b.frame.origin.y
     || a.frame.cover.width !== b.frame.cover.width || a.frame.cover.height !== b.frame.cover.height
     || a.frame.cover.edges.left !== b.frame.cover.edges.left || a.frame.cover.edges.right !== b.frame.cover.edges.right;
@@ -74,6 +82,18 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
       if (inFreeArea(area, boxOnCanvas({ ...node.internals.positionAbsolute, width, height }, camera))) ids.push(id);
     }
     return ids;
+  };
+  // The nodes a move held during a gesture may still count as shown. `hold.before`
+  // has the island as it was when `hold.shown` was taken and `base` is the same
+  // frame with the island as it is now, both read under the same camera: what
+  // differs is only what the island has come to cover or has uncovered. Those
+  // nodes leave or join the list; every other held node stays as it was held, so
+  // a node panned or dragged out of sight during the gesture is treated as ever.
+  const heldShown = (hold: { before: Snapshot; shown: string[] }, base: Snapshot): string[] => {
+    const was = new Set(shownIn(hold.before));
+    const now = shownIn(base);
+    const inSight = new Set(now);
+    return [...hold.shown.filter(id => inSight.has(id) || !was.has(id)), ...now.filter(id => !was.has(id) && !hold.shown.includes(id))];
   };
   const busy = (): boolean => {
     const state = store.getState();
@@ -113,10 +133,11 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
         waitForRelease();
         return;
       }
-      const { before, shown } = held;
+      const hold = held;
       held = null;
       last = snapshot();
-      if (!inputs().framePending() && !inputs().locked) apply(before, last, shown);
+      const base = withIsland(hold.before, last.frame.cover.edges.bottom);
+      if (!inputs().framePending() && !inputs().locked) apply(base, last, heldShown(hold, base));
     });
   };
 
@@ -124,15 +145,15 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
     const next = snapshot();
     if (!changed(last, next)) return;
     const wasLaidOut = laidOut(last);
-    const before = held?.before ?? last;
-    const shown = held?.shown ?? (wasLaidOut ? shownIn(last) : []);
+    const before = withIsland(held?.before ?? last, next.frame.cover.edges.bottom);
+    const shown = held ? heldShown(held, before) : (wasLaidOut ? shownIn(before) : []);
     last = next;
     if (!wasLaidOut || !laidOut(next) || inputs().framePending() || inputs().locked) {
       held = null;
       return;
     }
     if (busy()) {
-      held = { before, shown };
+      if (!held) held = { before, shown };
       waitForRelease();
       return;
     }

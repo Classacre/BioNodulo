@@ -5,7 +5,8 @@ import { accountUrlFrom } from '../../utils/accountUrl';
 import Icon from '../ui/Icon';
 import { authUserAtom, cloudAccountAtom, cloudConfigAtom, showAuthDialogAtom } from '../../state/appAtoms';
 import { openModal } from '../../features/modals/modalRegistry';
-import { getCurrentUser, type CloudUser } from '../../api/website';
+import type { Me } from '@bionodulo/contract';
+import { getCurrentUser } from '../../api/website';
 import type { UseClerkAuthResult } from '../../hooks/cloud/useClerkAuth';
 import { useDesktopAuth } from '../../hooks/cloud/useDesktopAuth';
 import { signOutOAuth } from '../../hooks/cloud/desktopOAuth';
@@ -20,8 +21,8 @@ interface UserPanelProps {
 /**
  * Account menu in the editor's left rail. It is the local sign-in entry point
  * AND the signed-in account hub. It deliberately reuses what already exists:
- *   - identity from /api/config + /api/me; plan and credits from the app's
- *     billing poller (cloudAccountAtom), falling back to /api/config
+ *   - identity from /api/me; plan and credits from the app's billing poller
+ *     (cloudAccountAtom)
  *   - profile edit + session/device management via Clerk's hosted UserProfile
  *   - team members/roles via Clerk's hosted OrganizationProfile
  *   - billing + API keys deep-link into the managed cloud dashboard
@@ -58,9 +59,9 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   };
   const hasCloudAccount = Boolean(configUser) || clerkSignedIn || (Boolean(authUser) && !isGuestUser(authUser));
 
-  // /api/me fills in email + team for a local Clerk sign-in (where /api/config
-  // has no injected identity). Best-effort; the panel renders without it.
-  const [me, setMe] = useState<CloudUser | null>(null);
+  // /api/me fills in email + team for a desktop sign-in, whose configuration
+  // names no account. Best-effort; the panel renders without it.
+  const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
     if (!hasCloudAccount) { setMe(null); return; }
     let active = true;
@@ -69,15 +70,12 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   }, [hasCloudAccount]);
 
   const cloudAccount = useAtomValue(cloudAccountAtom);
-  const configCredits = cloudConfig?.credits?.remaining != null
-    ? { remaining: cloudConfig.credits.remaining, total: cloudConfig.credits.total ?? 0 }
-    : null;
-  const credits = hasCloudAccount ? cloudAccount?.credits ?? configCredits : null;
+  const credits = hasCloudAccount ? cloudAccount?.credits ?? null : null;
 
   const name = configUser?.name || me?.name || authUser?.name || null;
   const email = configUser?.email || me?.email || null;
   const teamName = me?.team?.name || cloudConfig?.team?.name || null;
-  const plan = cloudAccount?.plan ?? cloudConfig?.plan ?? null;
+  const plan = cloudAccount?.plan ?? null;
   const planLabel = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : t('account.planFree');
 
   const header = (

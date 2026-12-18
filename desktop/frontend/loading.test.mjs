@@ -65,12 +65,73 @@ test("follows live events after the backfill", async () => {
   });
   await flush();
   assert.equal(stepState(page, "check_env"), "active");
-  page.emit("setup:progress", { phase: "venv", message: "Rebuilding the Python environment…" });
-  assert.equal(page.$("d-check_env").textContent, "Rebuilding the Python environment…");
+  page.emit("setup:phase", { id: "venv", label: "Rebuilding the Python environment…", fraction: 0.05 });
+  assert.equal(
+    page.$("d-check_env").textContent,
+    "Checking Python environment: Rebuilding the Python environment…",
+  );
+  // What a tool prints is for the log, not for the step's text.
+  page.emit("setup:log", { line: "Using CPython 3.12.8" });
+  assert.equal(
+    page.$("d-check_env").textContent,
+    "Checking Python environment: Rebuilding the Python environment…",
+  );
   page.emit("startup:progress", state(2, "check_env", { done: true }));
   assert.equal(stepState(page, "check_env"), "done");
   page.emit("python:log", { seq: 1, line: "INFO: Uvicorn running" });
-  assert.deepEqual(logLines(page), ["[setup] Rebuilding the Python environment…", "INFO: Uvicorn running"]);
+  assert.deepEqual(logLines(page), [
+    "[setup] Rebuilding the Python environment…",
+    "[setup] Using CPython 3.12.8",
+    "INFO: Uvicorn running",
+  ]);
+});
+
+test("an update of the components after an app update is shown under the environment step", async () => {
+  const page = loadPage("loading", {
+    commands: {
+      get_startup_state: () => state(1, "check_env", { label: "Checking Python environment…" }),
+      get_python_logs: () => ({ seq: 0, lines: [] }),
+    },
+  });
+  await flush();
+  page.emit("startup:progress", state(2, "update_components", { label: "Updating components" }));
+  assert.equal(stepState(page, "check_env"), "active");
+  assert.equal(page.$("d-check_env").textContent, "Updating components");
+  assert.equal(stepState(page, "start_process"), "pending");
+
+  page.emit("setup:phase", { id: "deps", label: "Upgrading dependencies…", fraction: 0.3 });
+  assert.equal(page.$("d-check_env").textContent, "Updating components: Upgrading dependencies…");
+  page.emit("setup:log", { line: "Resolved 110 packages in 275ms" });
+  page.emit("setup:log", { line: "Installed 3 packages in 1.2s" });
+  assert.equal(page.$("d-check_env").textContent, "Updating components: Upgrading dependencies…");
+  assert.deepEqual(logLines(page), [
+    "[setup] Upgrading dependencies…",
+    "[setup] Resolved 110 packages in 275ms",
+    "[setup] Installed 3 packages in 1.2s",
+  ]);
+
+  // Done updating is not yet a start: the row stays active until the next
+  // stage begins.
+  page.emit("startup:progress", state(3, "update_components", { label: "Components up to date", done: true }));
+  assert.equal(stepState(page, "check_env"), "active");
+  page.emit("startup:progress", state(4, "start_process", { label: "Starting local backend…" }));
+  assert.equal(stepState(page, "check_env"), "done");
+  assert.equal(stepState(page, "start_process"), "active");
+});
+
+test("a failed update of the components marks the environment step", async () => {
+  const page = loadPage("loading", {
+    commands: {
+      get_startup_state: () => state(5, "update_components", {
+        label: "Updating components",
+        error: { headline: "BioNodulo's components could not be updated" },
+      }),
+      get_python_logs: () => ({ seq: 0, lines: [] }),
+    },
+  });
+  await flush();
+  assert.equal(stepState(page, "check_env"), "error");
+  assert.equal(page.$("d-check_env").textContent, "BioNodulo's components could not be updated");
 });
 
 test("a line that arrives after a newer one is still shown", async () => {

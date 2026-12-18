@@ -2,6 +2,7 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'fs';
+import { resolve } from 'path';
 
 // __APP_VERSION__ is injected by vite.config.ts `define` for real builds; the
 // test config must supply it too or every component that renders the version
@@ -13,6 +14,9 @@ const appVersion = JSON.parse(
 export default defineConfig({
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
+  resolve: {
+    alias: { '@bionodulo/contract': resolve(__dirname, '../contract/index.ts') },
+  },
   test: {
     environment: 'jsdom',
     // Default 5s is too tight for the first cold test on Windows: the i18n

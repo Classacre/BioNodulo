@@ -95,6 +95,11 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
       if (method === 'GET' && path === '/api/billing/credits') return json({ remaining: 194, monthlyCredits: 200, usedCredits: 6, plan: 'free' });
       if (method === 'POST' && path === '/api/billing/estimate') return json({ allowed: true, vcpu: 1, ramGb: 4, creditPerSecond: 0.00127, creditsPerHour: 4.572, caps: { maxVcpu: 4, maxRamGb: 16, allowsCustom: true } });
       if (method === 'GET' && path === '/api/files') return envelope(cloudFiles);
+      if (method === 'POST' && path === '/api/files/presign') return envelope({ url: 'https://upload.example.org/staged.tsv', key: 'uploads/team-fixture/id__staged.tsv', method: 'PUT' });
+      if (method === 'POST' && path === '/api/files/complete') {
+        cloudFiles.push({ key: String(body.key), name: 'staged.tsv', size: 13, updatedAt: '2026-10-01T00:00:03Z', url: 'https://outputs.example.org/staged.tsv' });
+        return envelope({ key: body.key });
+      }
       if (method === 'POST' && path === '/api/runs') {
         if (rejectNextSubmit) { rejectNextSubmit = false; return json({ success: false, error: 'Submission outcome unknown' }, 502); }
         return envelope({ runId: '55555555-5555-4555-8555-555555555555', dashboardUrl: 'https://bionodulo.example/runs/55555555-5555-4555-8555-555555555555' }, 202);
@@ -112,12 +117,6 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
   await page.exposeFunction('fixtureMcpTool', async (name: string, args: Json) => {
     calls.push({ name, args });
     if (name === 'get_account_info') return account;
-    if (name === 'get_credit_balance') return { remaining: 194, monthlyCredits: 200, usedCredits: 6, plan: 'free' };
-    if (name === 'get_upload_url') return { url: 'https://upload.example.org/staged.tsv', key: 'uploads/team-fixture/id__staged.tsv' };
-    if (name === 'complete_upload') {
-      cloudFiles.push({ key: args.key, name: 'staged.tsv', size: 13, updatedAt: '2026-10-01T00:00:03Z', url: 'https://outputs.example.org/staged.tsv' });
-      return { key: args.key, status: 'ready' };
-    }
     if (name === 'cloud_editor_request') return handle(args as CloudCall);
     // No get_workflow: the server's answers the definition with its secrets masked, and the editor must never take
     // that as the saved row. The editor reads rows through cloud_editor_request.
@@ -173,7 +172,7 @@ test('MCP loads the full App shell through the host bridge without direct APIs o
   await expect(f.app.locator('.bottom-console')).toBeVisible();
   await expect(f.app.locator('.mcp-workbench')).toHaveCount(0);
   expect(f.calls[0]?.name).toBe('get_account_info');
-  expect(f.calls).toContainEqual({ name: 'get_credit_balance', args: { team_id: teamId } });
+  expect(f.requests).toContainEqual(expect.objectContaining({ surface: 'website', path: '/api/me', method: 'GET' }));
   expect(f.requests).toContainEqual(expect.objectContaining({ surface: 'editor', path: '/api/object_info', method: 'GET' }));
   expect(f.requests).toContainEqual(expect.objectContaining({ surface: 'website', path: '/api/workflows', method: 'GET' }));
   expect(f.browserApi).toEqual([]);
@@ -303,8 +302,8 @@ test('Workspace uploads through host presign and finalization, then binds the ve
   await f.app.locator('nav.left-rail').getByRole('button', { name: /^Files/ }).click();
   await f.app.getByLabel('Choose cloud files').setInputFiles({ name: 'staged.tsv', mimeType: 'text/tab-separated-values', buffer: Buffer.from('gene\tcount\na\t1\n') });
   await expect(f.app.locator('.workspace-file-list')).toContainText('staged.tsv');
-  expect(f.calls.filter(call => call.name === 'get_upload_url')).toHaveLength(1);
-  expect(f.calls.filter(call => call.name === 'complete_upload')).toEqual([{ name: 'complete_upload', args: { team_id: teamId, key: 'uploads/team-fixture/id__staged.tsv' } }]);
+  expect(f.requests.filter(request => request.path === '/api/files/presign')).toEqual([expect.objectContaining({ surface: 'website', method: 'POST', body: { filename: 'staged.tsv', contentType: 'text/tab-separated-values', size: 15 }, team_id: teamId })]);
+  expect(f.requests.filter(request => request.path === '/api/files/complete')).toEqual([expect.objectContaining({ surface: 'website', method: 'POST', body: { key: 'uploads/team-fixture/id__staged.tsv' }, team_id: teamId })]);
   const draggedKey = await page.frameLocator('iframe').locator('.workspace-file-row').filter({ hasText: 'staged.tsv' }).evaluate(element => {
     const transfer = new DataTransfer();
     element.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));

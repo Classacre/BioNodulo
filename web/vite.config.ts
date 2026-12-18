@@ -1,8 +1,12 @@
-import { defineConfig } from 'vite';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 import { readFileSync } from 'fs';
 import { visualizer } from 'rollup-plugin-visualizer';
+
+// The payloads the editor exchanges with the backend and the website are
+// generated from the backend into the repository's contract/ folder.
+const contractDir = resolve(__dirname, '../contract');
 
 // Bundle-size analysis: run `npm run build:analyze` to emit `dist/stats.html`.
 // The visualizer plugin only loads when BIONODULO_ANALYZE=1 so regular builds
@@ -79,10 +83,13 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
+      '@bionodulo/contract': resolve(contractDir, 'index.ts'),
     },
   },
   server: {
     port: 5173,
+    // The dev server serves the contract from outside web/.
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), contractDir] },
     proxy: {
       '/api': 'http://127.0.0.1:8765',
       '/ws': {
