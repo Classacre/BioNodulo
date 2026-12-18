@@ -4,11 +4,12 @@
 // offers, once, to bring its workflows into the account. The record is read
 // here and never changed: it can hold the only copy of real work.
 
+import { isHostedEditorBuild } from '../../hostedBuild';
 import i18n from '../../i18n';
 import { getNotificationsSnapshot, subscribeNotifications, toast } from '../../state/notifications';
 import type { Workflow } from '../../types';
 import { readStoredLocalWorkflows } from './localWorkflowStore';
-import { isHostedEditorBuild, isSubstantiveDraft } from './openWorkflow';
+import { isSubstantiveDraft } from './openWorkflow';
 
 /** Set once the offer was taken or dismissed; it is not made again in this browser. */
 export const LOCAL_DRAFTS_IMPORTED_KEY = 'bionodulo.local.workflows.imported';

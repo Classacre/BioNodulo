@@ -33,6 +33,8 @@ draft is promoted, and on macOS and Linux where a check says so.
    settings were reset and that local execution had been on.
 10. Uninstall with "delete application data" unticked: `wsl -l -v` still lists
     `BioNodulo`. Reinstall, uninstall with it ticked: the distribution is gone.
+    (The installer is a 32-bit program and reaches `wsl.exe` through
+    `%WINDIR%\Sysnative`; this check and check 25 are what show that it does.)
 11. The installer's "already installed" page, run over an older version, says
     to choose "Do not uninstall" to keep local workflow results.
 12. With the editor open, end the backend's `python.exe` in Task Manager: within
@@ -50,12 +52,172 @@ draft is promoted, and on macOS and Linux where a check says so.
     Stop the program on 8188 and start again: no dialog, the editor is on
     8188 with the old draft. Once more with the program on 8188, choose "Try
     again", stop the program, choose "Try again" once more: the editor opens on
-    8188.
+    8188. (A fresh installation that finds 8188 taken shows no dialog and logs
+    no warning: the first free port simply becomes its home.)
 14. With the editor open, end `BioNodulo.exe` in Task Manager: no `python.exe`
     of the backend is left (natively). With local execution on, quit normally
     and check `wsl -d BioNodulo -- pgrep -af main.py` prints nothing.
 15. Maximize the window, quit, start again: the window appears maximized,
     without a flash of an empty or white window first.
+
+The checks from here on are about which page may call the shell ("IPC
+boundary" in `README.md`). Access control cannot be shown by unit tests, and a
+release build has no web inspector, so run 16 to 23 on a debug bundle of the
+same commit (`npm run tauri -- build --debug`, installed like a release;
+right-click, Inspect). In the editor's console start with
+`const { invoke } = window.__TAURI__.core`.
+
+16. The editor's nine commands answer: `await invoke("get_desktop_info")`
+    gives the version, `backendUrl`, `platform`, `localExecution` and
+    `address` (`port` equals `home_port` on the home address);
+    `await invoke("check_for_update")` gives `available` and `currentVersion`;
+    `await invoke("get_local_execution_status")` gives a `state`;
+    `await invoke("take_pending_deep_link")` gives `null`;
+    `await invoke("open_external", { url: "https://bionodulo.com" })` gives
+    `true` and opens the system browser, and with `url: "file:///C:/Windows"`
+    gives `false` and opens nothing. The remaining four are checks 18, 20, 21
+    and 22. A fetch error for `ipc.localhost` in the console before the first
+    answer is Tauri falling back to its other transport and is expected.
+17. Everything else is refused. Each of these rejects with a message that the
+    command is not allowed: `invoke("run_setup")`,
+    `invoke("reset_local_execution")`, `invoke("setup_local_execution")`,
+    `invoke("retry_start")`, `invoke("get_diagnostics")`,
+    `window.__TAURI__.event.listen("startup:progress", () => {})`,
+    `invoke("plugin:opener|open_path", { path: "C:\\Windows" })`. On the
+    error page (check 1) the inspector's `invoke("check_for_update")` and
+    `invoke("open_in_window", { url: "/", title: "x" })` reject, while the
+    page's own buttons work: checks 1 to 5, 8 and 9 passing on this build show
+    that the bundled pages kept their commands.
+18. Update. Needs a published release newer than the build under test.
+    `invoke("check_for_update")` gives `available: true` with its version
+    (once the editor shows the update notification, use that instead). Run
+    `addEventListener("bionodulo:update-progress", (e) => console.log(e.detail))`
+    and `invoke("request_update_install")`: a native dialog names the new
+    version and says that workflows running on this computer are stopped.
+    "Not now": the call answers `false` and nothing changes. Again, "Install
+    and restart": progress details are logged up to `finished: true`, the
+    backend stops (no backend `python.exe`; under WSL
+    `wsl -d BioNodulo -- pgrep -af main.py` prints nothing), Windows asks for
+    administrator rights, and the app comes back in the new version on the
+    same address with its drafts. With local execution on, `wsl -l -q` still
+    lists `BioNodulo` afterwards and an earlier local run is still in the Runs
+    panel: this is the in-app half of "First release after 0.1.1-alpha.10"
+    below. Once more, declining the administrator prompt: the app stays
+    closed and starts in the old version by hand.
+19. Deep links. In the editor run
+    `let n = 0; addEventListener("bionodulo:deep-link", () => n++)`, then open
+    `bionodulo://open?w=check-1` from the Run dialog (Windows), `xdg-open`
+    (Linux) or `open` (macOS): the window comes forward, `n` is 1 (not 2),
+    `await invoke("take_pending_deep_link")` gives the link and a second call
+    gives `null`. Open `bionodulo://other?x=1`: `n` stays 1, the call gives
+    `null`, `shell.log` says the link was dropped. Quit, open
+    `bionodulo://open?w=check-2` with the app closed: the app starts, and in
+    the editor the call gives that link once. With the error page showing
+    (check 1) open a third link, then Retry: the editor gets it. Once the
+    editor joins rooms through this, "Open in desktop" on the website's join
+    page joins exactly once, at a cold start and while running.
+20. Local execution page (Windows). `invoke("open_local_execution_setup")`
+    shows a native dialog; "Cancel" answers `false` and the editor stays.
+    "Open setup": the page "Local execution" shows the state, and the backend
+    is stopped (as in 18). "Back to the app" shows the loading page and then
+    the editor on the same address. Open it again: "Reinstall the engine" (or
+    "Set up") shows progress lines and comes back to the page; "Remove…"
+    shows a native dialog, "Keep" changes nothing, "Remove" takes
+    `BioNodulo` out of `wsl -l -q`, and "Back to the app" opens the editor
+    with local execution off. On macOS and Linux the command rejects with
+    "needs no setup".
+21. Windows of their own. In the console panel's Outputs tab open an image in
+    a window: an app window titled with the file name shows it. In that
+    window's inspector `window.__TAURI__.core.invoke("get_desktop_info")`
+    rejects. `invoke("open_in_window", { url: "https://example.org", title: "x" })`
+    in the editor rejects and opens nothing.
+22. `invoke("reveal_path", { path: "<run folder shown in the console header>" })`
+    opens the file manager with that folder selected, also with local
+    execution on (a `\\wsl.localhost\BioNodulo\...` folder). A path outside the
+    workspace (`C:\\Windows`, `/etc`) rejects with "outside the workspace"; a
+    script or program inside the workspace is selected, never started. On
+    Windows with local execution off, `\\\\no-such-host.invalid\\share\\x`
+    rejects the same way and at once, without the pause of a network lookup.
+23. Links to other sites (Help, Documentation; Release notes; the cloud
+    sign-in) open in the system browser and leave no extra app window behind,
+    on Windows, macOS and Linux.
+24. With local execution off but the `BioNodulo` distribution still registered
+    (switch `localExecution` to `false` in `bionodulo-settings.json`), make the
+    start fail (check 1) and choose "Run setup again": the wizard's first page
+    says that setup switches local execution back on.
+25. Installer and WSL. On a PC where `wsl --status` works, run the installer
+    and open its details: it says "WSL is already enabled." and shows no
+    message box about enabling WSL2. On a PC (or virtual machine) without WSL,
+    it enables WSL2 and asks for a restart.
+26. In an HTML report preview (a workflow whose output is an HTML report, opened
+    in the console panel's Outputs tab), inspect the preview's iframe and run
+    `window.__TAURI_INTERNALS__` and `window.__TAURI__` in its context: both
+    are `undefined`, so a report cannot call the shell.
+
+The checks from here on are about the environments the backend runs in
+("One environment, kept in step with the app" and "Local execution setup" in
+`README.md`). They need a network connection, and 27 to 31 need Windows with
+WSL2.
+
+27. Dependency sync after an upgrade. Install the previous release, start it
+    once, then install this build over it (with a dependency added or raised in
+    `pyproject.toml` since that release when there is one). The first start
+    shows "Updating components" under the first step of the loading page, with
+    installer lines in "Backend logs", and then opens the editor. The second
+    start does not show it. Do it once with local execution on and once with it
+    off; with it on, the 64 characters that
+    `wsl -d BioNodulo -- cat /opt/bionodulo/.bionodulo-stamp` prints start with
+    the 12 characters shown after "bundled" in the "deps:" line of "Copy
+    diagnostics" (check 3). Then disconnect the
+    network, delete the stamp file and start: the error page says the
+    components could not be updated and offers "Repair environment", which
+    works once the network is back.
+28. One environment. On a clean Windows PC with WSL2 working, run the wizard:
+    it shows "Setting up local execution" with a bar that moves through
+    download, import, Python and the engine, a headline that names the step, a
+    timer that keeps counting while log lines arrive, and apt and pip lines in
+    the log. Afterwards the app data folder (`%APPDATA%\com.bionodulo.desktop`)
+    has no `venv` folder and no `wsl\BioNodulo\rootfs.tar.gz`, and the app
+    starts with local execution on.
+29. Interrupted download. Start the wizard as in 28 and, while it downloads,
+    disconnect the network for a few seconds, then reconnect: the download
+    goes on from where it stopped (the megabytes in the headline do not start
+    at 0 again). Once more, quitting the app during the download: after the
+    next start setup continues from `rootfs.tar.gz.partial`. Replace that file
+    with a text file of a few bytes and start setup again: it downloads the
+    whole image and finishes.
+30. Low disk space. With less than 8 GB free on the drive of the app data
+    folder, setup stops before downloading with "Not enough free disk space for
+    local execution", naming the free and the needed space, and "Continue"
+    installs the app without local execution.
+31. Local execution that is not ready. With local execution on, remove the
+    engine (`wsl -d BioNodulo -- rm -rf /opt/bionodulo/venv`) and start the
+    app: the error page says local execution is not ready and offers "Open
+    local execution setup". That page says the engine is missing and offers
+    "Set up again" and "Remove…"; "Set up again" skips download and import,
+    keeps the workspace (`wsl -d BioNodulo -- ls /opt/bionodulo/workspace`) and
+    "Back to the app" opens the editor. Then choose "Remove…" there and "Back
+    to the app": the loading page shows "Setting up the Python environment…",
+    builds the `venv` folder that was not there, and the editor opens with
+    local execution off.
+32. A backend left behind under WSL. With local execution on and the editor
+    open, end `BioNodulo.exe` in Task Manager and start the app again at once:
+    no dialog about the port appears, `shell.log` says a backend left from an
+    earlier run was ended, and the editor opens on the same address with its
+    drafts.
+33. A reserved home port. As administrator run
+    `netsh int ipv4 add excludedportrange protocol=tcp startport=8188 numberofports=1`
+    (use the home port from `backend.json` if it is not 8188) and start the app
+    with local execution off: the dialog says Windows has reserved port 8188
+    and offers only "Continue on a temporary address"; `shell.log` says the
+    port is reserved by Windows. Remove the range again
+    (`netsh int ipv4 delete excludedportrange protocol=tcp startport=8188 numberofports=1`).
+34. Bytecode cache. After a start, `pycache` in the app data folder (with local
+    execution on: `wsl -d BioNodulo -- ls /opt/bionodulo/pycache`) holds
+    folders, and the install directory has gained no `__pycache__` folder.
+35. On macOS and Linux, make the start fail and succeed (checks 1 and 12): the
+    window moves between the editor (`http://127.0.0.1:<port>`) and the bundled
+    pages (`tauri://localhost/...`) in both directions.
 
 ## First release after 0.1.1-alpha.10
 
@@ -90,5 +252,8 @@ top:
 > `wsl --export BioNodulo bionodulo-backup.tar`.
 
 The in-app updater runs the installer with `/UPDATE`, which skips the old
-uninstaller; it must still be checked against this risk before it is switched
-on for users of these versions.
+uninstaller. No version up to 0.1.1-alpha.10 can start an in-app update: its
+editor is refused every shell command, so those users upgrade by hand, as
+above. The first in-app update is from the first release with the IPC
+boundary to the one after it, and check 18 of "Every release" covers it: it
+must show that the distribution and the local results survive the update.

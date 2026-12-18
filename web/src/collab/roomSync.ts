@@ -1,5 +1,6 @@
 import type * as Y from 'yjs';
-import { rowToWorkflow, type WorkflowRow } from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
+import { rowToWorkflow } from '../api/website';
 import type { WorkflowDocuments } from '../features/workflow/documents';
 import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { logError } from '../state/logging';

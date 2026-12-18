@@ -1,123 +1,36 @@
+import {
+  COUNT_NAME_ENDINGS,
+  KEY_DATA_FOLLOWERS,
+  KEY_DATA_WORDS,
+  KEY_OWNER_WORDS,
+  MEMBER_LIST_NAMES,
+  ORDINARY_PLURALS,
+  PASS_COUNT_WORDS,
+  SECRET_KEY_ENDINGS,
+  SECRET_KEY_PLURAL_WORDS,
+  SECRET_KEY_WORDS,
+  SECRET_KIND_FOLLOWERS,
+  STORED_SECRET_NAME_PARAMETERS,
+  STORED_SECRET_NAME_PATTERN,
+  TOKEN_COUNT_WORDS,
+  TOKEN_CREDENTIAL_WORDS,
+  TOKENS_COUNT_WORDS,
+} from '@bionodulo/contract';
+
 const REDACTED = '***';
 
-// One rule with the backend (bionodulo/core/credentials.py is_secret_key),
-// published through the contract: bionodulo/contract/secret_keys.py spells it
-// out and contract/index.ts carries these lists, which src/test/redaction.test.ts
-// compares with the copy here, together with the contract's shared examples.
+// One rule with the backend (bionodulo/core/credentials.py is_secret_key). The
+// rule is bionodulo/contract/secret_keys.py; its word lists come from the
+// contract (contract/index.ts says what each one is for), and the shared
+// examples there are checked against this code in src/test/redaction.test.ts.
 // Names are split into words, so "keyword", "monkey" or "sort_keys" stay
 // visible while "api_keys", "aws_keys", "credentials" or "refreshTokens" are
 // masked; a count such as "maxTokens" or "key_count" is not a secret, nor is
 // a key that selects a column ("sort_key", "key_col") or a word that names a
 // kind of secret ("auth_mode", "token_type", "secret_name").
-export const SECRET_KEY_WORDS = [
-  'apikey',
-  'api_key',
-  'authorization',
-  'auth',
-  'bearer',
-  'client_secret',
-  'cookie',
-  'credential',
-  'dsn',
-  'key',
-  'passkey',
-  'passphrase',
-  'passwd',
-  'password',
-  'pwd',
-  'secret',
-  'token',
-] as const;
 
-// The plural of every one-word secret word but "key" and "token": a secret
-// wherever it stands in the name (credentials_json, secrets_dict, a Docker
-// config's "auths"). "keys" and "tokens" are everyday words.
-export const SECRET_KEY_PLURAL_WORDS = [
-  'apikeys', 'authorizations', 'auths', 'bearers', 'cookies', 'credentials', 'dsns', 'passkeys', 'passphrases',
-  'passwds', 'passwords', 'pwds', 'secrets',
-] as const;
-
-// Run-together spellings such as "accesstoken" or "openaiapikey" are matched
-// by their ending, also in the plural. Bare "key" and "auth" are left out:
-// "monkey", "oauth" and "sort_keys" are not secrets. An address that carries
-// its own login is a secret by its ending (webhook_url, database_url, sas_url).
-export const SECRET_KEY_ENDINGS = [
-  'accesskey', 'accesstoken', 'accountkey', 'apikey', 'authkey', 'authtoken', 'bearerkey', 'clientkey',
-  'connectionstring', 'connstr', 'cookie', 'credential', 'databaseurl', 'dburl', 'encryptionkey', 'idkey',
-  'masterkey', 'passkey', 'passphrase', 'password', 'privatekey', 'refreshkey', 'refreshtoken', 'sasurl', 'secret',
-  'secretkey', 'sessionkey', 'signedurl', 'signingkey', 'sshkey', 'token', 'webhook', 'webhookurl',
-] as const;
-
-// A name of two or more words that ends in one of these is a number
-// (key_count, token_counts); a name that is only one of the second list is
-// everyday data (the column names of a table, the words of a text).
-export const COUNT_NAME_ENDINGS = ['count', 'counts'] as const;
-
-// Providers and kinds of credential whose "key" or "keys" is a secret
-// (aws_keys, openai_keys, githubkeys); one of them anywhere in the name keeps
-// a key a secret next to a data word (aws_sort_key).
-export const KEY_OWNER_WORDS = [
-  'access', 'account', 'anthropic', 'api', 'auth', 'aws', 'azure', 'bearer', 'client', 'deploy', 'encryption', 'gcp',
-  'github', 'gitlab', 'google', 'gpg', 'hf', 'hmac', 'huggingface', 'jwt', 'license', 'llm', 'master', 'ncbi', 'nim',
-  'nvidia', 'oauth', 'openai', 'openrouter', 'pgp', 'private', 'refresh', 'secret', 'service', 'session', 'signing',
-  'slack', 'ssh', 'ssl', 'stripe', 'tls',
-] as const;
-
-// A "key" after a word of the first list or before a word of the second
-// names a column, a field or a name (sort_key, cell_type_key, key_col,
-// key_column_a), not a secret.
-export const KEY_DATA_WORDS = [
-  'accumulator', 'annotate', 'batch', 'cache', 'cluster', 'condition', 'groupby', 'header', 'index', 'join', 'label',
-  'labels', 'layer', 'obs', 'sample', 'sort', 'spatial', 'target', 'type',
-] as const;
-
-export const KEY_DATA_FOLLOWERS = ['capt', 'col', 'column', 'columns', 'field', 'fields', 'miss', 'name'] as const;
-
-// A secret word that is no key, before one of these, names the kind of a
-// secret or the name it is stored under (auth_mode, token_type, secret_name).
-export const SECRET_KIND_FOLLOWERS = ['kind', 'method', 'mode', 'name', 'scheme', 'type'] as const;
-
-// Values that hold name-value members (request headers, URL query
-// parameters): a member whose name is a secret is masked, one by one in JSON
-// text, and the whole text when it is other text that names one.
-export const MEMBER_LIST_NAMES = ['headers', 'query_parameters', 'query_params', 'query_string'] as const;
-
-// Node parameters that hold the name a secret is stored under (the
-// Notification node's secret_key): shown in a node when the value is a name.
-export const STORED_SECRET_NAME_PARAMETERS: Readonly<Record<string, readonly string[]>> = {
-  notification: ['secret_key'],
-};
-export const STORED_SECRET_NAME_PATTERN = '[A-Za-z][A-Za-z0-9_.-]{0,127}';
-
-export const ORDINARY_PLURALS = ['keys', 'tokens'] as const;
-
-// A token count is not a secret: "token" or "tokens" with a word of the first
-// list (max_token, tokens_used), or "tokens" with a word of the second
-// (prompt_tokens, tokens_per_second), unless a credential word is there too
-// (refresh_token_used, input_access_token, keys_token_max, max_client_tokens),
-// a word that ends like a secret (max_tokens_privatekey) or a password "pass"
-// (used_pass_token).
-export const TOKEN_COUNT_WORDS = [
-  'budget', 'count', 'limit', 'max', 'min', 'num', 'number', 'rate', 'remaining', 'total', 'usage', 'used',
-] as const;
-
-export const TOKENS_COUNT_WORDS = [
-  'cached', 'completion', 'context', 'continuation', 'input', 'output', 'per', 'prompt', 'reasoning',
-] as const;
-
-export const TOKEN_CREDENTIAL_WORDS = [
-  'access', 'account', 'api', 'client', 'encryption', 'id', 'master', 'oauth', 'private', 'refresh', 'session',
-  'signing',
-] as const;
-
-// A last word "pass" is a password (db_pass, smtpPass) unless one of these
-// counts, orders or names the passes in front of it (two_pass, qc_pass).
-export const PASS_COUNT_WORDS = [
-  'all', 'any', 'band', 'by', 'count', 'double', 'dual', 'each', 'filter', 'first', 'hard', 'high', 'last', 'low',
-  'max', 'min', 'multi', 'n', 'next', 'notch', 'num', 'number', 'one', 'per', 'prev', 'qc', 'second', 'single',
-  'soft', 'tag', 'third', 'three', 'total', 'two',
-] as const;
-
+// Node parameters, by node type, that hold the name a secret is stored under.
+const STORED_SECRET_NAMES: Readonly<Record<string, readonly string[]>> = STORED_SECRET_NAME_PARAMETERS;
 const SECRET_KEY_WORD_SET: ReadonlySet<string> = new Set(SECRET_KEY_WORDS);
 const SECRET_WORDS: ReadonlySet<string> = new Set([...SECRET_KEY_WORDS, ...SECRET_KEY_PLURAL_WORDS]);
 const TOKEN_WORDS: ReadonlySet<string> = new Set(['token', 'tokens']);
@@ -252,8 +165,8 @@ export function redactSecrets(value: unknown, parentKey: unknown = ''): unknown 
     const params = record.params;
     // An own entry only: a type such as "constructor" must not read a member of Object.prototype.
     const stored = typeof record.type === 'string' && params && typeof params === 'object' && !Array.isArray(params)
-      && Object.prototype.hasOwnProperty.call(STORED_SECRET_NAME_PARAMETERS, record.type)
-      ? STORED_SECRET_NAME_PARAMETERS[record.type] : [];
+      && Object.prototype.hasOwnProperty.call(STORED_SECRET_NAMES, record.type)
+      ? STORED_SECRET_NAMES[record.type] : [];
     const redactParams = (entries: Record<string, unknown>) => Object.fromEntries(Object.entries(entries).map(
       ([name, param]) => [name, stored.includes(name) && isStoredSecretName(param) ? param : redactSecrets(param, name)],
     ));

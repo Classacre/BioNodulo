@@ -23,6 +23,9 @@ export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt 
   current: RefObject<OpenWorkflow[]>;
   adopt: (remote: OpenWorkflow, revision: string) => void;
 }): void {
+  // A paid run's review checks the revision of its tab in the same store.
+  useEffect(() => getMcpRuntime()?.readTabRevisions(id => queue.revision(id)), [queue]);
+
   useEffect(() => {
     const runtime = getMcpRuntime();
     const id = activeId;
@@ -31,13 +34,13 @@ export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt 
     let stopped = false, pending = false;
     const poll = async () => {
       if (stopped || pending || document.visibilityState === 'hidden') return;
-      const baseline = runtime.revisions.get(id);
+      const baseline = queue.revision(id);
       if (!baseline) return;
       pending = true;
       try {
         // Not the host's get_workflow: it masks the secrets, and the tab would save the masks over them.
         const row = await runtime.readWorkflow(id);
-        if (stopped || !queue.alive() || runtime.teamId !== teamId || runtime.revisions.get(id) !== baseline
+        if (stopped || !queue.alive() || runtime.teamId !== teamId || queue.revision(id) !== baseline
           || row.updatedAt === baseline || Date.parse(row.updatedAt || '') < Date.parse(baseline)) return;
         const open = current.current.find(wf => wf.id === id);
         if (!open) return;
@@ -46,7 +49,6 @@ export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt 
           queue.meetNewerRow(open, rowToWorkflow(row), row.updatedAt);
           return;
         }
-        runtime.acceptRevision(id, row.updatedAt);
         adopt(normalizeWorkflow(rowToWorkflow(row)), row.updatedAt);
       } catch (error) {
         logError('mcp.workflow.poll', error);

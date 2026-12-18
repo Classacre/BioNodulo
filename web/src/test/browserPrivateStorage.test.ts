@@ -3,7 +3,7 @@ import { browserStorageKey, resolveBrowserStorageScope } from '../utils/browserS
 import { clearRecentWorkflows, getRecentWorkflows, refreshRecentThumbnail, rememberRecentWorkflow, setRecentTags } from '../state/recentWorkflows';
 import { deleteWorkflowSnippet, listWorkflowSnippets, saveWorkflowSnippet } from '../state/workflowSnippets';
 
-const local = resolveBrowserStorageScope({ editorMode: false, cloudMode: false });
+const local = resolveBrowserStorageScope({ editorMode: false });
 const cloud = (user = 'user-a', team = 'team-a') => resolveBrowserStorageScope({ editorMode: true, user: { id: user }, team: { id: team } });
 
 describe('private browser storage ownership', () => {

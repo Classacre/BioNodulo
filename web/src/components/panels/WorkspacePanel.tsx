@@ -11,8 +11,9 @@ import { logError } from '../../state/logging';
 import { useSetting } from '../../settings/store';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
-import { call, listCloudFiles, type CloudFile } from '../../api/website';
-import { startCloudDownload, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud } from '../../api/cloudFiles';
+import type { CloudFile } from '@bionodulo/contract';
+import { listCloudFiles } from '../../api/website';
+import { finishUpload, startCloudDownload, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud } from '../../api/cloudFiles';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
 import '../../i18n/locales/en-surfaces/workspace';
@@ -23,11 +24,6 @@ interface FileEntry {
   type: 'file' | 'directory';
   size?: number;
 }
-interface WorkspaceCloudFile extends CloudFile {
-  source?: string;
-  verificationPending?: boolean;
-}
-
 interface WorkspacePanelProps {
   onClose: () => void;
   onOpenSettings?: () => void;
@@ -80,7 +76,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const cloudOnly = Boolean(runtime || cloudConfig?.editorMode);
   const cloudAvailable = cloudOnly || Boolean(authUser) || Boolean(cloudConfig?.user);
   const [tab, setTab] = useState<'local' | 'cloud'>(() => cloudOnly ? 'cloud' : 'local');
-  const [cloudFiles, setCloudFiles] = useState<WorkspaceCloudFile[]>([]);
+  const [cloudFiles, setCloudFiles] = useState<CloudFile[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -166,21 +162,18 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     }
   }, [runtime, cloudOnly, cloudAllowed]);
 
-  const verifyPendingUpload = useCallback(async (file: WorkspaceCloudFile) => {
+  const verifyPendingUpload = useCallback(async (file: CloudFile) => {
     if (!alive.current || !cloudAllowed) return;
     setCloudError('');
     try {
-      if (runtime) await runtime.host.tool('complete_upload', {
-        ...(runtime.teamId ? { team_id: runtime.teamId } : {}), key: file.key,
-      });
-      else await call('/files/complete', { method: 'POST', body: JSON.stringify({ key: file.key }) });
+      await finishUpload(file.key);
       if (alive.current) await loadCloudFiles();
     } catch (err) {
       if (!alive.current) return;
       logError('workspace.cloud.verify', err);
       setCloudError(err instanceof Error ? err.message : 'Could not verify the upload.');
     }
-  }, [runtime, loadCloudFiles, cloudAllowed]);
+  }, [loadCloudFiles, cloudAllowed]);
 
   // Read a local workspace file's raw bytes and upload it to cloud storage.
   const sendToCloud = useCallback(async (file: FileEntry) => {
@@ -203,7 +196,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     ] });
   }, [cloudAvailable, cloudAllowed, t, sendToCloud]);
 
-  const openCloudMenu = useCallback((e: React.MouseEvent, file: WorkspaceCloudFile) => {
+  const openCloudMenu = useCallback((e: React.MouseEvent, file: CloudFile) => {
     if (!alive.current || !cloudAllowed) return;
     e.preventDefault();
     setMenu({ x: e.clientX, y: e.clientY, items: file.verificationPending ? [

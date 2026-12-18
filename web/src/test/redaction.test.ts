@@ -1,25 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import * as contract from '../../../contract/index';
+import * as contract from '@bionodulo/contract';
 import { contextDraft } from '../mcp/context';
-import {
-  COUNT_NAME_ENDINGS,
-  KEY_DATA_FOLLOWERS,
-  KEY_DATA_WORDS,
-  KEY_OWNER_WORDS,
-  MEMBER_LIST_NAMES,
-  ORDINARY_PLURALS,
-  PASS_COUNT_WORDS,
-  redactSecrets,
-  SECRET_KEY_ENDINGS,
-  SECRET_KEY_PLURAL_WORDS,
-  SECRET_KEY_WORDS,
-  SECRET_KIND_FOLLOWERS,
-  STORED_SECRET_NAME_PARAMETERS,
-  STORED_SECRET_NAME_PATTERN,
-  TOKEN_COUNT_WORDS,
-  TOKEN_CREDENTIAL_WORDS,
-  TOKENS_COUNT_WORDS,
-} from '../utils/redaction';
+import { redactSecrets } from '../utils/redaction';
 
 describe('frontend redaction helpers', () => {
   it('masks nested secret-like values before browser rendering', () => {
@@ -122,25 +104,6 @@ describe('frontend redaction helpers', () => {
 describe('the contract secret-key rule', () => {
   const masked = (key: string) => (redactSecrets({ [key]: 'hidden' }) as Record<string, unknown>)[key] === '***';
 
-  it('uses the word lists the contract publishes', () => {
-    expect(SECRET_KEY_WORDS).toEqual(contract.SECRET_KEY_WORDS);
-    expect(SECRET_KEY_PLURAL_WORDS).toEqual(contract.SECRET_KEY_PLURAL_WORDS);
-    expect(SECRET_KEY_ENDINGS).toEqual(contract.SECRET_KEY_ENDINGS);
-    expect(TOKEN_COUNT_WORDS).toEqual(contract.TOKEN_COUNT_WORDS);
-    expect(TOKENS_COUNT_WORDS).toEqual(contract.TOKENS_COUNT_WORDS);
-    expect(TOKEN_CREDENTIAL_WORDS).toEqual(contract.TOKEN_CREDENTIAL_WORDS);
-    expect(COUNT_NAME_ENDINGS).toEqual(contract.COUNT_NAME_ENDINGS);
-    expect(ORDINARY_PLURALS).toEqual(contract.ORDINARY_PLURALS);
-    expect(PASS_COUNT_WORDS).toEqual(contract.PASS_COUNT_WORDS);
-    expect(KEY_OWNER_WORDS).toEqual(contract.KEY_OWNER_WORDS);
-    expect(KEY_DATA_WORDS).toEqual(contract.KEY_DATA_WORDS);
-    expect(KEY_DATA_FOLLOWERS).toEqual(contract.KEY_DATA_FOLLOWERS);
-    expect(SECRET_KIND_FOLLOWERS).toEqual(contract.SECRET_KIND_FOLLOWERS);
-    expect(MEMBER_LIST_NAMES).toEqual(contract.MEMBER_LIST_NAMES);
-    expect(STORED_SECRET_NAME_PARAMETERS).toEqual(contract.STORED_SECRET_NAME_PARAMETERS);
-    expect(STORED_SECRET_NAME_PATTERN).toEqual(contract.STORED_SECRET_NAME_PATTERN);
-  });
-
   it('masks addresses that carry their own login and the credential words of common tools', () => {
     for (const key of [
       'webhook_url', 'webhookUrl', 'slack_webhook', 'pwd', 'db_pwd', 'dsn', 'database_url', 'connection_string',
@@ -154,7 +117,7 @@ describe('the contract secret-key rule', () => {
   });
 
   it('reads a secret word before a kind word as the kind or the name of a secret', () => {
-    for (const follower of SECRET_KIND_FOLLOWERS) {
+    for (const follower of contract.SECRET_KIND_FOLLOWERS) {
       for (const word of ['auth', 'token', 'secret', 'password', 'credential']) {
         expect(masked(`${word}_${follower}`), `${word}_${follower}`).toBe(false);
         expect(masked(`${word}_${follower}_password`), `${word}_${follower}_password`).toBe(true);
@@ -214,6 +177,21 @@ describe('the contract secret-key rule', () => {
       expect(JSON.stringify(contextDraft({ workflow: { nodes: [node] } }))).not.toContain('hidden-');
     });
 
+  it('hands an MCP host every shared secret example masked and every other example as it is', () => {
+    const params = (names: readonly string[]) => Object.fromEntries(names.map((name, index) => [name, `value-${index}`]));
+    const secret = params(contract.SECRET_KEY_EXAMPLES.secret);
+    const shown = params(contract.SECRET_KEY_EXAMPLES.not_secret);
+    const draft = contextDraft({ workflow: { nodes: [{ id: 'n', type: 'other', params: { ...secret, ...shown } }] } }) as {
+      workflow: { nodes: { params: Record<string, unknown> }[] };
+    };
+    const handed = draft.workflow.nodes[0].params;
+    for (const name of ['pass', 'passphrase', 'credentials', 'secrets', 'passwords']) {
+      expect(contract.SECRET_KEY_EXAMPLES.secret, name).toContain(name);
+    }
+    for (const name of Object.keys(secret)) expect(handed[name], name).toBe('***');
+    for (const [name, value] of Object.entries(shown)) expect(handed[name], name).toBe(value);
+  });
+
   it('hands an MCP host a workflow with its secrets masked and its addresses readable', () => {
     const draft = contextDraft({ workflow: { nodes: [
       { id: 'n', type: 'notification', params: { webhook_url: 'https://hooks.slack.com/services/T/B/hidden-8',
@@ -245,7 +223,7 @@ describe('the contract secret-key rule', () => {
   });
 
   it('reads a key next to a data word as a column, a field or a name', () => {
-    for (const data of KEY_DATA_WORDS) {
+    for (const data of contract.KEY_DATA_WORDS) {
       for (const key of [`${data}_key`, `${data}Key`, `${data}_key`.toUpperCase(), `${data}-key`]) {
         expect(masked(key), key).toBe(false);
       }
@@ -253,7 +231,7 @@ describe('the contract secret-key rule', () => {
         expect(masked(key), key).toBe(true);
       }
     }
-    for (const follower of KEY_DATA_FOLLOWERS) {
+    for (const follower of contract.KEY_DATA_FOLLOWERS) {
       expect(masked(`key_${follower}`), `key_${follower}`).toBe(false);
       expect(masked(`api_key_${follower}`), `api_key_${follower}`).toBe(true);
       expect(masked(`key_${follower}_secret`), `key_${follower}_secret`).toBe(true);
@@ -293,10 +271,10 @@ describe('the contract secret-key rule', () => {
   });
 
   it('keeps a token a credential when a credential word is in the name', () => {
-    const singular = SECRET_KEY_WORDS.filter(word => word !== 'token' && !word.includes('_'));
-    const credentials = [...singular, ...singular.map(word => `${word}s`), ...TOKEN_CREDENTIAL_WORDS];
+    const singular = contract.SECRET_KEY_WORDS.filter(word => word !== 'token' && !word.includes('_'));
+    const credentials = [...singular, ...singular.map(word => `${word}s`), ...contract.TOKEN_CREDENTIAL_WORDS];
     for (const credential of credentials) {
-      for (const count of [...TOKEN_COUNT_WORDS, ...TOKENS_COUNT_WORDS]) {
+      for (const count of [...contract.TOKEN_COUNT_WORDS, ...contract.TOKENS_COUNT_WORDS]) {
         expect(masked(`${credential}_${count}_tokens`), `${credential}_${count}_tokens`).toBe(true);
         expect(masked(`${count}_${credential}_token`), `${count}_${credential}_token`).toBe(true);
       }
@@ -304,13 +282,13 @@ describe('the contract secret-key rule', () => {
   });
 
   it('reads a name that ends in count as a number and an everyday plural alone as data', () => {
-    for (const ending of COUNT_NAME_ENDINGS) {
+    for (const ending of contract.COUNT_NAME_ENDINGS) {
       for (const key of [`key_${ending}`, `secret_${ending}`, `session_token_${ending}`, `api_key_${ending}`]) {
         expect(masked(key), key).toBe(false);
       }
       expect(masked(`${ending}_api_key`)).toBe(true);
     }
-    for (const word of ORDINARY_PLURALS) {
+    for (const word of contract.ORDINARY_PLURALS) {
       expect(masked(word)).toBe(false);
       expect(masked(`api_${word}`)).toBe(true);
     }

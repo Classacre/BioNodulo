@@ -22,7 +22,8 @@ vi.mock('../api/website', async importOriginal => ({
 }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
-import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
+import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import { cloudDraftsKey, CloudSaveQueue, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
 import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, type OpenWorkflow } from '../features/workflow/openWorkflow';
@@ -108,8 +109,8 @@ function fakeWebsite(initial: OpenWorkflow | null) {
 }
 
 const signedOut = {
-  cloudMode: false, editorMode: true, user: null, team: null,
-  plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+  editorMode: true, user: null, team: null,
+  accountUrl: null, clerkPublishableKey: null, oauth: null,
 };
 const accountA = { user: { id: 'user-a', name: 'A', email: 'a@example.test' }, team: { id: 'team-a', name: 'A' } };
 
@@ -326,7 +327,7 @@ describe('the workflow a signed-in share-link guest follows', () => {
     const { store, wrapper } = editorStore(true);
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
     };
     store.set(cloudInviteSessionAtom, invite);
     const { result } = renderHook(() => useWorkflow(), { wrapper });
@@ -353,7 +354,7 @@ describe('the workflow a share-link guest follows, when the guest signs in', () 
     const { store, wrapper } = editorStore(false);
     const invite: CloudInviteSession = {
       workflowId: 'shared-by-another-team', member: false, role: 'editor', identity: { name: 'Guest', kind: 'guest' },
-      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, runToken: null, name: 'Guest',
+      room: 'room', roomToken: 'token', roomHost: null, roomExpiresAt: null, renewalToken: null, name: 'Guest',
     };
     store.set(cloudInviteSessionAtom, invite);
     const { result } = renderHook(() => useWorkflow(), { wrapper });

@@ -1,6 +1,6 @@
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CloudRunSnapshot } from '../api/website';
+import type { RunSnapshot } from '@bionodulo/contract';
 import { PROGRESS_DELAY_MS, runFeedback, runToastId, type RunFeedbackHost } from '../features/runFeedback/runFeedback';
 import { createCloudRunPoller } from '../features/runs/pollCloudRun';
 import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
@@ -21,7 +21,7 @@ vi.mock('../api/website', async importOriginal => ({
 const store = getDefaultStore();
 const now = Date.parse('2026-11-19T10:00:00Z');
 
-function snapshot(runId: string, patch: Partial<CloudRunSnapshot> = {}): CloudRunSnapshot {
+function snapshot(runId: string, patch: Partial<RunSnapshot> = {}): RunSnapshot {
   return {
     id: runId, workflowId: 'wf-cloud', status: 'queued', logs: '',
     workflowContext: { schemaVersion: 1, workflowName: 'Cloud QC', executionNodeIds: ['reads', 'qc'] },

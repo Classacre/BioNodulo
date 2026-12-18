@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import type { MeTeam } from '@bionodulo/contract';
 import type { AuthUser } from '../auth/authStorage';
 import type { ComputeSpec } from '../utils/computeSpec';
 
@@ -7,16 +8,22 @@ export const authUserAtom = atom<AuthUser | null>(null);
 export const requestedWorkflowIdAtom = atom<string | null>(null);
 export const showAuthDialogAtom = atom(false);
 
-/** Runtime config served by the backend's `/api/config` (cloud-launch info). */
+/**
+ * The editor's runtime configuration: from the build in the hosted editor
+ * (boot.ts), from the MCP host inside one, else from the backend's /api/config.
+ * Keys it does not know (an older backend sends some) are ignored.
+ */
 export interface CloudConfig {
-  cloudMode: boolean;
   /** Shared stateless editor backend: persist workflows to the website DB and
    *  submit runs to the cloud Batch runner (no in-session execution). */
   editorMode: boolean;
+  /**
+   * The signed-in cloud account and its team, as the website's /api/me (or
+   * the MCP host) reports them; null until read, and in a desktop app, which
+   * asks the website when it needs them.
+   */
   user: { id: string; name: string; email: string; clerkUserId?: string } | null;
-  team: { id: string; name: string; clerkOrgId?: string | null } | null;
-  plan: string | null;
-  credits: { remaining: number | null; total: number | null } | null;
+  team: MeTeam | null;
   accountUrl: string | null;
   clerkPublishableKey: string | null;
   /** Clerk OAuth application (public client) for desktop Authorization Code +

@@ -51,7 +51,7 @@ async function renderModal() {
   await setLanguage('en');
   const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
   const store = createStore();
-  store.set(cloudConfigAtom, { editorMode: false, cloudMode: false } as CloudConfig);
+  store.set(cloudConfigAtom, { editorMode: false } as CloudConfig);
   return render(
     <Provider store={store}>
       <AIWorkflowModal workflow={workflow} onClose={() => undefined} onApplyWorkflow={() => undefined} />

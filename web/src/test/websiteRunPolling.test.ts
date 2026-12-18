@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CLOUD_RUN_SNAPSHOT_TIMEOUT_MS, CloudRunPollingError, configureWebsiteApi, getCloudRunForPolling } from '../api/website';
+import { CLOUD_RUN_SNAPSHOT_TIMEOUT_MS, CloudRunPollingError, getCloudRunForPolling } from '../api/website';
+import { configureWebsiteApi } from '../api/session';
 
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => undefined }));
 

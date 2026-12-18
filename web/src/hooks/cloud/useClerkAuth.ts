@@ -1,15 +1,14 @@
-// Optional Clerk sign-in for self-host / local mode.
+// Optional Clerk sign-in: the hosted editor keeps its website session fresh
+// with it, and a self-hosted app may sign in with it.
 //
-// Gating (all decided from `/api/config`, fetched by useCloudConfig):
-//   - cloudMode === true            -> do nothing. The injected identity is
-//                                      already adopted by useCloudConfig.
+// Gating (decided from the runtime configuration, see useCloudConfig):
 //   - clerkPublishableKey present   -> lazy-load @clerk/clerk-js, initialise it
-//     and not cloudMode               with that key, and expose signIn/signOut.
+//                                      with that key, and expose signIn/signOut.
 //                                      On an active Clerk session the session
 //                                      JWT is pulled and stored via the app's
 //                                      setToken() so api/client.ts sends it; the
 //                                      Clerk user populates authUserAtom.
-//   - no key & not cloudMode        -> no-op. The app stays fully usable with no
+//   - no key                        -> no-op. The app stays fully usable with no
 //                                      login (this hook never touches Clerk).
 //
 // Clerk is only imported when a publishable key is present, so the SDK is never
@@ -72,11 +71,9 @@ export function useClerkAuth(
   const [clerkSignedIn, setClerkSignedIn] = useState(false);
 
   const publishableKey = cloudConfig?.clerkPublishableKey ?? null;
-  // cloudMode auto-login is handled elsewhere; never run Clerk there.
-  const active = Boolean(publishableKey) && !cloudConfig?.cloudMode;
 
   useEffect(() => {
-    if (!active || !publishableKey) return;
+    if (!publishableKey) return;
     let cancelled = false;
     let refreshTimer: ReturnType<typeof setInterval> | null = null;
     let unsubscribe: (() => void) | null = null;
@@ -239,8 +236,8 @@ export function useClerkAuth(
       clerkRef.current = null;
       if (invalidateRef.current === invalidate) invalidateRef.current = null;
     };
-    // publishableKey/active fully determine the effect.
-  }, [active, publishableKey, setAuthUserAtom]);
+    // The publishable key fully determines the effect.
+  }, [publishableKey, setAuthUserAtom]);
 
   const openSignIn = () => {
     clerkRef.current?.openSignIn();

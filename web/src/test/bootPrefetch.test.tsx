@@ -34,7 +34,7 @@ describe('start-up requests', () => {
   });
 
   it('hands the configuration request over once, then asks afresh', async () => {
-    const config = { cloudMode: false, editorMode: false };
+    const config = { editorMode: false };
     vi.mocked(apiGet).mockResolvedValueOnce(catalogue).mockResolvedValueOnce(config).mockResolvedValueOnce({ ...config, fresh: true });
     const { boot, takeCloudConfigRequest } = await import('../boot');
     boot();
