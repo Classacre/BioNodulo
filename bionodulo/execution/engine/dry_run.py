@@ -25,7 +25,7 @@ from bionodulo.execution.engine.plan import (
     PlanError,
     body_nodes_in_workflow_order,
     body_order,
-    body_result_source,
+    body_sinks,
     build_execution_plan,
     loop_body_edge_map,
     try_catch_branch_edge_map,
@@ -580,9 +580,9 @@ async def preview_run(
                 ]
                 if returning:
                     break
-            last_step = body_result_source(order, plan.edges)
-            if not returning and last_step is not None:
-                returning = [(last_step, None)]
+            sinks = body_sinks(order, plan.edges)
+            if not returning and sinks:
+                returning = [(sinks[-1], None)]
             # A last step that is bypassed and fills none of its outputs has
             # nothing to hand back either.
             fills_nothing = {

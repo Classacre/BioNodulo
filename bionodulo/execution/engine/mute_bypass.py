@@ -245,6 +245,7 @@ def skip_decision(
     all_nodes: dict[str, dict[str, Any]],
     edges: list[dict[str, Any]],
     _within: frozenset[str] = frozenset(),
+    withheld: dict[str, list[str]] | None = None,
 ) -> dict[str, Any] | None:
     """Return why a node does not run, or ``None`` when it does.
 
@@ -259,7 +260,10 @@ def skip_decision(
 
     The returned record is the node's result. For a skipped control node
     it also lists, under ``body``, the records of the body nodes that are
-    the reason.
+    the reason. Of several connections that carry nothing, the one named
+    is one a mute or a bypass emptied, when there is one: *withheld* holds
+    the outputs a subgraph, a loop or a try/catch node left empty for that
+    reason, which the node itself does not show.
     """
     if node_flag(node, "muted"):
         return {"status": "muted"}
@@ -268,14 +272,23 @@ def skip_decision(
     def emptied(source: str, port: Any) -> bool:
         return emptied_by_mute_or_bypass(
             registry,
-            source, port, edge_map, skipped_nodes, node_inactive_outputs, all_nodes, edges, _within, frozenset({node_id})
+            source,
+            port,
+            edge_map,
+            skipped_nodes,
+            node_inactive_outputs,
+            all_nodes,
+            edges,
+            _within,
+            frozenset({node_id}),
+            withheld,
         )
 
     upstream = inactive_upstream(node_id, edge_map, skipped_nodes, node_inactive_outputs, node_class, emptied)
     if upstream is None:
         upstream, body = unfed_body_result(
             registry,
-            node_id, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, _within
+            node_id, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, _within, withheld=withheld
         )
     if upstream is None:
         return None
@@ -295,6 +308,7 @@ def unfed_body_result(
     edges: list[dict[str, Any]],
     within: frozenset[str] = frozenset(),
     branch: str = "try",
+    withheld: dict[str, list[str]] | None = None,
 ) -> tuple[dict[str, str] | None, dict[str, dict[str, Any]]]:
     """Find the connection that shows a control node's body has nothing to run.
 
@@ -334,7 +348,7 @@ def unfed_body_result(
     within = within | {control_node_id}
     judged = judge_body(
         registry,
-        body_nodes, body_edge_map, order, skipped_nodes, node_inactive_outputs, all_nodes, edges, within
+        body_nodes, body_edge_map, order, skipped_nodes, node_inactive_outputs, all_nodes, edges, within, withheld
     )
     if not judged.records or any(
         node_id not in judged.not_running and node_id not in judged.fills_nothing for node_id in order
@@ -360,6 +374,7 @@ def unfed_body_result(
                 edges,
                 within,
                 frozenset(),
+                withheld,
             )
         ),
         sinks[-1],
@@ -377,6 +392,7 @@ def judge_body(
     all_nodes: dict[str, dict[str, Any]],
     edges: list[dict[str, Any]],
     within: frozenset[str],
+    withheld: dict[str, list[str]] | None = None,
 ) -> BodyJudgement:
     """Decide for a body, before it starts, what is the same in every iteration.
 
@@ -406,6 +422,7 @@ def judge_body(
             all_nodes,
             edges,
             within,
+            withheld,
         )
         if decision is not None:
             judged.records[body_node_id] = decision
@@ -442,13 +459,16 @@ def emptied_by_mute_or_bypass(
     edges: list[dict[str, Any]],
     within: frozenset[str],
     seen: frozenset[str],
+    withheld: dict[str, list[str]] | None = None,
 ) -> bool:
     """Whether *port* of *source* carries nothing because of a mute or a bypass.
 
     The other reason is a branch a flow-control node did not take, which
     is ordinary control flow. A muted source is such a cause, and so is a
     bypassed one that left *port* empty (any output when *port* is
-    ``None``). A skipped source carries nothing for the reason its own
+    ``None``), and a subgraph, a loop or a try/catch node that ran and left
+    *port* empty because of a mute or bypass among the nodes it runs
+    (*withheld*). A skipped source carries nothing for the reason its own
     skip names, which is followed back to where it began; for a loop or
     try/catch node skipped because of its body, through the body nodes
     that are the reason. *seen* holds the nodes on the way, so a damaged
@@ -462,6 +482,9 @@ def emptied_by_mute_or_bypass(
         if node_flag(node, "muted"):
             return True
         if source not in skipped_nodes:
+            held_back = (withheld or {}).get(source, ())
+            if port in held_back if port is not None else bool(held_back):
+                return True
             left_empty = node_inactive_outputs.get(source, set())
             return node_flag(node, "bypassed") and (port in left_empty if port is not None else bool(left_empty))
         on_the_way.add(source)
@@ -476,12 +499,13 @@ def emptied_by_mute_or_bypass(
             edges=edges,
             within=within,
             seen=frozenset(on_the_way),
+            withheld=withheld,
         )
         reason = inactive_upstream(source, edge_map, skipped_nodes, node_inactive_outputs, node_class, emptied)
         if reason is None:
             reason, body = unfed_body_result(
                 registry,
-                source, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, within
+                source, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, within, withheld=withheld
             )
             while reason is not None and reason["source_node"] in body:
                 record = body[reason["source_node"]]
@@ -544,7 +568,7 @@ def inactive_upstream(
     arrive, so it is stopped only when every connection it has carries
     nothing: with no input at all it would hand on a made-up empty result.
     Only its data inputs count for that, not a setting with a connection.
-    It then names a connection that a mute or a bypass emptied, when
+    Any node names a connection that a mute or a bypass emptied, when
     *emptied* finds one, whatever the order of its edges: a branch not
     taken beside it is ordinary control flow and would hide that cause.
     """
@@ -567,9 +591,10 @@ def inactive_upstream(
         empty = [edge for edge in carries_nothing if edge in data]
         if len(empty) < len(data):
             return None
+        carries_nothing = empty
         named = empty[0]
-        if emptied is not None:
-            named = next((edge for edge in empty if emptied(edge_source(edge), edge_source_port(edge))), named)
+    if emptied is not None and len(carries_nothing) > 1:
+        named = next((edge for edge in carries_nothing if emptied(edge_source(edge), edge_source_port(edge))), named)
     return {"source_node": edge_source(named), "source_output": edge_source_port(named)}
 
 

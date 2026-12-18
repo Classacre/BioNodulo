@@ -633,17 +633,6 @@ def body_order(
     return topological_sort(body_nodes, upstream_of, downstream_of)
 
 
-def body_result_source(order: list[str], edges: list[dict[str, Any]]) -> str | None:
-    """The body node whose output is the body's result when no link names one.
-
-    The last of the body's sinks in the order the body runs, so it follows
-    from the graph alone: muting or bypassing a step never makes another
-    step's output the result. ``None`` for a body without nodes.
-    """
-    sinks = body_sinks(order, edges)
-    return sinks[-1] if sinks else None
-
-
 def try_catch_branch_edge_map(
     control_node_id: str,
     branch_port: str,

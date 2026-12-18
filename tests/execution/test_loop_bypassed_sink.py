@@ -35,13 +35,9 @@ from typing import Any
 import pytest
 
 from bionodulo.execution import executor as executor_module
-from bionodulo.execution.engine.plan import (
-    body_nodes_in_workflow_order,
-    body_order,
-    body_result_source,
-    body_sinks,
-    find_loop_body,
-)
+from bionodulo.execution.engine.control_flow import body_of
+from bionodulo.execution.engine.plan import build_execution_plan
+from bionodulo.execution.engine.run_state import start_run
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
 
@@ -227,7 +223,8 @@ MAIN_ONLY = {
     "run": {"loop": "completed", "collect": "completed"},
     "body": [["side", "S1"], ["main", "S1"], ["side", "S2"]],
     "behind": {"collect": ["main(S1)"]},
-    "lines": [],
+    # Two steps end the body and neither is wired to the result: the log says which one is taken.
+    "lines": ['No link hands a result back to "loop": it takes the output of "main", the last step of its body.'],
     "warnings": [],
 }
 
@@ -273,7 +270,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
         "run": {"try": "completed", "collect": "skipped inactive_branch"},
         "body": [["side", "S2"]],
         "behind": {},
-        "lines": [],
+        "lines": ['No link hands a result back to "try": it takes the output of "main", the last step of its try branch.'],
         "warnings": [],
     },
 }
@@ -330,37 +327,53 @@ def test_loops_with_a_bypassed_or_unreached_last_step_give_one_outcome_for_every
     assert json.loads(completed.stdout.strip().splitlines()[-1]) == EXPECTED
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("flags", [{}, {"qc": {"muted": True}, "report": {"bypassed": True}}])
-async def test_the_result_step_follows_from_the_graph_of_the_body_alone(tmp_path: Path, flags: dict[str, Any]) -> None:
+def test_the_result_step_follows_from_the_graph_of_the_body_alone(tmp_path: Path, flags: dict[str, Any]) -> None:
     """The last sink of the body in the order it runs, whatever is muted or bypassed."""
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=Registry())
-    all_nodes = {
-        node_id: _node(node_id, node_type, **flags.get(node_id, {}))
-        for node_id, node_type in (
-            ("start", "tool"),
-            ("reference", "tool"),
-            ("loop", "foreach"),
-            ("align", "align"),
-            ("qc", "tool"),
-            ("report", "report"),
-            ("main", "tool"),
-        )
+    workflow = {
+        "nodes": [
+            _node(node_id, node_type, **flags.get(node_id, {}))
+            for node_id, node_type in (
+                ("start", "tool"),
+                ("reference", "tool"),
+                ("loop", "foreach"),
+                ("align", "align"),
+                ("qc", "tool"),
+                ("report", "report"),
+                ("main", "tool"),
+            )
+        ],
+        "edges": [
+            _edge("start", "out", "reference", "value"),
+            _edge("loop", "iteration", "align", "value"),
+            _edge("loop", "iteration", "qc", "value"),
+            _edge("align", "bam", "report", "bam"),
+            _edge("loop", "iteration", "main", "value"),
+            _edge("reference", "out", "main", "reference"),
+        ],
     }
-    edges = [
-        _edge("start", "out", "reference", "value"),
-        _edge("loop", "iteration", "align", "value"),
-        _edge("loop", "iteration", "qc", "value"),
-        _edge("align", "bam", "report", "bam"),
-        _edge("loop", "iteration", "main", "value"),
-        _edge("reference", "out", "main", "reference"),
-    ]
-    body_ids = find_loop_body(executor.registry, "loop", edges, all_nodes)
-    order = body_order(body_nodes_in_workflow_order(body_ids, all_nodes), edges)
+    plan = build_execution_plan(workflow, {}, executor.registry)
+    state = start_run(
+        executor,
+        "run",
+        workflow,
+        plan,
+        semantics={},
+        force=True,
+        force_nodes=set(),
+        options={},
+        cancel_event=asyncio.Event(),
+        emit=lambda event, data: None,
+        input_overrides={},
+        run_root=tmp_path / "runs" / "run",
+        subgraph_path="",
+    )
 
-    assert body_sinks(order, edges) == ["qc", "main", "report"]
-    assert body_result_source(order, edges) == "report"
-    assert body_result_source([], edges) is None
+    body = body_of(state, "loop", plan.loop_bodies["loop"])
+
+    assert body.sinks == ["qc", "main", "report"]
+    assert body.result_source == "report"
 
 
 if __name__ == "__main__":

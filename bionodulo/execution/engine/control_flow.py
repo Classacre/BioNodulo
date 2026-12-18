@@ -31,7 +31,7 @@ from bionodulo.execution.engine.plan import (
     ExecutionPlan,
     body_nodes_in_workflow_order,
     body_order,
-    body_result_source,
+    body_sinks,
     loop_body_edge_map,
     try_catch_branch_edge_map,
 )
@@ -68,14 +68,21 @@ class Body:
     *plan* is the body as the graph a pass executes: its nodes in the order
     of the workflow, the links into them and the order they run in. *returns*
     holds the links from the body into the control node by the input they go
-    into, and *result_source* the body node whose output is the result when
-    no link names one.
+    into, and *sinks* the body nodes no other body node reads, in the order
+    they run. The last of them is the *result_source*: its output is the
+    result when no link names one, so the result follows from the graph
+    alone, and muting or bypassing a step never makes another step's output
+    the result.
     """
 
     control_id: str
     plan: ExecutionPlan
     returns: dict[str, list[dict[str, Any]]]
-    result_source: str | None
+    sinks: list[str]
+
+    @property
+    def result_source(self) -> str | None:
+        return self.sinks[-1] if self.sinks else None
 
 
 def body_of(state: RunState, control_id: str, node_ids: set[str], branch: str | None = None) -> Body:
@@ -105,7 +112,7 @@ def body_of(state: RunState, control_id: str, node_ids: set[str], branch: str | 
             resume=None,
         ),
         returns=returns,
-        result_source=body_result_source(order, plan.edges),
+        sinks=body_sinks(order, plan.edges),
     )
 
 
@@ -135,6 +142,28 @@ class BodyRunner:
         self.scope = scope
         self.kind = kind
         self.loop_signals = loop_signals
+
+    def note_result_step(self, port_groups: tuple[tuple[str, ...], ...], where: str = "body") -> None:
+        """Say once per run which step's output is the result, when the body leaves that open.
+
+        A body with several last steps and no link into the control node's
+        result has no step that is the result by its wiring. The engine
+        takes the last one in the order the body runs; the log and the
+        run's metadata say which, because that choice is not visible on the
+        canvas.
+        """
+        step = self.body.result_source
+        if len(self.body.sinks) < 2 or any(self.body.returns.get(port) for ports in port_groups for port in ports):
+            return
+        noted = self.ctx.run_metadata.setdefault("result_steps", [])
+        if any(note["node_id"] == self.ctx.node_id and note["step"] == step for note in noted):
+            return
+        message = (
+            f'No link hands a result back to "{self.ctx.node_id}": it takes the output of "{step}", '
+            f"the last step of its {where}."
+        )
+        noted.append({"node_id": self.ctx.node_id, "step": step, "message": message})
+        self.ctx.log("info", message)
 
     def check_cancelled(self) -> None:
         """Stop the construct when the run was cancelled: a cancel is not a failed pass."""
@@ -182,7 +211,7 @@ class BodyRunner:
                 for node_id, ports in state.node_inactive_outputs.items()
                 if node_id not in body.plan.nodes
             },
-            node_withheld_outputs={},
+            node_withheld_outputs=dict(state.node_withheld_outputs),
             failed_nodes=set(),
             skipped_nodes=set(state.skipped_nodes),
             cancelled_at=None,
@@ -315,6 +344,7 @@ class BodyRunner:
                 plan.edges,
                 frozenset({self.body.control_id}),
                 frozenset(),
+                region.node_withheld_outputs,
             ):
                 continue
             node = plan.all_nodes.get(source, {})
@@ -365,10 +395,11 @@ async def execute_loop_node(
         return await node_runner.execute_node(state.executor, ctx, node, inputs)
     body = body_of(state, ctx.node_id, body_node_ids)
     if is_parallel_for_node(node):
-        return await run_parallel_for(
-            BodyRunner(state, ctx, body, scope=SCOPE_LOOP_BODY, kind="Parallel loop"), node, inputs
-        )
+        runner = BodyRunner(state, ctx, body, scope=SCOPE_LOOP_BODY, kind="Parallel loop")
+        runner.note_result_step(PARALLEL_RESULT_PORTS)
+        return await run_parallel_for(runner, node, inputs)
     runner = BodyRunner(state, ctx, body, scope=SCOPE_LOOP_BODY, kind="Loop", loop_signals=True)
+    runner.note_result_step(LOOP_RESULT_PORTS)
     if is_while_loop_node(node):
         return await run_while(runner, node, inputs)
     return await run_foreach(runner, inputs)
@@ -722,6 +753,7 @@ async def execute_try_catch_node(
                     plan.all_nodes,
                     plan.edges,
                     branch="catch",
+                    withheld=state.node_withheld_outputs,
                 )
                 if unfed is not None:
                     # The handler cannot produce a result, so the failure
@@ -794,6 +826,7 @@ async def run_try_catch_branch(
     runner = BodyRunner(
         state, ctx, body_of(state, ctx.node_id, body_node_ids, branch_name), scope=SCOPE_TRY_CATCH, kind="Try/catch"
     )
+    runner.note_result_step(return_ports, f"{branch_name} branch")
     region = runner.open_region(
         branch_run_id,
         ctx.node_dir / "try_catch" / branch_run_id,

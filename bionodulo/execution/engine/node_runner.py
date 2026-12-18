@@ -502,6 +502,7 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
         state.node_inactive_outputs,
         plan.all_nodes,
         plan.edges,
+        withheld=state.node_withheld_outputs,
     )
     if skip is not None:
         state.node_results[node_id] = announce_skip(state.emit, run_id, node_id, skip)
