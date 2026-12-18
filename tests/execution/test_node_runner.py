@@ -343,3 +343,67 @@ async def test_a_replayed_node_shows_the_previews_it_registered_when_it_ran(tmp_
     third = await executor.execute("third", workflow, options={"embed_provenance": False})
     assert third["node_results"]["qc"]["status"] == "cached"
     assert registered(third) == []
+
+
+def _merge_class() -> type:
+    from bionodulo.nodes.registry import NodeRegistry
+
+    registry = NodeRegistry()
+    registry.load_builtin_nodes()
+    merge = registry.get("merge")
+    assert merge is not None
+    return merge
+
+
+def _into_a_merge(*, a: dict[str, Any], b: dict[str, Any], setting_edge: bool) -> dict[str, Any]:
+    """``a`` and ``b`` into a Merge whose strategy can come from a step of its own."""
+    edges = [
+        {"source_node": "a", "source_output": "out", "target_node": "m", "target_input": "input_0"},
+        {"source_node": "b", "source_output": "out", "target_node": "m", "target_input": "input_1"},
+        {"source_node": "m", "source_output": "merged", "target_node": "use", "target_input": "value"},
+    ]
+    if setting_edge:
+        edges.append({"source_node": "how", "source_output": "out", "target_node": "m", "target_input": "strategy"})
+    return {
+        "nodes": [
+            _node("a", params={"value": "A"}, ui=a),
+            _node("b", params={"value": "B"}, ui=b),
+            _node("how", params={"value": "append"}),
+            {"id": "m", "type": "merge", "params": {"num_inputs": 2, "strategy": "append"}},
+            _node("use"),
+        ],
+        "edges": edges,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting_edge", [False, True])
+async def test_a_merge_without_data_does_not_run_on_a_setting_that_is_connected(
+    tmp_path: Path, setting_edge: bool
+) -> None:
+    Registry.CLASSES["merge"] = _merge_class()
+    muted = {"muted": True}
+    Echo.calls = []
+
+    result, _events = await _run(_executor(tmp_path), _into_a_merge(a=muted, b=muted, setting_edge=setting_edge))
+
+    assert result["status"] == "completed"
+    assert result["node_results"]["m"] == {
+        "status": "skipped",
+        "reason": "inactive_branch",
+        "upstream": {"source_node": "a", "source_output": "out"},
+    }
+    assert result["node_results"]["use"]["status"] == "skipped"
+    assert "use" not in {node_id for node_id, _value in Echo.calls}
+
+
+@pytest.mark.asyncio
+async def test_a_merge_still_runs_on_the_data_that_arrived(tmp_path: Path) -> None:
+    Registry.CLASSES["merge"] = _merge_class()
+    Echo.calls = []
+
+    result, _events = await _run(_executor(tmp_path), _into_a_merge(a={"muted": True}, b={}, setting_edge=True))
+
+    assert result["status"] == "completed", result["node_results"]
+    assert result["node_results"]["m"]["status"] == "completed"
+    assert ("use", ["B"]) in Echo.calls

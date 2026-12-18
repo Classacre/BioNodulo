@@ -28,6 +28,7 @@ from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target,
 from bionodulo.workflow.ui_nodes import (
     bypass_assignment,
     bypass_ports,
+    is_parameter_spec,
     node_flag,
     why_bypass_passes_nothing,
 )
@@ -577,6 +578,7 @@ def inactive_upstream(
     A node that allows inactive inputs (Merge) runs on the inputs that did
     arrive, so it is stopped only when every connection it has carries
     nothing: with no input at all it would hand on a made-up empty result.
+    Only its data inputs count for that, not a setting with a connection.
     It then names a connection that a mute or a bypass emptied, when
     *emptied* finds one, whatever the order of its edges: a branch not
     taken beside it is ordinary control flow and would hide that cause.
@@ -592,13 +594,29 @@ def inactive_upstream(
         return None
     named = carries_nothing[0]
     if allows_inactive_inputs(node_class):
-        if len(carries_nothing) < len(incoming):
+        # What it merges are its data inputs. A setting that was given a
+        # connection (a strategy, a count) is nothing to run on: a live one
+        # does not keep a Merge without data running.
+        settings = _parameter_inputs(node_class)
+        data = [edge for edge in incoming if edge_target_port(edge) not in settings] or incoming
+        empty = [edge for edge in carries_nothing if edge in data]
+        if len(empty) < len(data):
             return None
+        named = empty[0]
         if emptied is not None:
-            named = next(
-                (edge for edge in carries_nothing if emptied(edge_source(edge), edge_source_port(edge))), named
-            )
+            named = next((edge for edge in empty if emptied(edge_source(edge), edge_source_port(edge))), named)
     return {"source_node": edge_source(named), "source_output": edge_source_port(named)}
+
+
+def _parameter_inputs(node_class: Any) -> set[str]:
+    """The inputs of *node_class* that are settings, drawn as a widget, and not data ports."""
+    declared = declared_input_types(node_class) or {}
+    return {
+        str(name)
+        for section in ("required", "optional")
+        for name, spec in (declared.get(section) or {}).items()
+        if is_parameter_spec(spec)
+    }
 
 
 def inactive_output_ports(
