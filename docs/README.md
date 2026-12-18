@@ -38,6 +38,6 @@ Start with the [project README](../README.md) for installation and the repositor
 - [Reports and reproduction notes](../reports/README.md)
 - [Third-party notices](../THIRD_PARTY_NOTICES.md)
 
-Keep operational guides here, executable examples in `examples/`, and dated
+Keep operational guides here, workflow templates in `templates/`, and dated
 measurement receipts in `reports/`. Completed implementation plans and one-off
 agent instructions belong in Git history rather than the current documentation.

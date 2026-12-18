@@ -127,7 +127,7 @@ and [Windows execution](docs/desktop/windows-local-execution.md) for WSL setup.
 | `desktop/` | Tauri desktop app and packaging |
 | `mcp/` | MCP server and client installation instructions |
 | `templates/` | Bundled workflows, thumbnails and small smoke-test inputs |
-| `examples/`, `notebooks/` | Example workflows and Colab launcher |
+| `notebooks/` | Colab launcher |
 | `tests/` | Backend tests and fixtures; frontend tests live in `web/` |
 | `scripts/` | Catalog generation, validation and maintenance commands |
 | `docs/` | Architecture, development and feature guides |
