@@ -576,6 +576,48 @@ describe('parameters and comments', () => {
   });
 });
 
+describe('a room with a subgraph an older editor wrote', () => {
+  const group = { id: 'g', name: 'QC', position: [0, 0], width: 300, height: 200, color: '#f59e0b', collapsed: false };
+  /** A subgraph as an older editor made it: its workflow still lists groups, none (every subgraph it made) or one. */
+  const olderSubgraph = (groups: unknown[]) => ({
+    id: 'sub', type: 'subgraph', position: [0, 0],
+    params: { workflow: { nodes: [{ id: 'inner', type: 'fastqc', position: [20, 60], params: {} }], edges: [], groups, outputs: {} } },
+  });
+
+  it.each([
+    ['an empty list of groups', []],
+    ['a group', [group]],
+  ])('holds the same content as a tab opened from it, where the subgraph lists %s: a local host with a guest present binds without a question', async (_case, groups) => {
+    const older = olderSubgraph(groups);
+    // The room as the older editor wrote it: the node as it was, no top-level groups.
+    const server = new Y.Doc();
+    server.transact(() => {
+      server.getMap('meta').set('name', 'Shared');
+      server.getMap('nodes').set('sub', JSON.parse(JSON.stringify(older)));
+    });
+    const tab: TabRef = { current: normalizeWorkflow(workflow('wf', 'Shared', [JSON.parse(JSON.stringify(older))])) };
+    // The tab holds the subgraph without the list.
+    expect(Object.keys(tab.current!.nodes[0].params.workflow as object)).not.toContain('groups');
+    const doc = arrived(server);
+    expect(docContentId(doc, tab.current!)).toBe(roomContentId(tab.current!));
+
+    const asked: RoomQuestion[] = [];
+    const beforeReplace = vi.fn();
+    const sync = new RoomSync(doc, 'wf', roomHost(tab, {
+      countOthers: () => 1,
+      ask: async question => { asked.push(question); return null; },
+      beforeReplace,
+    }));
+    sync.start(true);
+    await waitFor(() => expect(sync.bound).toBe(true));
+    expect(asked).toEqual([]);
+    expect(beforeReplace).not.toHaveBeenCalled();
+    // Bound as it is: the room's node is not written over.
+    expect(doc.getMap('nodes').get('sub')).toEqual(older);
+    sync.stop();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The collaboration unit around a real editor: the hosted editor's tabs with
 // their save queue, and the unit that binds the open tab to its room.

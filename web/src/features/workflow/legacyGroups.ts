@@ -37,11 +37,11 @@ function innerLevel(node: WorkflowNode): Level | null {
 }
 
 /** Whether a level, or a subgraph at any depth in it, still has the list (an empty one too). */
-function listsGroups(level: Level): boolean {
+export function listsLegacyGroups(level: Level): boolean {
   if ('groups' in level) return true;
   return level.nodes.some(node => {
     const inner = innerLevel(node);
-    return inner !== null && listsGroups(inner);
+    return inner !== null && listsLegacyGroups(inner);
   });
 }
 
@@ -161,7 +161,7 @@ function convertLevel<T extends Level>(level: T): T {
   let changed = false;
   const nodes = level.nodes.map(node => {
     const inner = innerLevel(node);
-    if (!inner || !listsGroups(inner)) return node;
+    if (!inner || !listsLegacyGroups(inner)) return node;
     changed = true;
     return { ...node, params: { ...node.params, workflow: convertLevel(inner) } };
   });
@@ -178,5 +178,5 @@ function convertLevel<T extends Level>(level: T): T {
  * level, comes back as the same object.
  */
 export function framesFromLegacyGroups<T extends Level>(workflow: T): T {
-  return Array.isArray(workflow?.nodes) && listsGroups(workflow) ? convertLevel(workflow) : workflow;
+  return Array.isArray(workflow?.nodes) && listsLegacyGroups(workflow) ? convertLevel(workflow) : workflow;
 }

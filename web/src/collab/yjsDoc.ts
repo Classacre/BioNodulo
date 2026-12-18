@@ -3,7 +3,7 @@ import type { Workflow, WorkflowNode, WorkflowEdge, WorkflowParameter } from '..
 import type { Comment } from './types';
 import { digest } from '../features/workflow/cloudSaveQueue';
 import { stableJson } from '../features/workflow/openWorkflow';
-import { framesFromLegacyGroups } from '../features/workflow/legacyGroups';
+import { framesFromLegacyGroups, listsLegacyGroups } from '../features/workflow/legacyGroups';
 import i18n from '../i18n';
 
 /**
@@ -291,10 +291,18 @@ export function storedEntries(content: Pick<Workflow, 'nodes' | 'edges' | 'comme
   return stored;
 }
 
-/** The entries a room holds, in the same form: the groups of an older editor among the nodes, as frames. */
+/**
+ * The entries a room holds, in the same form: the groups of an older editor
+ * among the nodes, as frames, at every level. A tab converts the list a
+ * subgraph of an older editor still holds (an empty one too), so the room is
+ * read through the same conversion wherever any level lists groups.
+ */
 export function docEntries(doc: Y.Doc): Record<EntryMap, StoredEntries> {
   const entries = (name: EntryMap) => Array.from(doc.getMap(name).entries()) as StoredEntries;
-  const nodes = doc.getMap(LEGACY_GROUPS_MAP).size ? storedEntries(docToWorkflow(doc)).nodes : entries('nodes');
+  const raw = entries('nodes');
+  const legacy = doc.getMap(LEGACY_GROUPS_MAP).size > 0
+    || listsLegacyGroups({ nodes: raw.map(([, stored]) => stored as WorkflowNode) });
+  const nodes = legacy ? storedEntries(docToWorkflow(doc)).nodes : raw;
   return { nodes, edges: entries('edges'), comments: entries('comments') };
 }
 
