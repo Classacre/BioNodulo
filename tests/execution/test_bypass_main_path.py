@@ -629,7 +629,14 @@ async def test_a_bypassed_paired_end_trimmer_keeps_the_mates_apart_and_says_so(t
     assert _logs(events, "info") == [{"run_id": "run", "node_id": "trim", "level": "info", "message": message}]
     # The event, the node's result and the stored record carry the same map.
     assert [data for event, data in events if event == "node_bypass"] == [
-        {"run_id": "run", "node_id": "trim", "outputs": outputs, "passed": passed, "inactive_outputs": ["report"]}
+        {
+            "run_id": "run",
+            "node_id": "trim",
+            "outputs": outputs,
+            "passed": passed,
+            "inactive_outputs": ["report"],
+            "scope": "outer",
+        }
     ]
     assert result["metadata"]["bypassed"] == [
         {"node_id": "trim", "passed": passed, "empty_outputs": ["report"], "message": message}

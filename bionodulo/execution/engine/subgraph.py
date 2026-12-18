@@ -264,6 +264,7 @@ async def execute_subgraph_node(
         input_overrides=input_overrides,
         _run_dir=ctx.node_dir,
         _subgraph_path=child_path,
+        _scoped_prefix=f"{ctx.scoped_id}/",
     )
 
     inner_status = str(inner_result.get("status", ""))
