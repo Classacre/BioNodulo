@@ -50,6 +50,20 @@ export default addSurfaceStrings({
     cache: {
       serverUnreachable: 'Server unreachable',
     },
+    localExecution: {
+      native: 'Workflows run directly on this computer.',
+      unavailable: 'The desktop app does not answer this window, so local execution cannot be changed from here.',
+      checking: 'Checking…',
+      on: 'On',
+      off: 'Off',
+      wslMissing: 'WSL2 needed',
+      rebootRequired: 'Restart Windows',
+      distroMissing: 'Not set up',
+      wslV1: 'WSL 1 only',
+      engineMissing: 'Engine missing',
+      openSetup: 'Open setup…',
+      openSetupFailed: 'Could not open local execution setup',
+    },
     secret: {
       saved: 'Saved',
       notSet: 'Not set',

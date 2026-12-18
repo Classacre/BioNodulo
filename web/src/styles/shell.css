@@ -189,6 +189,29 @@
   box-shadow: var(--shadow);
 }
 .island-badge:hover { background: var(--accent-dark, #0f766e); color: var(--surface); }
+/* The desktop app runs on a temporary address: quiet, but always there. */
+.island-note {
+  height: 20px;
+  padding: 0 8px;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warning) 55%, var(--border));
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  box-shadow: var(--shadow);
+  cursor: default;
+}
+.island-note-line {
+  margin: 0 24px 6px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
 .island-spinner {
   width: 8px;
   height: 8px;

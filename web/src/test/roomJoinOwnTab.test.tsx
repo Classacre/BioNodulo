@@ -15,7 +15,7 @@ import { roomContentId, workflowToDoc } from '../collab/yjsDoc';
 import { foreignContent } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
 import { workflowSaveKey } from '../features/workflow/openWorkflow';
-import { deepLinkToJoin } from '../hooks/collab/useDeepLinkJoin';
+import { deepLinkToJoin, joinFromDeepLink } from '../desktop/deepLinkJoin';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import { collabRequestsAtom, collabSessionAtom, dismissCollab, IDLE_COLLAB_SESSION, requestCollab } from '../state/collabSession';
@@ -415,21 +415,12 @@ describe('joining a room on the app\'s own backend', () => {
     });
 
     it('from a bionodulo://open link the desktop app was opened with', async () => {
-      expect(deepLinkToJoin({ host: 'open', path: '', params: { h: 'https://x.trycloudflare.com', w: 'room-1', i: 'tok' } }))
+      expect(deepLinkToJoin('bionodulo://open?h=https%3A%2F%2Fx.trycloudflare.com&w=room-1&i=tok'))
         .toEqual({ remoteBase: 'https://x.trycloudflare.com', target: ROOM });
-      let deliver: ((event: { payload: unknown }) => void) | null = null;
-      (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
-        event: { listen: async (_name: string, handler: (event: { payload: unknown }) => void) => { deliver = handler; return () => undefined; } },
-      };
-      try {
-        const { api, view } = editorWith([mine()]);
-        await waitFor(() => expect(deliver).not.toBeNull());
-        act(() => deliver!({ payload: { host: 'open', path: '', params: { h: '', w: 'room-1', i: 'tok' } } }));
-        await expectOwnTab(api);
-        view.unmount();
-      } finally {
-        delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
-      }
+      const { api, view } = editorWith([mine()]);
+      act(() => joinFromDeepLink('bionodulo://open?h=&w=room-1&i=tok'));
+      await expectOwnTab(api);
+      view.unmount();
     });
 
     it('from a page opened with ?workflow=<id>&invite=<token>, over the tabs this browser restored', async () => {

@@ -36,6 +36,8 @@ export interface SettingsContext {
   collabActive: boolean;
   /** The active room has a share link to show. */
   hasShareLink: boolean;
+  /** The editor runs inside the desktop app. */
+  desktop: boolean;
 }
 
 /** Rows that need bespoke UI; the panel maps each id to a component. */
@@ -49,6 +51,7 @@ export type CustomRowId =
   | 'collabCurrentLink'
   | 'collabStop'
   | 'cacheClear'
+  | 'localExecution'
   | 'telemetryRecord'
   | 'telemetryBuffer';
 
@@ -345,8 +348,14 @@ export const SETTINGS = [
     when: hostOnly,
   }),
 
-  // Execution: read by the local engine, except the last two, which the
-  // editor reads when a run starts.
+  // Execution: the desktop app's local execution, then what the local engine
+  // reads, except the last two, which the editor reads when a run starts.
+  defineSetting({
+    key: 'desktop.localExecution', section: 'execution', type: 'custom', row: 'localExecution',
+    labelKey: 'settings.execution.localExecution', descriptionKey: 'settings.execution.localExecutionDescription',
+    aliases: ['local', 'wsl', 'linux', 'desktop', 'setup', 'engine', 'computer'],
+    when: ctx => ctx.desktop,
+  }),
   defineSetting({
     key: 'bionodulo.execution.maxWorkers', section: 'execution', type: 'number', default: 4, min: 1, max: 64,
     labelKey: 'settings.execution.maxWorkers', descriptionKey: 'settings.execution.maxWorkersDescription',

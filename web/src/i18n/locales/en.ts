@@ -17,12 +17,6 @@ const en = {
     loadErrorMessage: 'The node registry failed to load, so nodes may show without ports or connections. Retry once your connection is back.',
     retry: 'Retry',
   },
-  update: {
-    availableTitle: 'BioNodulo {{version}} is available',
-    availableMessage: 'Installing restarts the app, so finish or stop any running workflow first.',
-    installNow: 'Install and restart',
-    failedTitle: 'Update failed',
-  },
   // The words keycaps carry, as shortcut hints show them.
   keyNames: {
     Delete: 'Delete',
@@ -449,6 +443,8 @@ const en = {
     notificationCount_one: '{{count}} notification',
     notificationCount_other: '{{count}} notifications',
     dismissAria: 'Dismiss',
+    temporaryAddress: 'Temporary address',
+    temporaryAddressDetail: 'Port {{homePort}} was taken, so this window runs on port {{port}}. Your usual workflows are kept on port {{homePort}} and come back when the app starts there again.',
   },
   workflowStats: {
     categoryFallback: 'Other',
@@ -728,6 +724,8 @@ const en = {
       clearFailed: 'Failed to clear cache',
     },
     execution: {
+      localExecution: 'Local execution',
+      localExecutionDescription: 'Run workflows on this computer. Setup turns it on, repairs it or removes it.',
       queueHistorySize: 'Queue history size',
       queueHistorySizeDescription: 'Maximum history entries',
       maxWorkers: 'Parallel nodes',

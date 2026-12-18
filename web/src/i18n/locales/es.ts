@@ -18,6 +18,7 @@ const es = {
     availableTitle: 'BioNodulo {{version}} ya está disponible',
     availableMessage: 'Al instalar se reinicia la aplicación; termina o detén cualquier flujo en ejecución primero.',
     installNow: 'Instalar y reiniciar',
+    downloadingTitle: 'Descargando BioNodulo {{version}}…',
     failedTitle: 'Error al actualizar',
   },
   keyNames: {
@@ -502,6 +503,8 @@ const es = {
       notificationCount_one: '{{count}} notificación',
       notificationCount_other: '{{count}} notificaciones',
       dismissAria: 'Descartar',
+      temporaryAddress: 'Dirección temporal',
+      temporaryAddressDetail: 'El puerto {{homePort}} estaba ocupado, así que esta ventana usa el puerto {{port}}. Tus flujos de trabajo habituales se conservan en el puerto {{homePort}} y vuelven cuando la aplicación se inicie allí de nuevo.',
     },
   workflowStats: {
     categoryFallback: 'Otros',
@@ -1340,6 +1343,8 @@ const es = {
       serverUnreachable: 'Servidor inaccesible',
     },
     execution: {
+      localExecution: 'Ejecución local',
+      localExecutionDescription: 'Ejecuta los flujos de trabajo en este equipo. La configuración la activa, la repara o la elimina.',
       queueHistorySize: 'Tamaño de historial de cola',
       queueHistorySizeDescription: 'Entradas máximas del historial',
       maxWorkers: 'Nodos en paralelo',
@@ -1384,6 +1389,20 @@ const es = {
       temperatureDescription: 'Temperatura de muestreo',
       maxTokens: 'Tokens máximos',
       maxTokensDescription: 'Tokens máximos de respuesta',
+    },
+    localExecution: {
+      native: 'Los flujos de trabajo se ejecutan directamente en este equipo.',
+      unavailable: 'La aplicación de escritorio no responde a esta ventana, así que la ejecución local no se puede cambiar desde aquí.',
+      checking: 'Comprobando…',
+      on: 'Activada',
+      off: 'Desactivada',
+      wslMissing: 'Hace falta WSL2',
+      rebootRequired: 'Reinicia Windows',
+      distroMissing: 'Sin configurar',
+      wslV1: 'Solo WSL 1',
+      engineMissing: 'Falta el motor',
+      openSetup: 'Abrir configuración…',
+      openSetupFailed: 'No se pudo abrir la configuración de la ejecución local',
     },
     secret: {
       saved: 'Guardada',
@@ -1652,6 +1671,9 @@ const es = {
     outputsLabel: 'Salidas de esta ejecución',
     outputFolder: 'Carpeta de salida',
     noOutputFolder: 'Esta ejecución aún no tiene carpeta de salida.',
+    showInFolder: 'Mostrar en la carpeta',
+    showInFolderTitle: 'Mostrar la carpeta de salida en el explorador de archivos',
+    showInFolderFailed: 'No se pudo mostrar la carpeta',
     loadFailed: 'No se pudieron cargar los detalles de esta ejecución.',
   },
   outputDiff: {

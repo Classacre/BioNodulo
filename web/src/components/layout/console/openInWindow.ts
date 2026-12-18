@@ -1,17 +1,15 @@
+import { isDesktop, openInWindow as openInAppWindow } from '../../../desktop/host';
+
 /**
- * Open a URL in a new in-app window (Tauri desktop) or a new browser tab (web).
- * On desktop the window inherits the same security allow-list as the main
- * window; on the web it is a plain window.open call.
+ * Open a page of the backend in a window of its own (desktop) or a new browser
+ * tab (web). The desktop window can call nothing in the app. Where the shell
+ * refuses (an address that is not the backend's, or a page it does not
+ * answer), a new tab is the fallback: the shell sends it to the system browser.
  */
 export function openInWindow(url: string, title: string): void {
-  const tauri = (window as unknown as Record<string, unknown>).__TAURI__;
-  if (tauri) {
-    // Tauri exposes invoke globally with withGlobalTauri:true
-    const invoke = (tauri as { core?: { invoke?: Function } }).core?.invoke;
-    if (invoke) {
-      invoke('open_in_window', { url, title }).catch(() => window.open(url, '_blank'));
-      return;
-    }
+  if (!isDesktop()) {
+    window.open(url, '_blank');
+    return;
   }
-  window.open(url, '_blank');
+  openInAppWindow(url, title).catch(() => window.open(url, '_blank'));
 }
