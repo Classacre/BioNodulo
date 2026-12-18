@@ -10,7 +10,7 @@ import { openPanelsAtom } from '../../state/layoutAtoms';
 import { hostOnly, notHostGuest, type CommandContext } from '../../commands/context';
 import { useIssuesBadge } from '../issues/issuesStore';
 import { captureNodeSearchTyping } from '../nodeSearch/typeahead';
-import type { UseClerkAuthResult } from '../../hooks/cloud';
+import type { UseClerkAuthResult } from '../../hooks/cloud/useClerkAuth';
 import type { CheckpointRecord } from '../../hooks/workflow/useWorkflowRuntimeArtifacts';
 import type { NodeMetadata, ObjectInfo, TemplateInfo, Workflow } from '../../types';
 

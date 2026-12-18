@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import type { CheckpointRecord } from '../hooks/workflow/useWorkflowRuntimeArtifacts';
 import type { HostStatus } from '../types';
 
 /**
@@ -12,6 +13,10 @@ export const runSubmittingAtom = atom(false);
  */
 export const runQuestionOpenAtom = atom(false);
 export const batchCountAtom = atom(1);
+/** Run shows what would run without running it (the local editor's dry-run preview). */
+export const dryRunPreviewAtom = atom(false);
+/** The checkpoint the next run of the open workflow resumes from, chosen in Runtime artifacts. */
+export const resumeCheckpointAtom = atom<{ label: string; checkpoint: CheckpointRecord } | null>(null);
 export const hostStatusAtom = atom<HostStatus | null>(null);
 
 

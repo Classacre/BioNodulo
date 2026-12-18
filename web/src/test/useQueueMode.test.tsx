@@ -2,7 +2,7 @@ import { renderHook, act } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ownRunIdsAtom, setOwnRunStorage } from '../features/runs/runOwnership';
-import { useQueueMode, type UseQueueModeArgs } from '../hooks/workflow/useQueueMode';
+import { queueModeAtom, storedQueueMode, useQueueMode, type UseQueueModeArgs } from '../hooks/workflow/useQueueMode';
 import type { RunRecord, WorkflowNode } from '../types';
 
 const store = getDefaultStore();
@@ -29,13 +29,14 @@ afterEach(() => {
   vi.useRealTimers();
   setOwnRunStorage(null);
   store.set(ownRunIdsAtom, new Set<string>());
+  store.set(queueModeAtom, 'manual');
   localStorage.clear();
 });
 
 describe('cloud editor queue mode', () => {
   it('does not automatically submit a change-mode run when disabled', () => {
     vi.useFakeTimers();
-    localStorage.setItem('bionodulo.queueMode', 'change');
+    store.set(queueModeAtom, 'change');
     const { result, rerender, triggerRun } = renderQueueMode({ enabled: false });
     rerender({ enabled: false, contentKey: 'edited' });
     expect(result.current.queueMode).toBe('manual');
@@ -49,7 +50,7 @@ describe('cloud editor queue mode', () => {
 
   it('runs once per edit in change mode, not when another workflow is opened', () => {
     vi.useFakeTimers();
-    localStorage.setItem('bionodulo.queueMode', 'change');
+    store.set(queueModeAtom, 'change');
     const { rerender, triggerRun } = renderQueueMode({});
     act(() => { vi.advanceTimersByTime(2000); });
     expect(triggerRun).not.toHaveBeenCalled();
@@ -77,7 +78,7 @@ describe('cloud editor queue mode', () => {
 
   it('does not automatically submit an instant-mode run when disabled', () => {
     vi.useFakeTimers();
-    localStorage.setItem('bionodulo.queueMode', 'instant');
+    store.set(queueModeAtom, 'instant');
     const { result, rerender, triggerRun } = renderQueueMode({ enabled: false, latestRun: running });
     expect(result.current.queueMode).toBe('manual');
     rerender({ enabled: false, latestRun: completed });
@@ -96,7 +97,7 @@ describe('cloud editor queue mode', () => {
 describe('instant queue mode', () => {
   function instant(initialProps: Props) {
     vi.useFakeTimers();
-    localStorage.setItem('bionodulo.queueMode', 'instant');
+    store.set(queueModeAtom, 'instant');
     return renderQueueMode(initialProps);
   }
 
@@ -190,3 +191,23 @@ describe('instant queue mode', () => {
     expect(triggerRun).not.toHaveBeenCalled();
   });
 });
+
+describe('the queue mode this browser keeps', () => {
+  it('is read from storage, manual when none or an unknown one is kept', () => {
+    expect(storedQueueMode()).toBe('manual');
+    localStorage.setItem('bionodulo.queueMode', 'instant');
+    expect(storedQueueMode()).toBe('instant');
+    localStorage.setItem('bionodulo.queueMode', 'sometimes');
+    expect(storedQueueMode()).toBe('manual');
+  });
+
+  it('is kept when the person chooses one, and every reader sees it', () => {
+    const first = renderQueueMode({});
+    const second = renderQueueMode({});
+    act(() => { first.result.current.setQueueMode('change'); });
+    expect(localStorage.getItem('bionodulo.queueMode')).toBe('change');
+    expect(second.result.current.queueMode).toBe('change');
+    expect(store.get(queueModeAtom)).toBe('change');
+  });
+});
+

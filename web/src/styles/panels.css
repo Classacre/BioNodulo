@@ -2075,7 +2075,6 @@ button.ai-run-proposal-step:hover { background: color-mix(in srgb, var(--accent)
 
 /* ---------------------------------------------------------------------------
    AI assistant: resizable drawer, error turns, skill autocomplete, pop-out
-   (Appended feature block — earlier rules above are intentionally untouched.)
    --------------------------------------------------------------------------- */
 
 /* Resize handle: 6px strip on the drawer's LEFT edge. Hidden on narrow
