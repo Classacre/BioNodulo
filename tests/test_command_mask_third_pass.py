@@ -24,6 +24,7 @@ import pytest
 from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_secret_text
 from bionodulo.execution.errors import looks_like_oom
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
+from bionodulo.execution.posix_shell import posix_shell_program
 from bionodulo.execution.subprocess_runner import CommandExecutionError, display_command
 from bionodulo.nodes.command_node import _shown_shell_command
 
@@ -200,7 +201,7 @@ async def test_a_script_run_inside_an_environment_is_shown_whole_where_it_leaves
     starting = next(event["message"] for event in events if event["message"].startswith("[subprocess] Starting:"))
     reason = redact_error_text(f"Execution failed for setup: {raised.value}")
     for text in (starting, str(raised.value), reason):
-        assert f"bash -c {shlex.quote(WRAPPED_SCRIPTS[0])}" in text
+        assert f"{shlex.quote(posix_shell_program())} -c {shlex.quote(WRAPPED_SCRIPTS[0])}" in text
 
 
 def test_a_value_in_a_list_of_pairs_ends_at_the_comma_before_the_next_pair() -> None:
