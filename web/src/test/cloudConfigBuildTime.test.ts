@@ -66,6 +66,44 @@ describe('a hosted editor build', () => {
   });
 });
 
+describe('the hosted build served as an MCP app', () => {
+  const hostConfig: CloudConfig = {
+    editorMode: true,
+    user: { id: 'user_site', clerkUserId: 'user_clerk', name: 'Ada', email: 'ada@example.org' },
+    team: { id: 'team_1', name: 'Lab', clerkOrgId: 'org_1' },
+    accountUrl: 'https://bionodulo.example', clerkPublishableKey: null, oauth: null,
+  };
+
+  beforeEach(async () => {
+    vi.stubEnv('VITE_EDITOR_API_BASE', '/api/editor');
+    vi.stubEnv('VITE_CLERK_PUBLISHABLE_KEY', 'pk_live_example');
+    // The real client, so the request goes where an MCP page sends it: to the host.
+    const actual = await vi.importActual<typeof import('../api/client')>('../api/client');
+    vi.mocked(apiGet).mockImplementation(actual.apiGet);
+  });
+  afterEach(async () => {
+    (await import('../mcp/runtime')).installMcpRuntime(undefined);
+  });
+
+  it('asks its host for /api/config, not the build, and so never gets a Clerk key', async () => {
+    const request = vi.fn(async (_surface: string, path: string) => new Response(
+      JSON.stringify(path === '/api/config' ? hostConfig : {}),
+      { status: 200, headers: { 'content-type': 'application/json' } }));
+    const { installMcpRuntime } = await import('../mcp/runtime');
+    installMcpRuntime({ request } as unknown as Parameters<typeof installMcpRuntime>[0]);
+    // As mcp/index.tsx does: the host's verified configuration is in place before the App mounts.
+    getDefaultStore().set(cloudConfigAtom, hostConfig);
+
+    const { useCloudConfig } = await import('../hooks/cloud/useCloudConfig');
+    const { result } = renderHook(() => useCloudConfig());
+    await waitFor(() => expect(request).toHaveBeenCalledWith('editor', '/api/config', expect.anything()));
+    expect(configRequests()).toHaveLength(1);
+    await waitFor(() => expect(getCurrentUser).toHaveBeenCalledOnce());
+    expect(result.current.cloudConfig).toEqual(hostConfig);
+    expect(result.current.cloudConfig?.clerkPublishableKey).toBeNull();
+  });
+});
+
 describe('a desktop or self-hosted build', () => {
   it('asks its backend for /api/config at start-up, and the editor takes that answer', async () => {
     vi.stubEnv('VITE_EDITOR_API_BASE', '');

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CloudRunSnapshot } from '../api/website';
+import type { RunSnapshot } from '@bionodulo/contract';
 import {
   createCloudLogFollower,
   createCloudRunPoller,
@@ -44,8 +44,8 @@ class ServerLog {
     this.stored = `${LOG_TRUNCATION_LINE}\n${kept.join('')}`;
   }
 
-  answer(logsFrom: number | undefined): CloudRunSnapshot {
-    const base: CloudRunSnapshot = {
+  answer(logsFrom: number | undefined): RunSnapshot {
+    const base: RunSnapshot = {
       id: 'run-a', workflowId: 'wf', status: 'running', logs: this.stored, workflowContext: null,
       createdAt: new Date().toISOString(), errorMessage: null, completedAt: null,
       durationMs: null, creditsUsed: null, outputLocation: null,

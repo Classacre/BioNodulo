@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CloudRunPollingError, retryAfterMs, type CloudRunSnapshot, type CloudRunSummary } from '../api/website';
+import { CloudRunPollingError, retryAfterMs } from '../api/website';
+import type { RunSnapshot, RunSummary } from '@bionodulo/contract';
 import type { CloudInviteSession } from '../auth/inviteSession';
 import { useCloudCredits } from '../features/cloudRuns/useCloudCredits';
 import {
@@ -49,14 +50,14 @@ const hostedConfig: CloudConfig = {
 };
 const desktopConfig: CloudConfig = { ...hostedConfig, editorMode: false, user: null, team: null, accountUrl: 'https://cloud.example' };
 
-function summary(id: string, patch: Partial<CloudRunSummary> = {}): CloudRunSummary {
+function summary(id: string, patch: Partial<RunSummary> = {}): RunSummary {
   return {
     id, workflowId: 'wf-cloud', workflowName: 'Cloud QC', status: 'running', createdAt: new Date(now).toISOString(),
     startedAt: null, completedAt: null, durationMs: null, creditsUsed: null, mine: false, ...patch,
   };
 }
 
-function snapshot(id: string, patch: Partial<CloudRunSnapshot> = {}): CloudRunSnapshot {
+function snapshot(id: string, patch: Partial<RunSnapshot> = {}): RunSnapshot {
   return {
     id, workflowId: 'wf-cloud', status: 'running', logs: '', workflowContext: null,
     createdAt: new Date(now).toISOString(), errorMessage: null, completedAt: null,
