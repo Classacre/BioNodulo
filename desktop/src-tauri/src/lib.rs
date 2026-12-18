@@ -1,4 +1,9 @@
 mod backend_log;
+// Its macro registers the handlers below. Public because, inside this crate,
+// only the capability tests read the list itself (`build.rs` includes the
+// file by path).
+#[macro_use]
+pub mod command_list;
 mod commands;
 mod deeplink;
 mod discovery;
@@ -33,8 +38,12 @@ use supervisor::{PythonStatus, Supervisor};
 /// origins are blocked (H6 navigation lockdown).
 static BACKEND_ORIGIN: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
 
-/// Deep link captured before the window/backend existed; flushed once ready.
-static PENDING_DEEP_LINK: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
+/// The handlers of every command in `command_list.rs`.
+macro_rules! command_handlers {
+    ($($name:ident),* $(,)?) => {
+        tauri::generate_handler![$(commands::$name),*]
+    };
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -58,7 +67,7 @@ pub fn run() {
     {
         // single-instance MUST be registered before deep-link.
         builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
                 // Surface the window that is already running. Without this a
                 // second launch -- from the Start menu, a desktop shortcut, a
                 // file association -- is swallowed: the plugin stops the new
@@ -70,7 +79,8 @@ pub fn run() {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
-                deeplink::on_second_instance(app, &argv);
+                // A link the second launch was started with reaches this
+                // instance through the deep-link plugin (see deeplink.rs).
             }))
             .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_updater::Builder::new().build());
@@ -120,35 +130,17 @@ pub fn run() {
                 .build(),
         )
         .manage(Supervisor::default())
-        .invoke_handler(tauri::generate_handler![
-            commands::get_paths,
-            commands::set_setting,
-            commands::get_python_logs,
-            commands::get_startup_state,
-            commands::retry_start,
-            commands::repair_environment,
-            commands::get_diagnostics,
-            commands::update_dependencies,
-            commands::run_setup,
-            commands::complete_setup,
-            commands::open_external,
-            commands::open_in_window,
-            commands::show_logs,
-            commands::get_local_execution_status,
-            commands::setup_local_execution,
-            commands::reset_local_execution,
-            commands::check_for_update,
-            commands::install_update
-        ])
+        .invoke_handler(with_app_commands!(command_handlers))
         .setup(|app| {
             let handle = app.handle().clone();
 
             #[cfg(desktop)]
             deeplink::setup_runtime_deep_link(&handle);
 
-            // Capture a deep link passed at cold start (Windows/Linux).
+            // A deep link the app was started with (Windows/Linux). The editor
+            // asks for it once it has loaded.
             if let Some(link) = std::env::args().find(|a| a.starts_with("bionodulo://")) {
-                stash_pending_deep_link(link);
+                deeplink::receive_at_start(&link);
             }
 
             settings::recover_corrupt_store(&handle);
@@ -170,17 +162,6 @@ pub fn run() {
             main_window::build(app, page)?;
 
             if page == "loading.html" {
-                // Check for updates immediately at startup — before the backend even
-                // warms up. Previously this ran in a useEffect after the SPA mounted,
-                // which on Windows/WSL2 meant waiting 30+ seconds. Now the check fires
-                // in the background the moment the app opens and emits an event the
-                // SPA picks up whenever it finishes loading.
-                {
-                    let h_update = handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        check_and_emit_update(&h_update).await;
-                    });
-                }
                 let h2 = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     start_backend_and_load(&h2).await;
@@ -212,33 +193,8 @@ pub fn run() {
         });
 }
 
-/// Fire-and-forget update check that emits an event the SPA listens for.
-///
-/// Runs at app startup, before the Python backend is ready, so the
-/// notification arrives as soon as the SPA loads rather than waiting for
-/// the backend to finish warming up.
-async fn check_and_emit_update(app: &tauri::AppHandle) {
-    #[cfg(desktop)]
-    {
-        use tauri_plugin_updater::UpdaterExt;
-        let result = match app.updater() {
-            Ok(updater) => updater.check().await,
-            Err(_) => return,
-        };
-        if let Ok(Some(update)) = result {
-            let payload = serde_json::json!({
-                "available": true,
-                "version": update.version,
-                "notes": update.body,
-                "currentVersion": app.package_info().version.to_string(),
-            });
-            let _ = tauri::Emitter::emit(app, "app:update-available", payload);
-        }
-    }
-}
-
-/// Start the backend, point the main window at its loopback UI, and flush any
-/// pending deep link. On failure, show the error page.
+/// Start the backend and point the main window at its loopback UI. On
+/// failure, show the error page.
 pub async fn start_backend_and_load(app: &tauri::AppHandle) {
     let sup = app.state::<Supervisor>();
     match sup.start(app).await {
@@ -251,7 +207,6 @@ pub async fn start_backend_and_load(app: &tauri::AppHandle) {
             let url = sup.server_url();
             set_backend_origin(&url);
             navigate_main(app, &url);
-            flush_pending_deep_link(app);
             show_notices(app, sup.take_notices());
         }
         Err(e) => show_startup_failure(app, &e),
@@ -361,14 +316,40 @@ fn backend_origin_opt() -> Option<String> {
     BACKEND_ORIGIN.lock().unwrap().clone()
 }
 
-pub fn stash_pending_deep_link(raw: String) {
-    *PENDING_DEEP_LINK.lock().unwrap() = Some(raw);
+/// Raise a DOM event in the editor. The editor is granted commands but no
+/// Tauri events, so this is how the shell tells it something; a bundled page
+/// showing in its place is told nothing.
+pub fn notify_editor(app: &tauri::AppHandle, event: &str, detail: serde_json::Value) {
+    let app2 = app.clone();
+    let script = editor_event_script(event, &detail);
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app2.get_webview_window(main_window::LABEL) {
+            if security::shows_editor(win.url().ok().as_ref(), backend_origin_opt().as_deref()) {
+                let _ = win.eval(&script);
+            }
+        }
+    });
 }
 
-fn flush_pending_deep_link(app: &tauri::AppHandle) {
-    let pending = PENDING_DEEP_LINK.lock().unwrap().take();
-    if let Some(raw) = pending {
-        deeplink::dispatch(app, &raw);
+/// The script that raises `event` on the page's `window` with `detail` as the
+/// event's detail. Both are written as JSON, which is also JavaScript.
+fn editor_event_script(event: &str, detail: &serde_json::Value) -> String {
+    format!(
+        "window.dispatchEvent(new CustomEvent({}, {{ detail: {detail} }}));",
+        serde_json::Value::from(event)
+    )
+}
+
+/// Hand a web address to the system browser. A page's `window.open` or
+/// `target="_blank"` ends here: the shell opens no window for it.
+pub fn open_in_browser(app: &tauri::AppHandle, url: &tauri::Url) {
+    use tauri_plugin_opener::OpenerExt;
+    if !security::opens_in_browser(url) {
+        log::warn!("[window] refused to open {url}");
+        return;
+    }
+    if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
+        log::warn!("[window] could not open {url} in the browser: {error}");
     }
 }
 
@@ -425,6 +406,20 @@ mod tests {
             assert_eq!(local_page_target("loading.html", Some(&current)), "loading.html");
         }
         assert_eq!(local_page_target("loading.html", None), "loading.html");
+    }
+
+    #[test]
+    fn an_editor_event_carries_its_name_and_detail_as_data() {
+        assert_eq!(
+            editor_event_script("bionodulo:deep-link", &serde_json::Value::Null),
+            r#"window.dispatchEvent(new CustomEvent("bionodulo:deep-link", { detail: null }));"#
+        );
+        // Text that would end a string or a statement stays inside its string.
+        let detail = serde_json::json!({ "note": "\"); alert(1); (\"" });
+        assert_eq!(
+            editor_event_script("x\"y", &detail),
+            r#"window.dispatchEvent(new CustomEvent("x\"y", { detail: {"note":"\"); alert(1); (\""} }));"#
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::webview::PageLoadEvent;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
 use tauri::{App, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_window_state::{StateFlags, WindowExt};
@@ -66,6 +66,7 @@ pub fn close_needs_flush(already_flushed: bool, page_url: Option<&str>, backend_
 }
 
 pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
+    let browser = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(page.into()))
         .title(APP_TITLE)
         .inner_size(1400.0, 900.0)
@@ -83,6 +84,13 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
         })
         .on_navigation(|u| {
             crate::security::is_allowed_navigation(u.as_str(), crate::backend_origin_opt().as_deref())
+        })
+        // A link that asks for a new window (window.open, target="_blank")
+        // would otherwise get a bare webview window that the navigation guard
+        // above does not cover, or nothing at all, depending on the platform.
+        .on_new_window(move |url, _features| {
+            crate::open_in_browser(&browser, &url);
+            NewWindowResponse::Deny
         })
         .build()?;
     // Size and position while the window is still hidden.
