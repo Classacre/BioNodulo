@@ -21,7 +21,8 @@ vi.mock('../api/website', async importOriginal => ({
 vi.mock('../state/logging', () => loggingMocks);
 
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
-import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow } from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
+import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';

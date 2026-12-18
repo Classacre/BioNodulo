@@ -15,9 +15,8 @@ vi.mock('../api/website', async importOriginal => ({
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import { submitCloudRun, type CloudRunHost } from '../api/runs';
-import {
-  CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow,
-} from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
+import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
 import { RoomSync, rowBase } from '../collab/roomSync';
 import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';

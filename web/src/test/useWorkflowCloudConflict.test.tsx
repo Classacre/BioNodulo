@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
-import type { WorkflowRow } from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';

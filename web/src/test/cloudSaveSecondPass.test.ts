@@ -24,9 +24,8 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import { apiGet, apiGetText, apiPost } from '../api/client';
 import { submitCloudRun, type CloudRunHost } from '../api/runs';
-import {
-  CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition, type WorkflowRow,
-} from '../api/website';
+import type { WorkflowRow } from '@bionodulo/contract';
+import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import { templateLinkFillsOpenTab } from '../components/panels/templateReplace';
