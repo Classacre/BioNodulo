@@ -67,7 +67,8 @@ async def manager_diagnose(state: State, body: ManagerDiagnoseRequest) -> dict[s
     """Diagnose a workflow (find missing tools, type mismatches)."""
     registry = state.registry
     settings = state.settings
-    result = validate_workflow(body.workflow, registry)
+    # Validation may import node modules: it stays off the event loop.
+    result = await asyncio.to_thread(validate_workflow, body.workflow, registry)
     report = await resolve_workflow_async(
         body.workflow, registry, settings.project_root,
         env_isolation=settings.execution.env_isolation,

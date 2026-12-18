@@ -98,6 +98,9 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception as exc:
                 logger.warning("Error shutting down dependency installer: %s", exc)
 
+        tunnel_output = getattr(app.state, "collab_tunnel_output", None)
+        if tunnel_output is not None:
+            tunnel_output.cancel()
         tunnel_process = getattr(app.state, "collab_tunnel_process", None)
         if tunnel_process is not None and tunnel_process.returncode is None:
             tunnel_process.terminate()

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from bionodulo.api.routes import runs, workflow, workspace
+from bionodulo.api.routes import environments, runs, workflow, workspace
 from bionodulo.api.services import cloud_transfer
 
 
@@ -111,6 +111,16 @@ def test_the_check_before_a_run_is_queued_runs_off_the_loop(app_client: SimpleNa
 
     assert response.status_code == 200, response.text
     assert app_client.calls == {"validate_for_run": [False]}
+
+
+def test_diagnosing_a_workflow_validates_it_off_the_loop(app_client: SimpleNamespace) -> None:
+    app_client.watch(environments, "validate_workflow")
+
+    response = app_client.http.post("/api/manager/diagnose", json={"workflow": {"nodes": [], "edges": []}})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["valid"] is True
+    assert app_client.calls == {"validate_workflow": [False]}
 
 
 def test_workspace_listing_runs_off_the_loop(app_client: SimpleNamespace) -> None:
