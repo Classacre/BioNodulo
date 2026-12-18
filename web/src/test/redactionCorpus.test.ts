@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import * as contract from '../../../contract/index';
+import * as contract from '@bionodulo/contract';
 import { redactSecrets } from '../utils/redaction';
 import { redactSecrets as redactBeforeSm08 } from './helpers/redactionBeforeSm08';
 

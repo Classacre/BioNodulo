@@ -20,10 +20,10 @@ vi.mock('../api/website', async importOriginal => ({
 
 // The hosted editor: /api/config has the identity but never a plan.
 const hostedEditorConfig: CloudConfig = {
-  cloudMode: false, editorMode: true,
+  editorMode: true,
   user: { id: 'user-1', name: 'Ada', email: 'ada@example.test' },
   team: { id: 'team-1', name: 'Lab' },
-  plan: null, credits: null, accountUrl: null, clerkPublishableKey: null, oauth: null,
+  accountUrl: null, clerkPublishableKey: null, oauth: null,
 };
 
 const signedOutClerk: UseClerkAuthResult = { clerkEnabled: false, clerkSignedIn: false, openSignIn: vi.fn(), signOut: vi.fn() };

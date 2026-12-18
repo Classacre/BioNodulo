@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Dialog from '../ui/Dialog';
 import Icon from '../ui/Icon';
-import { listCloudWorkflows, type CloudWorkflowSummary } from '../../api/website';
+import type { WorkflowSummary } from '@bionodulo/contract';
+import { listCloudWorkflows } from '../../api/website';
 import { logError } from '../../state/logging';
 import '../../i18n/locales/en-surfaces/openWorkflow';
 
@@ -17,7 +18,7 @@ interface OpenWorkflowModalProps {
 type ListState =
   | { status: 'loading' }
   | { status: 'failed' }
-  | { status: 'loaded'; items: CloudWorkflowSummary[] };
+  | { status: 'loaded'; items: WorkflowSummary[] };
 
 /**
  * Cloud editor "open workflow" picker. Lists the team's saved workflows so the

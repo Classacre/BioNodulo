@@ -17,7 +17,7 @@ export interface CloudInviteSession {
   /** When the room token stops opening connections, in milliseconds. */
   roomExpiresAt: number | null;
   /** Opaque redeemed-invite session: the credential a guest renews the room token with. */
-  runToken: string | null;
+  renewalToken: string | null;
   name: string;
 }
 

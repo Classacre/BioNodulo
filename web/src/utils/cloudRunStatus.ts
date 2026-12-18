@@ -12,7 +12,8 @@
 // fragile name->id matching, since the worker's labels and the SPA's titles can
 // diverge. The marker is stripped before the line is shown to the user.
 
-import type { CloudRunContext, NodeStatus, RunRecord, Workflow } from '../types';
+import type { RunSubmissionContext } from '@bionodulo/contract';
+import type { NodeStatus, RunRecord, Workflow } from '../types';
 
 /** Local submission evidence only; saved node IDs cannot prove an unchanged graph. */
 export function cloudRunWorkflowKey(workflow: Workflow): string {
@@ -35,7 +36,7 @@ export function canProjectCloudRunOntoWorkflow(run: RunRecord, workflow: Workflo
 }
 
 /** Reject malformed or unsupported metadata rather than trusting graph-shaped hints. */
-export function parseCloudRunContext(value: unknown): CloudRunContext | null {
+export function parseCloudRunContext(value: unknown): RunSubmissionContext | null {
   if (!value || typeof value !== 'object') return null;
   const context = value as Record<string, unknown>;
   if (context.schemaVersion !== 1

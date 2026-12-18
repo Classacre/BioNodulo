@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
-import type { CloudRunSnapshot } from '../api/website';
+import type { RunSnapshot } from '@bionodulo/contract';
 import { createCloudRunPoller } from '../features/runs/pollCloudRun';
 import i18n from '../i18n';
 
@@ -11,7 +11,7 @@ vi.mock('../api/website', async importOriginal => ({
 }));
 
 const initialTime = Date.parse('2026-10-23T05:39:35Z');
-function snapshot(patch: Partial<CloudRunSnapshot> = {}): CloudRunSnapshot {
+function snapshot(patch: Partial<RunSnapshot> = {}): RunSnapshot {
   return { id: 'run-a', workflowId: 'workflow-a', status: 'queued', logs: '',
     workflowContext: { schemaVersion: 1, workflowName: 'Submitted example', executionNodeIds: ['first', 'second'] },
     createdAt: '2026-10-23T04:49:35Z', errorMessage: null, completedAt: null,
@@ -105,7 +105,7 @@ describe('cloud-run monitoring', () => {
 
   it.each(['resolve', 'reject'] as const)('ignores a retired owner/unmounted request that later %ss, including ABA', async outcome => {
     const s = setup();
-    let complete!: (value: CloudRunSnapshot) => void, reject!: (error: Error) => void;
+    let complete!: (value: RunSnapshot) => void, reject!: (error: Error) => void;
     s.fetchSnapshot.mockImplementationOnce(() => new Promise((done, fail) => { complete = done; reject = fail; }));
     s.poll('run-a');
     const retiredSignal: AbortSignal = s.fetchSnapshot.mock.calls[0][1];

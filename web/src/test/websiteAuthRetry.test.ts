@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { configureWebsiteApi, getCloudCredits, listCloudWorkflows, WebsiteApiError } from '../api/website';
+import { getCloudCredits, listCloudWorkflows, WebsiteApiError } from '../api/website';
+import { configureWebsiteApi } from '../api/session';
 import { sendWithAuthRetry } from '../api/client';
 import { registerTokenRefresher, setToken } from '../auth/authStorage';
 

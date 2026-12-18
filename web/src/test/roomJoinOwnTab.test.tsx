@@ -112,8 +112,8 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 vi.mock('../settings/store', () => ({ useSettingsReady: () => true, getSetting: () => false, setSetting: () => undefined }));
 
 const store = getDefaultStore();
-const localEditor = { editorMode: false, cloudMode: false, user: null } as unknown as CloudConfig;
-const hostedEditor = { editorMode: true, cloudMode: false, user: null, team: null } as unknown as CloudConfig;
+const localEditor = { editorMode: false, user: null } as unknown as CloudConfig;
+const hostedEditor = { editorMode: true, user: null, team: null } as unknown as CloudConfig;
 const ROOM = { workflowId: 'room-1', inviteToken: 'tok' };
 const mine = () => workflow('mine', 'My analysis', [node('m1'), node('m2'), node('m3')]);
 const hostWorkflow = () => workflow('room-1', 'Host workflow', [node('h1')]);
@@ -446,7 +446,7 @@ describe('following a share link in the hosted editor as a guest', () => {
   const guestSession = {
     workflowId: 'room-1', member: false, role: 'editor', identity: { name: 'Grace', kind: 'guest' },
     room: 'team_room-1', roomToken: 'room-token', roomHost: 'rooms.example', roomExpiresAt: Date.now() + 3_600_000,
-    runToken: 'run-token', name: 'Grace',
+    renewalToken: 'bns_renewal', name: 'Grace',
   };
 
   beforeEach(() => {

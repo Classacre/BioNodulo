@@ -27,7 +27,7 @@ vi.mock('../api/events', async importOriginal => ({
 const catalog = Object.fromEntries(Object.entries(rawMetadata as Record<string, unknown>).slice(0, 40));
 
 const replies: Record<string, unknown> = {
-  '/api/config': { cloudMode: false, editorMode: false },
+  '/api/config': { editorMode: false },
   '/api/settings': {},
   '/api/host_status': { ready: true, checks: {}, missing_required: [], missing_optional: [], message: 'ready' },
   '/api/object_info': catalog,
