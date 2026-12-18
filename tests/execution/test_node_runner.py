@@ -285,3 +285,61 @@ async def test_a_node_s_own_work_runs_once_without_a_policy_and_again_under_one(
 async def test_a_node_without_an_executor_cannot_run(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="has no executor to run in"):
         await run_one_node(_context(tmp_path, None, []), {"id": "n", "type": "echo"}, {}, None)
+
+
+class Plots:
+    """Writes a plot beside its output and registers it: the plot is not one of its outputs."""
+
+    RETURN_NAMES = ("table",)
+    runs = 0
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {"value": ("ANY", {})}, "hidden": {}}
+
+    def run(self, context: Any, value: Any = None) -> dict[str, Any]:
+        Plots.runs += 1
+        table = context.node_dir / "table.bin"
+        table.write_bytes(b"\x00\x01")
+        plot = context.node_dir / "plot.png"
+        plot.write_bytes(b"png")
+        context.register_preview(plot, label="Coverage plot")
+        return {"outputs": {"table": str(table)}}
+
+
+@pytest.mark.asyncio
+async def test_a_replayed_node_shows_the_previews_it_registered_when_it_ran(tmp_path: Path) -> None:
+    executor = _executor(tmp_path)
+    Registry.CLASSES["plots"] = Plots
+    workflow = {"nodes": [{"id": "qc", "type": "plots", "params": {"value": 1}}], "edges": []}
+    Plots.runs = 0
+
+    def registered(result: dict[str, Any]) -> list[tuple[str, str, str]]:
+        return [
+            (Path(preview["path"]).name, preview["label"], preview["node_id"])
+            for preview in result["previews"]
+            if preview["label"] == "Coverage plot"
+        ]
+
+    first = await executor.execute("first", workflow, options={"embed_provenance": False})
+    events: list[tuple[str, dict[str, Any]]] = []
+    second = await executor.execute(
+        "second", {"nodes": [{**workflow["nodes"][0], "id": "renamed"}], "edges": []},
+        options={"embed_provenance": False}, emit=lambda event, data: events.append((event, data)),
+    )
+
+    assert first["node_results"]["qc"]["status"] == "completed"
+    assert second["node_results"]["renamed"]["status"] == "cached"
+    assert Plots.runs == 1
+    assert registered(first) == [("plot.png", "Coverage plot", "qc")]
+    # The preview belongs to the node of this run, whatever the node was called when it ran.
+    assert registered(second) == [("plot.png", "Coverage plot", "renamed")]
+    assert [(data["label"], data["node_id"]) for event, data in events if event == "preview"] == [
+        ("Coverage plot", "renamed")
+    ]
+
+    # A preview whose file is gone is not offered.
+    (tmp_path / "ws" / "runs" / "first" / "qc" / "plot.png").unlink()
+    third = await executor.execute("third", workflow, options={"embed_provenance": False})
+    assert third["node_results"]["qc"]["status"] == "cached"
+    assert registered(third) == []

@@ -16,6 +16,7 @@ from bionodulo.core.credentials import (
 from bionodulo.core.paths import plain_name_problem, printable_name
 from bionodulo.execution import head_preview as head_preview_mod
 from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.events import PREVIEW
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,34 @@ def output_previews(node_id: str, outputs: dict[str, Any], node_class: type[Any]
     previews off gets none here either.
     """
     return _file_previews(node_id, outputs) if automatic_previews_enabled(node_class) else []
+
+
+def registered_previews(ctx: ExecutionContext) -> list[dict[str, Any]]:
+    """What a node registered as its previews, in the form kept with its cached result."""
+    return [{"path": str(preview["path"]), "label": str(preview["label"])} for preview in ctx._previews]
+
+
+def replayed_previews(ctx: ExecutionContext, marker: dict[str, Any], node_class: type[Any] | None) -> list[dict[str, Any]]:
+    """The previews of a node whose result is replayed from the cache.
+
+    Its output files that can be shown as they are, as for a node that ran,
+    and the previews the node registered when it did run: a plot or report
+    it names itself is not one of its outputs, and without this a replayed
+    node shows nothing. A registered preview whose file is gone is left out;
+    the others are announced like the node announced them.
+    """
+    previews = output_previews(ctx.node_id, marker.get("outputs", {}), node_class)
+    listed = {preview["path"] for preview in previews}
+    stored = marker.get("previews")
+    for entry in stored if isinstance(stored, list) else ():
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(path, str) or path in listed or not path_exists(Path(path)):
+            continue
+        listed.add(path)
+        preview = {"path": path, "label": str(entry.get("label") or Path(path).name), "node_id": ctx.node_id}
+        previews.append(preview)
+        ctx.emit(PREVIEW, preview)
+    return previews
 
 
 def automatic_previews_enabled(node_class: type[Any] | None) -> bool:

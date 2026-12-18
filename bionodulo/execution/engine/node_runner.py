@@ -25,8 +25,9 @@ from bionodulo.execution.engine import control_flow
 from bionodulo.execution.engine.artifacts import (
     collect_previews,
     make_step_folder,
-    output_previews,
     record_run_event,
+    registered_previews,
+    replayed_previews,
     tag_subgraph_path,
 )
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
@@ -676,7 +677,7 @@ async def replay_cache_hit(state: RunState, step: NodeStep, marker: dict[str, An
         tag_subgraph_path(state.run_metadata, {"node_id": node_id, "node_type": step.node_type}),
     )
     state.node_outputs[node_id] = cached_outputs
-    state.previews.extend(output_previews(node_id, cached_outputs, node_class))
+    state.previews.extend(replayed_previews(ctx, {**marker, "outputs": cached_outputs}, node_class))
     return NodeOutcome.DONE
 
 
@@ -772,6 +773,7 @@ async def finish_node(state: RunState, step: NodeStep, result: dict[str, Any]) -
             upstream_keys=step.upstream_keys,
             inactive_outputs=sorted(inactive) if inactive else None,
             skip_downstream=sorted(skip_downstream) if skip_downstream else None,
+            previews=registered_previews(ctx),
         )
     state.previews.extend(collect_previews(ctx, result, node_class))
     state.emit(NODE_COMPLETE, {"run_id": run_id, "node_id": node_id, "outputs": outputs})
