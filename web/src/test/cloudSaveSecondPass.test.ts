@@ -54,7 +54,7 @@ function workflow(id: string, name = id, threads = 4): OpenWorkflow {
   return normalizeWorkflow({
     id, version: '2.0', app: 'bionodulo', name, description: '',
     nodes: [{ id: 'align', type: 'bwa_mem', position: [10, 20], params: { preset: 'short reads', threads } }],
-    edges: [], groups: [], outputs: {}, parameters: [],
+    edges: [], outputs: {}, parameters: [],
   });
 }
 
@@ -62,7 +62,7 @@ function graph(id: string, name: string, nodeIds: string[]): OpenWorkflow {
   return normalizeWorkflow({
     id, version: '2.0', app: 'bionodulo', name, description: '',
     nodes: nodeIds.map((nodeId, index) => ({ id: nodeId, type: 'bwa_mem', position: [index * 240, 0], params: {} })),
-    edges: [], groups: [], outputs: {}, parameters: [],
+    edges: [], outputs: {}, parameters: [],
   });
 }
 
@@ -822,7 +822,7 @@ describe('Load latest can be undone, whatever put the content into the tab', () 
       const history = useOwnedWorkflowHistory({
         owner, documentId: tabs.activeWorkflow.id, workflow: tabs.activeWorkflow, getViewport: () => undefined,
         apply: state => tabs.updateWorkflow(tabs.activeIndex, {
-          nodes: state.nodes, edges: state.edges, groups: state.groups, parameters: state.parameters,
+          nodes: state.nodes, edges: state.edges, parameters: state.parameters,
         }),
       });
       return { tabs, history };
@@ -1008,7 +1008,7 @@ describe('how far a node is opened and the undo history', () => {
     onTestFinished(commands.dispose);
     const initial: Workflow = {
       id: `opened-${(count += 1)}`, name: 'Many', app: 'bionodulo', version: '2.0', description: '',
-      groups: [], outputs: {}, nodes: [many], edges: [],
+      outputs: {}, nodes: [many], edges: [],
     };
     const view = render(createElement(AppCanvas, { ref: app, initial }));
     await waitFor(() => expect(view.container.querySelectorAll('.react-flow__node')).toHaveLength(1));

@@ -23,7 +23,7 @@ const key = `bionodulo.workflows.open.${scope}`;
 function workflow(id: string): Workflow {
   return { id, version: '2.0', app: 'bionodulo', name: id, description: '',
     nodes: [{ id: `node-${id}`, type: 'input_string', position: [0, 0], params: {} }],
-    edges: [], groups: [], outputs: {}, parameters: [] };
+    edges: [], outputs: {}, parameters: [] };
 }
 
 function cloudWrapper() {

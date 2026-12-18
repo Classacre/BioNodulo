@@ -56,7 +56,7 @@ vi.mock('../api/client', () => ({
 const LOAD_FAILED = 'This part of the editor could not be loaded';
 const store = getDefaultStore();
 
-const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'W', description: '', nodes: [], edges: [], groups: [] };
+const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'W', description: '', nodes: [], edges: [] };
 
 /** The modal ModalHost shows, as it reads it. */
 const activeModalId = () => store.get(activeModalAtom)?.id;

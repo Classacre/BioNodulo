@@ -27,7 +27,6 @@ const workflow: Workflow = {
   description: '',
   nodes: [],
   edges: [],
-  groups: [],
   outputs: {},
 };
 

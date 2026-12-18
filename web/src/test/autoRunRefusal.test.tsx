@@ -15,7 +15,7 @@ import type { ObjectInfo, Workflow } from '../types';
 const store = getDefaultStore();
 
 const workflow = (value: string): Workflow => ({
-  id: 'wf-auto', version: '2.0', app: 'bionodulo', name: 'Auto', description: '', groups: [], outputs: {},
+  id: 'wf-auto', version: '2.0', app: 'bionodulo', name: 'Auto', description: '', outputs: {},
   nodes: [
     { id: 'text', type: 'string_primitive', position: [0, 0], params: { value } },
     { id: 'show', type: 'text_preview', position: [300, 0], params: {} },

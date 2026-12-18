@@ -163,17 +163,6 @@ export interface WorkflowEdge {
   to: { node: string; input: string };
 }
 
-export interface WorkflowGroup {
-  id: string;
-  name: string;
-  position: [number, number];
-  width: number;
-  height: number;
-  color: string;
-  collapsed: boolean;
-  selected?: boolean;
-}
-
 export interface WorkflowParameter {
   name: string;
   type: string;
@@ -191,7 +180,6 @@ export interface Workflow {
   description: string;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
-  groups: WorkflowGroup[];
   outputs: Record<string, string>;
   environment?: Record<string, unknown>;
   dependencies?: Record<string, string>;

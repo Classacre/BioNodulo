@@ -39,7 +39,7 @@ const t = i18n.getFixedT('en');
 const now = Date.parse('2026-11-20T10:00:00Z');
 
 const workflow: Workflow = {
-  id: 'wf-cloud', version: '2.0', app: 'bionodulo', name: 'Cloud QC', description: '', groups: [], edges: [], outputs: {},
+  id: 'wf-cloud', version: '2.0', app: 'bionodulo', name: 'Cloud QC', description: '', edges: [], outputs: {},
   nodes: [{ id: 'reads', type: 'input_file', position: [0, 0], params: {} }],
 };
 

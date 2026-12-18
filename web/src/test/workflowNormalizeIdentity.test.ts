@@ -14,7 +14,7 @@ function workflow(overrides: Partial<Workflow> = {}): Workflow {
       { id: 'b', type: 'fastp', position: [300, 0], params: {} },
     ],
     edges: [{ id: 'e1', from: { node: 'a', output: 'reads' }, to: { node: 'b', input: 'reads' } }],
-    groups: [], outputs: {}, parameters: [],
+    outputs: {}, parameters: [],
     ...overrides,
   };
 }

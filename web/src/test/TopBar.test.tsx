@@ -15,7 +15,7 @@ import type { QueueMode, RunRecord, Workflow } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
 
 const store = getDefaultStore();
-const OPEN: Workflow = { id: 'wf-open', version: '1', app: 'bionodulo', name: 'Open', description: '', nodes: [], edges: [], groups: [] };
+const OPEN: Workflow = { id: 'wf-open', version: '1', app: 'bionodulo', name: 'Open', description: '', nodes: [], edges: [] };
 
 function queued(count: number): RunRecord[] {
   return Array.from({ length: count }, (_, index) => ({

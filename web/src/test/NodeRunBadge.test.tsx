@@ -8,7 +8,7 @@ import { canvasRunScopeAtom, runsAtom } from '../state/runs';
 import type { NodeStatus, RunRecord, Workflow } from '../types';
 
 const workflow: Workflow = {
-  id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'wf', description: '', nodes: [], edges: [], groups: [],
+  id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'wf', description: '', nodes: [], edges: [],
 };
 
 function renderBadge(statuses: NodeStatus[], nodeId = 'a', inactive = false, status: RunRecord['status'] = 'running') {

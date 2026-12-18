@@ -139,7 +139,7 @@ describe('a paste keeps the view', () => {
     // own and the tab normalised, which drops (and logs) a link to a missing node.
     const canvasRef = createRef<WorkflowCanvasRef>();
     let held: OpenWorkflow = normalizeWorkflow({
-      id: 'wf', version: '2.0', app: 'bionodulo', name: 'Look', groups: [],
+      id: 'wf', version: '2.0', app: 'bionodulo', name: 'Look',
       nodes: [trimNode('a', 0, 0), trimNode('b', 400, 0)], edges: [link('a', 'b')],
     } as unknown as Workflow);
     function Tab() {
@@ -302,7 +302,7 @@ describe('popovers stay inside the canvas', () => {
 describe('the node count', () => {
   const tool = (id: string, extra: Partial<WorkflowNode> = {}): WorkflowNode => ({ id, type: 'fastqc', position: [0, 0], params: {}, ...extra });
   const workflow = {
-    id: 'wf', version: '2.0', app: 'bionodulo', name: 'Count', groups: [], edges: [],
+    id: 'wf', version: '2.0', app: 'bionodulo', name: 'Count', edges: [],
     nodes: [
       tool('a'), tool('b'), tool('c'), tool('d'), tool('e'), tool('frame', { type: 'group' }),
       tool('sub', { type: 'subgraph', params: { workflow: { nodes: [tool('i1'), tool('i2'), tool('n', { type: 'note' })], edges: [link('i1', 'i2')] } } }),

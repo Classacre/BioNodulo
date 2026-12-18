@@ -31,7 +31,7 @@ const UPPER = { id: 'up', type: 'string_operations', position: [300, 0] as [numb
 function workflow(partial: Partial<Workflow> = {}): Workflow {
   return {
     id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'Shared analysis', description: '',
-    nodes: [SHELL, UPPER], edges: [], groups: [], outputs: {}, ...partial,
+    nodes: [SHELL, UPPER], edges: [], outputs: {}, ...partial,
   };
 }
 

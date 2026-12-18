@@ -136,7 +136,7 @@ export type RoomQuestion =
  */
 export type RoomAnswer = 'mine' | 'theirs' | 'both' | null;
 
-type Kind = 'nodes' | 'edges' | 'groups' | 'comments';
+type Kind = 'nodes' | 'edges' | 'comments';
 type Item = Workflow[Kind] extends Array<infer T> | undefined ? T : never;
 
 /** The entries of one kind by the key a room stores them under, each with the text it is compared by. */
@@ -145,7 +145,7 @@ function entriesOf(kind: Kind, content: RoomContent): Map<string, { item: unknow
   const keys = kind === 'edges'
     ? items.map(item => edgeKey(item as WorkflowEdge))
     : items.map(item => (item as { id?: string } | null)?.id ?? '');
-  const stored = new Map(storedEntries({ nodes: [], edges: [], groups: [], comments: [], [kind]: items })[kind]);
+  const stored = new Map(storedEntries({ nodes: [], edges: [], comments: [], [kind]: items })[kind]);
   const entries = new Map<string, { item: unknown; text: string }>();
   keys.forEach((key, index) => {
     if (!stored.has(key)) return;
@@ -201,10 +201,9 @@ export function mergeRoomContent(
   const nodeIds = new Set(nodes.map(node => node.id));
   // A link to a node the other side deleted has nothing to hold on to.
   const edges = (mergeKind('edges') as WorkflowEdge[]).filter(edge => nodeIds.has(edge.from.node) && nodeIds.has(edge.to.node));
-  const groups = mergeKind('groups') as RoomContent['groups'];
   const comments = mergeKind('comments') as NonNullable<RoomContent['comments']>;
   const name = side(base.name, mine.name, theirs.name) === 'mine' ? mine.name : theirs.name;
   const listText = (content: RoomContent) => stableJson(serializeParameters(content.parameters));
   const parameters = side(listText(base), listText(mine), listText(theirs)) === 'mine' ? mine.parameters : theirs.parameters;
-  return { merged: { name, nodes, edges, groups, comments, parameters }, overlaps };
+  return { merged: { name, nodes, edges, comments, parameters }, overlaps };
 }

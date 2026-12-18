@@ -1,11 +1,13 @@
 // The nodes of a template get fresh ids when it is opened, of the form every
 // added node gets (newNodeId). Everything that names a node follows them:
-// links, named outputs, and the frame a node belongs to. (The workflow's
-// legacy groups name no node.)
+// links, named outputs, and the frame a node belongs to; the frames of groups
+// an older template lists are made first, so they get fresh ids too.
 import type { Workflow } from '../../types';
 import { newNodeId } from '../canvasInput/createNode';
+import { framesFromLegacyGroups } from '../workflow/legacyGroups';
 
-export function remapTemplateWorkflow(data: Workflow): Workflow {
+export function remapTemplateWorkflow(template: Workflow): Workflow {
+  const data = framesFromLegacyGroups(template);
   const oldToNew = new Map(data.nodes.map(node => [node.id, newNodeId(node.type)]));
   const renamed = (id: string) => oldToNew.get(id) || id;
   return {

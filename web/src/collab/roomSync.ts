@@ -10,8 +10,8 @@ import {
   decideFirstSync, mergeRoomContent, type FirstSyncFacts, type RoomAnswer, type RoomQuestion, type RoomRole,
 } from './firstSync';
 import {
-  docContentId, docToWorkflow, isRoomEmpty, readRoomStamp, roomContentId, roomWorkflowName, workflowToDoc,
-  type RoomContent,
+  docContentId, docToWorkflow, isRoomEmpty, moveLegacyGroupsIntoNodes, readRoomStamp, roomContentId, roomWorkflowName,
+  workflowToDoc, type RoomContent,
 } from './yjsDoc';
 
 /** The tab a room is bound to, and what is known about the two. */
@@ -80,9 +80,9 @@ export function rowBase(documents: WorkflowDocuments, id: string, tab: Workflow 
   };
 }
 
-/** Whether a tab holds nothing a room could hold: no nodes, links, frames, comments or parameters. */
+/** Whether a tab holds nothing a room could hold: no nodes (frames are nodes), links, comments or parameters. */
 export function isBlank(workflow: Workflow): boolean {
-  return workflow.nodes.length === 0 && workflow.edges.length === 0 && workflow.groups.length === 0
+  return workflow.nodes.length === 0 && workflow.edges.length === 0
     && !workflow.comments?.length && !workflow.parameters?.length;
 }
 
@@ -299,7 +299,6 @@ export class RoomSync {
       name: roomWorkflowName(this.doc) ?? tab.name,
       nodes,
       edges: remote.edges,
-      groups: remote.groups,
       // No parameters in the room means nobody has said, not none.
       parameters: remote.parameters ?? tab.parameters,
       comments: remote.comments,
@@ -348,13 +347,12 @@ export class RoomSync {
     const bridge = new WorkflowYjsBridge(doc, {
       onNodesChange: update => host.applyRemote(tab => ({ nodes: update(tab.nodes) })),
       onEdgesChange: update => host.applyRemote(tab => ({ edges: update(tab.edges) })),
-      onGroupsChange: update => host.applyRemote(tab => ({ groups: update(tab.groups) })),
       onCommentsChange: update => host.applyRemote(tab => ({ comments: update(tab.comments ?? []) })),
       onNameChange: name => host.applyRemote(() => ({ name })),
       onParametersChange: parameters => host.applyRemote(() => ({ parameters })),
+      onLegacyGroups: () => this.takeLegacyGroups(),
       getNodes: () => tabOf()?.nodes ?? [],
       getEdges: () => tabOf()?.edges ?? [],
-      getGroups: () => tabOf()?.groups ?? [],
       getComments: () => tabOf()?.comments ?? [],
       getParameters: () => tabOf()?.parameters,
     });
@@ -369,6 +367,40 @@ export class RoomSync {
       if (!roomWorkflowName(doc)) bridge.onNameChanged(tab.name);
       if (!doc.getMap('meta').has('parameters')) bridge.onParametersChanged(tab.parameters);
     }
+    this.takeLegacyGroups();
     host.onBound?.();
+  }
+
+  /**
+   * Groups an older editor keeps in the room become frames among its nodes:
+   * whoever may write the room moves them there, and every bound tab takes
+   * the frames from the nodes map. A viewer, who may not, draws them as
+   * frames in its own tab until someone who may does.
+   */
+  private takeLegacyGroups(): void {
+    if (this.state !== 'bound') return;
+    if (this.host.canWrite()) {
+      moveLegacyGroupsIntoNodes(this.doc);
+      return;
+    }
+    const read = docToWorkflow(this.doc).nodes;
+    const missing = (tab: Workflow) => {
+      const own = new Set(tab.nodes.map(node => node.id));
+      return read.filter(node => node.type === 'group' && !own.has(node.id));
+    };
+    const shown = this.host.getWorkflow();
+    if (!shown || missing(shown).length === 0) return;
+    const parentOf = new Map(read.map(node => [node.id, node.parentId]));
+    this.host.applyRemote(tab => {
+      const added = missing(tab);
+      if (!added.length) return {};
+      const framed = new Set(added.map(frame => frame.id));
+      const placed = (node: WorkflowNode) => {
+        const parentId = parentOf.get(node.id);
+        return !node.parentId && parentId && framed.has(parentId) ? { ...node, parentId } : node;
+      };
+      // Frames first: a parent comes before its children.
+      return { nodes: [...added, ...tab.nodes.map(placed)] };
+    });
   }
 }

@@ -65,7 +65,7 @@ function node(id: string): WorkflowNode {
 }
 
 function workflow(id: string, name: string, nodeIds: string[]): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes: nodeIds.map(node), edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes: nodeIds.map(node), edges: [], outputs: {}, parameters: [] };
 }
 
 function resetLayout(windowWidth: number) {
@@ -113,7 +113,7 @@ describe('a proposal belongs to the workflow it was made for', () => {
     const history = useOwnedWorkflowHistory({
       owner: 'local', documentId: tabs.activeWorkflow.id, workflow: tabs.activeWorkflow, getViewport: () => undefined,
       apply: value => tabs.updateWorkflow(tabs.activeIndex, {
-        nodes: value.nodes, edges: value.edges, groups: value.groups, parameters: value.parameters,
+        nodes: value.nodes, edges: value.edges, parameters: value.parameters,
       }),
     });
     const applyWorkflow = (wf: Workflow) => {

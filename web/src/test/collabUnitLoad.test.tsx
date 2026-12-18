@@ -41,7 +41,7 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 vi.mock('../settings/store', () => ({ useSettingsReady: () => true, getSetting: () => false, setSetting: () => undefined }));
 
 const store = getDefaultStore();
-const tab: Workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Shared', description: '', nodes: [], edges: [], groups: [] };
+const tab: Workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Shared', description: '', nodes: [], edges: [] };
 
 /** The unit as the shell mounts it: only while it is wanted, behind a closable error. */
 function Host() {

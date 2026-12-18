@@ -31,7 +31,7 @@ vi.mock('../state/dialogs', async importOriginal => ({
 const store = getDefaultStore();
 
 const workflow: Workflow = {
-  id: 'wf-test', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', groups: [], edges: [],
+  id: 'wf-test', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', edges: [],
   nodes: ['reads', 'qc', 'align', 'report'].map(id => ({ id, type: id, position: [0, 0] as [number, number], params: {}, ui: { title: id === 'align' ? 'Align' : id } })),
 };
 

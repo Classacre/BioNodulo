@@ -20,7 +20,7 @@ const store = getDefaultStore();
 const t = ((key: string) => key) as unknown as TFunction;
 const flow = (name: string, value = 'a'): Workflow => ({
   id: 'wf', version: '1', app: 'bionodulo', name, description: '',
-  nodes: [{ id: 'step', type: 'fastqc', position: [0, 0], params: { value } }], edges: [], groups: [],
+  nodes: [{ id: 'step', type: 'fastqc', position: [0, 0], params: { value } }], edges: [],
 });
 const cloudRuns = { poll: vi.fn(), rememberSource: vi.fn(), reconcileSubmission: vi.fn(), canvasSources: new Map() } as unknown as CloudRunMonitor;
 

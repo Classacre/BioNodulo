@@ -14,6 +14,7 @@ import { partitionParams, type ParamsExpanded } from '../utils/paramVisibility';
 // The key, and the count of a counted string after it.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, options?: { count?: number }) => (options?.count === undefined ? key : `${key}:${options.count}`) }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 afterEach(() => {
   cleanup();

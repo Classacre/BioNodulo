@@ -27,7 +27,6 @@ const workflow: Workflow = {
     } as Workflow['nodes'][number],
   ],
   edges: [],
-  groups: [],
 };
 
 import { notify, dismissNotification, dismissAllNotifications, getNotificationsSnapshot, toast, updateNotification } from '../state/notifications';

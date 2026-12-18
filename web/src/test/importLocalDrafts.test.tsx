@@ -21,7 +21,7 @@ import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot 
 const OFFER_ID = 'local-workflows-import';
 
 function workflow(id: string, name: string, nodes: Workflow['nodes'] = []): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], outputs: {}, parameters: [] };
 }
 
 // What a signed-out visitor left in this browser: two real workflows and a blank one.

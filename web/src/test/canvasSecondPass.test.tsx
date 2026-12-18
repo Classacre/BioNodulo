@@ -72,7 +72,7 @@ const frame = (id: string, x: number, y: number, width: number, height: number, 
 );
 let workflowCount = 0;
 const workflowOf = (nodes: WorkflowNode[], edges: WorkflowEdge[] = []): Workflow => ({
-  id: `second-pass-${(workflowCount += 1)}`, name: 'Second pass', app: 'bionodulo', version: '2.0', groups: [], outputs: {}, nodes, edges,
+  id: `second-pass-${(workflowCount += 1)}`, name: 'Second pass', app: 'bionodulo', version: '2.0', outputs: {}, nodes, edges,
 });
 
 /** The canvas as the app has it: the workflow, its undo history and a way for the room to change it. */
@@ -365,7 +365,7 @@ describe('Cut and Paste with links inside a subgraph', () => {
       id: 'sub1', type: 'subgraph', position: [300, 100], ui: { title: 'My Sub' },
       params: {
         workflow: {
-          version: '2.0', app: 'bionodulo', name: 'Sub', description: '', groups: [], outputs: {},
+          version: '2.0', app: 'bionodulo', name: 'Sub', description: '', outputs: {},
           nodes: [tool('innerX', 0), tool('innerY', 400)],
           edges: [{ id: 'e-xy', from: { node: 'innerX', output: 'result' }, to: { node: 'innerY', input: 'data' } }],
         },

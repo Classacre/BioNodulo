@@ -26,7 +26,7 @@ const SHELL = { id: 'cmd_1', type: 'generic_command', position: [0, 0] as [numbe
 function workflow(partial: Partial<Workflow> = {}): Workflow {
   return {
     id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'Shared analysis', description: '',
-    nodes: [SHELL], edges: [], groups: [], outputs: {}, ...partial,
+    nodes: [SHELL], edges: [], outputs: {}, ...partial,
   };
 }
 

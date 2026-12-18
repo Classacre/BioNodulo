@@ -20,7 +20,7 @@ const objectInfo: ObjectInfo = {
   },
 };
 const base: Workflow = {
-  id: 'wf-sheet', version: '2.0', app: 'bionodulo', name: 'Sheet', description: '', groups: [], outputs: {},
+  id: 'wf-sheet', version: '2.0', app: 'bionodulo', name: 'Sheet', description: '', outputs: {},
   nodes: [{ id: 'align', type: 'aligner', position: [0, 0], params: { reads: '/data/a.fq' } }], edges: [],
 };
 const sample = (rowIndex: number, name: string, reads: string): SampleSheetRun => ({

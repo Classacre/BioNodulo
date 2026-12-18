@@ -13,7 +13,6 @@ function graph(): Workflow {
     nodes: ['A', 'C', 'note'].map((text, index) => ({ id: `n${index}`, type: 'string_format',
       position: [index * 400, 0], params: { template: text } })),
     edges: [{ id: 'e1', from: { node: 'n0', output: 'text' }, to: { node: 'n1', input: 'template' } }],
-    groups: [{ id: 'group', name: 'kept', color: '#fff', position: [-20, -20], width: 800, height: 300, collapsed: false }],
     parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
 }
 
@@ -65,7 +64,6 @@ describe('command palette node insertion', () => {
     act(() => result.current.history.redo());
     expect(result.current.workflow.nodes[3]).toEqual(inserted);
     expect(result.current.workflow.edges).toEqual(graph().edges);
-    expect(result.current.workflow.groups).toEqual(graph().groups);
     expect(result.current.workflow.parameters).toEqual(graph().parameters);
     expect(applied).toHaveBeenCalled();
     act(() => result.current.history.undo()); act(() => result.current.history.undo());

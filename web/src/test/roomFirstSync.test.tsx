@@ -480,7 +480,7 @@ describe('parameters and comments', () => {
     transport.COLLAB_TRANSPORT = 'local';
     const hostTab = normalizeWorkflow(workflow('wf', 'Trim', [node('trim', { threads: '${threads}' })], { parameters, comments: [comment] }));
     // What a backend without the fix leaves in the room for the host's snapshot:
-    // nodes, edges and groups, no parameters, and the comments of an earlier session.
+    // nodes and edges, no parameters, and the comments of an earlier session.
     const server = new Y.Doc();
     workflowToDoc({ ...hostTab, comments: [{ ...comment, id: 'c-old', content: 'day 1 comment' }] }, server);
     server.getMap('meta').delete('parameters');
@@ -549,9 +549,9 @@ describe('parameters and comments', () => {
     const doc = new Y.Doc();
     const onParametersChange = vi.fn();
     const bridge = new WorkflowYjsBridge(doc, {
-      onNodesChange: () => undefined, onEdgesChange: () => undefined, onGroupsChange: () => undefined,
+      onNodesChange: () => undefined, onEdgesChange: () => undefined,
       onCommentsChange: () => undefined, onParametersChange,
-      getNodes: () => tab.current!.nodes, getEdges: () => [], getGroups: () => [], getComments: () => [],
+      getNodes: () => tab.current!.nodes, getEdges: () => [], getComments: () => [],
     });
     bridge.bind();
     bridge.onParametersChanged(parameters);

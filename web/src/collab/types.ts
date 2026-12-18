@@ -100,11 +100,5 @@ export interface VersionDiffResult {
     modified?: string[];
     common?: string[];
   };
-  groups?: {
-    added: string[];
-    removed: string[];
-    modified?: string[];
-    common?: string[];
-  };
   meta_changes: Record<string, { before: unknown; after: unknown }>;
 }

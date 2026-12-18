@@ -25,7 +25,6 @@ function workflow(partial: Partial<Workflow>): Workflow {
     description: '',
     nodes: [],
     edges: [],
-    groups: [],
     outputs: {},
     ...partial,
   };
