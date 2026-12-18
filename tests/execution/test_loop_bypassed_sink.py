@@ -376,5 +376,43 @@ def test_the_result_step_follows_from_the_graph_of_the_body_alone(tmp_path: Path
     assert body.result_source == "report"
 
 
+def test_the_stored_run_log_says_which_step_a_loop_took_as_its_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line of the live log is in the log read after a reload: on the loop, and on a subgraph around one."""
+    from fastapi.testclient import TestClient
+
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    loop = CASES["foreach, main step listed last"]
+    workflow = {
+        "nodes": [
+            *loop["nodes"],
+            _node("sub", "subgraph"),
+        ],
+        "edges": loop["edges"],
+    }
+    workflow["nodes"][-1]["params"] = {"workflow": loop, "input_ports": [], "output_ports": []}
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=Registry())
+    result = asyncio.run(executor.execute("run_result_step", workflow, force=True))
+    assert result["status"] == "completed"
+
+    with TestClient(create_app()) as client:
+        only_loop = client.get("/api/runs/run_result_step/logs", params={"node_id": "loop"}).json()
+        only_sub = client.get("/api/runs/run_result_step/logs", params={"node_id": "sub"}).json()
+
+    line = 'No link hands a result back to "loop": it takes the output of "main", the last step of its body.'
+    assert [(entry["level"], entry["message"]) for entry in only_loop["logs"]] == [
+        ("info", "Node completed"),
+        ("info", line),
+    ]
+    assert [
+        (entry["level"], entry["message"], entry["subgraph_path"], entry["inner_node_id"])
+        for entry in only_sub["logs"]
+        if "subgraph_path" in entry
+    ] == [("info", line, "sub", "loop")]
+
+
 if __name__ == "__main__":
     print(json.dumps(_all_outcomes(Path(sys.argv[1]))))

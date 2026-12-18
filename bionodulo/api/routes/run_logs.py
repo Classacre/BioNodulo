@@ -188,6 +188,11 @@ async def get_run_logs(
     files, its directory, ``run_metadata.json`` and the run directory. Nothing
     is stamped with the time of the request, so a run always returns the same
     log. A failed node's line carries the stored reason.
+
+    The engine's own lines come from ``run_metadata.json``: ignored values,
+    the step a loop took as its result, bypassed nodes, warnings, and those
+    of a subgraph's inner run (``subgraph_notes``), which are shown on the
+    subgraph node and carry ``subgraph_path`` and ``inner_node_id``.
     """
     settings = state.settings
     run_dir = _safe_run_dir(settings, run_id)
@@ -220,6 +225,34 @@ async def get_run_logs(
         for note in (raw_ignored if isinstance(raw_ignored, list) else [])
         if isinstance(note, dict) and note.get("node_id") and note.get("message")
     }
+    # Lines a step wrote to its log when it ended: which step a loop or a
+    # try/catch took as its result, and what a subgraph's inner run kept
+    # (a bypassed node, a warning), on the subgraph node on the canvas.
+    node_notes: dict[str, list[dict[str, Any]]] = {}
+    raw_result_steps = meta.get("result_steps")
+    for note in raw_result_steps if isinstance(raw_result_steps, list) else []:
+        if isinstance(note, dict) and note.get("node_id") and note.get("message"):
+            node_notes.setdefault(str(note["node_id"]), []).append({
+                "node_id": str(note["node_id"]),
+                "level": "info",
+                "message": str(note["message"]),
+                "stream": "event",
+            })
+    raw_subgraph_notes = meta.get("subgraph_notes")
+    for note in raw_subgraph_notes if isinstance(raw_subgraph_notes, list) else []:
+        if not isinstance(note, dict) or not note.get("subgraph_path") or not note.get("message"):
+            continue
+        path = str(note["subgraph_path"])
+        host = path.split(".")[0]
+        node_notes.setdefault(host, []).append({
+            "node_id": host,
+            "level": "warn" if note.get("level") == "warn" else "info",
+            "message": str(note["message"]),
+            "stream": "event",
+            "subgraph_path": path,
+            "inner_node_id": str(note.get("node_id") or ""),
+        })
+    noted_nodes: set[str] = set()
 
     record, events = await _run_record_and_events(state, run_id)
     node_started: dict[str, float] = {}
@@ -277,6 +310,7 @@ async def get_run_logs(
             node_started.get(node_id), _epoch_seconds(node_info.get("started_at")), default=ended
         )
 
+        noted_nodes.add(node_id)
         lines: list[dict[str, Any]] = []
         if only_node is not None and node_id != only_node:
             # Timed like every node, so the run's own times do not depend on
@@ -312,6 +346,7 @@ async def get_run_logs(
                 "timestamp": _iso_utc(started),
                 "stream": "event",
             })
+        lines.extend({**note, "timestamp": _iso_utc(ended)} for note in node_notes.get(node_id, ()))
 
         for stream_name, level in (("stdout", "stdout"), ("stderr", "stderr")):
             log_path = node_dir / f"{stream_name}.log"
@@ -399,6 +434,11 @@ async def get_run_logs(
                 "timestamp": closing_time,
                 "stream": "event",
             })
+    # A step without a section of its own (one inside a loop's body) keeps
+    # its lines at the end of the run.
+    for noted_node_id, notes in node_notes.items():
+        if noted_node_id not in noted_nodes:
+            logs.extend({**note, "timestamp": closing_time} for note in notes)
     if run_finished is not None:
         logs.append({
             "node_id": "engine",
