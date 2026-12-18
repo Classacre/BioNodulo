@@ -1,0 +1,339 @@
+"""What a run leaves behind: step folders, previews, artifacts, metadata and durable events."""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+from pathlib import Path
+from typing import Any
+
+from bionodulo.core.credentials import (
+    redact_secret_text,
+    redact_tree,
+)
+from bionodulo.core.paths import plain_name_problem, printable_name
+from bionodulo.execution import head_preview as head_preview_mod
+from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.events import PREVIEW
+
+logger = logging.getLogger(__name__)
+
+
+PREVIEWABLE_EXTENSIONS = frozenset({
+    ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".json", ".csv", ".tsv",
+})
+
+
+# Bounds of the per-node output summary kept in run_metadata.json, which must
+# stay small enough to read back for every run in the history. A summary is a
+# hint of what a node produced, not a copy of it, so a string is cut short.
+# Only the start of a long string is searched for secrets before the cut.
+OUTPUT_SUMMARY_MAX_KEYS = 12
+
+
+OUTPUT_SUMMARY_MAX_CHARS = 200
+
+
+OUTPUT_SUMMARY_SCAN_CHARS = 2000
+
+
+def record_run_event(run_store: Any, run_id: str, event_type: str, payload: dict[str, Any]) -> None:
+    """Best-effort durable run-event persistence (no-op without a store)."""
+    store = run_store
+    if store is None:
+        return
+    try:
+        store.append_event(run_id, event_type, payload)
+    except Exception:
+        logger.exception("Failed to persist run event %s for run %s", event_type, run_id)
+
+
+def tag_subgraph_path(run_metadata: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Stamp a nested-execution event payload with its subgraph path."""
+    path = run_metadata.get("subgraph_path") if isinstance(run_metadata, dict) else ""
+    if not path:
+        return payload
+    return {**payload, "subgraph_path": path}
+
+
+def output_summary(outputs: Any) -> dict[str, Any]:
+    """Scalar outputs worth keeping in run_metadata.json, bounded in size.
+
+    The file stays on disk and, for a cloud run, is uploaded with the run
+    directory, so a string is masked by what it looks like as well as by
+    the name of its port: a node can return a token under any name.
+    """
+    if not isinstance(outputs, dict):
+        return {}
+    summary: dict[str, Any] = {}
+    for port, value in outputs.items():
+        if len(summary) >= OUTPUT_SUMMARY_MAX_KEYS:
+            break
+        if isinstance(value, str):
+            head = value[:OUTPUT_SUMMARY_SCAN_CHARS]
+            if len(value) > len(head) and len(head.split()) > 1:
+                # The window may end inside a token, and half a key is
+                # not recognised as one: leave the cut token out.
+                head = head.rsplit(None, 1)[0]
+            summary[str(port)] = redact_secret_text(head)[:OUTPUT_SUMMARY_MAX_CHARS]
+        elif value is None or isinstance(value, (bool, int)):
+            summary[str(port)] = value
+        elif isinstance(value, float) and math.isfinite(value):
+            summary[str(port)] = value
+    redacted: dict[str, Any] = redact_tree(summary)
+    return redacted
+
+
+def step_folder(root: Path, node_id: str) -> Path:
+    """``root / node_id``, the folder a step works in, or ValueError when it would not be a folder of its own in *root*.
+
+    A workflow whose node ids are not plain names is refused before it
+    runs (:func:`bionodulo.workflow.validation.node_id_errors`). This is
+    the second line: a step's folder that resolves outside *root*, through
+    a link an earlier step left in its place, is not used.
+    """
+    problem = plain_name_problem(node_id)
+    if problem is not None:
+        raise ValueError(
+            f"Node '{printable_name(node_id)}' has an id that cannot be the name of its folder: {problem}"
+        )
+    folder = root / node_id
+    resolved_root = root.resolve()
+    resolved = folder.resolve()
+    if resolved == resolved_root or not resolved.is_relative_to(resolved_root):
+        raise ValueError(
+            f"Node '{printable_name(node_id)}' cannot work in {folder}: the folder leads outside {root}"
+        )
+    return folder
+
+
+# CreateDirectory refuses a path of this many characters or more unless long
+# paths are enabled for the machine and the program.
+WINDOWS_FOLDER_PATH_LIMIT = 248
+
+
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
+def make_step_folder(root: Path, node_id: str) -> Path:
+    """Create the folder :func:`step_folder` names and return it, or raise ValueError that says why it cannot be.
+
+    On Windows without long paths a workspace path plus a long node id can
+    pass the limit for a folder; the system then answers with an error that
+    names neither the node nor the limit.
+    """
+    folder = step_folder(root, node_id)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        length = len(str(folder.resolve()))
+        if _on_windows() and length >= WINDOWS_FOLDER_PATH_LIMIT:
+            raise ValueError(
+                f"Node '{printable_name(node_id)}' cannot work in {folder}: the path is {length} characters long, "
+                f"and Windows allows fewer than {WINDOWS_FOLDER_PATH_LIMIT} for a folder unless long paths are "
+                "enabled. Use a workspace folder with a shorter path, or a shorter node id."
+            ) from exc
+        raise ValueError(f"Node '{printable_name(node_id)}' cannot work in {folder}: {exc}") from exc
+    return folder
+
+
+def collect_previews(
+    ctx: ExecutionContext,
+    result: dict[str, Any],
+    node_class: type[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect previewable output files (HTML, images, JSON, etc.).
+
+    In addition to natively-previewable outputs and any preview a node
+    registered itself, generate a small truncated HEAD preview for the
+    node's primary output when it has no visual preview yet — so every
+    node (FASTA, VCF, GFF, logs, BAM, …) shows something on the canvas.
+    """
+    if not automatic_previews_enabled(node_class):
+        return list(ctx._previews)
+
+    all_previews = _file_previews(ctx.node_id, result.get("outputs", {})) + ctx._previews
+    head_preview = maybe_head_preview(ctx, result, all_previews)
+    if head_preview is not None:
+        all_previews.append(head_preview)
+    return all_previews
+
+
+def _file_previews(node_id: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
+    """One preview per output file that exists and that the preview route can show as it is."""
+    previews: list[dict[str, Any]] = []
+    for port, path in outputs.items():
+        paths = path if isinstance(path, (list, tuple)) else [path]
+        for p_str in paths:
+            if not isinstance(p_str, (str, Path)):
+                continue
+            p = Path(p_str)
+            if path_exists(p) and p.suffix.lower() in PREVIEWABLE_EXTENSIONS:
+                previews.append({"path": str(p), "label": f"{node_id}/{port}", "node_id": node_id})
+    return previews
+
+
+def output_previews(node_id: str, outputs: dict[str, Any], node_class: type[Any] | None) -> list[dict[str, Any]]:
+    """The previews of a node whose outputs were replayed from the cache.
+
+    Some HTML reports are directory bundles whose relative assets the
+    single-file preview route cannot serve: a class that turns automatic
+    previews off gets none here either.
+    """
+    return _file_previews(node_id, outputs) if automatic_previews_enabled(node_class) else []
+
+
+def registered_previews(ctx: ExecutionContext) -> list[dict[str, Any]]:
+    """What a node registered as its previews, in the form kept with its cached result."""
+    return [{"path": str(preview["path"]), "label": str(preview["label"])} for preview in ctx._previews]
+
+
+def replayed_previews(ctx: ExecutionContext, marker: dict[str, Any], node_class: type[Any] | None) -> list[dict[str, Any]]:
+    """The previews of a node whose result is replayed from the cache.
+
+    Its output files that can be shown as they are, as for a node that ran,
+    and the previews the node registered when it did run: a plot or report
+    it names itself is not one of its outputs, and without this a replayed
+    node shows nothing. A registered preview whose file is gone is left out;
+    the others are announced like the node announced them.
+    """
+    previews = output_previews(ctx.node_id, marker.get("outputs", {}), node_class)
+    listed = {preview["path"] for preview in previews}
+    stored = marker.get("previews")
+    for entry in stored if isinstance(stored, list) else ():
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(path, str) or path in listed or not path_exists(Path(path)):
+            continue
+        listed.add(path)
+        preview = {"path": path, "label": str(entry.get("label") or Path(path).name), "node_id": ctx.node_id}
+        previews.append(preview)
+        ctx.emit(PREVIEW, preview)
+    return previews
+
+
+def automatic_previews_enabled(node_class: type[Any] | None) -> bool:
+    """Return whether outputs may use automatic single-file previews.
+
+    Nodes with bundle-aware outputs can set ``AUTO_PREVIEW = False``.
+    Explicit previews registered through the execution context survive.
+    """
+    return getattr(node_class, "AUTO_PREVIEW", True) is not False
+
+
+def maybe_head_preview(
+    ctx: ExecutionContext,
+    result: dict[str, Any],
+    existing_previews: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Generate a truncated HEAD preview for the node's primary output.
+
+    Skips when the node already has a visual preview (an HTML/image/SVG
+    entry, including ones a node registered itself), or when no suitable
+    primary output exists. Never raises.
+    """
+    try:
+        # Already has a visual preview? Don't override charts, reports,
+        # images, table/text previews, etc.
+        for prev in existing_previews:
+            prev_path = Path(str(prev.get("path", "")))
+            if prev_path.suffix.lower() not in head_preview_mod.SKIP_EXTENSIONS:
+                continue
+            # An HTML/image/svg preview counts as a visual preview.
+            if prev_path.suffix.lower() in {
+                ".html", ".htm", ".png", ".jpg", ".jpeg",
+                ".gif", ".svg", ".webp", ".bmp",
+            }:
+                return None
+
+        # Pick the primary output deterministically: first existing output
+        # file (by output-port order) that isn't already natively previewed.
+        primary: Path | None = None
+        for _port, path in result.get("outputs", {}).items():
+            paths = path if isinstance(path, (list, tuple)) else [path]
+            for p_str in paths:
+                if not isinstance(p_str, (str, Path)):
+                    continue
+                p = Path(p_str)
+                if not path_exists(p) or not p.is_file():
+                    continue
+                if head_preview_mod.should_skip_extension(p):
+                    continue
+                primary = p
+                break
+            if primary is not None:
+                break
+
+        if primary is None:
+            return None
+
+        out_dir = primary.parent / "_head_preview"
+        html_path = head_preview_mod.write_head_preview(primary, out_dir)
+        if html_path is None:
+            return None
+        return {
+            "path": str(html_path),
+            "label": f"{ctx.node_id} (head)",
+            "node_id": ctx.node_id,
+        }
+    except Exception:  # noqa: BLE001 — a preview must never fail a run
+        logger.exception("auto head preview failed for node %s", ctx.node_id)
+        return None
+
+
+def collect_artifacts(
+    run_id: str,
+    nodes: dict[str, dict[str, Any]],
+    node_results: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Collect all output artifact file paths from the run."""
+    artifacts: list[dict[str, Any]] = []
+    for node_id, result in node_results.items():
+        if result.get("status") not in ("completed", "cached", "bypassed"):
+            continue
+        outputs = result.get("outputs", {})
+        for port, path in outputs.items():
+            paths = path if isinstance(path, (list, tuple)) else [path]
+            for p_str in paths:
+                if not isinstance(p_str, (str, Path)):
+                    continue
+                p = Path(p_str)
+                if path_exists(p):
+                    artifacts.append(
+                        {
+                            "node_id": node_id,
+                            "node_type": nodes.get(node_id, {}).get("type", "unknown"),
+                        "port": port,
+                        "path": str(p),
+                        "size": p.stat().st_size,
+                    }
+                )
+    return artifacts
+
+
+def path_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def write_metadata(
+    workspace_dir: Path,
+    run_id: str,
+    metadata: dict[str, Any],
+    meta_dir: Path | None = None,
+) -> None:
+    """Write run metadata JSON to the workspace.
+
+    ``meta_dir`` relocates the file for nested subgraph executions, whose
+    metadata lands beside their artifacts under the subgraph node's run
+    directory instead of the top-level run directory.
+    """
+    target_dir = meta_dir if meta_dir is not None else workspace_dir / "runs" / run_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    meta_path = target_dir / "run_metadata.json"
+    with open(meta_path, "w", encoding="utf-8") as fh:
+        json.dump(metadata, fh, indent=2, ensure_ascii=True, default=str)

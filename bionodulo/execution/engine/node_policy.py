@@ -1,0 +1,405 @@
+"""What a node's class and the run's settings say about how the node is run."""
+
+from __future__ import annotations
+
+import contextvars
+import functools
+import json
+import logging
+import math
+import os
+import re
+from collections import deque
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar, cast
+
+from bionodulo.core.credentials import (
+    redact_error_text,
+)
+from bionodulo.execution.engine.scheduler import detected_vcpus
+from bionodulo.execution.errors import (
+    NodeExitCodeError,
+    NodeMemoryError,
+    NodeTimeoutError,
+)
+
+if TYPE_CHECKING:
+    from bionodulo.execution.executor import WorkflowExecutor
+
+logger = logging.getLogger(__name__)
+
+
+# INPUT_TYPES() results of the run in progress, by node class. A default may
+# be computed when INPUT_TYPES is called (the newest model in a folder, a
+# setting), so a result is kept for one run only and the next run asks again.
+_RUN_INPUT_TYPES: contextvars.ContextVar[dict[Any, dict[str, Any] | None] | None] = contextvars.ContextVar(
+    "bionodulo_run_input_types", default=None
+)
+
+
+_Run = TypeVar("_Run", bound=Callable[..., Awaitable[Any]])
+
+
+def input_types_once_per_run(method: _Run) -> _Run:
+    """Make ``declared_input_types`` evaluate each class once for the whole call.
+
+    A nested call (a subgraph's inner execution) shares the outer run's
+    results. Tasks and worker threads started inside the call see them too,
+    because both copy the context they are started from.
+    """
+
+    @functools.wraps(method)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        if _RUN_INPUT_TYPES.get() is not None:
+            return await method(*args, **kwargs)
+        token = _RUN_INPUT_TYPES.set({})
+        try:
+            return await method(*args, **kwargs)
+        finally:
+            _RUN_INPUT_TYPES.reset(token)
+
+    return cast(_Run, wrapper)
+
+
+def declared_input_types(node_class: Any) -> dict[str, Any] | None:
+    """Return ``node_class.INPUT_TYPES()``, evaluated once per class per run.
+
+    ``None`` when the class has no ``INPUT_TYPES`` or it fails. Outside a run
+    every call evaluates it. Callers must not modify the returned mapping: it
+    is shared by every later call of the same run.
+    """
+    method = getattr(node_class, "INPUT_TYPES", None) if node_class is not None else None
+    if method is None:
+        return None
+    evaluated = _RUN_INPUT_TYPES.get()
+    try:
+        if evaluated is not None and node_class in evaluated:
+            return evaluated[node_class]
+    except TypeError:
+        evaluated = None
+    try:
+        spec = method()
+    except Exception:
+        spec = None
+    if not isinstance(spec, dict):
+        spec = None
+    if evaluated is not None:
+        evaluated[node_class] = spec
+    return spec
+
+
+# Names the executor itself hands a node's run: the step's own folder and the
+# run's context. A value a workflow gives or links under one of them is dropped
+# unless the node's type declares an input of that name.
+RUN_PLUMBING = frozenset({"output_dir", "context"})
+
+
+def without_run_plumbing(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` without the run plumbing a workflow gave or linked, unless the type declares it as an input.
+
+    The executor alone says where a step runs: ``output_dir`` would become
+    the folder a tool runs in and writes to (another step's, or the
+    server's when empty), and ``context`` is the run's own context.
+    """
+    input_types = declared_input_types(node_class) or {}
+    declared = {
+        str(name)
+        for section in ("required", "optional", "hidden")
+        for name in input_types.get(section) or {}
+    }
+    return {key: value for key, value in values.items() if key not in RUN_PLUMBING or key in declared}
+
+
+def cache_hash_mode(settings: Any) -> str:
+    """Input-file fingerprint mode for cache keys: 'fast', 'strong', or 'off'.
+
+    Sourced from ``settings.execution.content_hashing`` (default 'fast').
+    """
+    execution = getattr(settings, "execution", None) if settings is not None else None
+    mode = getattr(execution, "content_hashing", None) if execution is not None else None
+    mode = str(mode).lower() if mode is not None else "fast"
+    return mode if mode in {"fast", "strong", "off"} else "fast"
+
+
+def cache_version(node_class: Any) -> str | None:
+    """Retain the tool version while allowing an adapter-only cache revision."""
+    version = getattr(node_class, "VERSION", None)
+    revision = getattr(node_class, "CACHE_VERSION", None)
+    if revision is None:
+        return version
+    return json.dumps([version, revision], separators=(",", ":"))
+
+
+def cache_policy(node_class: Any) -> str:
+    return str(getattr(node_class, "EXECUTOR_CACHE_POLICY", "cacheable") or "cacheable")
+
+
+def node_cache_key(
+    executor: WorkflowExecutor,
+    *,
+    node_type: str,
+    node_class: Any,
+    params: dict[str, Any],
+    inputs: dict[str, Any],
+    upstream_keys: dict[str, str | None],
+) -> str | None:
+    """Return a node's cache key, or ``None`` when the node must run uncached.
+
+    It reads the input files to fingerprint them, so callers run it in a
+    worker thread.
+    """
+    is_changed: str | None = None
+    if overrides_is_changed(node_class):
+        # ComfyUI semantics: a class that overrides IS_CHANGED adds its own
+        # notion of "changed" to the key (a seed in random mode returns a
+        # new value on every call). A failing hook or a NaN never matches.
+        run_inputs = {key: value for key, value in params.items() if not str(key).startswith("_")}
+        try:
+            value = node_class.IS_CHANGED(run_inputs)
+        except Exception:
+            logger.warning("IS_CHANGED failed for %s; running it without the cache", node_type, exc_info=True)
+            return None
+        if isinstance(value, float) and math.isnan(value):
+            return None
+        is_changed = str(value)
+    # A workflow's value for the step's folder or the run's context never
+    # reaches the node, so it does not make a different key either.
+    return executor.cache.compute_key(
+        node_type=node_type,
+        params=without_run_plumbing(node_class, params),
+        inputs=without_run_plumbing(node_class, inputs),
+        upstream_keys=upstream_keys,
+        tool_version=cache_version(node_class),
+        hash_mode=cache_hash_mode(executor.settings),
+        is_changed=is_changed,
+        node_class=node_class,
+    )
+
+
+def overrides_is_changed(node_class: Any) -> bool:
+    """Whether *node_class* defines its own ``IS_CHANGED`` instead of BaseNode's."""
+    method = getattr(node_class, "IS_CHANGED", None) if node_class is not None else None
+    if method is None:
+        return False
+    from bionodulo.nodes.base import BaseNode
+
+    default = getattr(BaseNode.IS_CHANGED, "__func__", None)
+    return getattr(method, "__func__", method) is not default
+
+
+def routes_flow(node_class: Any) -> bool:
+    return bool(getattr(node_class, "ROUTES_FLOW", False))
+
+
+def allows_inactive_inputs(node_class: Any) -> bool:
+    return bool(getattr(node_class, "ALLOW_INACTIVE_INPUTS", False))
+
+
+def upstream_node_ids(node_id: str, upstream_of: dict[str, list[str]]) -> set[str]:
+    """Return all upstream ancestors for a node in the execution graph."""
+    upstream_nodes: set[str] = set()
+    queue: deque[str] = deque(upstream_of.get(node_id, []))
+    while queue:
+        upstream = queue.popleft()
+        if upstream in upstream_nodes:
+            continue
+        upstream_nodes.add(upstream)
+        queue.extend(upstream_of.get(upstream, []))
+    return upstream_nodes
+
+
+def continues_on_fail(node: dict[str, Any]) -> bool:
+    meta = node.get("meta", {})
+    if not isinstance(meta, dict):
+        meta = {}
+    return any(
+        bool(container.get(key))
+        for container in (node, meta)
+        for key in ("continueOnFail", "continue_on_fail")
+        if isinstance(container, dict)
+    )
+
+
+def error_outputs_for(
+    *,
+    node: dict[str, Any],
+    error: Exception,
+    message: str,
+    traceback_text: str,
+    attempts: int,
+) -> dict[str, Any]:
+    declared_outputs = node.get("outputs", {})
+    output_ports = list(declared_outputs) if isinstance(declared_outputs, dict) else []
+    values: dict[str, Any] = {
+        "error": message,
+        "error_message": redact_error_text(str(error)),
+        "error_type": type(error).__name__,
+        "traceback": traceback_text,
+        "attempts": attempts,
+    }
+    if not output_ports:
+        return values
+    return {port: values.get(port, None) for port in output_ports}
+
+
+def attached_node_class(node: dict[str, Any]) -> type | None:
+    """The class a caller attached to *node* as ``_node_class``, if it is one.
+
+    Only a class counts, as in validation. A workflow read from JSON cannot
+    carry one, so a ``_node_class`` value in a submitted payload never takes
+    the place of the node's type.
+    """
+    attached = node.get("_node_class")
+    return attached if isinstance(attached, type) else None
+
+
+def node_class_for(registry: Any, node: dict[str, Any]) -> Any:
+    """The class that runs *node*: an attached one, else the registry's class for the node's type."""
+    node_class: Any = attached_node_class(node)
+    if node_class is None and registry is not None and hasattr(registry, "get"):
+        node_class = registry.get(str(node.get("type", "unknown")))
+    return node_class
+
+
+def coerce_node_id_set(value: Any) -> set[str]:
+    """Normalize an option value into a set of non-empty node IDs."""
+    if value is None:
+        return set()
+    if isinstance(value, str):
+        values = [value]
+    else:
+        try:
+            values = list(value)
+        except TypeError:
+            values = [value]
+    return {
+        str(node_id).strip()
+        for node_id in values
+        if node_id is not None and str(node_id).strip()
+    }
+
+
+def declared_hidden_inputs(node_class: Any) -> set[str]:
+    input_types = declared_input_types(node_class)
+    if input_types is None:
+        return set()
+    hidden = input_types.get("hidden") or {}
+    return {str(name) for name in hidden}
+
+
+def bump_memory_directive(value: str, multiplier: float) -> str:
+    """Scale a scheduler memory directive (``"32G"``, ``"512M"``, ``"16000"``)."""
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMGTP]?)(?:i?B)?\s*", value, re.IGNORECASE)
+    if match is None:
+        return value
+    amount = float(match.group(1))
+    unit = match.group(2).upper()
+    scaled = max(1, int(round(amount * multiplier)))
+    return f"{scaled}{unit or ''}"
+
+
+def error_code(exc: Exception) -> str:
+    return getattr(exc, "code", "") or ""
+
+
+def retry_policy_for_node(
+    node_id: str,
+    upstream_nodes: set[str],
+    run_metadata: dict[str, Any],
+) -> dict[str, Any] | None:
+    policies = run_metadata.get("retry_policies", [])
+    if not isinstance(policies, list):
+        return None
+    for policy in reversed(policies):
+        if not isinstance(policy, dict):
+            continue
+        policy_node_id = str(policy.get("node_id", ""))
+        if policy_node_id not in upstream_nodes:
+            continue
+        target_nodes = coerce_node_id_set(policy.get("target_nodes", []))
+        if target_nodes and node_id not in target_nodes:
+            continue
+        return policy
+    return None
+
+
+def retry_matches_exception(policy: dict[str, Any] | None, exc: Exception) -> bool:
+    if not policy:
+        return False
+    retry_on = str(policy.get("retry_on", "all") or "all").lower()
+    if retry_on == "all":
+        return True
+    # Typed dispatch first: the taxonomy carries the failure class. Memory
+    # is checked before exit code because OOM failures surface as non-zero
+    # exits too and the memory diagnosis is the more specific match.
+    if isinstance(exc, NodeMemoryError):
+        return retry_on == "memory"
+    if isinstance(exc, NodeTimeoutError):
+        return retry_on == "timeout"
+    if isinstance(exc, NodeExitCodeError):
+        return retry_on == "exit_code"
+    # Fallback for third-party node errors raising generic exceptions.
+    message = str(exc).lower()
+    if retry_on == "timeout":
+        return isinstance(exc, TimeoutError) or "timeout" in message or "timed out" in message
+    if retry_on == "memory":
+        return "memory" in message or "oom" in message
+    if retry_on == "exit_code":
+        return "exit code" in message or "returncode" in message or "returned non-zero" in message
+    return False
+
+
+def retry_delay(policy: dict[str, Any] | None, completed_attempts: int) -> float:
+    if not policy:
+        return 0.0
+    delays = policy.get("delays_seconds")
+    if isinstance(delays, list) and completed_attempts - 1 < len(delays):
+        return max(0.0, float(delays[completed_attempts - 1] or 0.0))
+    delay_seconds = max(0.0, float(policy.get("delay_seconds", 0.0) or 0.0))
+    backoff_multiplier = max(1.0, float(policy.get("backoff_multiplier", 1.0) or 1.0))
+    max_delay = max(0.0, float(policy.get("max_delay", delay_seconds) or delay_seconds))
+    delay = delay_seconds * (backoff_multiplier ** max(0, completed_attempts - 1))
+    return min(delay, max_delay) if max_delay > 0 else delay
+
+
+def auto_scale_threads(params: dict[str, Any]) -> dict[str, Any]:
+    """Universal thread auto-scaling: raise a node's ``threads`` param to
+    the cores this machine can use.
+
+    Bioinformatics tools (samtools, bwa, minimap2, seqkit, etc.) expose a
+    ``threads`` parameter that defaults to a conservative 1-4. On a
+    16-vCPU cloud VM that means 75%+ of paid compute sits idle.
+
+    Rules:
+      - Only scales up: a value at or above the cap is kept.
+      - Any lower value is raised to the cap, an explicit ``threads=1``
+        included; there is no per-node opt-out.
+      - The cap is ``BIONODULO_MAX_THREADS`` when set (the dispatch sets
+        it to the provisioned VM's vCPU count), else the detected vCPUs.
+      - The scaled value is part of the node's cache key.
+      - Works on any node with a ``threads`` param; no workflow-specific
+        knowledge is required.
+    """
+    if "threads" not in params:
+        return params
+
+    # Respect explicit env override
+    max_threads_env = os.environ.get("BIONODULO_MAX_THREADS", "").strip()
+    if max_threads_env:
+        try:
+            cap = max(1, int(max_threads_env))
+        except (TypeError, ValueError):
+            cap = detected_vcpus()
+    else:
+        cap = detected_vcpus()
+
+    try:
+        current = int(params.get("threads", 1))
+    except (TypeError, ValueError):
+        return params
+
+    if current >= cap:
+        return params  # already using enough
+
+    # Scale up to the cap
+    params["threads"] = cap
+    return params

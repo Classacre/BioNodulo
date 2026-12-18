@@ -721,7 +721,7 @@ def _iter_workflow_parameter_references(value: Any, path: str) -> list[tuple[str
 def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str, Any]:
     """The part of ``workflow`` a run of ``target_nodes`` executes: the targets and every node they read from.
 
-    The same part the executor plans (``WorkflowExecutor._upstream_closure``).
+    The same part the executor plans (``bionodulo.execution.engine.plan.upstream_closure``).
     A target the workflow does not have refuses the run there, and here
     (ValueError).
     """

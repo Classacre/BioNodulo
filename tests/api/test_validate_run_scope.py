@@ -1,7 +1,7 @@
 """Run selected: what is checked is what will run.
 
 A run with target nodes executes the targets and every node they read from
-(WorkflowExecutor._upstream_closure). POST /api/workflow/validate with the
+(bionodulo.execution.engine.plan.upstream_closure). POST /api/workflow/validate with the
 same target nodes checks that part, so a node outside it that is not ready
 (an input nothing feeds) does not refuse the run; POST /api/runs already
 plans and checks that part only.

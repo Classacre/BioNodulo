@@ -1,0 +1,92 @@
+"""The pixi environment a run's tool nodes execute in, decided once per run."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bionodulo.environments.lockfiles import is_env_ready
+from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+from bionodulo.environments.store import get_env_dir
+from bionodulo.execution.engine.node_policy import node_class_for
+
+if TYPE_CHECKING:
+    from bionodulo.execution.executor import WorkflowExecutor
+
+
+@dataclass(frozen=True)
+class WorkflowEnv:
+    """Where a run's tool nodes execute, decided once at the start of the run.
+
+    ``ready`` is true only when environment isolation is on and the workflow's
+    pixi environment is fully installed; otherwise tools run from the system
+    PATH. A half-installed environment still has a ``pixi.toml``, and wrapping
+    commands in ``pixi run`` against it would make every node retry a solve
+    that already failed.
+    """
+
+    isolation: str = "auto"
+    ready: bool = False
+    manifest_path: Path | None = None
+    pixi_executable: str = "pixi"
+
+
+def resolve_workflow_env(executor: WorkflowExecutor, workflow: dict[str, Any]) -> WorkflowEnv:
+    """Decide once per run whether tool nodes run inside the workflow's pixi env.
+
+    Every workflow has a content-addressed pixi manifest holding exactly
+    the tools it needs. It is used only when isolation is ``auto`` or
+    ``always`` and the environment is fully installed; otherwise tools run
+    from the system PATH, so a missing tool fails fast instead of every
+    node re-triggering a doomed solve. Raises ``ValueError`` for a
+    malformed named-environment declaration.
+    """
+    execution = getattr(executor.settings, "execution", None) if executor.settings is not None else None
+    isolation = getattr(execution, "env_isolation", "auto") if execution else "auto"
+    if isolation not in ("auto", "always"):
+        return WorkflowEnv(isolation=str(isolation))
+    environment_plan = workflow_to_environment_plan(workflow, executor.registry)
+    env_dir = get_env_dir(get_environment_plan_id(environment_plan), executor.workspace_dir)
+    manifest_path = env_dir / "pixi.toml"
+    if not (manifest_path.exists() and is_env_ready(env_dir, environment_plan.environment_names)):
+        return WorkflowEnv(isolation=isolation)
+    from bionodulo.environments.pixi import get_pixi_path
+
+    pixi_path = get_pixi_path()
+    return WorkflowEnv(
+        isolation=isolation,
+        ready=True,
+        manifest_path=manifest_path,
+        pixi_executable=str(pixi_path) if pixi_path is not None else "pixi",
+    )
+
+
+def env_prefix_for_node(registry: Any, node: dict[str, Any], workflow_env: WorkflowEnv | None) -> list[str]:
+    """Return the command prefix that runs *node* inside the run's environment."""
+    if workflow_env is None or not workflow_env.ready or workflow_env.manifest_path is None:
+        return []
+    node_class = node_class_for(registry, node)
+    env_spec = getattr(node_class, "ENVIRONMENT", {}) if node_class else {}
+    if isinstance(env_spec, dict) and env_spec.get("type") == "declarative_cwl":
+        # This shared runtime resolves an explicitly configured, fingerprinted
+        # native prefix itself. A second ambient Pixi wrapper could change
+        # library resolution and invalidate the executable it just verified.
+        return []
+    # A named Pixi environment is resolved inside the same committed
+    # workflow bundle. Never fall back to ``pixi run -e`` from an ambient
+    # cwd: that would permit a fresh solve and could select a different
+    # lock than the one provisioned for this run.
+    command = [
+        workflow_env.pixi_executable,
+        "run",
+        "--locked",
+        "--manifest-path",
+        str(workflow_env.manifest_path),
+    ]
+    if isinstance(env_spec, dict) and env_spec.get("type") == "pixi":
+        named_environment = str(env_spec.get("name", "")).strip()
+        if named_environment:
+            command.extend(["-e", named_environment])
+    command.append("--")
+    return command
