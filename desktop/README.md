@@ -23,8 +23,11 @@ desktop/
       failure.rs       Classify a failed start (headline, detail, suggested fix)
       log_mask.rs      Mask credentials in every log line the shell keeps or shows
       backend_log.rs   backend.log in the platform log directory, with rotation
-      provision.rs     First-run venv creation + dependency install via bundled uv
-      wsl.rs           Private WSL2 distribution for local execution on Windows
+      provision.rs     The venv on this computer: build, install, verify; the dependency stamp;
+                       the setup events the pages follow
+      wsl.rs           Private WSL2 distribution for local execution on Windows: readiness,
+                       setup, the engine install, starting and stopping the backend in it
+      download.rs      A file fetched straight to disk and accepted only with its pinned SHA-256
       paths.rs         Dev vs. bundled asset/data path resolution
       port.rs          The backend's port: the home port, or a temporary one while it is taken
       discovery.rs     backend.json, where other programs find the running backend
@@ -48,6 +51,7 @@ desktop/
     backend-files.mjs       Runtime file list and local-cache exclusions
     prepare-python.mjs      Fetch python-build-standalone + uv -> assets/
     prepare-cloudflared.mjs Fetch cloudflared (share/collaboration tunnel)
+    verified-download.mjs   The download both use: streamed to disk, kept only with the pinned SHA-256
     copy-icons.mjs          Check the committed icon set
     publish-updater.mjs     Publish latest.json and the draft release (CI)
   build/
@@ -83,10 +87,10 @@ apply to the window `main` only:
 
 | Command | Arguments | Result |
 |---|---|---|
-| `get_desktop_info` | none | `{ version, backendUrl, platform, localExecution, address }`: `platform` is `windows`, `macos` or `linux`; `localExecution` says whether workflows can run on this computer (always off Windows, on Windows once it is set up); `address` is `{ port, home_port }` or `null`, and the two differ on a temporary address |
+| `get_desktop_info` | none | `{ version, backendUrl, platform, localExecution, address }`: `platform` is `windows`, `macos` or `linux`; `localExecution` says whether workflows can run on this computer (always true outside Windows, and on Windows once local execution is set up); `address` is `{ port, home_port }` or `null`, and the two differ on a temporary address |
 | `check_for_update` | none | `{ available, version?, notes?, currentVersion }`; a failed check answers `available: false` |
 | `request_update_install` | none | `false` when the person said "Not now"; rejects with a text when there is no update or it could not be downloaded or installed; otherwise the app restarts |
-| `get_local_execution_status` | none | `{ supported, requiresWsl, enabled, state, message, userFixable }` |
+| `get_local_execution_status` | none | `{ supported, requiresWsl, enabled, state, message, userFixable, registered }`: `state` is `ready`, `wsl-missing`, `reboot-required`, `distro-missing`, `wsl-v1` or `engine-missing`; `registered` says whether the `BioNodulo` distribution is on this PC, whatever state it is in |
 | `take_pending_deep_link` | none | the waiting `bionodulo://open?...` link as a string, or `null`; each link is handed out once |
 | `open_external` | `{ url }` | `true`, or `false` for anything but `http`, `https`, `mailto` and `bionodulo` addresses |
 | `open_in_window` | `{ url, title }` | nothing; rejects unless the address (relative ones included) is on the backend's origin |
@@ -136,12 +140,18 @@ from Rust only), and a notification when a run finishes.
 
 The supervisor keeps a startup state (stage, label, error, notices) that any
 local page can read, so the loading page shows what happened before it opened.
+The stages are `check_env`, `update_components` (only when the packages have to
+be brought up to date, see "One environment, kept in step with the app"),
+`start_process` and `health_wait`.
 A failed start is classified (missing module, port in use, missing Python, WSL
-unavailable, timeout, exited) into a headline, a detail and, where one helps, a
-fix: "Repair environment" reinstalls the packages of the runtime the backend
-runs in (the venv inside the WSL2 distribution when local execution is on, the
-native venv otherwise), "Run setup again" returns to the wizard, which also
-installs the engine into a distribution that is already there. Retry always
+unavailable, timeout, exited, setup failed) into a headline, a detail and,
+where one helps, a fix: "Repair environment" reinstalls the packages of the
+runtime the backend runs in (the venv inside the WSL2 distribution when local
+execution is on, the native venv otherwise) and is also what a failed update
+of the components offers; "Run setup again" returns to the wizard, which also
+installs the engine into a distribution that is already there; "Open local
+execution setup" is offered when local execution is on but WSL or the
+distribution is not ready (see "Local execution setup"). Retry always
 goes through the loading page. A notice that did not stop the start (settings
 that could not be read) is shown on the error page, or once in a message box
 when the start succeeds. Every backend line is appended to `backend.log`
@@ -169,8 +179,9 @@ The editor's "Local execution" entry calls `open_local_execution_setup`. After
 a native confirmation the shell shows the bundled page
 `first-run.html#local-execution` and stops the backend, so nothing runs in the
 distribution while it is set up or removed. The page shows the state from
-`get_local_execution_status` and offers "Set up" (or "Turn on", or "Reinstall
-the engine", by state; `setup_local_execution` with the wizard's progress),
+`get_local_execution_status` and offers "Set up" (or "Set up again", "Turn on",
+"Reinstall the engine", by state; `setup_local_execution` with the wizard's
+progress),
 "Remove…" (`reset_local_execution`: the shell asks in a native dialog, then
 unregisters the distribution with the local workspace and results in it) and
 "Back to the app" (`retry_start`: the loading page, then the editor). On macOS
@@ -195,6 +206,91 @@ Two layers:
 
 This keeps the installer small while the heavy scientific dependencies land in
 the user's data directory on first launch.
+
+### One environment, kept in step with the app
+
+Only the runtime the backend will run in is built and required:
+
+- On macOS and Linux, and on Windows with local execution off, that is the
+  venv in the app data directory (`venv/`), built by `provision.rs` with the
+  bundled `uv` from the bundled interpreter.
+- On Windows with local execution on, it is the venv inside the private WSL2
+  distribution (`/opt/bionodulo/venv`). The venv on Windows is then neither
+  built by the wizard nor required at start. When local execution is switched
+  off or removed later, the next start finds no venv on Windows and builds it
+  on the loading page.
+
+The backend is installed editable from the install directory, so an app update
+replaces its code in place while the environment keeps the packages of the
+version before. Each environment therefore carries a **dependency stamp**: the
+SHA-256 of the bundled backend's `pyproject.toml` together with the app version
+(`<venv>/.bionodulo-stamp` on this computer, `/opt/bionodulo/.bionodulo-stamp`
+in the distribution). It is removed before an install starts and written after
+the install was verified. Before the backend is spawned, the supervisor
+compares the stamp of the runtime in use with the bundled one; when it differs
+or is missing, the startup stage becomes `update_components` ("Updating
+components"), the packages are installed again (`uv pip install --upgrade -e`
+on this computer, `pip install -e` in the distribution) and the stamp is
+rewritten. The first start after upgrading to the first version with stamps
+does this once for every installation. A failure is the error page with
+"Repair environment". Dependencies are installed unlocked, from the floors in
+`pyproject.toml`.
+
+Python gets a writable bytecode cache (`PYTHONPYCACHEPREFIX`: `pycache/` in the
+app data directory, `/opt/bionodulo/pycache` in the distribution), because the
+sources are in the install directory, which a standard user cannot write to.
+
+### Setup events
+
+Building or updating an environment tells the bundled pages two kinds of
+things, as Tauri events:
+
+- `setup:phase` `{ id, label, fraction }`: a step began or moved on. The
+  wizard's headline, progress bar, hint and elapsed timer follow these and
+  nothing else; `fraction` (0 to 1, or `null`) is the share of the whole setup
+  that is done. Ids are `venv`, `deps`, `verify`, `done` for the environment on
+  this computer and `download`, `import`, `system`, `engine`, `verify` for
+  local execution.
+- `setup:log` `{ line }`: one line a tool printed (uv, apt, pip, wsl.exe), with
+  credentials masked. Only the log pane shows it.
+
+### Local execution setup
+
+`setup_local_execution` (the wizard on Windows, and the local-execution page)
+does only what is still missing, so it can be run again after any failure:
+
+1. **Download** (0 to 35 % of the bar), only when the `BioNodulo` distribution
+   is not registered. The drive of the app data directory must have 8 GB free;
+   otherwise setup stops with a message that says so. The root filesystem is a
+   pinned Ubuntu WSL image (`ROOTFS_URL` in `wsl.rs`, a dated release
+   directory) with its published SHA-256 (`ROOTFS_SHA256`). It is streamed to
+   `wsl/BioNodulo/rootfs.tar.gz.partial`, never held in memory, checked against
+   the checksum and renamed only then. A transfer that breaks off is retried
+   (three attempts, waiting 2 s and 4 s) and continues from the bytes it has
+   (`Range`); a file with the wrong checksum is deleted. Changing the image
+   means changing both constants.
+2. **Import** (to 45 %): `wsl --import ... --version 2`. A distribution that is
+   registered is never imported again, so its workspace and results stay. The
+   archive is deleted afterwards (an archive an earlier version left behind is
+   deleted too).
+3. **System** (to 70 %): the workspace folder and `/etc/wsl.conf`, written only
+   when it differs; the distribution is then terminated so that the change
+   applies to the steps that follow. `apt-get install python3 python3-venv
+   python3-pip` and the venv, skipped when the venv interpreter exists.
+4. **Engine** (to 95 %): `pip install -e` of the backend, with pip's lines in
+   the log.
+5. **Verify** (to 100 %): the engine's imports, then the dependency stamp.
+
+Readiness (`get_local_execution_status`, and every start with local execution
+on) reads `wsl --status`, our own row of `wsl --list --verbose` (the WSL
+version of the `BioNodulo` distribution, not WSL's default version), and
+whether `/opt/bionodulo/venv/bin/python` exists. A distribution without its
+venv is `engine-missing`, not `ready`. The installer's "restart pending" flag
+counts only until `wsl --status` has succeeded once on this installation (kept
+as `wslHasAnswered` in the settings): the flag stays in the registry until the
+app is uninstalled. A start that finds local execution on but not ready shows
+the error page with "Open local execution setup" instead of spawning a backend
+that cannot run.
 
 ## Backend integration notes
 
@@ -245,6 +341,16 @@ never moves:
 - The startup state (`get_startup_state`, and the diagnostics) carries
   `address: {port, home_port}`; they differ while the editor runs on a
   temporary address.
+- A home port inside a port range that Windows has reserved (an "excluded port
+  range", which Hyper-V and WSL create at boot) cannot be bound although no
+  program listens on it. The dialog then says that Windows has reserved the
+  port and that this usually ends after a restart, names
+  `netsh int ipv4 show excludedportrange protocol=tcp`, and offers only
+  "Continue on a temporary address"; `shell.log` says the same.
+- The program holding a port is looked up among IPv4 listeners. A program that
+  listens on `[::]:<port>` through a dual-stack IPv6 socket also keeps
+  127.0.0.1 from being bound, but is not in that table: the dialog then says
+  "another program" without a name.
 - A settings file that cannot be read is moved aside as
   `bionodulo-settings.json.corrupt-<time>` and the app says so once; the port
   keys it still holds whole are copied into the new settings, so the home
@@ -289,8 +395,12 @@ native backend runs in a job object that ends it and everything it started
 shell crashes. Under WSL2 the process the shell starts is `wsl.exe`, and ending
 it does not reliably end the Linux process, so stopping sends
 `pkill -TERM -f` for this backend's command line inside the distribution, waits
-up to 10 s, then sends `pkill -KILL` and ends `wsl.exe`. On macOS and Linux
-stopping sends SIGTERM, then SIGKILL after 10 s.
+up to 10 s, then ends the backend and every process it started (KILL, children
+first) and ends `wsl.exe`. For the same reason a start under WSL2 first looks
+inside the distribution for a backend of ours that is still listening on the
+home or the temporary port (after a crash of the shell, or a restart of the WSL
+service) and ends it the same way, instead of finding its own home port taken.
+On macOS and Linux stopping sends SIGTERM, then SIGKILL after 10 s.
 
 ## Development
 
@@ -326,6 +436,16 @@ developer reports, nested caches and the catalogue build scripts' generated
 inputs are excluded. Missing runtime inputs stop packaging before the previous
 staging directory is replaced. Run `npm run test:packaging` to check the
 staging rules and `npm run test:frontend` for the shell pages.
+
+The interpreter, `uv` and `cloudflared` are fetched by `prepare-python.mjs` and
+`prepare-cloudflared.mjs` and end up inside the installer. Each script holds a
+table of SHA-256 checksums, one per release, operating system and
+architecture, copied from the checksums the projects publish; the download is
+streamed to disk while it is hashed (`verified-download.mjs`) and a mismatch,
+or an asset without an entry, fails the build. Changing a pinned version
+(also through `BIONODULO_UV_VERSION`, `BIONODULO_PBS_TAG`,
+`BIONODULO_PY_VERSION` or `BIONODULO_CLOUDFLARED_VERSION`) means adding its
+checksums to the table first.
 
 Bundle targets are declared in `tauri.conf.json`: `nsis` (Windows), `app` and
 `dmg` (macOS), `appimage` and `deb` (Linux).
@@ -379,11 +499,13 @@ that prompt leaves the app closed in its old version. If installing fails
 after the backend was stopped, the shell says so in a message box and starts
 the backend again.
 
-The updater replaces the app, not the per-user Python environment: an upgrade
-whose backend needs new packages relies on the environment check at start (a
-venv built by another installation's interpreter is rebuilt) or on "Repair
-environment" when the backend then fails on a missing module (under WSL it
-reinstalls the engine inside the distribution).
+The updater replaces the app, not the per-user Python environment. The first
+start of the new version finds the environment's dependency stamp different
+from the bundled one and brings the packages up to date before the backend
+starts ("Updating components" on the loading page; see "One environment, kept
+in step with the app"). This needs the internet; when it fails, the error page
+offers "Repair environment", which tries again. A venv built by another
+installation's interpreter is still rebuilt at start.
 
 ## Upgrading
 
@@ -413,6 +535,10 @@ below). `RELEASE_CHECKLIST.md` lists the check and the release-note sentence
 the first release after 0.1.1-alpha.10 needs.
 
 ## Uninstalling
+
+The installer and the uninstaller are 32-bit programs, for which Windows
+redirects `System32` to `SysWOW64`, where there is no `wsl.exe`. The hooks
+therefore call `wsl.exe` and `dism.exe` through `%WINDIR%\Sysnative`.
 
 The Windows uninstaller removes the private WSL2 distribution `BioNodulo`, which
 holds the local workspace and every local run result, only when "delete
