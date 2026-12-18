@@ -288,11 +288,13 @@ describe('real cloud open-tab persistence', () => {
       return workflow(id);
     });
     const hook = renderHook(() => useWorkflow(), cloudWrapper());
-    await waitFor(() => expect(hook.result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(hook.result.current.cloudLoadError).toBeGreaterThan(0));
     expect(localStorage.getItem(key)).toBe(before);
     await act(async () => { await hook.result.current.openCloudWorkflow('manual'); });
     expect(hook.result.current.activeWorkflow.id).toBe('manual');
     expect(localStorage.getItem(key)).toBe(before);
+    // A workflow that opened ends the failure the editor said.
+    expect(hook.result.current.cloudLoadError).toBe(0);
   });
 
   it('records a fast explicit new tab after restore failure without discarding unavailable IDs', async () => {
@@ -300,7 +302,7 @@ describe('real cloud open-tab persistence', () => {
     website.listCloudWorkflows.mockRejectedValueOnce(new Error('temporary list failure'));
     website.createCloudWorkflow.mockResolvedValueOnce(workflow('created'));
     const hook = renderHook(() => useWorkflow(), cloudWrapper());
-    await waitFor(() => expect(hook.result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(hook.result.current.cloudLoadError).toBeGreaterThan(0));
     await act(async () => { await hook.result.current.newCloudWorkflow(); });
     expect(hook.result.current.activeWorkflow.id).toBe('created');
     expect(readOpenWorkflowRecord(scope)).toEqual({

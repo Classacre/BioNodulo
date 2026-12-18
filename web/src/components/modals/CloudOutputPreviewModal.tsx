@@ -8,7 +8,7 @@ import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
 import { cloudLogStorageKey } from '../../hooks/cloud/useCloudLogStorage';
 import { CLOUD_PREVIEW_MAX_BYTES, cloudHtmlPreviewFallback, cloudPreviewKind, sandboxedCloudHtml } from '../../utils/cloudPreview';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
-import { useOwnershipEpoch } from '../../hooks/workflow/useOwnedWorkflowHistory';
+import { useOwnershipEpoch } from '../../state/ownership';
 import { FullscreenOverlay } from '../ui/FullscreenOverlay';
 import type { RunOutputs } from '@bionodulo/contract';
 import '../../i18n/locales/en-surfaces/cloudPreview';

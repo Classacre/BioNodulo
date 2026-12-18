@@ -17,7 +17,7 @@ licenses.
 Examples include:
 
 - Backend libraries such as FastAPI, Pydantic, Uvicorn, SQLAlchemy, PyYAML,
-  httpx, Redis clients, LangChain, LiteLLM, and related packages.
+  httpx, Redis clients, LiteLLM, and related packages.
 - Frontend libraries such as React, React DOM, Jotai, i18next, Yjs,
   y-websocket, y-protocols, and Fuse.js.
 - Development and build tools such as TypeScript, Vite, Vitest, ESLint,

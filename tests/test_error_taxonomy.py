@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from bionodulo.execution.engine.node_policy import error_code, retry_matches_exception
 from bionodulo.execution.errors import (
     NodeCancelledError,
     NodeError,
@@ -15,7 +16,6 @@ from bionodulo.execution.errors import (
     NodeTimeoutError,
     looks_like_oom,
 )
-from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.subprocess_runner import (
     CommandCancelledError,
     CommandExecutionError,
@@ -214,33 +214,33 @@ def test_retry_policy_dispatches_on_exception_type_first() -> None:
     exit_code = CommandExecutionError("cmd", 3, "/o", "/e", "tail")
     cancelled = CommandCancelledError("cmd")
 
-    assert WorkflowExecutor._retry_matches_exception({"retry_on": "memory"}, oom)
-    assert not WorkflowExecutor._retry_matches_exception({"retry_on": "timeout"}, oom)
-    assert not WorkflowExecutor._retry_matches_exception({"retry_on": "exit_code"}, oom)
+    assert retry_matches_exception({"retry_on": "memory"}, oom)
+    assert not retry_matches_exception({"retry_on": "timeout"}, oom)
+    assert not retry_matches_exception({"retry_on": "exit_code"}, oom)
 
-    assert WorkflowExecutor._retry_matches_exception({"retry_on": "timeout"}, timeout)
-    assert not WorkflowExecutor._retry_matches_exception({"retry_on": "memory"}, timeout)
+    assert retry_matches_exception({"retry_on": "timeout"}, timeout)
+    assert not retry_matches_exception({"retry_on": "memory"}, timeout)
 
-    assert WorkflowExecutor._retry_matches_exception({"retry_on": "exit_code"}, exit_code)
-    assert not WorkflowExecutor._retry_matches_exception({"retry_on": "memory"}, exit_code)
+    assert retry_matches_exception({"retry_on": "exit_code"}, exit_code)
+    assert not retry_matches_exception({"retry_on": "memory"}, exit_code)
 
-    assert WorkflowExecutor._retry_matches_exception({"retry_on": "all"}, oom)
-    assert WorkflowExecutor._retry_matches_exception({"retry_on": "all"}, cancelled)
-    assert not WorkflowExecutor._retry_matches_exception({"retry_on": "timeout"}, cancelled)
-    assert not WorkflowExecutor._retry_matches_exception(None, oom)
+    assert retry_matches_exception({"retry_on": "all"}, oom)
+    assert retry_matches_exception({"retry_on": "all"}, cancelled)
+    assert not retry_matches_exception({"retry_on": "timeout"}, cancelled)
+    assert not retry_matches_exception(None, oom)
 
 
 def test_retry_policy_text_matching_still_covers_generic_exceptions() -> None:
     policy = {"retry_on": "timeout"}
-    assert WorkflowExecutor._retry_matches_exception(policy, RuntimeError("Operation timed out"))
-    assert WorkflowExecutor._retry_matches_exception(policy, TimeoutError("deadline exceeded"))
+    assert retry_matches_exception(policy, RuntimeError("Operation timed out"))
+    assert retry_matches_exception(policy, TimeoutError("deadline exceeded"))
 
     memory_policy = {"retry_on": "memory"}
-    assert WorkflowExecutor._retry_matches_exception(memory_policy, RuntimeError("OOM during sort"))
+    assert retry_matches_exception(memory_policy, RuntimeError("OOM during sort"))
 
     exit_policy = {"retry_on": "exit_code"}
-    assert WorkflowExecutor._retry_matches_exception(exit_policy, RuntimeError("exit code 2"))
-    assert not WorkflowExecutor._retry_matches_exception(exit_policy, RuntimeError("unrelated"))
+    assert retry_matches_exception(exit_policy, RuntimeError("exit code 2"))
+    assert not retry_matches_exception(exit_policy, RuntimeError("unrelated"))
 
 
 def test_legacy_command_error_constructor_still_works_positionally(tmp_path: Path) -> None:
@@ -253,11 +253,10 @@ def test_legacy_command_error_constructor_still_works_positionally(tmp_path: Pat
 
 
 def test_error_code_helper_covers_typed_and_plain_exceptions() -> None:
-    executor = WorkflowExecutor()
     for exc in (
         NodeTimeoutError(9),
         NodeMemoryError("evidence"),
         NodeExitCodeError(exit_code=7, stderr_tail="tail"),
         RuntimeError("plain"),
     ):
-        assert executor._error_code(exc) == getattr(exc, "code", "")
+        assert error_code(exc) == getattr(exc, "code", "")

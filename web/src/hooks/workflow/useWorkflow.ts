@@ -401,34 +401,50 @@ export function useWorkflow() {
   }, [removeTabs]);
 
   /**
-   * A local tab whose workflow another window of the editor stored a newer
-   * version of takes that version; what the tab held is one Undo away, and the
-   * tab's open room gets it. False when the other window closed it meanwhile:
-   * then this tab's own content is stored again.
+   * The version of local tab `id` another window of the editor stored, which
+   * this window takes from here on; null, said to the person, when the other
+   * window closed that workflow meanwhile: then this tab's own content is
+   * stored again.
    */
-  const loadFromOtherWindow = useCallback(async (id: string): Promise<boolean> => {
+  const takeOtherWindowsVersion = useCallback((id: string): OpenWorkflow | null => {
     const theirs = writer.takeElsewhere(id);
-    if (!theirs) {
-      toast.info(i18n.t('workflowTabs.otherWindowClosed'));
-      return false;
-    }
+    if (!theirs) toast.info(i18n.t('workflowTabs.otherWindowClosed'));
+    return theirs;
+  }, [writer]);
+
+  /** Tab `id` shows the other window's version: what it held is one Undo away, and the tab's open room gets it. */
+  const showOtherWindowsVersion = useCallback((id: string, theirs: OpenWorkflow) => {
     workflowDocuments.contentReplaced(id, current.current.find(wf => wf.id === id));
     workflowDocuments.markSaved(id, workflowSaveKey(theirs));
     setWorkflows(prev => prev.map(wf => (wf.id === id ? theirs : wf)));
     if (getDefaultStore().get(collabRoomIdAtom) === id) collabRoom.current?.replaceWorkflow(theirs);
-    return true;
-  }, [writer]);
+  }, []);
 
-  /** The local way out of another window's newer version that keeps this tab's content: a new tab with it, and this tab takes that version. */
+  /** A local tab whose workflow another window stored a newer version of takes that version; false when there is none to take. */
+  const loadFromOtherWindow = useCallback(async (id: string): Promise<boolean> => {
+    const theirs = takeOtherWindowsVersion(id);
+    if (!theirs) return false;
+    showOtherWindowsVersion(id, theirs);
+    return true;
+  }, [takeOtherWindowsVersion, showOtherWindowsVersion]);
+
+  /**
+   * The local way out of another window's newer version that keeps this tab's
+   * content: a new tab with it, and this tab takes that version. When the
+   * other window closed the workflow meanwhile there is nothing to keep apart:
+   * the tab keeps its content and no copy is made.
+   */
   const keepMineAsCopy = useCallback(async (id: string) => {
     const mine = current.current.find(wf => wf.id === id);
     if (!mine) return;
+    const theirs = takeOtherWindowsVersion(id);
+    if (!theirs) return;
     const copyId = addWorkflow({
       ...mine, id: createWorkflowId(), name: i18n.t('cloudSave.copyName', { name: mine.name || i18n.t('common.untitled') }),
     });
     foreignContent.copy(id, copyId);
-    await loadFromOtherWindow(id);
-  }, [addWorkflow, loadFromOtherWindow]);
+    showOtherWindowsVersion(id, theirs);
+  }, [addWorkflow, takeOtherWindowsVersion, showOtherWindowsVersion]);
 
   const closeTab = useCallback((index: number) => {
     const closingId = workflows[index]?.id;

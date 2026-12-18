@@ -10,10 +10,11 @@ import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { rightDockAtom } from '../features/layout/dockLayout';
 import { closeRightDock, openRightDock } from '../features/layout/layoutActions';
 import { shellLayoutAtom } from '../features/layout/shellLayout';
-import { ModalHost, type ModalShell } from '../features/modals/ModalHost';
+import { ModalHost } from '../features/modals/ModalHost';
 import { activeModalAtom, closeModal, openModal } from '../features/modals/modalRegistry';
 import { hasOpenModalLayer } from '../state/dialogStack';
 import { lightboxImagesAtom, lightboxOpenAtom } from '../state/lightboxAtoms';
+import { openWorkflowAtom } from '../state/openTab';
 import { hasOpenOverlay } from '../state/overlays';
 import type { ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { CHUNK_RELOAD_FLAG, installPreloadErrorReload, isChunkLoadError } from '../utils/chunkLoad';
@@ -28,7 +29,7 @@ const { chunkError } = vi.hoisted(() => ({
   chunkError: (file: string) => new TypeError(`Failed to fetch dynamically imported module: /build/assets/${file}-old.js`),
 }));
 vi.mock('../features/modals/modalRegistry', async importOriginal => {
-  const { lazy } = await import('react');
+  const { createElement, lazy } = await import('react');
   const original = await importOriginal<typeof import('../features/modals/modalRegistry')>();
   const failing = (file: string) => lazy(() => Promise.reject(chunkError(file)));
   return {
@@ -36,6 +37,10 @@ vi.mock('../features/modals/modalRegistry', async importOriginal => {
     MODALS: {
       ...original.MODALS,
       export: { component: failing('ExportModal') },
+      // A download that neither arrives nor fails.
+      doctor: { component: lazy(() => new Promise<never>(() => undefined)) },
+      // Code that arrives at once.
+      shortcuts: { component: lazy(async () => ({ default: () => createElement('div', { role: 'dialog', 'aria-label': 'Keyboard shortcuts' }) })) },
     },
   };
 });
@@ -52,10 +57,6 @@ const LOAD_FAILED = 'This part of the editor could not be loaded';
 const store = getDefaultStore();
 
 const workflow: Workflow = { id: 'wf', version: '1', app: 'bionodulo', name: 'W', description: '', nodes: [], edges: [], groups: [] };
-const shell: ModalShell = {
-  workflow, objectInfo: {}, updateWorkflow: vi.fn(), editNodes: vi.fn(), importWorkflow: vi.fn(),
-  applyWorkflow: vi.fn(), submitBatch: vi.fn(), focusNode: vi.fn(), openRecent: vi.fn(), openCloudWorkflow: vi.fn(), newCloudWorkflow: vi.fn(),
-};
 
 /** The modal ModalHost shows, as it reads it. */
 const activeModalId = () => store.get(activeModalAtom)?.id;
@@ -78,11 +79,14 @@ function expectNothingLeftOpen() {
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  // The open workflow, as the shell publishes it.
+  store.set(openWorkflowAtom, workflow);
 });
 
 afterEach(() => {
   act(() => {
     closeModal('export');
+    closeModal('doctor');
     closeRightDock('ai');
     closeRightDock('inspector');
     store.set(lightboxOpenAtom, false);
@@ -91,9 +95,49 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a registry modal whose code is still on its way', () => {
+  it('opens with nothing drawn before it when its code arrives at once', async () => {
+    // The switch of the registry modals is code of its own: have it here first.
+    await import('../features/modals/OpenModal');
+    const drawn: string[] = [];
+    const observer = new MutationObserver(() => {
+      for (const dialog of document.querySelectorAll('[role="dialog"]')) drawn.push(dialog.getAttribute('aria-label') ?? '');
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    render(<ModalHost />);
+    act(() => openModal('shortcuts'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    observer.disconnect();
+    expect(new Set(drawn)).toEqual(new Set(['Keyboard shortcuts']));
+    act(() => closeModal('shortcuts'));
+  });
+
+  it('says so in a dialog that its Close closes, and Escape too, so a download that hangs never holds the window', async () => {
+    render(<ModalHost />);
+    act(() => openModal('doctor'));
+    // Nothing for a moment: most modals arrive before anything needs to be said.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelector('.modal-overlay')).toBeNull();
+    const waiting = await screen.findByRole('dialog', { name: 'Loading doctor' });
+    expect(within(waiting).getByRole('status', { name: 'Loading doctor' })).toBeInTheDocument();
+    expect(hasOpenModalLayer()).toBe(true);
+
+    clickClose(waiting);
+    expect(activeModalId()).toBeUndefined();
+    expectNothingLeftOpen();
+
+    act(() => openModal('doctor'));
+    await screen.findByRole('dialog', { name: 'Loading doctor' });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(activeModalId()).toBeUndefined();
+    expectNothingLeftOpen();
+  });
+});
+
 describe('a registry modal whose code fails to load', () => {
   it('shows a closable dialog that Escape closes, and shortcuts work again', async () => {
-    render(<ModalHost shell={shell} />);
+    render(<ModalHost />);
     act(() => openModal('export'));
 
     const dialog = await errorDialog();
@@ -112,7 +156,7 @@ describe('a registry modal whose code fails to load', () => {
   });
 
   it('closes with its Close button, and shows the same error when opened again', async () => {
-    render(<ModalHost shell={shell} />);
+    render(<ModalHost />);
     act(() => openModal('export'));
     clickClose(await errorDialog());
     expect(activeModalId()).toBeUndefined();
@@ -147,7 +191,7 @@ describe('a registry modal whose code fails to load', () => {
   });
 
   it('closes an image preview that could not load', async () => {
-    render(<ModalHost shell={shell} />);
+    render(<ModalHost />);
     act(() => {
       store.set(lightboxImagesAtom, [{ src: '/a.png', alt: 'a', filename: 'a.png' }]);
       store.set(lightboxOpenAtom, true);

@@ -148,7 +148,7 @@ describe('cloud workflow restoration', () => {
     website.listCloudWorkflows.mockRejectedValue(new Error('temporary outage'));
     website.createCloudWorkflow.mockResolvedValue(workflow('created'));
     const { result } = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
-    await waitFor(() => expect(result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(result.current.cloudLoadError).toBeGreaterThan(0));
     await act(async () => { await result.current.newCloudWorkflow(); });
     const createdIndex = result.current.workflows.findIndex(wf => wf.id === 'created');
     expect(createdIndex).toBeGreaterThanOrEqual(0);
@@ -177,7 +177,7 @@ describe('cloud workflow restoration', () => {
   it('autosaves a server-backed DOI tab even when the initial restore failed', async () => {
     website.listCloudWorkflows.mockRejectedValue(new Error('temporary outage'));
     const { result } = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
-    await waitFor(() => expect(result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(result.current.cloudLoadError).toBeGreaterThan(0));
     act(() => result.current.addCloudWorkflow(workflow('doi-server')));
     const index = result.current.workflows.findIndex(wf => wf.id === 'doi-server');
     act(() => result.current.updateWorkflow(index, { name: 'Built from DOI' }));
@@ -239,7 +239,7 @@ describe('cloud workflow restoration', () => {
   it('creates a cloud row for a draft during a cloud listing outage', async () => {
     website.listCloudWorkflows.mockRejectedValue(new Error('temporary outage'));
     const { result } = renderHook(() => useWorkflow(), { wrapper: cloudWrapper() });
-    await waitFor(() => expect(result.current.cloudLoadError).toBe(true));
+    await waitFor(() => expect(result.current.cloudLoadError).toBeGreaterThan(0));
     act(() => result.current.addWorkflow(workflow('local-draft')));
     await waitFor(() => expect(website.createCloudWorkflow).toHaveBeenCalledWith('local-draft', expect.any(Object)));
     await waitFor(() => expect(result.current.workflows.some(wf => wf.id?.startsWith('server-'))).toBe(true));

@@ -86,7 +86,21 @@ function step(id: string, x: number, params: Record<string, unknown> = {}): Work
   return { id, type: 'fastqc', position: [x, 0], params };
 }
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/**
+ * Waits until what a test expects has been drawn: the room's messages and the
+ * edits are handed over in timers of their own, and React draws after them,
+ * as soon as a loaded machine gets to it.
+ */
+const drawnWhen = (check: () => void) => waitFor(check, { timeout: 5000 });
+
+/** Waits until no render is pending: one task passed without the editor drawing again. */
+async function settled(drawn: { renders: number }): Promise<void> {
+  let seen: number;
+  do {
+    seen = drawn.renders;
+    await new Promise(resolve => setTimeout(resolve, 0));
+  } while (seen !== drawn.renders);
+}
 
 type Placed = Array<[string, [number, number]]>;
 const placed = (nodes: readonly WorkflowNode[]): Placed => nodes
@@ -178,15 +192,15 @@ describe('changes that arrive between two renders, without act()', () => {
     // render, scheduled by the first, comes after the second.
     setTimeout(() => room.receive(first), 0);
     setTimeout(() => { rendersBetween = room.drawn.renders - rendersBefore; room.receive(second); }, 0);
-    await sleep(50);
-
+    await drawnWhen(() => {
+      expect(where(room.tab().nodes, 'x')).toEqual([0, 500]);
+      expect(where(room.tab().nodes, 'y')).toEqual([300, 500]);
+    });
     expect(rendersBetween).toBe(0);
-    expect(where(room.tab().nodes, 'x')).toEqual([0, 500]);
-    expect(where(room.tab().nodes, 'y')).toEqual([300, 500]);
 
     // The next local edit, of another node, leaves both changes in the room.
     room.editNodes(nodes => nodes.map(item => (item.id === 'z' ? { ...item, position: [600, 200] as [number, number] } : item)));
-    await sleep(50);
+    await drawnWhen(() => expect(where(room.tab().nodes, 'z')).toEqual([600, 200]));
     syncTo(room.doc, room.server);
     expect(roomPlaced(room.server)).toEqual([['x', [0, 500]], ['y', [300, 500]], ['z', [600, 200]]]);
     expect(placed(room.tab().nodes)).toEqual(roomPlaced(room.server));
@@ -202,8 +216,7 @@ describe('changes that arrive between two renders, without act()', () => {
     const rendersBefore = room.drawn.renders;
     await Promise.resolve().then(() => room.receive(first)).then(() => room.receive(second));
     expect(room.drawn.renders - rendersBefore).toBe(0);
-    await sleep(50);
-    expect(placed(room.tab().nodes)).toEqual([['x', [0, 500]], ['y', [300, 500]], ['z', [600, 0]]]);
+    await drawnWhen(() => expect(placed(room.tab().nodes)).toEqual([['x', [0, 500]], ['y', [300, 500]], ['z', [600, 0]]]));
     room.sync.stop();
     room.hook.unmount();
   });
@@ -216,8 +229,7 @@ describe('changes that arrive between two renders, without act()', () => {
       nodes.set('y', { ...(nodes.get('y') as object), position: [300, 500] });
     });
     setTimeout(() => room.receive(both), 0);
-    await sleep(50);
-    expect(placed(room.tab().nodes)).toEqual([['x', [0, 500]], ['y', [300, 500]], ['z', [600, 0]]]);
+    await drawnWhen(() => expect(placed(room.tab().nodes)).toEqual([['x', [0, 500]], ['y', [300, 500]], ['z', [600, 0]]]));
     room.sync.stop();
     room.hook.unmount();
   });
@@ -231,11 +243,12 @@ describe('changes that arrive between two renders, without act()', () => {
       expect(where(room.tab().nodes, 'x')).toEqual([0, 0]);
       room.editNodes(nodes => nodes.map(item => (item.id === 'z' ? { ...item, params: { threads: 4 } } : item)));
     }, 0);
-    await sleep(50);
+    await drawnWhen(() => {
+      expect(where(room.tab().nodes, 'x')).toEqual([0, 500]);
+      expect(room.tab().nodes.find(item => item.id === 'z')?.params).toEqual({ threads: 4 });
+    });
     syncTo(room.doc, room.server);
 
-    expect(where(room.tab().nodes, 'x')).toEqual([0, 500]);
-    expect(room.tab().nodes.find(item => item.id === 'z')?.params).toEqual({ threads: 4 });
     expect(roomPlaced(room.server)).toEqual(placed(room.tab().nodes));
     expect((room.server.getMap('nodes').get('z') as WorkflowNode).params).toEqual({ threads: 4 });
     expect(room.written).toEqual(['nodes:z']);
@@ -266,13 +279,14 @@ describe('changes that arrive between two renders, without act()', () => {
       room.sync.bridge!.onParametersChanged(shown.parameters);
       room.hook.result.current.editWorkflow(0, { comments, parameters: shown.parameters });
     }, 0);
-    await sleep(50);
+    await drawnWhen(() => {
+      const tab = room.tab();
+      expect(tab.edges.map(item => item.id).sort()).toEqual(['xy', 'yz']);
+      expect(tab.comments?.map(item => [item.id, item.resolved])).toEqual([['c1', true], ['c2', false]]);
+      expect(tab.parameters).toEqual([{ name: 'threads', type: 'INT', value: 16 }]);
+    });
     syncTo(room.doc, room.server);
 
-    const tab = room.tab();
-    expect(tab.edges.map(item => item.id).sort()).toEqual(['xy', 'yz']);
-    expect(tab.comments?.map(item => [item.id, item.resolved])).toEqual([['c1', true], ['c2', false]]);
-    expect(tab.parameters).toEqual([{ name: 'threads', type: 'INT', value: 16 }]);
     expect(room.server.getMap('meta').get('parameters')).toEqual([{ name: 'threads', type: 'INT', value: 16 }]);
     expect((room.server.getMap('comments').get('c1') as Comment).resolved).toBe(true);
     expect(room.written).toEqual(['comments:c1']);
@@ -289,8 +303,10 @@ describe('changes that arrive between two renders, without act()', () => {
     });
     setTimeout(() => room.receive(room.move('x', [0, 500])), 0);
     setTimeout(() => room.receive(theirs), 0);
-    await sleep(50);
-    expect(room.tab().nodes.find(item => item.id === 'y')?.params).toEqual({ command: 'echo from-the-room' });
+    await drawnWhen(() => {
+      expect(where(room.tab().nodes, 'x')).toEqual([0, 500]);
+      expect(room.tab().nodes.find(item => item.id === 'y')?.params).toEqual({ command: 'echo from-the-room' });
+    });
     expect(foreignContent.has('wf')).toBe(true);
     room.sync.stop();
     room.hook.unmount();
@@ -331,10 +347,9 @@ describe('changes that arrive between two renders, without act()', () => {
       Y.applyUpdate(doc, later, 'remote');
       rendersBetween = drawn.renders - rendersBefore;
     }, 0);
-    await sleep(50);
+    await drawnWhen(() => expect(placed(drawn.workflows[0].nodes)).toEqual([['new', [900, 0]], ['x', [0, 250]], ['y', [300, 250]]]));
     expect(rendersBetween).toBe(0);
     expect(sync.bound).toBe(true);
-    expect(placed(drawn.workflows[0].nodes)).toEqual([['new', [900, 0]], ['x', [0, 250]], ['y', [300, 250]]]);
     sync.stop();
     hook.unmount();
   });
@@ -342,7 +357,7 @@ describe('changes that arrive between two renders, without act()', () => {
   it('draws once and writes one entry when another participant moves 200 nodes while this one drags', async () => {
     const many = Array.from({ length: 200 }, (_, i) => step(`n${i}`, i * 10));
     const room = editorInRoom(workflow('wf', 'Large', [...many, step('mine', -100)]));
-    await sleep(20);
+    await settled(room.drawn);
     const before = room.tab().nodes;
     const rendersBefore = room.drawn.renders;
     let rendersBetween = -1;
@@ -355,7 +370,10 @@ describe('changes that arrive between two renders, without act()', () => {
       rendersBetween = room.drawn.renders - rendersBefore;
       room.editNodes(nodes => nodes.map(item => (item.id === 'mine' ? { ...item, position: [-100, 40] as [number, number] } : item)));
     }, 0);
-    await sleep(100);
+    await drawnWhen(() => {
+      expect(where(room.tab().nodes, 'n199')).toEqual([1990, 700]);
+      expect(where(room.tab().nodes, 'mine')).toEqual([-100, 40]);
+    });
     syncTo(room.doc, room.server);
 
     const after = room.tab().nodes;

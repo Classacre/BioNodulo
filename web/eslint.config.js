@@ -1,6 +1,5 @@
-// Flat ESLint config (eslint v9+). Configures TypeScript + React + hooks with
-// Prettier interop. Kept intentionally lean — the goal of Wave O is to pass a
-// clean lint, not to encode every house style rule. Tighten over time.
+// Flat ESLint config (eslint v9+): TypeScript, React and its hooks rules, with
+// Prettier interop. It holds the rules that catch real bugs, not house style.
 
 import js from '@eslint/js';
 import globals from 'globals';
@@ -48,9 +47,8 @@ export default [
       react: { version: 'detect' },
     },
     rules: {
-      // TypeScript essentials only — full recommended set surfaces hundreds of
-      // diagnostics we don't have time to clean in this wave; pick the rules
-      // that catch real bugs without drowning the user in lint noise.
+      // TypeScript essentials only: the full recommended set reports hundreds
+      // of style diagnostics; these are the rules that catch real bugs.
       '@typescript-eslint/no-unused-vars': [
         'warn',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },

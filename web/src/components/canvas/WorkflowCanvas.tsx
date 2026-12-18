@@ -5,7 +5,7 @@
 // graph, links, edits, camera, placement and Quick Add, context menus),
 // exposes the imperative handle, hands the level on screen to the inspector
 // and draws the canvas chrome, the one selection toolbar among it.
-import { useCallback, useRef, useState, forwardRef, useImperativeHandle, lazy, Suspense } from 'react';
+import { useCallback, useRef, useState, forwardRef, memo, useImperativeHandle, lazy, Suspense } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, MiniMap, SelectionMode,
   useKeyPress, useReactFlow, type Node as RFNode,
@@ -344,4 +344,5 @@ function WorkflowCanvas(props: WorkflowCanvasProps, ref: React.Ref<WorkflowCanva
   );
 }
 
-export default forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(WorkflowCanvas);
+// Drawn again when its props change: the open workflow, the catalogue or a handler.
+export default memo(forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(WorkflowCanvas));

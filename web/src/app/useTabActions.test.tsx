@@ -5,7 +5,10 @@ import { foreignContent } from '../features/runs/foreignContent';
 import type { OpenWorkflow } from '../features/workflow/openWorkflow';
 import { toast } from '../state/notifications';
 import { LOCAL_BROWSER_STORAGE_SCOPE } from '../utils/browserStorageScope';
-import { keptAsDownload, useTabActions, type TabActionsHost } from './useTabActions';
+import { keptAsDownload, useTabActions, useTabStrip, type TabActionsHost, type TabStripInput } from './useTabActions';
+
+const closeFlow = vi.hoisted(() => ({ closeWorkflowTabs: vi.fn(async () => undefined) }));
+vi.mock('../features/workflow/closeTabs', () => closeFlow);
 
 const t = ((key: string) => key) as unknown as TFunction;
 const tab = (id: string, name = id): OpenWorkflow => ({ id, name, app: 'bionodulo', version: '2.0', nodes: [], edges: [], groups: [], outputs: {} });
@@ -74,4 +77,82 @@ describe('the tab actions', () => {
     expect(props.updateWorkflow).toHaveBeenCalledExactlyOnceWith(1, { name: 'Beta' });
     expect(props.reorderWorkflows).toHaveBeenCalledExactlyOnceWith(0, 1);
   });
+
+  it('keep their identity from one render to the next, and act on the tabs as they are when called', () => {
+    const first = host();
+    const { result, rerender } = renderHook((props: TabActionsHost) => useTabActions(props), { initialProps: first });
+    const actions = result.current;
+    const next = host();
+    rerender(next);
+
+    expect(result.current).toBe(actions);
+    act(() => result.current.renameTab(0, 'Renamed'));
+    expect(first.updateWorkflow).not.toHaveBeenCalled();
+    expect(next.updateWorkflow).toHaveBeenCalledExactlyOnceWith(0, { name: 'Renamed' });
+  });
+
+  it('close the tabs as they are once the close flow has loaded, with an edit made while it loaded', async () => {
+    const props = host();
+    const { result } = renderHook(() => useTabActions(props));
+    let closing!: Promise<void>;
+    act(() => { closing = result.current.closeTabs(['a']); });
+    // An edit lands while the close flow's code is on its way.
+    const edited = [{ ...tab('a', 'Alpha'), nodes: [{ id: 'n', type: 'note', position: [0, 0] as [number, number], params: {} }] }, tab('b')];
+    props.workflowsRef.current = edited;
+    await act(async () => { await closing; });
+
+    expect(closeFlow.closeWorkflowTabs).toHaveBeenCalledOnce();
+    const [ids, closeHost] = closeFlow.closeWorkflowTabs.mock.calls[0] as unknown as [string[], { workflows: OpenWorkflow[] }];
+    expect(ids).toEqual(['a']);
+    expect(closeHost.workflows).toBe(edited);
+  });
 });
+
+describe('the tab strip', () => {
+  function strip(patch: Partial<TabStripInput> = {}): TabStripInput {
+    const actions = renderHook(() => useTabActions(host())).result.current;
+    return {
+      workflows: [tab('a', 'Alpha'), tab('b', '')], activeIndex: 0, tabSaves: new Map(), setActiveIndex: vi.fn(), actions, t, ...patch,
+    };
+  }
+
+  it('names each tab, an unnamed one as untitled, with its save state', () => {
+    const input = strip({ tabSaves: new Map([['b', { state: 'pending', where: 'local' }]]) });
+    const { result } = renderHook(() => useTabStrip(input));
+    expect(result.current.props.tabs).toEqual([
+      { id: 'a', name: 'Alpha', save: { state: 'saved', where: 'local' } },
+      { id: 'b', name: 'common.untitled', save: { state: 'pending', where: 'local' } },
+    ]);
+    expect(result.current.names).toEqual({ a: 'Alpha', b: 'common.untitled' });
+  });
+
+  it('is the same while only what the tabs hold changes, and new when a name or a save state does', () => {
+    const input = strip();
+    const { result, rerender } = renderHook((props: TabStripInput) => useTabStrip(props), { initialProps: input });
+    const first = result.current;
+    const edited = [{ ...tab('a', 'Alpha'), nodes: [{ id: 'n', type: 'fastqc', position: [0, 0] as [number, number], params: {} }] }, tab('b', '')];
+    rerender({ ...input, workflows: edited });
+    expect(result.current.props).toBe(first.props);
+    expect(result.current.names).toBe(first.names);
+
+    rerender({ ...input, workflows: [tab('a', 'Renamed'), tab('b', '')] });
+    expect(result.current.props.tabs[0].name).toBe('Renamed');
+    expect(result.current.props.onClose).toBe(first.props.onClose);
+    const renamed = result.current.props;
+    rerender({ ...input, workflows: [tab('a', 'Renamed'), tab('b', '')], tabSaves: new Map([['a', { state: 'pending', where: 'local' }]]) });
+    expect(result.current.props).not.toBe(renamed);
+    expect(result.current.names).toEqual({ a: 'Renamed', b: 'common.untitled' });
+  });
+
+  it('closes the tab at a place by its id, as the tabs are when it is pressed', () => {
+    const closeTabs = vi.fn(async () => undefined);
+    const input = strip();
+    const actions = { ...input.actions, closeTabs };
+    const { result, rerender } = renderHook((props: TabStripInput) => useTabStrip(props), { initialProps: { ...input, actions } });
+    rerender({ ...input, actions, workflows: [tab('b', ''), tab('a', 'Alpha')] });
+    act(() => result.current.props.onClose(0));
+    act(() => result.current.props.onCloseMany(['a', 'b']));
+    expect(closeTabs.mock.calls).toEqual([[['b']], [['a', 'b']]]);
+  });
+});
+

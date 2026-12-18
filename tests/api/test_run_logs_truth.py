@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from bionodulo.execution.engine import node_runner
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import NODE_ERROR_MAX_CHARS, RunQueue
 from bionodulo.execution.run_store import RunStore
@@ -292,7 +293,7 @@ async def test_input_resolution_failure_is_stored_in_run_metadata(tmp_path: Path
     def _fail(*_: Any, **__: Any) -> dict[str, Any]:
         raise ValueError("upstream value missing")
 
-    monkeypatch.setattr(executor, "_resolve_inputs", _fail)
+    monkeypatch.setattr(node_runner, "resolve_inputs", _fail)
     result = await executor.execute(
         run_id="run-inputs", workflow={"nodes": [{"id": "only", "type": "echo"}], "edges": []}, force=True
     )

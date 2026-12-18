@@ -8,7 +8,7 @@ import { openModal } from '../../features/modals/modalRegistry';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
-import { useOwnershipEpoch } from '../../hooks/workflow/useOwnedWorkflowHistory';
+import { useOwnershipEpoch } from '../../state/ownership';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { cloudPreviewSelectionAtom } from '../../state/cloudPreview';
@@ -49,6 +49,9 @@ interface RunsDrawerProps {
   /** Runs have an output folder on this computer (not in the hosted editor). */
   outputFolders?: boolean;
 }
+
+/** What the Runs panel does to runs and shows about them; the shell opens and closes it. */
+export type RunsDrawerHandlers = Omit<RunsDrawerProps, 'open' | 'onClose'>;
 
 function historyBucketLabel(t: TFunction, id: HistoryBucketId, locale?: string): string {
   switch (id) {

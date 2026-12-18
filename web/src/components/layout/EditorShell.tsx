@@ -4,7 +4,9 @@
 // variables the rest of the styles position against; the app supplies data and
 // handlers. The shell element is a grid (styles/ux/shell.css): rail, left
 // dock, canvas and right dock side by side, the console in a row below them,
-// so everything placed in it stays a direct child of the shell element.
+// so everything placed in it stays a direct child of the shell element. The
+// top bar, the tabs, the rail and the modal host take nothing that changes
+// with an edit of the open workflow, so an edit does not draw them.
 
 import '../../styles/ux/shell.css';
 import { lazy, Suspense, type ComponentProps, type DragEventHandler, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
@@ -12,21 +14,24 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import ErrorBoundary, { LazySurface } from './ErrorBoundary';
 import LeftRail from './LeftRail';
-import TopBar, { type TopBarProps } from './TopBar';
-import WorkflowTabs from './WorkflowTabs';
+import TopBar from './TopBar';
+import WorkflowTabs, { type WorkflowTabsProps } from './WorkflowTabs';
+import type { RunsDrawerHandlers } from './RunsDrawer';
 import DynamicIsland from './status-island/DynamicIsland';
 import EmptyCanvasCard from '../canvas/EmptyCanvasCard';
 import TransferWindow from '../cloud/TransferWindow';
 import { CommandPaletteHost, ConfirmDialogHost } from '../ui';
 import { useCommand } from '../../commands/useCommand';
+import type { CommentsHost } from '../../features/comments/useWorkflowComments';
 import type { InspectorHost } from '../../features/inspector/InspectorPanel';
+import { locateNode } from '../../features/issues/locateNode';
 import type { RightDock as RightDockId } from '../../features/layout/dockLayout';
 import { closeRightDock, hideConsole, rightDockOpener } from '../../features/layout/layoutActions';
 import type { ShellLayout } from '../../features/layout/shellLayout';
 import { useShellLayout } from '../../features/layout/useShellLayout';
 import { useWindowTitle } from '../../features/layout/useWindowTitle';
 import { needsAttention } from '../../features/workflow/saveState';
-import { ModalHost, type ModalShell } from '../../features/modals/ModalHost';
+import { ModalHost } from '../../features/modals/ModalHost';
 import PanelDock from '../../features/panels/PanelDock';
 import type { PanelHostContext } from '../../features/panels/panelRegistry';
 import type { Workflow } from '../../types';
@@ -41,24 +46,12 @@ const InspectorPanel = lazy(() => import('../../features/inspector/InspectorPane
 const BottomConsole = lazy(() => import('./BottomConsole'));
 const CommentsPanel = lazy(() => import('../../collab/CommentsPanel'));
 
-/** What the comments panel shows and does: the open workflow's comments, as this person. */
-export interface CommentsHost {
-  workflowId: string;
-  comments: NonNullable<Workflow['comments']>;
-  currentUser: { id: string; name: string; color: string };
-  focusNode: (nodeId: string) => void;
-  /** The name of a node of the open workflow, or null when it has no such node. */
-  nodeName: (nodeId: string) => string | null;
-  onAddComment: (content: string, nodeId: string | null, parentId: string | null) => void;
-  onResolveComment: (id: string) => void;
-  onDeleteComment: (id: string) => void;
-}
-
 export interface EditorShellProps {
-  topBar: TopBarProps;
-  tabs: ComponentProps<typeof WorkflowTabs>;
+  /** Asks the MCP host for full screen, when the editor runs inside one that can give it. */
+  onHostFullscreen?: () => void;
+  tabs: WorkflowTabsProps;
   /** What the Runs panel can do to a run; the shell opens and closes it. */
-  runs: Omit<ComponentProps<typeof RunsDrawer>, 'open' | 'onClose'>;
+  runs: RunsDrawerHandlers;
   /** The workflow canvas. */
   canvas: ReactNode;
   /** The open workflow has no node yet: the canvas shows the ways to start. */
@@ -67,11 +60,16 @@ export interface EditorShellProps {
   onCanvasDrop: DragEventHandler<HTMLDivElement>;
   console: Omit<ComponentProps<typeof BottomConsole>, 'onClose'>;
   statusIsland: Omit<ComponentProps<typeof DynamicIsland>, 'hidden'>;
-  /** What the rail panels show and act on. */
+  /** What the rail panels show and act on: the open workflow and the catalogue, too, for the assistant and the inspector. */
   panelHost: PanelHostContext;
-  modalShell: ModalShell;
+  /** What the AI assistant does with a workflow it built. */
+  applyWorkflow: (workflow: Workflow) => void;
   comments: CommentsHost;
-  /** Dialogs and overlays of features that live outside the chrome (sign-in, invites, DOI upload). */
+  /**
+   * What features outside the chrome put beside it: the collaboration unit, the
+   * DOI upload, and the parts that draw nothing (the queue mode, the keeper of
+   * the hosted editor's console lines).
+   */
   overlays?: ReactNode;
 }
 
@@ -122,8 +120,8 @@ export interface RightDockProps {
   assistantMaxWidth?: number;
   runs: EditorShellProps['runs'];
   comments: CommentsHost;
-  workflow: ModalShell['workflow'];
-  applyWorkflow: ModalShell['applyWorkflow'];
+  workflow: Workflow;
+  applyWorkflow: EditorShellProps['applyWorkflow'];
   /** The open workflow tabs, and how one is brought on screen: the assistant offers the tab a proposal was made for. */
   tabs?: Pick<EditorShellProps['tabs'], 'tabs' | 'onChange'>;
   aiDrawerRef: (element: HTMLElement | null) => void;
@@ -236,9 +234,11 @@ export function RightDock({
   );
 }
 
+const focusNode = (nodeId: string) => { void locateNode({ nodeId }); };
+
 export default function EditorShell({
-  topBar, tabs, runs, canvas, canvasEmpty, onCanvasDragOver, onCanvasDrop, console: consoleProps,
-  statusIsland, panelHost, modalShell, comments, overlays,
+  onHostFullscreen, tabs, runs, canvas, canvasEmpty, onCanvasDragOver, onCanvasDrop, console: consoleProps,
+  statusIsland, panelHost, applyWorkflow, comments, overlays,
 }: EditorShellProps) {
   const { t } = useTranslation();
   const { layout, className, style, canvasRef, aiDrawerRef } = useShellLayout({ canvasEmpty });
@@ -254,7 +254,7 @@ export default function EditorShell({
       <TransferWindow />
       {overlays}
 
-      <TopBar {...topBar} />
+      <TopBar onHostFullscreen={onHostFullscreen} />
       <WorkflowTabs {...tabs} />
       <LeftRail />
       <PanelDock host={panelHost} />
@@ -272,14 +272,11 @@ export default function EditorShell({
         assistantMaxWidth={layout.assistantMaxWidth}
         runs={runs}
         comments={comments}
-        workflow={modalShell.workflow}
-        applyWorkflow={modalShell.applyWorkflow}
+        workflow={panelHost.workflow}
+        applyWorkflow={applyWorkflow}
         tabs={tabs}
         aiDrawerRef={aiDrawerRef}
-        inspector={{
-          objectInfo: modalShell.objectInfo,
-          focusNode: modalShell.focusNode,
-        }}
+        inspector={{ objectInfo: panelHost.objectInfo, focusNode }}
       />
 
       {layout.consoleOpen && (
@@ -290,7 +287,7 @@ export default function EditorShell({
         </ErrorBoundary>
       )}
 
-      <ModalHost shell={modalShell} />
+      <ModalHost />
     </div>
   );
 }

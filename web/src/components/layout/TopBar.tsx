@@ -1,6 +1,6 @@
 import '../../styles/ux/run-button.css';
-import { useEffect, useRef, useState } from 'react';
-import { useAtom, useAtomValue } from 'jotai';
+import { memo, useEffect, useRef, useState } from 'react';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import type { MenuItem } from '../ui/Menu';
@@ -11,13 +11,15 @@ import { CommandButton } from '../../commands/CommandButton';
 import { useCommandContext } from '../../commands/context';
 import { useCommand } from '../../commands/useCommand';
 import { blockerCountAtom } from '../../features/issues/issuesStore';
-import type { QueuePause } from '../../features/runs/foreignContent';
+import { useQueuePause, type QueuePause } from '../../features/runs/foreignContent';
 import { openPanel } from '../../features/layout/layoutActions';
 import { getMcpRuntime } from '../../mcp/runtime';
+import { queueModeAtom } from '../../hooks/workflow/useQueueMode';
 import { cloudAccountAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { aiDrawerOpenAtom, runsDrawerOpenAtom } from '../../features/layout/dockLayout';
 import { assistantMarkAtom, rightDockWaiting, shellLayoutAtom } from '../../features/layout/shellLayout';
-import { batchCountAtom } from '../../state/runAtoms';
+import { openWorkflowIdAtom, openWorkflowNamesAtom } from '../../state/openTab';
+import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
 import { connectionStatusAtom, queuedRunCountAtom, type ConnectionStatus } from '../../state/runs';
 import type { QueueMode } from '../../types';
 
@@ -26,17 +28,8 @@ function withShortcut(label: string, binding?: string | null): string {
 }
 
 export interface TopBarProps {
-  queueMode?: QueueMode;
-  /** Why the queue mode does not run the open tab by itself now, if it does not. */
-  queuePause?: QueuePause | null;
-  onQueueModeChange?: (mode: QueueMode) => void;
-  dryRunPreview?: boolean;
-  onDryRunPreviewChange?: (enabled: boolean) => void;
-  resumeCheckpointLabel?: string | null;
-  onResumeCheckpointClear?: () => void;
+  /** Asks the MCP host for full screen; without it there is no button. */
   onHostFullscreen?: () => void;
-  /** What the collaboration button needs to know about the open tabs; without it there is no button. */
-  collab?: { workflowId: string; workflowNames: Record<string, string> };
 }
 
 /**
@@ -178,17 +171,28 @@ function AIButton() {
   );
 }
 
-export default function TopBar({
-  queueMode = 'manual', queuePause = null, onQueueModeChange,
-  dryRunPreview = false, onDryRunPreviewChange,
-  resumeCheckpointLabel = null, onResumeCheckpointClear,
-  collab, onHostFullscreen,
-}: TopBarProps) {
+/**
+ * The bar above the canvas. It reads what it shows from the atoms of the run,
+ * the queue mode and the open tab, and takes only the MCP host's full-screen
+ * request from the shell, so an edit of the open workflow does not draw it.
+ */
+function TopBar({ onHostFullscreen }: TopBarProps) {
   // The cloud editor has no local queue: dry-run previews, resume checkpoints
-  // and the queue mode are host-only and leave the run menu.
+  // and the queue mode are host-only and leave the run menu. A guest of
+  // someone else's host runs nothing of theirs by a mode either.
   const editorMode = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
+  const hostGuest = Boolean(useCommandContext()?.hostGuest);
   const cloudAccount = useCloudAccount();
   const [batchCount, setBatchCount] = useAtom(batchCountAtom);
+  const [chosenQueueMode, setQueueMode] = useAtom(queueModeAtom);
+  const queueMode: QueueMode = editorMode || hostGuest ? 'manual' : chosenQueueMode;
+  const [dryRunPreview, setDryRunPreview] = useAtom(dryRunPreviewAtom);
+  const resumeCheckpointLabel = useAtomValue(resumeCheckpointAtom)?.label ?? null;
+  const clearResumeCheckpoint = useSetAtom(resumeCheckpointAtom);
+  const workflowId = useAtomValue(openWorkflowIdAtom);
+  const workflowNames = useAtomValue(openWorkflowNamesAtom);
+  // Why the queue mode does not run the open tab by itself now, if it does not.
+  const queuePause = useQueuePause(workflowId);
   const { t } = useTranslation();
   // The menu's run actions follow the Run command's rule: not while a run is
   // being submitted, never for a view-only guest.
@@ -222,8 +226,8 @@ export default function TopBar({
         label: t('topbar.dryRunPreview'),
         checked: dryRunPreview,
         keepOpen: true,
-        disabled: !canRun || !onDryRunPreviewChange,
-        onClick: () => onDryRunPreviewChange?.(!dryRunPreview),
+        disabled: !canRun,
+        onClick: () => setDryRunPreview(!dryRunPreview),
       },
       { key: 'checkpoint-sep', kind: 'separator' },
       {
@@ -252,8 +256,8 @@ export default function TopBar({
         key: 'clear-checkpoint',
         icon: 'close',
         label: t('topbar.clearResumeCheckpoint'),
-        disabled: !canRun || !onResumeCheckpointClear,
-        onClick: onResumeCheckpointClear,
+        disabled: !canRun,
+        onClick: () => clearResumeCheckpoint(null),
       }] : []),
       { key: 'queue-sep', kind: 'separator' },
       { key: 'queue-label', kind: 'label', label: t('topbar.queueMode') },
@@ -262,7 +266,7 @@ export default function TopBar({
         kind: 'radio',
         label: t(QUEUE_MODE_KEYS[mode]),
         checked: queueMode === mode,
-        onClick: () => onQueueModeChange?.(mode),
+        onClick: () => setQueueMode(mode),
       }) satisfies MenuItem),
       ...(pauseNote ? [{
         key: 'queue-paused',
@@ -356,7 +360,7 @@ export default function TopBar({
           no top-bar sign-in button. Cloud sign-in is prompted on demand (e.g.
           "Run on Cloud"). */}
 
-      {collab && <CollabBadge currentWorkflowId={collab.workflowId} workflowNames={collab.workflowNames} />}
+      {workflowId !== null && <CollabBadge currentWorkflowId={workflowId} workflowNames={workflowNames} />}
 
       <div className="run-cluster">
         <ConnectionChip />
@@ -388,3 +392,5 @@ export default function TopBar({
     </header>
   );
 }
+
+export default memo(TopBar);

@@ -11,15 +11,42 @@
 // until the person has pressed Run for it. What the tab took on while paused
 // is not run when the pause ends either.
 //
-// Extracted from App.tsx so the auto-queue side effects live next to the state
-// that drives them.
+// The mode is one choice of this browser's (queueModeAtom), read by the top bar
+// and by the one component that runs the open tab by it (QueueModeRunner).
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
+import { atom, useAtom } from 'jotai';
 import { isOwnRunId } from '../../features/runs/runOwnership';
 import { isDrawingOnly } from '../../utils/drawingOnly';
 import type { QueueMode, WorkflowNode, RunRecord } from '../../types';
 
 const QUEUE_MODE_KEY = 'bionodulo.queueMode';
+
+/** The queue mode this browser keeps; manual when none is kept or storage is blocked. */
+export function storedQueueMode(): QueueMode {
+  try {
+    const stored = localStorage.getItem(QUEUE_MODE_KEY);
+    if (stored === 'change' || stored === 'instant' || stored === 'manual') return stored;
+  } catch {
+    /* storage blocked */
+  }
+  return 'manual';
+}
+
+const chosenQueueModeAtom = atom<QueueMode>(storedQueueMode());
+
+/** The queue mode the person chose; setting it keeps it in this browser. */
+export const queueModeAtom = atom(
+  get => get(chosenQueueModeAtom),
+  (_get, set, mode: QueueMode) => {
+    set(chosenQueueModeAtom, mode);
+    try {
+      localStorage.setItem(QUEUE_MODE_KEY, mode);
+    } catch {
+      /* quota */
+    }
+  },
+);
 
 /** Tabs whose next change of content is an opening (a template put into the tab), not an edit. */
 const openedTabs = new Set<string>();
@@ -69,24 +96,7 @@ export function useQueueMode({
   activeWorkflowId,
   triggerRun,
 }: UseQueueModeArgs): UseQueueModeResult {
-  const [queueMode, setQueueModeState] = useState<QueueMode>(() => {
-    try {
-      const stored = localStorage.getItem(QUEUE_MODE_KEY);
-      if (stored === 'change' || stored === 'instant' || stored === 'manual') return stored;
-    } catch {
-      /* ignore */
-    }
-    return 'manual';
-  });
-
-  const setQueueMode = useCallback((mode: QueueMode) => {
-    setQueueModeState(mode);
-    try {
-      localStorage.setItem(QUEUE_MODE_KEY, mode);
-    } catch {
-      /* quota */
-    }
-  }, []);
+  const [queueMode, setQueueMode] = useAtom(queueModeAtom);
 
   // Keep a ref to the latest triggerRun so the effects don't re-bind on every
   // render of the parent (handleRun's identity changes whenever the workflow
