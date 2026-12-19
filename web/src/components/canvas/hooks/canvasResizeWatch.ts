@@ -77,13 +77,10 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
 
   const snapshot = (): Snapshot => {
     const rect = host.getBoundingClientRect();
+    // The minimap's corner comes marked: it gives way to nodes itself (see panelArea).
     const cover = measureCanvasCover(host);
-    // The minimap's corner is marked: it gives way to nodes itself (see panelArea).
-    const minimap = host.querySelector('.react-flow__minimap')?.getBoundingClientRect();
-    const corners = cover.corners.map(corner => (minimap && corner.x === minimap.left - rect.left && corner.y === minimap.top - rect.top
-      ? { ...corner, yields: true } : corner));
     return {
-      frame: { origin: { x: rect.left, y: rect.top }, cover: { ...cover, corners } },
+      frame: { origin: { x: rect.left, y: rect.top }, cover },
       window: { width: window.innerWidth, height: window.innerHeight },
     };
   };

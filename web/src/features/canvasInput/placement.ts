@@ -12,6 +12,7 @@ import {
 } from '../../utils/snippetPlacement';
 import { estimateNodeHeight } from '../../utils/workflowThumbnail';
 import { freeArea, measureCanvasCover } from '../../utils/canvasFreeArea';
+import { CORNER_REACH } from '../../utils/cameraPolicy';
 
 /** The space kept between two nodes, the same as snippet placement keeps. */
 export const NODE_GAP = 40;
@@ -150,12 +151,11 @@ export function createCanvasPlacementReader(input: PlacementReaderInput): Canvas
       }));
     },
     // The minimap and the zoom buttons lie over the view: a node placed under them could not be seen. Each
-    // reaches 6 px further on the screen, as far as a reveal counts a box as under it (CORNER_REACH in
-    // utils/cameraPolicy.ts), so a node placed beside one moves no view.
+    // reaches as far on the screen as a reveal counts a box as under it, so a node placed beside one moves no view.
     overlayRects() {
       const free = freeOnScreen();
       return free ? free.area.obstacles.map(({ x, y, width, height }) => inFlow(free.bounds, {
-        x: x - 6, y: y - 6, width: width + 12, height: height + 12,
+        x: x - CORNER_REACH, y: y - CORNER_REACH, width: width + 2 * CORNER_REACH, height: height + 2 * CORNER_REACH,
       })) : [];
     },
     snapGrid: input.snapGrid,

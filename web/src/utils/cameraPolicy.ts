@@ -59,7 +59,7 @@ export interface FrameCover {
 /**
  * A corner overlay's box; `yields` for the minimap, which gives way to the
  * nodes a change of the canvas would put under it by its own rule
- * (features/layout/canvasOverlays.ts: to its top corner, or folded away).
+ * (features/layout/canvasOverlayRule.ts: to its top corner, or folded away).
  */
 export interface CornerBox extends Box {
   yields?: boolean;
@@ -68,7 +68,7 @@ export interface CornerBox extends Box {
 /** Space kept between a node and a corner overlay. */
 const CORNER_MARGIN = 8;
 /** How near a node may come before the overlay counts as in its way: less than the margin, so a fit made for the margin holds. */
-const CORNER_REACH = CORNER_MARGIN - 2;
+export const CORNER_REACH = CORNER_MARGIN - 2;
 
 function boundsOf(boxes: readonly Box[]): Box {
   const left = Math.min(...boxes.map(box => box.x));
