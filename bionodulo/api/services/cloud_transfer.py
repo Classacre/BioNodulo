@@ -344,7 +344,10 @@ class CloudTransferService:
     One lives on ``app.state`` (see ``AppState.cloud_transfers``). Each
     transfer runs on a worker thread in a task the service keeps a reference
     to and whose failure is logged. Expired records are dropped whenever the
-    service is used, and the archives left on disk are deleted at shutdown.
+    service is used, and the archives left on disk are deleted at shutdown. A
+    file that cannot be deleted (on Windows another process may hold it open)
+    is logged and tried again by the next call that prunes and at shutdown;
+    it never fails the request that happened to prune.
     """
 
     def __init__(
@@ -363,6 +366,8 @@ class CloudTransferService:
         # Archives are recorded by the worker thread that wrote them.
         self._archives_lock = threading.Lock()
         self._archives: dict[str, dict[str, Any]] = {}
+        # Archive files that could not be deleted, guarded by _archives_lock.
+        self._undeleted: set[Path] = set()
 
     def start_upload(
         self, name: str, total: int, local_path: Path, url: str, content_type: str, *, remove_after: bool = False,
@@ -424,6 +429,9 @@ class CloudTransferService:
         }
         with self._archives_lock:
             self._archives[archive_id] = record
+            # A stuck file someone removed frees its name for a new archive,
+            # which must not be deleted as a leftover.
+            self._undeleted.discard(temporary_path)
         return archive_id, dict(record), snapshot
 
     def archive(self, archive_id: str) -> dict[str, Any] | None:
@@ -438,10 +446,29 @@ class CloudTransferService:
             return self._archives.pop(archive_id, None)
 
     def discard_archive(self, archive_id: str) -> None:
-        """Forget a prepared archive and delete its file."""
+        """Forget a prepared archive and delete its file (a file that cannot be deleted is tried again later)."""
         record = self.take_archive(archive_id)
         if record:
-            Path(record["path"]).unlink(missing_ok=True)
+            self._remove_file(Path(record["path"]))
+
+    def _remove_file(self, path: Path) -> None:
+        """Delete an archive file; one that cannot be deleted is remembered, logged, and tried again later."""
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            with self._archives_lock:
+                first = path not in self._undeleted
+                self._undeleted.add(path)
+            log = logger.warning if first else logger.debug
+            log("Cannot delete the archive %s (%s); it will be tried again later", path, error)
+        else:
+            with self._archives_lock:
+                self._undeleted.discard(path)
+
+    def _retryable_paths(self) -> list[Path]:
+        """The undeleted files that no live record owns; the caller holds ``_archives_lock``."""
+        live = {Path(record["path"]) for record in self._archives.values()}
+        return [path for path in self._undeleted if path not in live]
 
     def prune(self) -> None:
         """Drop expired archives (deleting their files) and transfers that ended long enough ago."""
@@ -452,18 +479,27 @@ class CloudTransferService:
                 for archive_id, record in self._archives.items()
                 if float(record.get("created_at", 0)) < now - self._archive_ttl
             ]
-            records = [self._archives.pop(archive_id) for archive_id in expired]
-        for record in records:
-            Path(record["path"]).unlink(missing_ok=True)
+            paths = [Path(self._archives.pop(archive_id)["path"]) for archive_id in expired]
+            paths.extend(path for path in self._retryable_paths() if path not in paths)
+        for path in paths:
+            self._remove_file(path)
         for tid, finished_at in list(self._finished_at.items()):
             if finished_at < now - self._finished_ttl:
                 self._finished_at.pop(tid, None)
                 self._transfers.pop(tid, None)
 
     def shutdown(self) -> None:
-        """Delete every archive still waiting for its upload; a transfer in flight finishes on its thread."""
+        """Delete every archive still waiting for its upload; a transfer in flight finishes on its thread.
+
+        Never raises: the files that stay behind are named in one warning.
+        """
         with self._archives_lock:
-            records = list(self._archives.values())
+            paths = [Path(record["path"]) for record in self._archives.values()]
             self._archives.clear()
-        for record in records:
-            Path(record["path"]).unlink(missing_ok=True)
+            paths.extend(path for path in self._undeleted if path not in paths)
+        for path in paths:
+            self._remove_file(path)
+        with self._archives_lock:
+            left = sorted(str(path) for path in self._undeleted)
+        if left:
+            logger.warning("Archives left in the temporary folder: %s", ", ".join(left))

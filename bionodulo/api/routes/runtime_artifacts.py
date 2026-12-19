@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -16,6 +17,10 @@ from bionodulo.core.paths import new_run_id
 from bionodulo.execution.checkpoints import CheckpointManifest
 from bionodulo.execution.pause_state import PauseStateStore
 
+if TYPE_CHECKING:
+    from bionodulo.nodes.registry import NodeRegistry
+    from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+
 router = APIRouter()
 
 
@@ -25,6 +30,26 @@ def _pause_requests_dir(settings: Settings) -> Path:
 
 def _workflow_triggers_dir(settings: Settings) -> Path:
     return settings.project_root / "workflow_triggers"
+
+
+def _trigger_runner_class(registry: NodeRegistry) -> type[WorkflowTriggerRunner]:
+    """The trigger runner class, imported once the builtin families its module needs are loaded.
+
+    Builtin node modules are imported only through the registry, which does it
+    under its import lock and retries a failure caused by another thread's
+    import of the same family. The runner module imports a builtin facade at
+    module level, so importing it first would load the families outside that
+    lock. It cannot be imported at module level here either: starting the
+    backend imports no builtin node module (tests/test_registry_lazy.py).
+    Blocking: call it from a worker thread.
+    """
+    # The node class is not needed; looking it up completes its family and the
+    # families its code imports inside functions. When the family cannot be
+    # imported the runner import below raises the real error.
+    registry.get("workflow_trigger")
+    from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+
+    return WorkflowTriggerRunner
 
 
 def _checkpoint_resume_contract() -> dict[str, Any]:
@@ -278,12 +303,12 @@ async def evaluate_workflow_triggers(
         require_execute_permission(request, None)
     # The runner reads its schedules through the trigger node's code, which the
     # registry loads on first use rather than at start-up.
-    from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+    runner_class = await asyncio.to_thread(_trigger_runner_class, state.registry)
 
     trigger_dir = _workflow_triggers_dir(state.settings)
     errors: list[dict[str, str]] = []
     try:
-        runner = WorkflowTriggerRunner(
+        runner = runner_class(
             trigger_dir=trigger_dir,
             queue=state.require_run_queue(),
             run_id_factory=lambda workflow, trigger: new_run_id(

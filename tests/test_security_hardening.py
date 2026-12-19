@@ -73,6 +73,8 @@ def test_queue_mutations_require_auth_in_collab_mode(
         assert client.post("/api/history/clear").status_code == 401
         assert client.post("/api/queue/run-x/cancel").status_code == 401
         assert client.post("/api/runs/run-x/retry").status_code == 401
+        assert client.post("/api/queue/reorder", json={"run_id": "run-x", "index": 0}).status_code == 401
+        assert client.delete("/api/history/run-x").status_code == 401
 
         # With a valid token the gate is satisfied (cancel of an unknown run is
         # then a normal 404, not an auth failure).
@@ -80,6 +82,9 @@ def test_queue_mutations_require_auth_in_collab_mode(
         headers = {"Authorization": f"Bearer {token}"}
         assert client.post("/api/queue/clear", headers=headers).status_code == 200
         assert client.post("/api/queue/run-x/cancel", headers=headers).status_code == 404
+        reorder = client.post("/api/queue/reorder", json={"run_id": "run-x", "index": 0}, headers=headers)
+        assert reorder.status_code == 404
+        assert client.delete("/api/history/run-x", headers=headers).status_code == 404
 
 
 def test_queue_mutations_open_in_local_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -90,6 +95,9 @@ def test_queue_mutations_open_in_local_mode(monkeypatch: pytest.MonkeyPatch, tmp
     with TestClient(create_app()) as client:
         assert client.post("/api/queue/clear").status_code == 200
         assert client.post("/api/history/clear").status_code == 200
+        # Unknown runs: the gate lets the call through, and the run is not there.
+        assert client.post("/api/queue/reorder", json={"run_id": "run-x", "index": 0}).status_code == 404
+        assert client.delete("/api/history/run-x").status_code == 404
 
 
 @pytest.mark.asyncio
