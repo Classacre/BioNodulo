@@ -17,6 +17,7 @@ from typing import Any
 
 from bionodulo.nodes.semantic_contracts import UNKNOWN
 from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.workflow_file import workflow_for_file
 
 RO_CRATE_CONTEXT = "https://w3id.org/ro/crate/1.1/context"
 WORKFLOW_RUN_TERMS_CONTEXT = "https://w3id.org/ro/terms/workflow-run/context"
@@ -359,7 +360,8 @@ def write_run_crate(
     """Write a crate directory: the workflow file plus its metadata."""
     from bionodulo.core.credentials import redact_tree
 
-    workflow = redact_tree(workflow)
+    # The crate's metadata and its workflow file describe the same object.
+    workflow = workflow_for_file(redact_tree(workflow))
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     workflow_file = target / "workflow" / "bionodulo-workflow.json"

@@ -227,7 +227,8 @@ def test_save_as_template_writes_loadable_file(tmp_path: Path, monkeypatch: pyte
     assert "id" not in saved  # every load gets a fresh workflow id
     assert len(saved["nodes"]) == 6  # 4 pipeline nodes, the note and the frame
     assert result["result"]["group_count"] == 1
-    assert "groups" not in saved
+    # The frame is a node; the list stays, empty, for desktop builds that cannot open a file without it.
+    assert saved["groups"] == []
     assert isinstance(saved["outputs"], dict)
 
     # The saved template round-trips through load_template.

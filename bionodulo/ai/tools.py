@@ -1025,7 +1025,9 @@ def _save_as_template(
         return {"error": "Template name must not be empty."}
     if ctx.has_unapplied_changes():
         return _unapplied_draft_refusal()
-    template = copy.deepcopy(ctx.applied_workflow)
+    from bionodulo.workflow.workflow_file import workflow_for_file
+
+    template = workflow_for_file(copy.deepcopy(ctx.applied_workflow))
     template["name"] = str(name)
     template["description"] = str(description or "")
     template["category"] = str(category or "Custom")
