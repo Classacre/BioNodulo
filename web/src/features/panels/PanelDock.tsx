@@ -10,7 +10,7 @@ import { flushSync } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import ErrorBoundary from '../../components/layout/ErrorBoundary';
-import { Dialog } from '../../components/ui/Dialog';
+import { DelayedLoadingDialog } from '../../components/ui/DelayedLoadingDialog';
 import Icon from '../../components/ui/Icon';
 import { Spinner } from '../../components/ui/Spinner';
 import { floatingPanelsAtom, openPanelsAtom, type FloatingPosition } from '../../state/layoutAtoms';
@@ -212,13 +212,7 @@ function DialogPanel({ id, host }: { id: PanelId; host: PanelHostContext }) {
   const { t } = useTranslation();
   const loading = t('panels.loadingPanel', { name: t(getPanel(id).titleKey) });
   return (
-    <Suspense
-      fallback={(
-        <Dialog title={loading} onClose={() => closePanel(id)} size="sm">
-          <div className="panel-suspense-fallback"><Spinner size="lg" /></div>
-        </Dialog>
-      )}
-    >
+    <Suspense fallback={<DelayedLoadingDialog title={loading} onClose={() => closePanel(id)} />}>
       <PanelContent id={id} host={host} asDialog />
     </Suspense>
   );
