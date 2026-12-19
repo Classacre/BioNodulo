@@ -27,6 +27,11 @@
 .run-split-button > .btn {
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
+/* The wrapper draws the keyboard ring around the whole split (shell.css), so
+   its parts draw none of their own: one ring, not two. */
+.run-split-button > .btn:focus-visible {
+  outline: none;
+}
 
 /* Stop: the same place as Run, outlined in the danger colour so a click there
    is never mistaken for starting another run. */
