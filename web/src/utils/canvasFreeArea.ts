@@ -4,14 +4,14 @@
 // Locate, the reveal after a refused run, where a new node or Quick Add lands,
 // and the view kept when a panel opens all ask this one question.
 
-import type { Box, Camera, FrameCover } from './cameraPolicy';
+import type { Box, Camera, CornerBox, FrameCover } from './cameraPolicy';
 
 /** The free part of the canvas, in canvas pixels (or flow units, see freeAreaInFlow). */
 export interface FreeArea {
   /** The canvas less the edges. */
   rect: Box;
   /** What lies inside `rect` all the same: the corner overlays. */
-  obstacles: Box[];
+  obstacles: CornerBox[];
 }
 
 function inset(style: CSSStyleDeclaration | null, name: string): number {
