@@ -3,8 +3,8 @@
 // are drawn, the field being typed in, and whether the canvas has just changed
 // under the minimap. Asked again when the selection or the keyboard moves,
 // when the view comes to rest, when the canvas changes size or a panel lies
-// over it, and when a node comes, goes, moves or changes size; never while a
-// pointer is down. Loaded once the canvas is on screen (see useCanvasOverlays).
+// over it, and when a node comes, goes, moves or changes size while the view
+// stands still; never while a pointer is down. Loaded once the canvas is on screen (see useCanvasOverlays).
 import { getDefaultStore } from 'jotai';
 import { canvasOverlaysAtom } from '../../../features/layout/canvasOverlays';
 import {
@@ -40,6 +40,8 @@ export function watchCanvasOverlays(host: HTMLElement, selected: () => readonly 
   // The view's transform when the person pressed the empty pane, to tell a pan from a click.
   let pressedOnPane: string | null = null;
   const viewportTransform = () => host.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
+  // The view's transform when the rule was last asked.
+  let viewAtEvaluate = '';
 
   // After the frame that draws the change: the nodes and the panels are where they will be.
   const schedule = () => {
@@ -50,9 +52,15 @@ export function watchCanvasOverlays(host: HTMLElement, selected: () => readonly 
     });
   };
 
-  // Nodes that come, go, move (React Flow moves a node by its style) or grow.
-  const nodeMoves = new MutationObserver(schedule);
-  const nodeSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+  // Nodes that come, go, move (React Flow moves a node by its style) or grow,
+  // while the view stands still. A wheel zoom or a trackpad pan sets no
+  // pointer down, yet on a large canvas React Flow mounts and unmounts the
+  // nodes it culls on every frame of it: then the rule waits for the view to
+  // come to rest (useCanvasOverlays asks again then), and nothing hops during
+  // the gesture.
+  const nodesChanged = () => { if (viewportTransform() === viewAtEvaluate) schedule(); };
+  const nodeMoves = new MutationObserver(nodesChanged);
+  const nodeSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(nodesChanged);
   const watchNode = (node: Element) => {
     nodeMoves.observe(node, { attributes: true, attributeFilter: ['style'] });
     nodeSizes?.observe(node);
@@ -62,7 +70,7 @@ export function watchCanvasOverlays(host: HTMLElement, selected: () => readonly 
       record.addedNodes.forEach(node => { if (node instanceof Element && node.classList.contains('react-flow__node')) watchNode(node); });
       record.removedNodes.forEach(node => { if (node instanceof Element) nodeSizes?.unobserve(node); });
     }
-    schedule();
+    nodesChanged();
   });
   let layer: Element | null = null;
   const watchLayer = () => {
@@ -75,6 +83,7 @@ export function watchCanvasOverlays(host: HTMLElement, selected: () => readonly 
 
   const evaluate = () => {
     if (pressed) return;
+    viewAtEvaluate = viewportTransform();
     watchLayer();
     const canvas = host.getBoundingClientRect();
     if (!canvas.width || !canvas.height) return;

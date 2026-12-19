@@ -217,6 +217,20 @@ describe('the rule is asked again when the nodes change', () => {
     expect(store.get(canvasOverlaysAtom).islandShift).toBe(0);
   });
 
+  it('changes nothing while the view moves with no pointer down (a wheel zoom on a culled canvas), and catches up when it comes to rest', async () => {
+    canvasWith({ far: box(100, 100) });
+    start();
+    await frames();
+    expect(minimap()).toBe('bottom');
+    viewport.style.transform = 'translate(-40px, -20px) scale(1.1)';
+    addNode('culled-in', underBottom);
+    await frames(3);
+    expect(minimap()).toBe('bottom');
+    // The view comes to rest (useCanvasOverlays asks the rule again then).
+    watch!.schedule();
+    await waitFor(() => expect(minimap()).toBe('top'));
+  });
+
   it('changes nothing while a pointer is down, and catches up when it is let go', async () => {
     canvasWith({ far: box(100, 100) });
     start();
