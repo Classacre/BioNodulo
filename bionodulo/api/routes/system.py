@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from bionodulo import __version__
 from bionodulo.api.deps import RunQueueDep
@@ -32,8 +32,16 @@ def _catalog_digest() -> str | None:
 
 
 @router.get("/health", response_model=HealthInfo)
-async def health_check() -> HealthInfo:
-    """Liveness probe, and which release this backend is: the website compares the commit with its pin."""
+async def health_check(response: Response) -> HealthInfo:
+    """Liveness probe, and which release this backend is: the website compares the commit with its pin.
+
+    A backend the desktop app started also names that start (BIONODULO_LAUNCH_ID) in a header, so the app
+    takes this backend for its own and not another program that answers on the same port. The id is no
+    credential; the body, which the contract describes, stays the same everywhere.
+    """
+    launch = os.environ.get("BIONODULO_LAUNCH_ID", "").strip()
+    if launch:
+        response.headers["X-BioNodulo-Launch"] = launch
     return HealthInfo(
         status="ok",
         version=__version__,
