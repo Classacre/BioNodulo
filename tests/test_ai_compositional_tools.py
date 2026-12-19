@@ -140,15 +140,57 @@ def test_add_group_honors_position_and_color_overrides() -> None:
 
     result = execute_tool(
         "add_group",
-        {"name": "Custom", "node_ids": ids, "position": [10, 20], "color": "#ff0000"},
+        {"name": "Custom", "node_ids": ids, "position": [-100, -120], "color": "#ff0000"},
         ctx,
     )
 
     assert result["status"] == "ok"
     frame = result["result"]["added_group"]
-    assert frame["position"] == [10, 20]
-    # Still reaching the right and bottom edges of the node it holds.
-    assert frame["ui"] == {"title": "Custom", "color": "#ff0000", "width": 240, "height": 130}
+    assert frame["position"] == [-100, -120]
+    # Still reaching the right and bottom edges of the node it holds (220 x 120), with the padding.
+    assert frame["ui"] == {"title": "Custom", "color": "#ff0000", "width": 350, "height": 270}
+
+
+def _two_nodes_ctx() -> tuple[ToolContext, list[str]]:
+    ctx = _fresh_ctx()
+    execute_tool("add_node", {"node_type": "src", "position": [0, 0]}, ctx)
+    execute_tool("add_node", {"node_type": "step", "position": [400, 0]}, ctx)
+    return ctx, [node["id"] for node in ctx.workflow["nodes"]]
+
+
+def _holds(frame: dict[str, Any], node: dict[str, Any]) -> bool:
+    left, top = frame["position"]
+    right, bottom = left + frame["ui"]["width"], top + frame["ui"]["height"]
+    x, y = tools_module._node_position(node)
+    width, height = tools_module._node_size(node)
+    return left <= x and top <= y and x + width <= right and y + height <= bottom
+
+
+@pytest.mark.parametrize("position", [[1000, 1000], [200, -60], [100, 50]])
+def test_add_group_at_a_position_inside_or_past_its_nodes_still_holds_them(position: list[int]) -> None:
+    ctx, ids = _two_nodes_ctx()
+
+    result = execute_tool("add_group", {"name": "QC", "node_ids": ids, "position": position}, ctx)
+
+    assert result["status"] == "ok", result
+    frame = result["result"]["added_group"]
+    members = [node for node in ctx.workflow["nodes"] if node["id"] in ids]
+    assert [node["parentId"] for node in members] == [frame["id"], frame["id"]]
+    assert all(_holds(frame, node) for node in members)
+
+
+def test_add_group_at_a_position_above_and_left_of_its_nodes_starts_there() -> None:
+    ctx, ids = _two_nodes_ctx()
+
+    result = execute_tool("add_group", {"name": "QC", "node_ids": ids, "position": [-200, -300]}, ctx)
+
+    frame = result["result"]["added_group"]
+    assert frame["position"] == [-200, -300]
+    members = [node for node in ctx.workflow["nodes"] if node["id"] in ids]
+    assert all(_holds(frame, node) for node in members)
+    # Out to the nodes' right and bottom edges with the padding, and no further.
+    assert frame["position"][0] + frame["ui"]["width"] == 400 + 220 + 30
+    assert frame["position"][1] + frame["ui"]["height"] == 120 + 30
 
 
 def test_add_group_rejects_unknown_node_ids_and_frames() -> None:
