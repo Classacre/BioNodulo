@@ -8,6 +8,12 @@
   /* Wide enough for both Run and Stop, so the controls beside it do not jump. */
   min-width: 70px;
 }
+/* Room for the problem count on the corner (three digits and its ring, 2 px
+   clear of the label in every language), kept whether the count shows or
+   not, so the button keeps one width. */
+.run-split-button > .run-split-main {
+  padding-right: 23px;
+}
 /* The label is as wide as the longer of Run and Stop in this language: the
    other word is drawn invisibly after it, so the button keeps its width. */
 .run-split-label {
@@ -83,30 +89,32 @@
   }
 }
 
-/* How many problems stop a run: a badge on the button's corner, so that it
+/* How many problems stop a run: a count on the button's corner, so that it
    coming and going does not change the button's width and move the controls
-   beside it. */
+   beside it. Its ring stays 3 px below the window's top edge (the button
+   starts 8 px down). The warning colour is the ring and a tint: the warning
+   tokens need dark text in some palettes and white in others, so the number
+   keeps the text colour on a fill close to the surface. */
 .run-blocked-mark {
   position: absolute;
-  top: -7px;
+  top: -4px;
   right: -5px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 0 4px;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
   border-radius: 999px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--warning) 22%, var(--surface));
   color: var(--text);
-  box-shadow: 0 0 0 1px var(--border-2);
-  font-size: 10px;
+  box-shadow: 0 0 0 1px var(--warning);
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 14px;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
-}
-.run-blocked-mark > span:first-child {
-  display: inline-flex;
-  color: var(--warning);
 }
 
 /* A mode that changes what Run does, between Run and the chevron. It shares
@@ -176,7 +184,7 @@
 }
 .runs-button-badge {
   position: absolute;
-  top: -6px;
+  top: -3px;
   right: -6px;
   box-shadow: 0 0 0 1.5px var(--surface);
   pointer-events: none;
