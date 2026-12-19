@@ -204,7 +204,7 @@ const en = {
       },
       tabs: {
         reopenClosed: 'Reopen closed tab',
-        reopenClosedDescription: 'Open the workflow closed last again, where it was. Ctrl+Shift+T in the desktop app; a browser keeps that key for its own tabs',
+        reopenClosedDescription: 'Open the last closed workflow again. Desktop app: Ctrl+Shift+T.',
         recentlyClosed: 'Recently closed…',
         recentlyClosedDescription: 'Every closed workflow this browser keeps: reopen one, or remove it',
       },
