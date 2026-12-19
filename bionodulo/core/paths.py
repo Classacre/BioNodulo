@@ -198,13 +198,16 @@ def workspace_state_files(settings: Any, root: Path | None = None) -> set[Path]:
     reasons, and the project root's stores stay protected there too. Only these
     places count, so a file of the same name in a sub-folder is the person's.
     """
+    return set(_state_file_places(settings, root))
+
+
+def _state_file_places(settings: Any, root: Path | None) -> dict[Path, os.stat_result | None]:
+    """Every place of a store, with the stat() of the file there or None when there is none."""
+    given = [Path(base) for base in (root, getattr(settings, "project_root", None), resolve_workspace_root()) if base]
     roots: set[Path] = set()
-    project = getattr(settings, "project_root", None)
-    for base in (root, project, resolve_workspace_root()):
-        if not base:
-            continue
+    for base in dict.fromkeys(given):
         try:
-            roots.add(Path(base).resolve())
+            roots.add(base.resolve())
         except (OSError, RuntimeError):
             continue
     names = [
@@ -212,19 +215,25 @@ def workspace_state_files(settings: Any, root: Path | None = None) -> set[Path]:
         for name in _APP_STATE_FILE_NAMES
         for variant in (name, *(name + suffix for suffix in _SQLITE_SIDE_SUFFIXES if name.endswith(".db")))
     ]
-    resolved: set[Path] = set()
+    places: dict[Path, os.stat_result | None] = {}
     for base in roots:
         for name in names:
+            # The root is resolved already, so one lstat() tells whether a store
+            # is there and whether it is a link; only a link needs a resolve
+            # (which costs as much as several stats).
             candidate = base / name
-            # The root is resolved already: only a store that is itself a link
-            # needs a resolve of its own (one call costs as much as a few stats).
-            if candidate.is_symlink():
+            try:
+                info: os.stat_result | None = os.lstat(candidate)
+            except OSError:
+                info = None
+            if info is not None and stat.S_ISLNK(info.st_mode):
                 try:
                     candidate = candidate.resolve()
+                    info = os.stat(candidate)
                 except (OSError, RuntimeError):
-                    continue
-            resolved.add(candidate)
-    return resolved
+                    info = None
+            places[candidate] = info
+    return places
 
 
 def _case_insensitive_key(path: Path) -> str:
@@ -242,9 +251,17 @@ def _resolved_or_none(path: Path) -> Path | None:
         return None
 
 
-def _app_files(settings: Any, root: Path | None) -> set[Path]:
+def _app_file_places(settings: Any, root: Path | None) -> dict[Path, os.stat_result | None]:
+    """The app's own files, each with the stat() of the file there or None when there is none."""
     workspace = Path(root if root is not None else getattr(settings, "project_root", Path.cwd()))
-    return workspace_secret_files(settings, workspace) | workspace_state_files(settings, root)
+    places: dict[Path, os.stat_result | None] = {}
+    for secret in workspace_secret_files(settings, workspace):
+        try:
+            places[secret] = secret.stat()
+        except OSError:
+            places[secret] = None
+    places.update(_state_file_places(settings, root))
+    return places
 
 
 class AppFileCheck(Protocol):
@@ -283,16 +300,9 @@ def _resolved_app_file_check(
     settings: Any, root: Path | None,
 ) -> tuple[Callable[[Path], bool], set[tuple[int, int]]]:
     """The match on a resolved path, and the identities of the app files that exist."""
-    app_files = _app_files(settings, root)
-    keys = {_case_insensitive_key(app_file) for app_file in app_files}
-    identities: set[tuple[int, int]] = set()
-    for app_file in app_files:
-        try:
-            info = app_file.stat()
-        except OSError:
-            continue
-        if info.st_ino:
-            identities.add((info.st_dev, info.st_ino))
+    places = _app_file_places(settings, root)
+    keys = {_case_insensitive_key(app_file) for app_file in places}
+    identities = {(info.st_dev, info.st_ino) for info in places.values() if info is not None and info.st_ino}
 
     def is_app_file(target: Path) -> bool:
         if _case_insensitive_key(target) in keys:
@@ -316,7 +326,7 @@ def app_file_holder_check(settings: Any, *, root: Path | None = None) -> Callabl
     folder would carry it along; None when there is none or the path cannot
     be resolved.
     """
-    held = sorted(app_file for app_file in _app_files(settings, root) if app_file.exists())
+    held = sorted(app_file for app_file, info in _app_file_places(settings, root).items() if info is not None)
     parents = [(app_file, {_case_insensitive_key(parent) for parent in app_file.parents}) for app_file in held]
 
     def held_in(folder: Path) -> Path | None:
