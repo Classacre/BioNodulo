@@ -304,6 +304,16 @@ interface of the distribution, and the distribution's own address is resolved
 before the start and probed after loopback, for when loopback forwarding is
 broken. A backend that does not answer in time is stopped.
 
+Each start names itself to its backend: the shell draws 16 random bytes,
+passes them as `BIONODULO_LAUNCH_ID` (under WSL2 with the other variables on
+the `wsl.exe` command line), and adopts an address only when its
+`/api/health` answers with the same value in the `X-BioNodulo-Launch` header.
+Another program that answers on the port first is not taken for the backend:
+the start ends with "did not become ready" and says that something else
+answered. The id is not a credential and is never logged; a backend started
+without it (the hosted editor, a developer's backend) sends no header and the
+same body as always.
+
 The backend is started with `BIONODULO_ALLOWED_HOSTS`, which turns on its Host
 allowlist against DNS rebinding: `localhost` (the loopback names) natively, and
 under WSL2 the loopback names plus the distribution's address when it is known.

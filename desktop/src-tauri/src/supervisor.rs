@@ -39,6 +39,11 @@ const HEALTH_TIMEOUT_NATIVE: Duration = Duration::from_secs(60);
 /// A cold WSL VM boots, mounts and imports over 9P before the backend listens.
 const HEALTH_TIMEOUT_WSL: Duration = Duration::from_secs(180);
 const HEALTH_REQ_TIMEOUT: Duration = Duration::from_secs(2);
+/// The header in which a backend's `/api/health` names the start it belongs to.
+const LAUNCH_HEADER: &str = "x-bionodulo-launch";
+/// Added to a timeout when something answered without the right start's name.
+const ANSWERED_AS_SOMEONE_ELSE: &str = " Something else answered on this address without the identity \
+     of this start: another program, or a BioNodulo engine of another version.";
 
 pub fn health_budget(via_wsl: bool) -> Duration {
     if via_wsl {
@@ -193,9 +198,21 @@ struct Launch {
     port: u16,
     /// The WSL distribution's own address, when it could be resolved.
     vm_ip: Option<String>,
+    /// A random name for this start, handed to the backend in its
+    /// environment and expected back from `/api/health`: whatever else
+    /// answers on the port in the seconds before the backend binds it is not
+    /// taken for the backend. It is no credential and is never logged.
+    launch_id: String,
 }
 
 impl Launch {
+    fn new(via_wsl: bool, port: u16, vm_ip: Option<String>) -> Result<Self, String> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|e| format!("Could not name this start of the backend: {e}"))?;
+        let launch_id = random.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Launch { via_wsl, port, vm_ip, launch_id })
+    }
+
     fn bind_host(&self) -> &'static str {
         if self.via_wsl {
             WSL_BIND_HOST
@@ -256,12 +273,18 @@ impl Launch {
                 format!("{},https://cloud.bionodulo.com", self.loopback_url()),
             ),
             ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
+            ("BIONODULO_LAUNCH_ID".into(), self.launch_id.clone()),
         ];
         if let Some(path) = cloudflared {
             envs.push(("BIONODULO_CLOUDFLARED".into(), path));
         }
         envs
     }
+}
+
+/// Whether a `/api/health` answer comes from the backend of this start.
+fn answers_as_this_launch(status: reqwest::StatusCode, launch_header: Option<&str>, expected: &str) -> bool {
+    status.is_success() && !expected.is_empty() && launch_header == Some(expected)
 }
 
 /// What one look at a running backend found.
@@ -509,7 +532,7 @@ impl Supervisor {
             Some(lookup) => lookup.await.ok().flatten(),
             None => None,
         };
-        let launch = Launch { via_wsl, port: free, vm_ip };
+        let launch = Launch::new(via_wsl, free, vm_ip)?;
         {
             let mut inner = self.inner.lock().unwrap();
             inner.port = free;
@@ -620,7 +643,7 @@ impl Supervisor {
             }
         });
 
-        let waited = self.wait_for_ready(launch.candidate_urls(), budget).await;
+        let waited = self.wait_for_ready(launch.candidate_urls(), budget, &launch.launch_id).await;
         ticker.abort();
         match waited {
             Ok(reachable) => {
@@ -870,24 +893,34 @@ impl Supervisor {
         format!("\n\n{}", lines.join("\n"))
     }
 
-    /// Probe `/api/health` until the backend answers, returning the base URL
-    /// that did.
+    /// Probe `/api/health` until the backend of this start answers, returning
+    /// the base URL that did. An answer without `launch_id` is someone else's:
+    /// another program that took the port first must not get the editor's
+    /// window and its commands.
     ///
     /// Under WSL the distribution's own address follows loopback, for when
     /// loopback forwarding is broken (after sleep/wake, under some VPN
     /// drivers). Every candidate is tried on each pass.
-    async fn wait_for_ready(&self, candidates: Vec<String>, budget: Duration) -> Result<String, String> {
+    async fn wait_for_ready(
+        &self,
+        candidates: Vec<String>,
+        budget: Duration,
+        launch_id: &str,
+    ) -> Result<String, String> {
         let client = reqwest::Client::builder()
             .timeout(HEALTH_REQ_TIMEOUT)
             .build()
             .map_err(|e| e.to_string())?;
 
         let start = Instant::now();
+        let mut someone_else_answered = false;
         loop {
             if start.elapsed() >= budget {
+                // The first sentence is what the error page classifies by.
                 return Err(format!(
-                    "Backend did not become ready within {}s.{}",
+                    "Backend did not become ready within {}s.{}{}",
                     budget.as_secs(),
+                    if someone_else_answered { ANSWERED_AS_SOMEONE_ELSE } else { "" },
                     self.recent_output()
                 ));
             }
@@ -907,9 +940,11 @@ impl Supervisor {
             }
             for base in &candidates {
                 if let Ok(resp) = client.get(format!("{base}/api/health")).send().await {
-                    if resp.status().is_success() {
+                    let named = resp.headers().get(LAUNCH_HEADER).and_then(|v| v.to_str().ok());
+                    if answers_as_this_launch(resp.status(), named, launch_id) {
                         return Ok(base.clone());
                     }
+                    someone_else_answered |= resp.status().is_success();
                 }
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
@@ -1343,7 +1378,7 @@ mod tests {
 
     #[test]
     fn compiled_modules_go_to_a_folder_the_user_can_write() {
-        let native = Launch { via_wsl: false, port: 8188, vm_ip: None };
+        let native = Launch::new(false, 8188, None).unwrap();
         let envs = native.env("/b".into(), "/v".into(), r"C:\Users\a\AppData\Roaming\x\pycache".into(), None);
         assert_eq!(
             env_value(&envs, "PYTHONPYCACHEPREFIX"),
@@ -1357,14 +1392,14 @@ mod tests {
 
     #[test]
     fn both_launch_modes_turn_the_host_allowlist_on() {
-        let native = Launch { via_wsl: false, port: 8188, vm_ip: None };
+        let native = Launch::new(false, 8188, None).unwrap();
         let envs = launch_env(&native);
         assert_eq!(env_value(&envs, "BIONODULO_ALLOWED_HOSTS"), Some("localhost"));
         assert_eq!(env_value(&envs, "BIONODULO_HOST"), Some("127.0.0.1"));
         assert_eq!(env_value(&envs, "BIONODULO_PORT"), Some("8188"));
         assert_eq!(native.app_args("/w")[..4], ["--host", "127.0.0.1", "--port", "8188"]);
 
-        let wsl = Launch { via_wsl: true, port: 8300, vm_ip: None };
+        let wsl = Launch::new(true, 8300, None).unwrap();
         let envs = launch_env(&wsl);
         assert_eq!(env_value(&envs, "BIONODULO_ALLOWED_HOSTS"), Some("localhost"));
         assert_eq!(env_value(&envs, "BIONODULO_HOST"), Some("0.0.0.0"));
@@ -1372,7 +1407,7 @@ mod tests {
 
         // The fallback address must pass the allowlist, or the fallback that
         // exists for broken loopback forwarding would be refused.
-        let wsl = Launch { via_wsl: true, port: 8300, vm_ip: Some("172.24.60.3".into()) };
+        let wsl = Launch::new(true, 8300, Some("172.24.60.3".into())).unwrap();
         let envs = launch_env(&wsl);
         assert_eq!(
             env_value(&envs, "BIONODULO_ALLOWED_HOSTS"),
@@ -1383,7 +1418,7 @@ mod tests {
 
     #[test]
     fn the_environment_keeps_cors_on_the_loopback_origin_and_cloudflared_when_given() {
-        let launch = Launch { via_wsl: true, port: 8300, vm_ip: Some("172.24.60.3".into()) };
+        let launch = Launch::new(true, 8300, Some("172.24.60.3".into())).unwrap();
         let envs = launch.env("/b".into(), "/v".into(), "/p".into(), Some("C:\\cf.exe".into()));
         assert_eq!(
             env_value(&envs, "BIONODULO_CORS_ORIGINS"),
@@ -1392,6 +1427,92 @@ mod tests {
         assert_eq!(env_value(&envs, "BIONODULO_CORS_ALLOW_LOOPBACK"), Some("1"));
         assert_eq!(env_value(&envs, "BIONODULO_CLOUDFLARED"), Some("C:\\cf.exe"));
         assert_eq!(env_value(&launch_env(&launch), "BIONODULO_CLOUDFLARED"), None);
+    }
+
+    #[test]
+    fn each_launch_names_itself_to_its_backend() {
+        for via_wsl in [false, true] {
+            let first = Launch::new(via_wsl, 8188, None).unwrap();
+            let second = Launch::new(via_wsl, 8188, None).unwrap();
+            for launch in [&first, &second] {
+                assert_eq!(launch.launch_id.len(), 32, "{}", launch.launch_id);
+                assert!(
+                    launch.launch_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                    "{}",
+                    launch.launch_id
+                );
+                assert_eq!(env_value(&launch_env(launch), "BIONODULO_LAUNCH_ID"), Some(launch.launch_id.as_str()));
+            }
+            assert_ne!(first.launch_id, second.launch_id);
+        }
+        // Under WSL the environment travels as arguments of wsl.exe.
+        let wsl = Launch::new(true, 8300, None).unwrap();
+        let argv = wsl::backend_argv("/b", "/py", "/main.py", &[], &launch_env(&wsl));
+        assert!(argv.contains(&format!("BIONODULO_LAUNCH_ID={}", wsl.launch_id)), "{argv:?}");
+    }
+
+    #[test]
+    fn only_an_answer_that_names_this_launch_is_adopted() {
+        use reqwest::StatusCode;
+        let id = "0123456789abcdef0123456789abcdef";
+        assert!(answers_as_this_launch(StatusCode::OK, Some(id), id));
+        assert!(!answers_as_this_launch(StatusCode::OK, None, id));
+        assert!(!answers_as_this_launch(StatusCode::OK, Some("fedcba9876543210fedcba9876543210"), id));
+        assert!(!answers_as_this_launch(StatusCode::OK, Some(""), ""));
+        assert!(!answers_as_this_launch(StatusCode::SERVICE_UNAVAILABLE, Some(id), id));
+    }
+
+    /// A local server on a free port that answers every request with 200 and
+    /// the given extra header lines; its base URL.
+    fn answering(extra_headers: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n{extra_headers}Connection: close\r\n\r\n")
+                        .as_bytes(),
+                );
+            }
+        });
+        base
+    }
+
+    const THIS_LAUNCH: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+    #[tokio::test]
+    async fn a_squatter_on_the_port_is_not_adopted() {
+        let base = answering("");
+        let sup = Supervisor::default();
+        let waited = sup.wait_for_ready(vec![base], Duration::from_millis(1500), THIS_LAUNCH).await;
+        let error = waited.unwrap_err();
+        assert!(error.contains("did not become ready within"), "{error}");
+        assert!(error.contains("Something else answered on this address"), "{error}");
+        assert!(!error.contains(THIS_LAUNCH), "{error}");
+        let shown = crate::failure::classify_failure(&error, &[]);
+        assert_eq!(shown.kind, crate::failure::FailureKind::Timeout);
+    }
+
+    #[tokio::test]
+    async fn the_backend_of_this_launch_is_adopted() {
+        let base = answering("X-BioNodulo-Launch: a1b2c3d4e5f60718293a4b5c6d7e8f90\r\n");
+        let sup = Supervisor::default();
+        let waited = sup.wait_for_ready(vec![base.clone()], Duration::from_secs(5), THIS_LAUNCH).await;
+        assert_eq!(waited, Ok(base));
+
+        let other = answering("X-BioNodulo-Launch: fedcba9876543210fedcba9876543210\r\n");
+        let waited = sup.wait_for_ready(vec![other], Duration::from_millis(1500), THIS_LAUNCH).await;
+        assert!(waited.unwrap_err().contains("did not become ready within"));
     }
 
     #[test]
