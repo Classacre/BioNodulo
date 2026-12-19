@@ -356,6 +356,31 @@ describe('DynamicIsland toasts', () => {
     expect(document.querySelector('.island-badge')?.textContent).toBe('1 notification');
     expect(document.querySelector('.island-peek')).toBeNull();
   });
+
+  it('shows a toast pushed again under its id (a second refused link) for the usual time from the second push', () => {
+    vi.useFakeTimers();
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => { toast.warning('first', { id: 'x' }); });
+    act(() => { vi.advanceTimersByTime(4_000); });
+    act(() => { toast.warning('second', { id: 'x' }); });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('second');
+    act(() => { vi.advanceTimersByTime(4_900); });
+    expect(document.querySelector('.island-peek-title')?.textContent).toContain('second');
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(document.querySelector('.island-peek')).toBeNull();
+  });
+
+  it('keeps quiet when a timed toast whose peek folded only has its progress or message updated', () => {
+    vi.useFakeTimers();
+    render(<DynamicIsland workflow={workflow} systemStats={false} />);
+    act(() => { notify({ id: 'p', tone: 'info', title: 'Working', duration: 60_000 }); });
+    act(() => { vi.advanceTimersByTime(6_000); });
+    expect(document.querySelector('.island-peek')).toBeNull();
+    expect(document.querySelector('.island-badge')?.textContent).toBe('1 notification');
+    act(() => { updateNotification('p', { progress: 50 }); });
+    act(() => { updateNotification('p', { message: 'step 2' }); });
+    expect(document.querySelector('.island-peek')).toBeNull();
+  });
 });
 
 describe('toast service', () => {
