@@ -2574,7 +2574,7 @@ def test_misdeclared_async_node_does_not_stall_event_loop(tmp_path: Path) -> Non
 
     async def _scenario() -> None:
         node = {"id": "n1", "type": "blocking_async", "_node_class": BlockingAsyncNode}
-        ctx = SimpleNamespace(params={})
+        ctx = SimpleNamespace(params={}, node_dir=tmp_path)
         heartbeat = asyncio.create_task(_heartbeat())
         result = await execute_node(executor, ctx, node, {})
         await heartbeat

@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import app_file_check, app_file_holder_check
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
@@ -45,17 +46,11 @@ _FILE_TYPES: set[str] = {
 }
 
 
-def resolve_file_paths(
-    workspace_dir: Path,
-    node_class: Any,
-    inputs: dict[str, Any],
-) -> dict[str, Any]:
-    """Resolve relative file paths in inputs against the workspace root."""
+def file_parameter_names(node_class: Any) -> set[str]:
+    """The inputs of *node_class* whose declared type is a file or folder path."""
     input_types = declared_input_types(node_class)
     if input_types is None:
-        return inputs
-
-    # Collect parameter names whose type indicates a file path
+        return set()
     file_params: set[str] = set()
     for section in ("required", "optional", "hidden"):
         for name, spec in input_types.get(section, {}).items():
@@ -63,7 +58,112 @@ def resolve_file_paths(
                 type_name = spec[0]
                 if isinstance(type_name, str) and type_name.upper() in _FILE_TYPES:
                     file_params.add(name)
+    return file_params
 
+
+def _path_values(value: Any) -> list[str]:
+    """The non-empty path texts of *value*, at any depth of a list, addresses included.
+
+    An address is checked like a path: an input node in ``local`` mode opens
+    ``ab://../collab.db`` as the path it spells, while the place a real
+    download address spells (``<workspace>/https:/host/...``) is never one of
+    the app's files.
+    """
+    texts: list[str] = []
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (list, tuple)):
+            pending.extend(reversed(item))
+        elif isinstance(item, str) and item:
+            texts.append(item)
+    return texts
+
+
+def _home_expanded(path: Path) -> Path:
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        return path
+
+
+def _places_of(workspace_dir: Path, step_dir: Path, value: str, resolved_by_engine: bool) -> list[Path]:
+    """The places a step may open for *value*.
+
+    An input node counts a relative value from the workspace. A file-typed
+    input reaches the step through :func:`resolve_single_path`, which leaves
+    a value that names nothing in the workspace as it is or counts it from
+    the process's working directory. The step opens what it was handed from
+    that directory or, when it starts a tool, from its own folder, and the
+    shared node helpers first trim white space around the value and expand a
+    leading ``~``. Each of these readings is a place.
+    """
+    texts = [value]
+    if resolved_by_engine:
+        handed = resolve_single_path(workspace_dir, value)
+        texts += [handed, value.strip(), handed.strip()]
+    places: list[Path] = []
+    for text in dict.fromkeys(filter(None, texts)):
+        written = Path(text)
+        places.append(written if written.is_absolute() else workspace_dir / written)
+        if resolved_by_engine:
+            read = _home_expanded(written)
+            places.append(read)
+            if not read.is_absolute():
+                places.append(step_dir / read)
+    return list(dict.fromkeys(places))
+
+
+def refuse_app_files(
+    workspace_dir: Path, node_class: Any, kwargs: dict[str, Any], settings: Any, step_dir: Path,
+) -> None:
+    """Raise ValueError when a step input points at one of the app's own files.
+
+    Checked are the file-typed inputs and the source aliases an input node
+    keeps in ``SOURCE_KEYS`` (a STRING such as ``file_path``). A relative value
+    counts from the workspace, as the input nodes read it, and a file-typed
+    one also as the path :func:`resolve_file_paths` hands the step, read from
+    the app's working directory and from *step_dir*, the step's own folder. A
+    folder is refused when it holds one of those files, itself or through a
+    link below it: an input node copies the whole folder into the step's own;
+    every value is asked that, because a spelling such as ``missing/..``
+    names no folder until it is resolved. Empty values and values that
+    cannot name a file are left to the step.
+    """
+    file_params = file_parameter_names(node_class)
+    names = file_params | set(getattr(node_class, "SOURCE_KEYS", ()) or ())
+    candidates = [
+        (name, place)
+        for name in sorted(names)
+        if name in kwargs
+        for value in _path_values(kwargs[name])
+        for place in _places_of(workspace_dir, step_dir, value, name in file_params)
+    ]
+    if not candidates:
+        return
+    is_app_file = app_file_check(settings, root=workspace_dir)
+    held_in = None
+    for name, target in candidates:
+        found: Path | None = target if is_app_file(target) else None
+        if found is None:
+            if held_in is None:
+                held_in = app_file_holder_check(settings, root=workspace_dir)
+            found = held_in(target)
+        if found is not None:
+            raise ValueError(
+                f"Step input '{name}' points at {found.name}, a file BioNodulo keeps its own collaboration, "
+                "audit or settings data in; it cannot be a workflow input. Pick another file, or copy what "
+                "you need into a sub-folder first."
+            )
+
+
+def resolve_file_paths(
+    workspace_dir: Path,
+    node_class: Any,
+    inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Resolve relative file paths in inputs against the workspace root."""
+    file_params = file_parameter_names(node_class)
     if not file_params:
         return inputs
 

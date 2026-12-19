@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from bionodulo.api.deps import State
 from bionodulo.api.routes.templates import TEMPLATES_DIR
 from bionodulo.core.config import Settings
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path
+from bionodulo.core.paths import app_file_check, ensure_within, is_sensitive_workspace_path
 
 router = APIRouter()
 
@@ -28,7 +28,7 @@ def safe_workspace_path(path_str: str, root: Path) -> Path:
 
 
 def reject_sensitive_workspace_path(target: Path, settings: Settings) -> None:
-    """403 for dot-paths, credential files and this install's settings/config.
+    """403 for dot-paths, credential files and the app's own settings, config and stores.
 
     Checked before any existence test so the response does not reveal whether
     such a file is present.
@@ -76,7 +76,7 @@ async def list_workspace_files(state: State, path: str = "") -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Path not found: '{path}'")
 
     try:
-        entries = await asyncio.to_thread(_list_directory, target, settings.project_root)
+        entries = await asyncio.to_thread(_list_directory, target, settings.project_root, settings)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=f"Permission denied: '{path}'") from exc
 
@@ -92,15 +92,19 @@ def _is_partial_file(name: str) -> bool:
     return name.startswith(".") and name.endswith(".part")
 
 
-def _list_directory(target: Path, root: Path) -> list[dict[str, Any]]:
+def _list_directory(target: Path, root: Path, settings: Settings) -> list[dict[str, Any]]:
     """Directories first, then files, each by case-insensitive name.
 
     Files still being written under a temporary name are left out; they get
     their real name, or disappear, when the write ends. So is an entry that
     cannot be inspected (a dangling link, a link loop, one removed since the
     folder was read, one this account may not look at): the rest of the
-    folder is listed.
+    folder is listed. The app's own settings, config, databases and
+    permissions file are left out too; a file of the same name in a
+    sub-folder is the person's and is listed. Other files every reader
+    refuses (dot entries, credential names) are listed as before.
     """
+    hidden = app_file_check(settings)
     entries: list[dict[str, Any]] = []
     for entry in target.iterdir():
         if _is_partial_file(entry.name):
@@ -108,6 +112,8 @@ def _list_directory(target: Path, root: Path) -> list[dict[str, Any]]:
         try:
             info = entry.stat()
         except OSError:
+            continue
+        if hidden(entry, info):
             continue
         is_directory = stat_module.S_ISDIR(info.st_mode)
         entries.append({
