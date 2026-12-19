@@ -148,8 +148,9 @@ async def execute_node(
             note_ignored_run_plumbing(ctx, sorted(set(kwargs) - set(kept)))
         # In a worker thread: a folder input is listed in full to find links to
         # the app's own files. The walk stops when the run is cancelled, and
-        # also when this coroutine is cancelled without the run's event (the
-        # queue shutting down): the thread would walk on otherwise.
+        # also when this coroutine is cancelled without the run's event (an
+        # event loop that closes cancels its tasks): asyncio.to_thread leaves
+        # the thread running, and it would walk on.
         abandoned = threading.Event()
         try:
             await asyncio.to_thread(
