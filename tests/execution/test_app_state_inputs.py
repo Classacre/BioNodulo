@@ -217,6 +217,42 @@ async def test_a_drive_letter_followed_by_two_slashes_is_a_path_not_an_address(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "node_type, params",
+    [
+        ("takes_file", {"file": "ab://../collab.db", "source": "local"}),
+        ("takes_file", {"file_path": "ab://../collab.db", "source": "local"}),
+        ("takes_folder", {"dir_path": "ab://..", "source": "local"}),
+        ("takes_folder", {"directory": "xx://../.", "source": "local"}),
+    ],
+)
+async def test_a_value_spelled_like_an_address_is_checked_as_the_path_it_spells(
+    workspace: Path, node_type: str, params: dict[str, Any],
+) -> None:
+    # An input node in local mode opens (workspace / value).resolve(): the
+    # "ab:" part is popped by "..", which leaves a store or the workspace root.
+    outcome = await _run_one(_executor(workspace), node_type, params)
+
+    assert outcome["status"] == "failed"
+    assert REFUSAL in outcome["error"]
+    assert TakesFile.calls == []
+    assert TakesFolder.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("params", [{"directory": "nonexistent/.."}, {"dir_path": "nonexistent/..", "source": "local"}])
+async def test_a_folder_spelled_through_a_missing_folder_is_refused(workspace: Path, params: dict[str, Any]) -> None:
+    # On macOS and Linux "<ws>/nonexistent/.." is no folder until it is
+    # resolved (stat stops at the missing part), but the input node resolves
+    # it first and copies the whole workspace root.
+    outcome = await _run_one(_executor(workspace), "takes_folder", params)
+
+    assert outcome["status"] == "failed"
+    assert REFUSAL in outcome["error"]
+    assert TakesFolder.calls == []
+
+
+@pytest.mark.asyncio
 async def test_a_folder_input_without_app_files_runs(workspace: Path) -> None:
     outcome = await _run_one(_executor(workspace), "takes_folder", {"directory": "data"})
 
@@ -226,7 +262,9 @@ async def test_a_folder_input_without_app_files_runs(workspace: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_values_and_addresses_are_not_checked(workspace: Path) -> None:
+async def test_empty_values_and_download_addresses_run(workspace: Path) -> None:
+    # A download address is checked as a path too, but the place it spells
+    # (<ws>/https:/example.org/...) is never one of the app's files.
     for params in ({"directory": ""}, {"dir_path": "https://example.org/collab.db"}):
         outcome = await _run_one(_executor(workspace), "takes_folder", params)
         assert outcome["status"] == "completed", params

@@ -61,14 +61,16 @@ def file_parameter_names(node_class: Any) -> set[str]:
     return file_params
 
 
-# An address: a scheme of two or more letters before "://". A drive letter is
-# one, so "C://Users/..." is a Windows path and is checked like any other.
-_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
-
-
 def _path_values(value: Any) -> list[str]:
+    """The non-empty strings of *value*, addresses included.
+
+    An address is checked like a path: an input node in ``local`` mode opens
+    ``ab://../collab.db`` as the path it spells, while the place a real
+    download address spells (``<workspace>/https:/host/...``) is never one of
+    the app's files.
+    """
     values = value if isinstance(value, (list, tuple)) else [value]
-    return [item for item in values if isinstance(item, str) and item and not _ADDRESS.match(item)]
+    return [item for item in values if isinstance(item, str) and item]
 
 
 def _places_of(workspace_dir: Path, value: str, resolved_by_engine: bool) -> list[Path]:
@@ -97,8 +99,9 @@ def refuse_app_files(workspace_dir: Path, node_class: Any, kwargs: dict[str, Any
     counts from the workspace, as the input nodes read it, and a file-typed
     one also as the path :func:`resolve_file_paths` hands the step. A folder
     is refused when it holds one of those files: an input node copies the
-    whole folder into the step's own. Addresses, empty values and values that
-    cannot name a file are left to the step.
+    whole folder into the step's own; every value is asked that, because a
+    spelling such as ``missing/..`` names no folder until it is resolved.
+    Empty values and values that cannot name a file are left to the step.
     """
     file_params = file_parameter_names(node_class)
     names = file_params | set(getattr(node_class, "SOURCE_KEYS", ()) or ())
@@ -115,7 +118,7 @@ def refuse_app_files(workspace_dir: Path, node_class: Any, kwargs: dict[str, Any
     held_in = None
     for name, target in candidates:
         found: Path | None = target if is_app_file(target) else None
-        if found is None and target.is_dir():
+        if found is None:
             if held_in is None:
                 held_in = app_file_holder_check(settings, root=workspace_dir)
             found = held_in(target)
