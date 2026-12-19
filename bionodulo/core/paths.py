@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, Protocol
 
 from bionodulo.core.workspace import project_root, resolve_workspace_root
 
@@ -54,6 +54,19 @@ _SECRET_NAME_PATTERNS = (
     "bionodulo.settings.json", "bionodulo.yaml", "bionodulo.yml",
 )
 _CONFIG_FILE_NAMES = ("bionodulo.yaml", "bionodulo.yml", "bionodulo.json")
+
+# The app's own stores, written into the workspace root: collab.db by
+# AppState.collab_store, permissions.json by AppState.permission_checker and
+# audit.db by AppState.audit_logger (bionodulo/api/app_state.py, at
+# settings.project_root); crdt_ystore.db by _ystore_db_path and the older
+# crdt_docs.db read by _legacy_db_path (bionodulo/collab/doc_store.py, at
+# resolve_workspace_root()). A new store written into the workspace root must
+# be added here; tests/test_app_state_files.py holds this list against the
+# paths those stores really use. paths.py imports neither module: it stays a
+# leaf that both of them reach.
+_APP_STATE_FILE_NAMES = ("audit.db", "collab.db", "crdt_ystore.db", "crdt_docs.db", "permissions.json")
+# SQLite keeps its rollback journal or write-ahead log next to a database.
+_SQLITE_SIDE_SUFFIXES = ("-journal", "-wal", "-shm")
 
 
 def ensure_within(path: Path, root: Path) -> Path:
@@ -175,42 +188,169 @@ def workspace_secret_files(settings: Any, root: Path | None = None) -> set[Path]
     return resolved
 
 
+def workspace_state_files(settings: Any, root: Path | None = None) -> set[Path]:
+    """Resolved paths of the app's own stores and their SQLite side files.
+
+    The stores are written at ``settings.project_root`` and at
+    :func:`resolve_workspace_root`, which differ when a config moves the
+    project root; both count, and so does *root* when a caller passes one, as
+    an addition: previews and the assistant pass their own root for other
+    reasons, and the project root's stores stay protected there too. Only these
+    places count, so a file of the same name in a sub-folder is the person's.
+    """
+    roots: set[Path] = set()
+    project = getattr(settings, "project_root", None)
+    for base in (root, project, resolve_workspace_root()):
+        if not base:
+            continue
+        try:
+            roots.add(Path(base).resolve())
+        except (OSError, RuntimeError):
+            continue
+    names = [
+        variant
+        for name in _APP_STATE_FILE_NAMES
+        for variant in (name, *(name + suffix for suffix in _SQLITE_SIDE_SUFFIXES if name.endswith(".db")))
+    ]
+    resolved: set[Path] = set()
+    for base in roots:
+        for name in names:
+            candidate = base / name
+            # The root is resolved already: only a store that is itself a link
+            # needs a resolve of its own (one call costs as much as a few stats).
+            if candidate.is_symlink():
+                try:
+                    candidate = candidate.resolve()
+                except (OSError, RuntimeError):
+                    continue
+            resolved.add(candidate)
+    return resolved
+
+
 def _case_insensitive_key(path: Path) -> str:
     return os.path.normcase(str(path)).casefold()
+
+
+def _resolved_or_none(path: Path) -> Path | None:
+    text = os.fspath(path)
+    # No file system takes a NUL, but Windows' resolve() keeps it in the result.
+    if "\x00" in text:
+        return None
+    try:
+        return Path(text).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _app_files(settings: Any, root: Path | None) -> set[Path]:
+    workspace = Path(root if root is not None else getattr(settings, "project_root", Path.cwd()))
+    return workspace_secret_files(settings, workspace) | workspace_state_files(settings, root)
+
+
+class AppFileCheck(Protocol):
+    def __call__(self, path: Path, info: os.stat_result | None = None) -> bool: ...
+
+
+def app_file_check(settings: Any, *, root: Path | None = None) -> AppFileCheck:
+    """Build a predicate: is a path one of the app's own files?
+
+    Those are this install's settings and config files and its stores (see
+    :func:`workspace_secret_files` and :func:`workspace_state_files`). A path
+    matches by its resolved place, without regard to case because macOS and
+    Windows file systems are case-insensitive but keep the case a request
+    spells, or by file identity, so a hard link to one of them or another
+    spelling Windows maps to the same file is caught too. A path that cannot
+    be resolved is not one of them: callers that must fail closed decide that
+    themselves.
+
+    A caller that has already stat()ed an existing path passes the result as
+    *info*: the file's identity then decides on its own, without a resolve
+    (which costs as much as several stats; a folder listing makes one call per
+    entry).
+    """
+    is_resolved_app_file, identities = _resolved_app_file_check(settings, root)
+
+    def is_app_file(path: Path, info: os.stat_result | None = None) -> bool:
+        if info is not None and info.st_ino:
+            return (info.st_dev, info.st_ino) in identities
+        target = _resolved_or_none(path)
+        return target is not None and is_resolved_app_file(target)
+
+    return is_app_file
+
+
+def _resolved_app_file_check(
+    settings: Any, root: Path | None,
+) -> tuple[Callable[[Path], bool], set[tuple[int, int]]]:
+    """The match on a resolved path, and the identities of the app files that exist."""
+    app_files = _app_files(settings, root)
+    keys = {_case_insensitive_key(app_file) for app_file in app_files}
+    identities: set[tuple[int, int]] = set()
+    for app_file in app_files:
+        try:
+            info = app_file.stat()
+        except OSError:
+            continue
+        if info.st_ino:
+            identities.add((info.st_dev, info.st_ino))
+
+    def is_app_file(target: Path) -> bool:
+        if _case_insensitive_key(target) in keys:
+            return True
+        if not identities:
+            return False
+        try:
+            info = target.stat()
+        except (OSError, ValueError):
+            return False
+        return (info.st_dev, info.st_ino) in identities
+
+    return is_app_file, identities
+
+
+def app_file_holder_check(settings: Any, *, root: Path | None = None) -> Callable[[Path], Path | None]:
+    """Build a lookup: which existing app file does a folder hold?
+
+    Answers the first of the app's own files (as :func:`app_file_check` knows
+    them) that exists in the folder or anywhere below it, so a copy of the
+    folder would carry it along; None when there is none or the path cannot
+    be resolved.
+    """
+    held = sorted(app_file for app_file in _app_files(settings, root) if app_file.exists())
+    parents = [(app_file, {_case_insensitive_key(parent) for parent in app_file.parents}) for app_file in held]
+
+    def held_in(folder: Path) -> Path | None:
+        target = _resolved_or_none(folder)
+        if target is None:
+            return None
+        key = _case_insensitive_key(target)
+        for app_file, folders in parents:
+            if key in folders:
+                return app_file
+        return None
+
+    return held_in
 
 
 def sensitive_path_check(settings: Any, *, root: Path | None = None) -> Callable[[Path], bool]:
     """Build the :func:`is_sensitive_workspace_path` predicate once for many paths.
 
-    The secret files are resolved a single time, so walking a directory costs
-    one check per entry rather than one settings lookup per entry.
-
-    A custom settings or config name is matched without regard to case because
-    macOS and Windows file systems are case-insensitive but keep the case a
-    request spells, and by file identity so a hard link to it is caught too.
+    The app's own files are resolved a single time, so walking a directory
+    costs one check per entry rather than one settings lookup per entry. They
+    are matched as :func:`app_file_check` matches them.
     """
     workspace = Path(root if root is not None else getattr(settings, "project_root", Path.cwd()))
     try:
         workspace_root: Path | None = workspace.resolve()
     except (OSError, RuntimeError):
         workspace_root = None
-    secret_files = workspace_secret_files(settings, workspace)
-    secret_keys = {_case_insensitive_key(secret) for secret in secret_files}
-    secret_identities: set[tuple[int, int]] = set()
-    for secret in secret_files:
-        try:
-            info = secret.stat()
-        except OSError:
-            continue
-        if info.st_ino:
-            secret_identities.add((info.st_dev, info.st_ino))
+    is_app_file, _identities = _resolved_app_file_check(settings, root)
 
     def is_sensitive(path: Path) -> bool:
         if workspace_root is None:
             return True
-        try:
-            target = Path(path).resolve()
-        except (OSError, RuntimeError):
+        target = _resolved_or_none(path)
+        if target is None:
             return True
         try:
             relative_parts = target.relative_to(workspace_root).parts
@@ -221,15 +361,7 @@ def sensitive_path_check(settings: Any, *, root: Path | None = None) -> Callable
         name = target.name.lower()
         if any(fnmatch.fnmatchcase(name, pattern) for pattern in _SECRET_NAME_PATTERNS):
             return True
-        if _case_insensitive_key(target) in secret_keys:
-            return True
-        if not secret_identities:
-            return False
-        try:
-            info = target.stat()
-        except OSError:
-            return False
-        return (info.st_dev, info.st_ino) in secret_identities
+        return is_app_file(target)
 
     return is_sensitive
 
@@ -238,12 +370,16 @@ def is_sensitive_workspace_path(path: Path, settings: Any, *, root: Path | None 
     """Return True when a workspace path must never be served or read back.
 
     Sensitive means: any component below the workspace root starts with a dot
-    (``.git``, ``.env``, legacy secret files), the path is this install's
-    settings or config file (whatever the letter case, or a hard link to it),
-    or its name matches a credential convention (``.env*``, ``*credentials*``,
+    (``.git``, ``.env``, legacy secret files), the path is one of the app's own
+    files (this install's settings or config file, or one of its stores at the
+    workspace root: ``audit.db``, ``collab.db``, ``crdt_ystore.db``,
+    ``crdt_docs.db`` with their ``-journal``, ``-wal`` and ``-shm`` files, and
+    ``permissions.json``; whatever the letter case, or a hard link to one), or
+    its name matches a credential convention (``.env*``, ``*credentials*``,
     ``*.pem``, ``*.key``, SSH ``id_*`` keys, ``*.p12``, ``*.pfx``, ``*.ppk``,
     ``*.kdbx``, ``netrc``, ``kubeconfig``, ``*.tfvars``) or a default
     settings/config name (``bionodulo.settings.json``, ``bionodulo.yaml``/``.yml``).
+    A path that cannot be resolved is sensitive.
     """
     return sensitive_path_check(settings, root=root)(path)
 
