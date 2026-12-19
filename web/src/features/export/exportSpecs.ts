@@ -10,6 +10,7 @@ import { saveToFile } from '../../utils';
 import { embedWorkflowInPngDataUrl } from '../../utils/pngMetadata';
 import { appThumbnailTheme, renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
 import { zipArchive } from '../../utils/zipArchive';
+import { workflowForFile } from '../workflow/workflowFile';
 import '../../i18n/locales/en-surfaces/exportModal';
 
 export type ExportFormatId = 'image' | 'json' | 'snakemake' | 'nextflow' | 'cwl' | 'galaxy' | 'references';
@@ -64,11 +65,11 @@ export function exportErrorMessage(error: unknown): string {
 
 /** The text of a workflow as a JSON file: what the JSON tab shows and what Ctrl+S saves. */
 export function workflowJson(workflow: Workflow): string {
-  return JSON.stringify(workflow, null, 2);
+  return JSON.stringify(workflowForFile(workflow), null, 2);
 }
 
 async function converted(workflow: Workflow, format: string): Promise<ExportContent> {
-  const data = await apiPost<{ content?: string; workflow?: string }>('/workflow/export', { workflow, format });
+  const data = await apiPost<{ content?: string; workflow?: string }>('/workflow/export', { workflow: workflowForFile(workflow), format });
   return { kind: 'text', text: data.content || data.workflow || '' };
 }
 

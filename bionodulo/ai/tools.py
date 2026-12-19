@@ -934,9 +934,10 @@ def _add_group(
     """Draw a frame (a node of type ``group``) around the named nodes, which it then holds.
 
     The frame is as large as the nodes' boxes with the padding the canvas
-    gives a frame made around a selection; ``position`` puts its top-left
-    corner elsewhere, and the frame still reaches the right and bottom edges
-    of every node. A frame holds no other frame, as on the canvas.
+    gives a frame made around a selection. ``position`` moves its top-left
+    corner further up or left; a frame always holds its nodes, so a position
+    inside or past them is not used on that axis. A frame holds no other
+    frame, as on the canvas.
     """
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
     ids = [str(nid) for nid in (node_ids or [])]
@@ -962,9 +963,8 @@ def _add_group(
     right = max(box[2] for box in boxes) + _FRAME_PADDING
     bottom = max(box[3] for box in boxes) + _FRAME_PADDING
     if position and len(position) >= 2:
-        left, top = float(position[0]), float(position[1])
-        right = max(right, left)
-        bottom = max(bottom, top)
+        left = min(left, float(position[0]))
+        top = min(top, float(position[1]))
 
     frame = {
         "id": _new_id("group"),
@@ -1025,7 +1025,9 @@ def _save_as_template(
         return {"error": "Template name must not be empty."}
     if ctx.has_unapplied_changes():
         return _unapplied_draft_refusal()
-    template = copy.deepcopy(ctx.applied_workflow)
+    from bionodulo.workflow.workflow_file import workflow_for_file
+
+    template = workflow_for_file(copy.deepcopy(ctx.applied_workflow))
     template["name"] = str(name)
     template["description"] = str(description or "")
     template["category"] = str(category or "Custom")
@@ -3137,7 +3139,12 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
         [
             ToolParameter("name", "string", "Frame title"),
             ToolParameter("node_ids", "array", "IDs of the nodes the frame holds (no frames)"),
-            ToolParameter("position", "array", "Optional [x, y] top-left override", required=False, default=None),
+            ToolParameter(
+                "position", "array",
+                "Optional [x, y]: moves the frame's top-left corner further up or left; a frame always holds its "
+                "nodes, so a position inside or past them is not used on that axis",
+                required=False, default=None,
+            ),
             ToolParameter("color", "string", "Optional hex color", required=False, default=None),
         ],
         _add_group,

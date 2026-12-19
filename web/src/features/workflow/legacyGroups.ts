@@ -10,8 +10,13 @@
 // The conversion is a function of the content alone, so two editors that read
 // the same content make the same frames, with the same ids, and content read
 // twice gains nothing the second time: a group whose frame is already there is
-// not made again. A frame cannot be collapsed, so a collapsed group opens as an
-// open frame, its nodes on show as they were while the list went undrawn.
+// not made again. Nodes are sized from what is stored in them (their size,
+// their parameters), never from the node catalogue or a person's settings: a
+// cloud row keeps each node's catalogue entry and a room does not, and the two
+// must make the same frames. Ids do not depend on the order the groups are
+// listed in either, which a room, keeping them by id, does not hold. A frame
+// cannot be collapsed, so a collapsed group opens as an open frame, its nodes
+// on show as they were while the list went undrawn.
 
 import { settleFrames } from '../../components/canvas/model/groups';
 import { GROUP_HEADER, GROUP_PAD } from '../../components/canvas/model/layout';
@@ -70,16 +75,25 @@ function plainId(raw: unknown): string | null {
  * The id the frame of a group gets: the group's own, unless another node
  * holds it, then "<id>_frame", "<id>_frame_2" and so on. Ids are told apart as
  * the engine tells them apart, regardless of case. Null when that row comes to
- * a frame before it comes to a free id: the group was converted before.
+ * a frame that was among the nodes before it comes to a free id: the group was
+ * converted before. A frame `created` in this pass is passed by, as any other
+ * node: it belongs to another group whose id comes out the same.
  */
-function frameId(group: Entry, index: number, taken: ReadonlyMap<string, WorkflowNode>): string | null {
+function frameId(group: Entry, index: number, taken: ReadonlyMap<string, WorkflowNode>, created: ReadonlySet<string>): string | null {
   const base = plainId(group.id) ?? `group_${index + 1}`;
   for (let attempt = 0; ; attempt += 1) {
     const id = attempt === 0 ? base : attempt === 1 ? `${base}_frame` : `${base}_frame_${attempt}`;
     const holder = taken.get(id.toLowerCase());
     if (!holder) return id;
-    if (holder.type === 'group') return null;
+    if (holder.type === 'group' && !created.has(id.toLowerCase())) return null;
   }
+}
+
+/** Groups in the order of their ids (code units), groups with equal ids in the order they are listed. */
+function byId(a: { group: Entry }, b: { group: Entry }): number {
+  const left = String(a.group.id);
+  const right = String(b.group.id);
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 interface Box { left: number; top: number; right: number; bottom: number }
@@ -135,20 +149,28 @@ function frameOf(group: Entry, id: string, nodes: readonly WorkflowNode[], sizeO
  * its author drew it.
  */
 function withFrames(nodes: WorkflowNode[], edges: readonly WorkflowEdge[], groups: readonly Entry[]): WorkflowNode[] {
-  const sizeOf = (node: WorkflowNode) => newNodeSize(node, node.node_info, linkedInputs(edges, node.id));
+  // No catalogue entry: a room holds none, so the estimate uses only what is
+  // stored in the node, whoever reads it and whatever their density setting.
+  const sizeOf = (node: WorkflowNode) => newNodeSize(node, null, linkedInputs(edges, node.id));
   // Content that was never checked can hold entries that are no node, or a
   // node without a place; they pass through as they are, in no frame.
   const named = nodes.filter(node => isEntry(node) && typeof node.id === 'string');
   const usable = named.filter(node => Array.isArray(node.position));
   const taken = new Map(named.map(node => [node.id.toLowerCase(), node]));
-  const frames: WorkflowNode[] = [];
-  groups.forEach((group, index) => {
-    const id = frameId(group, index, taken);
-    if (id === null) return;
+  const created = new Set<string>();
+  const made: Array<WorkflowNode | undefined> = [];
+  // Ids are given out in the order of the groups' ids, so that two groups
+  // whose ids come out the same get the same frame ids from a list and from a
+  // room; the frames themselves keep the order of the list.
+  for (const { group, index } of groups.map((group, index) => ({ group, index })).sort(byId)) {
+    const id = frameId(group, index, taken, created);
+    if (id === null) continue;
     const frame = frameOf(group, id, usable, sizeOf);
     taken.set(id.toLowerCase(), frame);
-    frames.push(frame);
-  });
+    created.add(id.toLowerCase());
+    made[index] = frame;
+  }
+  const frames = made.filter((frame): frame is WorkflowNode => frame !== undefined);
   if (!frames.length) return nodes;
   const loose = usable.filter(node => node.type !== 'group' && !node.parentId);
   const settled = new Map(settleFrames([...frames, ...loose], new Set(loose.map(node => node.id)), sizeOf)
