@@ -89,7 +89,10 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         cloud_transfers = getattr(app.state, "cloud_transfers", None)
         if cloud_transfers is not None:
-            cloud_transfers.shutdown()
+            try:
+                cloud_transfers.shutdown()
+            except Exception as exc:
+                logger.warning("Error removing prepared archives: %s", exc)
 
         dependency_installer = getattr(app.state, "dependency_installer", None)
         if dependency_installer is not None:

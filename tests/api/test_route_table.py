@@ -4,33 +4,44 @@ The table was taken from ``create_app()`` before the API moved from one module
 into the ``bionodulo.api.routes`` package, so a route lost, added, renamed or
 mounted under another method by a later change shows up here. A deliberate
 change of the API updates the table in the same commit.
+
+A row may end with the dependencies that guard the route (a fourth field), so a
+route that loses a guard, or gains one, fails the table too. The app-state and
+run-queue dependencies that only hand the handler its state are left out. A
+guard a handler calls inline (``create_run``, and ``evaluate_workflow_triggers``
+with ``submit_runs``, call ``require_execute_permission`` in their body) does
+not show here and is covered by tests of its own.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-# METHOD path endpoint-name, one per line, for local (desktop) mode. The built
+# Dependencies that only give a handler the app state or the run queue.
+_PLUMBING = {"app_state", "_run_queue"}
+
+# METHOD path endpoint-name [guards], one per line, for local (desktop) mode. The built
 # editor's catch-all and its /assets mount exist only when web/dist does and
 # are left out.
 LOCAL_ROUTES = """
 DELETE /api/collab/share/{share_id} collab_revoke_share
-DELETE /api/collab/versions/{version_id} delete_version
-DELETE /api/history/{run_id} delete_history_entry
+DELETE /api/collab/versions/{version_id} delete_version HTTPBearer,get_token_from_header_or_query
+DELETE /api/history/{run_id} delete_history_entry _require_execute
 DELETE /api/manager/environments/{env_id} delete_environment
 GET /api/ai/skills ai_skills
-GET /api/auth/me auth_me
+GET /api/auth/me auth_me HTTPBearer,get_current_user
 GET /api/checkpoints/manifest get_checkpoint_manifest
 GET /api/checkpoints/resolve resolve_checkpoint
 GET /api/collab/presence collab_presence
 GET /api/collab/shares/{workflow_id} collab_list_shares
-GET /api/collab/versions/{version_id_a}/diff/{version_id_b} diff_versions
-GET /api/collab/workflows/{workflow_id}/audit query_audit
-GET /api/collab/workflows/{workflow_id}/audit/export export_audit_csv
+GET /api/collab/versions/{version_id_a}/diff/{version_id_b} diff_versions HTTPBearer,get_token_from_header_or_query
+GET /api/collab/workflows/{workflow_id}/audit query_audit HTTPBearer,get_token_from_header_or_query
+GET /api/collab/workflows/{workflow_id}/audit/export export_audit_csv HTTPBearer,get_token_from_header_or_query
 GET /api/collab/workflows/{workflow_id}/snapshot collab_workflow_snapshot
-GET /api/collab/workflows/{workflow_id}/versions list_versions
+GET /api/collab/workflows/{workflow_id}/versions list_versions HTTPBearer,get_token_from_header_or_query
 GET /api/config get_runtime_config
 GET /api/desktop/callback desktop_auth_callback
 GET /api/desktop/session desktop_auth_session
@@ -80,11 +91,11 @@ POST /api/collab/rooms/end collab_end_rooms
 POST /api/collab/rooms/join collab_join_room
 POST /api/collab/share collab_share
 POST /api/collab/tunnel collab_start_tunnel
-POST /api/collab/versions/{version_id}/restore restore_version
+POST /api/collab/versions/{version_id}/restore restore_version HTTPBearer,get_token_from_header_or_query
 POST /api/collab/workflows/{workflow_id}/snapshot collab_publish_workflow_snapshot
-POST /api/collab/workflows/{workflow_id}/versions create_version
+POST /api/collab/workflows/{workflow_id}/versions create_version HTTPBearer,get_token_from_header_or_query
 POST /api/desktop/token desktop_auth_token
-POST /api/history/clear clear_history
+POST /api/history/clear clear_history _require_execute
 POST /api/host_status/install-pixi api_install_pixi
 POST /api/manager/diagnose manager_diagnose
 POST /api/manager/ensure-workflow-env manager_ensure_workflow_env
@@ -92,11 +103,11 @@ POST /api/manager/environments/{env_id}/duplicate duplicate_environment
 POST /api/manager/environments/{env_id}/rename rename_environment
 POST /api/manager/resolve manager_resolve
 POST /api/pause_requests/resolve resolve_pause_request
-POST /api/queue/clear clear_queue
-POST /api/queue/reorder reorder_pending_run
-POST /api/queue/{run_id}/cancel cancel_queued_run
+POST /api/queue/clear clear_queue _require_execute
+POST /api/queue/reorder reorder_pending_run _require_execute
+POST /api/queue/{run_id}/cancel cancel_queued_run _require_execute
 POST /api/runs create_run
-POST /api/runs/{run_id}/retry retry_run
+POST /api/runs/{run_id}/retry retry_run _require_execute
 POST /api/settings save_settings
 POST /api/workflow/export workflow_export
 POST /api/workflow/import workflow_import
@@ -140,15 +151,31 @@ WEBSOCKET /ws/collab/{workflow_id} yjs_websocket
 """
 
 
-def _rows(text: str) -> list[tuple[str, str, str]]:
+def _guards(route: object) -> str:
+    """The dependencies guarding *route*, plumbing left out, sorted and comma-joined ('' when none)."""
+    names: set[str] = set()
+
+    def walk(dependant: Any) -> None:
+        for dependency in dependant.dependencies:
+            call = dependency.call
+            names.add(getattr(call, "__name__", None) or type(call).__name__)
+            walk(dependency)
+
+    dependant = getattr(route, "dependant", None)
+    if dependant is not None:
+        walk(dependant)
+    return ",".join(sorted(names - _PLUMBING))
+
+
+def _rows(text: str) -> list[tuple[str, str, str, str]]:
     rows = []
     for line in text.strip().splitlines():
-        method, path, name = line.split()
-        rows.append((method, path, name))
+        method, path, name, *rest = line.split()
+        rows.append((method, path, name, rest[0] if rest else ""))
     return rows
 
 
-def _served(monkeypatch: pytest.MonkeyPatch, workspace: Path, *, editor: bool) -> list[tuple[str, str, str]]:
+def _served(monkeypatch: pytest.MonkeyPatch, workspace: Path, *, editor: bool) -> list[tuple[str, str, str, str]]:
     monkeypatch.setenv("BIONODULO_ROOT", str(workspace))
     monkeypatch.delenv("BIONODULO_CONFIG", raising=False)
     if editor:
@@ -165,7 +192,7 @@ def _served(monkeypatch: pytest.MonkeyPatch, workspace: Path, *, editor: bool) -
         if path in ("/{path:path}", "/assets"):
             continue
         for method in sorted(getattr(route, "methods", None) or ["WEBSOCKET"]):
-            rows.append((method, path, getattr(route, "name", "")))
+            rows.append((method, path, getattr(route, "name", ""), _guards(route)))
     return sorted(rows)
 
 
@@ -174,8 +201,8 @@ def test_local_mode_serves_the_recorded_routes(monkeypatch: pytest.MonkeyPatch, 
 
 
 def test_editor_mode_serves_the_recorded_routes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    local_only = set(_rows(LOCAL_ONLY_ROUTES))
-    assert local_only <= set(_rows(LOCAL_ROUTES))
-    expected = sorted(row for row in _rows(LOCAL_ROUTES) if row not in local_only)
+    local_only = {row[:3] for row in _rows(LOCAL_ONLY_ROUTES)}
+    assert local_only <= {row[:3] for row in _rows(LOCAL_ROUTES)}
+    expected = sorted(row for row in _rows(LOCAL_ROUTES) if row[:3] not in local_only)
     assert _served(monkeypatch, tmp_path, editor=True) == expected
 

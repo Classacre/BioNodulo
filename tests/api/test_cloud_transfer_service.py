@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -154,3 +155,200 @@ def test_the_app_deletes_waiting_archives_when_it_stops(tmp_path: Path, monkeypa
         assert Path(record["path"]).is_file()
 
     assert not Path(record["path"]).exists()
+
+
+class _StuckFiles:
+    """Makes chosen files impossible to delete, the way a handle held by a virus scanner does on Windows.
+
+    Holding a file open blocks deletion on Windows only, so the failure is
+    simulated on every OS by making ``Path.unlink`` refuse the chosen paths until
+    ``release`` is called.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.stuck: set[Path] = set()
+        real_unlink = Path.unlink
+
+        def unlink(path: Path, missing_ok: bool = False) -> None:
+            if path in self.stuck:
+                raise PermissionError(13, "The process cannot access the file because it is being used", str(path))
+            real_unlink(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+
+    def hold(self, path: str | Path) -> Path:
+        self.stuck.add(Path(path))
+        return Path(path)
+
+    def release(self) -> None:
+        self.stuck.clear()
+
+
+def _folder(tmp_path: Path) -> Path:
+    folder = tmp_path / "project"
+    folder.mkdir(exist_ok=True)
+    (folder / "reads.fq").write_bytes(b"ACGT")
+    return folder
+
+
+def test_an_expired_archive_that_cannot_be_deleted_does_not_fail_other_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = _folder(tmp_path)
+    clock = Clock()
+    service = CloudTransferService(archive_ttl=900, clock=clock)
+    stuck = _StuckFiles(monkeypatch)
+    first_id, first, _ = service.prepare_archive(folder, _settings(tmp_path))
+    _, second, _ = service.prepare_archive(folder, _settings(tmp_path))
+    _, third, _ = service.prepare_archive(folder, _settings(tmp_path))
+    first_path = stuck.hold(first["path"])
+
+    clock.now += 901
+
+    assert service.transfer("unknown") is None
+    # An expired archive is never offered for upload again, deleted or not.
+    assert service.archive(first_id) is None
+    assert first_path.exists()
+    assert not Path(second["path"]).exists()
+    assert not Path(third["path"]).exists()
+
+    stuck.release()
+    service.prune()
+    assert not first_path.exists()
+
+
+def test_shutdown_deletes_what_it_can_and_reports_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    folder = _folder(tmp_path)
+    service = CloudTransferService()
+    stuck = _StuckFiles(monkeypatch)
+    _, first, _ = service.prepare_archive(folder, _settings(tmp_path))
+    _, second, _ = service.prepare_archive(folder, _settings(tmp_path))
+    first_path = stuck.hold(first["path"])
+
+    with caplog.at_level(logging.WARNING, logger=cloud_transfer.__name__):
+        service.shutdown()
+
+    assert not Path(second["path"]).exists()
+    assert first_path.exists()
+    assert str(first_path) in caplog.text
+
+    # The leftover is remembered, not forgotten: a later pass deletes it.
+    stuck.release()
+    service.shutdown()
+    assert not first_path.exists()
+
+
+def test_discarding_an_archive_that_cannot_be_deleted_answers_and_retries_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = _folder(tmp_path)
+    service = CloudTransferService()
+    stuck = _StuckFiles(monkeypatch)
+    archive_id, record, _ = service.prepare_archive(folder, _settings(tmp_path))
+    path = stuck.hold(record["path"])
+
+    service.discard_archive(archive_id)
+
+    assert service.archive(archive_id) is None
+    assert path.exists()
+    stuck.release()
+    service.prune()
+    assert not path.exists()
+
+
+def test_a_failed_delete_is_logged_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    folder = _folder(tmp_path)
+    clock = Clock()
+    service = CloudTransferService(archive_ttl=900, clock=clock)
+    stuck = _StuckFiles(monkeypatch)
+    _, record, _ = service.prepare_archive(folder, _settings(tmp_path))
+    path = stuck.hold(record["path"])
+    clock.now += 901
+
+    with caplog.at_level(logging.DEBUG, logger=cloud_transfer.__name__):
+        for _ in range(3):
+            service.prune()
+
+    warnings = [entry for entry in caplog.records if entry.levelno == logging.WARNING and str(path) in entry.message]
+    assert len(warnings) == 1
+    stuck.release()
+    service.prune()
+    assert not path.exists()
+
+
+def test_a_stuck_file_whose_name_is_reused_by_a_live_archive_is_not_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = _folder(tmp_path)
+    clock = Clock()
+    service = CloudTransferService(archive_ttl=900, clock=clock)
+    stuck = _StuckFiles(monkeypatch)
+    _, old, _ = service.prepare_archive(folder, _settings(tmp_path))
+    old_path = stuck.hold(old["path"])
+    clock.now += 901
+    service.prune()
+    assert old_path.exists()
+
+    # The holder lets go, someone removes the file, and the next archive is handed the same name.
+    stuck.release()
+    old_path.unlink()
+
+    def same_name(**_: Any) -> tuple[int, str]:
+        return os.open(old_path, os.O_CREAT | os.O_RDWR), str(old_path)
+
+    monkeypatch.setattr(cloud_transfer.tempfile, "mkstemp", same_name)
+    live_id, live, _ = service.prepare_archive(folder, _settings(tmp_path))
+    assert Path(live["path"]) == old_path
+
+    service.prune()
+    assert service.archive(live_id) is not None
+    assert old_path.is_file()
+    service.discard_archive(live_id)
+
+
+def test_a_failing_archive_cleanup_does_not_stop_the_app_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    monkeypatch.delenv("BIONODULO_CONFIG", raising=False)
+    monkeypatch.delenv("BIONODULO_EDITOR_MODE", raising=False)
+    ran: list[str] = []
+
+    class Tunnel:
+        returncode: int | None = None
+
+        def terminate(self) -> None:
+            ran.append("tunnel terminated")
+            self.returncode = 0
+
+        def kill(self) -> None:
+            ran.append("tunnel killed")
+            self.returncode = -9
+
+        async def wait(self) -> int:
+            return 0
+
+    class Installer:
+        async def shutdown(self) -> None:
+            ran.append("installer shut down")
+
+    def failing_shutdown(self: CloudTransferService) -> None:
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(CloudTransferService, "shutdown", failing_shutdown)
+
+    with TestClient(create_app()) as client:
+        # The service is made on first use, which nothing in this test would trigger.
+        client.app.state.cloud_transfers = CloudTransferService()
+        client.app.state.dependency_installer = Installer()
+        client.app.state.collab_tunnel_process = Tunnel()
+
+    assert ran == ["installer shut down", "tunnel terminated"]
