@@ -14,6 +14,11 @@
 .run-split-button > .run-split-main {
   padding-right: 23px;
 }
+/* Stop draws the right border that Run leaves to the seam (1 px), so its room
+   is 1 px less and Run becoming Stop moves nothing. */
+.run-split-button.is-running > .run-split-main {
+  padding-right: 22px;
+}
 /* The label is as wide as the longer of Run and Stop in this language: the
    other word is drawn invisibly after it, so the button keeps its width. */
 .run-split-label {

@@ -63,8 +63,12 @@ describe('the count on a blocked Run', () => {
 
   it('keeps the button one width whether it shows or not: the room beside the label is always there', () => {
     // Set on the button itself, not on a state that only exists with the count.
-    expect(px(value(rule(runButtonCss, '.run-split-button > .run-split-main'), 'padding-right'))).toBeGreaterThan(10);
+    const room = px(value(rule(runButtonCss, '.run-split-button > .run-split-main'), 'padding-right'));
+    expect(room).toBeGreaterThan(10);
     expect(runButtonCss).not.toMatch(/:has\(\s*\.run-blocked-mark/);
+    // Stop adds the 1 px right border Run leaves to the seam, and takes it off the room.
+    expect(value(rule(runButtonCss, '.run-split-button.is-running .run-split-main'), 'border')).toMatch(/^1px solid/);
+    expect(px(value(rule(runButtonCss, '.run-split-button.is-running > .run-split-main'), 'padding-right'))).toBe(room - 1);
   });
 });
 
