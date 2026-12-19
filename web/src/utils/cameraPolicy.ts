@@ -53,7 +53,16 @@ export interface FrameCover {
   /** What lies along each edge: the status island at the bottom, a panel over a side. */
   edges: Sides;
   /** What lies in the bottom corners (the zoom buttons, the minimap), as boxes in canvas pixels. */
-  corners: Box[];
+  corners: CornerBox[];
+}
+
+/**
+ * A corner overlay's box; `yields` for the minimap, which gives way to the
+ * nodes a change of the canvas would put under it by its own rule
+ * (features/layout/canvasOverlays.ts: to its top corner, or folded away).
+ */
+export interface CornerBox extends Box {
+  yields?: boolean;
 }
 
 /** Space kept between a node and a corner overlay. */
