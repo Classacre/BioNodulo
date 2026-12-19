@@ -41,8 +41,7 @@ const EDGE_ROOM = 12;
  * buttons stay where they are, so they limit.
  */
 export function panelArea(cover: FrameCover): FreeArea {
-  const area = freeArea(cover);
-  return { ...area, obstacles: area.obstacles.filter(corner => !corner.yields) };
+  return freeArea({ ...cover, corners: cover.corners.filter(corner => !corner.yields) });
 }
 
 /** A node along one axis: where it is, how far its start and its end may go, and whether it is cut at either end. */
