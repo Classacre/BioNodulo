@@ -36,6 +36,7 @@ from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for
 from bionodulo.execution.engine.env_prefix import env_prefix_for_node
 from bionodulo.execution.engine.inputs import (
     note_ignored_run_plumbing,
+    refuse_app_files,
     resolve_file_paths,
     resolve_inputs,
     with_defaults,
@@ -144,6 +145,10 @@ async def execute_node(
         kept = without_run_plumbing(node_class, kwargs)
         if len(kept) != len(kwargs):
             note_ignored_run_plumbing(ctx, sorted(set(kwargs) - set(kept)))
+        # In a worker thread: a folder input is listed in full to find links to the app's own files.
+        await asyncio.to_thread(
+            refuse_app_files, executor.workspace_dir, node_class, kept, executor.settings, ctx.node_dir,
+        )
         kwargs = resolve_file_paths(executor.workspace_dir, node_class, kept)
         node_instance = node_class()
         if asyncio.iscoroutinefunction(node_class.run) and run_body_awaits(
