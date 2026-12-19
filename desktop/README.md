@@ -36,7 +36,8 @@ desktop/
       security.rs      Navigation, deep-link, window and path checks; capability tests
     build.rs           Declares command_list.rs as the access-control manifest
     capabilities/      Which page may call which command (see "IPC boundary")
-    windows/hooks.nsh  NSIS hooks: enable WSL2 at install, guarded removal at uninstall
+    windows/hooks.nsh  NSIS hooks: offer to enable WSL2 at an interactive install,
+                       never during an update; guarded removal at uninstall
     windows/English.nsh  Installer strings: the upgrade page warns about old uninstallers
     tauri.conf.json    Bundle targets, updater endpoint + pubkey, macOS hardening
   frontend/            Plain HTML/JS shell pages (no framework, no bundler)
@@ -492,10 +493,13 @@ The shell never checks or installs on its own. The editor asks
 person chooses to install: the shell checks again, asks in a native dialog
 that names the version and says that workflows running on this computer will
 be stopped, downloads while the editor stays usable (a failed download changes
-nothing), stops the backend, installs and restarts. On Windows the updater
-starts the NSIS installer with `/UPDATE` and ends the app at once; the
-installer is per-machine and asks for administrator rights, and declining
-that prompt leaves the app closed in its old version. If installing fails
+nothing), lets the editor save what it holds (the same bounded page-exit save
+as closing the window, at most about 1.3 s, while the backend still runs),
+stops the backend, installs and restarts. On Windows the updater starts the
+NSIS installer with `/UPDATE` and ends the app at once; the installer is
+per-machine and asks for administrator rights, and declining that prompt
+leaves the app closed in its old version. The native question says so on
+Windows. If installing fails
 after the backend was stopped, the shell says so in a message box and starts
 the backend again.
 
@@ -533,6 +537,14 @@ page tells the user to choose "Do not uninstall". Uninstallers from later
 versions keep the distribution unless "delete application data" is ticked (see
 below). `RELEASE_CHECKLIST.md` lists the check and the release-note sentence
 the first release after 0.1.1-alpha.10 needs.
+
+At the end of an install, where `wsl --status` fails, the installer offers to
+enable WSL2 (`wsl --install --no-distribution`, or the two Windows features
+through `dism`), which changes a setting of the whole computer and needs a
+restart of Windows. It asks first, with "No" as the default, and never acts
+during an update (the updater passes `/UPDATE`) or in a passive (`/P`) or
+silent install. Where WSL already answers it does nothing. After a "No" the app
+explains at first run how to enable WSL later; the cloud needs none of it.
 
 ## Uninstalling
 
