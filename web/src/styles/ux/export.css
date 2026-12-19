@@ -40,6 +40,8 @@
   overflow: hidden;
   resize: vertical;
 }
+/* Under a refusal or a notice there is nothing the grip could make taller. */
+.export-panel-still { resize: none; }
 .export-help {
   margin: 0;
   color: var(--muted);
@@ -85,17 +87,24 @@
   font-size: 12px;
   text-align: center;
 }
+.export-placeholder-error {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  color: var(--danger);
+}
 /* The whole image stays in sight above the buttons, also in a short window:
-   it fills what the panel has left, centred on the canvas colour. */
+   it fills what the panel has left at its own 8:5 shape, centred. The picture
+   carries its own canvas colour and border, so the box adds neither. */
 .export-image {
   display: block;
   flex: 1 1 auto;
-  width: 100%;
+  align-self: center;
+  width: auto;
+  max-width: 100%;
   min-height: 0;
+  aspect-ratio: 8 / 5;
   object-fit: contain;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--canvas);
+  border-radius: 8px;
 }
 /* A checkerboard shows which parts of a transparent image are see-through. */
 .export-image.transparent {
