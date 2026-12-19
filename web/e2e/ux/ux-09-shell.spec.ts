@@ -95,7 +95,7 @@ async function boxOf(locator: Locator) {
 type Box = { x: number; y: number; width: number; height: number };
 const roundBox = ({ x, y, width, height }: Box) => [x, y, width, height].map(Math.round);
 
-/** React Flow's margin around the minimap (MINIMAP_MARGIN in src/features/layout/canvasOverlays.ts). */
+/** React Flow's margin around the minimap (MINIMAP_MARGIN in src/features/layout/canvasOverlayRule.ts). */
 const MINIMAP_MARGIN = 15;
 
 /**

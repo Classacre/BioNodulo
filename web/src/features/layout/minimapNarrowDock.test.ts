@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Box } from '../../utils/cameraPolicy';
 import { overlaps } from '../../utils/canvasFreeArea';
-import { canvasChrome, minimapBox, minimapPlace, type MinimapInput } from './canvasOverlays';
+import { canvasChrome } from './canvasOverlays';
+import { minimapBox, minimapPlace, type MinimapInput } from './canvasOverlayRule';
 
 const canvas = { width: 960, height: 624, insetRight: 380, size: { width: 151.5, height: 114 } };
 

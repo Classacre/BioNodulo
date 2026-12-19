@@ -57,7 +57,7 @@ describe('measuring what lies over the canvas', () => {
     return node;
   }
 
-  it('reads the panels over the sides, the island and the corner overlays', () => {
+  it('reads the panels over the sides, the island and the corner overlays, the minimap marked as giving way', () => {
     const host = element('workflow-canvas-host', { left: 64, top: 76, width: 960, height: 624, right: 1024, bottom: 700 });
     host.style.setProperty('--left-panel-inset', '0px');
     host.style.setProperty('--right-panel-inset', '380px');
@@ -70,7 +70,7 @@ describe('measuring what lies over the canvas', () => {
     expect(measured.height).toBe(624);
     expect(measured.edges).toEqual({ top: 0, left: 0, right: 380, bottom: 40 + 12 });
     expect(measured.corners).toEqual([
-      { x: 1024 - 380 - 215 - 64, y: 700 - 165 - 76, width: 200, height: 150 },
+      { x: 1024 - 380 - 215 - 64, y: 700 - 165 - 76, width: 200, height: 150, yields: true },
       { x: 15, y: 555 - 76, width: 26, height: 130 },
     ]);
   });
@@ -78,7 +78,7 @@ describe('measuring what lies over the canvas', () => {
   it('keeps the box of a minimap folded out of sight, as an obstacle for a fit', () => {
     const host = element('workflow-canvas-host', { left: 64, top: 76, width: 960, height: 624, right: 1024, bottom: 700 });
     element('react-flow__minimap', { left: 745, top: 535, width: 200, height: 150 }, host).style.visibility = 'hidden';
-    expect(measureCanvasCover(host).corners).toEqual([{ x: 745 - 64, y: 535 - 76, width: 200, height: 150 }]);
+    expect(measureCanvasCover(host).corners).toEqual([{ x: 745 - 64, y: 535 - 76, width: 200, height: 150, yields: true }]);
     expect(freeArea(measureCanvasCover(host)).obstacles).toHaveLength(1);
   });
 });
