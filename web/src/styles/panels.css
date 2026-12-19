@@ -81,7 +81,9 @@
   width: 22px;
   height: 14px;
   border-radius: 4px;
-  border: 1px solid rgba(0,0,0,0.12);
+  /* Opaque and from the current theme: the swatch's colour reaches under its border, so a
+     see-through outline would not show on a card of the swatch's own colour. */
+  border: 1px solid color-mix(in srgb, var(--text) 35%, var(--surface-2));
 }
 
 .runtime-artifacts-body {
