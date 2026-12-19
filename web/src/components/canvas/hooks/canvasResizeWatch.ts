@@ -33,6 +33,9 @@ export interface ResizeWatch {
  * How much of a frame counts as in sight: its title band, from the frame's top
  * to just below its title (.bio-group-node-label: 6 above, a 16 line, 6 below),
  * in flow units. The rest of a frame holds nodes, which count on their own.
+ * The overlay rule's FRAME_HEADER (features/layout/canvasOverlayRule.ts) is
+ * the same top of a frame as a fixed 40 canvas pixels, the reach of a press on
+ * the title: at a zoom up to 40/28 it holds this whole band.
  */
 const FRAME_TITLE_BAND = 28;
 
