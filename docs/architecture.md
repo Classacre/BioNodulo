@@ -427,6 +427,32 @@ The app's own scripts (`ivar_removereads`, `pangenome_gene`,
 older Python. A tool that starts a helper script by a relative name from its
 working folder is a matter of its node.
 
+### The app's own files are no step input
+
+BioNodulo keeps its own files at the workspace root: the collaboration, audit
+and document stores (`collab.db`, `audit.db`, `crdt_ystore.db`,
+`crdt_docs.db` and their SQLite side files), `permissions.json`, and the
+settings and config files (`_APP_STATE_FILE_NAMES` and
+`workspace_secret_files` in `bionodulo/core/paths.py`). Before a step runs,
+the engine reads every text its inputs hold, at any depth and in any shape (a
+list, a mapping's keys and values, JSON text, a `file:` address, a path
+object, the pieces of a list written as one text) and whatever the input's
+declared type, and asks of each the places a reader opens for it: from the
+workspace, from the server's working folder, from the step's own folder,
+trimmed and with `~` expanded. The step fails, naming the input, when one of
+those places is an app file by place or by file identity, or when an input
+whose type names a place (a file or folder type, an input node's input, any
+type that is not plain text or a number, an input the node does not declare)
+is a folder that holds one, itself or through a link below it
+(`refuse_app_files` in `bionodulo/execution/engine/inputs.py`;
+`app_file_check` and `app_file_holder_check` in `bionodulo/core/paths.py`);
+the walk of such a folder stops when the run is cancelled. The check is a second line against a workflow that names a store by mistake or by a shared template; it is not a sandbox: a command node can read what the user can.
+It does not see a path inside a command line or a script, a path a tool
+builds from two inputs, a pattern, a path inside a file a step reads, a
+folder named in a plain text input or a folder the node writes to, another
+file-system layer over the same disk, or a change between the check and the
+step's own open.
+
 ### What a step writes and fetches
 
 A tool node writes inside its own step folder, also where a workflow names
