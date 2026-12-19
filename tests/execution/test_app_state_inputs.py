@@ -9,6 +9,7 @@ in a sub-folder are the person's and run as before.
 from __future__ import annotations
 
 import sqlite3
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -162,6 +163,56 @@ async def test_a_folder_input_that_holds_a_store_is_refused(workspace: Path, par
     assert outcome["status"] == "failed"
     assert REFUSAL in outcome["error"]
     assert any(name in outcome["error"] for name in ("audit.db", "collab.db", "crdt_ystore.db", "permissions.json", "bionodulo.settings.json"))
+    assert TakesFolder.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "node_type, params, shown",
+    [
+        ("takes_file", {"file": "ws/collab.db"}, "collab.db"),
+        ("takes_folder", {"directory": "ws/."}, None),
+    ],
+)
+async def test_a_value_the_engine_resolves_from_the_working_directory_is_refused(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, node_type: str, params: dict[str, Any], shown: str | None,
+) -> None:
+    # The dev layout: the app runs from the folder that holds the workspace, and
+    # a value that names nothing in the workspace is resolved from there.
+    monkeypatch.chdir(workspace.parent)
+
+    outcome = await _run_one(_executor(workspace), node_type, params)
+
+    assert outcome["status"] == "failed"
+    assert REFUSAL in outcome["error"]
+    if shown is not None:
+        assert shown in outcome["error"]
+    assert TakesFile.calls == []
+    assert TakesFolder.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "win32", reason="a drive letter followed by // is a Windows path")
+@pytest.mark.parametrize(
+    "node_type, params",
+    [
+        ("takes_file", {"file": "<root>/collab.db"}),
+        ("takes_file", {"file_path": "<root>/collab.db", "source": "local"}),
+        ("takes_folder", {"dir_path": "<root>", "source": "local"}),
+    ],
+)
+async def test_a_drive_letter_followed_by_two_slashes_is_a_path_not_an_address(
+    workspace: Path, node_type: str, params: dict[str, Any],
+) -> None:
+    drive, rest = workspace.as_posix().split(":/", 1)
+    root = f"{drive}://{rest}"
+    params = {key: value.replace("<root>", root) for key, value in params.items()}
+
+    outcome = await _run_one(_executor(workspace), node_type, params)
+
+    assert outcome["status"] == "failed"
+    assert REFUSAL in outcome["error"]
+    assert TakesFile.calls == []
     assert TakesFolder.calls == []
 
 

@@ -61,9 +61,32 @@ def file_parameter_names(node_class: Any) -> set[str]:
     return file_params
 
 
+# An address: a scheme of two or more letters before "://". A drive letter is
+# one, so "C://Users/..." is a Windows path and is checked like any other.
+_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://")
+
+
 def _path_values(value: Any) -> list[str]:
     values = value if isinstance(value, (list, tuple)) else [value]
-    return [item for item in values if isinstance(item, str) and item and "://" not in item]
+    return [item for item in values if isinstance(item, str) and item and not _ADDRESS.match(item)]
+
+
+def _places_of(workspace_dir: Path, value: str, resolved_by_engine: bool) -> list[Path]:
+    """The places a step may open for *value*: as counted from the workspace, and as handed to it.
+
+    A file-typed input reaches the step through :func:`resolve_single_path`,
+    which falls back to the process's working directory when the value names
+    nothing in the workspace; that path is checked too when it differs.
+    """
+    target = Path(value)
+    if not target.is_absolute():
+        target = workspace_dir / target
+    places = [target]
+    if resolved_by_engine:
+        handed = Path(resolve_single_path(workspace_dir, value))
+        if handed != target:
+            places.append(handed)
+    return places
 
 
 def refuse_app_files(workspace_dir: Path, node_class: Any, kwargs: dict[str, Any], settings: Any) -> None:
@@ -71,21 +94,26 @@ def refuse_app_files(workspace_dir: Path, node_class: Any, kwargs: dict[str, Any
 
     Checked are the file-typed inputs and the source aliases an input node
     keeps in ``SOURCE_KEYS`` (a STRING such as ``file_path``). A relative value
-    counts from the workspace, as the input nodes read it. A folder is refused
-    when it holds one of those files: an input node copies the whole folder
-    into the step's own. Addresses, empty values and values that cannot name
-    a file are left to the step.
+    counts from the workspace, as the input nodes read it, and a file-typed
+    one also as the path :func:`resolve_file_paths` hands the step. A folder
+    is refused when it holds one of those files: an input node copies the
+    whole folder into the step's own. Addresses, empty values and values that
+    cannot name a file are left to the step.
     """
-    names = file_parameter_names(node_class) | set(getattr(node_class, "SOURCE_KEYS", ()) or ())
-    candidates = [(name, value) for name in sorted(names) if name in kwargs for value in _path_values(kwargs[name])]
+    file_params = file_parameter_names(node_class)
+    names = file_params | set(getattr(node_class, "SOURCE_KEYS", ()) or ())
+    candidates = [
+        (name, place)
+        for name in sorted(names)
+        if name in kwargs
+        for value in _path_values(kwargs[name])
+        for place in _places_of(workspace_dir, value, name in file_params)
+    ]
     if not candidates:
         return
     is_app_file = app_file_check(settings, root=workspace_dir)
     held_in = None
-    for name, value in candidates:
-        target = Path(value)
-        if not target.is_absolute():
-            target = workspace_dir / target
+    for name, target in candidates:
         found: Path | None = target if is_app_file(target) else None
         if found is None and target.is_dir():
             if held_in is None:
