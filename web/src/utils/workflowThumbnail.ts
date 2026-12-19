@@ -198,7 +198,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   const nodes = workflow.nodes || [];
   if (nodes.length === 0) {
     body.push(
-      `<text x="16" y="24" font-family="Inter, sans-serif" font-size="14" fill="${esc(theme.muted)}">` +
+      `<text x="${width / 2}" y="${height / 2}" text-anchor="middle" dominant-baseline="middle" font-family="Inter, sans-serif" font-size="14" fill="${esc(theme.muted)}">` +
       `${esc(i18n.t('workflowThumbnail.emptyWorkflow'))}</text>`,
     );
     return svgDataUrl(width, height, body.join(''));

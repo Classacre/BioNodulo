@@ -154,3 +154,23 @@ describe('workflow thumbnails of notes and frames', () => {
     expect(svg).not.toContain('not a colour');
   });
 });
+
+// The words of an empty picture stand in its middle, whatever size the
+// picture is drawn at (the export dialog, the recents and template cards).
+describe('an empty workflow', () => {
+  function emptyText(width: number, height: number): string {
+    const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Empty', nodes: [], edges: [] } as unknown as Workflow;
+    const url = renderWorkflowThumbnail(workflow, { width, height });
+    const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+    return /<text [^>]*>[^<]*<\/text>/.exec(svg)![0];
+  }
+
+  it.each([[640, 400], [240, 150]])('centres its words in a %i x %i picture', (width, height) => {
+    const text = emptyText(width, height);
+    expect(text).toContain(`x="${width / 2}"`);
+    expect(text).toContain(`y="${height / 2}"`);
+    expect(text).toContain('text-anchor="middle"');
+    expect(text).toContain('dominant-baseline="middle"');
+    expect(text).toContain('>(empty workflow)</text>');
+  });
+});
