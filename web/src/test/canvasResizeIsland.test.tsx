@@ -105,8 +105,7 @@ function moveHost(next: Partial<typeof host>) {
 /** A node high on the canvas and one low at the left, far from the island in the middle. */
 const sceneNodes = () => [trimNode('top', 40, 100), trimNode('low', 40, 650)];
 
-async function mount() {
-  const nodes = sceneNodes();
+async function mount(nodes = sceneNodes()) {
   const ref = createRef<HarnessHandle>();
   render(<CanvasHarness ref={ref} nodes={nodes} />);
   await waitFor(() => expect(document.querySelectorAll('.react-flow__node')).toHaveLength(nodes.length));
@@ -207,12 +206,13 @@ describe('the move is held while a gesture is under way', () => {
 
 describe('a message closed the status island, then the console opens', () => {
   // The low node ends at 740; the canvas is 624 high with 54 px of pill and a 12 px margin, so
-  // 182 px must come back, of which the top node leaves 100 - 12 = 88.
-  const brought = { x: 0, y: -88, scale: 1 };
+  // 182 px must come back, which the top node, at 300, leaves room for.
+  const brought = { x: 0, y: -182, scale: 1 };
+  const roomAbove = () => [trimNode('top', 40, 300), trimNode('low', 40, 650)];
 
   it('R: the node that was wholly in sight just before is brought back', async () => {
     island.height = PEEK;
-    const ref = await mount();
+    const ref = await mount(roomAbove());
     island.height = PILL;
     moveHost({ height: 624 });
     await settle();
@@ -221,7 +221,7 @@ describe('a message closed the status island, then the console opens', () => {
 
   it('HR: the same after a gesture held the move', async () => {
     island.height = PEEK;
-    const ref = await mount();
+    const ref = await mount(roomAbove());
     quickAdd();
     moveHost({ height: 624 });
     await frame();

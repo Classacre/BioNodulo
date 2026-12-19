@@ -1,8 +1,9 @@
-// Where a new node goes: the spot that was asked for when nothing is there,
-// otherwise the nearest free spot to its right, then a row further down. A
-// spot is free when it keeps the gap snippet placement keeps. When stepping
-// finds nothing in view, snippet placement looks for a gap around the spot
-// asked for, and then anywhere in view.
+// Where a new node goes: the spot that was asked for, moved in as far as the
+// whole node must to lie in view and clear of the minimap and the zoom
+// buttons, when nothing is there; otherwise the nearest free spot to its
+// right, then a row further down. A spot is free when it keeps the gap
+// snippet placement keeps. When stepping finds nothing in view, snippet
+// placement looks for the gap in view nearest to that spot.
 import type { CanvasPlacementReader } from '../../state/canvasViewport';
 import type { FlowPoint } from '../../components/canvas/canvasModel';
 import type { NodeMetadata, WorkflowEdge, WorkflowNode, ObjectInfo } from '../../types';
@@ -48,6 +49,8 @@ const OVERLAY_MARGIN = 8;
 
 /**
  * A position for a node of `size` at `desired` or as near to it as is free.
+ * With `visible` known, the node lies wholly in it, OVERLAY_MARGIN in from its
+ * sides (a node wider than it keeps its left there), and off the overlays.
  * Steps go right by the node's width plus the gap and, at the right edge of
  * `visible`, on to the next row down from the desired column.
  */
@@ -58,12 +61,33 @@ export function findFreePosition(
   visible: PlacementRect | null,
   { grid, overlays = [] }: FreePositionOptions = {},
 ): FlowPoint {
-  const step = grid && grid > 0 ? grid : 0;
-  const snap = (value: number) => (step ? Math.round(value / step) * step : Math.round(value));
-  const stride = (value: number) => (step ? Math.ceil(value / step) * step : Math.ceil(value));
+  const unit = grid && grid > 0 ? grid : 1;
+  const snap = (value: number) => Math.round(value / unit) * unit;
+  const stride = (value: number) => Math.ceil(value / unit) * unit;
+  const floor = (value: number) => Math.floor(value / unit) * unit;
   const isFree = (x: number, y: number) => !occupied.some(rect => placementOverlaps({ x, y, ...size }, rect))
     && !overlays.some(rect => placementOverlaps({ x, y, ...size }, rect, OVERLAY_MARGIN));
   const start = { x: snap(desired.x), y: snap(desired.y) };
+  if (visible) {
+    const length = { x: 'width', y: 'height' } as const;
+    // On the grid lines inside `visible`, OVERLAY_MARGIN in from each side.
+    const inside = (axis: 'x' | 'y', value: number) => Math.max(stride(visible[axis] + OVERLAY_MARGIN),
+      Math.min(floor(visible[axis] + visible[length[axis]] - OVERLAY_MARGIN - size[length[axis]]), value));
+    start.x = inside('x', start.x);
+    start.y = inside('y', start.y);
+    // Off an overlay by the least move, above, below, left or right of it, that stays inside (twice: a second overlay).
+    for (let round = 0; round < 2; round += 1) {
+      const on = overlays.find(rect => placementOverlaps({ ...start, ...size }, rect, OVERLAY_MARGIN));
+      if (!on) break;
+      const moves = ([
+        ['x', floor(on.x - OVERLAY_MARGIN - size.width)], ['x', stride(on.x + on.width + OVERLAY_MARGIN)],
+        ['y', floor(on.y - OVERLAY_MARGIN - size.height)], ['y', stride(on.y + on.height + OVERLAY_MARGIN)],
+      ] as const).filter(([axis, value]) => inside(axis, value) === value);
+      if (!moves.length) break;
+      const [axis, value] = moves.reduce((best, move) => (Math.abs(move[1] - start[move[0]]) < Math.abs(best[1] - start[best[0]]) ? move : best));
+      start[axis] = value;
+    }
+  }
   if (isFree(start.x, start.y)) return start;
 
   const dx = stride(size.width + NODE_GAP);
@@ -80,23 +104,9 @@ export function findFreePosition(
     }
   }
   if (!visible) return start;
-  const inView = (x: number, y: number) => x >= visible.x && y >= visible.y
-    && x + size.width <= visible.x + visible.width && y + size.height <= visible.y + visible.height;
-  const settle = (point: { x: number; y: number }) => {
-    const snapped = { x: snap(point.x), y: snap(point.y) };
-    return isFree(snapped.x, snapped.y) ? snapped : { x: Math.round(point.x), y: Math.round(point.y) };
-  };
-  // Snippet placement searches the gaps around the centre of the area it is
-  // given: centred on the spot asked for, that is the nearest gap to it.
-  const centre = { x: desired.x + size.width / 2, y: desired.y + size.height / 2 };
-  const halfWidth = Math.max(size.width / 2 + NODE_GAP, Math.min(centre.x - visible.x, visible.x + visible.width - centre.x));
-  const halfHeight = Math.max(size.height / 2 + NODE_GAP, Math.min(centre.y - visible.y, visible.y + visible.height - centre.y));
-  const clear = { overlays, overlayGap: OVERLAY_MARGIN };
-  const near = settle(findSnippetPlacement([...occupied], size, {
-    x: centre.x - halfWidth, y: centre.y - halfHeight, width: halfWidth * 2, height: halfHeight * 2,
-  }, clear));
-  if (isFree(near.x, near.y) && inView(near.x, near.y)) return near;
-  return settle(findSnippetPlacement([...occupied], size, visible, clear));
+  const found = findSnippetPlacement([...occupied], size, visible, { overlays, overlayGap: OVERLAY_MARGIN, towards: start });
+  const snapped = { x: snap(found.x), y: snap(found.y) };
+  return isFree(snapped.x, snapped.y) ? snapped : { x: Math.round(found.x), y: Math.round(found.y) };
 }
 
 interface PlacementReaderInput {
@@ -139,10 +149,14 @@ export function createCanvasPlacementReader(input: PlacementReaderInput): Canvas
         ...snippetNodeSize(node, catalogue[node.type] ?? node.node_info, input.measured(node.id)),
       }));
     },
-    // The minimap and the zoom buttons lie over the view: a node placed under them could not be seen.
+    // The minimap and the zoom buttons lie over the view: a node placed under them could not be seen. Each
+    // reaches 6 px further on the screen, as far as a reveal counts a box as under it (CORNER_REACH in
+    // utils/cameraPolicy.ts), so a node placed beside one moves no view.
     overlayRects() {
       const free = freeOnScreen();
-      return free ? free.area.obstacles.map(box => inFlow(free.bounds, box)) : [];
+      return free ? free.area.obstacles.map(({ x, y, width, height }) => inFlow(free.bounds, {
+        x: x - 6, y: y - 6, width: width + 12, height: height + 12,
+      })) : [];
     },
     snapGrid: input.snapGrid,
   };

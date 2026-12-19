@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
@@ -45,20 +45,29 @@ const ready = {
   errors: [], has_issues: false, summary: 'Ready.',
 };
 
+// The gallery's FASTQ QC Pipeline: fitted, it is wider than what Runs leaves of the canvas.
+const fastqTemplate = JSON.parse(readFileSync(new URL('../../../templates/fastq_qc_pipeline.json', import.meta.url), 'utf8'));
+const fastqCatalog = Object.fromEntries((fastqTemplate.nodes as Array<{ type: string }>).map(({ type }) => [type, catalog[type]]));
+
 async function openWorkflow(editorHost: EditorHost, page: Page, path = '/?template=shell') {
+  const fastq = path === '/?template=fastq_qc_pipeline';
   editorHost.api({
-    '/object_info': smallCatalog,
+    '/object_info': fastq ? fastqCatalog : smallCatalog,
     '/manager/resolve': ready,
     '/workflow_templates': {
       templates: [{
         id: 'shell', name: 'Shell', filename: 'shell.json', description: '', category: 'Testing', tags: [], tools: [],
         node_count: workflow.nodes.length,
+      }, {
+        id: 'fastq_qc_pipeline', name: 'FASTQ QC Pipeline', filename: 'fastq_qc_pipeline.json', description: '',
+        category: 'Quality Control', tags: [], tools: [], node_count: fastqTemplate.nodes.length,
       }],
     },
     '/workflow_templates/shell.json': workflow,
+    '/workflow_templates/fastq_qc_pipeline.json': fastqTemplate,
   });
   await editorHost.open(path);
-  await expect(nodes(page)).toHaveCount(workflow.nodes.length);
+  await expect(nodes(page)).toHaveCount(fastq ? fastqTemplate.nodes.length : workflow.nodes.length);
 }
 
 const nodes = (page: Page) => page.locator('.react-flow__node');
@@ -284,7 +293,8 @@ test.describe('docking', () => {
     await resizeTo(page, WIDE);
     await openWorkflow(editorHost, page);
     const whole = await boxOf(canvas(page));
-    // A panel moves nothing on the screen but a node it would cut, which comes back in as far as the others leave room.
+    // A panel moves nothing on the screen but a node it would cut, which comes back in when the room the
+    // others leave brings it back whole; a pan that would bring none back is not made.
     const spans = () => nodes(page).evaluateAll(els => els.map(el => {
       const rect = el.getBoundingClientRect();
       return { left: rect.left, right: rect.right };
@@ -304,7 +314,9 @@ test.describe('docking', () => {
     expect(moved).toBeGreaterThanOrEqual(0);
     expect(moved).toBeLessThanOrEqual(Math.round(panel.width));
     if (after.some(span => span.left < beside.x - 1)) {
-      expect(Math.max(...after.map(span => span.right))).toBeGreaterThanOrEqual(beside.x + beside.width - 14);
+      const broughtBack = before.some((span, index) => span.left < beside.x - 1
+        && after[index].left >= beside.x - 1 && after[index].right <= beside.x + beside.width + 1);
+      expect(moved === 0 || broughtBack, `moved ${moved}`).toBe(true);
     }
     await expectInside(minimap(page), canvas(page));
     await expectInside(controls(page), canvas(page));
@@ -612,6 +624,86 @@ test.describe('docking', () => {
     }, { x: dock.x + 40, y: dock.y + 20 });
     expect(onTop).toBe(true);
     await shoot(page, '2-collab-menu-over-runs');
+  });
+});
+
+test.describe('the camera when a panel opens', () => {
+  /** Every node's box on the page, by id. */
+  const nodeBoxes = (page: Page) => nodes(page).evaluateAll(els => Object.fromEntries(els.map(el => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return [el.getAttribute('data-id') ?? '', [left, top, width, height]];
+  })));
+  const zoom = async (page: Page) => Number((await page.locator('.react-flow__viewport').getAttribute('style'))?.match(/scale\(([\d.]+)\)/)?.[1]);
+  async function expectSameBoxes(page: Page, before: Record<string, number[]>, what: string) {
+    const after = await nodeBoxes(page);
+    for (const [id, box] of Object.entries(before)) {
+      after[id].forEach((value, index) => expect(Math.abs(value - box[index]), `${what}: ${id}`).toBeLessThanOrEqual(0.5));
+    }
+  }
+  /** A node over the zoom buttons is one the panel left cut at an edge of the canvas. */
+  async function expectZoomButtonsClear(page: Page, what: string) {
+    const area = await boxOf(canvas(page));
+    const buttons = await boxOf(controls(page));
+    for (const id of await nodesUnder(page, buttons)) {
+      const box = await boxOf(page.locator(`.react-flow__node[data-id="${id}"]`));
+      const whole = box.x >= area.x - 0.5 && box.x + box.width <= area.x + area.width + 0.5;
+      expect(whole, `${what}: ${id} lies over the zoom buttons`).toBe(false);
+    }
+  }
+
+  test('the zoom never changes, a second panel that no pan can help moves nothing, and a close moves nothing on the screen', async ({ editorHost, page }) => {
+    await resizeTo(page, WIDE);
+    await openWorkflow(editorHost, page);
+    await page.locator('.react-flow__pane').click({ position: { x: 8, y: 120 } });
+    await page.keyboard.press('Shift+1');
+    await settled(page, { quietFrames: 3 });
+    const zoomed = await zoom(page);
+
+    await railButton(page, /^Nodes/).click();
+    await expect(leftPanel(page).getByRole('combobox', { name: 'Search nodes' })).toBeVisible();
+    await page.mouse.move(900, 500);
+    await settled(page, { quietFrames: 3 });
+    expect(await zoom(page)).toBe(zoomed);
+    await expectZoomButtonsClear(page, 'Nodes opened');
+
+    // Runs leaves less canvas than the graph is wide: a node stays cut, and no pan could bring it back.
+    const beforeRuns = await nodeBoxes(page);
+    await runsButton(page).click();
+    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await settled(page, { quietFrames: 3 });
+    expect(await zoom(page)).toBe(zoomed);
+    const area = await boxOf(canvas(page));
+    const cut = Object.values(await nodeBoxes(page)).filter(([x, , width]) => x < area.x - 0.5 || x + width > area.x + area.width + 0.5);
+    expect(cut.length, 'nodes Runs leaves cut').toBeGreaterThan(0);
+    await expectSameBoxes(page, beforeRuns, 'Runs opened');
+    await expectZoomButtonsClear(page, 'Runs opened');
+
+    const beforeClose = await nodeBoxes(page);
+    await runsButton(page).click();
+    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeHidden();
+    await settled(page, { quietFrames: 3 });
+    expect(await zoom(page)).toBe(zoomed);
+    await expectSameBoxes(page, beforeClose, 'Runs closed');
+
+    const beforeNodesClose = await nodeBoxes(page);
+    await railButton(page, /^Nodes/).click();
+    await expect(leftPanel(page)).toBeHidden();
+    await settled(page, { quietFrames: 3 });
+    expect(await zoom(page)).toBe(zoomed);
+    await expectSameBoxes(page, beforeNodesClose, 'Nodes closed');
+  });
+
+  test('at 1024 x 700 Runs opened over the fitted FASTQ QC Pipeline moves nothing', async ({ editorHost, page }) => {
+    await resizeTo(page, NARROW);
+    await openWorkflow(editorHost, page, '/?template=fastq_qc_pipeline');
+    await settled(page, { quietFrames: 3 });
+    const view = page.locator('.react-flow__viewport');
+    const before = await view.getAttribute('style');
+    await runsButton(page).click();
+    await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
+    await settled(page, { quietFrames: 3 });
+    await settle(page);
+    expect(await view.getAttribute('style')).toBe(before);
   });
 });
 

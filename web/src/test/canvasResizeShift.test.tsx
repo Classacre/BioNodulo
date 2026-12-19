@@ -1,15 +1,25 @@
 // The real canvas, its camera hook and the resize hook: what the view does when
 // a panel docks beside the canvas, and that it waits while a gesture is under way.
+// The zoom buttons are where the app draws them: 15 px in from the canvas's
+// left, 15 px above its bottom.
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
-import { createRef } from 'react';
+import { createRef, type RefObject } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startTitleEdit } from '../components/canvas/InlineTitle';
 import { closeQuickAdd, openQuickAdd } from '../features/canvasInput/quickAdd';
 import { setLanguage } from '../i18n';
 import { setSetting } from '../settings/store';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
+import type { WorkflowNode } from '../types';
 import { CanvasHarness, trimNode, type HarnessHandle } from './helpers/canvasHarness';
+
+// The owner's open choice D-127, 'free' as committed unless a case sets 'hold'.
+const choice = vi.hoisted(() => ({ partly: 'free' as 'free' | 'hold' }));
+vi.mock('../components/canvas/hooks/panelCameraChoice', async importOriginal => ({
+  ...await importOriginal<typeof import('../components/canvas/hooks/panelCameraChoice')>(),
+  get PARTLY_IN_SIGHT() { return choice.partly; },
+}));
 
 vi.mock('../api/client', () => ({
   apiGet: vi.fn().mockRejectedValue(new Error('offline')),
@@ -41,8 +51,12 @@ beforeAll(() => {
   Object.defineProperty(Element.prototype, 'getBoundingClientRect', {
     configurable: true,
     value(this: Element) {
-      if (!isHost(this)) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 } as DOMRect;
-      return { ...host, right: host.left + host.width, bottom: host.top + host.height, x: host.left, y: host.top } as DOMRect;
+      const rect = (left: number, top: number, width: number, height: number) =>
+        ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top }) as DOMRect;
+      if (isHost(this)) return rect(host.left, host.top, host.width, host.height);
+      if (this.classList.contains('react-flow__controls')) return rect(host.left + 15, host.top + host.height - 145, 26, 130);
+      if (this.classList.contains('react-flow__minimap')) return rect(host.left + host.width - 215, host.top + host.height - 165, 200, 150);
+      return rect(0, 0, 0, 0);
     },
   });
   globalThis.ResizeObserver = class {
@@ -74,6 +88,7 @@ afterEach(() => {
   cleanup();
   closeQuickAdd();
   observers.clear();
+  choice.partly = 'free';
 });
 
 /** The canvas host takes a new place and size, as a panel docking beside it gives it. */
@@ -85,10 +100,12 @@ function moveHost(next: Partial<typeof host>) {
   });
 }
 
-async function mount() {
+const THREE = [trimNode('left', 40, 100), trimNode('middle', 600, 100), trimNode('right', 1100, 300)];
+
+async function mount(nodes: WorkflowNode[] = THREE) {
   const ref = createRef<HarnessHandle>();
-  render(<CanvasHarness ref={ref} nodes={[trimNode('left', 40, 100), trimNode('middle', 600, 100), trimNode('right', 1100, 300)]} />);
-  await waitFor(() => expect(document.querySelectorAll('.react-flow__node')).toHaveLength(3));
+  render(<CanvasHarness ref={ref} nodes={nodes} />);
+  await waitFor(() => expect(document.querySelectorAll('.react-flow__node')).toHaveLength(nodes.length));
   // The watcher of the canvas's size is loaded once the canvas is on screen.
   const element = document.querySelector('.workflow-canvas-host')!;
   await waitFor(() => expect(observers.get(element)?.size ?? 0).toBeGreaterThan(0));
@@ -97,6 +114,15 @@ async function mount() {
   await waitFor(() => expect(ref.current!.canvas!.getViewport()).toEqual({ x: 0, y: 0, scale: 1 }));
   return ref;
 }
+
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+/** Where a node is drawn on the canvas, in canvas pixels (the nodes are 220 x 90). */
+function onCanvas(ref: RefObject<HarnessHandle | null>, x: number, y: number) {
+  const view = ref.current!.canvas!.getViewport();
+  return { x: x * view.scale + view.x, y: y * view.scale + view.y };
+}
+// The zoom buttons' right edge on the canvas plus the room kept beside them.
+const CLEAR_OF_BUTTONS = 15 + 26 + 12;
 
 const select = (id: string) => fireEvent.click(document.querySelector(`.react-flow__node[data-id="${id}"]`)!);
 
@@ -108,11 +134,13 @@ describe('a panel docking beside the canvas', () => {
     expect(ref.current!.canvas!.getViewport()).toEqual({ x: 0, y: 0, scale: 1 });
   });
 
-  it('moves a node it would cut back in, as far as the nodes on the other side leave room', async () => {
+  it('leaves the view where it is when no pan can bring back the node the panel cuts', async () => {
     const ref = await mount();
     moveHost({ width: 1016 });
-    // The node at 1100 would end at 1320 of 1016; the node at 40 leaves 28 px before it comes within 12 px of the edge.
-    await waitFor(() => expect(ref.current!.canvas!.getViewport()).toEqual({ x: -28, y: 0, scale: 1 }));
+    // The node at 1100 would end at 1320 of 1016; the node at 40 leaves 28 px before it comes within 12 px
+    // of the edge, which would leave it cut all the same.
+    await nextFrame();
+    expect(ref.current!.canvas!.getViewport()).toEqual({ x: 0, y: 0, scale: 1 });
   });
 
   it('brings the selected node back beside the panel by the least pan, at the same zoom', async () => {
@@ -128,16 +156,15 @@ describe('a panel docking beside the canvas', () => {
     expect(1100 + 220 + x).toBeGreaterThan(900);
   });
 
-  it('keeps the graph in place when a panel docks on the left, and brings back the node it would cut', async () => {
+  it('keeps the graph in place when a panel docks on the left and no pan can bring back the node it cuts', async () => {
     const ref = await mount();
     moveHost({ left: 404, width: 1036 });
     await waitFor(() => expect(ref.current!.canvas!.getViewport().x).not.toBe(0));
     const { x } = ref.current!.canvas!.getViewport();
-    // In place would be x = -340, which cuts the node at 40 by 300 px; the
-    // view moves right by the room the node at 1100 leaves (it ends at 980 of
-    // 1036 and may come within 12 px of the edge).
-    expect(x).toBe(-340 + 44);
-    expect(1100 + 220 + x).toBe(1036 - 12);
+    // In place, x = -340, cuts the node at 40 by 300 px; the node at 1100
+    // ends at 980 of 1036 and leaves 44 px, which would not bring it back.
+    expect(x).toBe(-340);
+    expect(1100 + 220 + x).toBe(980);
   });
 
   it('leaves a locked view alone', async () => {
@@ -180,5 +207,79 @@ describe('a gesture under way holds the move until it ends', () => {
     expect(document.querySelector('.quick-add')).not.toBeNull();
     act(() => closeQuickAdd());
     await waitFor(() => expect(ref.current!.canvas!.getViewport().x).toBeLessThan(0));
+  });
+});
+
+describe('the overlays, the frames and the open choice when a panel docks', () => {
+  it('J1: a node brought back from under a left panel ends beside the zoom buttons, at the same scale', async () => {
+    // In the zoom buttons' row (679 to 809), clear of them before; under the dock it would start at -40.
+    const ref = await mount([trimNode('low', 300, 700), trimNode('top', 700, 100)]);
+    moveHost({ left: 404, width: 1036 });
+    await waitFor(() => expect(ref.current!.canvas!.getViewport().x).not.toBe(0));
+    expect(onCanvas(ref, 300, 700).x).toBeGreaterThanOrEqual(CLEAR_OF_BUTTONS);
+    expect(ref.current!.canvas!.getViewport().scale).toBe(1);
+    expect(ref.current!.canvas!.getViewport().y).toBe(0);
+  });
+
+  it('J2: a frame\'s title band in sight limits the pan: one that would cut it is not made', async () => {
+    const frame = trimNode('frame', 5, 500, { type: 'group', ui: { title: 'Summary', width: 400, height: 200 } });
+    // The node at 800 ends at 1020 of 1016: 16 px would bring it back, but the band starts 5 px in.
+    const ref = await mount([frame, trimNode('a', 400, 100), trimNode('b', 800, 300)]);
+    moveHost({ width: 1016 });
+    await nextFrame();
+    await nextFrame();
+    expect(ref.current!.canvas!.getViewport()).toEqual({ x: 0, y: 0, scale: 1 });
+    // Without the frame the same pan is made.
+    cleanup();
+    observers.clear();
+    Object.assign(host, { left: 64, top: 76, width: 1376, height: 824 });
+    const bare = await mount([trimNode('a', 400, 100), trimNode('b', 800, 300)]);
+    moveHost({ width: 1016 });
+    await waitFor(() => expect(bare.current!.canvas!.getViewport()).toEqual({ x: -16, y: 0, scale: 1 }));
+  });
+
+  it('J4: with the choice \'hold\', a node cut at the right before a left dock is not pushed further out', async () => {
+    const nodes = [trimNode('left', 40, 100), trimNode('middle', 600, 100), trimNode('cut', 1250, 300)];
+    choice.partly = 'hold';
+    const ref = await mount(nodes);
+    moveHost({ left: 404, width: 1036 });
+    await waitFor(() => expect(ref.current!.canvas!.getViewport().x).not.toBe(0));
+    await nextFrame();
+    expect(ref.current!.canvas!.getViewport()).toEqual({ x: -340, y: 0, scale: 1 });
+    // Under 'free' the node at 40 is brought back and the cut one goes further out.
+    cleanup();
+    observers.clear();
+    choice.partly = 'free';
+    Object.assign(host, { left: 64, top: 76, width: 1376, height: 824 });
+    const free = await mount(nodes);
+    moveHost({ left: 404, width: 1036 });
+    await waitFor(() => expect(free.current!.canvas!.getViewport().x).toBe(-340 + 312));
+  });
+
+  /** A minimap in the canvas, shown or folded away as the shell folds it. */
+  function addMinimap(folded: boolean) {
+    const minimap = document.createElement('div');
+    minimap.className = 'react-flow__panel react-flow__minimap';
+    if (folded) minimap.style.visibility = 'hidden';
+    document.querySelector('.workflow-canvas-host')!.append(minimap);
+  }
+
+  it('J5: the minimap, shown or folded, is no limit when a panel docks: it gives way itself', async () => {
+    // Clear of the minimap before; after a right dock its box (801 to 1001, 659 to 809) lies on the node.
+    const nodes = [trimNode('low', 700, 600)];
+    const view = async (minimap: 'none' | 'folded' | 'shown') => {
+      cleanup();
+      observers.clear();
+      Object.assign(host, { left: 64, top: 76, width: 1376, height: 824 });
+      const ref = await mount(nodes);
+      if (minimap !== 'none') addMinimap(minimap === 'folded');
+      moveHost({ width: 1016 });
+      await nextFrame();
+      await nextFrame();
+      return ref.current!.canvas!.getViewport();
+    };
+    expect(await view('none')).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(await view('folded')).toEqual({ x: 0, y: 0, scale: 1 });
+    expect(await view('shown')).toEqual({ x: 0, y: 0, scale: 1 });
   });
 });
