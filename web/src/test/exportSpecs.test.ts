@@ -72,6 +72,7 @@ describe('export formats', () => {
     expect(downloadWorkflowJson(fixture)).toBe('My QC flow.json');
     expect(utilsMocks.saveToFile).toHaveBeenCalledExactlyOnceWith(workflowJson(fixture), 'My QC flow.json', 'application/json');
     expect(json).toEqual({ kind: 'text', text: workflowJson(fixture) });
-    expect(JSON.parse(workflowJson(fixture))).toEqual(fixture);
+    // With an empty list of groups, which older desktop builds need in a file.
+    expect(JSON.parse(workflowJson(fixture))).toEqual({ ...fixture, groups: [] });
   });
 });

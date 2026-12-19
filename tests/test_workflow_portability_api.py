@@ -78,7 +78,8 @@ def test_api_export_import_preserves_original_graph(fmt: str, extension: str) ->
             "source": fmt, "content": content,
         })
         assert imported.status_code == 200, imported.text
-        assert imported.json()["workflow"] == original
+        # With the empty list of groups every exported workflow carries for older desktop builds.
+        assert imported.json()["workflow"] == {**original, "groups": []}
 
 
 def test_api_cwl_bundle_rejects_path_traversal_and_changed_tool() -> None:

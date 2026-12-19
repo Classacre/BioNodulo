@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
-import { expectInside, expectNoOverlap, resizeTo, VIEWPORTS } from './look';
+import { expectInside, expectNoOverlap, resizeTo, settled, VIEWPORTS } from './look';
 
 const PKG = 'UX-09b';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
@@ -62,6 +62,7 @@ async function openWorkflow(editorHost: EditorHost, page: Page, path = '/?templa
 }
 
 const nodes = (page: Page) => page.locator('.react-flow__node');
+const shell = (page: Page) => page.locator('.app-shell');
 const canvas = (page: Page) => page.locator('.main-canvas');
 const leftPanel = (page: Page) => page.locator('.rail-panel-wrap.docked-left');
 const rightDock = (page: Page) => page.locator('.right-dock');
@@ -80,6 +81,42 @@ async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
   expect(box, `${locator} has no box`).not.toBeNull();
   return box!;
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+const roundBox = ({ x, y, width, height }: Box) => [x, y, width, height].map(Math.round);
+
+/** React Flow's margin around the minimap (MINIMAP_MARGIN in src/features/layout/canvasOverlays.ts). */
+const MINIMAP_MARGIN = 15;
+
+/**
+ * The boxes the minimap may take beside the right dock, in page pixels, from
+ * measured boxes as the overlay rule computes them: its bottom and its top
+ * corner left of the dock, and where it is drawn. Folded away it is only
+ * invisible, so it still has its size.
+ */
+async function minimapCorners(page: Page) {
+  // The element the overlay rule measures the canvas by.
+  const area = await boxOf(page.locator('.workflow-canvas-host'));
+  const dock = await boxOf(rightDock(page));
+  const drawn: Box = await minimap(page).evaluate(el => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return { x: left, y: top, width, height };
+  });
+  const x = dock.x - MINIMAP_MARGIN - drawn.width;
+  return {
+    drawn,
+    bottom: { x, y: area.y + area.height - MINIMAP_MARGIN - drawn.height, width: drawn.width, height: drawn.height },
+    top: { x, y: area.y + MINIMAP_MARGIN, width: drawn.width, height: drawn.height },
+  };
+}
+
+/** The ids of the nodes that share a pixel with `area` (page pixels). */
+async function nodesUnder(page: Page, area: Box): Promise<string[]> {
+  return nodes(page).evaluateAll((els, a) => els.filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.left < a.x + a.width && a.x < r.right && r.top < a.y + a.height && a.y < r.bottom;
+  }).map(el => el.getAttribute('data-id') ?? ''), area);
 }
 
 /** Opens one of the five menus of the application menu and returns it. */
@@ -332,15 +369,38 @@ test.describe('docking', () => {
     await expect(page.getByRole('complementary', { name: 'Runs' })).toBeVisible();
     await settle(page);
     // Beside Nodes, Runs would leave the canvas 240 px: Nodes waits out of sight, and the
-    // canvas keeps 480 px or more, with its minimap and the island clear of Runs.
+    // canvas keeps 480 px or more, with the island clear of Runs.
     await expect(leftPanel(page)).toBeHidden();
     await expect(page.locator('.rail-panel-wrap.is-collapsed')).toHaveCount(1);
     expect((await boxOf(rightDock(page))).x - covered.x).toBeGreaterThanOrEqual(480);
+    await expectNoOverlap(island(page), rightDock(page));
+    // The template opened fitted to the whole canvas, so with Runs over its right side a node
+    // lies under each of the minimap's corners beside Runs. The canvas changed under the
+    // minimap, not the person's view: it folds away rather than cover them.
+    await expect(shell(page)).toHaveClass(/\bminimap-folded\b/);
+    let corners = await minimapCorners(page);
+    expect(roundBox(corners.drawn), 'folded, the minimap keeps its bottom corner').toEqual(roundBox(corners.bottom));
+    expect(await nodesUnder(page, corners.bottom), 'nodes under the bottom corner').not.toEqual([]);
+    expect(await nodesUnder(page, corners.top), 'nodes under the top corner').not.toEqual([]);
+    await shoot(page, '2-left-and-right-panels');
+
+    // Fit view from the keyboard makes room, as a person would. The focus is on the Runs
+    // button, not in a field, so the shortcut reaches the canvas; and nothing presses the
+    // canvas, so it is the fit, not a hand on the view, that brings the minimap back.
+    const view = page.locator('.react-flow__viewport');
+    const before = await view.getAttribute('style');
+    await page.keyboard.press('Shift+1');
+    await expect.poll(() => view.getAttribute('style')).not.toBe(before);
+    await settled(page, { quietFrames: 3 });
+    await settle(page);
+    corners = await minimapCorners(page);
+    expect(await nodesUnder(page, corners.bottom), 'nodes under the bottom corner after Fit view').toEqual([]);
     await expect(minimap(page)).toBeVisible();
+    await expect(shell(page)).not.toHaveClass(/\bminimap-(folded|top)\b/);
     await expectNoOverlap(island(page), rightDock(page));
     await expectNoOverlap(island(page), minimap(page));
     await expectNoOverlap(minimap(page), rightDock(page));
-    await shoot(page, '2-left-and-right-panels');
+    await shoot(page, '2-left-and-right-panels-fitted');
 
     // Nodes' rail button brings it back, and Runs waits out of sight in its turn.
     await railButton(page, /^Nodes/).click();

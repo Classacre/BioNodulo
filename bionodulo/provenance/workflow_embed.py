@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from bionodulo.workflow.workflow_file import workflow_for_file
+
 
 def embed_workflow_in_outputs(
     workflow: dict[str, Any],
@@ -202,7 +204,7 @@ def _build_provenance_payload(
     from bionodulo.core.credentials import redact_tree
 
     payload = {
-        "workflow": redact_tree(workflow),
+        "workflow": redact_tree(workflow_for_file(workflow)),
         "embedded_at": datetime.now(timezone.utc).isoformat(),
         "bionodulo_version": __version__,
     }
