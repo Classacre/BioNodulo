@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from bionodulo.core.paths import app_file_check, app_file_holder_check
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
@@ -45,17 +46,11 @@ _FILE_TYPES: set[str] = {
 }
 
 
-def resolve_file_paths(
-    workspace_dir: Path,
-    node_class: Any,
-    inputs: dict[str, Any],
-) -> dict[str, Any]:
-    """Resolve relative file paths in inputs against the workspace root."""
+def file_parameter_names(node_class: Any) -> set[str]:
+    """The inputs of *node_class* whose declared type is a file or folder path."""
     input_types = declared_input_types(node_class)
     if input_types is None:
-        return inputs
-
-    # Collect parameter names whose type indicates a file path
+        return set()
     file_params: set[str] = set()
     for section in ("required", "optional", "hidden"):
         for name, spec in input_types.get(section, {}).items():
@@ -63,7 +58,54 @@ def resolve_file_paths(
                 type_name = spec[0]
                 if isinstance(type_name, str) and type_name.upper() in _FILE_TYPES:
                     file_params.add(name)
+    return file_params
 
+
+def _path_values(value: Any) -> list[str]:
+    values = value if isinstance(value, (list, tuple)) else [value]
+    return [item for item in values if isinstance(item, str) and item and "://" not in item]
+
+
+def refuse_app_files(workspace_dir: Path, node_class: Any, kwargs: dict[str, Any], settings: Any) -> None:
+    """Raise ValueError when a step input points at one of the app's own files.
+
+    Checked are the file-typed inputs and the source aliases an input node
+    keeps in ``SOURCE_KEYS`` (a STRING such as ``file_path``). A relative value
+    counts from the workspace, as the input nodes read it. A folder is refused
+    when it holds one of those files: an input node copies the whole folder
+    into the step's own. Addresses, empty values and values that cannot name
+    a file are left to the step.
+    """
+    names = file_parameter_names(node_class) | set(getattr(node_class, "SOURCE_KEYS", ()) or ())
+    candidates = [(name, value) for name in sorted(names) if name in kwargs for value in _path_values(kwargs[name])]
+    if not candidates:
+        return
+    is_app_file = app_file_check(settings, root=workspace_dir)
+    held_in = None
+    for name, value in candidates:
+        target = Path(value)
+        if not target.is_absolute():
+            target = workspace_dir / target
+        found: Path | None = target if is_app_file(target) else None
+        if found is None and target.is_dir():
+            if held_in is None:
+                held_in = app_file_holder_check(settings, root=workspace_dir)
+            found = held_in(target)
+        if found is not None:
+            raise ValueError(
+                f"Step input '{name}' points at {found.name}, a file BioNodulo keeps its own collaboration, "
+                "audit or settings data in; it cannot be a workflow input. Pick another file, or copy what "
+                "you need into a sub-folder first."
+            )
+
+
+def resolve_file_paths(
+    workspace_dir: Path,
+    node_class: Any,
+    inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Resolve relative file paths in inputs against the workspace root."""
+    file_params = file_parameter_names(node_class)
     if not file_params:
         return inputs
 
