@@ -41,7 +41,8 @@ describe('WorkflowTabs i18n', () => {
     expect(screen.getByRole('button', { name: 'Nueva pestaña de flujo de trabajo' })).toHaveAttribute('title', 'Nuevo flujo de trabajo');
 
     fireEvent.contextMenu(screen.getByText('RNA workflow'));
-    const menu = screen.getByRole('menu', { name: 'Acciones de RNA workflow' });
+    // The menu loads on first use.
+    const menu = await screen.findByRole('menu', { name: 'Acciones de RNA workflow' });
     for (const name of ['Renombrar', 'Duplicar', 'Cerrar pestaña', 'Cerrar pestañas a la izquierda', 'Cerrar pestañas a la derecha', 'Cerrar otras pestañas']) {
       expect(within(menu).getByRole('menuitem', { name: new RegExp(`^${name}($|F2)`) })).toBeInTheDocument();
     }
@@ -133,14 +134,14 @@ describe('WorkflowTabs for the keyboard', () => {
     expect(screen.queryByRole('button', { name: 'Close Alpha' })).not.toBeInTheDocument();
   });
 
-  it('closes with a middle click, and opens its menu below it from the menu key; Escape closes the menu', () => {
+  it('closes with a middle click, and opens its menu below it from the menu key; Escape closes the menu', async () => {
     const { onClose } = renderTabs([tab('a', 'Alpha'), tab('b', 'Beta')]);
     fireEvent.mouseDown(screen.getByText('Beta'), { button: 1 });
     expect(onClose).toHaveBeenCalledExactlyOnceWith(1);
 
     const alpha = screen.getByRole('tab', { name: 'Alpha' });
     fireEvent.keyDown(alpha, { key: 'ContextMenu' });
-    const menu = screen.getByRole('menu', { name: 'Actions for Alpha' });
+    const menu = await screen.findByRole('menu', { name: 'Actions for Alpha' });
     // There is nothing to the left of the first tab.
     expect(within(menu).getByRole('menuitem', { name: 'Close tabs to left' })).toBeDisabled();
     fireEvent.keyDown(menu, { key: 'Escape' });
@@ -163,6 +164,22 @@ describe('WorkflowTabs save marks', () => {
     expect(marked('Overtaken')).not.toBeNull();
     expect(screen.getByText('Refused').closest('.wf-tab')).toHaveAttribute('title', expect.stringContaining('this computer refused to store it'));
     expect(screen.getByText('Overtaken').closest('.wf-tab')).toHaveAttribute('title', expect.stringContaining('someone else saved a newer version'));
+  });
+
+  it('marks a tab that only shows an older version with a ring, and every tab whose work needs the person with the dot', () => {
+    renderTabs([
+      tab('a', 'Behind', { state: 'stale', where: 'local' }),
+      tab('b', 'Overtaken here', { state: 'conflict', where: 'local' }),
+      tab('c', 'Refused', { state: 'error', where: 'local' }),
+      tab('d', 'Deleted', { state: 'gone', where: 'cloud' }),
+      tab('e', 'Signed out', { state: 'signedOut', where: 'cloud' }),
+    ]);
+    const mark = (name: string) => screen.getByRole('tab', { name }).querySelector('.wf-tab-dirty');
+    expect(mark('Behind')).toHaveClass('is-behind');
+    for (const name of ['Overtaken here', 'Refused', 'Deleted', 'Signed out']) {
+      expect(mark(name)).not.toBeNull();
+      expect(mark(name)).not.toHaveClass('is-behind');
+    }
   });
 
   it('marks a tab whose room waits for an answer, also when it is not the tab on screen', () => {
@@ -201,16 +218,16 @@ describe('WorkflowTabs save marks', () => {
     expect(screen.getByRole('tab', { name: 'Alpha' }).querySelector('.wf-tab-saving')).toBeNull();
   });
 
-  it('offers the ways out of a cloud conflict and a deleted row in the tab menu, as commands for that tab', () => {
+  it('offers the ways out of a cloud conflict and a deleted row in the tab menu, as commands for that tab', async () => {
     const commands = installTestCommands({ editorMode: true });
     try {
       renderTabs([tab('a', 'Overtaken', { state: 'conflict', where: 'cloud' }), tab('b', 'Deleted', { state: 'gone', where: 'cloud' })]);
       fireEvent.contextMenu(screen.getByText('Overtaken'));
-      let menu = screen.getByRole('menu', { name: 'Actions for Overtaken' });
+      let menu = await screen.findByRole('menu', { name: 'Actions for Overtaken' });
       fireEvent.click(within(menu).getByRole('menuitem', { name: 'Load latest' }));
       expect(commands.services.loadLatest).toHaveBeenCalledExactlyOnceWith('a');
       fireEvent.contextMenu(screen.getByText('Deleted'));
-      menu = screen.getByRole('menu', { name: 'Actions for Deleted' });
+      menu = await screen.findByRole('menu', { name: 'Actions for Deleted' });
       expect(within(menu).queryByRole('menuitem', { name: 'Load latest' })).not.toBeInTheDocument();
       fireEvent.click(within(menu).getByRole('menuitem', { name: 'Save mine as a copy' }));
       expect(commands.services.saveMineAsCopy).toHaveBeenCalledExactlyOnceWith('b');
@@ -219,12 +236,12 @@ describe('WorkflowTabs save marks', () => {
     }
   });
 
-  it('offers a copy of a tab this computer could not store', () => {
+  it('offers a copy of a tab this computer could not store', async () => {
     const commands = installTestCommands();
     try {
       renderTabs([tab('a', 'Refused', { state: 'error', where: 'local' }), tab('b', 'Other')]);
       fireEvent.contextMenu(screen.getByText('Refused'));
-      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Save a copy…/ }));
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /^Save a copy…/ }));
       expect(commands.services.saveCopy).toHaveBeenCalledExactlyOnceWith('a');
     } finally {
       commands.dispose();

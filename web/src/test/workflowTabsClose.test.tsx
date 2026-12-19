@@ -29,37 +29,39 @@ afterEach(() => {
 describe('WorkflowTabs bulk close menu', () => {
   const tabs: WorkflowTab[] = ['A', 'B', 'C', 'D'].map(id => ({ id, name: id, save: SAVED }));
 
-  function openMenuOn(name: string) {
+  async function openMenuOn(name: string) {
     const onClose = vi.fn();
     const onCloseMany = vi.fn();
     render(
       <WorkflowTabs tabs={tabs} active={0} onChange={() => undefined} onClose={onClose} onCloseMany={onCloseMany} onAdd={() => undefined} />,
     );
     fireEvent.contextMenu(screen.getByText(name));
+    // The menu loads on first use.
+    await screen.findByRole('menu');
     return { onClose, onCloseMany };
   }
 
-  it('closes exactly the tabs to the left of the clicked tab in one batch', () => {
-    const { onClose, onCloseMany } = openMenuOn('C');
+  it('closes exactly the tabs to the left of the clicked tab in one batch', async () => {
+    const { onClose, onCloseMany } = await openMenuOn('C');
     fireEvent.click(screen.getByText('Close tabs to left'));
     expect(onCloseMany).toHaveBeenCalledExactlyOnceWith(['A', 'B']);
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('closes exactly the tabs to the right of the clicked tab in one batch', () => {
-    const { onCloseMany } = openMenuOn('B');
+  it('closes exactly the tabs to the right of the clicked tab in one batch', async () => {
+    const { onCloseMany } = await openMenuOn('B');
     fireEvent.click(screen.getByText('Close tabs to right'));
     expect(onCloseMany).toHaveBeenCalledExactlyOnceWith(['C', 'D']);
   });
 
-  it('closes every other tab in one batch', () => {
-    const { onCloseMany } = openMenuOn('C');
+  it('closes every other tab in one batch', async () => {
+    const { onCloseMany } = await openMenuOn('C');
     fireEvent.click(screen.getByText('Close other tabs'));
     expect(onCloseMany).toHaveBeenCalledExactlyOnceWith(['A', 'B', 'D']);
   });
 
-  it('closes nothing when there is nothing to the left', () => {
-    const { onCloseMany } = openMenuOn('A');
+  it('closes nothing when there is nothing to the left', async () => {
+    const { onCloseMany } = await openMenuOn('A');
     fireEvent.click(screen.getByText('Close tabs to left'));
     expect(onCloseMany).not.toHaveBeenCalled();
   });
