@@ -249,6 +249,12 @@ describe('a local tab that only shows an older version', () => {
     await noticesLoaded();
     expect(ids.map(id => result.current.saveStateOf(id))).toEqual(ids.map(() => 'stale'));
     expect(localNotices().map(item => item.id)).toEqual(['local-stale-t0']);
+    // More writes of the other window while the line is shown do not push it again.
+    const first = staleNotice('t0')!.createdAt;
+    await tick(1000);
+    act(() => otherWindowStores(ids, { by: 'the other window, again' }));
+    await tick();
+    expect(staleNotice('t0')!.createdAt).toBe(first);
     act(() => result.current.setActiveIndex(3));
     await tick();
     expect(localNotices().map(item => item.id)).toEqual(['local-stale-t3']);
