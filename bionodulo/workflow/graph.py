@@ -370,8 +370,63 @@ class WorkflowGraph:
             self._input_types[node_id] = declared if isinstance(declared, dict) else None
         return self._input_types[node_id]
 
+    def declared_input_names(self, node_id: str) -> set[str] | None:
+        """The inputs the node class declares (required, optional and hidden), or None when it cannot say."""
+        declared = self.input_types(node_id)
+        if declared is None:
+            return None
+        return {
+            str(name)
+            for section in ("required", "optional", "hidden")
+            if isinstance(declared.get(section), dict)
+            for name in declared[section]
+        }
+
+    def list_input_names(self, node_id: str) -> set[str]:
+        """The inputs that gather the values of all their links into one list.
+
+        The engine's rule (``list_input_ports``): a required or optional input
+        whose type contains ``LIST`` or whose options say ``multiple=True``.
+        Any other input takes one value.
+        """
+        declared = self.input_types(node_id) or {}
+        names: set[str] = set()
+        for section in ("required", "optional"):
+            entries = declared.get(section)
+            if not isinstance(entries, dict):
+                continue
+            for name, spec in entries.items():
+                sequence = isinstance(spec, (list, tuple))
+                type_token = spec[0] if sequence and spec else spec
+                options = spec[1] if sequence and len(spec) > 1 and isinstance(spec[1], dict) else {}
+                if (isinstance(type_token, str) and "LIST" in type_token.upper()) or options.get("multiple") is True:
+                    names.add(str(name))
+        return names
+
+    def literal_input_names(self, node_id: str) -> set[str]:
+        """The names under the node's ``inputs`` object that the engine runs with a value.
+
+        The engine reads ``inputs`` before anything else: an entry is a value,
+        or ``{"value": ...}`` around one. A dict without ``value`` is a type
+        description (importers write ``{"type": "FILE"}`` there) and None is no
+        value; neither counts.
+        """
+        raw = self.nodes.get(node_id, {}).get("inputs")
+        if not isinstance(raw, dict):
+            return set()
+        names: set[str] = set()
+        for name, entry in raw.items():
+            value = entry.get("value") if isinstance(entry, dict) else entry
+            if value is not None:
+                names.add(str(name))
+        return names
+
     def values(self, node_id: str) -> dict[str, Any]:
-        """The values stored on the node: its params, with its widgets over them, as the engine reads them."""
+        """The node's params, with its widgets over them.
+
+        Only those two: the values a node holds under ``inputs`` are
+        :meth:`literal_input_names`.
+        """
         node = self.nodes.get(node_id, {})
         values: dict[str, Any] = {}
         for key in ("params", "widgets"):

@@ -4,7 +4,8 @@ Checks that a workflow can be read, its node types exist, its links join
 ports that exist, it has no cycles and every required input is fed. The
 editor's Validate, ``POST /api/workflow/validate``, ``POST /api/runs`` and the
 assistant all use :func:`validate_workflow` (a run through
-:func:`validate_for_run`), so a workflow one of them accepts the others accept.
+:func:`validate_for_run`, as do a retry, a due trigger and the start-up
+recovery), so a workflow one of them accepts the others accept.
 
 Every error is reported twice: as a line of text in ``errors`` and as an entry
 ``{code, message, input?}`` in ``node_errors`` (keyed by the node it concerns)
@@ -50,6 +51,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from bionodulo.core.paths import plain_name_problem, printable_name
+from bionodulo.workflow.control_flow import CONTROL_RESULT_PORTS
 from bionodulo.workflow.graph import (
     WorkflowGraph,
     cycle_message,
@@ -158,7 +160,8 @@ def validate_workflow(
        (``subgraph`` nodes instead carry an embedded workflow that is
        validated recursively with these same rules; UI-only nodes such as
        notes and group frames are never executed and are skipped).
-    3. Links join nodes and ports that exist.
+    3. Links join nodes and ports that exist; two links into an input that
+       takes one value are a warning.
     4. No cycles (DAG); a loop or try/catch node's body is ordered on its own.
     5. Required inputs are connected, set or have defaults (muted and
        bypassed nodes do not run and are not checked).
@@ -269,6 +272,7 @@ def _check_level(
         for end, label in ((edge_source(edge), "source"), (edge_target(edge), "target")):
             if end and end not in nodes:
                 report.graph("unknown_node", f"Edge references unknown {label} node '{end}'")
+    unknown_inputs: set[tuple[str, str]] = set()
     for link in graph.links:
         src, dst = link.ref.source, link.ref.target
         if src not in nodes:
@@ -279,19 +283,25 @@ def _check_level(
             report.warnings.append(f"Self-loop on node '{src}'")
 
         target_port = link.ref.target_port
-        if (
-            dst in nodes
-            and target_port
-            and target_port != "default"
-            and graph.node_type(dst) == SUBGRAPH_NODE_TYPE
-            and target_port not in _subgraph_port_names(nodes[dst], "input_ports")
-        ):
-            report.node(
-                dst,
-                "unknown_port",
-                f"Edge into subgraph node '{dst}' references unknown input port '{target_port}'",
-                target_port,
-            )
+        if dst in nodes and target_port and target_port != "default":
+            if graph.node_type(dst) == SUBGRAPH_NODE_TYPE:
+                if target_port not in _subgraph_port_names(nodes[dst], "input_ports"):
+                    report.node(
+                        dst,
+                        "unknown_port",
+                        f"Edge into subgraph node '{dst}' references unknown input port '{target_port}'",
+                        target_port,
+                    )
+            elif (dst, target_port) not in unknown_inputs and _input_is_unknown(graph, dst, target_port):
+                # The engine hands the node a value under a name it does not
+                # read, so the value would be dropped without a word.
+                unknown_inputs.add((dst, target_port))
+                report.node(
+                    dst,
+                    "unknown_port",
+                    f"Edge into node '{dst}' ({graph.node_type(dst)}) references unknown input port '{target_port}'",
+                    target_port,
+                )
 
         source_port = link.ref.source_port
         if not source_port or source_port == "default" or src not in nodes:
@@ -315,6 +325,7 @@ def _check_level(
                 "unknown_port",
                 f"Edge from node '{src}' ({source_type}) references unknown output port '{source_port}'",
             )
+    _warn_of_links_into_one_value(graph, report)
 
     # Check 3: No cycles.
     #
@@ -356,8 +367,9 @@ def _check_level(
             continue
         connected = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
         values = graph.values(node_id)
+        literal = graph.literal_input_names(node_id)
         for in_name, spec in required.items():
-            if in_name in connected or in_name in values:
+            if in_name in connected or in_name in values or in_name in literal:
                 continue
             # A required input is also satisfied when its schema declares a
             # default value: the engine will substitute it at run time, so
@@ -378,6 +390,55 @@ def _check_level(
 def _does_not_run(node: dict[str, Any]) -> bool:
     """Whether the engine skips the node: a muted node does not run and a bypassed one hands its inputs on."""
     return any(bool(node.get(flag)) or node_flag(node, flag) for flag in ("muted", "bypassed"))
+
+
+def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
+    """Whether a link into *port* of a node that runs its class goes into an input the node does not have.
+
+    A node counts as having the inputs its class declares, the names listed
+    in its own ``inputs`` object (the form importers write) and, on a loop,
+    parallel or try/catch node, the inputs its body hands its result back on.
+    Nothing is known about a node whose class does not say what it takes, nor
+    about one that declares no input at all (the base class's default): it may
+    read whatever it is given by keyword.
+    """
+    if graph.is_ui_only(node_id) or _does_not_run(graph.nodes[node_id]):
+        return False
+    declared = graph.declared_input_names(node_id)
+    if not declared or port in declared:
+        return False
+    own_inputs = graph.nodes[node_id].get("inputs")
+    if isinstance(own_inputs, dict) and port in own_inputs:
+        return False
+    return not (port in CONTROL_RESULT_PORTS and node_id in graph.control.bodies)
+
+
+def _warn_of_links_into_one_value(graph: WorkflowGraph, report: _Report) -> None:
+    """A warning for each input that takes one value and has more than one link into it.
+
+    The engine keeps the last link that carries a value. It is not an error:
+    two branches of which only one runs may feed the same input. A body's
+    link back into its own control node is the next round's state, not a
+    second value. A node whose class does not say what it takes (a
+    subgraph, an unknown type) is not judged.
+    """
+    feedback = {id(link) for link in graph.feedback_links}
+    counts: dict[str, Counter[str]] = {}
+    for link in graph.links:
+        dst, port = link.ref.target, link.ref.target_port
+        if id(link) in feedback or dst not in graph.nodes or not port or port == "default":
+            continue
+        counts.setdefault(dst, Counter())[port] += 1
+    for node_id, ports in counts.items():
+        if _does_not_run(graph.nodes[node_id]) or graph.input_types(node_id) is None:
+            continue
+        list_inputs = graph.list_input_names(node_id)
+        for port, count in ports.items():
+            if count > 1 and port not in list_inputs:
+                report.warnings.append(
+                    f"Node '{node_id}' ({graph.node_type(node_id)}) input '{port}' takes one value but "
+                    f"{count} links go into it: the run uses only the last of them that has a value"
+                )
 
 
 def _spec_has_default(spec: Any) -> bool:
@@ -784,6 +845,25 @@ class RunRefusal(NamedTuple):
 
     kind: str
     detail: Any
+
+    def reasons(self) -> list[str]:
+        """The refusal as lines of text: the errors, the blocked definitions or the broken contracts."""
+        if self.kind == "invalid":
+            return list(self.detail.errors)
+        if self.kind == "blocked":
+            return [str(blocker) for blocker in self.detail]
+        if self.kind == "semantics":
+            explained = [violation.explanation() for violation in self.detail.violations]
+            return explained or ["Workflow violates semantic contracts"]
+        return [str(self.detail)]
+
+
+class RunRefusedError(Exception):
+    """A run that :func:`validate_for_run` refused; the refusal is :attr:`refusal`."""
+
+    def __init__(self, refusal: RunRefusal) -> None:
+        super().__init__("; ".join(refusal.reasons()))
+        self.refusal = refusal
 
 
 def validate_for_run(

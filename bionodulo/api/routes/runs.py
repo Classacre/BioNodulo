@@ -15,7 +15,7 @@ from bionodulo.api.schemas import QueueReorderRequest, RunCreateRequest
 from bionodulo.core.paths import new_run_id, safe_run_dir
 from bionodulo.execution.events import RUN_SUBMITTED
 from bionodulo.execution.queue import RunStatus
-from bionodulo.workflow.validation import RunRefusal, validate_for_run
+from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 router = APIRouter()
 
@@ -255,9 +255,11 @@ async def get_run_events(queue: RunQueueDep, run_id: str, limit: int = 1000) -> 
 
 @router.post("/runs/{run_id}/retry", dependencies=[RequireExecute])
 async def retry_run(queue: RunQueueDep, run_id: str) -> dict[str, Any]:
-    """Retry a stored pending, running, or historic run."""
+    """Retry a stored pending, running, or historic run; refused as ``POST /runs`` refuses its workflow."""
     try:
         new_run_id = await queue.retry(run_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except RunRefusedError as exc:
+        raise run_refusal_error(exc.refusal) from exc
     return {"run_id": new_run_id, "retry_of": run_id, "status": "queued"}

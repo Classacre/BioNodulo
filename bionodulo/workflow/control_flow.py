@@ -20,6 +20,10 @@ if TYPE_CHECKING:
 
 LOOP_BODY_PORTS = ("iteration",)
 TRY_CATCH_PORTS = ("try", "catch")
+# The inputs of a control node a body hands its result back on. The engine
+# reads them on every loop, parallel and try/catch node, also where the
+# node's class does not declare them.
+CONTROL_RESULT_PORTS = frozenset({"body_result", "_body_result", "_parallel_results", "_try_result", "_catch_result"})
 
 
 class ControlBodies(NamedTuple):
