@@ -73,6 +73,17 @@ describe('the gap search beside what lies over the view', () => {
     expect(findSnippetPlacement([], size, view, { overlays: [overlay], overlayGap: 8 })).toMatchObject({ y: 176, needsReveal: false });
     expect(findSnippetPlacement([], size, view, { overlays: [overlay] }).y).not.toBe(176);
   });
+  it('ranks the free spots by a point it is given instead of the middle of the view', () => {
+    const view = { x: 0, y: 0, width: 1000, height: 600 };
+    const size = { width: 100, height: 100 };
+    const existing = [{ x: 300, y: 150, width: 400, height: 300 }];
+    const towards = { x: 800, y: 400 };
+    const near = findSnippetPlacement(existing, size, view, { towards });
+    const middle = findSnippetPlacement(existing, size, view);
+    expect(Math.hypot(near.x - towards.x, near.y - towards.y)).toBeLessThan(Math.hypot(middle.x - towards.x, middle.y - towards.y));
+    expect(near).toMatchObject({ x: 800, y: 400, needsReveal: false });
+    expect(existing.some(rect => placementOverlaps(at(near, size), rect))).toBe(false);
+  });
 });
 
 describe('snippet node bounds', () => {

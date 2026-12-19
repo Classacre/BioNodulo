@@ -95,6 +95,58 @@ describe('findFreePosition', () => {
   });
 });
 
+describe('a node asked for at a point near the edge of the view or an overlay', () => {
+  const inView = (at: { x: number; y: number }, view = visible, box = size) => at.x >= view.x + 8 && at.y >= view.y + 8
+    && at.x + box.width <= view.x + view.width - 8 && at.y + box.height <= view.y + view.height - 8;
+
+  it('P1: lands whole in view, 8 in from the edge, at the nearest such point', () => {
+    expect(findFreePosition({ x: -50, y: 300 }, size, [], visible)).toEqual({ x: 8, y: 300 });
+    expect(findFreePosition({ x: 1100, y: 300 }, size, [], visible)).toEqual({ x: 1200 - 8 - 220, y: 300 });
+    expect(findFreePosition({ x: 400, y: -30 }, size, [], visible)).toEqual({ x: 400, y: 8 });
+    expect(findFreePosition({ x: 400, y: 760 }, size, [], visible)).toEqual({ x: 400, y: 800 - 8 - 100 });
+  });
+
+  it('P2: beside an overlay, moves 8 clear of it to the nearer side that stays in view', () => {
+    const view = { x: 0, y: 0, width: 1000, height: 600 };
+    const minimap = { x: 800, y: 450, width: 180, height: 130 };
+    // Below and right of the minimap leave the view; above (78 up) is nearer than left (128 across).
+    const at = findFreePosition({ x: 700, y: 420 }, size, [], view, { overlays: [minimap] });
+    expect(at).toEqual({ x: 700, y: 450 - 8 - 100 });
+    expect(placementOverlaps(rectAt(at), minimap, 8)).toBe(false);
+    expect(inView(at, view)).toBe(true);
+  });
+
+  it('P3: a box wider than the view keeps its left 8 in', () => {
+    const wide = { width: 1300, height: 100 };
+    expect(findFreePosition({ x: 300, y: 200 }, wide, [], visible).x).toBe(8);
+    expect(findFreePosition({ x: -300, y: 200 }, wide, [], visible).x).toBe(8);
+  });
+
+  it('P4: on a grid, the point is snapped and then kept inside on the grid', () => {
+    const at = findFreePosition({ x: 1107, y: 93 }, size, [], visible, { grid: 20 });
+    expect(at).toEqual({ x: 960, y: 100 });
+    expect(inView(at)).toBe(true);
+    expect(findFreePosition({ x: -7, y: 3 }, size, [], visible, { grid: 20 })).toEqual({ x: 20, y: 20 });
+  });
+
+  it('P5: when the spot is taken, goes to the gap nearest the point, not the one nearest the middle of the view', () => {
+    // The bottom right of the view is taken, the middle and the top right are free; the point is beside the minimap.
+    const view = { x: 0, y: 0, width: 1376, height: 770 };
+    const minimap = { x: 1161, y: 609, width: 200, height: 150 };
+    const occupied = [{ x: 1000, y: 300, width: 376, height: 470 }, { x: 0, y: 0, width: 220, height: 100 }];
+    const at = findFreePosition({ x: 1130, y: 680 }, size, occupied, view, { overlays: [minimap] });
+    expect(occupied.some(rect => placementOverlaps(rectAt(at), rect))).toBe(false);
+    expect(placementOverlaps(rectAt(at), minimap, 8)).toBe(false);
+    expect(inView(at, view)).toBe(true);
+    // The point, moved clear of the minimap, is (1130, 501): the top-right gap is about 340 away, the middle 580.
+    expect(Math.hypot(at.x - 1130, at.y - 501)).toBeLessThan(400);
+  });
+
+  it('P6: with no view known, keeps the point', () => {
+    expect(findFreePosition({ x: -500, y: 2000 }, size, [], null)).toEqual({ x: -500, y: 2000 });
+  });
+});
+
 describe('the canvas placement reader', () => {
   afterEach(() => document.body.replaceChildren());
   function host(insets: { left?: number; right?: number } = {}): HTMLElement {
@@ -139,9 +191,10 @@ describe('the canvas placement reader', () => {
     });
 
     const overlays = reader.overlayRects!();
+    // Each with the 6 px a reveal counts as under it.
     expect(overlays).toEqual([
-      { x: 800, y: 450, width: 180, height: 130 },
-      { x: 10, y: 470, width: 30, height: 120 },
+      { x: 794, y: 444, width: 192, height: 142 },
+      { x: 4, y: 464, width: 42, height: 132 },
     ]);
     expect(reader.occupiedRects()).toEqual([]);
     // Three adds at the bottom right of the view keep clear of the minimap, and stay in view.

@@ -93,9 +93,22 @@ describe('a new node and the overlays of the view', () => {
     }
   });
 
-  it('asked for at a point, stays there even beside the minimap', () => {
+  const placed = (node: ReturnType<typeof createNodeFromMeta>) => ({ x: node.position[0], y: node.position[1], ...newNodeSize(node, trim) });
+  const inView = (rect: PlacementRect) => rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 1600 && rect.y + rect.height <= 1000;
+
+  it('asked for at a point beside the minimap, it moves just clear of it', () => {
     setCanvasPlacementReader(reader([]));
-    expect(createNodeFromMeta(trim, { position: { x: 900, y: 420 } }).position).toEqual([900, 420]);
+    const rect = placed(createNodeFromMeta(trim, { position: { x: 900, y: 420 } }));
+    expect(placementOverlaps(rect, minimap, 8), JSON.stringify(rect)).toBe(false);
+    expect(placementOverlaps(rect, minimap, 9), 'no further than it must').toBe(true);
+    expect(inView(rect)).toBe(true);
+  });
+
+  it('asked for at a point near the right edge, it moves in to lie whole in the view', () => {
+    setCanvasPlacementReader(reader([]));
+    const rect = placed(createNodeFromMeta(trim, { position: { x: 1550, y: 100 } }));
+    expect(rect).toMatchObject({ x: 1600 - 8 - rect.width, y: 100 });
+    expect(inView(rect)).toBe(true);
   });
 });
 
