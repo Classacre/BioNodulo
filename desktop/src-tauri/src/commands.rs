@@ -573,12 +573,23 @@ pub async fn check_for_update(app: AppHandle) -> Value {
     })
 }
 
-fn update_question(new_version: &str, current_version: &str) -> String {
-    format!(
+/// The question before an update. The Windows installer is per-machine, so
+/// Windows asks for administrator rights as the app closes, and the updater
+/// ends the app whether they are given or not: the person has to know before.
+fn update_question(new_version: &str, current_version: &str, asks_for_administrator: bool) -> String {
+    let mut question = format!(
         "Install BioNodulo {new_version}?\n\n\
          BioNodulo {current_version} closes and starts again as the new version. Workflows \
          that are running on this computer are stopped; workflows on the cloud keep running."
-    )
+    );
+    if asks_for_administrator {
+        question.push_str(&format!(
+            "\n\nWindows then asks for administrator rights. Without them nothing is installed \
+             and BioNodulo stays closed in version {current_version}; start it again from the \
+             Start menu."
+        ));
+    }
+    question
 }
 
 /// Which steps of a download the editor is told about: every whole percent
@@ -628,7 +639,7 @@ pub async fn request_update_install(app: AppHandle) -> Result<bool, String> {
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "No update is available.".to_string())?;
-        let question = update_question(&update.version, &app.package_info().version.to_string());
+        let question = update_question(&update.version, &app.package_info().version.to_string(), cfg!(windows));
         let installed = only_if_confirmed(
             confirm(&app, question, "Install and restart", "Not now"),
             install_update(&app, &update),
@@ -669,8 +680,11 @@ async fn install_update(app: &AppHandle, update: &tauri_plugin_updater::Update) 
 
     // The installer replaces files the backend has open. On Windows the
     // updater also ends this process itself as soon as the installer runs,
-    // without the exit handler that stops the backend.
-    app.state::<Supervisor>().stop().await?;
+    // without the exit handler that stops the backend, and without the page
+    // ever going away: so the editor first gets the same bounded save as
+    // closing the window (at most FLUSH_EVAL_WAIT plus FLUSH_SEND_WAIT, about
+    // 1.3 s) while its backend still runs, and then the backend stops.
+    save_then_stop(crate::main_window::let_editor_save(app), app.state::<Supervisor>().stop()).await?;
     if let Err(error) = update.install(package) {
         let failure = format!("Could not install the update: {error}");
         log::error!("[update] {failure}");
@@ -680,6 +694,15 @@ async fn install_update(app: &AppHandle, update: &tauri_plugin_updater::Update) 
         return Err(failure);
     }
     app.restart()
+}
+
+/// Let the page save, then stop what it saves to: in that order, always.
+async fn save_then_stop(
+    save: impl std::future::Future<Output = ()>,
+    stop: impl std::future::Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    save.await;
+    stop.await
 }
 
 /// Say something in a native message box over the main window.
@@ -761,7 +784,7 @@ mod tests {
 
     #[test]
     fn the_questions_say_what_is_about_to_be_lost() {
-        let update = update_question("0.2.0", "0.1.1-alpha.10");
+        let update = update_question("0.2.0", "0.1.1-alpha.10", false);
         assert!(update.starts_with("Install BioNodulo 0.2.0?"), "{update}");
         assert!(update.contains("BioNodulo 0.1.1-alpha.10 closes"), "{update}");
         assert!(update.contains("running on this computer are stopped"), "{update}");
@@ -771,6 +794,51 @@ mod tests {
         assert!(RESET_QUESTION.contains("cannot be undone"));
 
         assert!(OPEN_SETUP_QUESTION.contains("running on this computer are stopped"));
+    }
+
+    #[test]
+    fn the_update_question_names_the_administrator_prompt_on_windows() {
+        let update = update_question("0.2.0", "0.1.1-alpha.10", true);
+        assert!(update.starts_with("Install BioNodulo 0.2.0?"), "{update}");
+        assert!(update.contains("BioNodulo 0.1.1-alpha.10 closes"), "{update}");
+        assert!(update.contains("running on this computer are stopped"), "{update}");
+        assert!(update.contains("administrator"), "{update}");
+        assert!(
+            update.contains("Without them nothing is installed and BioNodulo stays closed in version 0.1.1-alpha.10"),
+            "{update}"
+        );
+        assert!(update.contains("start it again"), "{update}");
+
+        let elsewhere = update_question("0.2.0", "0.1.1-alpha.10", false);
+        assert!(!elsewhere.contains("administrator"), "{elsewhere}");
+    }
+
+    #[tokio::test]
+    async fn an_update_lets_the_editor_save_before_the_backend_stops() {
+        let order = std::sync::Mutex::new(Vec::new());
+        let save = async { order.lock().unwrap().push("save") };
+        let stop = async {
+            order.lock().unwrap().push("stop");
+            Ok(())
+        };
+        assert_eq!(save_then_stop(save, stop).await, Ok(()));
+        assert_eq!(*order.lock().unwrap(), ["save", "stop"]);
+
+        let failed = save_then_stop(async {}, async { Err::<(), _>("the backend would not stop".to_string()) });
+        assert_eq!(failed.await, Err("the backend would not stop".to_string()));
+    }
+
+    #[test]
+    fn install_update_saves_before_it_stops() {
+        let source = include_str!("commands.rs");
+        let start = source.find("async fn install_update(").expect("install_update is gone");
+        let end = start + source[start..].find("\n}\n").expect("install_update has no end");
+        let body = &source[start..end];
+        assert_eq!(body.matches("let_editor_save").count(), 1, "{body}");
+        assert_eq!(body.matches(".stop()").count(), 1, "{body}");
+        assert!(body.find("let_editor_save") < body.find(".stop()"), "{body}");
+        let direct_stop = ["Supervisor>()", ".stop().await"].concat();
+        assert!(!body.contains(&direct_stop), "{body}");
     }
 
     #[test]
