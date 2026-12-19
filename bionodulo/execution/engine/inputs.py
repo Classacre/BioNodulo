@@ -62,46 +62,73 @@ def file_parameter_names(node_class: Any) -> set[str]:
 
 
 def _path_values(value: Any) -> list[str]:
-    """The non-empty strings of *value*, addresses included.
+    """The non-empty path texts of *value*, at any depth of a list, addresses included.
 
     An address is checked like a path: an input node in ``local`` mode opens
     ``ab://../collab.db`` as the path it spells, while the place a real
     download address spells (``<workspace>/https:/host/...``) is never one of
     the app's files.
     """
-    values = value if isinstance(value, (list, tuple)) else [value]
-    return [item for item in values if isinstance(item, str) and item]
+    texts: list[str] = []
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (list, tuple)):
+            pending.extend(reversed(item))
+        elif isinstance(item, str) and item:
+            texts.append(item)
+    return texts
 
 
-def _places_of(workspace_dir: Path, value: str, resolved_by_engine: bool) -> list[Path]:
-    """The places a step may open for *value*: as counted from the workspace, and as handed to it.
+def _home_expanded(path: Path) -> Path:
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        return path
 
-    A file-typed input reaches the step through :func:`resolve_single_path`,
-    which falls back to the process's working directory when the value names
-    nothing in the workspace; that path is checked too when it differs.
+
+def _places_of(workspace_dir: Path, step_dir: Path, value: str, resolved_by_engine: bool) -> list[Path]:
+    """The places a step may open for *value*.
+
+    An input node counts a relative value from the workspace. A file-typed
+    input reaches the step through :func:`resolve_single_path`, which leaves
+    a value that names nothing in the workspace as it is or counts it from
+    the process's working directory. The step opens what it was handed from
+    that directory or, when it starts a tool, from its own folder, and the
+    shared node helpers first trim white space around the value and expand a
+    leading ``~``. Each of these readings is a place.
     """
-    target = Path(value)
-    if not target.is_absolute():
-        target = workspace_dir / target
-    places = [target]
+    texts = [value]
     if resolved_by_engine:
-        handed = Path(resolve_single_path(workspace_dir, value))
-        if handed != target:
-            places.append(handed)
-    return places
+        handed = resolve_single_path(workspace_dir, value)
+        texts += [handed, value.strip(), handed.strip()]
+    places: list[Path] = []
+    for text in dict.fromkeys(filter(None, texts)):
+        written = Path(text)
+        places.append(written if written.is_absolute() else workspace_dir / written)
+        if resolved_by_engine:
+            read = _home_expanded(written)
+            places.append(read)
+            if not read.is_absolute():
+                places.append(step_dir / read)
+    return list(dict.fromkeys(places))
 
 
-def refuse_app_files(workspace_dir: Path, node_class: Any, kwargs: dict[str, Any], settings: Any) -> None:
+def refuse_app_files(
+    workspace_dir: Path, node_class: Any, kwargs: dict[str, Any], settings: Any, step_dir: Path,
+) -> None:
     """Raise ValueError when a step input points at one of the app's own files.
 
     Checked are the file-typed inputs and the source aliases an input node
     keeps in ``SOURCE_KEYS`` (a STRING such as ``file_path``). A relative value
     counts from the workspace, as the input nodes read it, and a file-typed
-    one also as the path :func:`resolve_file_paths` hands the step. A folder
-    is refused when it holds one of those files: an input node copies the
-    whole folder into the step's own; every value is asked that, because a
-    spelling such as ``missing/..`` names no folder until it is resolved.
-    Empty values and values that cannot name a file are left to the step.
+    one also as the path :func:`resolve_file_paths` hands the step, read from
+    the app's working directory and from *step_dir*, the step's own folder. A
+    folder is refused when it holds one of those files, itself or through a
+    link below it: an input node copies the whole folder into the step's own;
+    every value is asked that, because a spelling such as ``missing/..``
+    names no folder until it is resolved. Empty values and values that
+    cannot name a file are left to the step.
     """
     file_params = file_parameter_names(node_class)
     names = file_params | set(getattr(node_class, "SOURCE_KEYS", ()) or ())
@@ -110,7 +137,7 @@ def refuse_app_files(workspace_dir: Path, node_class: Any, kwargs: dict[str, Any
         for name in sorted(names)
         if name in kwargs
         for value in _path_values(kwargs[name])
-        for place in _places_of(workspace_dir, value, name in file_params)
+        for place in _places_of(workspace_dir, step_dir, value, name in file_params)
     ]
     if not candidates:
         return

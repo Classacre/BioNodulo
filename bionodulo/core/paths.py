@@ -276,9 +276,10 @@ def app_file_check(settings: Any, *, root: Path | None = None) -> AppFileCheck:
     matches by its resolved place, without regard to case because macOS and
     Windows file systems are case-insensitive but keep the case a request
     spells, or by file identity, so a hard link to one of them or another
-    spelling Windows maps to the same file is caught too. A path that cannot
-    be resolved is not one of them: callers that must fail closed decide that
-    themselves.
+    spelling Windows maps to the same file is caught too. The identity is
+    asked for the resolved path and for the path as it was given (see
+    :func:`_opened_as`). A path that cannot be resolved is not one of them:
+    callers that must fail closed decide that themselves.
 
     A caller that has already stat()ed an existing path passes the result as
     *info*: the file's identity then decides on its own, without a resolve
@@ -291,52 +292,157 @@ def app_file_check(settings: Any, *, root: Path | None = None) -> AppFileCheck:
         if info is not None and info.st_ino:
             return (info.st_dev, info.st_ino) in identities
         target = _resolved_or_none(path)
-        return target is not None and is_resolved_app_file(target)
+        return target is not None and is_resolved_app_file(target, path)
 
     return is_app_file
 
 
+def _stat_or_none(path: str | Path) -> os.stat_result | None:
+    try:
+        return os.stat(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _opened_as(given: Path, target: Path) -> list[tuple[str, os.stat_result]]:
+    """What the system opens for a path: under its resolved form *target* and as it was *given*.
+
+    The two can be different files. Windows hands ``\\??\\C:\\x`` straight
+    to its object manager, wherever the process works, while ``resolve()`` reads
+    it as a path without a drive and answers another place; a step may open
+    either. One ``stat()`` when both are the same text.
+    """
+    texts = dict.fromkeys((os.fspath(target), os.fspath(given)))
+    return [(text, info) for text in texts if (info := _stat_or_none(text)) is not None]
+
+
 def _resolved_app_file_check(
     settings: Any, root: Path | None,
-) -> tuple[Callable[[Path], bool], set[tuple[int, int]]]:
-    """The match on a resolved path, and the identities of the app files that exist."""
+) -> tuple[Callable[[Path, Path], bool], set[tuple[int, int]]]:
+    """The match on a resolved path and the path it was given as, and the identities of the app files that exist."""
     places = _app_file_places(settings, root)
     keys = {_case_insensitive_key(app_file) for app_file in places}
     identities = {(info.st_dev, info.st_ino) for info in places.values() if info is not None and info.st_ino}
 
-    def is_app_file(target: Path) -> bool:
+    def is_app_file(target: Path, given: Path) -> bool:
         if _case_insensitive_key(target) in keys:
             return True
         if not identities:
             return False
-        try:
-            info = target.stat()
-        except (OSError, ValueError):
-            return False
-        return (info.st_dev, info.st_ino) in identities
+        return any((info.st_dev, info.st_ino) in identities for _text, info in _opened_as(given, target))
 
     return is_app_file, identities
+
+
+# Python reads a Windows junction as a folder, not as a symbolic link; only its
+# reparse tag tells them apart (the constant exists on Windows alone).
+_JUNCTION_TAG = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+
+
+def _leads_elsewhere(entry: os.DirEntry[str]) -> bool:
+    """Whether a folder entry is a symbolic link or a junction: what it holds lies in another place."""
+    if entry.is_symlink():
+        return True
+    # On Windows an entry's own stat() comes with the listing, without a system call.
+    return (
+        _JUNCTION_TAG is not None
+        and entry.is_dir(follow_symlinks=False)
+        and getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0) == _JUNCTION_TAG
+    )
 
 
 def app_file_holder_check(settings: Any, *, root: Path | None = None) -> Callable[[Path], Path | None]:
     """Build a lookup: which existing app file does a folder hold?
 
     Answers the first of the app's own files (as :func:`app_file_check` knows
-    them) that exists in the folder or anywhere below it, so a copy of the
-    folder would carry it along; None when there is none or the path cannot
-    be resolved.
+    them) that a copy of the folder would carry along; None when there is
+    none or the path cannot be resolved. A folder holds one when it is a
+    folder on the way to it, matched as :func:`app_file_check` matches a file:
+    by its resolved place or by file identity (of the resolved path and of
+    the path as given), so every spelling the system maps to that folder
+    counts (on Windows an extended-length or device prefix, a share of the
+    same disk, a volume name). It also holds one when a symbolic link, a
+    junction or a second name of the file (a hard link) anywhere below it
+    leads to one: the folder is listed for that, once per lookup however
+    often it is asked about, links are followed as a copy follows them, and
+    each file is looked at only while one of the app's files has a second
+    name.
     """
-    held = sorted(app_file for app_file, info in _app_file_places(settings, root).items() if info is not None)
-    parents = [(app_file, {_case_insensitive_key(parent) for parent in app_file.parents}) for app_file in held]
+    places = _app_file_places(settings, root)
+    held = sorted(app_file for app_file, info in places.items() if info is not None)
+    # Each app file that exists and every folder on the way to it, by place and by identity.
+    by_key: dict[str, Path] = {}
+    by_identity: dict[tuple[int, int], Path] = {}
+    for app_file in held:
+        for place in (app_file, *app_file.parents):
+            key = _case_insensitive_key(place)
+            if key in by_key:
+                continue
+            by_key[key] = app_file
+            info = places.get(place) or _stat_or_none(place)
+            if info is not None and info.st_ino:
+                by_identity.setdefault((info.st_dev, info.st_ino), app_file)
+    second_names = any(info is not None and info.st_nlink > 1 for info in places.values())
+    answers: dict[tuple[int, int], Path | None] = {}
+
+    def known(path: str, info: os.stat_result) -> Path | None:
+        """The app file that an existing *path* is or is on the way to."""
+        if info.st_ino:
+            return by_identity.get((info.st_dev, info.st_ino))
+        target = _resolved_or_none(Path(path))
+        return None if target is None else by_key.get(_case_insensitive_key(target))
+
+    def reached_below(folder: str, info: os.stat_result) -> Path | None:
+        seen = {(info.st_dev, info.st_ino)}
+        pending = [folder]
+        while pending:
+            try:
+                entries = os.scandir(pending.pop())
+            except OSError:
+                continue
+            with entries:
+                for entry in entries:
+                    try:
+                        link = _leads_elsewhere(entry)
+                        if not link and entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                            continue
+                        if not link and not second_names:
+                            continue
+                        reached = os.stat(entry.path)
+                    except OSError:
+                        continue
+                    found = known(entry.path, reached)
+                    if found is not None:
+                        return found
+                    identity = (reached.st_dev, reached.st_ino)
+                    # A linked folder is walked once; one without an identity
+                    # cannot be told from a loop and is not walked.
+                    if link and stat.S_ISDIR(reached.st_mode) and reached.st_ino and identity not in seen:
+                        seen.add(identity)
+                        pending.append(entry.path)
+        return None
 
     def held_in(folder: Path) -> Path | None:
         target = _resolved_or_none(folder)
         if target is None:
             return None
-        key = _case_insensitive_key(target)
-        for app_file, folders in parents:
-            if key in folders:
-                return app_file
+        found = by_key.get(_case_insensitive_key(target))
+        if found is not None:
+            return found
+        for place, info in _opened_as(folder, target):
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            # A folder is listed once, under whatever spellings it is asked about.
+            identity = (info.st_dev, info.st_ino)
+            if info.st_ino and identity in answers:
+                found = answers[identity]
+            else:
+                found = known(place, info) or reached_below(place, info)
+                if info.st_ino:
+                    answers[identity] = found
+            if found is not None:
+                return found
         return None
 
     return held_in
@@ -371,7 +477,7 @@ def sensitive_path_check(settings: Any, *, root: Path | None = None) -> Callable
         name = target.name.lower()
         if any(fnmatch.fnmatchcase(name, pattern) for pattern in _SECRET_NAME_PATTERNS):
             return True
-        return is_app_file(target)
+        return is_app_file(target, path)
 
     return is_sensitive
 
