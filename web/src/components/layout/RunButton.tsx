@@ -43,7 +43,7 @@ export interface RunButtonProps {
   modes?: readonly string[];
   /** What the person should know about those modes now (a queue mode that is paused, and why). */
   modesNote?: string | null;
-  /** How many problems would stop a run; shown as a warning mark when above 0. */
+  /** How many problems would stop a run; shown as a count on the button's corner when above 0. */
   blockedCount?: number;
 }
 
@@ -115,10 +115,7 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
           {stoppable ? t('topbar.stop') : t('topbar.run')}
         </span>
         {blocked && (
-          <span className="run-blocked-mark" aria-hidden>
-            <Icon name="warning" size={12} />
-            {blockedCount}
-          </span>
+          <span className="run-blocked-mark" aria-hidden>{blockedCount}</span>
         )}
         {progress && (
           <span className={`run-progress${progress.total > 0 ? '' : ' is-indeterminate'}`} aria-hidden>
