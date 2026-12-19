@@ -105,6 +105,17 @@ def directory_input_roles(node_type: str, node_class: Any) -> tuple[frozenset[st
     return written, read - written
 
 
+def writes_to_directory(name: str, written: Collection[str], read: Collection[str]) -> bool:
+    """Whether the folder a node is given under parameter *name* is one it writes to.
+
+    *written* and *read* are the roles of :func:`directory_input_roles`. The
+    cache key and the engine's check of a step's inputs ask this one rule.
+    """
+    if name in written:
+        return True
+    return name not in read and _names_written_directory(name)
+
+
 def _sampled_digest(path: str, size: int) -> str:
     """Hash *size* and the first, middle and last block of the file at *path*."""
     digest = hashlib.sha256()
@@ -450,9 +461,7 @@ class CacheStore:
                     _walk(f"{prefix}.{key}", item, directories)
 
         def _written(key: str) -> bool:
-            if key in written:
-                return True
-            return key not in read and _names_written_directory(key)
+            return writes_to_directory(key, written, read)
 
         for key, value in values.items():
             _walk(str(key), value, not _written(str(key)))

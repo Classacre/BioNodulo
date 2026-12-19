@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 import re
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from bionodulo.core.paths import app_file_check, app_file_holder_check
+from bionodulo.core.paths import WalkStopped, app_file_check, app_file_holder_check
+from bionodulo.execution.cache import directory_input_roles, writes_to_directory
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.node_policy import declared_input_types, node_class_for
+from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 
 # What an edge delivers when its source has no value for it.
@@ -61,23 +68,127 @@ def file_parameter_names(node_class: Any) -> set[str]:
     return file_params
 
 
-def _path_values(value: Any) -> list[str]:
-    """The non-empty path texts of *value*, at any depth of a list, addresses included.
+# Types whose value a node takes as text or a number, never as a place. Any
+# other type token counts as a place on purpose: a new type, a custom node's
+# own or a misspelt one is asked like a path (fail closed).
+_PLAIN_TYPES: frozenset[str] = frozenset(
+    {
+        "STRING", "INT", "FLOAT", "BOOLEAN", "STRING_LIST", "INT_LIST", "FLOAT_LIST", "BOOLEAN_LIST",
+        "TEXT", "CONTEXT", "LOOP_STATE",
+    }
+)
 
-    An address is checked like a path: an input node in ``local`` mode opens
-    ``ab://../collab.db`` as the path it spells, while the place a real
-    download address spells (``<workspace>/https:/host/...``) is never one of
-    the app's files.
+# A CWL File or Directory names the file inside the folder of its location
+# with these fields; they are names, never places of their own.
+_CWL_CLASSES = frozenset({"File", "Directory"})
+_CWL_NAME_FIELDS = frozenset({"basename", "nameroot", "nameext"})
+
+# What the nodes that take several paths in one text split it on: commas and
+# line breaks (the metabolomics nodes), commas (the GATK sidecar lists) and
+# semicolons and tabs (lists pasted from a table).
+_LIST_SEPARATORS = re.compile(r"[,;\r\n\t]")
+
+
+def _is_plain_name(value: Any) -> bool:
+    """Whether *value* is one name inside a folder: no separator, no drive, not ``.`` or ``..``."""
+    return (
+        isinstance(value, str)
+        and value not in ("", ".", "..")
+        and "/" not in value
+        and os.sep not in value
+        and Path(value).name == value
+    )
+
+
+def _address_paths(text: str) -> list[str]:
+    """The paths a ``file:`` address names, read the ways its readers read it.
+
+    The part after ``file:`` as written and unquoted (a reader that strips the
+    scheme), the unquoted path of the address and what
+    :func:`urllib.request.url2pathname` makes of it (what the input nodes and
+    ``pathlib`` open), and with a host other than ``localhost`` the host in
+    front: a drive (``file://C:/x``) as that drive, any other as a share or a
+    device (``file://server/share``, ``file://%3F/C%3A/x`` for ``\\\\?\\C:\\x``).
     """
-    texts: list[str] = []
-    pending = [value]
+    if text[:5].lower() != "file:":
+        return []
+    rest = text[5:]
+    paths = [rest, urllib.parse.unquote(rest)]
+    try:
+        address = urllib.parse.urlsplit(text)
+    except ValueError:
+        return [path for path in dict.fromkeys(paths) if path]
+    path = urllib.parse.unquote(address.path)
+    paths.append(path)
+    try:
+        paths.append(urllib.request.url2pathname(address.path))
+    except (OSError, ValueError):
+        pass
+    host = urllib.parse.unquote(address.netloc)
+    if host and host.lower() != "localhost":
+        is_drive = len(host) == 2 and host[0].isalpha() and host[1] in ":|"
+        paths.append(f"{host[0]}:{path}" if is_drive else f"//{host}{path}")
+    return [path for path in dict.fromkeys(paths) if path]
+
+
+def _texts(value: Any, *, split: bool) -> list[str]:
+    """Every text *value* holds, at any depth, each once.
+
+    A text is a ``str``, a path object or ``bytes``; lists, tuples, sets,
+    mapping keys and mapping values are walked, a text that starts like JSON
+    and parses to a list or a mapping is walked as well, and a ``file:``
+    address also gives the paths it names. With *split* a text that holds a
+    list separator also gives each piece, as the nodes that split such a text
+    open them. Nothing is bounded by count, depth or length, because a bound
+    lets a padded value through; a container that holds itself is walked
+    once.
+    """
+    texts: dict[str, None] = {}
+    # Each container walked so far, kept alive so that its id is not given to
+    # a new one (a parsed JSON text) while the walk goes on.
+    walked: dict[int, Any] = {}
+    pending: list[Any] = [value]
     while pending:
         item = pending.pop()
-        if isinstance(item, (list, tuple)):
-            pending.extend(reversed(item))
-        elif isinstance(item, str) and item:
-            texts.append(item)
-    return texts
+        if isinstance(item, Mapping):
+            if id(item) in walked:
+                continue
+            walked[id(item)] = item
+            kind = item.get("class")
+            cwl = isinstance(kind, str) and kind in _CWL_CLASSES
+            for key, field in item.items():
+                pending.append(key)
+                if not (cwl and key in _CWL_NAME_FIELDS and _is_plain_name(field)):
+                    pending.append(field)
+            continue
+        if isinstance(item, (list, tuple, set, frozenset)):
+            if id(item) not in walked:
+                walked[id(item)] = item
+                pending.extend(item)
+            continue
+        if isinstance(item, str):
+            text = item
+        elif isinstance(item, (bytes, os.PathLike)):
+            try:
+                text = os.fsdecode(os.fspath(item))
+            except (TypeError, ValueError):
+                continue
+        else:
+            continue
+        if not text or text in texts:
+            continue
+        texts[text] = None
+        if text.lstrip()[:1] in ("[", "{"):
+            try:
+                parsed = json.loads(text)
+            except (ValueError, RecursionError):
+                parsed = None
+            if isinstance(parsed, (list, dict)):
+                pending.append(parsed)
+        pending.extend(_address_paths(text))
+        if split and _LIST_SEPARATORS.search(text):
+            pending.extend(piece.strip() for piece in _LIST_SEPARATORS.split(text))
+    return list(texts)
 
 
 def _home_expanded(path: Path) -> Path:
@@ -87,74 +198,153 @@ def _home_expanded(path: Path) -> Path:
         return path
 
 
-def _places_of(workspace_dir: Path, step_dir: Path, value: str, resolved_by_engine: bool) -> list[Path]:
-    """The places a step may open for *value*.
+def _type_token(declaration: Any) -> Any:
+    return declaration[0] if isinstance(declaration, (list, tuple)) and declaration else declaration
 
-    An input node counts a relative value from the workspace. A file-typed
-    input reaches the step through :func:`resolve_single_path`, which leaves
-    a value that names nothing in the workspace as it is or counts it from
-    the process's working directory. The step opens what it was handed from
-    that directory or, when it starts a tool, from its own folder, and the
-    shared node helpers first trim white space around the value and expand a
-    leading ``~``. Each of these readings is a place.
+
+def _names_a_place(token: Any) -> bool:
+    """Whether a declared type token names a place: not a choice list and not a plain type.
+
+    A tuple is a union of types and names a place when a member does; an
+    empty one, and a token of any other kind, counts as one.
     """
-    texts = [value]
-    if resolved_by_engine:
-        handed = resolve_single_path(workspace_dir, value)
-        texts += [handed, value.strip(), handed.strip()]
-    places: list[Path] = []
-    for text in dict.fromkeys(filter(None, texts)):
-        written = Path(text)
-        places.append(written if written.is_absolute() else workspace_dir / written)
-        if resolved_by_engine:
-            read = _home_expanded(written)
-            places.append(read)
-            if not read.is_absolute():
-                places.append(step_dir / read)
-    return list(dict.fromkeys(places))
+    if isinstance(token, list):
+        return False
+    if isinstance(token, tuple):
+        return not token or any(_names_a_place(member) for member in token)
+    return not isinstance(token, str) or token.upper() not in _PLAIN_TYPES
+
+
+def _is_folder_type(token: Any) -> bool:
+    members = token if isinstance(token, tuple) else (token,)
+    return any(isinstance(member, str) and "DIR" in member.upper() for member in members)
+
+
+def _handed_on(workspace_dir: Path, text: str) -> str:
+    """The value :func:`resolve_file_paths` hands a step for *text*; *text* itself where it cannot resolve one."""
+    try:
+        return resolve_single_path(workspace_dir, text)
+    except (OSError, ValueError):
+        return text
+
+
+def step_input_places(
+    workspace_dir: Path, node_class: Any, kwargs: dict[str, Any], step_dir: Path, *, node_type: str = "",
+) -> list[tuple[str, Path, bool]]:
+    """The places a step's inputs name, each with its input and whether its folder is asked about too.
+
+    Every text of every input (see :func:`_texts`) is read the ways its
+    readers open it, each also trimmed and with a leading ``~`` expanded: from
+    the workspace, as written (an in-process node body opens a relative one
+    from the server's working folder) and from *step_dir* (a tool started in
+    the step's folder); a file-typed input also as the value
+    :func:`resolve_single_path` hands on, and the workflow of a class that
+    finds it with ``_resolve_workflow_path`` also from ``<workspace>/workflows``.
+    The caller asks of each place whether it is one of the app's own files.
+
+    The flag says the caller also asks whether the place is a folder that
+    holds one. It is set for every reading of a file-typed input, for the
+    reading the input nodes use (from the workspace) of every input of a
+    class with ``SOURCE_KEYS``, and for the readings as written and from the
+    step's folder of an input whose type names a place (any type that is not
+    plain text, a number or a choice list; a union with such a member; an
+    input the class does not declare), unless it is a folder the node writes
+    to by the cache's rule. The FILE-only places come first.
+    """
+    declared = declared_input_types(node_class)
+    tokens: dict[str, Any] = {}
+    for section in ("required", "optional", "hidden"):
+        for name, declaration in ((declared or {}).get(section) or {}).items():
+            tokens.setdefault(str(name), _type_token(declaration))
+    file_params = file_parameter_names(node_class)
+    reads_sources = bool(getattr(node_class, "SOURCE_KEYS", None))
+    finds_workflows = hasattr(node_class, "_resolve_workflow_path")
+    written, read = directory_input_roles(node_type, node_class)
+
+    places: dict[tuple[str, Path], bool] = {}
+    for name in sorted(kwargs, key=str):
+        key = str(name)
+        undeclared = key not in tokens
+        token = tokens.get(key)
+        handed = key in file_params
+        place_typed = undeclared or _names_a_place(token)
+        folder_like = undeclared or _is_folder_type(token)
+        place_folder = place_typed and not (folder_like and writes_to_directory(key, written, read))
+        workflow = key == "workflow_path" and finds_workflows
+        for text in _texts(kwargs[name], split=handed or reads_sources or place_typed):
+            bases = [text, _handed_on(workspace_dir, text)] if handed else [text]
+            variants = dict.fromkeys(variant for base in bases for variant in (base, base.strip()) if variant)
+            for variant in variants:
+                spellings = [variant]
+                if variant.startswith("~"):
+                    spellings.append(os.fspath(_home_expanded(Path(variant))))
+                for spelled in spellings:
+                    given = Path(spelled)
+                    readings = [
+                        (workspace_dir / given, handed or reads_sources),
+                        (given, handed or place_folder),
+                        (step_dir / given, handed or place_folder),
+                    ]
+                    if workflow:
+                        readings.append((workspace_dir / "workflows" / given, False))
+                        if not spelled.endswith(".json"):
+                            readings.append((workspace_dir / "workflows" / f"{spelled}.json", False))
+                    for place, folder in readings:
+                        places[(key, place)] = places.get((key, place), False) or folder
+    ordered = sorted(places.items(), key=lambda entry: entry[1])
+    return [(name, place, folder) for (name, place), folder in ordered]
+
+
+def _refusal(name: str, found: Path) -> ValueError:
+    return ValueError(
+        f"Step input '{name}' points at {found.name}, a file BioNodulo keeps its own collaboration, "
+        "audit or settings data in; it cannot be a workflow input. Pick another file, or copy what "
+        "you need into a sub-folder first."
+    )
 
 
 def refuse_app_files(
-    workspace_dir: Path, node_class: Any, kwargs: dict[str, Any], settings: Any, step_dir: Path,
+    workspace_dir: Path,
+    node_class: Any,
+    kwargs: dict[str, Any],
+    settings: Any,
+    step_dir: Path,
+    *,
+    node_type: str = "",
+    stop: Callable[[], bool] | None = None,
 ) -> None:
-    """Raise ValueError when a step input points at one of the app's own files.
+    """Raise ValueError when a step input reaches one of the app's own files.
 
-    Checked are the file-typed inputs and the source aliases an input node
-    keeps in ``SOURCE_KEYS`` (a STRING such as ``file_path``). A relative value
-    counts from the workspace, as the input nodes read it, and a file-typed
-    one also as the path :func:`resolve_file_paths` hands the step, read from
-    the app's working directory and from *step_dir*, the step's own folder. A
-    folder is refused when it holds one of those files, itself or through a
-    link below it: an input node copies the whole folder into the step's own;
-    every value is asked that, because a spelling such as ``missing/..``
-    names no folder until it is resolved. Empty values and values that
-    cannot name a file are left to the step.
+    Every place :func:`step_input_places` finds in *kwargs* is asked whether
+    it is one of them (by place or by file identity, see
+    :func:`~bionodulo.core.paths.app_file_check`), all of them before any
+    folder is listed; then each place it marks is asked whether it is a
+    folder that holds one, itself or through a link below it (see
+    :func:`~bionodulo.core.paths.app_file_holder_check`). *step_dir* is the
+    step's own folder and *node_type* its registry type, which decides with
+    the class which folder inputs the node writes to. The folder walk asks
+    *stop* before each folder it lists; when it answers True the step ends
+    with :class:`NodeCancelledError`. Empty values and texts that cannot
+    name a file are left to the step.
     """
-    file_params = file_parameter_names(node_class)
-    names = file_params | set(getattr(node_class, "SOURCE_KEYS", ()) or ())
-    candidates = [
-        (name, place)
-        for name in sorted(names)
-        if name in kwargs
-        for value in _path_values(kwargs[name])
-        for place in _places_of(workspace_dir, step_dir, value, name in file_params)
-    ]
-    if not candidates:
+    places = step_input_places(workspace_dir, node_class, kwargs, step_dir, node_type=node_type)
+    if not places:
         return
     is_app_file = app_file_check(settings, root=workspace_dir)
-    held_in = None
-    for name, target in candidates:
-        found: Path | None = target if is_app_file(target) else None
-        if found is None:
-            if held_in is None:
-                held_in = app_file_holder_check(settings, root=workspace_dir)
-            found = held_in(target)
+    for name, place, _folder in places:
+        if is_app_file(place):
+            raise _refusal(name, place)
+    folders = [(name, place) for name, place, folder in places if folder]
+    if not folders:
+        return
+    held_in = app_file_holder_check(settings, root=workspace_dir, stop=stop)
+    for name, place in folders:
+        try:
+            found = held_in(place)
+        except WalkStopped as exc:
+            raise NodeCancelledError(f"Step input '{name}' was not checked: the run was cancelled") from exc
         if found is not None:
-            raise ValueError(
-                f"Step input '{name}' points at {found.name}, a file BioNodulo keeps its own collaboration, "
-                "audit or settings data in; it cannot be a workflow input. Pick another file, or copy what "
-                "you need into a sub-folder first."
-            )
+            raise _refusal(name, found)
 
 
 def resolve_file_paths(
