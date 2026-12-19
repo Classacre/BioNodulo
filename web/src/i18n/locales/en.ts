@@ -1250,7 +1250,7 @@ const en = {
   },
   localSave: {
     failedTitle: 'Your workflows could not be saved in this browser',
-    failedMessage: 'The browser refused to store them (its storage is full or switched off). Removing workflows you no longer need from Recently closed (File menu) makes room. Until then, save a copy (Ctrl+S) of each marked tab before closing this window to keep it.',
+    failedMessage: 'Save a copy (Ctrl+S) of each marked tab before you close this window to keep it. The browser refused to store your workflows (its storage is full or switched off); removing workflows you no longer need from Recently closed (File menu) makes room.',
   },
   localDrafts: {
     offerTitle: 'Workflows from before you signed in',
