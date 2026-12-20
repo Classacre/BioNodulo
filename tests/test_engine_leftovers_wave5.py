@@ -19,6 +19,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from bionodulo.environments.pixi import get_pixi_path
 from bionodulo.execution import run_store as run_store_module
 from bionodulo.execution import subprocess_runner
 from bionodulo.execution.executor import ExecutionContext
+from bionodulo.execution.posix_shell import posix_shell_program, posix_shell_script
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
 
@@ -393,6 +395,13 @@ AWKWARD_COMMAND = "printf '%s\\n' \"a b\" 'c&d' %PATH% '^x' > out.txt && echo do
 
 
 @pytest.fixture
+def _shell_found_afresh() -> Iterator[None]:
+    posix_shell_program.cache_clear()
+    yield
+    posix_shell_program.cache_clear()
+
+
+@pytest.fixture
 def _a_persons_computer(monkeypatch: pytest.MonkeyPatch) -> None:
     # The agent shell of this machine sets the switch; a person's computer usually does not.
     for key in [key for key in os.environ if key.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH"]:
@@ -409,7 +418,7 @@ def _context(tmp_path: Path, env_prefix: list[str]) -> ExecutionContext:
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("_a_persons_computer")
+@pytest.mark.usefixtures("_a_persons_computer", "_shell_found_afresh")
 async def test_a_shell_command_reaches_the_environments_bash_as_written(tmp_path: Path) -> None:
     # A stand-in for pixi that prints the arguments it was given; its folder has a blank, as a user folder can.
     folder = tmp_path / "pixi home"
@@ -422,36 +431,67 @@ async def test_a_shell_command_reaches_the_environments_bash_as_written(tmp_path
 
     result = await context.run_command(AWKWARD_COMMAND)
 
-    assert json.loads(result["stdout"]) == [*prefix[2:], "bash", "-c", AWKWARD_COMMAND]
+    argv = json.loads(result["stdout"])
+    assert argv == [*prefix[2:], posix_shell_program(), "-c", posix_shell_script(AWKWARD_COMMAND)]
     assert not (context.node_dir / "out.txt").exists()
+    if os.name == "nt":
+        shell = Path(argv[-3])
+        system_root = os.path.normcase(os.environ.get("SYSTEMROOT", r"C:\Windows"))
+        assert shell.is_absolute() and shell.is_file() and shell.name.lower() == "bash.exe"
+        assert not os.path.normcase(str(shell)).startswith(system_root + os.sep)
+        assert "windowsapps" not in str(shell).lower()
+        assert argv[-1].endswith("\n" + AWKWARD_COMMAND)
+    else:
+        assert argv[-3:] == ["bash", "-c", AWKWARD_COMMAND]
 
 
-def _bash_of_this_machine() -> str | None:
-    found = shutil.which("bash")
-    # System32\bash.exe starts WSL, not a bash of this machine.
-    return None if found is None or "system32" in found.lower() else found
+def _git_cmd_folder() -> Path | None:
+    git = shutil.which("git")
+    if git is None:
+        return None
+    return next((folder / "cmd" for folder in Path(git).parents if (folder / "cmd" / "git.exe").is_file()), None)
 
 
 @windows_only
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("_a_persons_computer")
+@pytest.mark.usefixtures("_a_persons_computer", "_shell_found_afresh")
 async def test_a_shell_command_runs_inside_a_real_pixi_environment_on_windows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pixi = get_pixi_path()
-    bash = _bash_of_this_machine()
-    if pixi is None or bash is None:
-        pytest.skip("needs pixi and a bash of this machine (Git Bash)")
-    monkeypatch.setenv("PATH", os.pathsep.join([str(Path(bash).parent), os.environ.get("PATH", "")]))
+    git_cmd = _git_cmd_folder()
+    if pixi is None or git_cmd is None:
+        pytest.skip("needs pixi and Git for Windows")
+    # What a default Git for Windows install gives a backend started from the desktop: the System32 bash, which
+    # starts WSL, comes first, and neither Git\bin nor Git\usr\bin is on PATH.
+    system_root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    monkeypatch.setenv("PATH", os.pathsep.join([os.path.join(system_root, "System32"), system_root, str(git_cmd)]))
+    for key in [key for key in os.environ if key.upper() == "MSYSTEM"]:
+        monkeypatch.delenv(key)
+    posix_shell_program.cache_clear()
     manifest = tmp_path / "env" / "pixi.toml"
     manifest.parent.mkdir()
     manifest.write_text('[workspace]\nname = "quoting"\nchannels = []\nplatforms = ["win-64"]\n', encoding="utf-8")
+    environment = manifest.parent / ".pixi" / "envs" / "default"
     context = _context(tmp_path, [str(pixi), "run", "--manifest-path", str(manifest), "--"])
+    which_shell = 'printf "%s\\n" "$MSYSTEM|$(uname -s)|${CONDA_PREFIX:-}|${PATH%%:*}|$(command -v uname)" > shell.txt'
 
-    result = await context.run_command(AWKWARD_COMMAND)
+    result = await context.run_command(f"{AWKWARD_COMMAND}\n{which_shell}")
 
     assert result["stdout"].strip() == "done"
     assert (context.node_dir / "out.txt").read_text(encoding="utf-8").splitlines() == ["a b", "c&d", "%PATH%", "^x"]
+    shown = (context.node_dir / "shell.txt").read_text(encoding="utf-8").strip()
+    print(f"shell: {posix_shell_program()}\nMSYSTEM|uname -s|CONDA_PREFIX|first PATH entry|uname: {shown}")
+    msystem, system, conda_prefix, first_on_path, uname = shown.split("|")
+    inside = subprocess.run(
+        [posix_shell_program(), "-c", 'cygpath -u "$1"', "_", str(environment)],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert msystem
+    assert system.startswith(("MINGW", "MSYS"))
+    assert conda_prefix and Path(conda_prefix) == environment
+    assert f"{first_on_path.lower()}/".startswith(f"{inside.lower()}/")
+    assert uname == "/usr/bin/uname"
 
 
 @windows_only
