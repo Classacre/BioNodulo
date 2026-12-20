@@ -1,18 +1,26 @@
 """A step never runs on the app's own stores or settings file.
 
-A file input (by its declared type or an input node's source alias) that
-points at one of them, or a folder input that holds one, fails the step
-before its ``run()`` with a message naming the file. Files of the same names
-in a sub-folder are the person's and run as before.
+Every text a step's inputs hold, at any depth and in any shape (a list, a
+mapping's keys and values, JSON text, a ``file:`` address, a path object, the
+pieces of a list written as one text), is asked whether it is one of them,
+under every reading a reader uses: from the workspace, from the server's
+working folder, from the step's own folder, trimmed and with ``~`` expanded.
+An input that names a place (a file type, an input node's input, any type
+that is not plain text or a number, an input the class does not declare) is
+also asked whether its folder holds one. A hit fails the step before its
+``run()`` with a message naming the input and the file. Files of the same
+names in a sub-folder are the person's and run as before.
 
 The second half of this file is the whole rule as one table: every way to
 spell a store or a folder that holds one, asked of the predicates in
 bionodulo/core/paths.py and run through the engine, with the counter-cases
-that must keep running.
+that must keep running; then every shape a value can take in a step's inputs,
+crossed with that table.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import sys
@@ -27,9 +35,13 @@ from typing import Any
 import pytest
 
 from bionodulo.core.paths import app_file_check, app_file_holder_check, is_sensitive_workspace_path
+from bionodulo.execution.engine import inputs as engine_inputs
 from bionodulo.execution.engine import node_runner
-from bionodulo.execution.engine.inputs import file_parameter_names
+from bionodulo.execution.engine.inputs import file_parameter_names, with_defaults
+from bionodulo.execution.engine.node_policy import declared_hidden_inputs, without_run_plumbing
 from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.nodes.builtin.input_family.cwl_file import CwlFileInputNode
+from bionodulo.nodes.builtin.workflow_enhancement_family.sub_workflow import SubWorkflowNode
 
 REFUSAL = "BioNodulo keeps its own"
 WINDOWS = sys.platform == "win32"
@@ -65,8 +77,64 @@ class TakesFolder:
         return {"outputs": {"out": "ran"}}
 
 
+class TakesPlaces:
+    """A tool node with one input of each kind the rule tells apart; no input node."""
+
+    RETURN_NAMES = ("out",)
+    calls: list[dict[str, Any]] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {
+            "required": {},
+            "optional": {
+                "text": ("STRING", {}),
+                "table": ("TSV", {}),
+                "folder": ("DIRECTORY", {}),
+                "files": ("FILE_LIST", {}),
+                "anything": ("ANY", {}),
+                "settings": ("JSON", {}),
+                "odd": ("NO_SUCH_TYPE", {}),
+                # A folder the node writes to, by the cache's name rule.
+                "work_dir": ("DIRECTORY", {}),
+                "index": (("FASTA", "INDEX_DIR"), {}),
+            },
+            "hidden": {},
+        }
+
+    def run(self, context: Any, **kwargs: Any) -> dict[str, Any]:
+        TakesPlaces.calls.append(kwargs)
+        return {"outputs": {"out": "ran"}}
+
+
+class HandsOn:
+    """An earlier step that hands a value on to the next one.
+
+    The value arrives as the hex digits of its UTF-8 text, so that this
+    step's own input names no place and the check meets the value only where
+    the next step receives it.
+    """
+
+    RETURN_NAMES = ("out",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {"give": ("STRING", {}), "as_path": ("BOOLEAN", {})}, "hidden": {}}
+
+    def run(self, context: Any, give: str = "", as_path: bool = False, **_: Any) -> dict[str, Any]:
+        value = bytes.fromhex(give).decode("utf-8", "surrogatepass")
+        return {"outputs": {"out": Path(value) if as_path else value}}
+
+
 class Registry:
-    CLASSES = {"takes_file": TakesFile, "takes_folder": TakesFolder}
+    CLASSES: dict[str, type] = {
+        "takes_file": TakesFile,
+        "takes_folder": TakesFolder,
+        "takes_places": TakesPlaces,
+        "hands_on": HandsOn,
+        "cwl_file_input": CwlFileInputNode,
+        "sub_workflow": SubWorkflowNode,
+    }
 
     def get(self, node_type: str) -> type | None:
         return self.CLASSES.get(node_type)
@@ -90,6 +158,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     TakesFile.calls = []
     TakesFile.folders = []
     TakesFolder.calls = []
+    TakesPlaces.calls = []
     return root
 
 
@@ -307,9 +376,9 @@ async def test_the_check_runs_off_the_event_loop(workspace: Path, monkeypatch: p
     threads: list[int] = []
     real = node_runner.refuse_app_files
 
-    def recording(*args: Any) -> None:
+    def recording(*args: Any, **kwargs: Any) -> None:
         threads.append(threading.get_ident())
-        real(*args)
+        real(*args, **kwargs)
 
     monkeypatch.setattr(node_runner, "refuse_app_files", recording)
 
@@ -759,8 +828,23 @@ def _bound(spellings: list[tuple[str, Spelling]], tail: str) -> list[Case]:
 
 BOTH = EVERYWHERE + (ON_WINDOWS if WINDOWS else [])
 
+# File addresses that no reading of them as a path opens: the engine finds the
+# store through the path the address names (url2pathname, as a reader of
+# addresses does).
+ADDRESSES: list[tuple[str, Spelling]] = (
+    [
+        ("a file: address without a slash", _file_address("file:")),
+        ("a file: address with a bar for the drive", _file_address_with_a_bar),
+    ]
+    if WINDOWS
+    else [
+        ("a file: address, three slashes", _file_address("file://")),
+        ("a file: address, one slash", _file_address("file:")),
+    ]
+)
+
 FILE_REFUSED: list[Case] = [
-    *_bound(BOTH, STORE_TAIL),
+    *_bound(BOTH + ADDRESSES, STORE_TAIL),
     ("a second name of the store, in another folder", _a_second_name_of_the_store),
     *(
         [
@@ -773,7 +857,7 @@ FILE_REFUSED: list[Case] = [
 ]
 
 FOLDER_REFUSED: list[Case] = [
-    *_bound(BOTH, FOLDER_TAIL),
+    *_bound(BOTH + ADDRESSES, FOLDER_TAIL),
     ("the parent folder of the workspace", lambda s: str(s.ws.parent)),
     ("the parent folder, relative", lambda s: ".."),
     ("the root of the drive", lambda s: s.ws.anchor),
@@ -862,27 +946,17 @@ FOLDER_ALLOWED: list[Case] = [
 FILE_NAMES_NOTHING: list[Case] = (
     [
         ("a stream named $DATA", lambda s: s.target(STORE_TAIL) + ":$DATA"),
-        ("a file: address without a slash", partial(_file_address("file:"), tail=STORE_TAIL)),
-        ("a file: address with a bar for the drive", partial(_file_address_with_a_bar, tail=STORE_TAIL)),
     ]
     if WINDOWS
-    else [
-        ("a file: address, three slashes", partial(_file_address("file://"), tail=STORE_TAIL)),
-        ("a file: address, one slash", partial(_file_address("file:"), tail=STORE_TAIL)),
-    ]
+    else []
 )
 
 FOLDER_NAMES_NOTHING: list[Case] = (
     [
         ("the folder's data stream", lambda s: s.target("::$DATA")),
-        ("a file: address without a slash", partial(_file_address("file:"), tail=FOLDER_TAIL)),
-        ("a file: address with a bar for the drive", partial(_file_address_with_a_bar, tail=FOLDER_TAIL)),
     ]
     if WINDOWS
-    else [
-        ("a file: address, three slashes", partial(_file_address("file://"), tail=FOLDER_TAIL)),
-        ("a file: address, one slash", partial(_file_address("file:"), tail=FOLDER_TAIL)),
-    ]
+    else []
 )
 
 
@@ -896,15 +970,25 @@ def _place(s: Scene, value: str) -> Path:
     return place if place.is_absolute() else s.ws / place
 
 
+def _places(s: Scene, value: str) -> list[Path]:
+    """:func:`_place`, and for a ``file:`` address also the places of the paths it names, as the engine reads it."""
+    named = engine_inputs._address_paths(value) if value[:5].lower() == "file:" else []
+    return [_place(s, text) for text in (value, *named)]
+
+
 def _is_app_file(s: Scene, value: str) -> bool:
     settings = SimpleNamespace(project_root=s.ws)
-    by_check = app_file_check(settings, root=s.ws)(_place(s, value))
-    assert is_sensitive_workspace_path(_place(s, value), settings) is by_check, value
-    return by_check
+    is_app_file = app_file_check(settings, root=s.ws)
+    answers = []
+    for place in _places(s, value):
+        answers.append(is_app_file(place))
+        assert is_sensitive_workspace_path(place, settings) is answers[-1], (value, place)
+    return any(answers)
 
 
 def _holds_an_app_file(s: Scene, value: str) -> bool:
-    return app_file_holder_check(SimpleNamespace(project_root=s.ws), root=s.ws)(_place(s, value)) is not None
+    held_in = app_file_holder_check(SimpleNamespace(project_root=s.ws), root=s.ws)
+    return any(held_in(place) is not None for place in _places(s, value))
 
 
 def _as_an_input_node_opens_it(s: Scene, value: str) -> Path:
@@ -1016,3 +1100,451 @@ def test_a_folder_spelling_that_is_let_through_lists_nothing(scene: Scene, spell
 
     with pytest.raises(OSError):
         os.listdir(opened)
+
+
+# Every shape a value can take in a step's inputs, crossed with the table.
+#
+# A shape puts a row's value somewhere in a step's inputs: under an input of
+# a given kind, inside a list, a mapping or JSON text, as a path object, among
+# the pieces of a list written as one text, handed on by an earlier step, as
+# a secondary file of a CWL input or as the workflow of a Sub-workflow. The
+# FILE shapes are crossed with the rows of the file rule, the FOLDER shapes
+# with the rows of the folder rule.
+
+
+@dataclass(frozen=True)
+class Shape:
+    name: str
+    node_type: str
+    input: str
+    put: Callable[[Any], Any] = lambda value: value
+    params: dict[str, Any] = field(default_factory=dict)
+    # Handed on by a HandsOn step through an edge, as text or as a path object.
+    handed_on: bool = False
+    as_path: bool = False
+
+    def received(self, value: str) -> Any:
+        """The value of :attr:`input` as the step receives it."""
+        if self.handed_on:
+            return Path(value) if self.as_path else value
+        return self.put(value)
+
+    def workflow(self, value: str) -> dict[str, Any]:
+        if not self.handed_on:
+            params = {**self.params, self.input: self.put(value)}
+            return {"nodes": [{"id": "step", "type": self.node_type, "params": params, "outputs": {"out": {}}}], "edges": []}
+        give = {"give": value.encode("utf-8", "surrogatepass").hex(), "as_path": self.as_path}
+        return {
+            "nodes": [
+                {"id": "give", "type": "hands_on", "params": give, "outputs": {"out": {}}},
+                {"id": "step", "type": self.node_type, "params": dict(self.params), "outputs": {"out": {}}},
+            ],
+            "edges": [{"source": "give", "source_output": "out", "target": "step", "target_input": self.input}],
+        }
+
+
+def _as_uri(value: str) -> Any:
+    path = Path(value)
+    if not path.is_absolute():
+        pytest.skip(f"{value!r} is not absolute, so it has no file: address")
+    try:
+        return [{"class": "File", "location": path.as_uri()}]
+    except ValueError as exc:
+        pytest.skip(f"pathlib gives {value!r} no file: address ({exc})")
+
+
+def _secondary_file(value: str) -> list[dict[str, str]]:
+    return [{"class": "File", "path": value}]
+
+
+FILE_SHAPES: list[Shape] = [
+    Shape("a text input", "takes_places", "text"),
+    Shape("a table input", "takes_places", "table"),
+    Shape("a table input, after a comma", "takes_places", "table", lambda v: "data/reads.tsv," + v),
+    Shape("a table input, on a second line", "takes_places", "table", lambda v: "data/reads.tsv\n" + v),
+    Shape("an input of several types", "takes_places", "index"),
+    Shape("a folder input", "takes_places", "folder"),
+    Shape("a file list", "takes_places", "files", lambda v: ["data/reads.fq", v]),
+    Shape("nested lists", "takes_places", "anything", lambda v: [["x"], [[v]]]),
+    Shape("nested mappings", "takes_places", "anything", lambda v: {"a": {"b": v}}),
+    Shape("a mapping key", "takes_places", "anything", lambda v: {v: 1}),
+    Shape("a set", "takes_places", "anything", lambda v: {"x", v}),
+    Shape("bytes", "takes_places", "anything", os.fsencode),
+    Shape("JSON text", "takes_places", "settings", lambda v: json.dumps(_secondary_file(v))),
+    Shape(
+        "a CWL listing", "takes_places", "settings",
+        lambda v: [{"class": "Directory", "listing": [{"class": "File", "location": v}]}],
+    ),
+    Shape("a file: location", "takes_places", "settings", _as_uri),
+    Shape("a type no node declares", "takes_places", "odd"),
+    Shape("a file input, as a path object", "takes_file", "file", Path),
+    Shape("a text input, as a path object", "takes_places", "text", Path),
+    Shape("handed on as text", "takes_places", "text", handed_on=True),
+    Shape("handed on as a path object", "takes_places", "text", handed_on=True, as_path=True),
+    Shape("a CWL secondary file", "cwl_file_input", "secondary_files", _secondary_file, {"file": "data/reads.fq"}),
+    Shape(
+        "a CWL secondary file, as JSON text", "cwl_file_input", "secondary_files",
+        lambda v: json.dumps(_secondary_file(v)), {"file": "data/reads.fq"},
+    ),
+    Shape("a sub-workflow", "sub_workflow", "workflow_path"),
+]
+
+FOLDER_SHAPES: list[Shape] = [
+    Shape("a table input", "takes_places", "table"),
+    Shape("a folder input", "takes_places", "folder"),
+    Shape("a folder input, after a semicolon", "takes_places", "folder", lambda v: "data;" + v),
+    Shape("an input of several types", "takes_places", "index"),
+    Shape("a file list", "takes_places", "files", lambda v: ["data/reads.fq", v]),
+    Shape("nested lists", "takes_places", "anything", lambda v: [["x"], [[v]]]),
+    Shape("nested mappings", "takes_places", "anything", lambda v: {"a": {"b": v}}),
+    Shape(
+        "a CWL listing", "takes_places", "settings",
+        lambda v: [{"class": "Directory", "listing": [{"class": "File", "location": v}]}],
+    ),
+    Shape("a type no node declares", "takes_places", "odd"),
+    Shape("a folder input, as a path object", "takes_places", "folder", Path),
+    Shape("handed on to a folder input", "takes_places", "folder", handed_on=True),
+]
+
+
+def _shapes(shapes: list[Shape]) -> list[Any]:
+    return [pytest.param(shape, id=shape.name) for shape in shapes]
+
+
+def _step_folder(s: Scene) -> Path:
+    """The stand-in step's own folder: <workspace>/runs/<run id>/<node id>."""
+    return s.ws / "runs" / "run" / "step"
+
+
+def _from_the_step_folder(value: str) -> str:
+    """A value without a root, spelled from the step's folder: there a tool the input reaches opens it."""
+    if Path(value).root or value[:5].lower() == "file:":
+        return value
+    drive, rest = os.path.splitdrive(value)
+    return f"{drive}../../../{rest}"
+
+
+def _step_kwargs(node_class: type, node: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any]:
+    """What the engine asks the check about: the values a step's run() receives."""
+    params = with_defaults(node, inputs, node_class)
+    hidden = declared_hidden_inputs(node_class)
+    return without_run_plumbing(
+        node_class, {key: value for key, value in params.items() if not str(key).startswith("_") or key in hidden}
+    )
+
+
+def _refused_by_the_predicates(s: Scene, node_type: str, kwargs: dict[str, Any]) -> bool:
+    node_class = Registry.CLASSES[node_type]
+    places = engine_inputs.step_input_places(s.ws, node_class, kwargs, _step_folder(s), node_type=node_type)
+    settings = SimpleNamespace(project_root=s.ws)
+    is_app_file = app_file_check(settings, root=s.ws)
+    held_in = app_file_holder_check(settings, root=s.ws)
+    return any(is_app_file(place) for _name, place, _folder in places) or any(
+        held_in(place) is not None for _name, place, folder in places if folder
+    )
+
+
+def _shape_refused_by_the_predicates(s: Scene, shape: Shape, value: str) -> bool:
+    node = {"type": shape.node_type, "params": {**shape.params, shape.input: shape.received(value)}}
+    return _refused_by_the_predicates(s, shape.node_type, _step_kwargs(Registry.CLASSES[shape.node_type], node, {}))
+
+
+async def _run_workflow(s: Scene, workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    # Forced: a path object makes no cache key, and a replayed step would not be checked.
+    result = await _executor(s.ws).execute(
+        "run", workflow, force=True, options={"embed_provenance": False}, emit=lambda *_: None,
+    )
+    return result["node_results"]
+
+
+def _files_in(folder: Path) -> list[Path]:
+    return [path for path in folder.rglob("*") if path.is_file()] if folder.is_dir() else []
+
+
+async def _assert_the_engine_refuses(s: Scene, shape: Shape, value: str) -> None:
+    results = await _run_workflow(s, shape.workflow(value))
+    outcome = results["step"]
+    assert outcome["status"] == "failed", (value, outcome)
+    assert REFUSAL in outcome["error"], outcome["error"]
+    assert f"'{shape.input}'" in outcome["error"], outcome["error"]
+    assert TakesPlaces.calls == [] and TakesFile.calls == []
+    # The real input nodes copy nothing and Sub-workflow prepares nothing.
+    assert _files_in(_step_folder(s)) == []
+    if shape.handed_on:
+        assert results["give"]["status"] == "completed"
+
+
+async def _assert_the_engine_runs(s: Scene, shape: Shape, value: str) -> None:
+    results = await _run_workflow(s, shape.workflow(value))
+    assert results["step"]["status"] == "completed", (value, results["step"])
+    if shape.node_type == "takes_places":
+        assert len(TakesPlaces.calls) == 1
+
+
+@pytest.fixture()
+def elsewhere(scene: Scene, tmp_path: Path) -> Path:
+    """A working folder for the server that neither holds nor lies in the workspace."""
+    folder = tmp_path / "elsewhere"
+    folder.mkdir()
+    scene.chdir(folder)
+    return folder
+
+
+@pytest.mark.parametrize("spelled", _cases(FILE_REFUSED))
+@pytest.mark.parametrize("shape", _shapes(FILE_SHAPES))
+def test_the_predicates_refuse_a_store_in_every_shape(
+    scene: Scene, elsewhere: Path, shape: Shape, spelled: Callable[[Scene], str],
+) -> None:
+    value = spelled(scene)
+
+    assert _shape_refused_by_the_predicates(scene, shape, value), value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelled", _cases(FILE_REFUSED))
+@pytest.mark.parametrize("shape", _shapes(FILE_SHAPES))
+async def test_a_step_is_refused_a_store_in_every_shape(
+    scene: Scene, elsewhere: Path, shape: Shape, spelled: Callable[[Scene], str],
+) -> None:
+    await _assert_the_engine_refuses(scene, shape, spelled(scene))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelled", _cases(FILE_ALLOWED))
+@pytest.mark.parametrize("shape", _shapes([shape for shape in FILE_SHAPES if shape.node_type != "sub_workflow"]))
+async def test_a_persons_file_runs_in_every_shape(
+    scene: Scene, elsewhere: Path, shape: Shape, spelled: Callable[[Scene], str],
+) -> None:
+    value = spelled(scene)
+
+    assert not _shape_refused_by_the_predicates(scene, shape, value), value
+    await _assert_the_engine_runs(scene, shape, value)
+
+
+@pytest.mark.parametrize("spelled", _cases(FOLDER_REFUSED))
+@pytest.mark.parametrize("shape", _shapes(FOLDER_SHAPES))
+def test_the_predicates_refuse_a_folder_that_holds_a_store_in_every_shape(
+    scene: Scene, elsewhere: Path, shape: Shape, spelled: Callable[[Scene], str],
+) -> None:
+    value = _from_the_step_folder(spelled(scene))
+
+    assert _shape_refused_by_the_predicates(scene, shape, value), value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelled", _cases(FOLDER_REFUSED))
+@pytest.mark.parametrize("shape", _shapes(FOLDER_SHAPES))
+async def test_a_step_is_refused_a_folder_that_holds_a_store_in_every_shape(
+    scene: Scene, elsewhere: Path, shape: Shape, spelled: Callable[[Scene], str],
+) -> None:
+    await _assert_the_engine_refuses(scene, shape, _from_the_step_folder(spelled(scene)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelled", _cases(FOLDER_ALLOWED))
+@pytest.mark.parametrize("shape", _shapes(FOLDER_SHAPES))
+async def test_a_folder_without_a_store_runs_in_every_shape(
+    scene: Scene, elsewhere: Path, shape: Shape, spelled: Callable[[Scene], str],
+) -> None:
+    value = _from_the_step_folder(spelled(scene))
+
+    assert not _shape_refused_by_the_predicates(scene, shape, value), value
+    await _assert_the_engine_runs(scene, shape, value)
+
+
+async def _outcome(s: Scene, node_type: str, params: dict[str, Any]) -> dict[str, Any]:
+    workflow = {"nodes": [{"id": "step", "type": node_type, "params": params, "outputs": {"out": {}}}], "edges": []}
+    return (await _run_workflow(s, workflow))["step"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelled", _cases(FOLDER_REFUSED))
+async def test_a_written_folder_input_is_asked_only_whether_it_is_an_app_file(
+    scene: Scene, elsewhere: Path, spelled: Callable[[Scene], str],
+) -> None:
+    # A folder the node writes to or works in: a command there can read the
+    # stores anyway, and a step that works in the workspace runs today.
+    value = spelled(scene)
+
+    assert not _refused_by_the_predicates(scene, "takes_places", {"work_dir": value}), value
+    assert (await _outcome(scene, "takes_places", {"work_dir": value}))["status"] == "completed", value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelled", _cases(FILE_REFUSED))
+async def test_a_written_folder_input_is_refused_an_app_file(
+    scene: Scene, elsewhere: Path, spelled: Callable[[Scene], str],
+) -> None:
+    value = spelled(scene)
+
+    assert _refused_by_the_predicates(scene, "takes_places", {"work_dir": value}), value
+    _assert_refused(await _outcome(scene, "takes_places", {"work_dir": value}), "'work_dir'")
+    assert TakesPlaces.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["<ws>", ".", "./", "..", "/", "~", "<ws name>", "workspace"])
+async def test_a_plain_text_input_is_asked_only_whether_it_is_an_app_file(scene: Scene, value: str) -> None:
+    # The working folder is the workspace's parent, as in the desktop app.
+    scene.chdir(scene.ws.parent)
+    value = value.replace("<ws name>", scene.ws.name).replace("<ws>", str(scene.ws))
+
+    assert not _refused_by_the_predicates(scene, "takes_places", {"text": value}), value
+    assert (await _outcome(scene, "takes_places", {"text": value}))["status"] == "completed", value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelled", _cases(FOLDER_REFUSED))
+async def test_a_plain_text_input_may_name_a_folder_that_holds_a_store(
+    scene: Scene, elsewhere: Path, spelled: Callable[[Scene], str],
+) -> None:
+    # Its store rows are the "a text input" shape above.
+    value = spelled(scene)
+
+    assert not _refused_by_the_predicates(scene, "takes_places", {"text": value}), value
+    assert (await _outcome(scene, "takes_places", {"text": value}))["status"] == "completed", value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "node_type, params, working_folder, status",
+    [
+        ("takes_places", {"work_dir": "."}, "parent", "completed"),
+        ("takes_places", {"text": "."}, "parent", "completed"),
+        ("takes_places", {"text": "/"}, "parent", "completed"),
+        ("takes_places", {"text": "a,b;c"}, "parent", "completed"),
+        ("takes_places", {"folder": "."}, "elsewhere", "completed"),
+        ("takes_folder", {"directory": "."}, "elsewhere", "failed"),
+    ],
+)
+async def test_dot_and_root_values_run_as_before(
+    scene: Scene, tmp_path: Path, node_type: str, params: dict[str, Any], working_folder: str, status: str,
+) -> None:
+    if working_folder == "parent":
+        scene.chdir(scene.ws.parent)
+    else:
+        (tmp_path / "elsewhere").mkdir()
+        scene.chdir(tmp_path / "elsewhere")
+
+    outcome = await _outcome(scene, node_type, params)
+
+    assert outcome["status"] == status, outcome
+    if status == "failed":
+        assert REFUSAL in outcome["error"]
+        assert TakesFolder.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value, working_folder, status",
+    [
+        ("<ws name>", "parent", "failed"),
+        (".", "parent", "failed"),
+        ("<ws name>/data", "parent", "completed"),
+        (".", "elsewhere", "completed"),
+    ],
+)
+async def test_a_relative_folder_value_is_read_from_the_working_folder(
+    scene: Scene, tmp_path: Path, value: str, working_folder: str, status: str,
+) -> None:
+    # An in-process node body opens a relative folder from the server's
+    # working folder; the desktop app and a source run work in the workspace's
+    # parent, from where "." holds the stores.
+    if working_folder == "parent":
+        scene.chdir(scene.ws.parent)
+    else:
+        (tmp_path / "elsewhere").mkdir()
+        scene.chdir(tmp_path / "elsewhere")
+    value = value.replace("<ws name>", scene.ws.name)
+
+    outcome = await _outcome(scene, "takes_places", {"folder": value})
+
+    assert outcome["status"] == status, (value, outcome)
+    if status == "failed":
+        _assert_refused(outcome, "'folder'")
+        assert TakesPlaces.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value, status", [("../permissions", "failed"), ("../permissions.json", "failed"), ("example", "completed")]
+)
+async def test_a_sub_workflow_is_read_from_the_workflows_folder_too(scene: Scene, value: str, status: str) -> None:
+    # Sub-workflow also tries <workspace>/workflows/<value> and <value>.json.
+    (scene.ws / "workflows").mkdir()
+    (scene.ws / "workflows" / "example.json").write_text('{"nodes": [], "edges": []}', encoding="utf-8")
+
+    outcome = await _outcome(scene, "sub_workflow", {"workflow_path": value})
+
+    assert outcome["status"] == status, outcome
+    if status == "failed":
+        _assert_refused(outcome, "permissions.json")
+        assert not (_step_folder(scene) / "sub_workflow_prepared.json").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "anything, status",
+    [
+        ({"class": "File", "location": "<ws>/data/collab.db", "basename": "collab.db"}, "completed"),
+        ({"class": "Directory", "location": "<ws>/data", "basename": "permissions.json"}, "completed"),
+        ({"class": "File", "location": "<ws>/data/collab.db", "nameroot": "collab", "nameext": ".db"}, "completed"),
+        ({"class": "File", "location": "<ws>/data/collab.db", "basename": "../../../collab.db"}, "failed"),
+        ({"basename": "collab.db"}, "failed"),
+        ({"class": "Other", "basename": "collab.db"}, "failed"),
+    ],
+)
+async def test_a_cwl_name_field_is_a_name_not_a_place(scene: Scene, anything: dict[str, str], status: str) -> None:
+    # A CWL File or Directory names the file inside the folder of its
+    # location; anywhere else such a key is text like any other.
+    anything = {key: value.replace("<ws>", scene.ws.as_posix()) for key, value in anything.items()}
+
+    outcome = await _outcome(scene, "takes_places", {"anything": anything})
+
+    assert outcome["status"] == status, outcome
+    if status == "failed":
+        _assert_refused(outcome, "'anything'")
+
+
+@pytest.mark.asyncio
+async def test_a_persons_own_store_names_run_on(scene: Scene) -> None:
+    (scene.ws / "data" / "permissions.json").write_text('{"nodes": [], "edges": []}', encoding="utf-8")
+    workflow = {
+        "nodes": [
+            {"id": "cwl", "type": "cwl_file_input", "params": {"file": "data/collab.db"}, "outputs": {"file": {}}},
+            {"id": "step", "type": "takes_places", "params": {}, "outputs": {"out": {}}},
+            {"id": "nested", "type": "sub_workflow", "params": {"workflow_path": "data/permissions.json"}},
+        ],
+        "edges": [{"source": "cwl", "source_output": "file", "target": "step", "target_input": "anything"}],
+    }
+
+    results = await _run_workflow(scene, workflow)
+
+    assert {node: result["status"] for node, result in results.items()} == {
+        "cwl": "completed", "step": "completed", "nested": "completed",
+    }
+    handed = TakesPlaces.calls[0]["anything"]
+    assert handed["class"] == "File" and handed["basename"] == "collab.db"
+    assert Path(handed["location"]).read_bytes() == b"mine"
+
+
+def test_a_value_that_holds_itself_ends(scene: Scene) -> None:
+    looped: list[Any] = ["data/reads.fq"]
+    looped.append(looped)
+    mapping: dict[str, Any] = {"a": "data"}
+    mapping["self"] = mapping
+
+    for kwargs in ({"anything": looped}, {"settings": mapping}):
+        assert not _refused_by_the_predicates(scene, "takes_places", kwargs)
+        engine_inputs.refuse_app_files(scene.ws, TakesPlaces, kwargs, None, _step_folder(scene), node_type="takes_places")
+    looped.append(str(scene.store()))
+    assert _refused_by_the_predicates(scene, "takes_places", {"anything": looped})
+
+
+def test_a_container_handed_on_is_kept_while_it_is_read(scene: Scene) -> None:
+    # Containers made while reading (JSON text) must not be taken for ones
+    # already read when Python gives a new one the address of a freed one.
+    texts = [json.dumps([["x"], {"a": "y"}]) for _ in range(200)] + [json.dumps([str(scene.store())])]
+
+    assert _refused_by_the_predicates(scene, "takes_places", {"anything": texts})
+
