@@ -17,15 +17,18 @@ from bionodulo_mcp.config import DEVELOPMENT_DESKTOP_URL, DesktopLocator, env_fl
 
 
 class _Backend(BaseHTTPRequestHandler):
-    """A desktop backend that answers /api/health and a tiny node catalogue."""
+    """A desktop backend that answers /api/health, a tiny node catalogue and stored runs."""
 
     catalogue: dict = {}
+    runs: dict = {}
 
     def do_GET(self):  # noqa: N802 - the http.server interface
         if self.path == "/api/health":
             body = {"status": "ok"}
         elif self.path == "/api/object_info":
             body = self.catalogue
+        elif self.path.startswith("/api/runs/") and self.path[len("/api/runs/"):] in self.runs:
+            body = self.runs[self.path[len("/api/runs/"):]]
         else:
             self.send_error(404)
             return
@@ -145,6 +148,26 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(found["total"], 11)
             self.assertEqual(len(found["nodes"]), 5)
             await server._desktop.aclose()
+
+    async def test_a_run_answer_names_its_workflow_but_never_carries_its_parameters(self):
+        secret = "sk-planted-4f9c2e7a1b"
+        _Backend.runs = {"run_1": {
+            "run_id": "run_1", "status": "completed", "workflow_id": "wf_1", "workflow_name": "Annotate",
+            "node_statuses": [{"node_id": "n1", "status": "completed"}], "result": {"status": "completed"},
+            "workflow": {"id": "wf_1", "nodes": [
+                {"id": "n1", "type": "OpenAIChatNode", "params": {"api_key": secret, "model": "gpt"}},
+                {"id": "n2", "type": "TextOutputNode", "params": {"auth": {"password": secret}}},
+            ], "edges": [{"source": "n1", "target": "n2"}]},
+        }}
+        with _Running() as backend, patch.object(server, "_desktop", None), \
+                patch.object(server, "_desktop_locator", DesktopLocator()):
+            self.announce(backend.url)
+            run = await server.desktop_get_run("run_1")
+            await server._desktop.aclose()
+        self.assertNotIn(secret, json.dumps(run))
+        self.assertNotIn("workflow", run)
+        self.assertEqual((run["workflow_id"], run["workflow_name"], run["node_count"]), ("wf_1", "Annotate", 2))
+        self.assertEqual((run["status"], run["node_statuses"][0]["node_id"]), ("completed", "n1"))
 
     async def test_node_listing_bounds(self):
         with self.assertRaisesRegex(Exception, "limit must be"):

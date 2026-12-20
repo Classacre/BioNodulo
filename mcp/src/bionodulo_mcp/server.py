@@ -801,11 +801,18 @@ async def desktop_get_run(run_id: str) -> Any:
     """Get a local run's status and result.
 
     Statuses: pending | running | completed | failed | cancelled | interrupted.
+    The run's workflow is named (workflow_id, workflow_name) and counted
+    (node_count), not returned: its node parameters can hold keys and passwords.
 
     Args:
         run_id: The local run id (from desktop_submit_run).
     """
-    return await (await _desktop_client()).get(f"/api/runs/{run_id}")
+    run = await (await _desktop_client()).get(f"/api/runs/{run_id}")
+    if isinstance(run, dict) and "workflow" in run:
+        workflow = run.pop("workflow")
+        nodes = workflow.get("nodes") if isinstance(workflow, dict) else None
+        run["node_count"] = len(nodes) if isinstance(nodes, (list, dict)) else 0
+    return run
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
