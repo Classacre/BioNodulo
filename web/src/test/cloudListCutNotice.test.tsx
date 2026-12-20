@@ -57,6 +57,17 @@ describe('a cloud file list the website cut', () => {
     const picker = await openPicker();
     expect(within(picker).getByRole('status')).toHaveTextContent(CUT);
   });
+
+  it('says so in the file picker when none of the listed files can be chosen', async () => {
+    cloud.listCloudFiles.mockResolvedValue({
+      files: uploads.map(file => ({ ...file, verificationPending: true })), truncated: true,
+    });
+    render(<ParamControl variant="node" pKey="file" spec={{ type: 'FILE' }} value="" optional={false} onCommit={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse for File' }));
+    const picker = await screen.findByRole('dialog', { name: 'Choose a file' });
+    expect(await within(picker).findByRole('status')).toHaveTextContent(/more files than this list shows \(0 shown\)/);
+    expect(within(picker).getByText('This folder is empty.')).toBeInTheDocument();
+  });
 });
 
 describe('a whole cloud file list', () => {

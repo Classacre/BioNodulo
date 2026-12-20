@@ -190,9 +190,9 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
               {t('canvas.file.firstShown', { shown: drawn.length, count: rows.length })}
             </div>
           )}
-          {cut && <div className="file-picker-state" role="status">{t('canvas.file.cloudListCut', { count: entries.length })}</div>}
         </>
       )}
+      {!loading && cut && <div className="file-picker-state" role="status">{t('canvas.file.cloudListCut', { count: entries.length })}</div>}
     </Dialog>
   );
 }
