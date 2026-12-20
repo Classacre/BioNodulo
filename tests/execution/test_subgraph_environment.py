@@ -111,6 +111,23 @@ class Takes:
         return {"outputs": {"out": value}}
 
 
+class ReadsFile:
+    """A step that reads the file it is given."""
+
+    RETURN_NAMES = ("out",)
+    RETURN_TYPES = ("ANY",)
+    read: list[Any] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {"file": ("FILE", {})}, "hidden": {}}
+
+    async def run(self, context: Any, file: Any = None, **_: Any) -> dict[str, Any]:
+        await asyncio.sleep(0)
+        ReadsFile.read.append(file)
+        return {"outputs": {"out": file}}
+
+
 class _Registry:
     classes: dict[str, type] = {
         "bwa": Bwa,
@@ -120,6 +137,7 @@ class _Registry:
         "plain": Plain,
         "in_process": InProcess,
         "takes": Takes,
+        "reads_file": ReadsFile,
     }
 
     def get(self, node_type: str) -> type | None:
@@ -131,6 +149,7 @@ def _record_started_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     STARTED.clear()
     InProcess.ran = []
     Takes.called_with = {}
+    ReadsFile.read = []
     monkeypatch.setattr(pixi, "get_pixi_path", lambda: PIXI)
 
     async def started(*, cmd: list[str], node_id: str, **_: Any) -> dict[str, Any]:
@@ -388,6 +407,34 @@ async def test_always_isolation_runs_inner_tools_once_the_environment_is_install
     assert result["status"] == "completed", result
     assert STARTED["sort"] == [*_prefix(manifest), "samtools", "--version"]
     assert STARTED["sv"] == [*_prefix(manifest, "-e", "manta"), "configManta.py", "--version"]
+
+
+@pytest.mark.asyncio
+async def test_a_step_inside_a_subgraph_is_refused_one_of_the_apps_own_files(tmp_path: Path) -> None:
+    # An inner level is handed the run's environment, not a way around the
+    # checks every step passes before it runs.
+    (tmp_path / "collab.db").write_bytes(b"the store")
+    reads = {"id": "read", "type": "reads_file", "params": {"file": str(tmp_path / "collab.db")}}
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    result = await _executor(tmp_path).execute(
+        "app-file",
+        _workflow(_subgraph("sg", _subgraph("deeper", reads))),
+        force=True,
+        emit=lambda event, data: events.append((event, data)),
+    )
+
+    assert result["status"] == "failed"
+    assert ReadsFile.read == []
+    errors = [
+        data["error"] for event, data in events if event == "node_error" and data.get("scoped_id") == "sg/deeper/read"
+    ]
+    assert len(errors) == 1
+    assert errors[0].endswith(
+        "Step input 'file' points at collab.db, a file BioNodulo keeps its own collaboration, audit or "
+        "settings data in; it cannot be a workflow input. Pick another file, or copy what you need into a "
+        "sub-folder first."
+    )
 
 
 # The outer level declares depth; the inner level declares width of its own.
