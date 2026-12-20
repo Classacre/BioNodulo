@@ -70,7 +70,6 @@ _READ = McpScope.READ
 EDITOR_SURFACE: tuple[EditorRoute, ...] = (
     # The built editor itself; served only when the image contains web/dist.
     _route("GET", "/", "exact"),
-    _route("GET", "/assets", "prefix"),
     _route("GET", "/api/health", "exact", mcp=_READ),
     _route("GET", "/api/config", "exact", anonymous=True),
     _route("GET", "/api/ai/skills", "exact"),

@@ -16,7 +16,7 @@ SPEC.loader.exec_module(build)
 
 
 def test_native_plugin_manifest_contracts() -> None:
-    assert build.check() == ("0.1.1", "0.1.0")
+    assert build.check() == ("0.1.2", "0.1.1")
 
 
 def test_desktop_bundle_contains_only_local_configuration(tmp_path: Path) -> None:
@@ -29,7 +29,10 @@ def test_desktop_bundle_contains_only_local_configuration(tmp_path: Path) -> Non
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["server"]["type"] == "uv"
         assert manifest["server"]["mcp_config"]["env"]["BIONODULO_CLOUD"] == "0"
+        assert "BIONODULO_DESKTOP_URL" not in manifest["server"]["mcp_config"]["env"]
         assert b'os.environ["BIONODULO_CLOUD"] = "0"' in archive.read("server.py")
+        assert b'os.environ["BIONODULO_DESKTOP_URL"]' not in archive.read("server.py")
+        assert archive.read("LICENSE") == (build.ROOT / "LICENSE").read_bytes()
 
 
 def test_archives_are_reproducible(tmp_path: Path) -> None:

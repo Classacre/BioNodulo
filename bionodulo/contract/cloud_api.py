@@ -41,6 +41,11 @@ class ApiEnvelope(ContractModel, Generic[T]):
     success: bool
     data: T | None = None
     error: str | None = None
+    code: str | None = Field(default=None, description="A failure's machine-readable reason, when the route names one.")
+    details: Any = Field(default=None, description="A failure's structured detail (POST /api/runs: the preflight verdict).")
+    issues: list[dict[str, Any]] | None = Field(
+        default=None, description="A body that failed its schema: one entry per problem (400 only).",
+    )
 
 
 class MeTeam(ContractModel):
@@ -178,7 +183,10 @@ class RunCompute(ContractModel):
 
     model_config = example({"resourceProfile": "gpu", "customVcpu": 8, "customMemoryGb": 64, "gpuCount": 1})
 
-    resourceProfile: str | None = Field(default=None, description="A named profile; \"small\" when nothing is given.")
+    resourceProfile: str | None = Field(default=None, description=(
+        "\"gpu\" for an A10 worker; a retired CPU name runs as a fixed size (vCPU / GB RAM): micro 1/4, small 2/16, "
+        "medium 8/64, large 16/128, xlarge 32/256, extreme 64/1024. With no name and no size, the size of small."
+    ))
     compute: ComputeSize | None = None
     customVcpu: float | None = Field(default=None, description="Same as compute.vcpu (the GPU profile's sizing).")
     customMemoryGb: float | None = Field(default=None, description="Same as compute.ramGb.")
@@ -359,6 +367,10 @@ class RunEventPage(ContractModel):
     }]})
 
     events: list[RunEvent]
+    nextAfterSeq: int | None = Field(default=None, description="The after_seq that continues after this page.")
+    truncated: bool | None = Field(
+        default=None, description="True when a stored event follows this page: continue from nextAfterSeq.",
+    )
 
 
 class CloudFile(ContractModel):
@@ -469,6 +481,39 @@ class ComputeCaps(ContractModel):
     allowedProfiles: list[str]
 
 
+class GpuRates(ContractModel):
+    """What a GPU worker costs on top of its machine, and the sizes it may have."""
+
+    model_config = example({
+        "creditPerSecondPerGpu": 0.025, "minVcpu": 4, "maxVcpu": 64, "minRamGb": 16, "maxRamGb": 256, "maxGpuCount": 4,
+    })
+
+    creditPerSecondPerGpu: float
+    minVcpu: float
+    maxVcpu: float
+    minRamGb: float
+    maxRamGb: float
+    maxGpuCount: int
+
+
+class ComputeRates(ContractModel):
+    """The rates every price is computed from.
+
+    A machine costs max(vCPU * creditPerVcpuSecond, GB * creditPerGbSecond)
+    credits per second; a GPU worker adds gpu.creditPerSecondPerGpu per GPU.
+    """
+
+    model_config = example({
+        "creditPerVcpuSecond": 0.00127, "creditPerGbSecond": 0.000195,
+        "gpu": {"creditPerSecondPerGpu": 0.025, "minVcpu": 4, "maxVcpu": 64, "minRamGb": 16, "maxRamGb": 256,
+                "maxGpuCount": 4},
+    })
+
+    creditPerVcpuSecond: float
+    creditPerGbSecond: float
+    gpu: GpuRates
+
+
 class ComputeEstimate(ContractModel):
     """What a machine costs and whether the plan allows it (POST /api/billing/estimate, answered bare)."""
 
@@ -477,6 +522,11 @@ class ComputeEstimate(ContractModel):
         "vcpu": 4, "ramGb": 16, "gpuCount": None,
         "caps": {"maxRamGb": 64, "maxVcpu": 16, "allowsCustom": True, "allowedProfiles": ["micro", "small", "medium", "gpu"]},
         "plan": "starter",
+        "rates": {
+            "creditPerVcpuSecond": 0.00127, "creditPerGbSecond": 0.000195,
+            "gpu": {"creditPerSecondPerGpu": 0.025, "minVcpu": 4, "maxVcpu": 64, "minRamGb": 16, "maxRamGb": 256,
+                    "maxGpuCount": 4},
+        },
     })
 
     allowed: bool
@@ -488,6 +538,7 @@ class ComputeEstimate(ContractModel):
     creditPerSecond: float | None = None
     caps: ComputeCaps | None = None
     plan: str | None = None
+    rates: ComputeRates | None = None
 
 
 class CollabTokenRequest(ContractModel):

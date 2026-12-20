@@ -10,8 +10,8 @@ from fastapi.testclient import TestClient
 from bionodulo.api.editor_policy import editor_route, is_editor_allowed
 from bionodulo.contract.editor_surface import EDITOR_SURFACE, EditorMethod, RouteMatch
 
-# The built editor itself: served only when web/dist exists.
-SHELL = {"/", "/assets"}
+# The built editor's page: served only when web/dist exists.
+SHELL = {"/"}
 
 
 @pytest.fixture
@@ -62,8 +62,10 @@ def test_surface_rows_are_unambiguous() -> None:
 
 # Requests the shared editor answered before its allowlist moved into the
 # contract, and requests it refused; both lists must keep behaving that way.
+# The editor's scripts are refused: the shared editor's image has no web build,
+# and the hosted editor loads them from the website.
 ALLOWED = [
-    ("GET", "/"), ("HEAD", "/"), ("GET", "/assets/index-abc123.js"), ("GET", "/api/health"),
+    ("GET", "/"), ("HEAD", "/"), ("GET", "/api/health"),
     ("HEAD", "/api/health"), ("GET", "/api/health/"), ("GET", "/api/config"), ("GET", "/api/ai/skills"),
     ("GET", "/api/registry/nodes"), ("GET", "/api/object_info"), ("GET", "/api/object_info/fastqc"),
     ("GET", "/api/object_info/biotools_0123456789abcdef0123456789abcdef"), ("GET", "/api/workflow_templates"),
@@ -78,7 +80,7 @@ REFUSED = [
     ("GET", "/api/queue"), ("GET", "/api/workspace/files"), ("GET", "/api/workspace/download"),
     ("POST", "/api/collab/rooms"), ("POST", "/api/ai/chat"), ("GET", "/api/i18n"), ("GET", "/api/docs/start"),
     ("GET", "/api/examples/workflows/example.json"), ("POST", "/api/workflow/extract"), ("OPTIONS", "/api/health"),
-    ("GET", "/ws"), ("PATCH", "/api/config"),
+    ("GET", "/ws"), ("PATCH", "/api/config"), ("GET", "/assets/index-abc123.js"),
 ]
 
 
@@ -99,7 +101,7 @@ def test_the_running_editor_refuses_what_the_surface_does_not_list(editor_client
             continue
         assert editor_client.request(method, path).status_code == 403, (method, path)
     for method, path in ALLOWED:
-        if path == "/" or path.startswith("/assets"):
+        if path == "/":
             continue
         assert editor_client.request(method, path, json={}).status_code != 403, (method, path)
 
