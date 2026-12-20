@@ -351,7 +351,13 @@ def _leads_elsewhere(entry: os.DirEntry[str]) -> bool:
     )
 
 
-def app_file_holder_check(settings: Any, *, root: Path | None = None) -> Callable[[Path], Path | None]:
+class WalkStopped(Exception):
+    """A folder walk of :func:`app_file_holder_check` ended early because its caller asked it to stop."""
+
+
+def app_file_holder_check(
+    settings: Any, *, root: Path | None = None, stop: Callable[[], bool] | None = None,
+) -> Callable[[Path], Path | None]:
     """Build a lookup: which existing app file does a folder hold?
 
     Answers the first of the app's own files (as :func:`app_file_check` knows
@@ -367,6 +373,11 @@ def app_file_holder_check(settings: Any, *, root: Path | None = None) -> Callabl
     often it is asked about, links are followed as a copy follows them, and
     each file is looked at only while one of the app's files has a second
     name.
+
+    The listing has no ceiling, because a ceiling would let a padded folder
+    through. *stop* is asked before each folder it lists, the first one
+    included; when it answers True the lookup raises :class:`WalkStopped`,
+    so a cancelled run does not go on walking a large folder.
     """
     places = _app_file_places(settings, root)
     held = sorted(app_file for app_file, info in places.items() if info is not None)
@@ -396,6 +407,8 @@ def app_file_holder_check(settings: Any, *, root: Path | None = None) -> Callabl
         seen = {(info.st_dev, info.st_ino)}
         pending = [folder]
         while pending:
+            if stop is not None and stop():
+                raise WalkStopped(folder)
             try:
                 entries = os.scandir(pending.pop())
             except OSError:
