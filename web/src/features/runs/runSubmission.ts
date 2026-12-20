@@ -20,7 +20,7 @@ import {
   uploadWorkspaceDirectoryToCloud,
   uploadWorkspaceFileToCloud,
 } from '../../api/cloudFiles';
-import { CloudRunSubmissionError, listCloudFiles } from '../../api/website';
+import { CloudRunSubmissionError } from '../../api/website';
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
 import i18n from '../../i18n';
@@ -40,7 +40,6 @@ import { maybeSuggestCloud } from '../../utils/cloudSuggestion';
 import { specToRunBody } from '../../utils/computeSpec';
 import { isDrawingOnly } from '../../utils/drawingOnly';
 import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
-import { isUsableCloudUpload } from '../../utils/workspacePaths';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { confirmMissingTools, passesIssueGate } from '../issues/useRunGate';
@@ -264,8 +263,8 @@ export async function stageCloudRunInputs(
   if (editorMode) {
     const uploads = localArtifacts.filter(artifact => !isCuratedTemplateInputArtifact(artifact));
     if (uploads.length === 0) return undefined;
-    const cloudFiles = await listCloudFiles();
-    const available = new Set(cloudFiles.filter(isUsableCloudUpload).map(file => file.key));
+    const { verifyCloudUploads } = await import('../../api/cloudFileList');
+    const available = await verifyCloudUploads(uploads.map(artifact => artifact.path));
     const artifacts: NonNullable<RunInputs['artifacts']> = {};
     for (const artifact of uploads) {
       if (!available.has(artifact.path)) {

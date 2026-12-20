@@ -4,8 +4,6 @@
 // sends it is decided by api/session.ts.
 import type {
   ApiEnvelope,
-  CloudFile,
-  CloudFilePage,
   CollabToken,
   Credits,
   Me,
@@ -96,7 +94,8 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<T> 
   return body.data as T;
 }
 
-async function websiteRequest(path: string, init: RequestInit = {}): Promise<Response> {
+/** A request to the website, sent the way api/session.ts decides; the answer as it came. */
+export async function websiteRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const session = getCloudSession();
   const host = session.kind === 'none' ? getMcpRuntime() : undefined;
   if (host) return host.request('website', path, init);
@@ -367,33 +366,6 @@ export async function getCloudCredits(): Promise<Credits | null> {
   } catch {
     return null;
   }
-}
-
-/** The most files one listing holds, as on the website's Files page. */
-export const CLOUD_FILE_LIST_MAX = 2000;
-/** Pages one listing reads at most: a page can come back short, or empty, while more remain. */
-const CLOUD_FILE_LIST_PAGES = 50;
-
-/**
- * The team's stored files (uploads and run outputs, with presigned download
- * urls), newest first. The website answers a page at a time; the listing
- * follows its cursor until it has them all or CLOUD_FILE_LIST_MAX of them.
- */
-export async function listCloudFiles(): Promise<CloudFile[]> {
-  const files: CloudFile[] = [];
-  let query = '';
-  for (let page = 0; page < CLOUD_FILE_LIST_PAGES; page += 1) {
-    const response = await websiteRequest(`/files${query}`);
-    const body = await response.json().catch(() => null) as CloudFilePage | null;
-    if (!response.ok || !body?.success || !Array.isArray(body.data)) {
-      throw new WebsiteApiError(body?.error || `Website API /files failed (${response.status})`, response.status);
-    }
-    files.push(...body.data.slice(0, CLOUD_FILE_LIST_MAX - files.length));
-    if (!body.truncated || !body.nextCursor || files.length >= CLOUD_FILE_LIST_MAX) break;
-    query = `?${new URLSearchParams({ cursor: body.nextCursor, limit: String(CLOUD_FILE_LIST_MAX - files.length) })}`;
-  }
-  // Each page is newest first; so is the whole listing.
-  return files.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
 }
 
 /** Ask the cloud for a presigned S3 PUT url to upload a file under the team. */

@@ -95,10 +95,14 @@ describe('the hosted build served as an MCP app', () => {
     getDefaultStore().set(cloudConfigAtom, hostConfig);
 
     const { useCloudConfig } = await import('../hooks/cloud/useCloudConfig');
-    const { result } = renderHook(() => useCloudConfig());
+    const { authUserAtom } = await import('../state/appAtoms');
+    const { useAtomValue } = await import('jotai');
+    const { result } = renderHook(() => ({ ...useCloudConfig(), person: useAtomValue(authUserAtom) }));
     await waitFor(() => expect(request).toHaveBeenCalledWith('editor', '/api/config', expect.anything()));
     expect(configRequests()).toHaveLength(1);
-    await waitFor(() => expect(getCurrentUser).toHaveBeenCalledOnce());
+    // The host verified the account: the person is taken from it, and /api/me is not read again.
+    await waitFor(() => expect(result.current.person).toMatchObject({ id: 'user_clerk', kind: 'account' }));
+    expect(getCurrentUser).not.toHaveBeenCalled();
     expect(result.current.cloudConfig).toEqual(hostConfig);
     expect(result.current.cloudConfig?.clerkPublishableKey).toBeNull();
   });

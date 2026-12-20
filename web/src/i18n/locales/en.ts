@@ -1084,6 +1084,7 @@ const en = {
       chooseFolder: 'Use this folder',
       up: 'Up one folder',
       cloudUploads: 'Uploaded files',
+      cloudListCut: 'Your team has more files than this list shows ({{count}} shown).',
       filter: 'Filter',
       listLabel: 'Files',
       listFailed: 'Could not list the files.',

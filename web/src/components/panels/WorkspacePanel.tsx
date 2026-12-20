@@ -12,7 +12,7 @@ import { useSetting } from '../../settings/store';
 import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import type { CloudFile } from '@bionodulo/contract';
-import { listCloudFiles } from '../../api/website';
+import { listCloudFiles } from '../../api/cloudFileList';
 import { finishUpload, startCloudDownload, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud } from '../../api/cloudFiles';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
@@ -79,6 +79,8 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const [cloudFiles, setCloudFiles] = useState<CloudFile[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState('');
+  // The website listed fewer files than the team holds.
+  const [listCut, setListCut] = useState(false);
   const [uploading, setUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   // Right-click menu over a local or cloud file row.
@@ -93,11 +95,12 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const loadCloudFiles = useCallback(async () => {
     if (!alive.current || !cloudAllowed) return;
     const generation = ++listGeneration.current;
-    setCloudLoading(true); setCloudError('');
+    setCloudLoading(true); setCloudError(''); setListCut(false);
     try {
-      const rows = await listCloudFiles();
+      const listing = await listCloudFiles();
       if (!alive.current || generation !== listGeneration.current) return;
-      setCloudFiles(rows);
+      setCloudFiles(listing.files);
+      setListCut(listing.truncated);
     } catch (err) {
       if (!alive.current || generation !== listGeneration.current) return;
       logError('workspace.cloud.list', err);
@@ -359,6 +362,9 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
               <button className="btn btn-icon btn-sm" onClick={loadCloudFiles} title={t('common.refresh')}><Icon name="activity" size={13} /></button>
             </div>
             {cloudError && <div className="workspace-root-error">{cloudError}</div>}
+            {!cloudLoading && listCut && (
+              <div className="workspace-cloud-cut" role="status">{t('workspace.cloudListCut', { count: cloudFiles.length })}</div>
+            )}
             {cloudLoading ? (
               <div className="workspace-loading">{t('common.loading')}</div>
             ) : cloudFiles.length === 0 ? (

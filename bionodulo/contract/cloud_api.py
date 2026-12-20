@@ -451,6 +451,17 @@ class UploadKey(ContractModel):
     key: str
 
 
+class UploadKeyList(ContractModel):
+    """Body and answer of POST /api/files/verify: the body names upload keys; the answer holds those of them that are verified uploads of the team the caller may run, in the order asked."""
+
+    model_config = example({"keys": [
+        f"uploads/{_TEAM}/9f8e7d6c__reads_R1.fastq.gz",
+        f"uploads/{_TEAM}/3b2a1c0d__reads_R2.fastq.gz",
+    ]})
+
+    keys: list[str] = Field(max_length=256)
+
+
 class Credits(ContractModel):
     """The team's credit balance (GET /api/billing/credits, answered bare)."""
 
@@ -686,6 +697,7 @@ CLOUD_API: tuple[CloudRoute, ...] = (
     CloudRoute("GET", "/api/files", CloudFilePage, envelope=False),
     CloudRoute("POST", "/api/files/presign", PresignResponse, PresignRequest),
     CloudRoute("POST", "/api/files/complete", UploadKey, UploadKey),
+    CloudRoute("POST", "/api/files/verify", UploadKeyList, UploadKeyList),
     CloudRoute("POST", "/api/collab/token", CollabToken, CollabTokenRequest),
     CloudRoute("POST", "/api/collab/join", CollabJoin, CollabJoinRequest),
 )
