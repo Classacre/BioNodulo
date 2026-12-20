@@ -7,7 +7,7 @@ Cloud API: https://bionodulo.com/api (a.k.a. cloud.bionodulo.com).
   - Responses follow the shared ``ApiResponse<T> = {success, data?, error?}``
     envelope (some endpoints return raw JSON).
 
-Desktop app: the local BioNodulo backend (default http://127.0.0.1:8765).
+Desktop app: the local BioNodulo backend, found by config.DesktopLocator.
   Unauthenticated by design in local mode.
 """
 
@@ -16,9 +16,11 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-from urllib.parse import urlsplit
 
 from .auth import USER_AGENT
+from .config import is_loopback_url
+
+_REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
 class ApiError(RuntimeError):
@@ -51,7 +53,29 @@ class CloudClient:
         *,
         params: dict[str, Any] | None = None,
         json: Any = None,
+        envelope: bool = False,
     ) -> Any:
+        """The answer's ``data``, or with ``envelope`` the whole body (a listing's cursor sits beside its data)."""
+        resp = await self._send(method, path, params=params, json=json)
+        return self._handle(resp, method, path, envelope=envelope)
+
+    async def redirect_target(self, path: str, *, params: dict[str, Any] | None = None) -> str:
+        """The Location a GET answers with (a short-lived link the route mints), not what it points to."""
+        resp = await self._send("GET", path, params=params)
+        location = resp.headers.get("location")
+        if resp.status_code in _REDIRECTS and location:
+            return location
+        self._handle(resp, "GET", path)
+        raise ApiError(f"GET {path} returned no link.", status_code=resp.status_code)
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: Any = None,
+    ) -> httpx.Response:
         headers = {
             "User-Agent": USER_AGENT,
         }
@@ -64,15 +88,14 @@ class CloudClient:
             async with httpx.AsyncClient(
                 base_url=self._base_url, headers=headers, timeout=self._timeout
             ) as client:
-                resp = await client.request(method, path, params=params, json=json)
+                return await client.request(method, path, params=params, json=json)
         except httpx.RequestError as exc:
             raise ApiError(
                 f"Cannot reach the BioNodulo cloud API ({type(exc).__name__})."
             ) from exc
-        return self._handle(resp, method, path)
 
     @staticmethod
-    def _handle(resp: httpx.Response, method: str, path: str) -> Any:
+    def _handle(resp: httpx.Response, method: str, path: str, *, envelope: bool = False) -> Any:
         try:
             body = resp.json()
         except ValueError:
@@ -95,7 +118,7 @@ class CloudClient:
                     f"{str(body.get('error'))[:500]}",
                     status_code=resp.status_code,
                 )
-            return body.get("data", body)
+            return body if envelope else body.get("data", body)
         return body
 
     # Convenience wrappers
@@ -113,16 +136,28 @@ class CloudClient:
 
 
 class DesktopClient:
-    """Async client for a locally running BioNodulo desktop backend."""
+    """Async client for a locally running BioNodulo desktop backend.
+
+    One connection pool per client, without proxy settings from the
+    environment: a loopback request must never go through a proxy.
+    """
 
     def __init__(self, base_url: str, timeout: float = 30.0) -> None:
-        parsed = urlsplit(base_url)
-        if (parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
-                or parsed.username or parsed.password or parsed.path not in {"", "/"}
-                or parsed.query or parsed.fragment):
+        if not is_loopback_url(base_url):
             raise ApiError("The desktop endpoint must be an HTTP loopback URL.")
-        self._base_url = base_url.rstrip("/")
+        self.base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._client: httpx.AsyncClient | None = None
+
+    def _http(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self.base_url,
+                headers={"User-Agent": USER_AGENT},
+                timeout=self._timeout,
+                trust_env=False,
+            )
+        return self._client
 
     async def request(
         self,
@@ -133,18 +168,12 @@ class DesktopClient:
         json: Any = None,
     ) -> Any:
         try:
-            async with httpx.AsyncClient(
-                base_url=self._base_url,
-                headers={"User-Agent": USER_AGENT},
-                timeout=self._timeout,
-                trust_env=False,
-            ) as client:
-                resp = await client.request(method, path, params=params, json=json)
+            resp = await self._http().request(method, path, params=params, json=json)
         except httpx.HTTPError as exc:
             raise ApiError(
-                f"Cannot reach the local BioNodulo app at {self._base_url} ({type(exc).__name__}). "
-                "Start it with `python main.py --dev --port 8765` (or set "
-                "BIONODULO_DESKTOP_URL to the right address)."
+                f"Cannot reach the local BioNodulo app at {self.base_url} ({type(exc).__name__}). "
+                "Start BioNodulo Desktop, or run `python main.py --dev --port 8765`, "
+                "or set BIONODULO_DESKTOP_URL."
             ) from exc
         return CloudClient._handle(resp, method, path)
 
@@ -160,3 +189,8 @@ class DesktopClient:
             return True
         except ApiError:
             return False
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
