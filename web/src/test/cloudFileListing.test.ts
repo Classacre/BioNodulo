@@ -2,7 +2,7 @@
 // back short, or empty, while more remain. The editor follows the cursor.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudFile, CloudFilePage } from '@bionodulo/contract';
-import { CLOUD_FILE_LIST_MAX, listCloudFiles } from '../api/website';
+import { CLOUD_FILE_LIST_MAX, listCloudFiles } from '../api/cloudFileList';
 import { installMcpRuntime, type McpCloudRuntime } from '../mcp/runtime';
 
 const file = (index: number): CloudFile => ({
@@ -29,7 +29,7 @@ afterEach(() => {
 describe('the team\'s cloud files', () => {
   it('are one request when the list fits in one page', async () => {
     const asked = website({ '': { success: true, data: [file(2), file(1)], truncated: false, nextCursor: null } });
-    await expect(listCloudFiles()).resolves.toEqual([file(2), file(1)]);
+    await expect(listCloudFiles()).resolves.toEqual({ files: [file(2), file(1)], truncated: false });
     expect(asked()).toEqual(['/api/files']);
   });
 
@@ -39,7 +39,7 @@ describe('the team\'s cloud files', () => {
       [`cursor=c1&limit=${CLOUD_FILE_LIST_MAX - 2}`]: { success: true, data: [], truncated: true, nextCursor: 'c2' },
       [`cursor=c2&limit=${CLOUD_FILE_LIST_MAX - 2}`]: { success: true, data: [file(3)], truncated: false, nextCursor: null },
     });
-    await expect(listCloudFiles()).resolves.toEqual([file(5), file(3), file(1)]);
+    await expect(listCloudFiles()).resolves.toEqual({ files: [file(5), file(3), file(1)], truncated: false });
     expect(asked()).toEqual([
       '/api/files', `/api/files?cursor=c1&limit=${CLOUD_FILE_LIST_MAX - 2}`, `/api/files?cursor=c2&limit=${CLOUD_FILE_LIST_MAX - 2}`,
     ]);
@@ -51,9 +51,26 @@ describe('the team\'s cloud files', () => {
       '': { success: true, data: full, truncated: true, nextCursor: 'c1' },
       'cursor=c1&limit=1': { success: true, data: [file(CLOUD_FILE_LIST_MAX + 1), file(CLOUD_FILE_LIST_MAX + 2)], truncated: true, nextCursor: 'c2' },
     });
-    const files = await listCloudFiles();
+    const { files, truncated } = await listCloudFiles();
     expect(files).toHaveLength(CLOUD_FILE_LIST_MAX);
+    expect(truncated).toBe(true);
     expect(asked()).toHaveLength(2);
+  });
+
+  it('say they were cut when the page bound stops them while the website has more', async () => {
+    const pages: Record<string, CloudFilePage> = { '': { success: true, data: [file(0)], truncated: true, nextCursor: 'c1' } };
+    for (let page = 1; page < 50; page += 1) {
+      pages[`cursor=c${page}&limit=${CLOUD_FILE_LIST_MAX - 1}`] = { success: true, data: [], truncated: true, nextCursor: `c${page + 1}` };
+    }
+    const asked = website(pages);
+    await expect(listCloudFiles()).resolves.toEqual({ files: [file(0)], truncated: true });
+    expect(asked()).toHaveLength(50);
+  });
+
+  it('are whole when the last page that filled the listing said there is no more', async () => {
+    const full = Array.from({ length: CLOUD_FILE_LIST_MAX }, (_, index) => file(index));
+    website({ '': { success: true, data: full, truncated: false, nextCursor: null } });
+    await expect(listCloudFiles()).resolves.toMatchObject({ truncated: false });
   });
 
   it('fail as a whole when a page is refused', async () => {
@@ -66,7 +83,7 @@ describe('the team\'s cloud files', () => {
       ? { success: true, data: [file(1)], truncated: true, nextCursor: 'c1' }
       : { success: true, data: [file(2)], truncated: false, nextCursor: null }));
     installMcpRuntime({ request } as unknown as McpCloudRuntime);
-    await expect(listCloudFiles()).resolves.toEqual([file(2), file(1)]);
+    await expect(listCloudFiles()).resolves.toEqual({ files: [file(2), file(1)], truncated: false });
     expect(request.mock.calls.map(([surface, path]) => [surface, path])).toEqual([
       ['website', '/files'], ['website', `/files?cursor=c1&limit=${CLOUD_FILE_LIST_MAX - 1}`],
     ]);
