@@ -280,3 +280,14 @@ def test_a_long_secret_is_masked_inside_any_argument() -> None:
         "cat > auth.json <<'JSON'\n{\"db_password\": \"***\"}\nJSON\n"
         "tool --db 'mongodb://root:***@host' --examples examples/ --url 'https://h/?t=***'"
     )
+
+
+def test_the_preview_of_an_argument_list_masks_secrets_no_parameter_name_gives_away() -> None:
+    # The parameters are called "source" and "login": nothing in their names says secret.
+    params = {"source": "https://alice:hunter2@data.example/reads.fq", "login": "alice:s3cret"}
+    command = ["curl", "-u", "alice:s3cret", "-o", "reads.fq", "https://alice:hunter2@data.example/reads.fq"]
+
+    shown = redact_command(command, params)
+
+    assert shown is not None and "hunter2" not in " ".join(shown) and "s3cret" not in " ".join(shown)
+    assert shown[:2] == ["curl", "-u"] and shown[3:5] == ["-o", "reads.fq"]

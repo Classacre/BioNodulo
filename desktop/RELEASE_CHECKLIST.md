@@ -93,17 +93,22 @@ right-click, Inspect). In the editor's console start with
     (once the editor shows the update notification, use that instead). Run
     `addEventListener("bionodulo:update-progress", (e) => console.log(e.detail))`
     and `invoke("request_update_install")`: a native dialog names the new
-    version and says that workflows running on this computer are stopped.
-    "Not now": the call answers `false` and nothing changes. Again, "Install
-    and restart": progress details are logged up to `finished: true`, the
-    backend stops (no backend `python.exe`; under WSL
+    version and says that workflows running on this computer are stopped;
+    on Windows it also says that Windows asks for administrator rights and
+    that without them nothing is installed and BioNodulo stays closed in its
+    version. "Not now": the call answers `false` and nothing changes. Again,
+    "Install and restart", and while it downloads change a setting in the
+    editor and a node parameter of an open draft: progress details are logged
+    up to `finished: true`, the backend stops (no backend `python.exe`; under WSL
     `wsl -d BioNodulo -- pgrep -af main.py` prints nothing), Windows asks for
     administrator rights, and the app comes back in the new version on the
-    same address with its drafts. With local execution on, `wsl -l -q` still
+    same address with its drafts, the changed setting and the changed
+    parameter. With local execution on, `wsl -l -q` still
     lists `BioNodulo` afterwards and an earlier local run is still in the Runs
     panel: this is the in-app half of "First release after 0.1.1-alpha.10"
     below. Once more, declining the administrator prompt: the app stays
-    closed and starts in the old version by hand.
+    closed and starts in the old version by hand, as the question named the
+    administrator prompt and said.
 19. Deep links. In the editor run
     `let n = 0; addEventListener("bionodulo:deep-link", () => n++)`, then open
     `bionodulo://open?w=check-1` from the Run dialog (Windows), `xdg-open`
@@ -148,7 +153,9 @@ right-click, Inspect). In the editor's console start with
 25. Installer and WSL. On a PC where `wsl --status` works, run the installer
     and open its details: it says "WSL is already enabled." and shows no
     message box about enabling WSL2. On a PC (or virtual machine) without WSL,
-    it enables WSL2 and asks for a restart.
+    it asks first, with "No" as the default: "No" leaves WSL off, the details
+    say WSL2 was not enabled, and `HKLM\Software\BioNodulo` has no
+    `WslRebootPending`; "Yes" enables WSL2 and asks for a restart.
 26. In an HTML report preview (a workflow whose output is an HTML report, opened
     in the console panel's Outputs tab), inspect the preview's iframe and run
     `window.__TAURI_INTERNALS__` and `window.__TAURI__` in its context: both
@@ -218,6 +225,17 @@ WSL2.
 35. On macOS and Linux, make the start fail and succeed (checks 1 and 12): the
     window moves between the editor (`http://127.0.0.1:<port>`) and the bundled
     pages (`tauri://localhost/...`) in both directions.
+36. WSL left off where nobody chose it. On a PC without WSL (or with
+    "Windows Subsystem for Linux" and "Virtual Machine Platform" turned off in
+    "Turn Windows features on or off"), with this build installed: (a) an
+    in-app update (check 18); (b) the next installer run by hand over the
+    installed version, choosing "Do not uninstall"; (c) the installer run
+    with `/P`. None of the three enables WSL without a "Yes": (a) and (c) ask
+    nothing and their details say why (update, passive install), (b) asks as
+    in 25, and none shows a restart box after "No".
+    `Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform`
+    (PowerShell as administrator) still says `Disabled` afterwards, except
+    after (b) answered "Yes".
 
 ## First release after 0.1.1-alpha.10
 

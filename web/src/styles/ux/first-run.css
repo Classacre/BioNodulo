@@ -24,6 +24,16 @@
   left: 0;
   right: 0;
 }
+/* The layer follows the right inset, which the layout sets in the frame a dock
+   is asked for, while the dock's code arrives later. Until then the dock is an
+   empty element: its frame is drawn in its box, so the panel area and the
+   card's move appear together. Only where a dock lies over the canvas: beside
+   it the inset is 0 and the column is as wide as what it holds. */
+.app-shell.docks-overlay > .right-dock:empty:not([data-dock="ai"]) {
+  width: var(--right-panel-inset);
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
 
 .empty-canvas-card {
   width: min(380px, 100%);

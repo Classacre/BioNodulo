@@ -4,6 +4,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { getDefaultStore } from 'jotai';
 import { useOwnRunStorage } from '../features/runs/runOwnership';
+import { workflowDocuments } from '../features/workflow/documents';
 import type { CloudConfig } from '../state/appAtoms';
 import { browserStorageScopeAtom, useOwnershipEpoch } from '../state/ownership';
 import { resolveBrowserStorageScope, type BrowserStorageScope } from '../utils/browserStorageScope';
@@ -28,6 +29,9 @@ export function useStorageOwner(cloudConfig: CloudConfig | null, accountId: stri
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
   useOwnRunStorage(scope.storageSuffix);
-  useLayoutEffect(() => { getDefaultStore().set(browserStorageScopeAtom, scope); }, [scope]);
+  useLayoutEffect(() => {
+    getDefaultStore().set(browserStorageScopeAtom, scope);
+    workflowDocuments.setStorageScope(scope);
+  }, [scope]);
   return { memberScope, scope, owner, ownerRef };
 }

@@ -62,6 +62,8 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
   const text = content?.kind === 'text' ? content.text : null;
   const referencesEmpty = format === 'references' && text === '' && !generating;
   const canDownload = Boolean(content) && !generating && !referencesEmpty;
+  // With nothing to show but a refusal or a notice, the panel has no use for its resize grip.
+  const still = referencesEmpty || (Boolean(error) && !content);
 
   return (
     <Dialog
@@ -102,7 +104,7 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
         ))}
       </div>
 
-      <div id="export-format-panel" className="export-panel" role="tabpanel" aria-labelledby={`export-format-${format}`}>
+      <div id="export-format-panel" className={`export-panel${still ? ' export-panel-still' : ''}`} role="tabpanel" aria-labelledby={`export-format-${format}`}>
         {spec.helpKey && <p className="export-help">{t(spec.helpKey)}</p>}
 
         {format === 'image' && (
@@ -146,7 +148,9 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
           </div>
         )}
 
-        {error && <div className="export-error" role="alert">{error}</div>}
+        {error && (content
+          ? <div className="export-error" role="alert">{error}</div>
+          : <div className="export-placeholder export-placeholder-error" role="alert">{error}</div>)}
 
         {!error && !content && generating && (
           <div className="export-placeholder">

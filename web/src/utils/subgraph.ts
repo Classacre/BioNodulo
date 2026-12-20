@@ -176,7 +176,6 @@ export function convertSelectionToSubgraph(
         edges: edges
           .filter(e => selected.has(e.from.node) && selected.has(e.to.node))
           .map(e => ({ ...e })),
-        groups: [],
         outputs: {},
       },
       input_ports: inputPorts,

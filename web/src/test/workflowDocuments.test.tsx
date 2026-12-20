@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocumentHistory, WorkflowDocuments, useSaveStatus } from '../features/workflow/documents';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import type { Workflow, WorkflowNode } from '../types';
+import { LOCAL_BROWSER_STORAGE_SCOPE, resolveBrowserStorageScope } from '../utils/browserStorageScope';
 
 function node(id: string, x = 0): WorkflowNode {
   return { id, type: 'string', position: [x, 0], params: {} };
 }
 
 function workflow(id: string, nodes: WorkflowNode[] = [node(`${id}-first`)]): Workflow {
-  return { id, name: id, version: '2.0', app: 'bionodulo', description: '', nodes, edges: [], groups: [], parameters: [], outputs: {} };
+  return { id, name: id, version: '2.0', app: 'bionodulo', description: '', nodes, edges: [], parameters: [], outputs: {} };
 }
 
 const VIEW = { x: 1, y: 2, scale: 1 };
@@ -275,6 +276,50 @@ describe('undo history per open document', () => {
     expect(history.valid).toBe(true);
     expect(documents.baseline('row')).toEqual({ savedKey: 'key', updatedAt: '2026-11-19T10:00:00.000Z', conflict: false });
     expect(documents.baseline('draft')).toBeUndefined();
+  });
+
+  it('keeps the ids drafts had before they got rows for each account apart, and for no one outside any account', () => {
+    localStorage.clear();
+    const ada = resolveBrowserStorageScope({ editorMode: true, user: { id: 'ada' }, team: { id: 'lab' } });
+    const bob = resolveBrowserStorageScope({ editorMode: true, user: { id: 'bob' }, team: { id: 'lab' } });
+    const documents = new WorkflowDocuments();
+    documents.setStorageScope(ada);
+    documents.rename('draft-a', 'row-a');
+    expect(documents.currentId('draft-a')).toBe('row-a');
+    expect(localStorage.getItem('bionodulo.workflow.renamedDrafts.cloud.ada.lab')).toBe(JSON.stringify([['draft-a', 'row-a']]));
+
+    // Another account of this browser does not follow Ada's drafts, also after a reload.
+    documents.setStorageScope(bob);
+    expect(documents.currentId('draft-a')).toBe('draft-a');
+    const reloaded = new WorkflowDocuments();
+    reloaded.setStorageScope(ada);
+    expect(reloaded.currentId('draft-a')).toBe('row-a');
+
+    // Signed out, nothing is stored.
+    const signedOut = new WorkflowDocuments();
+    signedOut.setStorageScope(resolveBrowserStorageScope(null));
+    signedOut.rename('draft-x', 'row-x');
+    expect(signedOut.currentId('draft-x')).toBe('row-x');
+    expect(Object.keys(localStorage).filter(key => key.startsWith('bionodulo.workflow.renamedDrafts')).sort())
+      .toEqual(['bionodulo.workflow.renamedDrafts.cloud.ada.lab']);
+    localStorage.clear();
+  });
+
+  it('hands the record kept before accounts were told apart to the first account that reads it', () => {
+    localStorage.clear();
+    localStorage.setItem('bionodulo.workflow.renamedDrafts', JSON.stringify([['draft-old', 'row-old']]));
+    const local = new WorkflowDocuments();
+    local.setStorageScope(LOCAL_BROWSER_STORAGE_SCOPE);
+    expect(local.currentId('draft-old')).toBe('row-old');
+
+    const documents = new WorkflowDocuments();
+    documents.setStorageScope(resolveBrowserStorageScope({ editorMode: true, user: { id: 'ada' }, team: { id: 'lab' } }));
+    expect(documents.currentId('draft-old')).toBe('row-old');
+    expect(localStorage.getItem('bionodulo.workflow.renamedDrafts')).toBeNull();
+    const other = new WorkflowDocuments();
+    other.setStorageScope(resolveBrowserStorageScope({ editorMode: true, user: { id: 'bob' }, team: { id: 'lab' } }));
+    expect(other.currentId('draft-old')).toBe('draft-old');
+    localStorage.clear();
   });
 
   it('forgets a document when its tab closes', () => {

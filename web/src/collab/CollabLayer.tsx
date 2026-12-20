@@ -332,15 +332,17 @@ function CollabLayer({
     const handle: CollabRoomSync = {
       onNodesChanged: edit((bridge, nodes) => bridge.onNodesChanged(nodes)),
       onEdgesChanged: edit((bridge, edges) => bridge.onEdgesChanged(edges)),
-      onGroupsChanged: edit((bridge, groups) => bridge.onGroupsChanged(groups)),
       onCommentsChanged: edit((bridge, comments) => bridge.onCommentsChanged(comments)),
       onParametersChanged: edit((bridge, parameters) => bridge.onParametersChanged(parameters)),
       replaceWorkflow: workflow => {
         const target = bound();
-        if (!target) return;
+        // The room's server refuses a viewer's writes too: written here, they
+        // would leave this document apart from the room until it is reopened.
+        if (!target || !hostOf(roomId).canWrite()) return;
         workflowToDoc(workflow, target.sync.doc);
         target.sync.noteLocalEdit();
       },
+      canWrite: () => hostOf(roomId).canWrite(),
       othersPresent: () => getRoster().length > 0,
       askAgain: () => docs.get(roomId)?.sync?.resume(),
     };
@@ -348,7 +350,7 @@ function CollabLayer({
     return () => {
       if (collabRoom.current === handle) collabRoom.current = null;
     };
-  }, [docs, roomId]);
+  }, [docs, hostOf, roomId]);
 
   // Everyone in a live cloud room saves the same merged workflow to one row,
   // so a save of theirs is not a conflict for the others. That holds only

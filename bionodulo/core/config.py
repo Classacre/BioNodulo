@@ -109,18 +109,14 @@ class CloudSettings:
     def public_config(self) -> dict[str, Any]:
         """Frontend boot config. Everything except the proxy secret.
 
-        The key set is a contract with the web client and the website's editor
-        proxy. ``cloudMode`` and the identity, plan and credit keys belong to
-        the website-hosted editor, which fills them itself; this backend never
-        has them.
+        The identity keys (``user``, ``team``, ``accountUrl``) belong to the
+        website-hosted editor, which fills them itself; this backend never has
+        them.
         """
         return {
-            "cloudMode": False,
             "editorMode": self.editor_mode,
             "user": None,
             "team": None,
-            "plan": None,
-            "credits": None,
             "accountUrl": None,
             "clerkPublishableKey": self.clerk_publishable_key or None,
             "oauth": (

@@ -22,7 +22,7 @@ function freshScope(): BrowserStorageScope {
 
 function workflow(id: string, nodes = 1): OpenWorkflow {
   return {
-    id, version: '2.0', app: 'bionodulo', name: `Flow ${id}`, description: '', edges: [], groups: [], outputs: {}, parameters: [],
+    id, version: '2.0', app: 'bionodulo', name: `Flow ${id}`, description: '', edges: [], outputs: {}, parameters: [],
     nodes: Array.from({ length: nodes }, (_, index) => ({ id: `${id}-${index}`, type: 'string', position: [0, 0], params: {} })),
   };
 }

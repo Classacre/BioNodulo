@@ -57,7 +57,7 @@ export function rebaseList<T>(edited: readonly T[], base: readonly T[], now: rea
   return out;
 }
 
-const LIST_FIELDS = ['nodes', 'edges', 'groups', 'comments'] as const;
+const LIST_FIELDS = ['nodes', 'edges', 'comments'] as const;
 
 /**
  * The part of `edit` (made from `base`) that changes `now`: its lists are

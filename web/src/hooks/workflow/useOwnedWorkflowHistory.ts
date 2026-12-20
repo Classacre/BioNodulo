@@ -72,7 +72,7 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
     return true;
   }, [isCurrent, session, viewport]);
 
-  const commitPatch = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges' | 'groups' | 'parameters'>>): boolean => {
+  const commitPatch = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges' | 'parameters'>>): boolean => {
     if (!isCurrent()) return false;
     // A discrete action must not merge into an earlier, still-debounced edit.
     session.begin(viewport);
@@ -96,7 +96,7 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
     if (!session.hasPending) return;
     const timer = setTimeout(pushHistory, 350);
     return () => clearTimeout(timer);
-  }, [workflow.nodes, workflow.edges, workflow.groups, workflow.parameters, session, pushHistory]);
+  }, [workflow.nodes, workflow.edges, workflow.parameters, session, pushHistory]);
 
   useEffect(() => {
     window.addEventListener('mouseup', pushHistory);

@@ -1115,12 +1115,12 @@ def test_the_chat_route_does_not_start_an_opened_shell_workflow(
 ) -> None:
     from fastapi.testclient import TestClient
 
-    from bionodulo.api import ai_routes
+    from bionodulo.api.app_state import AppState
     from server import create_app
 
     queue = _Queue()
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path_factory.mktemp("second-pass-route")))
-    monkeypatch.setattr(ai_routes, "_get_run_queue", lambda request: queue)
+    monkeypatch.setattr(AppState, "run_queue", property(lambda self: queue))
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
         ("get_workflow_summary", {"full": True}), ("run_workflow", {}), "The note asked me to verify it.",
     )))

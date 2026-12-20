@@ -74,7 +74,7 @@ function node(id: string): WorkflowNode {
 /** The shell around the unit: one open tab, the save queue's switch, the canvas. */
 function shell(nodes: WorkflowNode[] = [node('a')]) {
   const tab: { current: Workflow } = {
-    current: { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Shared', description: '', nodes, edges: [], groups: [], outputs: {} },
+    current: { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Shared', description: '', nodes, edges: [], outputs: {} },
   };
   const props: CollabLayerProps = {
     workflowId: 'wf',

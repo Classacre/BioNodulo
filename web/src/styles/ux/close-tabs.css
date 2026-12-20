@@ -1,0 +1,6 @@
+/* The question before several tabs close: one workflow per line. */
+.close-tabs-intro { margin: 0 0 8px; }
+.close-tabs-list { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.close-tabs-name { color: var(--text); overflow-wrap: anywhere; }
+.close-tabs-state,
+.close-tabs-more { color: var(--muted); }

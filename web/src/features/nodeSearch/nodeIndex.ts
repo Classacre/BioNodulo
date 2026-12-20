@@ -41,7 +41,7 @@ export interface IndexedNode {
 export interface NodeIndex {
   /** In catalogue order: by category, then by display name. */
   nodes: IndexedNode[];
-  /** Fuzzy matcher over display name, id and aliases, built on first use. */
+  /** Fuzzy matcher over display name and id, built on first use. */
   fuzzy(): Fuse<IndexedNode>;
 }
 
@@ -138,7 +138,9 @@ export function getNodeIndex(objectInfo: ObjectInfo): NodeIndex {
   const index: NodeIndex = {
     nodes,
     fuzzy: () => {
-      // Names, ids and aliases only: a fuzzy hit in a long description is noise.
+      // Names and ids only: a fuzzy hit in a long description is noise, and an
+      // alias is found by its start or one of its words, not by a typo (the
+      // alias 'prepend' is one edit from 'repen').
       // Without ignoreLocation, a match must sit near the start of the field.
       // Two swapped letters cost two edits here; search handles them itself.
       fuse ??= new Fuse(nodes, {
@@ -146,7 +148,7 @@ export function getNodeIndex(objectInfo: ObjectInfo): NodeIndex {
         includeMatches: true,
         minMatchCharLength: 2,
         threshold: 0.3,
-        keys: ['name', 'id', 'aliases'],
+        keys: ['name', 'id'],
       });
       return fuse;
     },

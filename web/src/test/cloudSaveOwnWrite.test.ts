@@ -39,7 +39,7 @@ function workflow(id: string, name = id): OpenWorkflow {
   return normalizeWorkflow({
     id, version: '2.0', app: 'bionodulo', name, description: '',
     nodes: [{ id: 'align', type: 'bwa_mem', position: [10, 20], params: { preset: 'short reads', threads: 4 } }],
-    edges: [], groups: [], outputs: {}, parameters: [],
+    edges: [], outputs: {}, parameters: [],
   });
 }
 

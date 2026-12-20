@@ -25,6 +25,7 @@ import type {
   WorkflowWrite,
 } from '@bionodulo/contract';
 import type { Workflow } from '../types';
+import { framesFromLegacyGroups } from '../features/workflow/legacyGroups';
 import { parseCloudRunContext } from '../utils/cloudRunStatus';
 import { getMcpRuntime } from '../mcp/runtime';
 import { sendWithAuthRetry } from './client';
@@ -184,7 +185,7 @@ export function workflowDefinition(wf: Workflow): WorkflowDocument {
   } = wf;
   return {
     ...native,
-    nodes: wf.nodes ?? [], edges: wf.edges ?? [], groups: wf.groups ?? [],
+    nodes: wf.nodes ?? [], edges: wf.edges ?? [],
     outputs: wf.outputs ?? {}, environment: wf.environment,
     dependencies: wf.dependencies, parameters: wf.parameters ?? [],
     comments: wf.comments ?? [], version: wf.version, app: wf.app,
@@ -421,7 +422,8 @@ export function rowToWorkflow(row: Omit<WorkflowRow, 'updatedAt'> & { updatedAt?
     cloudPending: _cloudPending, cloudRequestId: _cloudRequestId,
     ...native
   } = def;
-  const workflow: Workflow = {
+  // A row an older editor saved may list its frames as groups: read, they are frame nodes.
+  const workflow = framesFromLegacyGroups<Workflow>({
     ...native,
     id: row.id,
     version: (def.version as string) || '2.0',
@@ -430,13 +432,12 @@ export function rowToWorkflow(row: Omit<WorkflowRow, 'updatedAt'> & { updatedAt?
     description: row.description || '',
     nodes: (def.nodes as Workflow['nodes']) ?? [],
     edges: (def.edges as Workflow['edges']) ?? [],
-    groups: (def.groups as Workflow['groups']) ?? [],
     outputs: (def.outputs as Workflow['outputs']) ?? {},
     environment: def.environment as Workflow['environment'],
     dependencies: def.dependencies as Workflow['dependencies'],
     parameters: (def.parameters as Workflow['parameters']) ?? [],
     comments: (def.comments as Workflow['comments']) ?? [],
-  };
+  });
   if (row.updatedAt) rowRevisions.set(workflow, row.updatedAt);
   return workflow;
 }

@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from fastapi.routing import APIRoute
 
-from bionodulo.api.routes import get_workflow_template, list_workflow_templates, router
+from bionodulo.api.routes import router
+from bionodulo.api.routes.templates import get_workflow_template, list_workflow_templates
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.validation import validate_workflow
 
@@ -177,8 +178,8 @@ def test_crispr_template_is_discoverable_from_workflow_templates_api() -> None:
     assert ("/workflow_templates", frozenset({"GET"})) in routes
     assert ("/workflow_templates/{filename}", frozenset({"GET"})) in routes
 
-    list_payload = asyncio.run(list_workflow_templates(cast(Any, None)))
-    template_payload = asyncio.run(get_workflow_template(cast(Any, None), "crispr_editing_pipeline.json"))
+    list_payload = asyncio.run(list_workflow_templates())
+    template_payload = asyncio.run(get_workflow_template("crispr_editing_pipeline.json"))
     listed = next(
         template for template in list_payload["templates"] if template["filename"] == "crispr_editing_pipeline.json"
     )

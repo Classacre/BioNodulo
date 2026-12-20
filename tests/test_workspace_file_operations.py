@@ -8,7 +8,9 @@ import sys
 import pytest
 from fastapi import HTTPException
 
-from bionodulo.api import routes
+from bionodulo.api.app_state import AppState
+from bionodulo.api.routes import cloud_transfer, desktop_auth
+from bionodulo.api.services.cloud_transfer import _sync_s3_get
 from bionodulo.execution.subprocess_runner import run_subprocess
 
 
@@ -52,22 +54,17 @@ def test_failed_cloud_download_preserves_existing_file(tmp_path: Path, monkeypat
             return Response()
 
     monkeypatch.setattr(httpx, "Client", Client)
-    routes._CLOUD_TRANSFERS["test-failed-download"] = {
-        "status": "active", "loaded": 0, "total": 0, "error": None,
-    }
-    try:
-        routes._sync_s3_get("test-failed-download", "https://example.invalid", destination)
-        assert routes._CLOUD_TRANSFERS["test-failed-download"]["status"] == "error"
-        assert destination.read_bytes() == b"existing"
-        assert list(tmp_path.glob("*.part")) == []
-    finally:
-        routes._CLOUD_TRANSFERS.pop("test-failed-download", None)
+    transfer = {"status": "active", "loaded": 0, "total": 0, "error": None}
+    _sync_s3_get(transfer, "https://example.invalid", destination)
+    assert transfer["status"] == "error"
+    assert destination.read_bytes() == b"existing"
+    assert list(tmp_path.glob("*.part")) == []
 
 
 def test_desktop_token_url_accepts_configured_default_host() -> None:
-    routes._validate_clerk_url("https://clerk.bionodulo.com/oauth/token")
+    desktop_auth._validate_clerk_url("https://clerk.bionodulo.com/oauth/token")
     with pytest.raises(HTTPException) as error:
-        routes._validate_clerk_url("https://clerk.bionodulo.com.evil.example/oauth/token")
+        desktop_auth._validate_clerk_url("https://clerk.bionodulo.com.evil.example/oauth/token")
     assert error.value.status_code == 400
 
 
@@ -89,7 +86,7 @@ async def test_cloud_download_rejects_linked_download_directory(tmp_path: Path) 
 
     request.json = body
     with pytest.raises(HTTPException) as error:
-        await routes.cloud_download(request)
+        await cloud_transfer.cloud_download(request, AppState(request.app.state))
 
     assert error.value.status_code == 400
     assert not (outside / "data.txt").exists()

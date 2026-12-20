@@ -9,16 +9,17 @@ import mimetypes
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
-from bionodulo.api.app_state import app_state
+from bionodulo.api.app_state import AppState
+from bionodulo.api.deps import State
 from bionodulo.core.paths import is_sensitive_workspace_path
 
 router = APIRouter()
 
 
-def _preview_root(request: Request) -> Path | None:
+def _preview_root(state: AppState) -> Path | None:
     """The directory a preview file MUST live under (audit M3).
 
     Previews are produced by workflow runs and live beneath the project root
@@ -26,7 +27,7 @@ def _preview_root(request: Request) -> Path | None:
     unbounded arbitrary-file-read that existed when `path` flowed straight into
     FileResponse (e.g. ``?path=/proc/self/environ`` leaked the process env).
     """
-    settings = getattr(request.app.state, "settings", None)
+    settings = getattr(state.state, "settings", None)
     root = getattr(settings, "project_root", None)
     return Path(root).resolve() if root else None
 
@@ -52,7 +53,7 @@ def _contain(path: str, root: Path) -> Path | None:
 
 
 @router.get("/previews/{run_id}/{node_id}")
-async def get_preview(request: Request, run_id: str, node_id: str, path: str = "") -> Any:
+async def get_preview(state: State, run_id: str, node_id: str, path: str = "") -> Any:
     """Serve a preview image/file for a specific run and node.
 
     Query param `path` is a path to the preview file. It is CONTAINED to the
@@ -61,7 +62,7 @@ async def get_preview(request: Request, run_id: str, node_id: str, path: str = "
     """
     if not path:
         # Try to look up from run record
-        queue = app_state(request).run_queue
+        queue = state.run_queue
         run = queue.get_run(run_id) if queue is not None else None
         if run and run.get("result"):
             result = run["result"]
@@ -74,14 +75,14 @@ async def get_preview(request: Request, run_id: str, node_id: str, path: str = "
             raise HTTPException(status_code=404, detail="Preview path not found")
 
     # Containment: resolve `path` under the project root and reject any escape.
-    root = _preview_root(request)
+    root = _preview_root(state)
     if root is None:
         raise HTTPException(status_code=404, detail="Preview root unavailable")
     file_path = _contain(path, root)
     if file_path is None:
         # Traversal / absolute path outside the root → 403, no filesystem probe.
         raise HTTPException(status_code=403, detail="Preview path not permitted")
-    if is_sensitive_workspace_path(file_path, request.app.state.settings, root=root):
+    if is_sensitive_workspace_path(file_path, state.settings, root=root):
         raise HTTPException(status_code=403, detail="Preview path not permitted")
 
     if not file_path.exists() or not file_path.is_file():

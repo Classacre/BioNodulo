@@ -13,7 +13,7 @@ export function node(id: string, params: Record<string, unknown> = {}): Workflow
 
 export function workflow(id: string, name: string, nodes: WorkflowNode[], more: Partial<Workflow> = {}): Workflow {
   return {
-    id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [],
+    id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], outputs: {}, parameters: [],
     ...more,
   };
 }

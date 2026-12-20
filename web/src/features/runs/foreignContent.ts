@@ -58,7 +58,7 @@ function runParams(node: WorkflowNode): unknown {
   const inner = node.type === 'subgraph' ? getInnerWorkflow(node) : null;
   if (!inner) return node.params;
   const stored = node.params.workflow as Record<string, unknown>;
-  return { ...node.params, workflow: { ...stored, nodes: stepsOf(inner.nodes), edges: linksOf(inner.edges), groups: undefined } };
+  return { ...node.params, workflow: { ...stored, nodes: stepsOf(inner.nodes), edges: linksOf(inner.edges) } };
 }
 
 /** Writes an object's keys in one order: a room hands values back in its own. */

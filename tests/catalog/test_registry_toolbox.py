@@ -208,13 +208,14 @@ def test_server_admission_blocks_unknown_forged_and_nested_definitions(tmp_path)
 
 def test_real_api_search_lazy_metadata_reload_and_admission(catalog, monkeypatch):
     from bionodulo.api import routes
+    from bionodulo.api.routes import runs
 
     reader, records, _, _ = catalog
     app = FastAPI()
     app.include_router(routes.router, prefix="/api")
     registry = NodeRegistry.create_isolated()
     app.state.node_registry = registry
-    monkeypatch.setattr(routes, "_require_execute_permission", lambda *args: None)
+    monkeypatch.setattr(runs, "require_execute_permission", lambda *args: None)
     # Queue and settings are intentionally absent: refusal must happen before submission/provisioning.
     with TestClient(app) as client:
         response = client.get("/api/registry/nodes", params={"q": "NoExecutable", "limit": 1})

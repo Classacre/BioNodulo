@@ -13,6 +13,7 @@
 //   - The hash is decoded once on first load; subsequent navigation doesn't
 //     re-trigger so editing the URL during a session is a no-op.
 
+import { workflowForFile } from '../features/workflow/workflowFile';
 import type { Workflow } from '../types';
 
 const HASH_PREFIX = '#wf=';
@@ -46,7 +47,7 @@ function base64UrlToUtf8(input: string): string {
  */
 export function buildShareUrl(workflow: Workflow, baseUrl: string = window.location.origin + window.location.pathname): string | null {
   try {
-    const payload = JSON.stringify(workflow);
+    const payload = JSON.stringify(workflowForFile(workflow));
     const encoded = utf8ToBase64Url(payload);
     return `${baseUrl}${HASH_PREFIX}${encoded}`;
   } catch {

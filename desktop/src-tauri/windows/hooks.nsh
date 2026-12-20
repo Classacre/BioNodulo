@@ -1,16 +1,27 @@
-; Enable WSL2 during installation, while we are already elevated.
+; Offer to enable WSL2 at the end of an interactive installation, while we are
+; already elevated.
 ;
 ; Windows cannot run bioinformatics tools natively -- bioconda publishes no
 ; win-64 packages -- so local execution needs a Linux userland. Enabling the
 ; Windows features for that is a machine-wide operation requiring administrator
 ; rights, which the installer has and the application deliberately does not.
 ;
+; It also changes the whole computer: the Virtual Machine Platform keeps some
+; other virtualization software from working, and Windows has to restart. So
+; the step never runs during an update, in a passive (/P) or a silent install,
+; or where WSL already answers, and otherwise asks first, with No as the
+; default. A person who only runs on the cloud needs none of it.
+;
 ; Everything after this point (importing the distribution, installing the
 ; engine) needs no elevation at all, so the app itself runs unprivileged.
 ;
-; This is best-effort by design. A failure here is not an installation failure:
-; the app detects the situation at first run, explains it, and offers cloud
-; execution instead.
+; This is best-effort by design. A failure or a No here is not an installation
+; failure: the app detects the situation at first run, explains how to enable
+; WSL later, and offers cloud execution instead.
+
+; GetOptions reads the installer's own command line. Tauri's template includes
+; it already; the include guard makes this a no-op there.
+!include FileFunc.nsh
 
 ; The folder that holds the 64-bit wsl.exe and dism.exe, in $3.
 ;
@@ -29,6 +40,13 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   DetailPrint "Checking for Windows Subsystem for Linux..."
+  ; The updater runs this installer with /UPDATE: an update must not change a
+  ; Windows setting the person never chose, or turn WSL back on after they
+  ; turned it off. UpdateMode is the template's variable for that flag.
+  ${If} $UpdateMode = 1
+    DetailPrint "Update: WSL is left as it is."
+    Goto wsl_done
+  ${EndIf}
   !insertmacro BIONODULO_SYSTEM_FOLDER
 
   ; A non-zero exit means WSL is absent or its features are disabled. wsl.exe
@@ -40,6 +58,33 @@
     Goto wsl_done
   ${EndIf}
 
+  ; Nobody can be asked in a passive or a silent install, and No is the answer
+  ; that changes nothing. /P is read from the command line here, so the hook
+  ; does not depend on what the template calls its own copy of the flag.
+  ClearErrors
+  ${GetOptions} $CMDLINE "/P" $R9
+  ${IfNot} ${Errors}
+    DetailPrint "Passive install: WSL is not enabled. Local execution can be set up later."
+    Goto wsl_done
+  ${EndIf}
+  ${If} ${Silent}
+    DetailPrint "Silent install: WSL is not enabled. Local execution can be set up later."
+    Goto wsl_done
+  ${EndIf}
+
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 \
+    "BioNodulo can run workflows on this computer through the Windows Subsystem \
+     for Linux (WSL2), which is not turned on yet.$\n$\n\
+     Turning it on changes a Windows setting for the whole computer: some other \
+     virtualization software does not work beside it, and Windows has to restart. \
+     Workflows on the cloud need none of this.$\n$\n\
+     Turn on WSL2 now? You can also do it later: BioNodulo explains how when you \
+     set up local execution." \
+    /SD IDNO IDYES wsl_enable
+  DetailPrint "WSL2 was not enabled. Workflows run on the cloud; local execution can be set up later."
+  Goto wsl_done
+
+wsl_enable:
   DetailPrint "Enabling WSL2 (this may take a few minutes)..."
 
   ; Preferred path on Windows 11: enables both features and installs the

@@ -13,7 +13,7 @@
 import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import i18n from '../i18n';
 import { getSetting } from '../settings/store';
-import { GROUP_DEFAULT_COLOR, nodeColor } from './nodeColor';
+import { GROUP_DEFAULT_COLOR, GROUP_DEFAULT_SIZE, nodeColor } from './nodeColor';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
   NODE_FIELD_ROW_H, NODE_FIELDS_PAD, NODE_FILE_FIELD_H, NODE_HEADER_H, NODE_LINKED_ROW_H, NODE_NOTE_PAD, NODE_NOTE_TEXT_W,
@@ -30,11 +30,6 @@ function isNote(node: WorkflowNode): boolean { return node.type === 'note'; }
 function isReroute(node: WorkflowNode): boolean { return node.type === 'reroute'; }
 function isFrame(node: WorkflowNode): boolean { return node.type === 'group'; }
 
-// A frame's size when it has none of its own, as on the canvas
-// (components/canvas/model/rfElements.ts).
-const FRAME_DEFAULT_W = 320;
-const FRAME_DEFAULT_H = 200;
-
 /**
  * The width a node is drawn at on the canvas: the width stored on it (given
  * when it was added, or by resizing), else the default (a reroute is drawn
@@ -42,7 +37,7 @@ const FRAME_DEFAULT_H = 200;
  */
 function drawnWidth(node: WorkflowNode): number {
   if (isReroute(node)) return 40;
-  if (isFrame(node)) return node.ui?.width ?? FRAME_DEFAULT_W;
+  if (isFrame(node)) return node.ui?.width ?? GROUP_DEFAULT_SIZE.width;
   if (typeof node.ui?.width === 'number' && node.ui.width > 0) return node.ui.width;
   return isNote(node) ? NODE_NOTE_WIDTH : NODE_WIDTH;
 }
@@ -203,9 +198,10 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
   const nodes = workflow.nodes || [];
   if (nodes.length === 0) {
     body.push(
-      `<text x="16" y="24" font-family="Inter, sans-serif" font-size="14" fill="${esc(theme.muted)}">` +
+      `<text x="${width / 2}" y="${height / 2}" text-anchor="middle" dominant-baseline="middle" font-family="Inter, sans-serif" font-size="14" fill="${esc(theme.muted)}">` +
       `${esc(i18n.t('workflowThumbnail.emptyWorkflow'))}</text>`,
     );
+    body.push(pictureBorder(width, height, theme));
     return svgDataUrl(width, height, body.join(''));
   }
 
@@ -216,7 +212,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     if (inputs) inputs.push(edge.to.input); else linkedTo.set(edge.to.node, [edge.to.input]);
   }
   const heights = new Map(nodes.map(node => [node.id, isFrame(node)
-    ? node.ui?.height ?? FRAME_DEFAULT_H
+    ? node.ui?.height ?? GROUP_DEFAULT_SIZE.height
     : estimateNodeHeight(node, metaOf(node), linkedTo.get(node.id) ?? [])]));
   const estimateOf = (node: WorkflowNode) => heights.get(node.id) ?? NODE_HEADER_H;
 
@@ -328,13 +324,15 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     );
   }
 
-  // Subtle border.
-  body.push(
-    `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="8" ` +
-    `fill="none" stroke="${esc(theme.border)}" stroke-width="1"/>`,
-  );
+  body.push(pictureBorder(width, height, theme));
 
   return svgDataUrl(width, height, body.join(''));
+}
+
+/** The subtle border the picture draws round itself, so it needs no frame of its own. */
+function pictureBorder(width: number, height: number, theme: ThumbnailTheme): string {
+  return `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="8" ` +
+    `fill="none" stroke="${esc(theme.border)}" stroke-width="1"/>`;
 }
 
 function svgDataUrl(width: number, height: number, inner: string): string {

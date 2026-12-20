@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -10,6 +9,7 @@ from starlette.requests import HTTPConnection
 
 from bionodulo.api.app_state import app_state
 from bionodulo.api.gates import is_tunnel_request
+from bionodulo.core.config import env_flag
 
 
 def open_collab_rooms_enabled(connection: HTTPConnection) -> bool:
@@ -20,13 +20,7 @@ def open_collab_rooms_enabled(connection: HTTPConnection) -> bool:
     tunnel: that would make whoever holds the tunnel address owner of every
     workflow id nobody owns yet, and an editor of every room.
     """
-    enabled = os.environ.get("BIONODULO_COLLAB_OPEN_ROOMS", "").lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-    return enabled and not is_tunnel_request(connection)
+    return env_flag("BIONODULO_COLLAB_OPEN_ROOMS") and not is_tunnel_request(connection)
 
 
 def ensure_open_room_access(request: Request, workflow_id: str, user_id: str, role: str = "editor") -> None:

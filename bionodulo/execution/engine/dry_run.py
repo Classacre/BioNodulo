@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bionodulo.core.credentials import REDACTED, redact_tree
+from bionodulo.core.credentials import REDACTED, redact_argument_list, redact_tree
 from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, env_prefix_for_node, resolve_workflow_env
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
@@ -206,7 +206,12 @@ def redact_command(command: str | list[str] | None, resolved_params: dict[str, A
         return text
 
     if isinstance(command, list):
-        return [_redact_text(str(part)) for part in command]
+        # Then the argument rules every shown command gets, for the secrets no
+        # parameter name gives away: the password after curl -u or sshpass -p,
+        # in a URL's user info, after a secret-named option or in NAME=value.
+        # The text rules stay off so a signed URL keeps its other query
+        # parameters readable; the parameter masks above hide the signature.
+        return redact_argument_list((_redact_text(str(part)) for part in command), text_rules=False)
     return _redact_text(command)
 
 

@@ -115,16 +115,19 @@ export function useSelectionEdits({
       return typesCompatible(output.type, input?.type ?? '');
     };
 
-    // Puts the copy where asked or, when something is there, at the nearest
-    // free spot, in the frame it lands in; the new nodes become the selection.
-    // With the links from outside, a cut's subgraph ports come back too. A
-    // copy that lands out of sight is brought into it with the least move:
-    // a pan at the same zoom, and a lower zoom only for a copy larger than
-    // the canvas (a big snippet). A copy in sight moves nothing.
+    // Puts the copy where asked, moved in as far as it must to lie whole in
+    // view and clear of the minimap and the zoom buttons, or, when something
+    // is there, at the nearest free spot, in the frame it lands in; the new
+    // nodes become the selection. With the links from outside, a cut's
+    // subgraph ports come back too. A copy that still lies out of sight (one
+    // larger than the canvas, a big snippet) is brought into it with the
+    // least move; a copy in sight moves nothing.
     const place = (payload: ClipboardPayload, desired: FlowPoint, withIncoming: boolean): WorkflowNode[] => {
       const reader = getCanvasPlacementReader();
       const size = { width: payload.bbox.width, height: payload.bbox.height };
-      const at = reader ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid() }) : desired;
+      const at = reader
+        ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
+        : desired;
       const made = instantiate(payload, at, { withIncoming, prefix: prefix(), canLink });
       const ids = made.nodes.map(node => node.id);
       const added = new Set(ids);
