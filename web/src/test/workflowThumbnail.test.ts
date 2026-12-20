@@ -6,7 +6,7 @@ import { GROUP_DEFAULT_COLOR, nodeColor } from '../utils/nodeColor';
 import { findNodeCategory } from '../utils/nodeCategories';
 import { NODE_FIELD_ROW_H, NODE_NOTE_WIDTH, NODE_WIDTH } from '../utils/nodeLayout';
 import { DARK_TEXT_ON_COLOR, frameTitleColor, textColorOn } from '../utils/typeColors';
-import { renderWorkflowThumbnail } from '../utils/workflowThumbnail';
+import { appThumbnailTheme, renderWorkflowThumbnail } from '../utils/workflowThumbnail';
 
 function svgOf(nodes: WorkflowNode[], objectInfo?: ObjectInfo): string {
   const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Thumb', nodes, edges: [] } as unknown as Workflow;
@@ -152,5 +152,33 @@ describe('workflow thumbnails of notes and frames', () => {
     expect(svg).toContain(`fill="${GROUP_DEFAULT_COLOR}" fill-opacity="0.08"`);
     expect(svg).toContain(`fill="${frameTitleColor(GROUP_DEFAULT_COLOR, 'dark')}">Odd</text>`);
     expect(svg).not.toContain('not a colour');
+  });
+});
+
+// The words of an empty picture stand in its middle, whatever size the
+// picture is drawn at (the export dialog, the recents and template cards).
+describe('an empty workflow', () => {
+  function emptyText(width: number, height: number): string {
+    const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Empty', nodes: [], edges: [] } as unknown as Workflow;
+    const url = renderWorkflowThumbnail(workflow, { width, height });
+    const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+    return /<text [^>]*>[^<]*<\/text>/.exec(svg)![0];
+  }
+
+  it.each([[640, 400], [240, 150]])('centres its words in a %i x %i picture', (width, height) => {
+    const text = emptyText(width, height);
+    expect(text).toContain(`x="${width / 2}"`);
+    expect(text).toContain(`y="${height / 2}"`);
+    expect(text).toContain('text-anchor="middle"');
+    expect(text).toContain('dominant-baseline="middle"');
+    expect(text).toContain('>(empty workflow)</text>');
+  });
+
+  // The export dialog draws no frame round the picture, so the picture carries its own.
+  it('draws the same border as any other picture', () => {
+    const empty = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Empty', nodes: [], edges: [] } as unknown as Workflow;
+    const url = renderWorkflowThumbnail(empty, { width: 640, height: 400, theme: { ...appThumbnailTheme(), border: '#123456' } });
+    const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+    expect(svg).toContain('<rect x="0.5" y="0.5" width="639" height="399" rx="8" fill="none" stroke="#123456" stroke-width="1"/>');
   });
 });

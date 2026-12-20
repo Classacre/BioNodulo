@@ -200,7 +200,7 @@ const es = {
       },
       tabs: {
         reopenClosed: 'Reabrir pestaña cerrada',
-        reopenClosedDescription: 'Volver a abrir el último flujo de trabajo cerrado, donde estaba. Ctrl+Mayús+T en la aplicación de escritorio; el navegador reserva esa tecla para sus propias pestañas',
+        reopenClosedDescription: 'Volver a abrir el último flujo cerrado. App de escritorio: Ctrl+Mayús+T.',
         recentlyClosed: 'Cerrados recientemente…',
         recentlyClosedDescription: 'Todos los flujos de trabajo cerrados que conserva este navegador: vuelve a abrir uno o quítalo',
       },
