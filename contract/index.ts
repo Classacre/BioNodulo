@@ -1258,6 +1258,11 @@ export interface UploadKey {
   key: string;
 }
 
+/** Body and answer of POST /api/files/verify: the body names upload keys; the answer holds those of them that are verified uploads of the team the caller may run, in the order asked. */
+export interface UploadKeyList {
+  keys: string[];
+}
+
 /** The team's credit balance (GET /api/billing/credits, answered bare). */
 export interface Credits {
   remaining: number;
@@ -1414,6 +1419,7 @@ export interface CloudApi {
   "GET /api/files": { request: never; response: CloudFilePage };
   "POST /api/files/presign": { request: PresignRequest; response: ApiEnvelope<PresignResponse> };
   "POST /api/files/complete": { request: UploadKey; response: ApiEnvelope<UploadKey> };
+  "POST /api/files/verify": { request: UploadKeyList; response: ApiEnvelope<UploadKeyList> };
   "POST /api/collab/token": { request: CollabTokenRequest; response: ApiEnvelope<CollabToken> };
   "POST /api/collab/join": { request: CollabJoinRequest; response: ApiEnvelope<CollabJoin> };
 }
