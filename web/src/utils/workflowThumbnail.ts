@@ -201,6 +201,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
       `<text x="${width / 2}" y="${height / 2}" text-anchor="middle" dominant-baseline="middle" font-family="Inter, sans-serif" font-size="14" fill="${esc(theme.muted)}">` +
       `${esc(i18n.t('workflowThumbnail.emptyWorkflow'))}</text>`,
     );
+    body.push(pictureBorder(width, height, theme));
     return svgDataUrl(width, height, body.join(''));
   }
 
@@ -323,13 +324,15 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     );
   }
 
-  // Subtle border.
-  body.push(
-    `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="8" ` +
-    `fill="none" stroke="${esc(theme.border)}" stroke-width="1"/>`,
-  );
+  body.push(pictureBorder(width, height, theme));
 
   return svgDataUrl(width, height, body.join(''));
+}
+
+/** The subtle border the picture draws round itself, so it needs no frame of its own. */
+function pictureBorder(width: number, height: number, theme: ThumbnailTheme): string {
+  return `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="8" ` +
+    `fill="none" stroke="${esc(theme.border)}" stroke-width="1"/>`;
 }
 
 function svgDataUrl(width: number, height: number, inner: string): string {
