@@ -153,6 +153,8 @@
 .app-shell.minimap-folded .react-flow__minimap { visibility: hidden; pointer-events: none; }
 /* The island steps aside while a field it would cover is typed in. */
 .app-shell.island-yields .island { visibility: hidden; pointer-events: none; }
+/* Only the resting pill slides off a node: a message (island-peek) and the full panel open where canvasChrome puts the island, clear of the zoom buttons, the minimap, the panels and the canvas's edge. */
+.app-shell .island.island-min { left: calc(var(--canvas-chrome-center, 50%) + var(--island-shift, 0px)); }
 
 /* The AI button's mark: the assistant is out of sight and its reply is on its
    way (pulsing) or has arrived. */

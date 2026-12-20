@@ -204,7 +204,7 @@ const en = {
       },
       tabs: {
         reopenClosed: 'Reopen closed tab',
-        reopenClosedDescription: 'Open the workflow closed last again, where it was. Ctrl+Shift+T in the desktop app; a browser keeps that key for its own tabs',
+        reopenClosedDescription: 'Open the last closed workflow again. Desktop app: Ctrl+Shift+T.',
         recentlyClosed: 'Recently closed…',
         recentlyClosedDescription: 'Every closed workflow this browser keeps: reopen one, or remove it',
       },
@@ -343,8 +343,6 @@ const en = {
     newWorkflow: 'New workflow',
     openWorkflow: 'Open workflow...',
     exportWorkflow: 'Export workflow',
-    closeTab: 'Close tab',
-    closeOtherTabs: 'Close other tabs',
     runWorkflow: 'Run workflow',
     runSubmitting: 'Sending the run...',
     stop: 'Stop',
@@ -405,10 +403,7 @@ const en = {
     scrollRight: 'Scroll tabs right',
     rename: 'Rename',
     duplicateCurrent: 'Duplicate current workflow tab',
-    closeTabsLeft: 'Close tabs to left',
-    closeTabsRight: 'Close tabs to right',
     listLabel: 'Open workflows',
-    menuLabel: 'Actions for {{name}}',
     closeNamed: 'Close {{name}}',
     reopenFailed: '{{name}} could not be opened again',
     savedCopy: 'Saved a copy: {{name}}',
@@ -1250,7 +1245,7 @@ const en = {
   },
   localSave: {
     failedTitle: 'Your workflows could not be saved in this browser',
-    failedMessage: 'The browser refused to store them (its storage is full or switched off). Removing workflows you no longer need from Recently closed (File menu) makes room. Until then, save a copy (Ctrl+S) of each marked tab before closing this window to keep it.',
+    failedMessage: 'Save a copy (Ctrl+S) of each marked tab before you close this window to keep it. The browser refused to store your workflows (its storage is full or switched off); removing workflows you no longer need from Recently closed (File menu) makes room.',
   },
   localDrafts: {
     offerTitle: 'Workflows from before you signed in',

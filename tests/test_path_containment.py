@@ -92,7 +92,7 @@ def test_get_env_dir_validates_the_id_but_keeps_a_linked_envs_root_unresolved(tm
 
 
 def test_every_tracked_template_name_passes_the_template_route_check() -> None:
-    from bionodulo.api.routes import _workflow_template_path
+    from bionodulo.api.routes.templates import _workflow_template_path
 
     templates = Path(__file__).resolve().parents[1] / "templates"
     names = sorted(path.name for path in templates.glob("*.json"))

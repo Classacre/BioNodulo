@@ -29,6 +29,18 @@
 .btn-sm { padding: 4px 10px; font-size: 11px; }
 .btn-icon { padding: 6px; width: 30px; height: 30px; }
 
+/* Keyboard focus: a control without a ring of its own shows this one instead
+   of the browser's. Both rules weigh nothing (:where), so every ring or
+   border a component draws for its focus still wins. A text field draws it
+   just inside its edge, where a parent that clips cannot cut it. */
+:where(button, a[href], input, select, textarea, summary, [tabindex='0']):where(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:where(input:not([type]), input[type='text'], input[type='search'], input[type='number'], input[type='date'], select, textarea):where(:focus-visible) {
+  outline-offset: -1px;
+}
+
 /* Toggle Switch */
 .toggle { width: 36px; height: 20px; border: 0; padding: 0; border-radius: 10px; background: var(--border-2); cursor: pointer; position: relative; transition: background 0.2s; flex-shrink: 0; }
 .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

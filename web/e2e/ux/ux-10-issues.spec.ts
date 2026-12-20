@@ -148,6 +148,8 @@ test.describe('Issues', () => {
     await expect(issuesRail(page).locator('.rail-badge')).toHaveText('1');
     await expect(issuesRail(page).locator('.rail-badge')).toHaveAttribute('data-tone', 'danger');
     await expect(runButton(page).locator('.run-blocked-mark')).toHaveText('1');
+    // The count alone: the warning colour is its ring, not an icon beside it.
+    await expect(runButton(page).locator('.run-blocked-mark svg')).toHaveCount(0);
     await expect(runButton(page)).toHaveAccessibleName(/1 issue blocks this run/);
 
     await runButton(page).click();

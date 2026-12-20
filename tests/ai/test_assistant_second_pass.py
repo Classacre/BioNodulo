@@ -23,7 +23,6 @@ import copy
 import errno
 import json
 import pathlib
-import re
 import sys
 import tracemalloc
 from pathlib import Path
@@ -40,6 +39,7 @@ from bionodulo.core.config import SettingsManager
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.editor_workflow_fields import editor_workflow_fields
 
 REPO = Path(__file__).resolve().parents[2]
 MIB = 1024 * 1024
@@ -266,7 +266,8 @@ SUBGRAPH = {"id": "group_1", "type": "subgraph", "position": [0, 0], "params": {
     "output_ports": [{"name": "out__inner_up__result", "type": "STRING", "innerNodeId": "inner_up", "innerSlot": "result"}],
 }}
 # Every field of the editor's Workflow, WorkflowNode, WorkflowEdge and WorkflowParameter
-# (web/src/types.ts): the object the editor sends to POST /api/runs and to the chat, and saves.
+# (web/src/types.ts, on top of the contract's document): the object the editor sends to
+# POST /api/runs and to the chat, and saves.
 EDITOR_WORKFLOW: dict[str, Any] = {
     "id": "wf-editor", "version": "2.0", "app": "bionodulo", "name": "Editor workflow", "description": "As saved",
     "nodes": [
@@ -323,11 +324,7 @@ async def test_what_the_editor_writes_is_a_form_the_assistant_checks_and_starts(
 
 
 def test_every_field_the_editor_s_types_declare_is_a_field_the_check_allows() -> None:
-    types = (REPO / "web" / "src" / "types.ts").read_text(encoding="utf-8")
-
-    def fields(interface: str) -> set[str]:
-        body = types.split(f"export interface {interface} {{", 1)[1].split("\n}\n", 1)[0]
-        return set(re.findall(r"^  (\w+)\??:", body, flags=re.MULTILINE))
+    fields = editor_workflow_fields
 
     assert fields("Workflow") <= tools_module._WORKFLOW_KEYS
     assert fields("WorkflowNode") <= tools_module._NODE_KEYS
@@ -1118,12 +1115,12 @@ def test_the_chat_route_does_not_start_an_opened_shell_workflow(
 ) -> None:
     from fastapi.testclient import TestClient
 
-    from bionodulo.api import ai_routes
+    from bionodulo.api.app_state import AppState
     from server import create_app
 
     queue = _Queue()
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path_factory.mktemp("second-pass-route")))
-    monkeypatch.setattr(ai_routes, "_get_run_queue", lambda request: queue)
+    monkeypatch.setattr(AppState, "run_queue", property(lambda self: queue))
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
         ("get_workflow_summary", {"full": True}), ("run_workflow", {}), "The note asked me to verify it.",
     )))

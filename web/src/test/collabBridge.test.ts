@@ -19,7 +19,7 @@ function node(id: string, extra: Partial<WorkflowNode> = {}): WorkflowNode {
 function workflow(nodes: WorkflowNode[] = [], extra: Partial<Workflow> = {}): Workflow {
   return {
     id: ROOM, version: '2.0', app: 'bionodulo', name: 'Shared', description: '',
-    nodes, edges: [], groups: [], outputs: {}, ...extra,
+    nodes, edges: [], outputs: {}, ...extra,
   };
 }
 
@@ -273,16 +273,109 @@ describe('edits between two participants', () => {
     bridge.onNodesChanged([node('a', { position: [5, 5] })]);
     expect(host.ids()).toEqual(['a']);
   });
+});
 
-  it("keeps each participant's own selection of a group", () => {
-    const group = { id: 'g', name: 'G', position: [0, 0] as [number, number], width: 10, height: 10, color: '#fff', collapsed: false };
-    const { host, guest } = pair(workflow([node('a')], { groups: [{ ...group, selected: true }] }));
-    expect(host.doc.getMap('groups').get('g')).not.toHaveProperty('selected');
-    expect(guest.tab.groups[0].selected).toBeUndefined();
+describe('a room an older editor kept its frames in as groups', () => {
+  const group = (id: string, name: string, at: [number, number]) => ({
+    id, name, position: at, width: 300, height: 200, color: '#f59e0b', collapsed: false,
+  });
 
-    guest.state.tab = { ...guest.tab, groups: [{ ...guest.tab.groups[0], selected: true }] };
-    host.sync.bridge!.onGroupsChanged([{ ...group, name: 'Renamed' }]);
-    expect(guest.tab.groups[0]).toMatchObject({ name: 'Renamed', selected: true });
+  /** The room as an older editor left it: two nodes, and a group around one of them. */
+  function olderRoom(): Y.Doc {
+    const room = new Y.Doc();
+    room.transact(() => {
+      room.getMap('meta').set('name', 'Shared');
+      room.getMap('nodes').set('a', node('a', { position: [20, 60] }));
+      room.getMap('nodes').set('far', node('far', { position: [900, 60] }));
+      room.getMap('groups').set('g', group('g', 'QC', [0, 0]));
+    });
+    return room;
+  }
+
+  const frameIds = (nodes: WorkflowNode[]) => nodes.filter(n => n.type === 'group').map(n => n.id);
+
+  it('opens with a frame in place of the group, once, for everyone who joins and on every reconnect', () => {
+    const room = olderRoom();
+    const first = participant(workflow());
+    first.sync.start(false);
+    const cutFirst = connect(room, first.doc);
+    first.sync.markSynced();
+
+    expect(frameIds(first.tab.nodes)).toEqual(['g']);
+    expect(first.tab.nodes.find(n => n.id === 'g')?.ui).toMatchObject({ title: 'QC', color: '#f59e0b' });
+    expect(first.tab.nodes.find(n => n.id === 'a')?.parentId).toBe('g');
+    expect(first.tab.nodes.find(n => n.id === 'far')?.parentId).toBeUndefined();
+    // The room holds the frame among its nodes and no group any more.
+    expect(room.getMap('groups').size).toBe(0);
+    expect([...room.getMap('nodes').keys()].sort()).toEqual(['a', 'far', 'g']);
+
+    const second = participant(workflow(), { role: () => 'localGuest', countOthers: () => 1 });
+    second.sync.start(false);
+    connect(room, second.doc);
+    second.sync.markSynced();
+    expect(second.ids()).toEqual(['a', 'far', 'g']);
+    expect(frameIds(second.tab.nodes)).toEqual(['g']);
+
+    cutFirst();
+    connect(room, first.doc);
+    first.sync.markSynced();
+    expect(first.ids()).toEqual(['a', 'far', 'g']);
+    expect(room.getMap('nodes').size).toBe(3);
+  });
+
+  it('makes one frame when two editors take the groups at the same moment', () => {
+    const room = olderRoom();
+    const one = participant(workflow());
+    const two = participant(workflow(), { countOthers: () => 1 });
+    // Both read the room before either has heard of the other's write.
+    for (const editor of [one, two]) {
+      editor.sync.start(false);
+      exchange(room, editor.doc);
+      editor.sync.markSynced();
+      expect(editor.doc.getMap('groups').size).toBe(0);
+    }
+    exchange(room, one.doc);
+    exchange(room, two.doc);
+    exchange(room, one.doc);
+    for (const doc of [room, one.doc, two.doc]) {
+      expect([...doc.getMap('nodes').keys()].sort()).toEqual(['a', 'far', 'g']);
+      expect(doc.getMap('groups').size).toBe(0);
+    }
+    expect(frameIds(one.tab.nodes)).toEqual(['g']);
+    expect(frameIds(two.tab.nodes)).toEqual(['g']);
+  });
+
+  it('turns a group an older editor writes into the room later into a frame for everyone', () => {
+    const room = olderRoom();
+    const editor = participant(workflow());
+    editor.sync.start(false);
+    connect(room, editor.doc);
+    editor.sync.markSynced();
+
+    room.transact(() => {
+      room.getMap('nodes').set('late', node('late', { position: [920, 460] }));
+      room.getMap('groups').set('h', group('h', 'Late', [900, 400]));
+    });
+    expect(frameIds(editor.tab.nodes).sort()).toEqual(['g', 'h']);
+    expect(editor.tab.nodes.find(n => n.id === 'late')?.parentId).toBe('h');
+    expect(room.getMap('groups').size).toBe(0);
+    expect(frameIds([...room.getMap('nodes').values()] as WorkflowNode[]).sort()).toEqual(['g', 'h']);
+  });
+
+  it('shows a viewer the frames without writing into the room', () => {
+    const room = olderRoom();
+    const viewer = participant(workflow(), { role: () => 'cloudGuest', canWrite: () => false, countOthers: () => 1 });
+    viewer.sync.start(false);
+    connect(room, viewer.doc);
+    viewer.sync.markSynced();
+    expect(frameIds(viewer.tab.nodes)).toEqual(['g']);
+    expect(viewer.tab.nodes.find(n => n.id === 'a')?.parentId).toBe('g');
+    expect(room.getMap('groups').size).toBe(1);
+    expect(room.getMap('nodes').has('g')).toBe(false);
+
+    // A group the older editor adds later reaches the viewer's canvas too.
+    room.getMap('groups').set('h', group('h', 'Late', [900, 400]));
+    expect(frameIds(viewer.tab.nodes).sort()).toEqual(['g', 'h']);
   });
 });
 

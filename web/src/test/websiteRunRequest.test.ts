@@ -97,7 +97,6 @@ describe('submitCloudRun', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
       environment: { id: 'env-samtools', packages: ['samtools=1.23.1'] },
       dependencies: { samtools: '1.23.1' },
@@ -112,7 +111,7 @@ describe('submitCloudRun', () => {
       name: workflow.name,
       description: null,
       definition: {
-        nodes: [], edges: [], groups: [], outputs: {},
+        nodes: [], edges: [], outputs: {},
         version: workflow.version,
         app: workflow.app,
         environment: workflow.environment,
@@ -164,7 +163,7 @@ describe('submitCloudRun', () => {
   it('creates a workflow atomically with its definition and stable request ID', async () => {
     const workflow: Workflow = {
       id: 'local-import', version: '2.0', app: 'bionodulo', name: 'Imported',
-      description: 'from a file', nodes: [], edges: [], groups: [], outputs: {},
+      description: 'from a file', nodes: [], edges: [], outputs: {},
       parameters: [{ name: 'sample', type: 'string', value: 'reads.fastq' }],
     };
     const row = { id: 'server-import', name: workflow.name,
@@ -191,12 +190,12 @@ describe('submitCloudRun', () => {
   it('omits an empty description from create POST while retaining native metadata', async () => {
     const workflow = {
       id: 'local-draft', version: '2.0', app: 'bionodulo', name: 'Imported',
-      description: '', nodes: [], edges: [], groups: [], outputs: {},
+      description: '', nodes: [], edges: [], outputs: {},
       cloudPending: true, cloudRequestId: '123e4567-e89b-42d3-a456-426614174000',
       provenance: { importer: 'cwl' },
     } as Workflow;
     const row = { id: 'server-import', name: 'Imported', description: null,
-      definition: { version: '2.0', app: 'bionodulo', nodes: [], edges: [], groups: [], outputs: {},
+      definition: { version: '2.0', app: 'bionodulo', nodes: [], edges: [], outputs: {},
         provenance: { importer: 'cwl' } } };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true, data: row }), {
       status: 201, headers: { 'Content-Type': 'application/json' },

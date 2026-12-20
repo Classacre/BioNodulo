@@ -46,7 +46,7 @@ let workflowCount = 0;
 function flow({ linked = true, loose = false } = {}): Workflow {
   workflowCount += 1;
   return {
-    id: `wf-gate-${workflowCount}`, version: '2.0', app: 'bionodulo', name: 'Gate', description: '', groups: [], outputs: {},
+    id: `wf-gate-${workflowCount}`, version: '2.0', app: 'bionodulo', name: 'Gate', description: '', outputs: {},
     nodes: [
       { id: 'src', type: 'reader', position: [0, 0], params: {} },
       { id: 'trim', type: 'fastp', position: [300, 0], params: {} },

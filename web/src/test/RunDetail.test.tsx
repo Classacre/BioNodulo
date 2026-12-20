@@ -47,7 +47,7 @@ const storedRun = {
 
 function workflow(id: string, nodeIds: string[]): Workflow {
   return {
-    id, name: 'Align', version: '2.0', app: 'bionodulo', edges: [], groups: [], outputs: {},
+    id, name: 'Align', version: '2.0', app: 'bionodulo', edges: [], outputs: {},
     nodes: nodeIds.map(nodeId => ({ id: nodeId, type: 'bwa_mem', position: [0, 0], params: {} })),
   } as unknown as Workflow;
 }

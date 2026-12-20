@@ -1,8 +1,8 @@
 import type * as Y from 'yjs';
-import type { WorkflowNode, WorkflowEdge, WorkflowGroup, WorkflowParameter } from '../types';
+import type { WorkflowNode, WorkflowEdge, WorkflowParameter } from '../types';
 import type { Comment } from './types';
 import {
-  serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup,
+  serializeNode, deserializeNode, serializeEdge, deserializeEdge, LEGACY_GROUPS_MAP,
   serializeComment, deserializeComment, serializeParameters, deserializeParameters, edgeKey, validId,
 } from './yjsDoc';
 
@@ -25,21 +25,21 @@ export type ListUpdate<T> = (list: T[]) => T[];
 interface BridgeCallbacks {
   onNodesChange: (update: ListUpdate<WorkflowNode>) => void;
   onEdgesChange: (update: ListUpdate<WorkflowEdge>) => void;
-  onGroupsChange: (update: ListUpdate<WorkflowGroup>) => void;
   onCommentsChange: (update: ListUpdate<Comment>) => void;
   /** Another participant renamed the workflow. */
   onNameChange?: (name: string) => void;
   /** Another participant changed the workflow's parameters. */
   onParametersChange?: (parameters: WorkflowParameter[]) => void;
+  /** An older editor in the room wrote groups into the map it keeps frames in. */
+  onLegacyGroups?: () => void;
   // The tab as last drawn: what a local edit handed to the bridge was made from.
   getNodes: () => WorkflowNode[];
   getEdges: () => WorkflowEdge[];
-  getGroups: () => WorkflowGroup[];
   getComments: () => Comment[];
   getParameters?: () => WorkflowParameter[] | undefined;
 }
 
-type Kind = 'nodes' | 'edges' | 'groups' | 'comments';
+type Kind = 'nodes' | 'edges' | 'comments';
 
 /**
  * Applies the entries a room changed to a list: `set` replaces or adds an
@@ -68,26 +68,28 @@ export class WorkflowYjsBridge {
   bind() {
     const yNodes = this.ydoc.getMap('nodes');
     const yEdges = this.ydoc.getMap('edges');
-    const yGroups = this.ydoc.getMap('groups');
+    const yLegacyGroups = this.ydoc.getMap(LEGACY_GROUPS_MAP);
     const yComments = this.ydoc.getMap('comments');
     const yMeta = this.ydoc.getMap('meta');
 
     const nodesHandler = (event: Y.YMapEvent<unknown>) => this._onYjsNodesChange(event, yNodes);
     const edgesHandler = (event: Y.YMapEvent<unknown>) => this._onYjsEdgesChange(event, yEdges);
-    const groupsHandler = (event: Y.YMapEvent<unknown>) => this._onYjsGroupsChange(event, yGroups);
+    const legacyGroupsHandler = () => {
+      if (yLegacyGroups.size > 0) this.callbacks.onLegacyGroups?.();
+    };
     const commentsHandler = (event: Y.YMapEvent<unknown>) => this._onYjsCommentsChange(event, yComments);
     const metaHandler = (event: Y.YMapEvent<unknown>) => this._onYjsMetaChange(event, yMeta);
 
     yNodes.observe(nodesHandler);
     yEdges.observe(edgesHandler);
-    yGroups.observe(groupsHandler);
+    yLegacyGroups.observe(legacyGroupsHandler);
     yComments.observe(commentsHandler);
     yMeta.observe(metaHandler);
 
     this._unsubscribers.push(
       () => yNodes.unobserve(nodesHandler),
       () => yEdges.unobserve(edgesHandler),
-      () => yGroups.unobserve(groupsHandler),
+      () => yLegacyGroups.unobserve(legacyGroupsHandler),
       () => yComments.unobserve(commentsHandler),
       () => yMeta.unobserve(metaHandler),
     );
@@ -144,10 +146,6 @@ export class WorkflowYjsBridge {
     // An edge without an id is stored under its endpoints, with that key as its id.
     this._writeList('edges', edges, this.callbacks.getEdges(), edgeKey,
       (edge, key) => serializeEdge(validId(edge.id) ? edge : { ...edge, id: key }));
-  }
-
-  onGroupsChanged(groups: WorkflowGroup[]) {
-    this._writeList('groups', groups, this.callbacks.getGroups(), group => group?.id, group => serializeGroup(group));
   }
 
   onCommentsChanged(comments: Comment[]) {
@@ -227,12 +225,6 @@ export class WorkflowYjsBridge {
 
   private _onYjsEdgesChange(event: Y.YMapEvent<unknown>, yEdges: Y.Map<unknown>) {
     this._applyRemote<WorkflowEdge>(event, yEdges, edgeKey, raw => deserializeEdge(raw), edge => edge, this.callbacks.onEdgesChange);
-  }
-
-  private _onYjsGroupsChange(event: Y.YMapEvent<unknown>, yGroups: Y.Map<unknown>) {
-    this._applyRemote<WorkflowGroup>(event, yGroups, group => group.id, raw => deserializeGroup(raw),
-      (group, existing) => (existing?.selected ? { ...group, selected: true } : group),
-      this.callbacks.onGroupsChange);
   }
 
   private _onYjsCommentsChange(event: Y.YMapEvent<unknown>, yComments: Y.Map<unknown>) {

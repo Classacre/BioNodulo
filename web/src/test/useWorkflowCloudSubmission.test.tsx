@@ -45,7 +45,6 @@ const workflow: Workflow = {
   description: '',
   nodes: [],
   edges: [],
-  groups: [],
   outputs: {},
   parameters: [{ name: 'tiny_sam', type: 'SAM', required: true }],
 };

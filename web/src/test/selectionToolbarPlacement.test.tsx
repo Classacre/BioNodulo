@@ -64,6 +64,35 @@ describe('the toolbar\'s place', () => {
     // Both places taken: it stays above, over the mark.
     expect(toolbarPlacement(placed, selection, area, [], [badge, anchor(400, 340, 40, 20)])).toEqual({ dx: 0, dy: 0, hidden: false });
   });
+
+  it('would rather cover a frame\'s title than another node: a node just below, the title above', () => {
+    const nodeBelow = anchor(330, 335, 220, 90);
+    const title = anchor(300, 150, 200, 20);
+    const shift = toolbarPlacement(placed, selection, area, [], [title], [nodeBelow]);
+    expect(shift).toEqual({ dx: 0, dy: 0, hidden: false });
+    expect(overlaps(moved(placed, shift), nodeBelow)).toBe(false);
+  });
+
+  it('keeps off the zoom buttons: below when they lie on the place above', () => {
+    const zoomButtons = anchor(320, 150, 40, 40);
+    const shift = toolbarPlacement(placed, selection, area, [], [], [], [zoomButtons]);
+    expect(shift).toEqual({ dx: 0, dy: 120 + 10 + 10 + 32, hidden: false });
+  });
+
+  it('steps sideways past the zoom buttons when they lie on both places, still over the selection', () => {
+    const zoomButtons = anchor(300, 140, 60, 240);
+    const shift = toolbarPlacement(placed, selection, area, [], [], [], [zoomButtons]);
+    const box = moved(placed, shift);
+    expect(shift.hidden).toBe(false);
+    expect(overlaps(box, zoomButtons)).toBe(false);
+    expect(box.left).toBe(360 + 4);
+    expect(box.left < selection.right && box.right > selection.left).toBe(true);
+    // On the right side of the canvas, it steps to the left of them.
+    const right = anchor(560, 140, 60, 240);
+    const left = moved(placed, toolbarPlacement(placed, selection, area, [], [], [], [right]));
+    expect(left.right).toBe(560 - 4);
+    expect(overlaps(left, right)).toBe(false);
+  });
 });
 
 // jsdom lays nothing out: nodes, frames and the toolbar get the rectangles

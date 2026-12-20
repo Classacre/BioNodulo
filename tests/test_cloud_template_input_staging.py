@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -66,18 +67,18 @@ def test_local_download_falls_back_to_packaged_template_data(
 
 
 def test_cloud_relay_accepts_production_r2_without_widening_ssrf_allowlist() -> None:
-    from bionodulo.api.routes import _validate_s3_url
+    from bionodulo.api.services.cloud_transfer import validate_s3_url
 
-    _validate_s3_url(f"https://{_R2_HOST}/uploads/example")
+    validate_s3_url(f"https://{_R2_HOST}/uploads/example")
     with pytest.raises(HTTPException):
-        _validate_s3_url(f"https://{_R2_HOST}.example.com/uploads/example")
+        validate_s3_url(f"https://{_R2_HOST}.example.com/uploads/example")
 
 
 def test_cloud_upload_blocked_in_editor_mode_and_relays_in_full_mode(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import bionodulo.api.routes as routes
+    from bionodulo.api.services import cloud_transfer
     from server import create_app
 
     source = tmp_path / "tiny.fastq"
@@ -85,7 +86,7 @@ def test_cloud_upload_blocked_in_editor_mode_and_relays_in_full_mode(
     completed: list[Path] = []
 
     def fake_put(
-        tid: str,
+        transfer: dict[str, Any],
         local_path: Path,
         _url: str,
         _content_type: str,
@@ -93,14 +94,12 @@ def test_cloud_upload_blocked_in_editor_mode_and_relays_in_full_mode(
         remove_after: bool = False,
     ) -> None:
         completed.append(local_path)
-        transfer = routes._CLOUD_TRANSFERS[tid]
         transfer["loaded"] = local_path.stat().st_size
         transfer["status"] = "done"
         if remove_after:
             local_path.unlink(missing_ok=True)
 
-    monkeypatch.setattr(routes, "_sync_s3_put", fake_put)
-    routes._CLOUD_TRANSFERS.clear()
+    monkeypatch.setattr(cloud_transfer, "_sync_s3_put", fake_put)
 
     # Editor mode (audit C2): the workspace->S3 relay is hard-blocked; the
     # hosted editor stages inputs browser-direct via presigned PUTs instead.
@@ -138,7 +137,7 @@ def test_cloud_upload_blocked_in_editor_mode_and_relays_in_full_mode(
     transfer_id = response.json()["transfer_id"]
     deadline = time.monotonic() + 5.0
     while not completed and time.monotonic() < deadline:
-        if routes._CLOUD_TRANSFERS[transfer_id]["status"] == "error":
+        if client.app.state.cloud_transfers.transfer(transfer_id)["status"] == "error":
             break
         time.sleep(0.01)
     assert completed == [source]

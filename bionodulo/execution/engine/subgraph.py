@@ -126,6 +126,49 @@ async def dry_run_subgraph(
     }
 
 
+# What an inner run keeps in its own run_metadata.json for the run log, and
+# the level of its line.
+INNER_LOG_NOTES = (
+    ("bypassed", "info"),
+    ("result_steps", "info"),
+    ("ignored_run_plumbing", "warn"),
+    ("warnings", "warn"),
+)
+
+
+def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_path: str) -> None:
+    """Copy the log lines an inner run kept in its own metadata into the outer run's, under ``subgraph_notes``.
+
+    The stored run log reads only the outer run_metadata.json, so without
+    this a bypassed node, a warning or a loop's result step inside a
+    subgraph showed in the live log and was gone after a reload. Each note
+    keeps the inner node's id and the subgraph path it is in; notes of a
+    deeper subgraph come up with their own path. A subgraph run once per
+    item of a loop notes each line once.
+    """
+    if not isinstance(inner_metadata, dict):
+        return
+    found: list[dict[str, Any]] = []
+    for key, level in INNER_LOG_NOTES:
+        raw = inner_metadata.get(key)
+        for note in raw if isinstance(raw, list) else ():
+            if isinstance(note, dict) and note.get("message"):
+                found.append({
+                    "subgraph_path": child_path,
+                    "node_id": str(note.get("node_id") or ""),
+                    "level": level,
+                    "message": str(note["message"]),
+                })
+    deeper = inner_metadata.get("subgraph_notes")
+    found.extend(note for note in (deeper if isinstance(deeper, list) else ()) if isinstance(note, dict))
+    if not found:
+        return
+    noted = run_metadata.setdefault("subgraph_notes", [])
+    for note in found:
+        if note not in noted:
+            noted.append(note)
+
+
 def replan_output_paths(value: Any, run_dir_prefix: str, subgraph_id: str) -> Any:
     """Re-root planned inner-workflow paths under the subgraph directory."""
     if isinstance(value, str):
@@ -267,6 +310,7 @@ async def execute_subgraph_node(
         _scoped_prefix=f"{ctx.scoped_id}/",
     )
 
+    keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path)
     inner_status = str(inner_result.get("status", ""))
     if inner_status == "cancelled":
         ctx.cancel_event.set()

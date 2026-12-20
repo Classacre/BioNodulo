@@ -47,7 +47,7 @@ def test_object_info_serves_inputs_in_declared_order(monkeypatch: pytest.MonkeyP
 
 
 def test_system_stats_reads_cpu_without_a_sampling_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    from bionodulo.api import system_stats as stats
+    from bionodulo.api.routes import system_stats as stats
 
     intervals: list[Any] = []
 
@@ -72,7 +72,7 @@ def test_system_stats_reads_cpu_without_a_sampling_sleep(monkeypatch: pytest.Mon
 
 def test_app_startup_primes_the_cpu_usage_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import server
-    from bionodulo.api import system_stats as stats
+    from bionodulo.api.routes import system_stats as stats
 
     intervals: list[Any] = []
 

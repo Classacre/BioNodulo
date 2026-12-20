@@ -18,6 +18,7 @@ import {
 import { isHostedEditorBuild } from '../../hostedBuild';
 import { cloudSaveState, isStored, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
 import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices';
+import { useLocalSaveNotices } from '../../features/workflow/useLocalSaveNotices';
 import { useCloudWorkflows } from '../../features/workflow/useCloudWorkflows';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
@@ -32,6 +33,8 @@ import { createWorkflowId } from '../../utils/workflowId';
 import { distinctWorkflowName } from '../../utils/workflowNaming';
 import { rebaseEdit } from './rebaseEdit';
 import { useWorkflowValidation } from './useWorkflowValidation';
+
+const NO_SAVES: ReadonlyMap<string, TabSave> = new Map();
 
 /**
  * The open workflow tabs: which are open, which one is on screen, and the
@@ -503,6 +506,12 @@ export function useWorkflow() {
     importOffered.current = true;
     offerLocalDraftImport(wf => { importDraft.current(wf); });
   }, [hosted, signedIn]);
+
+  // The same ways out as the tab menu's, for the words a local tab gets once another window overtook it.
+  useLocalSaveNotices({
+    saves: editorMode ? NO_SAVES : tabSaves, workflows, activeId: workflows[activeIndex]?.id,
+    loadLatest: loadFromOtherWindow, saveAsCopy: keepMineAsCopy,
+  });
 
   const { masked } = cloud;
   const activeWorkflow = masked ? cloud.hiddenWorkflow : workflows[activeIndex] || emptyWorkflow();

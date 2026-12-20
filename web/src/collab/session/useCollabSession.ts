@@ -20,6 +20,7 @@ import {
   type CollabAuthAction, type CollabSessionState,
 } from '../../state/collabSession';
 import { logError } from '../../state/logging';
+import { framesFromLegacyGroups } from '../../features/workflow/legacyGroups';
 import { emptyWorkflow } from '../../features/workflow/openWorkflow';
 import { useSettingsReady } from '../../settings/store';
 import type { Workflow } from '../../types';
@@ -249,7 +250,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
       const definition = workflow.definition as Workflow | undefined;
       host.openRoomTab(target.workflowId, {
         content: definition && Array.isArray(definition.nodes)
-          ? { ...definition, id: target.workflowId, name: workflow.name || definition.name }
+          ? framesFromLegacyGroups({ ...definition, id: target.workflowId, name: workflow.name || definition.name })
           : { ...emptyWorkflow(), id: target.workflowId, name: workflow.name },
       });
       setInviteSession(invited);

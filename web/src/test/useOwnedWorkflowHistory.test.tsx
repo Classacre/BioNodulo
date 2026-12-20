@@ -8,7 +8,7 @@ import type { Workflow } from '../types';
 function graph(id: string, label: string): Workflow {
   return { id, name: label, version: '2.0', app: 'bionodulo', description: '',
     nodes: [{ id: label, type: 'string', position: { x: 0, y: 0 }, params: { value: label } }],
-    edges: [], groups: [], parameters: [], outputs: {} };
+    edges: [], parameters: [], outputs: {} };
 }
 
 describe('workflow history ownership', () => {

@@ -31,7 +31,7 @@ export function useWorkflowSnapshot({ workflow, storageScope = LOCAL_BROWSER_STO
       return;
     }
     if (previous.name === workflow.name && previous.nodes === workflow.nodes
-      && previous.edges === workflow.edges && previous.groups === workflow.groups) return;
+      && previous.edges === workflow.edges) return;
     const timer = setTimeout(() => {
       pictured.current = workflow;
       if (workflow.id && workflow.nodes.length > 0) {

@@ -140,23 +140,6 @@ async function selectNodes(page: Page, ids: string[]) {
   await expect(selected(page)).toHaveCount(ids.length);
 }
 
-/** Where a point on screen is in the flow, from the camera as it is now. */
-async function toFlow(page: Page, point: { x: number; y: number }) {
-  return page.locator('.react-flow__viewport').evaluate((el, at) => {
-    const pane = el.closest('.react-flow')!.getBoundingClientRect();
-    const [, x, y, k] = /translate\(([-\d.]+)px, ?([-\d.]+)px\) scale\(([\d.]+)\)/.exec((el as HTMLElement).style.transform)!.map(Number);
-    return { x: (at.x - pane.left - x) / k, y: (at.y - pane.top - y) / k };
-  }, point);
-}
-
-/** A node's position in the flow, as React Flow places it. */
-async function flowPosition(locator: Locator) {
-  return locator.evaluate(el => {
-    const [, x, y] = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec((el as HTMLElement).style.transform)!.map(Number);
-    return { x, y };
-  });
-}
-
 /** An empty spot of the canvas, as a share of the pane. */
 async function spot(page: Page, fx: number, fy: number) {
   const box = await boxOf(pane(page));
@@ -166,6 +149,55 @@ async function spot(page: Page, fx: number, fy: number) {
 async function clickEmpty(page: Page) {
   const at = await spot(page, 0.97, 0.03);
   await page.mouse.click(at.x, at.y);
+}
+
+/**
+ * A copy pasted with the pointer at `pointer` (page pixels), where no node is
+ * in the way, has its top-left there when it fits there whole: in the free
+ * canvas (above the status island), 8 flow units in from its edges and clear
+ * of the minimap and the zoom buttons (by the 6 px a reveal counts as under
+ * them). Else it lies whole there all the same, moved in from the pointer, and
+ * no further from it than its own size.
+ */
+async function expectPastedAt(page: Page, pointer: { x: number; y: number }, copy: Locator) {
+  const zoom = await zoomOf(page);
+  const area = await boxOf(pane(page));
+  const islandBox = await page.locator('.island').boundingBox();
+  const bottom = islandBox ? islandBox.y - 12 : area.y + area.height;
+  const boxes = await copy.evaluateAll(els => els.map(el => {
+    const { left, top, right, bottom: end } = el.getBoundingClientRect();
+    return { left, top, right, end };
+  }));
+  const left = Math.min(...boxes.map(b => b.left));
+  const top = Math.min(...boxes.map(b => b.top));
+  const width = Math.max(...boxes.map(b => b.right)) - left;
+  const height = Math.max(...boxes.map(b => b.end)) - top;
+  const margin = 8 * zoom;
+  const overlays: Array<{ x: number; y: number; width: number; height: number }> = [];
+  for (const overlay of ['.react-flow__minimap', '.react-flow__controls']) {
+    const box = await page.locator(overlay).boundingBox();
+    if (box) overlays.push(box);
+  }
+  const clear = (x: number, y: number) => overlays.every(o => x + width + margin + 6 <= o.x || x >= o.x + o.width + margin + 6
+    || y + height + margin + 6 <= o.y || y >= o.y + o.height + margin + 6);
+  const fits = pointer.x >= area.x + margin && pointer.x + width <= area.x + area.width - margin
+    && pointer.y >= area.y + margin && pointer.y + height <= bottom - margin && clear(pointer.x, pointer.y);
+  if (fits) {
+    expect(Math.abs(left - pointer.x), `left ${left} vs ${pointer.x}`).toBeLessThanOrEqual(2);
+    expect(Math.abs(top - pointer.y), `top ${top} vs ${pointer.y}`).toBeLessThanOrEqual(2);
+  } else {
+    expect(left, 'moved in, not out').toBeLessThanOrEqual(pointer.x + 2);
+    expect(top, 'moved in, not out').toBeLessThanOrEqual(pointer.y + 2);
+    expect(Math.hypot(pointer.x - left, pointer.y - top), 'no further than it must').toBeLessThanOrEqual(width + height);
+    expect(left + width).toBeLessThanOrEqual(area.x + area.width - margin + 2);
+    expect(top + height).toBeLessThanOrEqual(bottom - margin + 2);
+  }
+  for (const one of await copy.all()) {
+    await expectInside(one, pane(page));
+    for (const overlay of ['.react-flow__minimap', '.react-flow__controls']) {
+      if (await page.locator(overlay).count()) await expectNoOverlap(one, page.locator(overlay));
+    }
+  }
 }
 
 /** Drags with the mouse in steps, as a hand does. */
@@ -193,9 +225,8 @@ test.describe('copy, paste and duplicate', () => {
 
     await selectNodes(page, [ids.up, ids.out]);
     await page.keyboard.press('Control+c');
-    // Right of everything and below Debug: free for the copy.
+    // Right of everything and below Debug: free for the copy, which does not fit there whole.
     const target = await spot(page, 0.86, 0.6);
-    const at = await toFlow(page, target);
     await page.mouse.move(target.x, target.y);
     await page.keyboard.press('Control+v');
 
@@ -207,10 +238,8 @@ test.describe('copy, paste and duplicate', () => {
       expect(Object.values(ids)).not.toContain(id);
       expect(id).toMatch(/^(string_operations|debug)_[0-9a-f]{8}$/);
     }
-    // Its top-left corner is at the pointer (the view may move to show all of it).
-    const corners = await Promise.all((await pasted.all()).map(flowPosition));
-    expect(Math.abs(Math.min(...corners.map(c => c.x)) - at.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(Math.min(...corners.map(c => c.y)) - at.y)).toBeLessThanOrEqual(1);
+    // At the pointer, moved in as far as it must to lie whole in sight.
+    await expectPastedAt(page, target, pasted);
 
     await page.keyboard.press('Control+z');
     await expect(nodes(page)).toHaveCount(4);
@@ -253,7 +282,7 @@ test.describe('copy, paste and duplicate', () => {
     await expectNoOverlap(node(page, second), node(page, first));
   });
 
-  test('a paste keeps the zoom; it moves the view only when the copy would be out of sight, and then only by a pan', async ({ editorHost, page }) => {
+  test('a paste keeps the view: one at the pointer near the bottom-right corner is moved in to lie whole in sight, clear of the overlays', async ({ editorHost, page }) => {
     const ids = await openTemplate(editorHost, page, 'chain');
     await page.locator('.react-flow__controls-zoomout').click();
     await settled(page);
@@ -274,13 +303,13 @@ test.describe('copy, paste and duplicate', () => {
     await expectInside(selected(page), pane(page));
 
     // At the pointer near the bottom-right corner, where the copy would hang out of the canvas:
-    // the view pans just enough to show it, at the same zoom.
+    // it is moved in, whole in sight and clear of the minimap and the zoom buttons, and the view stays.
     const corner = await spot(page, 0.97, 0.97);
     await page.mouse.move(corner.x, corner.y);
     await page.keyboard.press('Control+v');
     await expect(nodes(page)).toHaveCount(6);
     await settled(page, { quietFrames: 6 });
-    expect(await camera()).not.toBe(before);
+    expect(await camera()).toBe(before);
     expect(await zoomOf(page)).toBeCloseTo(zoom, 5);
     await expectInside(selected(page), pane(page));
     for (const overlay of ['.react-flow__minimap', '.react-flow__controls']) {
@@ -782,14 +811,12 @@ test.describe('cut, frames and menus act on what they name', () => {
     await expect(edges(page)).toHaveCount(0);
 
     const target = await spot(page, 0.6, 0.55);
-    const at = await toFlow(page, target);
     await page.mouse.move(target.x, target.y);
     await page.keyboard.press('Control+v');
     await expect(nodes(page)).toHaveCount(4);
     await expect(edges(page)).toHaveCount(1);
     expect([await typeCount(page, 'string_operations'), await typeCount(page, 'debug')]).toEqual([1, 1]);
-    const corners = await Promise.all((await selected(page).all()).map(flowPosition));
-    expect(Math.abs(Math.min(...corners.map(c => c.x)) - at.x)).toBeLessThanOrEqual(1);
+    await expectPastedAt(page, target, selected(page));
   });
 
   test('a frame cut by its header goes with its nodes, and the paste brings frame and nodes back once', async ({ editorHost, page }) => {

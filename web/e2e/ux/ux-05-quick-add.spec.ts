@@ -234,7 +234,8 @@ test('Add node in the canvas menu adds at the click point, and a library row dra
   const row = await libraryResult(page, 'sleep');
   // The open panel has its own column: the canvas is what is left beside it.
   const beside = await paneBox(page);
-  const drop = { x: Math.round(beside.x + beside.width * 0.75), y: Math.round(beside.y + 360) };
+  // Where the node fits whole: one dropped nearer the edge is moved in to lie whole in sight.
+  const drop = { x: Math.round(beside.x + beside.width * 0.6), y: Math.round(beside.y + 360) };
   await row.dragTo(pane(page), { targetPosition: { x: drop.x - beside.x, y: drop.y - beside.y } });
   await expect(nodesOf(page, 'sleep')).toHaveCount(1);
   await expectAtPoint(nodesOf(page, 'sleep'), drop);

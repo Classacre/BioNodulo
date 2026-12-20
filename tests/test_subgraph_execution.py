@@ -970,7 +970,7 @@ async def test_loop_state_provider_outside_frontier_joins_body(tmp_path: Path) -
         ],
         "edges": [
             {"source_node": "cond", "target_node": "wl", "source_output": "value", "target_input": "value"},
-            {"source_node": "wl", "target_node": "gen", "source_output": "iteration", "target_input": "value"},
+            {"source_node": "wl", "target_node": "gen", "source_output": "iteration", "target_input": "_iteration"},
             {"source_node": "gen", "target_node": "best", "source_output": "out", "target_input": "incoming"},
             {"source_node": "reader", "target_node": "best", "source_output": "value", "target_input": "current"},
             {"source_node": "best", "target_node": "writer", "source_output": "best", "target_input": "operand"},

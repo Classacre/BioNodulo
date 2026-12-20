@@ -30,7 +30,7 @@ function takeDoiLink(): string | null {
 function emptyWorkflow(name: string): Workflow {
   return {
     id: createWorkflowId(), version: '2.0', app: 'bionodulo', name, description: '',
-    nodes: [], edges: [], groups: [], outputs: {}, parameters: [],
+    nodes: [], edges: [], outputs: {}, parameters: [],
   };
 }
 

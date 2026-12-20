@@ -38,9 +38,8 @@ export function useCanvasEditing({ owner, workflow, objectInfo, edit, canvasRef 
     apply: (state) => {
       collabRoom.current?.onNodesChanged(state.nodes);
       collabRoom.current?.onEdgesChanged(state.edges);
-      collabRoom.current?.onGroupsChanged(state.groups);
       collabRoom.current?.onParametersChanged(state.parameters);
-      edit({ nodes: state.nodes, edges: state.edges, groups: state.groups, parameters: state.parameters });
+      edit({ nodes: state.nodes, edges: state.edges, parameters: state.parameters });
       if (state.viewport) canvasRef.current?.setViewport(state.viewport);
     },
   });

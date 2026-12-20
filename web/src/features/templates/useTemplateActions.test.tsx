@@ -19,13 +19,13 @@ vi.mock('../../api/client', async importOriginal => ({
 const t = ((key: string) => key) as unknown as TFunction;
 const owner = {};
 const open = (id: string, nodes = 0): OpenWorkflow => ({
-  id, name: id, app: 'bionodulo', version: '2.0', groups: [], outputs: {}, parameters: [{ name: 'p', type: 'string' }],
+  id, name: id, app: 'bionodulo', version: '2.0', outputs: {}, parameters: [{ name: 'p', type: 'string' }],
   nodes: Array.from({ length: nodes }, (_, index) => ({ id: `n${index}`, type: 'debug', position: [0, index * 100] as [number, number], params: {} })),
   edges: [],
 });
 const template: TemplateInfo = { id: 'qc', name: 'QC', filename: 'qc.json', description: '', node_count: 1 } as TemplateInfo;
 const templateWorkflow = (): Workflow => ({
-  name: 'QC', app: 'bionodulo', version: '2.0', groups: [], outputs: {},
+  name: 'QC', app: 'bionodulo', version: '2.0', outputs: {},
   nodes: [{ id: 'reads', type: 'input_fastq', position: [0, 0], params: {} }], edges: [],
 });
 

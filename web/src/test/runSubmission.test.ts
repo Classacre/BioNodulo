@@ -47,7 +47,7 @@ vi.mock('../state/dialogs', async importOriginal => ({
 const store = getDefaultStore();
 
 const workflow: Workflow = {
-  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', groups: [], edges: [], outputs: {},
+  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', edges: [], outputs: {},
   nodes: [
     { id: 'reads_00000001', type: 'input_file', position: [0, 0], params: { file: 'reads.fq' } },
     { id: 'qc_00000002', type: 'fastqc', position: [200, 0], params: {} },

@@ -1,8 +1,8 @@
 // The frames of the shipped templates hold exactly the nodes they are meant
 // to: the canvas's own rule (settleFrames: a node belongs to the innermost
 // frame that covers at least half of it) would keep every node where it is
-// and grow no frame. Frames do not overlap, and the old, undrawn
-// workflow.groups is empty everywhere. Node boxes come from the estimate the
+// and grow no frame. Frames do not overlap, and no level lists frames as
+// groups the way older builds did. Node boxes come from the estimate the
 // layout test uses, which errs towards a taller node than the canvas draws.
 import { describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
@@ -10,6 +10,7 @@ import { settleFrames } from '../components/canvas/model/groups';
 import { remapTemplateWorkflow } from '../features/templates/templateIds';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import type { Workflow, WorkflowNode } from '../types';
+import { GROUP_DEFAULT_SIZE } from '../utils/nodeColor';
 import { NODE_NOTE_WIDTH, NODE_WIDTH } from '../utils/nodeLayout';
 import { estimateNodeHeight } from '../utils/workflowThumbnail';
 
@@ -31,7 +32,7 @@ function sizer(workflow: Workflow): (node: WorkflowNode) => { width: number; hei
   const linked = new Map<string, string[]>();
   for (const edge of workflow.edges ?? []) linked.set(edge.to.node, [...(linked.get(edge.to.node) ?? []), edge.to.input]);
   return node => {
-    if (node.type === 'group') return { width: node.ui?.width ?? 320, height: node.ui?.height ?? 200 };
+    if (node.type === 'group') return { width: node.ui?.width ?? GROUP_DEFAULT_SIZE.width, height: node.ui?.height ?? GROUP_DEFAULT_SIZE.height };
     const width = node.type === 'reroute' ? 20 : node.ui?.width ?? (node.type === 'note' ? NODE_NOTE_WIDTH : NODE_WIDTH);
     return { width, height: estimateNodeHeight(node, catalogue[node.type] ?? node.node_info ?? null, linked.get(node.id) ?? []) };
   };
@@ -92,8 +93,9 @@ describe('frames of the shipped templates', () => {
       frameProblems(inner).map(problem => (level ? `${level}: ${problem}` : problem)))).toEqual([]);
   });
 
-  it.each(shipped)('%s stores its frames as frame nodes, not in workflow.groups', (_name, workflow) => {
-    expect(levelsOf(workflow).flatMap(([level, inner]) => (inner.groups?.length ? [level || 'top'] : []))).toEqual([]);
+  it.each(shipped)('%s stores its frames as frame nodes, not as a list of groups', (_name, workflow) => {
+    const listed = (level: Workflow) => (level as Workflow & { groups?: unknown[] }).groups?.length;
+    expect(levelsOf(workflow).flatMap(([level, inner]) => (listed(inner) ? [level || 'top'] : []))).toEqual([]);
   });
 });
 
@@ -142,7 +144,7 @@ describe('frame problems', () => {
     ({ id, type: 'group', position: [x, y], params: {}, ui: { title: id, width, height } });
   const tool = (id: string, x: number, y: number, parentId?: string): WorkflowNode =>
     ({ id, type: 'string_primitive', position: [x, y], params: { value: 'x' }, ...(parentId ? { parentId } : {}) });
-  const problemsOf = (nodes: WorkflowNode[]) => frameProblems({ nodes, edges: [], groups: [] } as unknown as Workflow);
+  const problemsOf = (nodes: WorkflowNode[]) => frameProblems({ nodes, edges: [] } as unknown as Workflow);
 
   it('accepts a node well inside its frame', () => {
     expect(problemsOf([frame('f', 0, 0, 400, 300), tool('a', 40, 60, 'f')])).toEqual([]);

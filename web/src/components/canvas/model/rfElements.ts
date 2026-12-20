@@ -5,7 +5,7 @@ import { MarkerType, type Edge as RFEdge, type Node as RFNode } from '@xyflow/re
 import type { CSSProperties } from 'react';
 import type { TFunction } from 'i18next';
 import type { WorkflowEdge, WorkflowNode } from '../../../types';
-import { GROUP_DEFAULT_COLOR } from '../../../utils/nodeColor';
+import { GROUP_DEFAULT_COLOR, GROUP_DEFAULT_SIZE } from '../../../utils/nodeColor';
 import { typeColor } from '../../../utils/typeColors';
 import { nodeCategoryDisplayLabel } from '../../../utils/nodeCategories';
 import { IO_INPUTS_TYPE, isIOPanelNode } from '../../../utils/subgraphView';
@@ -48,8 +48,8 @@ export function toRfNode(wn: WorkflowNode, graph: GraphNode | null, { parent, se
   }
 
   if (!graph) {
-    const w = wn.ui?.width ?? 320;
-    const h = wn.ui?.height ?? 200;
+    const w = wn.ui?.width ?? GROUP_DEFAULT_SIZE.width;
+    const h = wn.ui?.height ?? GROUP_DEFAULT_SIZE.height;
     const title = wn.ui?.title ?? t('canvas.group.defaultName');
     return {
       id: wn.id, type: 'group', position, selected,

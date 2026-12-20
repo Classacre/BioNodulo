@@ -13,7 +13,6 @@ describe('collaboration workflow document serialization', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
       parameters: [
         {
@@ -50,7 +49,6 @@ describe('collaboration workflow document serialization', () => {
       edges: [
         { from: { node: 'blast_001', output: 'blast_xml' }, to: { node: 'view_001', input: 'file' } } as Workflow['edges'][number],
       ],
-      groups: [],
       outputs: {},
       parameters: [],
     };
@@ -77,7 +75,6 @@ describe('collaboration workflow document serialization', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
       parameters: [],
     };

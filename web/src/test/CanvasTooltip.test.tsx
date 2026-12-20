@@ -92,7 +92,7 @@ describe('what the canvas tooltip says', () => {
   it('names the tools a node lacks when the dependency report names them', () => {
     store.set(issueSourcesAtom, {
       workflow: {
-        id: 'wf', version: '2.0', app: 'bionodulo', name: 'QC', description: '', groups: [], outputs: {}, edges: [],
+        id: 'wf', version: '2.0', app: 'bionodulo', name: 'QC', description: '', outputs: {}, edges: [],
         nodes: [{ id: 'qc', type: 'fastp', position: [0, 0], params: {} }],
       },
       objectInfo: { fastp: meta },

@@ -1,14 +1,15 @@
 // Watches the canvas for changes of its size and of what lies over it, and
 // moves the view by cameraAfterResize's rule, holding the move while a gesture
 // is under way (see useCanvasResize). Loaded once the canvas is on screen.
-import type { ReactFlowInstance, useStoreApi } from '@xyflow/react';
+import type { InternalNode, ReactFlowInstance, useStoreApi } from '@xyflow/react';
 import { getDefaultStore } from 'jotai';
 import { quickAddAtom } from '../../../features/canvasInput/quickAdd';
 import { shellLayoutAtom } from '../../../features/layout/shellLayout';
 import type { Box } from '../../../utils/cameraPolicy';
-import { boxOnCanvas, freeArea, inFreeArea, measureCanvasCover } from '../../../utils/canvasFreeArea';
-import { cameraAfterResize, type CanvasFrame } from '../../../utils/resizeCamera';
+import { boxInFlow, boxOnCanvas, freeArea, inFreeArea, measureCanvasCover, overlaps } from '../../../utils/canvasFreeArea';
+import { cameraAfterResize, panelArea, type CanvasFrame } from '../../../utils/resizeCamera';
 import { editedNodeId } from '../editedField';
+import { PARTLY_IN_SIGHT } from './panelCameraChoice';
 
 interface Snapshot {
   frame: CanvasFrame;
@@ -26,6 +27,36 @@ export interface ResizeWatch {
     measuredBoxes: (ids?: readonly string[]) => Box[];
     selectedIds: ReadonlySet<string>;
   };
+}
+
+/**
+ * How much of a frame counts as in sight: its title band, from the frame's top
+ * to just below its title (.bio-group-node-label: 6 above, a 16 line, 6 below),
+ * in flow units. The rest of a frame holds nodes, which count on their own.
+ * The overlay rule's FRAME_HEADER (features/layout/canvasOverlayRule.ts) is
+ * the same top of a frame as a fixed 40 canvas pixels, the reach of a press on
+ * the title: at a zoom up to 40/28 it holds this whole band.
+ */
+const FRAME_TITLE_BAND = 28;
+
+/**
+ * The box (flow coordinates) a node counts with: a frame's title band, as wide
+ * as its title is drawn (`titleWidth`, canvas pixels; it starts 10 in, and a
+ * frame without one counts across its whole width), any other node's measured box.
+ */
+function countedBox(node: InternalNode, titleWidth: number | undefined, zoom: number): Box | null {
+  const { width, height } = node.measured ?? {};
+  if (node.hidden || !width || !height) return null;
+  const { x, y } = node.internals.positionAbsolute;
+  if (node.type !== 'group') return { x, y, width, height };
+  return { x, y, width: titleWidth === undefined ? width : Math.min(width, 20 + titleWidth / zoom), height: Math.min(height, FRAME_TITLE_BAND) };
+}
+
+/** The part of `box` that lies inside `rect`. */
+function clip(box: Box, rect: Box): Box {
+  const x = Math.max(box.x, rect.x);
+  const y = Math.max(box.y, rect.y);
+  return { x, y, width: Math.min(box.x + box.width, rect.x + rect.width) - x, height: Math.min(box.y + box.height, rect.y + rect.height) - y };
 }
 
 function union(boxes: readonly Box[]): Box | null {
@@ -46,13 +77,23 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
 
   const snapshot = (): Snapshot => {
     const rect = host.getBoundingClientRect();
+    // The minimap's corner comes marked: it gives way to nodes itself (see panelArea).
+    const cover = measureCanvasCover(host);
     return {
-      frame: { origin: { x: rect.left, y: rect.top }, cover: measureCanvasCover(host) },
+      frame: { origin: { x: rect.left, y: rect.top }, cover },
       window: { width: window.innerWidth, height: window.innerHeight },
     };
   };
+  const withIsland = (shot: Snapshot, bottom: number): Snapshot => ({
+    ...shot,
+    frame: { ...shot.frame, cover: { ...shot.frame.cover, edges: { ...shot.frame.cover.edges, bottom } } },
+  });
   const laidOut = (shot: Snapshot) => host.clientWidth > 0 && host.clientHeight > 0 && shot.frame.cover.width > 0;
-  // The island grows with a message: that is not a change of the canvas.
+  // The island grows and shrinks with a message, which is not a change of the
+  // canvas and moves nothing. So the frame before a change is taken with the
+  // island as it is now (it sits at a fixed distance above the canvas bottom):
+  // else a message that opened or closed it since the last change would move
+  // the view when a panel opens.
   const changed = (a: Snapshot, b: Snapshot) => a.frame.origin.x !== b.frame.origin.x || a.frame.origin.y !== b.frame.origin.y
     || a.frame.cover.width !== b.frame.cover.width || a.frame.cover.height !== b.frame.cover.height
     || a.frame.cover.edges.left !== b.frame.cover.edges.left || a.frame.cover.edges.right !== b.frame.cover.edges.right;
@@ -62,18 +103,54 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
     const edited = editedNodeId(host);
     return union(inputs().measuredBoxes(edited ? [edited] : Array.from(inputs().selectedIds)));
   };
-  // The ids of the nodes wholly in the free area of `shot` as the view is now.
+  // The boxes the nodes count with, by id, as the view is now (see countedBox).
+  const counted = (ids?: readonly string[]): Map<string, Box> => {
+    const { nodeLookup } = store.getState();
+    const { zoom } = rf.getViewport();
+    const titles = new Map(Array.from(host.querySelectorAll('.react-flow__node-group'), frame => [
+      frame.getAttribute('data-id'), frame.querySelector('.bio-group-node-label')?.getBoundingClientRect().width,
+    ]));
+    const boxes = new Map<string, Box>();
+    for (const id of ids ?? nodeLookup.keys()) {
+      const node = nodeLookup.get(id);
+      const box = node && countedBox(node, titles.get(id), zoom);
+      if (box) boxes.set(id, box);
+    }
+    return boxes;
+  };
+  // The ids of the nodes and frame titles wholly in the free area of `shot` as the view is now.
   const shownIn = (shot: Snapshot): string[] => {
-    const area = freeArea(shot.frame.cover);
+    const area = panelArea(shot.frame.cover);
+    const camera = rf.getViewport();
+    return Array.from(counted()).filter(([, box]) => inFreeArea(area, boxOnCanvas(box, camera))).map(([id]) => id);
+  };
+  // The parts in the free area of `shot` of the nodes (frames apart) that lie
+  // only partly in it, as the view is now: under the owner's choice 'hold' a
+  // pan does not push them further out of sight.
+  const partlyIn = (shot: Snapshot): Box[] => {
+    if (PARTLY_IN_SIGHT !== 'hold') return [];
+    const { rect } = freeArea(shot.frame.cover);
     const camera = rf.getViewport();
     const { nodeLookup } = store.getState();
-    const ids: string[] = [];
-    for (const [id, node] of nodeLookup) {
-      const { width, height } = node.measured ?? {};
-      if (node.hidden || !width || !height || node.type === 'group') continue;
-      if (inFreeArea(area, boxOnCanvas({ ...node.internals.positionAbsolute, width, height }, camera))) ids.push(id);
+    const parts: Box[] = [];
+    for (const [id, box] of counted()) {
+      const onCanvas = boxOnCanvas(box, camera);
+      if (nodeLookup.get(id)?.type === 'group' || !overlaps(onCanvas, rect) || inFreeArea({ rect, obstacles: [] }, onCanvas)) continue;
+      parts.push(boxInFlow(clip(onCanvas, rect), camera));
     }
-    return ids;
+    return parts;
+  };
+  // The nodes a move held during a gesture may still count as shown. `hold.before`
+  // has the island as it was when `hold.shown` was taken and `base` is the same
+  // frame with the island as it is now, both read under the same camera: what
+  // differs is only what the island has come to cover or has uncovered. Those
+  // nodes leave or join the list; every other held node stays as it was held, so
+  // a node panned or dragged out of sight during the gesture is treated as ever.
+  const heldShown = (hold: { before: Snapshot; shown: string[] }, base: Snapshot): string[] => {
+    const was = new Set(shownIn(hold.before));
+    const now = shownIn(base);
+    const inSight = new Set(now);
+    return [...hold.shown.filter(id => inSight.has(id) || !was.has(id)), ...now.filter(id => !was.has(id) && !hold.shown.includes(id))];
   };
   const busy = (): boolean => {
     const state = store.getState();
@@ -82,14 +159,15 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
     return editedNodeId(host) !== null || jotai.get(quickAddAtom) !== null;
   };
 
-  const apply = (before: Snapshot, after: Snapshot, shownIds: readonly string[]) => {
+  const apply = (before: Snapshot, after: Snapshot, shownIds: readonly string[], partly: readonly Box[]) => {
     const camera = rf.getViewport();
     const target = cameraAfterResize({
       before: before.frame,
       after: after.frame,
       camera,
       windowResized: before.window.width !== after.window.width || before.window.height !== after.window.height,
-      shown: inputs().measuredBoxes(shownIds),
+      shown: Array.from(counted(shownIds).values()),
+      partly,
       focus: focus(),
       minZoom: store.getState().minZoom,
     });
@@ -113,10 +191,11 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
         waitForRelease();
         return;
       }
-      const { before, shown } = held;
+      const hold = held;
       held = null;
       last = snapshot();
-      if (!inputs().framePending() && !inputs().locked) apply(before, last, shown);
+      const base = withIsland(hold.before, last.frame.cover.edges.bottom);
+      if (!inputs().framePending() && !inputs().locked) apply(base, last, heldShown(hold, base), partlyIn(base));
     });
   };
 
@@ -124,20 +203,20 @@ export function watchCanvasResize({ host, rf, store, inputs }: ResizeWatch): () 
     const next = snapshot();
     if (!changed(last, next)) return;
     const wasLaidOut = laidOut(last);
-    const before = held?.before ?? last;
-    const shown = held?.shown ?? (wasLaidOut ? shownIn(last) : []);
+    const before = withIsland(held?.before ?? last, next.frame.cover.edges.bottom);
+    const shown = held ? heldShown(held, before) : (wasLaidOut ? shownIn(before) : []);
     last = next;
     if (!wasLaidOut || !laidOut(next) || inputs().framePending() || inputs().locked) {
       held = null;
       return;
     }
     if (busy()) {
-      held = { before, shown };
+      if (!held) held = { before, shown };
       waitForRelease();
       return;
     }
     held = null;
-    apply(before, next, shown);
+    apply(before, next, shown, partlyIn(before));
   };
 
   const observer = new ResizeObserver(onChange);

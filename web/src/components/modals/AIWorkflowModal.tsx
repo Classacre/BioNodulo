@@ -19,6 +19,7 @@ import { claimAssistantRun } from '../../features/runs/runSubmission';
 import { IDLE_ASSISTANT_REPLY, MIN_CANVAS_WIDTH, assistantReplyAtom } from '../../features/layout/dockLayout';
 import { RAIL_WIDTH } from '../../features/layout/shellLayout';
 import { workflowDocuments } from '../../features/workflow/documents';
+import { framesFromLegacyGroups } from '../../features/workflow/legacyGroups';
 import {
   AI_DRAWER_DEFAULT_WIDTH,
   clampDrawerWidth,
@@ -1603,15 +1604,20 @@ function stringValueOrFallback(value: unknown, fallback: string): string {
 }
 
 function sanitizeWorkflow(raw: Record<string, unknown>, fallback: Workflow | undefined, fallbackName: string): Workflow {
+  // A result an assistant of an older engine drafted may list its frames as groups.
+  const { nodes, edges } = framesFromLegacyGroups({
+    ...raw,
+    nodes: Array.isArray(raw.nodes) ? raw.nodes as Workflow['nodes'] : [],
+    edges: Array.isArray(raw.edges) ? raw.edges as Workflow['edges'] : [],
+  });
   return {
     id: typeof raw.id === 'string' ? raw.id : fallback?.id,
     version: stringValueOrFallback(raw.version, fallback?.version || '2.0'),
     app: stringValueOrFallback(raw.app, fallback?.app || 'bionodulo'),
     name: stringValueOrFallback(raw.name, fallback?.name || fallbackName),
     description: stringValueOrFallback(raw.description, fallback?.description || ''),
-    nodes: Array.isArray(raw.nodes) ? raw.nodes : [],
-    edges: Array.isArray(raw.edges) ? raw.edges : [],
-    groups: Array.isArray(raw.groups) ? raw.groups : [],
+    nodes,
+    edges,
     outputs: (raw.outputs as Record<string, string>) || {},
     environment: (raw.environment as Record<string, unknown>) || undefined,
     dependencies: (raw.dependencies as Record<string, string>) || undefined,

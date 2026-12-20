@@ -26,7 +26,7 @@ const {
 const fixture: Workflow = {
   id: 'wf-qc', version: '2.0', app: 'bionodulo', name: 'My QC flow', description: '',
   nodes: [{ id: 'fastqc_1', type: 'fastqc', position: [0, 0], params: { threads: 2 } }],
-  edges: [], groups: [], outputs: {}, parameters: [],
+  edges: [], outputs: {}, parameters: [],
 };
 
 beforeEach(() => {
@@ -72,6 +72,7 @@ describe('export formats', () => {
     expect(downloadWorkflowJson(fixture)).toBe('My QC flow.json');
     expect(utilsMocks.saveToFile).toHaveBeenCalledExactlyOnceWith(workflowJson(fixture), 'My QC flow.json', 'application/json');
     expect(json).toEqual({ kind: 'text', text: workflowJson(fixture) });
-    expect(JSON.parse(workflowJson(fixture))).toEqual(fixture);
+    // With an empty list of groups, which older desktop builds need in a file.
+    expect(JSON.parse(workflowJson(fixture))).toEqual({ ...fixture, groups: [] });
   });
 });
