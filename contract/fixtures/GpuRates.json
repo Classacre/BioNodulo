@@ -1,0 +1,8 @@
+{
+  "creditPerSecondPerGpu": 0.025,
+  "maxGpuCount": 4,
+  "maxRamGb": 256,
+  "maxVcpu": 64,
+  "minRamGb": 16,
+  "minVcpu": 4
+}

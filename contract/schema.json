@@ -109,6 +109,19 @@
         }
       ],
       "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A failure's machine-readable reason, when the route names one.",
+          "title": "Code"
+        },
         "data": {
           "anyOf": [
             {
@@ -124,6 +137,11 @@
           "default": null,
           "title": "Data"
         },
+        "details": {
+          "default": null,
+          "description": "A failure's structured detail (POST /api/runs: the preflight verdict).",
+          "title": "Details"
+        },
         "error": {
           "anyOf": [
             {
@@ -135,6 +153,23 @@
           ],
           "default": null,
           "title": "Error"
+        },
+        "issues": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A body that failed its schema: one entry per problem (400 only).",
+          "title": "Issues"
         },
         "nextCursor": {
           "anyOf": [
@@ -559,6 +594,18 @@
           "gpuCount": null,
           "plan": "starter",
           "ramGb": 16,
+          "rates": {
+            "creditPerGbSecond": 0.000195,
+            "creditPerVcpuSecond": 0.00127,
+            "gpu": {
+              "creditPerSecondPerGpu": 0.025,
+              "maxGpuCount": 4,
+              "maxRamGb": 256,
+              "maxVcpu": 64,
+              "minRamGb": 16,
+              "minVcpu": 4
+            }
+          },
           "vcpu": 4
         }
       ],
@@ -647,6 +694,17 @@
           ],
           "title": "Ramgb"
         },
+        "rates": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComputeRates"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "vcpu": {
           "anyOf": [
             {
@@ -667,6 +725,44 @@
         "gpuCount"
       ],
       "title": "ComputeEstimate",
+      "type": "object"
+    },
+    "ComputeRates": {
+      "additionalProperties": false,
+      "description": "The rates every price is computed from.\n\nA machine costs max(vCPU * creditPerVcpuSecond, GB * creditPerGbSecond)\ncredits per second; a GPU worker adds gpu.creditPerSecondPerGpu per GPU.",
+      "examples": [
+        {
+          "creditPerGbSecond": 0.000195,
+          "creditPerVcpuSecond": 0.00127,
+          "gpu": {
+            "creditPerSecondPerGpu": 0.025,
+            "maxGpuCount": 4,
+            "maxRamGb": 256,
+            "maxVcpu": 64,
+            "minRamGb": 16,
+            "minVcpu": 4
+          }
+        }
+      ],
+      "properties": {
+        "creditPerGbSecond": {
+          "title": "Creditpergbsecond",
+          "type": "number"
+        },
+        "creditPerVcpuSecond": {
+          "title": "Creditpervcpusecond",
+          "type": "number"
+        },
+        "gpu": {
+          "$ref": "#/$defs/GpuRates"
+        }
+      },
+      "required": [
+        "creditPerVcpuSecond",
+        "creditPerGbSecond",
+        "gpu"
+      ],
+      "title": "ComputeRates",
       "type": "object"
     },
     "ComputeSize": {
@@ -997,6 +1093,56 @@
         "type"
       ],
       "title": "GpuNode",
+      "type": "object"
+    },
+    "GpuRates": {
+      "additionalProperties": false,
+      "description": "What a GPU worker costs on top of its machine, and the sizes it may have.",
+      "examples": [
+        {
+          "creditPerSecondPerGpu": 0.025,
+          "maxGpuCount": 4,
+          "maxRamGb": 256,
+          "maxVcpu": 64,
+          "minRamGb": 16,
+          "minVcpu": 4
+        }
+      ],
+      "properties": {
+        "creditPerSecondPerGpu": {
+          "title": "Creditpersecondpergpu",
+          "type": "number"
+        },
+        "maxGpuCount": {
+          "title": "Maxgpucount",
+          "type": "integer"
+        },
+        "maxRamGb": {
+          "title": "Maxramgb",
+          "type": "number"
+        },
+        "maxVcpu": {
+          "title": "Maxvcpu",
+          "type": "number"
+        },
+        "minRamGb": {
+          "title": "Minramgb",
+          "type": "number"
+        },
+        "minVcpu": {
+          "title": "Minvcpu",
+          "type": "number"
+        }
+      },
+      "required": [
+        "creditPerSecondPerGpu",
+        "minVcpu",
+        "maxVcpu",
+        "minRamGb",
+        "maxRamGb",
+        "maxGpuCount"
+      ],
+      "title": "GpuRates",
       "type": "object"
     },
     "GraphError": {
@@ -2290,7 +2436,7 @@
             }
           ],
           "default": null,
-          "description": "A named profile; \"small\" when nothing is given.",
+          "description": "\"gpu\" for an A10 worker; a retired CPU name runs as a fixed size (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64, large 16/128, xlarge 32/256, extreme 64/1024. With no name and no size, the size of small.",
           "title": "Resourceprofile"
         }
       },
@@ -2366,6 +2512,32 @@
           },
           "title": "Events",
           "type": "array"
+        },
+        "nextAfterSeq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The after_seq that continues after this page.",
+          "title": "Nextafterseq"
+        },
+        "truncated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "True when a stored event follows this page: continue from nextAfterSeq.",
+          "title": "Truncated"
         }
       },
       "required": [
@@ -2920,7 +3092,7 @@
             }
           ],
           "default": null,
-          "description": "A named profile; \"small\" when nothing is given.",
+          "description": "\"gpu\" for an A10 worker; a retired CPU name runs as a fixed size (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64, large 16/128, xlarge 32/256, extreme 64/1024. With no name and no size, the size of small.",
           "title": "Resourceprofile"
         },
         "workflowId": {
