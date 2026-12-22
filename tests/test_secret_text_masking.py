@@ -12,7 +12,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import time
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +19,7 @@ import pytest
 
 from bionodulo.core.credentials import REDACTED, redact_error_text, redact_secret_text
 from bionodulo.execution.executor import WorkflowExecutor
+from tests.support.timing import assert_scales_linearly
 
 MD5_EXPECTED = "1c9dcaddfa41027f17cd8f7a82c7293b"
 MD5_GOT = "7d2f1b0c3e4a5968778695a4b3c2d1e0"
@@ -289,10 +289,10 @@ ADVERSARIAL_COMMANDS = {
 def test_masking_a_long_text_of_command_words_stays_fast(mask: Any, unit: str) -> None:
     # Each of these took seconds to minutes with a pattern that read the rest
     # of the command again from every "curl" or "sshpass" in it.
-    text = (unit * (200_000 // len(unit) + 1))[:200_000]
-    started = time.perf_counter()
-    mask(text)
-    assert time.perf_counter() - started < 0.5
+    def text_of(length: int) -> str:
+        return (unit * (length // len(unit) + 1))[:length]
+
+    assert_scales_linearly(mask, text_of, large=200_000)
 
 
 @pytest.mark.parametrize(
