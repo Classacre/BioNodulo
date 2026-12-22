@@ -221,9 +221,10 @@ def build_execution_plan(
         registry, loop_bodies, try_catch_regions, owner_of, behind_the_loop, edges, all_nodes
     )
     # Whatever runs in the outer graph this way takes along the providers it
-    # reads that were pulled in like it (the constant behind a state reader).
-    # Which of those a body holds depends on the order of the edge list, and
-    # left behind they would not exist at the level the node now also runs in.
+    # reads that a loop pulled in like it (the constant behind a state
+    # reader), whichever loop that is. Which of those a body holds depends on
+    # the order of the edge list, and left behind they would not exist at the
+    # level the node now also runs in.
     shared = reachable(shared, _pulled_in_providers(loop_bodies, try_catch_regions, behind_the_loop, edges))
     nodes = {node_id: node for node_id, node in all_nodes.items() if node_id not in owner_of or node_id in shared}
     outer_edges = [edge for edge in edges if edge_source(edge) in nodes and edge_target(edge) in nodes]
@@ -415,7 +416,11 @@ def _pulled_in_providers(
     behind_the_loop: dict[str, set[str]],
     edges: list[dict[str, Any]],
 ) -> dict[str, list[str]]:
-    """node id -> the providers it reads that the same loop pulled into its body with it.
+    """node id -> the providers it reads that a loop pulled into its body as well.
+
+    The two need not sit in the body of the same loop: a list that also
+    feeds a step of the loop around is held by that loop, while the reader
+    behind it is held by the loop inside.
 
     Only where nothing a control node hands out reaches either end of the
     link. A node behind a loop or in a try/catch branch stays a step of
@@ -427,13 +432,11 @@ def _pulled_in_providers(
         *behind_the_loop.values(),
         *(branch for branches in try_catch_regions.values() for branch in branches.values()),
     )
-    pulled_in = [together for body in loop_bodies.values() if len(together := body - steps) > 1]
+    pulled_in: set[str] = set().union(*loop_bodies.values()) - steps
     reads: dict[str, list[str]] = {}
-    if not pulled_in:
-        return reads
     for edge in edges:
         source, target = edge_source(edge), edge_target(edge)
-        if any(source in together and target in together for together in pulled_in):
+        if source in pulled_in and target in pulled_in:
             reads.setdefault(target, []).append(source)
     return reads
 
