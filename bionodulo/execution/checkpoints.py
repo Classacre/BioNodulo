@@ -60,8 +60,8 @@ class CheckpointManifest:
                 return dict(entry)
         return {}
 
-    def latest_for_run(self, run_id: str) -> dict[str, Any] | None:
-        """The newest checkpoint any node of *run_id* wrote, or None.
+    def for_run(self, run_id: str) -> list[dict[str, Any]]:
+        """The newest checkpoint of each node of *run_id* that wrote one, newest first.
 
         An unreadable manifest counts as having none: resuming is a bonus, and
         the run is still retried or kept as interrupted without it.
@@ -69,18 +69,20 @@ class CheckpointManifest:
         try:
             latest_by_run_node = self.load()["latest_by_run_node"]
         except (OSError, ValueError):
-            return None
+            return []
         if not isinstance(latest_by_run_node, dict):
-            return None
-        candidates = [
-            entry
+            return []
+        entries = [
+            dict(entry)
             for key, entry in latest_by_run_node.items()
             if isinstance(key, str)
             and key.startswith(f"{run_id}:")
             and isinstance(entry, dict)
             and str(entry.get("checkpoint_path", "") or "")
         ]
-        if not candidates:
-            return None
-        candidates.sort(key=lambda entry: float(entry.get("timestamp", 0.0) or 0.0), reverse=True)
-        return dict(candidates[0])
+        entries.sort(key=lambda entry: float(entry.get("timestamp", 0.0) or 0.0), reverse=True)
+        return entries
+
+    def latest_for_run(self, run_id: str) -> dict[str, Any] | None:
+        """The newest checkpoint any node of *run_id* wrote, or None."""
+        return next(iter(self.for_run(run_id)), None)
