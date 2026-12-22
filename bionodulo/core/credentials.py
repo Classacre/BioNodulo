@@ -420,6 +420,8 @@ def _spans_between(text: str, kept: list[str]) -> list[tuple[int, int]] | None:
 
 
 _ABSENT = object()
+# A list item with a mask that may stand for more than one stored item, or for none that is known.
+_UNCERTAIN = object()
 
 
 def restore_masked(written: Any, stored: Any) -> Any:
@@ -431,23 +433,26 @@ def restore_masked(written: Any, stored: Any) -> Any:
     of headers or query parameters) means "unchanged", and the value at the
     same place in ``stored`` is kept. With nothing stored there, the entry is
     left out, so a node falls back to its default rather than to the text
-    ``***``. A text (or a list of texts) equal to its :func:`read_view` was
-    copied as read and stands for the stored one. The masked members of a JSON
-    text are restored one by one, all of them or none: where one has no stored
-    value at its place, or stands in a list whose entries moved, the text is
-    returned as written, and so is any other text changed around a ``***``,
-    for the caller to refuse. Nodes and other list items
-    with an ``id`` are matched by id, and name/value pairs by their name (any
-    case), never by position: a masked pair value comes only from the stored
-    pair of the same name. An item whose ``type`` differs from the stored
-    item's is new: no mask in it is restored. Any other value, a new secret or
-    an empty one included, is written as given.
+    ``***``. A value equal to its :func:`read_view` was copied as read and
+    stands for the stored one. The masked members of a JSON text are
+    restored one by one, all of them or none: where one has no stored value at
+    its place, or stands in a list whose entries moved, the text is returned as
+    written, and so is any other text changed around a ``***``, for the caller
+    to refuse. In a list that was changed, nodes and other items with an ``id``
+    are matched by id, and name/value pairs by their name (any case): a masked
+    pair value comes only from the stored pair of the same name. An item whose
+    ``type`` differs from the stored item's is new: no mask in it is restored.
+    An item without an id or name of its own is restored only where it stands
+    unchanged at its place and no other item reads the same; any other one
+    keeps its masks, for the caller to refuse, since they could stand for
+    another item's credential. Any other value, a new secret or an empty one
+    included, is written as given.
     """
     return _restore(written, stored, "")
 
 
 def _restore(written: Any, stored: Any, key: Any) -> Any:
-    # First of all: the branches below leave a text masked by the text rule as it was written.
+    # First of all: the branches below take a value apart, and what a mask in a part stands for can be less certain.
     if _is_copied_as_read(written, stored, key):
         return stored
     if written == REDACTED and (is_secret_key(key) or holds_members(key)):
@@ -468,27 +473,9 @@ def _restore(written: Any, stored: Any, key: Any) -> Any:
                 result[name] = value
         return result
     if isinstance(written, list):
-        old_items = stored if isinstance(stored, list) else []
-        by_id = {item["id"]: item for item in old_items if _item_id(item) is not None}
-        by_name: dict[str, list[Any]] = {}
-        for item in old_items:
-            if (pair := _pair_name(item)) is not None:
-                by_name.setdefault(pair, []).append(item)
         items = []
-        for index, item in enumerate(written):
-            match: Any = _ABSENT
-            if (item_id := _item_id(item)) is not None:
-                match = by_id.get(item_id, _ABSENT)
-            elif (pair := _pair_name(item)) is not None:
-                # The n-th pair of a name stands for the n-th stored pair of that name.
-                same = by_name.get(pair)
-                match = same.pop(0) if same else _ABSENT
-            elif index < len(old_items) and _item_id(old_items[index]) is None and _pair_name(old_items[index]) is None:
-                # Any other item stands for the stored item at its place, unless that one goes by an id or a name.
-                match = old_items[index]
-            if _retyped(item, match):
-                match = _ABSENT
-            value = _restore(item, match, key)
+        for item, match in zip(written, _stored_items_or_absent(written, stored, key)):
+            value = item if match is _UNCERTAIN or not _holds_a_mask(item) else _restore(item, match, key)
             if value is not _ABSENT:
                 items.append(value)
         return items
@@ -501,11 +488,58 @@ def _restore(written: Any, stored: Any, key: Any) -> Any:
 
 
 def _is_copied_as_read(written: Any, stored: Any, key: Any) -> bool:
-    if isinstance(written, str):
-        masked = isinstance(stored, str) and REDACTED in written
-    else:
-        masked = _is_text_list(written) and _is_text_list(stored) and any(REDACTED in item for item in written)
-    return masked and written == read_view(stored, key)
+    return _holds_a_mask(written) and written == read_view(stored, key)
+
+
+def _stored_items_or_absent(written: list[Any], stored: Any, key: Any) -> list[Any]:
+    """:func:`_stored_items` for a list parameter, where a mask over a list that hides nothing stands for nothing."""
+    if not isinstance(stored, list) or read_view(stored, key) == stored:
+        return [_ABSENT] * len(written)
+    if len(written) == len(stored) == 1 and _item_name(written[0]) is _item_name(stored[0]) is None:
+        # The only item, masked by name alone, may be changed around its mask as an object on its own may.
+        if read_view(stored[0], key) == redact_tree(stored[0], parent_key=key, keep_empty=True):
+            return [_ABSENT if _retyped(written[0], stored[0]) else stored[0]]
+    return _stored_items(written, stored, key)
+
+
+def _stored_items(written: list[Any], stored: list[Any], key: Any) -> list[Any]:
+    """For each item of a changed list the stored item that a mask in it stands for.
+
+    An item with an id or a pair name of its own stands for the stored item of
+    that id or name: ``_ABSENT`` when there is none, or one of another type.
+    Any other item stands for the stored item at its place, and only when it
+    was not changed: after an entry is added, removed or moved, another item
+    stands there. Two items that read the same cannot be told apart, so
+    neither is certain.
+    """
+    read = [read_view(item, key) for item in stored]
+    names, stored_names = [_item_name(item) for item in written], [_item_name(item) for item in stored]
+    texts, stored_texts = [_item_text(item) for item in written], [_item_text(item) for item in read]
+    name_times, stored_name_times = Counter(names), Counter(stored_names)
+    text_times, stored_text_times = Counter(texts), Counter(stored_texts)
+    by_name = dict(zip(stored_names, stored))
+    matches: list[Any] = []
+    for index, (item, name, text) in enumerate(zip(written, names, texts)):
+        if name is not None and name_times[name] == 1 and stored_name_times[name] <= 1:
+            match = by_name.get(name, _ABSENT)
+            matches.append(_ABSENT if _retyped(item, match) else match)
+        # What a text that is nothing but a mask stands for depends on the item before it, as in ["--token", "***"].
+        elif (item != REDACTED and index < len(stored) and text == stored_texts[index]
+              and text_times[text] == stored_text_times[text] == 1):
+            matches.append(stored[index])
+        else:
+            matches.append(_UNCERTAIN)
+    return matches
+
+
+def _item_name(item: Any) -> tuple[str, str] | None:
+    """What a list item goes by: its id, else its pair name. None where that is masked, as in {"key": "***"}."""
+    kind, name = ("id", item_id) if (item_id := _item_id(item)) is not None else ("name", _pair_name(item))
+    return None if name is None or REDACTED in name else (kind, name)
+
+
+def _item_text(item: Any) -> str:
+    return json.dumps(item, sort_keys=True, default=str)
 
 
 def _item_id(item: Any) -> str | None:
@@ -592,38 +626,16 @@ def _restore_certain_member(written: dict[str, Any], stored: dict[str, Any], nam
 
 
 def _restore_certain_items(written: list[Any], stored: list[Any], key: Any) -> list[Any]:
-    """The items of a changed list. One that holds a mask stands for the stored item of the same id or pair name.
-
-    Without either, it stands for the stored item at its place, and only when
-    it was not changed: after an entry is added, removed or moved, another
-    item stands there. Two items that read the same cannot be told apart.
-    """
-    read = [read_view(item, key) for item in stored]
-    marks, stored_marks = [_item_mark(item) for item in written], [_item_mark(item) for item in read]
-    times, stored_times = Counter(marks), Counter(stored_marks)
-    places = {mark: place for place, mark in enumerate(stored_marks)}
+    """The items of a changed list inside a JSON text, where a mask without one certain value raises."""
     items = []
-    for index, (item, mark) in enumerate(zip(written, marks)):
-        if not _holds_a_mask(item):
+    for item, match in zip(written, _stored_items(written, stored, key)):
+        if match is _UNCERTAIN or match is _ABSENT:
+            if _holds_a_mask(item):
+                raise _UnknownMaskError
             items.append(item)
-            continue
-        # What a text that is nothing but a mask stands for depends on the item before it, as in ["--token", "***"].
-        if item == REDACTED or times[mark] != 1 or stored_times[mark] != 1:
-            raise _UnknownMaskError
-        place = places[mark]
-        if (mark[0] == "text" and place != index) or _retyped(item, stored[place]):
-            raise _UnknownMaskError
-        items.append(_restore_certain(item, stored[place], key))
+        else:
+            items.append(_restore_certain(item, match, key))
     return items
-
-
-def _item_mark(item: Any) -> tuple[str, str]:
-    """What tells a list item from the others: its id, else its pair name, else all of it."""
-    if (item_id := _item_id(item)) is not None:
-        return "id", item_id
-    if (pair := _pair_name(item)) is not None:
-        return "name", pair
-    return "text", json.dumps(item, sort_keys=True)
 
 
 def _holds_a_mask(value: Any) -> bool:

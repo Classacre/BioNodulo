@@ -732,7 +732,10 @@ def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, An
     current = node.get("params") or {}
     written = restore_masked(params, current)
     refused: list[str] = []
-    suspect = [name for name in written if _masked_lines(written[name]) - _masked_lines(current.get(name))]
+    suspect = [
+        name for name in written
+        if _masked_lines(written[name]) - _masked_lines(current.get(name)) or _lacks_a_member(written[name], params[name])
+    ]
     if suspect:
         # Masks more than restore_masked knows: a secret of another parameter is hidden wherever it is quoted.
         read = _as_the_model_reads({"type": node.get("type"), "params": current}, ctx)["params"]
@@ -744,6 +747,20 @@ def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, An
             else:
                 refused.append(name)
     return written, refused
+
+
+def _lacks_a_member(restored: Any, written: Any, in_list: bool = False) -> bool:
+    """Whether a list item lost a mask the model wrote, because no stored value belongs to it (a pair renamed)."""
+    if isinstance(restored, dict) and isinstance(written, dict):
+        return any(
+            _lacks_a_member(restored[name], item, in_list) if name in restored else in_list
+            for name, item in written.items()
+        )
+    if isinstance(restored, list) and isinstance(written, list):
+        return len(restored) != len(written) or any(
+            _lacks_a_member(kept, item, True) for kept, item in zip(restored, written)
+        )
+    return False
 
 
 def _masked_lines(value: Any) -> Counter[str]:

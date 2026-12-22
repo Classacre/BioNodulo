@@ -1083,8 +1083,12 @@ value where the model wrote `***` (and leaves the parameter out where there is
 none), where a text comes back exactly as it was read (`read_view`), and for
 each masked member of a JSON text. `update_node` refuses a text changed around
 a `***`, since the credential's place in it is not known, and changes nothing.
-It also refuses a JSON text with a masked member that was renamed or moved, or
-with a masked entry of a list that has no id or name and was changed or moved.
+It also refuses a JSON text with a masked member that was renamed or moved. In a
+list, written as a list or as JSON text, an entry that holds a `***` is known by
+an id or name no other entry has. Without one it must stand unchanged at its
+place and read like no other entry; an edit that leaves a `***` in any other
+entry is refused, so an entry never gets the credential of another one. A list
+written back exactly as it was read is always accepted.
 A new value the model writes is written; the model has it only from the person.
 
 The website's MCP server applies the same rule (its copy is

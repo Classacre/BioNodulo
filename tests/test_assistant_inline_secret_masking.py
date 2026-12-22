@@ -8,6 +8,7 @@ gets keep the real values, and a masked text the model writes back never replace
 from __future__ import annotations
 
 import json
+import random
 import sys
 import time
 from pathlib import Path
@@ -355,6 +356,140 @@ def test_a_json_text_whose_masks_are_certain_keeps_each_credential_with_its_owne
     ctx = _context(_workflow(body=json.dumps(stored)))
     assert _write(ctx, "fetch", body=json.dumps(changed))["status"] == "ok"
     assert json.loads(_params(ctx.workflow, "fetch")["body"]) == expected
+
+
+READS_LINK = "https://portal.example.org/download?file=S1_R{0}.fastq.gz&token=READS{0}-0123456789"
+SAME_VIEW = [READS_LINK.format(1), READS_LINK.format(2)]
+SIGNED = [f"https://store.example.org/S1_R{n}.fastq.gz?X-Amz-Signature=SIGNED{n}0123456789" for n in (1, 2)]
+JSON_ITEMS = [json.dumps(HOST_A), json.dumps(HOST_B)]
+COMMAND_ITEMS = [{"host": f"{name}.org", "cmd": f"login --password HOST{name}-0123456789"} for name in "ab"]
+LINK_PAIRS = [{"name": "link", "value": url} for url in SIGNED]
+NEW_LINK = "https://zenodo.org/x.fastq.gz"
+
+
+def _drop_first(read: list[Any]) -> list[Any]:
+    return read[1:]
+
+
+def _reverse(read: list[Any]) -> list[Any]:
+    return read[::-1]
+
+
+@pytest.mark.parametrize(("stored", "edit"), [
+    pytest.param(stored, edit, id=f"{name}, {edit.__name__[1:]}")
+    for name, stored in {
+        "links that read alike": [*SAME_VIEW, SIGNED[0]], "links": SIGNED, "JSON texts": JSON_ITEMS,
+        "objects with a command": COMMAND_ITEMS, "objects with a password": [HOST_A, HOST_B],
+        "pairs of one name": LINK_PAIRS, "secret pairs of one name": [PAIR_A, {**PAIR_A, "value": "OTHER-0123456789"}, NEW_HOST],
+        "objects of one id": [{"id": "x", **HOST_A}, {"id": "x", **HOST_B}],
+        "lists": [["a", HOST_A], ["b", HOST_B]],
+    }.items() for edit in (_drop_first, _reverse)
+] + [
+    pytest.param(SAME_VIEW, _drop_first, id="one of two links that read alike"),
+    pytest.param([HOST_A, HOST_B], lambda read: [NEW_HOST, *read], id="entry inserted in front"),
+    pytest.param([HOST_A, HOST_B], lambda read: [*read, read[0]], id="entry written twice"),
+    pytest.param([HOST_A, HOST_B], lambda read: [{**read[0], "host": "c.org"}, read[1]], id="entry changed around its mask"),
+    pytest.param([HOST_A], lambda read: [*read, {"host": "c.org", "password": REDACTED}], id="new entry with a mask"),
+    pytest.param([PAIR_A, PAIR_B], lambda read: [{**read[0], "name": "api_token"}, read[1]], id="pair renamed"),
+    pytest.param([{"id": "x", **HOST_A}], lambda read: [{**read[0], "id": "y"}], id="entry with a new id"),
+    pytest.param(["login", "--token", "sk-0123456789abcdefgh"], lambda read: ["login", "--password", read[2]],
+                 id="option of a command changed"),
+])
+@pytest.mark.parametrize("inside", [False, True], ids=["list", "list inside an object"])
+def test_a_list_whose_mask_has_no_certain_entry_is_refused_and_changes_nothing(stored: Any, edit: Any, inside: bool) -> None:
+    ctx = _context(_workflow(reads={"items": stored} if inside else stored))
+    before = json.loads(json.dumps(ctx.workflow))
+    read = _params(_read(ctx), "fetch")["reads"]
+    changed = {"items": edit(read["items"])} if inside else edit(read)
+    answer = _write(ctx, "fetch", reads=changed, method="PUT")
+    assert answer["status"] == "error" and "'reads'" in answer["error"]
+    assert "0123456789" not in answer["error"]
+    assert ctx.workflow == before
+
+
+@pytest.mark.parametrize("stored", [
+    SAME_VIEW, SIGNED, JSON_ITEMS, COMMAND_ITEMS, [HOST_A, HOST_B], LINK_PAIRS, [PAIR_A, {**PAIR_A, "value": "OTHER-0123456789"}],
+    [{"id": "x", **HOST_A}, {"id": "x", **HOST_B}], [{"key": "X-Api-Key", "value": "HOSTA-0123456789"}, NEW_HOST],
+])
+def test_a_list_written_back_as_read_keeps_every_entry(stored: list[Any]) -> None:
+    ctx = _context(_workflow(reads=stored, nested={"items": stored, "n": 1}))
+    read = _params(_read(ctx), "fetch")
+    assert "0123456789" not in json.dumps(read["reads"])
+    assert _write(ctx, "fetch", reads=read["reads"], nested={**read["nested"], "n": 2})["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["reads"] == stored
+    assert _params(ctx.workflow, "fetch")["nested"] == {"items": stored, "n": 2}
+
+
+@pytest.mark.parametrize(("stored", "edit", "expected"), [
+    pytest.param(SIGNED, lambda read: [*read, NEW_LINK], [*SIGNED, NEW_LINK], id="link added at the end"),
+    pytest.param(SIGNED, lambda read: [NEW_LINK, read[1]], [NEW_LINK, SIGNED[1]], id="link replaced"),
+    pytest.param(SAME_VIEW, lambda read: [NEW_LINK], [NEW_LINK], id="new list"),
+    pytest.param([HOST_A, HOST_B], lambda read: [*read, NEW_HOST], [HOST_A, HOST_B, NEW_HOST], id="object added at the end"),
+    pytest.param([HOST_A], lambda read: [{**read[0], "port": 1}], [{**HOST_A, "port": 1}], id="the only object changed"),
+    pytest.param([PAIR_A, PAIR_B], _reverse, [PAIR_B, PAIR_A], id="pairs with their own names moved"),
+    pytest.param([{"id": "a", **HOST_A}, {"id": "b", **HOST_B}], lambda read: [{**read[1], "port": 1}],
+                 [{"id": "b", **HOST_B, "port": 1}], id="objects with an id removed and changed"),
+])
+def test_a_changed_list_keeps_the_credentials_that_are_certain(stored: Any, edit: Any, expected: Any) -> None:
+    ctx = _context(_workflow(reads=stored))
+    assert _write(ctx, "fetch", reads=edit(_params(_read(ctx), "fetch")["reads"]))["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["reads"] == expected
+
+
+ENTRY_SHAPES = (
+    lambda n, secret: f"https://portal.example.org/download?file={n}&token={secret}",
+    lambda n, secret: f"https://h{n}.example.org/?token={secret}",
+    lambda n, secret: json.dumps({"host": f"h{n}", "password": secret}),
+    lambda n, secret: {"host": f"h{n}", "password": secret},
+    lambda n, secret: {"host": f"h{n}", "cmd": f"login --password {secret}"},
+    lambda n, secret: {"id": f"i{n}", "host": f"h{n}", "password": secret},
+    lambda n, secret: {"id": "same", "host": f"h{n}", "password": secret},
+    lambda n, secret: {"name": f"token_{n}", "value": secret},
+    lambda n, secret: {"name": "api_key", "value": secret},
+    lambda n, secret: {"name": "link", "value": f"https://h{n}.example.org/?token={secret}"},
+    lambda n, secret: [f"h{n}", {"password": secret}],
+)
+
+
+def _with_port(entry: Any) -> Any:
+    if isinstance(entry, dict):
+        return {**entry, "port": 1}
+    if isinstance(entry, list):
+        return [*entry, 1]
+    return json.dumps(_with_port(json.loads(entry))) if entry.startswith("{") else f"{entry}&port=1"
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_no_random_edit_of_a_list_gives_an_entry_the_credential_of_another(seed: int) -> None:
+    rng = random.Random(seed)
+    accepted = 0
+    for _ in range(400):
+        shapes = [rng.choice(ENTRY_SHAPES)] * 4 if rng.random() < 0.7 else rng.choices(ENTRY_SHAPES, k=4)
+        stored = [shape(n, f"SECRET{n}-0123456789") for n, shape in enumerate(shapes[:rng.randint(1, 4)])]
+        ctx = _context(_workflow(reads=stored))
+        read = _params(_read(ctx), "fetch")["reads"]
+        # Each entry as the model writes it, with the value it had before.
+        entries = list(zip(read, stored, strict=True))
+        for change in rng.choices(("remove", "reverse", "insert", "append", "duplicate", "edit"), k=rng.randint(1, 3)):
+            place = rng.randrange(len(entries) + 1)
+            if change == "reverse":
+                entries.reverse()
+            elif change in ("insert", "append"):
+                entries.insert(place if change == "insert" else len(entries), ("new", "new"))
+            elif place < len(entries):
+                entry = entries.pop(place) if change != "duplicate" else entries[place]
+                if change != "remove":
+                    entries.insert(place, entry if change == "duplicate" else (_with_port(entry[0]), _with_port(entry[1])))
+        written = [entry[0] for entry in entries]
+        # Entries that read the same and changed places: nobody can tell, and the list stays as it was.
+        expected = stored if written == read else [entry[1] for entry in entries]
+        before = json.loads(json.dumps(ctx.workflow))
+        if _write(ctx, "fetch", reads=written)["status"] == "ok":
+            accepted += 1
+            assert _params(ctx.workflow, "fetch")["reads"] == expected, (stored, written)
+        else:
+            assert ctx.workflow == before and written != read
+    assert accepted > 50
 
 
 @pytest.mark.parametrize(("node_id", "params", "named"), [
