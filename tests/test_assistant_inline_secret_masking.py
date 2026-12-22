@@ -390,6 +390,7 @@ def _reverse(read: list[Any]) -> list[Any]:
     pytest.param([HOST_A, HOST_B], lambda read: [*read, read[0]], id="entry written twice"),
     pytest.param([HOST_A, HOST_B], lambda read: [{**read[0], "host": "c.org"}, read[1]], id="entry changed around its mask"),
     pytest.param([HOST_A], lambda read: [*read, {"host": "c.org", "password": REDACTED}], id="new entry with a mask"),
+    pytest.param([{**HOST_A, "host": REDACTED}, HOST_B], _drop_first, id="entry removed where the person wrote asterisks"),
     pytest.param([PAIR_A, PAIR_B], lambda read: [{**read[0], "name": "api_token"}, read[1]], id="pair renamed"),
     pytest.param([{"id": "x", **HOST_A}], lambda read: [{**read[0], "id": "y"}], id="entry with a new id"),
     pytest.param(["login", "--token", "sk-0123456789abcdefgh"], lambda read: ["login", "--password", read[2]],
@@ -542,6 +543,17 @@ def test_a_text_masked_because_it_quotes_a_credential_kept_elsewhere_is_kept_or_
     assert _params(ctx.workflow, "fetch")["note"] == note and _params(ctx.workflow, "fetch")["username"] == "pw1"
     assert _write(ctx, "fetch", note="ask Bob for *** first")["status"] == "error"
     assert _params(ctx.workflow, "fetch")["note"] == note
+
+
+def test_a_list_masked_because_it_quotes_a_credential_kept_elsewhere_is_kept_or_refused() -> None:
+    steps = [{"note": f"uses {URL_PASSWORD}"}, HOST_A]
+    ctx = _context(_workflow(steps=steps))
+    read = _params(_read(ctx), "fetch")["steps"]
+    assert read == [{"note": "uses ***"}, READ_A]
+    assert _write(ctx, "fetch", steps=read)["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["steps"] == steps
+    assert _write(ctx, "fetch", steps=[*read, NEW_HOST])["status"] == "error"
+    assert _params(ctx.workflow, "fetch")["steps"] == steps
 
 
 def test_asterisks_the_person_wrote_do_not_stop_an_edit() -> None:

@@ -28,6 +28,7 @@ from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import (
     REDACTED,
+    UnknownMaskError,
     is_pass_name,
     is_secret_key,
     masked_pieces,
@@ -730,9 +731,15 @@ def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, An
     the new text is not known, and storing the mask would overwrite it.
     """
     current = node.get("params") or {}
-    written = restore_masked(params, current)
     refused: list[str] = []
-    suspect = [
+    suspect: list[str] = []
+    for name, value in params.items():
+        try:
+            restore_masked({name: value}, current)
+        except UnknownMaskError:
+            suspect.append(name)
+    written = restore_masked({name: value for name, value in params.items() if name not in suspect}, current)
+    suspect += [
         name for name in written
         if _masked_lines(written[name]) - _masked_lines(current.get(name)) or _lacks_a_member(written[name], params[name])
     ]

@@ -424,6 +424,10 @@ _ABSENT = object()
 _UNCERTAIN = object()
 
 
+class UnknownMaskError(Exception):
+    """A mask written back whose stored value is not known for certain."""
+
+
 def restore_masked(written: Any, stored: Any) -> Any:
     """A value written back after a masked read, with each mask replaced by what it stands for.
 
@@ -443,8 +447,8 @@ def restore_masked(written: Any, stored: Any) -> Any:
     pair value comes only from the stored pair of the same name. An item whose
     ``type`` differs from the stored item's is new: no mask in it is restored.
     An item without an id or name of its own is restored only where it stands
-    unchanged at its place and no other item reads the same; any other one
-    keeps its masks, for the caller to refuse, since they could stand for
+    unchanged at its place and no other item reads the same; a mask in any
+    other one raises :class:`UnknownMaskError`, since it could stand for
     another item's credential. Any other value, a new secret or an empty one
     included, is written as given.
     """
@@ -475,14 +479,17 @@ def _restore(written: Any, stored: Any, key: Any) -> Any:
     if isinstance(written, list):
         items = []
         for item, match in zip(written, _stored_items_or_absent(written, stored, key)):
-            value = item if match is _UNCERTAIN or not _holds_a_mask(item) else _restore(item, match, key)
-            if value is not _ABSENT:
+            if not _holds_a_mask(item):
+                items.append(item)
+            elif match is _UNCERTAIN:
+                raise UnknownMaskError
+            elif (value := _restore(item, match, key)) is not _ABSENT:
                 items.append(value)
         return items
     if isinstance(written, str) and REDACTED in written and isinstance(stored, str):
         try:
             return _restore_json_text(written, stored)
-        except _UnknownMaskError:
+        except UnknownMaskError:
             return written
     return written
 
@@ -580,20 +587,16 @@ def _restore_member_text(written: str, stored: Any) -> Any:
     return written if restored == parsed else json.dumps(restored, ensure_ascii=False)
 
 
-class _UnknownMaskError(Exception):
-    """A mask in a JSON text whose stored value is not known for certain."""
-
-
 def _restore_json_text(written: str, stored: str) -> str:
     """A JSON text (a request body) written back, with every mask in it replaced by the value it stands for.
 
-    Raises :class:`_UnknownMaskError` where that value is not certain. A body
+    Raises :class:`UnknownMaskError` where that value is not certain. A body
     without its masked member, or with the password of another host, would be
     stored and sent without anyone noticing, so nothing is left out or guessed.
     """
     parsed, old = parse_json_container(written), parse_json_container(stored)
     if parsed is None or old is None:
-        raise _UnknownMaskError
+        raise UnknownMaskError
     return json.dumps(_restore_certain(parsed, old, ""), ensure_ascii=False)
 
 
@@ -608,7 +611,7 @@ def _restore_certain(written: Any, stored: Any, key: Any) -> Any:
         return _restore_certain_items(written, stored, key)
     if isinstance(written, str) and isinstance(stored, str):
         return _restore_json_text(written, stored)
-    raise _UnknownMaskError
+    raise UnknownMaskError
 
 
 def _restore_certain_member(written: dict[str, Any], stored: dict[str, Any], name: str) -> Any:
@@ -616,10 +619,10 @@ def _restore_certain_member(written: dict[str, Any], stored: dict[str, Any], nam
     if not _holds_a_mask(item):
         return item
     if name not in stored:
-        raise _UnknownMaskError
+        raise UnknownMaskError
     if name.lower() == _PAIR_VALUE_KEY:
         if _pair_name(written) != _pair_name(stored):
-            raise _UnknownMaskError
+            raise UnknownMaskError
         if item == REDACTED and _names_a_secret(stored):
             return stored[name]
     return _restore_certain(item, stored[name], name)
@@ -629,12 +632,9 @@ def _restore_certain_items(written: list[Any], stored: list[Any], key: Any) -> l
     """The items of a changed list inside a JSON text, where a mask without one certain value raises."""
     items = []
     for item, match in zip(written, _stored_items(written, stored, key)):
-        if match is _UNCERTAIN or match is _ABSENT:
-            if _holds_a_mask(item):
-                raise _UnknownMaskError
-            items.append(item)
-        else:
-            items.append(_restore_certain(item, match, key))
+        if _holds_a_mask(item) and (match is _UNCERTAIN or match is _ABSENT):
+            raise UnknownMaskError
+        items.append(_restore_certain(item, match, key))
     return items
 
 
