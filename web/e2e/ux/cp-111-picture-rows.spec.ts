@@ -1,20 +1,15 @@
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { catalog, expect, test, type EditorHost } from '../fixtures';
+import { expect, test } from '../fixtures';
 import { resizeTo, VIEWPORTS } from './look';
+import { mutedPixels, openExport, openTemplate, pictureNodes, readTemplate, serve, TEMPLATES_DIR, type TemplateFile } from './pictures';
 
 // The picture of a workflow: the export names each node's ports and parameters
 // as the canvas does where they are large enough to read, and the recent and
 // template cards, which are too small for that, keep their plain nodes.
 
 const OUT = fileURLToPath(new URL('../../test-results/ux/CP-111/', import.meta.url));
-const TEMPLATES_DIR = new URL('../../../templates/', import.meta.url);
-
-interface TemplateNode { id: string; type: string; position: [number, number]; params?: Record<string, unknown>; ui?: { title?: string } }
-interface TemplateFile { name: string; nodes: TemplateNode[]; edges: unknown[]; [key: string]: unknown }
-
-const readTemplate = (id: string) => JSON.parse(readFileSync(new URL(`${id}.json`, TEMPLATES_DIR), 'utf8')) as TemplateFile;
 
 /** Two linked nodes side by side, as a person's first workflow. */
 const TWO_NODES: TemplateFile = {
@@ -26,64 +21,9 @@ const TWO_NODES: TemplateFile = {
   edges: [{ id: 'e', from: { node: 'qc', output: 'report_dir' }, to: { node: 'report', input: 'reports' } }],
 };
 
-function serve(editorHost: EditorHost, files: Record<string, TemplateFile>, withPictures = false) {
-  editorHost.api({
-    '/object_info': catalog,
-    '/workflow_templates': {
-      templates: Object.entries(files).map(([id, workflow]) => ({
-        id, filename: `${id}.json`, name: workflow.name, description: '', category: 'Testing', tags: [], tools: [],
-        node_count: workflow.nodes.length,
-        thumbnail_url: withPictures ? `/api/workflow_templates/${id}.json/thumbnail.png` : null,
-      })),
-    },
-    ...Object.fromEntries(Object.entries(files).map(([id, workflow]) => [`/workflow_templates/${id}.json`, workflow])),
-  });
-}
-
-async function openTemplate(editorHost: EditorHost, page: Page, id: string, workflow: TemplateFile) {
-  await editorHost.open(`/?template=${id}`);
-  await expect(page.locator('.react-flow__node')).toHaveCount(workflow.nodes.length);
-  await page.evaluate(() => document.fonts.ready);
-}
-
-async function openExport(page: Page) {
-  await page.locator('.react-flow__pane').click({ position: { x: 40, y: 40 } });
-  await page.keyboard.press('Control+e');
-  await expect(page.getByRole('dialog', { name: 'Export workflow' })).toBeVisible();
-  await expect(page.locator('.export-image')).toBeVisible();
-  // The dialog scales in for 150 ms.
-  await page.waitForTimeout(400);
-}
-
 async function shoot(page: Page, name: string) {
   mkdirSync(OUT, { recursive: true });
   await page.screenshot({ path: `${OUT}${name}.png` });
-}
-
-interface PictureNode { left: string[]; right: string[]; marks: number; fontSize: number; body: { x: number; y: number; width: number; height: number } }
-
-/** What the picture the export shows is made of: the same renderer, workflow, catalogue, colours and Resolution. */
-async function pictureNodes(page: Page, workflow: TemplateFile): Promise<PictureNode[]> {
-  return page.evaluate(async source => {
-    const load = (path: string) => import(/* @vite-ignore */ path);
-    const { workflowPicture, appThumbnailTheme } = await load('/src/utils/workflowPicture.ts');
-    const { normalizeObjectInfo } = await load('/src/hooks/data/useObjectInfo.ts');
-    const objectInfo = normalizeObjectInfo(await (await fetch('/api/object_info')).json());
-    const url: string = workflowPicture(source, { objectInfo, theme: appThumbnailTheme(), quality: 0.92 });
-    const svg = new DOMParser().parseFromString(decodeURIComponent(url.slice(url.indexOf(',') + 1)), 'image/svg+xml');
-    return [...svg.querySelectorAll('.node-rows')].map(group => {
-      const texts = [...group.querySelectorAll('text')];
-      const body = group.previousElementSibling!.previousElementSibling!;
-      const number = (name: string) => Number(body.getAttribute(name));
-      return {
-        left: texts.filter(text => !text.getAttribute('text-anchor')).map(text => text.textContent ?? ''),
-        right: texts.filter(text => text.getAttribute('text-anchor') === 'end').map(text => text.textContent ?? ''),
-        marks: group.querySelectorAll('circle, rect').length,
-        fontSize: Number(group.getAttribute('font-size')),
-        body: { x: number('x'), y: number('y'), width: number('width'), height: number('height') },
-      };
-    });
-  }, workflow as never);
 }
 
 /** The labels the canvas shows on each node, by the node's title. */
@@ -95,35 +35,6 @@ async function canvasLabels(page: Page): Promise<Record<string, { left: string[]
       right: words('.bio-node-port-out .bio-node-port-label'),
     }];
   })));
-}
-
-/** How many pixels of the shown preview are in the muted colour inside each of these bodies, below the header. */
-async function mutedPixels(page: Page, bodies: PictureNode['body'][]): Promise<number[]> {
-  return page.evaluate(async rects => {
-    const image = new Image();
-    image.src = document.querySelector<HTMLImageElement>('.export-image')!.src;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const draw = canvas.getContext('2d')!;
-    draw.drawImage(image, 0, 0);
-    const probe = document.createElement('i');
-    probe.style.color = 'var(--muted)';
-    document.body.append(probe);
-    const muted = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number);
-    probe.remove();
-    return rects.map(rect => {
-      const share = image.naturalWidth / 640;
-      const [x, y] = [Math.ceil((rect.x + 4) * share), Math.ceil((rect.y + rect.height * 0.35) * share)];
-      const { data } = draw.getImageData(x, y, Math.floor((rect.width - 8) * share), Math.floor(rect.height * 0.6 * share));
-      let count = 0;
-      for (let at = 0; at < data.length; at += 4) {
-        if (muted.every((channel, i) => Math.abs(data[at + i] - channel) <= 24)) count += 1;
-      }
-      return count;
-    });
-  }, bodies);
 }
 
 test.describe('the export picture', () => {
@@ -143,8 +54,8 @@ test.describe('the export picture', () => {
           await resizeTo(page, size);
           await openExport(page);
           const picture = await pictureNodes(page, workflow);
-          expect(picture).toHaveLength(steps.length);
-          picture.forEach((node, index) => {
+          expect(picture.nodes).toHaveLength(steps.length);
+          picture.nodes.forEach((node, index) => {
             const title = steps[index].ui!.title!;
             for (const side of ['left', 'right'] as const) {
               expect(node[side], `${side} rows of ${title}`).toHaveLength(canvas[title][side].length);
@@ -165,7 +76,9 @@ test.describe('the export picture', () => {
           expect(image.width).toBe(Math.round(640 * 0.92));
           expect(image.height).toBe(Math.round(400 * 0.92));
           expect(Math.abs(image.ratio - 1.6)).toBeLessThanOrEqual(0.02);
-          for (const [index, count] of (await mutedPixels(page, picture.map(node => node.body))).entries()) {
+          const src = (await page.locator('.export-image').getAttribute('src'))!;
+          const drawn = await mutedPixels(page, src, picture.nodes.map(node => node.body), picture.width);
+          for (const [index, count] of drawn.entries()) {
             expect(count, `row text drawn in ${steps[index].ui!.title}`).toBeGreaterThan(0);
           }
           await shoot(page, `export-${size.width}-${palette}-${id}`);
@@ -177,13 +90,13 @@ test.describe('the export picture', () => {
   }
 
   test('marks the rows of a middling workflow and leaves the nodes of a large one plain', async ({ editorHost, page }) => {
-    const middling = readTemplate('protein_structure_database_workflow');
+    const middling = readTemplate('variant_calling_pipeline');
     const large = readTemplate('robust_designer');
     serve(editorHost, { middling, large });
 
     await openTemplate(editorHost, page, 'middling', middling);
     await openExport(page);
-    const marked = await pictureNodes(page, middling);
+    const { nodes: marked } = await pictureNodes(page, middling);
     expect(marked.length).toBeGreaterThan(0);
     for (const node of marked) {
       expect([...node.left, ...node.right]).toEqual([]);
@@ -191,12 +104,12 @@ test.describe('the export picture', () => {
     }
     for (const size of VIEWPORTS) {
       await resizeTo(page, size);
-      await shoot(page, `export-${size.width}-light-protein_structure_database_workflow`);
+      await shoot(page, `export-${size.width}-light-variant_calling_pipeline`);
     }
 
     await openTemplate(editorHost, page, 'large', large);
     await openExport(page);
-    expect(await pictureNodes(page, large)).toEqual([]);
+    expect((await pictureNodes(page, large)).nodes).toEqual([]);
     for (const size of VIEWPORTS) {
       await resizeTo(page, size);
       await shoot(page, `export-${size.width}-light-robust_designer`);
