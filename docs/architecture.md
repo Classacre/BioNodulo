@@ -1166,7 +1166,7 @@ live in two places, and the editor is built for one of them
 | What a room is | A workflow the host opened a room for (`POST /api/collab/rooms`) | A team's workflow; teammates who open it are in it |
 | How a guest gets in | The invite link, through a quick tunnel the host starts (`POST /api/collab/tunnel`) | A share link the website makes (`POST /api/collab/invites`, redeemed by `POST /api/collab/join`) |
 | Identity | A guest token of the host (`/api/auth/token`) | The website session; a guest has the session its invitation gave |
-| Room token | The sign-in token, no expiry of its own | One hour; renewed by `POST /api/collab/token` (members with their session, guests with the invitation session) |
+| Room token | The sign-in token, no expiry of its own | 15 minutes; renewed about every 10 by `POST /api/collab/token` (members with their session, guests with the invitation session, which lasts one hour) |
 | Who is in the room | `GET /api/collab/presence` (roles, other rooms) and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
 | Versions | `/api/collab/workflows/{id}/versions`, restore, diff | Not offered |
@@ -1192,6 +1192,8 @@ the open tab's edits to `collabRoom`. Inside the unit:
   renews the room token before it expires or when a reconnect is refused.
 - `roomDocs.ts` keeps the room documents, one per open tab whose room was
   opened, and `roomSync.ts` binds each to its tab (see "A room's first sync").
+- `roomDelivery.ts` knows which edits of this person a room on the app's
+  backend has confirmed.
 - `firstSync.ts` is the decision a first sync makes, as one function over
   facts, and the three-way merge.
 - `awarenessStore.ts` is the only reader of the room's awareness: pointers and
@@ -1262,11 +1264,12 @@ either.
 A merge that finds an entry changed on both sides, differently, asks "keep
 mine" or "keep theirs" for those entries; everything else is combined without
 a question. A question that is closed leaves the tab unbound and the room
-untouched, and is asked again when the tab comes back on screen. From the
-moment a question is asked until it is answered the tab is beside its room,
-not in it: the save queue does not count it among the people who save the
-room's content to one row (`CollabLayer`, `liveRoomId`), so a save made from
-the room meanwhile is a conflict for the tab, like any change from elsewhere.
+untouched, and is asked again when the tab comes back on screen. Until it is
+bound, so also while a question waits for its answer, the tab is beside its
+room, not in it: the save queue does not count it among the people who save
+the room's content to one row (`CollabLayer`, `liveRoomId`). A save that
+reached the row before the tab was bound, from the room or from elsewhere, is
+a conflict for the tab and is not replaced by it.
 
 How "newer" is known. In a cloud room a team member writes a **stamp** into
 the room, `meta.saved = { revision, content }`, whenever a save of theirs is
@@ -1288,11 +1291,26 @@ written by an editor that sets none takes the "no stamp" rows. On the app's
 backend there are no revisions: the editor remembers, per workflow, the
 content its tab and its room last agreed on (`RoomDocs.matched`, kept in this
 browser under `bionodulo.collab.roomMatch.v1` for the person signed in), and
-not at all when the tab left the room with edits the room may never have
-received. So a tab that comes back after a reload unchanged is still the
-room's tab. Who else is in a room comes from the room's awareness in the cloud
+nothing when the tab left the room with edits the room had not confirmed. So a
+tab that comes back after a reload unchanged is still the room's tab. Who else
+is in a room comes from the room's awareness in the cloud
 (the Worker sends it before the content) and from `GET /api/collab/presence`
 on the app's backend (which sends a newcomer nobody until they move).
+
+What the room has confirmed. A socket that reads connected does not show that
+an edit arrived: a line that died without a word is noticed after up to 30
+seconds. An answer does. The app's backend handles the messages of one socket
+in order and answers a state request (sync step 1) only to the one who sent
+it, so the answer to a request sent after an edit shows that the room holds
+the edit (`roomDelivery.ts`). The editor asks 250 ms after an edit, when the
+room has synced on a connection, and every 10 seconds. An edit that was not
+confirmed when the page closed or the session ended is not forgotten: at the
+next session the tab counts as changed outside the room, and the table above
+applies. What a viewer writes is never confirmed: the backend refuses it and
+answers all the same. A cloud room sends every answer to every socket in it, so
+an answer shows nothing there; nothing in the cloud asks, since a team
+member's tab is judged by its row and a guest's by what the invitation handed
+over.
 
 Joining a room never changes a tab that holds work (`openRoomTab` in
 `web/src/collab/roomTab.ts`). The backend is asked first; a refusal changes
