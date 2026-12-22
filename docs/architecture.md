@@ -158,8 +158,16 @@ the same stages on it (`BodyRunner` in
 policy upstream of it, thread scaling, output validation, previews,
 continue-on-fail and the run's events. A loop or try/catch node among the
 body nodes runs its own body from there, at any depth, and its body nodes
-belong to it alone. A body node always runs: a result cached for one pass is
-not replayed for another. What a failed pass means is the construct's own
+belong to it alone. A step that two nested control nodes reach (a step of an
+inner loop that also reads a value the outer loop's body made) belongs to the
+innermost one and reads the values of the bodies around it. A control node
+waits for every step its body reads, at any depth, in the outer graph and
+inside a body. A try or catch branch inside a loop pass sees that pass's loop
+state and pass number. Control nodes that each sit in the other's body are
+refused as a cycle, by validation and by the plan, and a dry run fails for a
+body that cannot be ordered, naming its control node. A body node always
+runs: a result cached for one pass is not replayed for another. What a failed
+pass means is the construct's own
 rule: a foreach ends, or with `stop_on_error` off collects an error entry; a
 parallel_for counts a failed chunk; a while loop fails; a try/catch retries
 or runs its catch branch.
@@ -197,7 +205,13 @@ with `inactive_branch` (the dry run plans it so), and the run warns that the
 step runs inside the control node and names what was skipped. The one
 exception is a source a loop pulled into its body (a constant, a state
 reader): it depends on nothing the loop hands out, so it also runs once in
-the outer graph for the nodes that read it there.
+the outer graph for the nodes that read it there. A source that the loop node
+reads itself is an input of the loop and is not pulled into its body, and a
+state reader that feeds its own loop node also runs once beside it, so the
+loop has its items or starting value. A source that runs in the outer graph
+this way takes along the sources it reads that a loop pulled into its body as
+well, whichever loop that is, so it has its own input there whatever the
+order of the edge list.
 
 Every event about a node says where the node runs: `scope` is `outer` for a
 step of the run's own graph, `loop_body` or `try_catch` for a body node and
@@ -254,7 +268,9 @@ and try/catch bodies and subgraphs at any depth use that decision. With
 isolation `always`, a step that needs a package and would start its tool
 while the environment is not installed fails there
 (`ExecutionContext.run_command`), instead of taking the tool from the system
-PATH. Named environments, pins, existing installs and committed locks are
+PATH. The dry run says so beforehand: the plan entry of such a step, at any
+level, carries `environment_missing`, worded as a condition because a step
+that starts no tool is not stopped. Named environments, pins, existing installs and committed locks are
 covered in `docs/design/subgraph-environments.md`. Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build

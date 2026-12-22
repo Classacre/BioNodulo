@@ -51,8 +51,9 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import CONTROL_RESULT_PORTS
+from bionodulo.workflow.control_flow import control_result_inputs, nested_in_themselves, runner_in
 from bionodulo.workflow.graph import (
+    EdgeRef,
     WorkflowGraph,
     cycle_message,
     edge_source,
@@ -343,9 +344,25 @@ def _check_level(
         report.graph("cycle", f"Cycle detected: {cycle_message(held_back)}")
         sorted_order = sorted_order[: len(sorted_order) - len(held_back)]
 
+    owner_of = control.owner_of
+    circled = nested_in_themselves(owner_of)
+    if circled:
+        # Control nodes that each sit in the other's body: nothing starts them.
+        report.graph("cycle", f"Cycle detected: {cycle_message(circled)}")
+
     for control_id, body in sorted(control.bodies.items()):
         body_ids = [nid for nid in nodes if nid in body]
-        body_held_back = cycle_nodes(body_ids, refs)
+        # A control node in the body waits for every body node that a step
+        # of its own body reads, at any depth, as the engine orders them.
+        nested_waits = [
+            EdgeRef(ref.source, None, runner, None)
+            for ref in refs
+            if ref.source in body
+            and ref.target not in body
+            and (runner := runner_in(body, ref.target, owner_of)) is not None
+            and runner != ref.source
+        ]
+        body_held_back = cycle_nodes(body_ids, [*refs, *nested_waits])
         if body_held_back:
             report.node(
                 control_id,
@@ -353,7 +370,7 @@ def _check_level(
                 f"Cycle detected inside control body of '{control_id}': {cycle_message(body_held_back)}",
             )
         else:
-            sorted_order.extend(topological_order(body_ids, refs))
+            sorted_order.extend(topological_order(body_ids, [*refs, *nested_waits]))
 
     for subgraph_id, inner_order in sorted(subgraph_orders.items()):
         sorted_order.extend(f"{subgraph_id}/{inner_id}" for inner_id in inner_order)
@@ -397,7 +414,8 @@ def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
 
     A node counts as having the inputs its class declares, the names listed
     in its own ``inputs`` object (the form importers write) and, on a loop,
-    parallel or try/catch node, the inputs its body hands its result back on.
+    parallel or try/catch node, the inputs the engine reads the result of
+    its body from on that kind of node.
     Nothing is known about a node whose class does not say what it takes, nor
     about one that declares no input at all (the base class's default): it may
     read whatever it is given by keyword.
@@ -410,7 +428,7 @@ def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
     own_inputs = graph.nodes[node_id].get("inputs")
     if isinstance(own_inputs, dict) and port in own_inputs:
         return False
-    return not (port in CONTROL_RESULT_PORTS and node_id in graph.control.bodies)
+    return port not in control_result_inputs(graph.node_class(node_id), graph.node_type(node_id))
 
 
 def _warn_of_links_into_one_value(graph: WorkflowGraph, report: _Report) -> None:

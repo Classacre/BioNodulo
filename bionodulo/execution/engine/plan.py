@@ -11,7 +11,7 @@ from __future__ import annotations
 import gzip
 import json
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,8 +21,12 @@ from bionodulo.execution.engine.node_policy import coerce_node_id_set, declared_
 from bionodulo.workflow.control_flow import (
     LOOP_BODY_PORTS,
     TRY_CATCH_PORTS,
+    control_result_inputs,
     executes_loop_body,
     executes_try_catch_branches,
+    innermost_bodies,
+    nested_in_themselves,
+    runner_in,
 )
 from bionodulo.workflow.graph import (
     EdgeRef,
@@ -194,20 +198,34 @@ def build_execution_plan(
     loop_bodies = find_loop_bodies(registry, all_nodes, edges)
     try_catch_regions = find_try_catch_regions(registry, all_nodes, edges)
     owner_of = _body_owners(loop_bodies, try_catch_regions)
+    # Control nodes that each sit in the other's body have no node that
+    # starts them: without this the run would end "completed" with none of
+    # them run.
+    circled = nested_in_themselves(owner_of)
+    if circled:
+        message = f"Cycle detected involving nodes: {[node_id for node_id in all_nodes if node_id in circled]}"
+        raise PlanError(message, announce=f"Cycle detected: {message}")
     leaving = [edge for edge in edges if leaves_its_body(edge, owner_of)]
     # A provider a loop pulled into its body (a constant, a state reader)
     # depends on nothing the loop hands out, so a node outside the body may
     # read it as well: it then also runs once in the outer graph.
     behind_the_loop = {
-        owner: body_walk(registry, owner, LOOP_BODY_PORTS, edges, all_nodes)
-        for owner in {owner_of[edge_source(edge)] for edge in leaving}
-        if owner in loop_bodies
+        loop_id: body_walk(registry, loop_id, LOOP_BODY_PORTS, edges, all_nodes) for loop_id in loop_bodies
     }
     shared = {
         edge_source(edge)
         for edge in leaving
         if edge_source(edge) not in behind_the_loop.get(owner_of[edge_source(edge)], all_nodes)
     }
+    shared |= _state_readers_beside_their_loop(
+        registry, loop_bodies, try_catch_regions, owner_of, behind_the_loop, edges, all_nodes
+    )
+    # Whatever runs in the outer graph this way takes along the providers it
+    # reads that a loop pulled in like it (the constant behind a state
+    # reader), whichever loop that is. Which of those a body holds depends on
+    # the order of the edge list, and left behind they would not exist at the
+    # level the node now also runs in.
+    shared = reachable(shared, _pulled_in_providers(loop_bodies, try_catch_regions, behind_the_loop, edges))
     nodes = {node_id: node for node_id, node in all_nodes.items() if node_id not in owner_of or node_id in shared}
     outer_edges = [edge for edge in edges if edge_source(edge) in nodes and edge_target(edge) in nodes]
     waits = control_ordering_links(nodes, edges, owner_of)
@@ -284,7 +302,12 @@ def _body_owners(
     loop_bodies: dict[str, set[str]],
     try_catch_regions: dict[str, dict[str, set[str]]],
 ) -> dict[str, str]:
-    """body node id -> the control node that runs it (the first one found, for a node two of them reach)."""
+    """body node id -> the control node that runs it.
+
+    A node two nested control nodes reach is in the body of the innermost
+    one only, so "the first one found" decides only for a provider that two
+    loops both pulled into their bodies.
+    """
     owner_of: dict[str, str] = {}
     for owner, body_node_ids in loop_bodies.items():
         for body_node_id in body_node_ids:
@@ -326,17 +349,96 @@ def control_ordering_links(
     the outer graph while it runs. The edge from such a provider into the
     body is not an edge of the outer graph, so without these links nothing
     makes the control node wait for the provider, and the body can read an
-    output that has not landed yet. A provider a loop pulls into its body is
-    not an outer node and gets no link.
+    output that has not landed yet. The reader may sit in the body of a
+    control node nested in that body, at any depth: the control node that
+    waits is the outer one that runs it all. A provider a loop pulls into
+    its body is not an outer node and gets no link.
     """
     links: list[tuple[str, str]] = []
     for edge in edges:
         source = edge_source(edge)
-        owner = owner_of.get(edge_target(edge))
-        if owner is None or source == owner or source not in nodes or owner not in nodes:
+        if source not in nodes:
             continue
-        links.append((source, owner))
+        runner = runner_in(nodes, edge_target(edge), owner_of)
+        if runner is None or runner == source:
+            continue
+        links.append((source, runner))
     return links
+
+
+def _state_readers_beside_their_loop(
+    registry: Any,
+    loop_bodies: dict[str, set[str]],
+    try_catch_regions: dict[str, dict[str, set[str]]],
+    owner_of: dict[str, str],
+    behind_the_loop: dict[str, set[str]],
+    edges: list[dict[str, Any]],
+    all_nodes: dict[str, dict[str, Any]],
+) -> set[str]:
+    """The state readers a loop pulled into its body that also feed the loop node itself.
+
+    Such a node runs in every pass, where it sees the loop's state. The loop
+    node needs its value before the first pass as well (the items of a For
+    Each, the starting value of a While), so it also runs once at the level
+    the loop node runs in. A reader that only hands the body's result back
+    gives the loop nothing to start from and stays as it is. What such a
+    node reads is not looked at here: the plan takes that along for every
+    node that also runs in the outer graph.
+
+    A reader the control node around the loop already runs is left alone:
+    that body runs it at the loop node's level, and one more run in the
+    outer graph could miss inputs that exist only inside that body.
+    """
+    beside: set[str] = set()
+    for loop_id, body in loop_bodies.items():
+        feeders = {
+            provider
+            for provider in _feeding_the_loop_node(registry, loop_id, edges, all_nodes) & body
+            if "_loop_state" in declared_hidden_inputs(node_class_for(registry, all_nodes[provider]))
+        }
+        if not feeders:
+            continue
+        around = owner_of.get(loop_id)
+        if around is None:
+            runs_already: set[str] = set()
+        elif around in loop_bodies:
+            runs_already = loop_bodies[around]
+        else:
+            branches = try_catch_regions.get(around, {})
+            runs_already = branches.get("try", set()) | branches.get("catch", set())
+        beside |= feeders - behind_the_loop[loop_id] - runs_already
+    return beside
+
+
+def _pulled_in_providers(
+    loop_bodies: dict[str, set[str]],
+    try_catch_regions: dict[str, dict[str, set[str]]],
+    behind_the_loop: dict[str, set[str]],
+    edges: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """node id -> the providers it reads that a loop pulled into its body as well.
+
+    The two need not sit in the body of the same loop: a list that also
+    feeds a step of the loop around is held by that loop, while the reader
+    behind it is held by the loop inside.
+
+    Only where nothing a control node hands out reaches either end of the
+    link. A node behind a loop or in a try/catch branch stays a step of
+    that body when a loop nested there pulled it in as well: taken along
+    into the outer graph it would wait for the control node that runs it,
+    while that control node waits for the node that took it along.
+    """
+    steps: set[str] = set().union(
+        *behind_the_loop.values(),
+        *(branch for branches in try_catch_regions.values() for branch in branches.values()),
+    )
+    pulled_in: set[str] = set().union(*loop_bodies.values()) - steps
+    reads: dict[str, list[str]] = {}
+    for edge in edges:
+        source, target = edge_source(edge), edge_target(edge)
+        if source in pulled_in and target in pulled_in:
+            reads.setdefault(target, []).append(source)
+    return reads
 
 
 def _restrict_for_resume(
@@ -382,6 +484,22 @@ def _restrict_for_resume(
     )
 
 
+def _feeding_the_loop_node(
+    registry: Any,
+    loop_node_id: str,
+    edges: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+) -> set[str]:
+    """The nodes with a link into an input of the loop node itself, a link that hands back a body's result aside."""
+    loop_node = nodes[loop_node_id]
+    result_inputs = control_result_inputs(node_class_for(registry, loop_node), loop_node.get("type"))
+    return {
+        edge_source(edge)
+        for edge in edges
+        if edge_target(edge) == loop_node_id and edge_target_port(edge) not in result_inputs
+    }
+
+
 def find_loop_bodies(
     registry: Any,
     nodes: dict[str, dict[str, Any]],
@@ -408,6 +526,12 @@ def body_walk(
     nested in the body by that node's ordinary outputs only: what follows
     the ports that start the nested node's own body belongs to the nested
     node, which runs it itself.
+
+    This is what the control node reaches, not yet its body: a step of a
+    nested node that also reads a value of this body is reached from here
+    as well, and through its link back into the nested node the walk finds
+    that the nested node belongs in this body. :func:`find_loop_body` and
+    :func:`find_try_catch_branch` leave such a step to the nested node.
     """
     own_ports: dict[str, tuple[str, ...]] = {}
     for node_id, node in nodes.items():
@@ -437,7 +561,14 @@ def find_loop_body(
     edges: list[dict[str, Any]],
     nodes: dict[str, dict[str, Any]],
 ) -> set[str]:
-    body = body_walk(registry, loop_node_id, LOOP_BODY_PORTS, edges, nodes)
+    """The nodes a loop node runs in every pass.
+
+    What its walk reaches, without the nodes a loop or try/catch node nested
+    among them runs itself, and with the providers described below.
+    """
+    own = body_walk(registry, loop_node_id, LOOP_BODY_PORTS, edges, nodes)
+    body = innermost_bodies(_with_nested_reaches(registry, loop_node_id, own, edges, nodes))[loop_node_id]
+    feeds_the_loop_node = _feeding_the_loop_node(registry, loop_node_id, edges, nodes)
 
     # State providers: nodes that declare the hidden ``_loop_state`` input
     # (e.g. read-only counter_accumulator readers) but sit upstream of the
@@ -449,6 +580,13 @@ def find_loop_body(
     # Pure sources (no incoming edges, e.g. constants) feeding body inputs
     # join too: without them, their edges vanish in body context and the
     # input silently falls back to another provider (the foreach item).
+    # A pure source the loop node reads itself stays outside: it is an input
+    # of the loop, which the body steps read from the level around the pass
+    # like any other outer value. Pulled in, it would no longer feed the loop
+    # node (a For Each without items), and a constant must never become the
+    # value a While loop is handed back after a pass. A source wired into the
+    # loop's result input alone is no input of the loop: it stays the result
+    # every pass hands back.
     for edge in edges:
         provider = edge_source(edge)
         consumer = edge_target(edge)
@@ -461,6 +599,8 @@ def find_loop_body(
         )
         is_pure_source = not any(edge_target(other) == provider for other in edges)
         if not (declares_state or is_pure_source):
+            continue
+        if provider in feeds_the_loop_node and not declares_state:
             continue
         # Providers that consume the loop's iteration output or any body
         # output (e.g. a merge node feeding the loop's value input) would
@@ -551,8 +691,25 @@ def find_try_catch_branch(
 
     Everything downstream of the branch port, or, when the branch hands a
     result back, only what that result is made from. The body of a loop or
-    try/catch node nested in the branch is not part of it.
+    try/catch node nested in the branch is not part of it, also where one of
+    its steps reads a value of the branch.
     """
+    # Narrowed to what the result is made from first, and only then without
+    # the nested bodies: a branch step that only a nested body reads is part
+    # of what the result is made from through that body.
+    own = _branch_reach(registry, control_node_id, branch_port, return_port, edges, nodes)
+    return innermost_bodies(_with_nested_reaches(registry, control_node_id, own, edges, nodes))[control_node_id]
+
+
+def _branch_reach(
+    registry: Any,
+    control_node_id: str,
+    branch_port: str,
+    return_port: str,
+    edges: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+) -> set[str]:
+    """What one branch of a try/catch node reaches: its walk, narrowed to what a handed-back result is made from."""
     downstream = body_walk(registry, control_node_id, (branch_port,), edges, nodes)
     return_sources = {
         edge_source(edge)
@@ -571,6 +728,46 @@ def find_try_catch_branch(
         if source in downstream and target in downstream:
             made_from.setdefault(target, []).append(source)
     return reachable(return_sources, made_from)
+
+
+def _control_reach(
+    registry: Any,
+    node_id: str,
+    edges: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+) -> set[str] | None:
+    """What a loop or try/catch node reaches by itself (both branches of a try/catch node); None for any other node."""
+    node_class = node_class_for(registry, nodes[node_id])
+    if executes_loop_body(node_class):
+        return body_walk(registry, node_id, LOOP_BODY_PORTS, edges, nodes)
+    if executes_try_catch_branches(node_class):
+        return _branch_reach(registry, node_id, "try", "_try_result", edges, nodes) | _branch_reach(
+            registry, node_id, "catch", "_catch_result", edges, nodes
+        )
+    return None
+
+
+def _with_nested_reaches(
+    registry: Any,
+    control_node_id: str,
+    own: set[str],
+    edges: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+) -> dict[str, set[str]]:
+    """*own*, what *control_node_id* reaches, and what every control node among it reaches, at any depth."""
+    reached = {control_node_id: own}
+    looked_at = {control_node_id}
+    pending = list(own)
+    while pending:
+        node_id = pending.pop()
+        if node_id in looked_at:
+            continue
+        looked_at.add(node_id)
+        reach = _control_reach(registry, node_id, edges, nodes)
+        if reach is not None:
+            reached[node_id] = reach
+            pending.extend(reach)
+    return reached
 
 
 def loop_body_edge_map(
@@ -607,13 +804,43 @@ def body_nodes_in_workflow_order(
     return {node_id: node for node_id, node in all_nodes.items() if node_id in body_node_ids}
 
 
-def body_sinks(body_order: list[str], edges: list[dict[str, Any]]) -> list[str]:
-    """Return, in body order, the body nodes that no other body node reads."""
+def _reader_in_body(
+    edge: Any,
+    body: Container[str],
+    owner_of: dict[str, str] | None,
+) -> str | None:
+    """The node of *body* that reads what *edge* carries from another node of that body, or None.
+
+    That is the node the edge goes into, or, with *owner_of*, the control
+    node of the body that runs that node somewhere inside its own body: a
+    step nested deeper reads the bodies around it.
+    """
+    source, target = edge_source(edge), edge_target(edge)
+    if source not in body:
+        return None
+    if target in body:
+        return target
+    if owner_of is None:
+        return None
+    runner = runner_in(body, target, owner_of)
+    return None if runner == source else runner
+
+
+def body_sinks(
+    body_order: list[str],
+    edges: list[dict[str, Any]],
+    owner_of: dict[str, str] | None = None,
+) -> list[str]:
+    """Return, in body order, the body nodes that no other body node reads.
+
+    With *owner_of*, a node that a step in the body of a nested control node
+    reads is read: it is not a last step of this body.
+    """
     body = set(body_order)
     read = {
         edge_source(edge)
         for edge in edges
-        if edge_source(edge) in body and edge_target(edge) in body and edge_target(edge) != edge_source(edge)
+        if (reader := _reader_in_body(edge, body, owner_of)) is not None and reader != edge_source(edge)
     }
     return [node_id for node_id in body_order if node_id not in read]
 
@@ -621,14 +848,20 @@ def body_sinks(body_order: list[str], edges: list[dict[str, Any]]) -> list[str]:
 def body_order(
     body_nodes: dict[str, dict[str, Any]],
     edges: list[dict[str, Any]],
+    owner_of: dict[str, str] | None = None,
 ) -> list[str]:
-    """The order a body's nodes run in, or ValueError when they form a cycle."""
+    """The order a body's nodes run in, or ValueError when they form a cycle.
+
+    With *owner_of*, a control node in the body also waits for every body
+    node that a step of its own body reads, at any depth: nothing else
+    orders the two, and the step would read a value that does not exist yet.
+    """
     upstream_of: dict[str, list[str]] = {node_id: [] for node_id in body_nodes}
     downstream_of: dict[str, list[str]] = {node_id: [] for node_id in body_nodes}
     for edge in edges:
         source = edge_source(edge)
-        target = edge_target(edge)
-        if source in body_nodes and target in body_nodes:
+        target = _reader_in_body(edge, body_nodes, owner_of)
+        if target is not None:
             upstream_of[target].append(source)
             downstream_of[source].append(target)
     return topological_sort(body_nodes, upstream_of, downstream_of)
