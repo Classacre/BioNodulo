@@ -8,7 +8,10 @@ against what the manifests declare, and the runtime dependencies against what
 the code imports.
 
 Tool nodes (bionodulo/nodes/builtin) and their scripts are excluded from the
-first check: the libraries they import are provisioned per workflow.
+first check. The tools and scripts a node starts get their libraries from the
+environment provisioned per workflow. What a node's own Python imports runs in
+the backend's process and does not; test_shipped_installs.py checks that for
+the nodes of the shipped templates.
 """
 
 from __future__ import annotations
@@ -64,6 +67,8 @@ USED_WITHOUT_AN_IMPORT = {
     "websockets": "uvicorn's websocket protocol; the API tests also connect with its client",
 }
 
+# Counted as declared, which is not the same as installed: what the shipped
+# installs carry is checked in test_shipped_installs.py.
 RUNTIME_EXTRAS = ("cloud", "nanopore")
 
 
