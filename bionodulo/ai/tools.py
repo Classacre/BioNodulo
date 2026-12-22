@@ -16,6 +16,7 @@ import re
 import sys
 import tempfile
 import uuid
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -29,8 +30,11 @@ from bionodulo.core.credentials import (
     REDACTED,
     is_pass_name,
     is_secret_key,
+    masked_pieces,
     redact_error_text,
     redact_tree,
+    redact_value_text,
+    redact_value_tree,
     restore_masked,
 )
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, new_run_id, plain_name_problem, safe_run_dir
@@ -300,46 +304,60 @@ _SECRET_IN_TEXT_MIN_LENGTH = 8
 
 
 def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """What the model reads of a tool's answer: no value the secret-name rule marks.
+    """What the model reads of a tool's answer: no secret, by its name or inside a text.
 
     Only the copy sent to the model is masked: the answer itself (the draft the
     person applies, the step the chat shows) keeps the real values. A secret
     that is set reads as ``***`` and an empty one as empty, so the model can
-    say whether a value is set without seeing it. A secret of the open
-    workflow, as applied or as this turn drafted it, is hidden too where it
-    turns up elsewhere in the answer: a log line, an error, a title.
+    say whether a value is set without seeing it. A credential inside a URL, a
+    request body or a command reads as ``***`` in its place. A secret of the
+    open workflow, as applied or as this turn drafted it, is hidden too where
+    it turns up elsewhere in the answer: a log line, an error, a title.
     """
-    if name in TOOL_RESULTS_READ_AS_IS:
-        return result
-    masked = redact_tree(result, keep_empty=True, schema_keys=_NODE_SCHEMA_KEYS)
-    secrets = _secret_values(ctx.applied_workflow) | _secret_values(ctx.workflow)
+    return result if name in TOOL_RESULTS_READ_AS_IS else _as_the_model_reads(result, ctx)
+
+
+def _as_the_model_reads(value: Any, ctx: ToolContext) -> Any:
+    masked = _mask_secrets(value, keep_empty=True)
+    secrets = _secret_values(ctx.applied_workflow)
+    if ctx.workflow != ctx.applied_workflow:
+        secrets |= _secret_values(ctx.workflow)
     return _hide_values(masked, secrets) if secrets else masked
 
 
+def _mask_secrets(value: Any, *, keep_empty: bool = False) -> Any:
+    """``value`` after the name rule and the text rule."""
+    masked = redact_tree(value, keep_empty=keep_empty, schema_keys=_NODE_SCHEMA_KEYS)
+    return redact_value_tree(masked, schema_keys=_NODE_SCHEMA_KEYS)
+
+
 def _secret_values(workflow: Any) -> set[str]:
-    """The non-empty texts the rule masks in a workflow."""
+    """The non-empty texts the rules mask in a workflow, and the credentials inside them."""
     found: set[str] = set()
-    _collect_masked_values(workflow, redact_tree(workflow, schema_keys=_NODE_SCHEMA_KEYS), found)
+    _collect_masked_values(workflow, _mask_secrets(workflow), found)
     return found
 
 
 def _collect_masked_values(original: Any, masked: Any, found: set[str]) -> None:
     if original == masked:
         return
-    if masked == REDACTED:
-        _collect_leaf_strings(original, found)
-    elif isinstance(original, dict) and isinstance(masked, dict):
+    if isinstance(original, dict):
         for key, item in original.items():
-            _collect_masked_values(item, masked.get(key), found)
-    elif isinstance(original, list) and isinstance(masked, list):
-        for item, hidden in zip(original, masked):
-            _collect_masked_values(item, hidden, found)
-    elif isinstance(original, str) and isinstance(masked, str):
-        # Headers or query parameters as JSON text, with some members masked.
+            _collect_masked_values(item, masked.get(key) if isinstance(masked, dict) else masked, found)
+    elif isinstance(original, (list, tuple)):
+        for index, item in enumerate(original):
+            _collect_masked_values(item, masked[index] if isinstance(masked, list) else masked, found)
+    elif isinstance(original, str) and original and isinstance(masked, str):
+        if masked == REDACTED:
+            # Hidden whole by its name: the credential inside it is one too.
+            found.add(original)
+            masked = redact_value_text(original)
         try:
-            _collect_masked_values(json.loads(original), json.loads(masked), found)
-        except ValueError:
-            pass
+            members, hidden = json.loads(original), json.loads(masked)
+        except (ValueError, RecursionError):
+            found |= masked_pieces(original, masked)
+        else:
+            _collect_masked_values(members, hidden, found)
 
 
 def _hide_values(value: Any, secrets: set[str]) -> Any:
@@ -688,13 +706,53 @@ def _update_node(
     if not node:
         return {"error": f"Node '{node_id}' not found"}
     if params:
-        current = node.setdefault("params", {})
-        # The model reads secrets masked: a mask it writes back keeps the person's value.
-        current.update(restore_masked(params, current))
+        written, refused = _written_params(ctx, node, params)
+        if refused:
+            return {"error": (
+                f"{' and '.join(repr(name) for name in refused)} of node '{node_id}' was not changed: this value holds a "
+                f"credential you read as {REDACTED}. Pass it back exactly as you read it, leave the parameter out to "
+                "keep it, or ask the user to change it in the editor."
+            )}
+        node.setdefault("params", {}).update(written)
     if position:
         node["position"] = position
     ctx.workflow = wf
     return {"workflow": wf, "updated_node": node}
+
+
+def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The values to store for the parameters the model wrote, and the names of those it must not change like this.
+
+    The model reads secrets masked: a mask it writes back keeps the person's
+    value. Where it changed the text around a mask, the credential's place in
+    the new text is not known, and storing the mask would overwrite it.
+    """
+    current = node.get("params") or {}
+    written = restore_masked(params, current)
+    refused: list[str] = []
+    suspect = [name for name in written if _masked_lines(written[name]) - _masked_lines(current.get(name))]
+    if suspect:
+        # Masks more than restore_masked knows: a secret of another parameter is hidden wherever it is quoted.
+        read = _as_the_model_reads({"type": node.get("type"), "params": current}, ctx)["params"]
+        for name in suspect:
+            if name not in current or read[name] == current[name]:
+                continue
+            if params[name] == read[name]:
+                written[name] = current[name]
+            else:
+                refused.append(name)
+    return written, refused
+
+
+def _masked_lines(value: Any) -> Counter[str]:
+    """The lines of every text in ``value`` that hold a mask, or asterisks the person wrote."""
+    if isinstance(value, str):
+        return Counter(line for line in value.splitlines() if REDACTED in line)
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
+    lines: Counter[str] = Counter()
+    for item in items:
+        lines += _masked_lines(item)
+    return lines
 
 
 def _remove_node(ctx: ToolContext, node_id: str, **kwargs: Any) -> dict[str, Any]:

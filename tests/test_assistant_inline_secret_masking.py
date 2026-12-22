@@ -1,0 +1,352 @@
+"""A credential inside a larger value (a URL, a request body, a command) never reaches the assistant's model.
+
+The name rule hides what sits under a secret's name; the text rule the backend uses for logs and errors hides what
+sits inside an ordinary value. Only the copy the model reads is masked: the draft, the applied workflow and what a run
+gets keep the real values, and a masked text the model writes back never replaces the credential it stands for.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from bionodulo.ai.assistant import BIONODULO_SYSTEM_PROMPT, chat_with_tools
+from bionodulo.ai.tools import ToolContext, execute_tool, tool_result_for_model
+from bionodulo.core.credentials import (
+    REDACTED,
+    masked_pieces,
+    read_view,
+    redact_value_text,
+    redact_value_tree,
+    restore_masked,
+)
+
+URL_PASSWORD = "URLPASS-0123456789"
+URL_KEY = "URLQUERY-0123456789"
+BODY_PASSWORD = "BODYJSON-0123456789"
+COMMAND_TOKEN = "INLINE-CMD-SECRET-0123456789"
+EXPORTED_KEY = "ENVTEXT-0123456789"
+HEADER_TOKEN = "HEADERTEXT-0123456789"
+PLANTED = (URL_PASSWORD, URL_KEY, BODY_PASSWORD, COMMAND_TOKEN, EXPORTED_KEY)
+
+URL = f"https://user:{URL_PASSWORD}@api.example.org/v1/x?api_key={URL_KEY}&q=1"
+URL_READ = "https://***@api.example.org/v1/x?***"
+BODY = json.dumps({"password": BODY_PASSWORD, "user": "ada"})
+COMMAND = f"curl -H 'Authorization: Bearer {COMMAND_TOKEN}' https://x && export API_KEY={EXPORTED_KEY}"
+HEADERS = f"X-Custom: Bearer {HEADER_TOKEN}"
+PLAIN_QUERY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NC_045512.2"
+MD5_TEXT = "expected md5 9e107d9d372bb6826bd81d3542a419d6 for reads.fastq.gz"
+
+
+def _workflow(**params: Any) -> dict[str, Any]:
+    return {
+        "id": "wf-inline",
+        "name": "Inline",
+        "description": MD5_TEXT,
+        "nodes": [
+            {"id": "fetch", "type": "http_request", "params": {"url": URL, "body": BODY, "method": "POST", **params}},
+            {"id": "shell", "type": "generic_command", "params": {"command": COMMAND}},
+            {"id": "entrez", "type": "http_request", "params": {"url": PLAIN_QUERY}},
+        ],
+        "edges": [],
+    }
+
+
+def _model(*turns: tuple[str, dict[str, Any]] | str):
+    """A model that plays ``turns`` and records every message list it is sent."""
+    script = list(turns)
+    seen: list[list[dict[str, Any]]] = []
+
+    async def acompletion(**kwargs: Any) -> SimpleNamespace:
+        seen.append(json.loads(json.dumps(kwargs["messages"], default=str)))
+        step = script.pop(0)
+        if isinstance(step, str):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=step, tool_calls=[]))])
+        name, arguments = step
+        call = SimpleNamespace(id=f"call_{len(script)}", type="function",
+                               function=SimpleNamespace(name=name, arguments=json.dumps(arguments)))
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=[call]))])
+
+    return acompletion, seen
+
+
+async def _chat(monkeypatch: pytest.MonkeyPatch, *turns: tuple[str, dict[str, Any]] | str,
+                workflow: dict[str, Any] | None = None, run_queue: Any = None):
+    acompletion, seen = _model(*turns)
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=acompletion))
+    response = await chat_with_tools(
+        "Why does my workflow fail?", workflow=workflow or _workflow(), history=[], workflow_id="wf-inline",
+        registry=None, api_key="sk-test", run_queue=run_queue,
+    )
+    return response, seen
+
+
+def _tool_answers(seen: list[list[dict[str, Any]]]) -> list[Any]:
+    return [json.loads(message["content"]) for message in seen[-1] if message.get("role") == "tool"]
+
+
+def _params(workflow: dict[str, Any], node_id: str) -> dict[str, Any]:
+    return next(node for node in workflow["nodes"] if node["id"] == node_id)["params"]
+
+
+def _context(workflow: dict[str, Any] | None = None) -> ToolContext:
+    return ToolContext(workflow=workflow or _workflow(), workflow_id="wf-inline")
+
+
+def _read(ctx: ToolContext) -> dict[str, Any]:
+    """The workflow as the model reads it."""
+    answer = tool_result_for_model("get_workflow_summary", execute_tool("get_workflow_summary", {"full": True}, ctx), ctx)
+    return json.loads(json.dumps(answer))["result"]["workflow"]
+
+
+def _write(ctx: ToolContext, node_id: str, **params: Any) -> dict[str, Any]:
+    return execute_tool("update_node", {"node_id": node_id, "params": params}, ctx)
+
+
+# What the model reads
+
+
+@pytest.mark.asyncio
+async def test_the_model_reads_a_mask_where_a_credential_stands_inside_a_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    response, seen = await _chat(
+        monkeypatch,
+        ("get_workflow_summary", {"full": True}),
+        ("update_node", {"node_id": "fetch", "params": {"method": "PUT"}}),
+        "The method changed.",
+    )
+
+    for value in PLANTED:
+        assert value not in json.dumps(seen), value
+    full = _tool_answers(seen)[0]["result"]["workflow"]
+    assert _params(full, "fetch")["url"] == URL_READ
+    assert json.loads(_params(full, "fetch")["body"]) == {"password": REDACTED, "user": "ada"}
+    command = _params(full, "shell")["command"]
+    assert "Authorization: ***" in command and "API_KEY=***" in command and command.startswith("curl -H")
+    # What a failing request or a wrong file is debugged with stays readable.
+    assert _params(full, "entrez")["url"] == PLAIN_QUERY
+    assert full["description"] == MD5_TEXT
+    # The draft the person applies holds the real values.
+    proposed = response.proposed_workflow
+    assert proposed is not None
+    assert _params(proposed, "fetch") == {"url": URL, "body": BODY, "method": "PUT"}
+    assert _params(proposed, "shell") == {"command": COMMAND}
+
+
+def test_the_applied_workflow_and_the_draft_are_not_masked() -> None:
+    ctx = _context()
+    _read(ctx)
+    for workflow in (ctx.applied_workflow, ctx.workflow):
+        assert _params(workflow, "fetch") == {"url": URL, "body": BODY, "method": "POST"}
+        assert _params(workflow, "shell") == {"command": COMMAND}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", PLANTED)
+async def test_a_credential_quoted_on_its_own_in_a_log_is_hidden(
+    value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log_dir = tmp_path / "runs" / "run_1" / "fetch"
+    log_dir.mkdir(parents=True)
+    (log_dir / "stderr.log").write_text(f"the server refused {value} for nuccore\n", encoding="utf-8")
+    queue = SimpleNamespace(executor=SimpleNamespace(workspace_dir=tmp_path))
+    _, seen = await _chat(monkeypatch, ("read_run_logs", {"run_id": "run_1"}), "It was refused.", run_queue=queue)
+
+    assert value not in json.dumps(seen)
+    assert _tool_answers(seen)[0]["result"]["log_tail"] == ["[fetch/stderr] the server refused *** for nuccore"]
+
+
+def test_the_plain_members_of_a_signed_query_are_not_hidden_elsewhere() -> None:
+    url = f"https://api.example.org/x?api_key={URL_KEY}&db=nuccore&q=1"
+    ctx = _context(_workflow(url=url))
+    answer = {"status": "ok", "result": {"db": "nuccore", "threads": "1", "key": "nothing", "error": f"{URL_KEY} refused"}}
+    read = tool_result_for_model("get_run_status", answer, ctx)["result"]
+    assert read["db"] == "nuccore" and read["threads"] == "1" and read["error"] == "*** refused"
+
+
+def test_the_whole_value_under_a_secret_name_also_hides_the_token_inside_it() -> None:
+    ctx = _context(_workflow(headers=f"Authorization: Bearer {HEADER_TOKEN}", auth_header=f"Bearer {COMMAND_TOKEN}x"))
+    read = tool_result_for_model("get_run_status", {"result": f"{HEADER_TOKEN} and {COMMAND_TOKEN}x"}, ctx)
+    assert read["result"] == "*** and ***"
+
+
+def test_a_credential_in_an_argument_list_is_masked_as_a_list_and_as_json_text() -> None:
+    arguments = ["curl", "-u", "alice:LISTPASS-0123456789", "--token", "LISTTOKEN-0123456789", "https://x"]
+    masked = ["curl", "-u", "alice:***", "--token", "***", "https://x"]
+    ctx = _context(_workflow(arguments=arguments, text=json.dumps(arguments)))
+    read = _params(_read(ctx), "fetch")
+    assert read["arguments"] == masked and json.loads(read["text"]) == masked
+    assert _write(ctx, "fetch", arguments=masked, text=read["text"], method="GET")["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["arguments"] == arguments
+    assert _params(ctx.workflow, "fetch")["text"] == json.dumps(arguments)
+
+
+# The rule
+
+
+TEXTS = (
+    URL, BODY, COMMAND, HEADERS, PLAIN_QUERY, MD5_TEXT, "", "[]", "{", "***", "a *** banner ***",
+    json.dumps({"request": BODY, "note": COMMAND}), json.dumps(["curl", "-u", "a:LISTPASS-1"]),
+    "git clone https://ghp_0123456789abcdefghij@github.com/x/y", "curl -u 'al:it'\"'\"'s' https://h",
+    'api_key = os.environ.get("NCBI_API_KEY")', "export API_KEY=$NCBI_KEY", "user=alice,password=x1,host=db",
+    f"Command '['curl', '-u', 'alice:{URL_PASSWORD}', 'https://h']' returned 22",
+    "token: 'ab12' password=\"two words 1\"; sshpass -p pw12 ssh h",
+)
+
+
+@pytest.mark.parametrize("text", TEXTS)
+def test_masking_a_masked_text_changes_nothing(text: str) -> None:
+    once = redact_value_text(text)
+    assert redact_value_text(once) == once
+
+
+@pytest.mark.parametrize("text", [PLAIN_QUERY, MD5_TEXT, '{"user":  "ada", "n": 1.50}', "[1, 2,3]", "plain words", ""])
+def test_a_text_without_a_credential_is_returned_as_it_is(text: str) -> None:
+    assert redact_value_text(text) == text
+
+
+def test_the_tree_rule_keeps_keys_other_values_and_schemas() -> None:
+    schema = {"input": {"optional": {"url": ["STRING", {"default": URL}]}}}
+    value = {"url": URL, "n": 1, "on": True, "none": None, "list": [URL, 2], "node_info": schema}
+    assert redact_value_tree(value, schema_keys=frozenset({"node_info"})) == {
+        "url": URL_READ, "n": 1, "on": True, "none": None, "list": [URL_READ, 2], "node_info": schema,
+    }
+    assert value["url"] == URL
+
+
+def test_json_nested_deeper_than_python_can_walk_is_masked_as_text() -> None:
+    for depth in (400, 5_000, 200_000):
+        text = "[" * depth + f'"password={BODY_PASSWORD}"' + "]" * depth
+        assert BODY_PASSWORD not in redact_value_text(text)
+        assert BODY_PASSWORD not in json.dumps(tool_result_for_model("read_run_logs", {"r": text}, _context(_workflow(x=text))))
+
+
+@pytest.mark.parametrize(("original", "pieces"), [
+    (URL, {f"user:{URL_PASSWORD}", URL_PASSWORD, f"api_key={URL_KEY}&q=1", URL_KEY}),
+    (COMMAND, {f"Bearer {COMMAND_TOKEN}", COMMAND_TOKEN, EXPORTED_KEY}),
+    ("https://u:p%40ss@h/x", {"u:p%40ss", "p%40ss", "p@ss"}),
+    # The same text around two credentials, and a credential that holds the text after another one.
+    ("password=aa1\npassword=bb2\npassword=aa1", {"aa1", "bb2"}),
+    ("*** start ***\nAPI_KEY=abc1\n*** end ***", {"abc1"}),
+    (MD5_TEXT, set()),
+])
+def test_the_pieces_a_mask_stands_for(original: str, pieces: set[str]) -> None:
+    assert masked_pieces(original, redact_value_text(original)) == pieces
+
+
+def test_the_pieces_of_a_printed_list_whose_quoting_the_mask_changed_hold_the_password() -> None:
+    original = r"""["curl", "-u", "al\u0069ce:LISTPASS-0123456789", "https://h"] failed"""
+    masked = redact_value_text(original)
+    assert "LISTPASS" not in masked
+    assert "LISTPASS-0123456789" in masked_pieces(original, masked)
+
+
+def test_a_code_reference_is_masked_where_it_stands_and_not_hidden_elsewhere() -> None:
+    script = 'api_key = os.environ.get("NCBI_API_KEY")\nhome = os.environ.get("HOME")\ncurl --token "${TOKEN_VALUE}" $X'
+    read = _params(_read(_context(_workflow(script=script))), "fetch")["script"]
+    assert 'home = os.environ.get("HOME")' in read
+
+
+def test_masking_a_long_script_takes_no_longer_than_its_length_asks() -> None:
+    script = "\n".join(f"password = tiger-{i:06d}\nx{i} = compute({i}, 'sample_{i}')" for i in range(4_000))
+    ctx = _context(_workflow(script=script))
+    started = time.perf_counter()
+    read = json.dumps(tool_result_for_model("get_run_status", {"error": "tiger-003999 refused"}, ctx))
+    assert "tiger" not in read
+    # A character diff of the two texts takes minutes.
+    assert time.perf_counter() - started < 10
+
+
+# What the model writes back
+
+
+def test_a_masked_url_written_back_as_read_keeps_the_real_one() -> None:
+    ctx = _context()
+    assert _write(ctx, "fetch", url=_params(_read(ctx), "fetch")["url"])["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["url"] == URL
+
+
+def test_a_json_body_written_with_one_member_changed_keeps_the_masked_password() -> None:
+    ctx = _context()
+    assert _write(ctx, "fetch", body=json.dumps({"password": REDACTED, "user": "bob"}))["status"] == "ok"
+    assert json.loads(_params(ctx.workflow, "fetch")["body"]) == {"password": BODY_PASSWORD, "user": "bob"}
+
+
+@pytest.mark.parametrize(("node_id", "params", "named"), [
+    ("fetch", {"url": "https://***@api.example.org/v2/x?***"}, "url"),
+    ("fetch", {"url": f"https://user:{URL_PASSWORD}@api.example.org/v1/x?***"}, "url"),
+    ("fetch", {"method": "PUT", "url": "***"}, "url"),
+    ("shell", {"command": "curl -H 'Authorization: ***' https://y && export API_KEY=***"}, "command"),
+    ("fetch", {"body": "{\"password\": \"***\", "}, "body"),
+    ("fetch", {"bearer_token": "Bearer ***"}, "bearer_token"),
+    ("fetch", {"headers": "***\nAccept: text/plain"}, "headers"),
+    ("fetch", {"nested": {"steps": [{"url": "https://***@other.example.org/"}]}}, "nested"),
+])
+def test_a_changed_value_that_still_holds_a_mask_is_refused_and_changes_nothing(
+    node_id: str, params: dict[str, Any], named: str,
+) -> None:
+    ctx = _context(_workflow(bearer_token="NAMED-0123456789", headers=f"Authorization: Bearer {HEADER_TOKEN}",
+                             nested={"steps": [{"url": URL}]}))
+    before = json.loads(json.dumps(ctx.workflow))
+    answer = _write(ctx, node_id, **params)
+    assert answer["status"] == "error"
+    assert f"'{named}'" in answer["error"] and "exactly as you read it" in answer["error"]
+    assert "'method'" not in answer["error"]
+    assert ctx.workflow == before
+    for value in PLANTED:
+        assert value not in answer["error"]
+
+
+@pytest.mark.parametrize("url", ["https://api.example.org/v3", "https://bob:NEW-0123456789@api.example.org/"])
+def test_a_new_value_without_a_mask_is_stored_as_given(url: str) -> None:
+    ctx = _context()
+    assert _write(ctx, "fetch", url=url)["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["url"] == url
+
+
+def test_all_parameters_written_back_as_read_with_another_one_changed_keep_every_credential() -> None:
+    stored = {"headers": HEADERS, "command": COMMAND, "extra_headers": json.dumps({"X-Custom": f"Bearer {HEADER_TOKEN}"})}
+    ctx = _context(_workflow(**stored))
+    read = _params(_read(ctx), "fetch")
+    assert read["headers"] == "X-Custom: ***"
+    assert _write(ctx, "fetch", **{**read, "method": "PATCH"})["status"] == "ok"
+    assert _params(ctx.workflow, "fetch") == {"url": URL, "body": BODY, "method": "PATCH", **stored}
+
+
+def test_a_text_masked_because_it_quotes_a_credential_kept_elsewhere_is_kept_or_refused_never_overwritten() -> None:
+    note = f"ask Ada for {URL_PASSWORD} first"
+    ctx = _context(_workflow(note=note, username="pw1", password="pw1"))
+    read = _params(_read(ctx), "fetch")
+    assert read["note"] == "ask Ada for *** first" and read["username"] == REDACTED
+    assert _write(ctx, "fetch", note=read["note"], username=read["username"])["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["note"] == note and _params(ctx.workflow, "fetch")["username"] == "pw1"
+    assert _write(ctx, "fetch", note="ask Bob for *** first")["status"] == "error"
+    assert _params(ctx.workflow, "fetch")["note"] == note
+
+
+def test_asterisks_the_person_wrote_do_not_stop_an_edit() -> None:
+    script = "echo '*** start ***'\nexport API_KEY=abc-0123456789\nrun --threads 4"
+    ctx = _context(_workflow(script=script, title="*** draft ***"))
+    changed = "echo '*** start ***'\nrun --threads 8"
+    assert _write(ctx, "fetch", script=changed, title="*** final ***")["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["script"] == changed
+    assert _params(ctx.workflow, "fetch")["title"] == "*** final ***"
+
+
+def test_restoring_reads_a_copied_text_before_anything_else() -> None:
+    for key, stored in (("url", URL), ("headers", HEADERS), ("body", BODY), ("password", "x"), ("q", COMMAND)):
+        view = read_view(stored, key)
+        assert REDACTED in view
+        assert restore_masked({key: view}, {key: stored}) == {key: stored}, key
+    assert read_view("", "password") == "" and read_view(None, "password") is None
+
+
+def test_the_system_prompt_says_how_a_mask_inside_a_value_is_written() -> None:
+    prompt = " ".join(BIONODULO_SYSTEM_PROMPT.split())
+    assert "inside a URL, a request body or a command" in prompt
+    assert "still holds `***` is refused" in prompt

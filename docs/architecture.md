@@ -1059,17 +1059,26 @@ through `tool_result_for_model` (`bionodulo/ai/tools.py`) before the model
 reads it: `redact_tree` with the one name rule, where a secret that is set
 reads as `***` and an empty one as empty, the members of request headers and
 query parameters are masked one by one, and the Notification node's
-`secret_key` shows the name of the stored secret it refers to. A secret of
-the open workflow is hidden too where it turns up elsewhere in an answer (a
-log line, an error): a value of 8 characters or more inside any text, a
-shorter one where it is a whole value. The answers that only describe the
-catalogue, the literature, skills or this computer are read as they are
-(`TOOL_RESULTS_READ_AS_IS`). The chat's own steps and the draft the person
-applies keep the real values, and a mask the model writes back is no value:
-`add_node` and `update_node` go through `restore_masked`
-(`bionodulo/core/credentials.py`), which keeps the stored value where the
-model wrote `***` (and leaves the parameter out where there is none). A new
-value the model writes is written; the model has it only from the person.
+`secret_key` shows the name of the stored secret it refers to. Then
+`redact_value_tree` masks a credential inside a larger value: every text goes
+through `redact_error_text` (above), JSON text member by member with the name
+rule as well, a list of texts as an argument list. So
+`https://user:x@host/v1?api_key=y` reads `https://***@host/v1?***`, and a plain
+query and a checksum stay readable. The text rule also masks what only looks
+like a value (`API_KEY=$KEY`). A secret of the open workflow is hidden too
+where it turns up elsewhere in an answer (a log line, an error), also the
+password or token alone out of a masked URL, query or header (`masked_pieces`):
+a value of 8 characters or more inside any text, a shorter one where it is a
+whole value. The answers that only describe the catalogue, the literature,
+skills or this computer are read as they are (`TOOL_RESULTS_READ_AS_IS`). The
+chat's own steps and the draft the person applies keep the real values, and a
+mask the model writes back is no value: `add_node` and `update_node` go through
+`restore_masked` (`bionodulo/core/credentials.py`), which keeps the stored
+value where the model wrote `***` (and leaves the parameter out where there is
+none), where a text comes back exactly as it was read (`read_view`), and for
+each masked member of a JSON text. `update_node` refuses a text changed around
+a `***`, since the credential's place in it is not known, and changes nothing.
+A new value the model writes is written; the model has it only from the person.
 
 The website's MCP server applies the same rule (its copy is
 `apps/web/lib/mcp/secret-masking.ts`, over the vendored contract lists):

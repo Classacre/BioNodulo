@@ -8,6 +8,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping
+from urllib.parse import unquote
 
 from bionodulo.contract.secret_keys import (
     COUNT_NAME_ENDINGS,
@@ -193,14 +194,34 @@ def holds_members(key: Any) -> bool:
 # "api_key=x&q=1", "?key=x". A name starts the text or follows a separator.
 _MEMBER_NAME_RE = re.compile(r"""(?:^|[\s,;&?{\[(])["']?([A-Za-z0-9_.\-]+)["']?[ \t]*[:=]""")
 _NOT_JSON = object()
+_JSON_CONTAINER_RE = re.compile(r"\s*[\[{]")
+# JSON nested deeper than this is read as plain text: the walks over a parsed
+# value are recursive, and a log may hold any number of brackets.
+_JSON_MAX_DEPTH = 100
 
 
 def _parse_members(text: str) -> Any:
+    if not _JSON_CONTAINER_RE.match(text):
+        return _NOT_JSON
     try:
         parsed = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return _NOT_JSON
-    return parsed if isinstance(parsed, (dict, list)) else _NOT_JSON
+    may_be_deep = text.count("[") + text.count("{") > _JSON_MAX_DEPTH
+    return _NOT_JSON if may_be_deep and _is_nested_deeper(parsed, _JSON_MAX_DEPTH) else parsed
+
+
+def _is_nested_deeper(value: Any, depth: int) -> bool:
+    level = [value]
+    for _ in range(depth):
+        level = [
+            item for container in level
+            for item in (container.values() if isinstance(container, dict) else container)
+            if isinstance(item, (dict, list))
+        ]
+        if not level:
+            return False
+    return True
 
 
 def _redact_member_text(text: str, keep_empty: bool) -> str:
@@ -273,6 +294,126 @@ def redact_tree(
     return value
 
 
+def redact_value_text(text: str) -> str:
+    """A text value as a reader without the right to its credentials sees it.
+
+    The name rule (:func:`redact_tree`) knows a secret by the name of its
+    parameter. A credential inside an ordinary value (a URL's user info or
+    signed query, a request body, a shell command) is masked here by the text
+    itself: JSON of an object or array member by member, any other text by
+    :func:`redact_error_text`, so a checksum and a plain query stay readable.
+    A text without a credential is returned as it is, its formatting included,
+    and masking a masked text changes nothing.
+    """
+    parsed = _parse_members(text)
+    if parsed is _NOT_JSON:
+        return redact_error_text(text)
+    masked = redact_value_tree(redact_tree(parsed, keep_empty=True))
+    return text if masked == parsed else json.dumps(masked, ensure_ascii=False)
+
+
+def redact_value_tree(value: Any, *, schema_keys: frozenset[str] = frozenset()) -> Any:
+    """The same tree with :func:`redact_value_text` applied to every text in it.
+
+    Keys and other values stay, and so does what stands under a key of
+    ``schema_keys`` (see :func:`redact_tree`). A list of texts may be the
+    arguments of a command, where an option and its password are two items: it
+    gets the rules of an argument list first.
+    """
+    if isinstance(value, str):
+        return redact_value_text(value)
+    if isinstance(value, dict):
+        return {
+            key: item if key in schema_keys else redact_value_tree(item, schema_keys=schema_keys)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        items = redact_argument_list(value, text_rules=False) if _is_text_list(value) else value
+        return [redact_value_tree(item, schema_keys=schema_keys) for item in items]
+    return value
+
+
+def _is_text_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) > 1 and all(isinstance(item, str) for item in value)
+
+
+def read_view(value: Any, key: Any) -> Any:
+    """What a reader sees of the value of the parameter ``key``: the name rule, then the text rule."""
+    return redact_value_tree(redact_tree(value, parent_key=key, keep_empty=True))
+
+
+# A bearer or basic credential masked together with its scheme.
+_SCHEME_AND_CREDENTIAL_RE = re.compile(r"(?:bearer|basic)\s+(\S+)", re.IGNORECASE)
+# What the text rule masks after a secret's name although it is no secret: a
+# braced shell variable, or a call up to its first argument (os.environ.get().
+_CODE_REFERENCE_RE = re.compile(r"\$\{\w+\}|\w+(?:\.\w+)+\(\)?")
+_MASK_RUN_RE = re.compile(r"(?:\*\*\*)+")
+_BETWEEN_PUNCTUATION_RE = re.compile(r"""[^\s"'\\,;&=:@()\[\]{}]+""")
+
+
+def masked_pieces(original: str, masked: str) -> set[str]:
+    """What the text rule hid in ``original`` to make ``masked``: each hidden span, and the credentials inside it.
+
+    A span can hold more than the secret (``user:password`` of a URL, a whole
+    signed query, ``Bearer`` with its token), and a log may quote the secret
+    alone. The plain members of a signed query are not secrets.
+    """
+    if original == masked:
+        return set()
+    pieces: set[str] = set()
+    for start, end in _masked_spans(original, masked):
+        span = original[start:end]
+        found = {span}
+        if original.startswith("@", end) and original.endswith("://", 0, start):
+            password = span.partition(":")[2]
+            found |= {password, unquote(password)}
+        for member in re.split("[&;]", span):
+            name, _, value = member.partition("=")
+            if value and _signs_a_url(name):
+                found |= {value, unquote(value)}
+        if scheme := _SCHEME_AND_CREDENTIAL_RE.fullmatch(span):
+            found.add(scheme.group(1))
+        pieces |= found
+    return {piece for piece in pieces if piece.strip("*") and not _CODE_REFERENCE_RE.fullmatch(piece)}
+
+
+def _masked_spans(original: str, masked: str) -> set[tuple[int, int]]:
+    """Where the spans of ``original`` are that read ``***`` in ``masked``.
+
+    The text between two masks is unchanged, so its places in the original
+    bound the spans. Where that text also stands inside a credential, it can
+    be placed in more than one way: the first and the last way are both taken.
+    """
+    kept = _MASK_RUN_RE.split(masked)
+    first = _spans_between(original, kept)
+    if first is None:
+        # A printed argument list is quoted anew around a masked argument, so
+        # its text is not all there: take the words that are gone.
+        left = set(_BETWEEN_PUNCTUATION_RE.findall(masked))
+        return {word.span() for word in _BETWEEN_PUNCTUATION_RE.finditer(original) if word.group() not in left}
+    last = _spans_between(original[::-1], [text[::-1] for text in reversed(kept)]) or []
+    size = len(original)
+    return {*first, *((size - end, size - start) for start, end in last)}
+
+
+def _spans_between(text: str, kept: list[str]) -> list[tuple[int, int]] | None:
+    """The spans of ``text`` between the ``kept`` parts, each part placed as early as it can be; None if one is missing."""
+    end = len(text) - len(kept[-1])
+    if not text.startswith(kept[0]) or not text.endswith(kept[-1]):
+        return None
+    spans = []
+    position = len(kept[0])
+    for part in kept[1:-1]:
+        start = text.find(part, position + 1, end)
+        if start < 0:
+            return None
+        spans.append((position, start))
+        position = start + len(part)
+    if position >= end:
+        return None
+    return [*spans, (position, end)]
+
+
 _ABSENT = object()
 
 
@@ -285,17 +426,23 @@ def restore_masked(written: Any, stored: Any) -> Any:
     of headers or query parameters) means "unchanged", and the value at the
     same place in ``stored`` is kept. With nothing stored there, the entry is
     left out, so a node falls back to its default rather than to the text
-    ``***``. Nodes and other list items with an ``id`` are matched by id, and
-    name/value pairs by their name (any case), never by position: a masked
-    pair value comes only from the stored pair of the same name. An item whose
-    ``type`` differs from the stored item's is new: no mask in it is restored.
-    Any other value, a new secret or an empty one included, is written as
-    given.
+    ``***``. A text (or a list of texts) equal to its :func:`read_view` was
+    copied as read and stands for the stored one, and the masked members of a
+    JSON text are restored one by one; a text changed around a ``***`` is
+    returned as written, for the caller to refuse. Nodes and other list items
+    with an ``id`` are matched by id, and name/value pairs by their name (any
+    case), never by position: a masked pair value comes only from the stored
+    pair of the same name. An item whose ``type`` differs from the stored
+    item's is new: no mask in it is restored. Any other value, a new secret or
+    an empty one included, is written as given.
     """
     return _restore(written, stored, "")
 
 
 def _restore(written: Any, stored: Any, key: Any) -> Any:
+    # First of all: the branches below leave a text masked by the text rule as it was written.
+    if _is_copied_as_read(written, stored, key):
+        return stored
     if written == REDACTED and (is_secret_key(key) or holds_members(key)):
         return stored
     if isinstance(written, str) and holds_members(key) and written:
@@ -338,7 +485,17 @@ def _restore(written: Any, stored: Any, key: Any) -> Any:
             if value is not _ABSENT:
                 items.append(value)
         return items
+    if isinstance(written, str) and REDACTED in written and isinstance(stored, str):
+        return written if _parse_members(stored) is _NOT_JSON else _restore_member_text(written, stored)
     return written
+
+
+def _is_copied_as_read(written: Any, stored: Any, key: Any) -> bool:
+    if isinstance(written, str):
+        masked = isinstance(stored, str) and REDACTED in written
+    else:
+        masked = _is_text_list(written) and _is_text_list(stored) and any(REDACTED in item for item in written)
+    return masked and written == read_view(stored, key)
 
 
 def _item_id(item: Any) -> str | None:
