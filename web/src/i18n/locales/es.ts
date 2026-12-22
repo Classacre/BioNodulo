@@ -2450,6 +2450,7 @@ const es = {
     },
     transparentBackground: 'Fondo transparente',
     resolution: 'Resolución',
+    pictureSize: '{{width}} × {{height}} píxeles',
     generating: 'Generando...',
     defaultFilename: 'workflow-sin-titulo',
     archiveFilename: 'flujos-de-trabajo',

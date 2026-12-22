@@ -1,7 +1,8 @@
 // What the export dialog shows for one format: the content the format makes
 // of the workflow, made when the format is chosen and again when an option
 // it depends on changes. Only the newest generation is shown: an answer that
-// arrives after the format or an option changed is dropped.
+// arrives after the format or an option changed is dropped, and a format that
+// heeds the signal it is given saves itself the work.
 
 import { useEffect, useRef, useState } from 'react';
 import i18n from '../../i18n';
@@ -24,16 +25,17 @@ export function useExportPreview(spec: ExportSpec, workflow: Workflow, options: 
   const [preview, setPreview] = useState<ExportPreview & { format: string }>({
     format: spec.id, content: null, generating: true, error: null,
   });
-  const generation = useRef(0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  // The catalogue arriving later does not make the content again.
+  // The catalogue can arrive while the dialog is open. Only a format that uses
+  // it is made again: another one may be a conversion by the server.
+  const catalogue = spec.usesCatalogue ? context.objectInfo : undefined;
   const contextRef = useRef(context);
   contextRef.current = context;
   const optionsKey = spec.dependsOn.map(key => String(options[key])).join('\u0000');
 
   useEffect(() => {
-    const run = ++generation.current;
+    const wanted = new AbortController();
     // The same format keeps showing its last content while it is made again
     // (an image while its resolution is dragged); another format starts empty.
     setPreview(previous => ({
@@ -42,11 +44,11 @@ export function useExportPreview(spec: ExportSpec, workflow: Workflow, options: 
       generating: true,
       error: null,
     }));
-    spec.generate(workflow, optionsRef.current, contextRef.current).then(content => {
-      if (run !== generation.current) return;
+    spec.generate(workflow, optionsRef.current, { ...contextRef.current, signal: wanted.signal }).then(content => {
+      if (wanted.signal.aborted) return;
       setPreview({ format: spec.id, content, generating: false, error: null });
     }, (error: unknown) => {
-      if (run !== generation.current) return;
+      if (wanted.signal.aborted) return;
       // A refusal is shown in the dialog with its reason; only a fault is logged.
       if (!isRefusedConversion(error)) logError('exportModal.generate', error);
       setPreview({
@@ -56,7 +58,8 @@ export function useExportPreview(spec: ExportSpec, workflow: Workflow, options: 
         error: spec.id === 'image' ? i18n.t('exportModal.thumbnailRenderFailed') : exportErrorMessage(error),
       });
     });
-  }, [spec, workflow, optionsKey]);
+    return () => wanted.abort();
+  }, [spec, workflow, optionsKey, catalogue]);
 
   // A render that has not caught up with a change of format shows nothing of the previous one.
   if (preview.format !== spec.id) return { content: null, generating: true, error: null };

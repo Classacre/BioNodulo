@@ -29,7 +29,7 @@ vi.mock('../api/client', () => apiMocks);
 
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 vi.mock('../utils/workflowPicture', () => ({
-  renderWorkflowThumbnailPng: vi.fn(async () => 'data:image/png;base64,dGh1bWI='),
+  renderExportPicturePng: vi.fn(async () => 'data:image/png;base64,dGh1bWI='),
   appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
 }));
 const pngMetadataMocks = vi.hoisted(() => ({
