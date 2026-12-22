@@ -20,10 +20,13 @@ if TYPE_CHECKING:
 
 LOOP_BODY_PORTS = ("iteration",)
 TRY_CATCH_PORTS = ("try", "catch")
-# The inputs of a control node a body hands its result back on. The engine
-# reads them on every loop, parallel and try/catch node, also where the
-# node's class does not declare them.
-CONTROL_RESULT_PORTS = frozenset({"body_result", "_body_result", "_parallel_results", "_try_result", "_catch_result"})
+# The inputs of a control node a body hands its result back on, by kind of
+# control node. The engine reads them on a node of that kind also where the
+# node's class does not declare them, and on no other kind: a link into
+# ``body_result`` of a try/catch node is read by nothing.
+LOOP_RESULT_INPUTS = frozenset({"body_result", "_body_result"})
+PARALLEL_RESULT_INPUTS = frozenset({"_parallel_results", "body_result", "_body_result"})
+TRY_CATCH_RESULT_INPUTS = frozenset({"_try_result", "_catch_result"})
 
 
 class ControlBodies(NamedTuple):
@@ -61,6 +64,21 @@ def executes_loop_body(node_class: Any) -> bool:
 
 def executes_try_catch_branches(node_class: Any) -> bool:
     return bool(getattr(node_class, "EXECUTES_TRY_CATCH_BRANCHES", False))
+
+
+def is_parallel_for(node_class: Any, node_type: Any) -> bool:
+    """Whether a loop node gathers its passes like Parallel For: by its class's node id, else by its type."""
+    node_id = str(getattr(node_class, "NODE_ID", "") or node_type or "")
+    return node_id == "parallel_for" or node_id.endswith("/parallel_for")
+
+
+def control_result_inputs(node_class: Any, node_type: Any) -> frozenset[str]:
+    """The inputs the engine reads a body's result from on a node of *node_class*; none on a node that runs no body."""
+    if executes_try_catch_branches(node_class):
+        return TRY_CATCH_RESULT_INPUTS
+    if not executes_loop_body(node_class):
+        return frozenset()
+    return PARALLEL_RESULT_INPUTS if is_parallel_for(node_class, node_type) else LOOP_RESULT_INPUTS
 
 
 def control_bodies(

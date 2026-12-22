@@ -40,6 +40,7 @@ from bionodulo.execution.errors import (
     NodeCancelledError,
 )
 from bionodulo.execution.events import NODE_ERROR, SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
+from bionodulo.workflow.control_flow import is_parallel_for
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
     node_flag,
@@ -560,9 +561,7 @@ def is_while_loop_node(node: dict[str, Any]) -> bool:
 
 
 def is_parallel_for_node(node: dict[str, Any]) -> bool:
-    node_class = attached_node_class(node)
-    node_id = str(getattr(node_class, "NODE_ID", "") or node.get("type", ""))
-    return node_id == "parallel_for" or node_id.endswith("/parallel_for")
+    return is_parallel_for(attached_node_class(node), node.get("type", ""))
 
 
 async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any]:

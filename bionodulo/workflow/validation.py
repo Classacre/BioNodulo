@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import CONTROL_RESULT_PORTS, nested_in_themselves, runner_in
+from bionodulo.workflow.control_flow import control_result_inputs, nested_in_themselves, runner_in
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
@@ -414,7 +414,8 @@ def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
 
     A node counts as having the inputs its class declares, the names listed
     in its own ``inputs`` object (the form importers write) and, on a loop,
-    parallel or try/catch node, the inputs its body hands its result back on.
+    parallel or try/catch node, the inputs the engine reads the result of
+    its body from on that kind of node.
     Nothing is known about a node whose class does not say what it takes, nor
     about one that declares no input at all (the base class's default): it may
     read whatever it is given by keyword.
@@ -427,7 +428,7 @@ def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
     own_inputs = graph.nodes[node_id].get("inputs")
     if isinstance(own_inputs, dict) and port in own_inputs:
         return False
-    return not (port in CONTROL_RESULT_PORTS and node_id in graph.control.bodies)
+    return port not in control_result_inputs(graph.node_class(node_id), graph.node_type(node_id))
 
 
 def _warn_of_links_into_one_value(graph: WorkflowGraph, report: _Report) -> None:

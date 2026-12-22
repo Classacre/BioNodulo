@@ -19,7 +19,7 @@ import pytest
 from bionodulo.execution.engine import control_flow as engine_control_flow
 from bionodulo.execution.engine.inputs import list_input_ports
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.workflow.control_flow import CONTROL_RESULT_PORTS
+from bionodulo.workflow.control_flow import LOOP_RESULT_INPUTS, PARALLEL_RESULT_INPUTS, TRY_CATCH_RESULT_INPUTS
 from bionodulo.workflow.graph import WorkflowGraph
 from bionodulo.workflow.validation import ValidationResult, validate_workflow
 
@@ -198,15 +198,14 @@ def test_a_node_whose_class_is_unknown_gets_only_its_own_error(registry: NodeReg
     assert _new_kind_findings(result) == []
 
 
-def test_the_result_inputs_of_control_nodes_are_the_engine_s() -> None:
-    engine_ports = {
-        name
-        for groups in (engine_control_flow.LOOP_RESULT_PORTS, engine_control_flow.PARALLEL_RESULT_PORTS)
-        for group in groups
-        for name in group
-    }
+def test_the_result_inputs_of_each_kind_of_control_node_are_the_engine_s() -> None:
+    def names(groups: tuple[tuple[str, ...], ...]) -> set[str]:
+        return {name for group in groups for name in group}
 
-    assert CONTROL_RESULT_PORTS == engine_ports | {"_try_result", "_catch_result"}
+    assert names(engine_control_flow.LOOP_RESULT_PORTS) == LOOP_RESULT_INPUTS
+    assert names(engine_control_flow.PARALLEL_RESULT_PORTS) == PARALLEL_RESULT_INPUTS
+    # A branch hands its result back on "_<branch>_result" (run_try_catch_branch).
+    assert {"_try_result", "_catch_result"} == TRY_CATCH_RESULT_INPUTS
 
 
 @pytest.mark.parametrize("port", ["body_result", "_body_result", "_parallel_results"])
@@ -231,6 +230,53 @@ def test_a_body_s_link_into_a_result_input_of_its_parallel_node_is_accepted(regi
 
     assert _new_kind_findings(result) == []
     assert result.valid, result.errors
+
+
+def _loop_handing_back_on(loop_type: str, port: str) -> dict[str, Any]:
+    return {
+        "nodes": [
+            {"id": "s", "type": "string_primitive", "params": {"value": "a,b"}},
+            {"id": "loop", "type": loop_type, "params": {}},
+            {"id": "b1", "type": "debug", "params": {}},
+            {"id": "out", "type": "debug", "params": {}},
+        ],
+        "edges": [
+            _link("s", "value", "loop", "value" if loop_type == "while_loop" else "items"),
+            _link("loop", "iteration", "b1", "value"),
+            _link("b1", "value", "loop", port),
+            _link("loop", "results", "out", "value"),
+        ],
+    }
+
+
+@pytest.mark.parametrize("loop_type", ["foreach", "while_loop"])
+@pytest.mark.parametrize("port", ["body_result", "_body_result"])
+def test_a_body_s_link_into_a_result_input_of_its_loop_is_accepted(
+    registry: NodeRegistry, loop_type: str, port: str
+) -> None:
+    # foreach declares only body_result and while_loop only _body_result; the engine reads both on either.
+    result = validate_workflow(_loop_handing_back_on(loop_type, port), registry)
+
+    assert _new_kind_findings(result) == []
+    assert result.valid, result.errors
+
+
+@pytest.mark.parametrize(
+    "loop_type, port",
+    [
+        ("foreach", "_parallel_results"),
+        ("while_loop", "_parallel_results"),
+        ("foreach", "_try_result"),
+        ("parallel_for", "_catch_result"),
+    ],
+)
+def test_a_result_input_of_another_kind_of_control_node_is_no_input_of_a_loop(
+    registry: NodeRegistry, loop_type: str, port: str
+) -> None:
+    # The engine reads _parallel_results on a parallel loop only, and a branch result on a try/catch node only.
+    result = validate_workflow(_loop_handing_back_on(loop_type, port), registry)
+
+    assert [(entry["code"], entry["input"]) for entry in result.node_errors["loop"]] == [("unknown_port", port)]
 
 
 def test_a_result_input_name_is_no_input_of_a_node_that_runs_no_body(registry: NodeRegistry) -> None:
@@ -279,6 +325,14 @@ def test_a_try_branch_linked_into_a_result_name_the_engine_does_not_read_is_an_e
     result = validate_workflow(_try_catch("try_result"), registry)
 
     assert [entry["input"] for entry in result.node_errors["tc"]] == ["try_result"]
+
+
+@pytest.mark.parametrize("port", ["body_result", "_body_result", "_parallel_results"])
+def test_a_try_branch_linked_into_a_loop_s_result_input_is_an_error(registry: NodeRegistry, port: str) -> None:
+    # A try/catch node reads _try_result and _catch_result; the result inputs of loops are read by nothing there.
+    result = validate_workflow(_try_catch(port), registry)
+
+    assert [(entry["code"], entry["input"]) for entry in result.node_errors["tc"]] == [("unknown_port", port)]
 
 
 # --- Two links into an input that takes one value --------------------------------------------------
