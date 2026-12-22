@@ -567,9 +567,11 @@ async def preview_run(
         for branch, body_ids, result_ports, tags in bodies:
             body_nodes = body_nodes_in_workflow_order(body_ids, plan.all_nodes)
             try:
-                order = body_order(body_nodes, plan.edges)
-            except ValueError:
-                continue
+                order = body_order(body_nodes, plan.edges, plan.owner_of)
+            except ValueError as exc:
+                # The run fails at this control node; a preview that left
+                # the body out would show a plan that cannot happen.
+                raise PlanError(f"The body of '{control_id}' cannot be ordered: {exc}") from exc
             if not order:
                 continue
             if branch is None:
@@ -603,7 +605,7 @@ async def preview_run(
                 ]
                 if returning:
                     break
-            sinks = body_sinks(order, plan.edges)
+            sinks = body_sinks(order, plan.edges, plan.owner_of)
             if not returning and sinks:
                 returning = [(sinks[-1], None)]
             # A last step that is bypassed and fills none of its outputs has
@@ -624,17 +626,20 @@ async def preview_run(
         # follows the try branch, as it follows every branch of a condition.
         return "output" if hands_back_nothing.get("try") else None
 
-    await plan_level(
-        plan.order,
-        plan.nodes,
-        plan.edge_map,
-        executor.workspace_dir / "runs" / run_id,
-        {},
-        {},
-        set(),
-        # What a body node hands on exists only inside its body, in the run too.
-        {source: set(ports) for source, ports in plan.inner_outputs.items()},
-    )
+    try:
+        await plan_level(
+            plan.order,
+            plan.nodes,
+            plan.edge_map,
+            executor.workspace_dir / "runs" / run_id,
+            {},
+            {},
+            set(),
+            # What a body node hands on exists only inside its body, in the run too.
+            {source: set(ports) for source, ports in plan.inner_outputs.items()},
+        )
+    except PlanError as exc:
+        return {"status": "failed", "run_id": run_id, "error": str(exc)}
 
     return {
         "status": "dry_run",

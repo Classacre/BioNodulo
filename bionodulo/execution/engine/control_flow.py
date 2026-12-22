@@ -93,7 +93,7 @@ def body_of(state: RunState, control_id: str, node_ids: set[str], branch: str | 
         edge_map = loop_body_edge_map(node_ids, plan.edges)
     else:
         edge_map = try_catch_branch_edge_map(control_id, branch, node_ids, plan.edges)
-    order = body_order(nodes, plan.edges)
+    order = body_order(nodes, plan.edges, plan.owner_of)
     returns: dict[str, list[dict[str, Any]]] = {}
     for edge in plan.edges:
         if edge_target(edge) == control_id and edge_source(edge) in nodes:
@@ -112,7 +112,7 @@ def body_of(state: RunState, control_id: str, node_ids: set[str], branch: str | 
             resume=None,
         ),
         returns=returns,
-        sinks=body_sinks(order, plan.edges),
+        sinks=body_sinks(order, plan.edges, plan.owner_of),
     )
 
 
@@ -186,6 +186,11 @@ class BodyRunner:
         works in a folder of its own under *folder*, and its events are
         named behind *segment* and carry *tags*. The nodes always run: a
         result cached for one pass is not replayed for another.
+
+        *hidden* is what the pass hands the nodes that declare it (a loop's
+        state and pass number). A region opened without it keeps what the
+        level around it hands on, so a try or catch branch inside a loop
+        pass still sees that pass's state.
         """
         state, body = self.state, self.body
         scope, prefix = self.scope, f"{self.ctx.scoped_id}@{segment}/"
@@ -218,7 +223,7 @@ class BodyRunner:
             scope=scope,
             scoped_prefix=prefix,
             event_tags=tags,
-            hidden_inputs=hidden or {},
+            hidden_inputs=state.hidden_inputs if hidden is None else hidden,
             node_records={},
         )
 

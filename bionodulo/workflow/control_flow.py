@@ -12,7 +12,7 @@ bodies from here so that they cannot disagree about them.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
@@ -45,6 +45,15 @@ class ControlBodies(NamedTuple):
         """Every node some control node runs."""
         return {node_id for body in self.bodies.values() for node_id in body}
 
+    @property
+    def owner_of(self) -> dict[str, str]:
+        """node id -> the control node whose body holds it (the first one of *bodies* for a node in two)."""
+        owner_of: dict[str, str] = {}
+        for control_id, body in self.bodies.items():
+            for node_id in body:
+                owner_of.setdefault(node_id, control_id)
+        return owner_of
+
 
 def executes_loop_body(node_class: Any) -> bool:
     return bool(getattr(node_class, "EXECUTES_LOOP_BODY", False))
@@ -65,7 +74,9 @@ def control_bodies(
     body is every node reachable from the control node's body ports. The walk
     never enters the control node itself, so a link back into it does not pull
     it into its own body, and it stops at a nested control node, which owns
-    the nodes behind it.
+    the nodes behind it. A node the walks of two nested control nodes both
+    reach (a step of an inner loop that also reads a value of the loop around
+    it) belongs to the innermost one: see :func:`innermost_bodies`.
     """
     kinds: dict[str, str] = {}
     for node_id in nodes:
@@ -99,4 +110,90 @@ def control_bodies(
                     body.add(ref.target)
                     pending.append(ref.target)
         (loops if kind == "loop" else regions)[control_id] = body
-    return ControlBodies(loop_bodies=loops, try_catch_regions=regions)
+    innermost = innermost_bodies({**loops, **regions})
+    return ControlBodies(
+        loop_bodies={control_id: innermost[control_id] for control_id in loops},
+        try_catch_regions={control_id: innermost[control_id] for control_id in regions},
+    )
+
+
+def innermost_bodies(reached: Mapping[str, set[str]]) -> dict[str, set[str]]:
+    """Give every node to the innermost control node that reaches it.
+
+    *reached* holds, per control node, the nodes found by walking on from its
+    body ports. Such a walk also finds the steps of a control node nested in
+    the body when one of them reads a value of the body around it, and those
+    steps are run by the nested node, once per pass of its own. So a control
+    node keeps what it reached except everything below a control node among
+    it: what that one reached, and what the control nodes among those
+    reached, and so on. The nested control node itself stays.
+
+    Two control nodes that are each below the other are a cycle and keep
+    what they reached, so that the cycle is still found. The result does not
+    depend on the order of *reached*: only unreduced sets are taken away.
+    """
+
+    closures: dict[str, set[str]] = {}
+
+    def below(control_id: str) -> set[str]:
+        if control_id not in closures:
+            found: set[str] = set()
+            seen = {control_id}
+            pending = [control_id]
+            while pending:
+                for member in reached[pending.pop()]:
+                    found.add(member)
+                    if member in reached and member not in seen:
+                        seen.add(member)
+                        pending.append(member)
+            closures[control_id] = found
+        return closures[control_id]
+
+    bodies: dict[str, set[str]] = {}
+    for control_id, members in reached.items():
+        nested: set[str] = set()
+        for member in members:
+            if member == control_id or member not in reached:
+                continue
+            below_member = below(member)
+            if control_id not in below_member:
+                nested |= below_member
+        bodies[control_id] = set(members) - nested
+    return bodies
+
+
+def runner_in(level: Container[str], node_id: str, owner_of: Mapping[str, str]) -> str | None:
+    """The node of *level* that runs *node_id*, however deep in its body, or None.
+
+    *owner_of* names the control node that runs a body node. The answer is
+    the first control node around *node_id* that is a node of *level*: the
+    one that has to wait for whatever *node_id* reads from that level. None
+    when no control node around it is in *level*, also when the owners go in
+    a circle.
+    """
+    seen: set[str] = set()
+    owner = owner_of.get(node_id)
+    while owner is not None and owner not in seen:
+        if owner in level:
+            return owner
+        seen.add(owner)
+        owner = owner_of.get(owner)
+    return None
+
+
+def nested_in_themselves(owner_of: Mapping[str, str]) -> set[str]:
+    """The nodes that sit, through the bodies around them, in their own body.
+
+    Two control nodes that each run the other have no node that starts them:
+    neither is ever run, and nothing in their bodies either.
+    """
+    circled: set[str] = set()
+    for node_id in owner_of:
+        seen: set[str] = set()
+        owner = owner_of.get(node_id)
+        while owner is not None and owner != node_id and owner not in seen:
+            seen.add(owner)
+            owner = owner_of.get(owner)
+        if owner == node_id:
+            circled.add(node_id)
+    return circled
