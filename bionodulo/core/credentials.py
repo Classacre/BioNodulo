@@ -764,6 +764,15 @@ def _signs_a_url(name: str) -> bool:
     return is_secret_key(name) or not _SIGNATURE_PARTS.isdisjoint(re.split(r"[-_.]", name.lower()))
 
 
+def _mask_url_password(match: re.Match[str]) -> str:
+    """Mask the password in the user info of a URL, or all of it where it is one word (a token), and nothing else."""
+    scheme, user_info, location, query = match.groups()
+    if not user_info:
+        return match.group(0)
+    name, colon, _ = user_info[:-1].partition(":")
+    return f"{scheme}{name + colon if colon else ''}{REDACTED}@{location}{query or ''}"
+
+
 def _mask_signed_url(match: re.Match[str]) -> str:
     """Mask the user info of a URL, and its whole query when a parameter signs or authorises it.
 
@@ -1079,6 +1088,15 @@ def redact_error_text(text: str) -> str:
     the failure.
     """
     return _URL_RE.sub(_mask_signed_url, _mask_secret_words(text))
+
+
+def redact_shell_text(text: str) -> str:
+    """Mask the secrets in a command written as shell text, for the preview of a run.
+
+    The rules of :func:`redact_error_text`, except that a URL keeps its user
+    name and its query: only the value after a secret's name is masked in it.
+    """
+    return _URL_RE.sub(_mask_url_password, _mask_secret_words(text))
 
 
 # A command given as an argument list is masked argument by argument, before

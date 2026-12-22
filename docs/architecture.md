@@ -617,6 +617,11 @@ readable. Masking takes time linear in the length of the text. Output
 summaries use the broader `redact_secret_text`, which also masks every URL
 query and long random-looking runs.
 
+The plan of a dry run is masked too: its parameters and inputs by name and by
+text (`redact_value_tree`), its command as an argument list or, when it is one
+string of shell text, with `redact_shell_text`, which keeps the user name and
+the query of a URL (`https://user:***@host/x?db=n`).
+
 Masking comes before quoting. A command given as an argument list is masked
 argument by argument (`redact_argument_list` in `credentials.py`), each as
 the program gets it, so a value is masked to the end of its argument
