@@ -258,7 +258,8 @@ export const canvasRunScopeAtom = atom<CanvasRunScope>({ workflow: null, editorM
 
 /**
  * The run whose node statuses the canvas paints: the newest run of the open
- * workflow. A cloud run counts when it was submitted from the unchanged open
+ * workflow, or the one at work while newer ones wait (a batch, a run queued
+ * behind another): a waiting run has nothing to paint. A cloud run counts when it was submitted from the unchanged open
  * graph; a local run when it was submitted from the open workflow (never in the
  * hosted editor, which has no local runs). A run whose workflow is unknown, or
  * another workflow's run, never replaces the open workflow's results, however
@@ -268,9 +269,12 @@ export const canvasRunScopeAtom = atom<CanvasRunScope>({ workflow: null, editorM
 export const canvasRunAtom = atom<RunRecord | null>(get => {
   const { workflow, editorMode, cloudSources } = get(canvasRunScopeAtom);
   if (!workflow) return null;
-  return get(runsAtom).find(run => run.options?.cloud === true
+  const runs = get(runsAtom);
+  const ofWorkflow = (run: RunRecord) => (run.options?.cloud === true
     ? canProjectCloudRunOntoWorkflow(run, workflow, cloudSources.get(run.run_id))
-    : !editorMode && Boolean(workflow.id) && run.workflow_id === workflow.id) ?? null;
+    : !editorMode && Boolean(workflow.id) && run.workflow_id === workflow.id);
+  const newest = runs.find(ofWorkflow) ?? null;
+  return newest?.status === 'pending' ? runs.find(run => run.status === 'running' && ofWorkflow(run)) ?? newest : newest;
 });
 
 function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {

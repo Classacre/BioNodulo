@@ -9,7 +9,7 @@ import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
 import { activeRunAtom, pickActiveRun } from '../features/runs/runProgress';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
-import { canvasRunScopeAtom, getRuns, setRuns } from '../state/runs';
+import { canvasRunAtom, canvasRunScopeAtom, getRuns, setRuns } from '../state/runs';
 import type { RunRecord, Workflow } from '../types';
 
 const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
@@ -106,6 +106,13 @@ describe('the snapshot when the page is loaded during a run', () => {
   it('picks the run that starts first among waiting ones', () => {
     send(snapshot({ pending: [entry('first', 'pending'), entry('second', 'pending')] }));
     expect(pickActiveRun(getRuns(), 'wf', new Set(['first', 'second']))?.run_id).toBe('first');
+  });
+
+  it('paints the run at work on the canvas while another run of the workflow waits', () => {
+    send(snapshot({ running: [running], pending: [entry('r2', 'pending')] }));
+    expect(store.get(canvasRunAtom)?.run_id).toBe('r1');
+    setRuns(runs => runs.map(item => (item.run_id === 'r1' ? { ...item, status: 'completed' } : item)));
+    expect(store.get(canvasRunAtom)?.run_id).toBe('r2');
   });
 
   it('leaves everything as it is for a backend without a queue', () => {
