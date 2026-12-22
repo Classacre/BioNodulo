@@ -271,7 +271,7 @@ def _dangling() -> dict[str, Any]:
 def _write_checkpoint(workspace: Path, run_id: str) -> None:
     checkpoint = workspace / "checkpoints" / "after_qc.json"
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    checkpoint.write_text("{}", encoding="utf-8")
+    checkpoint.write_text(json.dumps({"version": "1.0", "data": "qc-passed"}), encoding="utf-8")
     entry = {"checkpoint_name": "after_qc", "checkpoint_path": str(checkpoint), "run_id": run_id,
              "node_id": "qc", "node_type": "checkpoint"}
     (workspace / "checkpoints" / "checkpoint_manifest.json").write_text(
