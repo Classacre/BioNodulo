@@ -10,21 +10,11 @@ import httpx
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_ucsc_genome_browser_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_ucsc_genome_browser_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["ucsc_genome_browser"]["display_name"] == "UCSC Genome Browser"
     assert info["ucsc_genome_browser"]["category"] == "api"
@@ -49,7 +39,7 @@ def test_ucsc_genome_browser_is_registered_for_frontend_discovery() -> None:
 
 @pytest.mark.asyncio
 async def test_ucsc_requests_use_shared_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    node_class = _node_class("ucsc_genome_browser")
+    node_class = builtin_node_class("ucsc_genome_browser")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -106,7 +96,7 @@ async def test_ucsc_sequence_query_writes_fasta_and_metadata(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ucsc_genome_browser")
+    node_class = builtin_node_class("ucsc_genome_browser")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -158,7 +148,7 @@ async def test_ucsc_dna_sequence_alias_uses_sequence_endpoint(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ucsc_genome_browser")
+    node_class = builtin_node_class("ucsc_genome_browser")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -202,7 +192,7 @@ async def test_ucsc_genes_in_region_query_writes_annotation_json(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ucsc_genome_browser")
+    node_class = builtin_node_class("ucsc_genome_browser")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -264,7 +254,7 @@ async def test_ucsc_genes_in_region_accepts_current_snp_track(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ucsc_genome_browser")
+    node_class = builtin_node_class("ucsc_genome_browser")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -305,7 +295,7 @@ async def test_ucsc_tracks_query_does_not_require_coordinates(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ucsc_genome_browser")
+    node_class = builtin_node_class("ucsc_genome_browser")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -341,7 +331,7 @@ async def test_ucsc_tracks_query_does_not_require_coordinates(
 
 @pytest.mark.asyncio
 async def test_ucsc_genome_browser_rejects_invalid_inputs() -> None:
-    node_class = _node_class("ucsc_genome_browser")
+    node_class = builtin_node_class("ucsc_genome_browser")
 
     with pytest.raises(ValueError, match="Unsupported UCSC query_type"):
         await node_class().run(coordinates="chr1:1-10", genome="hg38", query_type="variants")

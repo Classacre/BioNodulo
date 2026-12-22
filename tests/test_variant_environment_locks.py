@@ -28,7 +28,7 @@ def test_variant_templates_partition_only_manta_into_a_named_environment(
     environment_id: str,
 ) -> None:
     workflow = json.loads((REPO_ROOT / "templates" / template_name).read_text(encoding="utf-8"))
-    plan = workflow_to_environment_plan(workflow, NodeRegistry())
+    plan = workflow_to_environment_plan(workflow, NodeRegistry.create_isolated())
 
     assert get_environment_plan_id(plan) == environment_id
     assert plan.environment_names == ("default", "manta")

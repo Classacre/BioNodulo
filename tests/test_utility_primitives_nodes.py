@@ -6,20 +6,11 @@ import math
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_utility_primitive_nodes_are_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_utility_primitive_nodes_are_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     expected = {
         "string_primitive": ("String", "primitive", ["STRING"], ["value"]),
@@ -47,16 +38,16 @@ def test_utility_primitive_nodes_are_registered_for_frontend_discovery() -> None
 
 @pytest.mark.asyncio
 async def test_primitive_value_nodes_return_typed_values() -> None:
-    assert await _node_class("string_primitive")().run(value=42) == ("42",)
-    assert await _node_class("integer_primitive")().run(value="12") == (12,)
-    assert await _node_class("float_primitive")().run(value="12.5") == (12.5,)
-    assert await _node_class("boolean_primitive")().run(value=True) == (True,)
-    assert await _node_class("boolean_primitive")().run(value="false") == (False,)
+    assert await builtin_node_class("string_primitive")().run(value=42) == ("42",)
+    assert await builtin_node_class("integer_primitive")().run(value="12") == (12,)
+    assert await builtin_node_class("float_primitive")().run(value="12.5") == (12.5,)
+    assert await builtin_node_class("boolean_primitive")().run(value=True) == (True,)
+    assert await builtin_node_class("boolean_primitive")().run(value="false") == (False,)
 
 
 @pytest.mark.asyncio
 async def test_math_node_performs_arithmetic_and_rejects_divide_by_zero() -> None:
-    node = _node_class("math")()
+    node = builtin_node_class("math")()
 
     assert await node.run(operation="multiply", a=3, b=2.5) == (7.5, 7)
     assert await node.run(operation="power", a=2, b=8) == (256.0, 256)
@@ -67,14 +58,14 @@ async def test_math_node_performs_arithmetic_and_rejects_divide_by_zero() -> Non
 
 @pytest.mark.asyncio
 async def test_compare_and_constants_nodes_support_workflow_thresholds() -> None:
-    assert await _node_class("compare")().run(operation=">=", a=30.0, b=20.0) == (True,)
+    assert await builtin_node_class("compare")().run(operation=">=", a=30.0, b=20.0) == (True,)
 
-    float_value, int_value, name = await _node_class("constants")().run(constant="HG38_SIZE")
+    float_value, int_value, name = await builtin_node_class("constants")().run(constant="HG38_SIZE")
     assert float_value == 3_209_286_105.0
     assert int_value == 3_209_286_105
     assert name == "HG38_SIZE"
 
-    pi_float, pi_int, pi_name = await _node_class("constants")().run(constant="PI")
+    pi_float, pi_int, pi_name = await builtin_node_class("constants")().run(constant="PI")
     assert math.isclose(pi_float, math.pi)
     assert pi_int == 3
     assert pi_name == "PI"
@@ -82,7 +73,7 @@ async def test_compare_and_constants_nodes_support_workflow_thresholds() -> None
 
 @pytest.mark.asyncio
 async def test_seed_node_supports_fixed_increment_and_random_cache_busting() -> None:
-    node_class = _node_class("seed")
+    node_class = builtin_node_class("seed")
 
     assert await node_class().run(mode="fixed", seed=2_147_483_647, increment=2) == (1,)
 
@@ -93,7 +84,7 @@ async def test_seed_node_supports_fixed_increment_and_random_cache_busting() -> 
 
 @pytest.mark.asyncio
 async def test_random_seed_alias_matches_planned_node_id() -> None:
-    node_class = _node_class("random_seed")
+    node_class = builtin_node_class("random_seed")
 
     assert await node_class().run(mode="fixed", seed=123, increment=4) == (127,)
     assert node_class.IS_CHANGED({"mode": "random", "seed": 42}) != node_class.IS_CHANGED({"mode": "random", "seed": 42})
@@ -101,7 +92,7 @@ async def test_random_seed_alias_matches_planned_node_id() -> None:
 
 @pytest.mark.asyncio
 async def test_range_list_generates_integer_ranges() -> None:
-    node = _node_class("range_list")()
+    node = builtin_node_class("range_list")()
 
     values_json, count = await node.run(start=1, stop=6, step=2)
     assert json.loads(values_json) == [1, 3, 5]

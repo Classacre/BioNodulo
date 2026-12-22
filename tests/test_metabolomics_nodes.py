@@ -13,6 +13,7 @@ from bionodulo.nodes.builtin.metabolomics_family import (
     SiriusFormulaIDNode,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 NEW_NODES = (
@@ -43,10 +44,8 @@ def test_metabolomics_nodes_have_focused_ownership_and_pinned_authorities() -> N
     assert MSDIALProcessingNode.GIT_COMMIT == "dd3a03f6fca266978211eb96aef4332744819568"
 
 
-def test_registry_exposes_native_output_contracts() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_registry_exposes_native_output_contracts(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["sirius_formula_id"]["output_name"] == ["project_space"]
     assert info["mzmine_batch_processing"]["input"]["required"]["user_file"][0] == "FILE"
@@ -64,7 +63,7 @@ def test_registry_exposes_native_output_contracts() -> None:
 
 
 def test_sirius_cli_places_options_under_their_documented_subcommands() -> None:
-    assert SiriusFormulaIDNode.render_command(
+    assert posix(SiriusFormulaIDNode.render_command(
         {
             "spectra_file": "input.ms",
             "cores": 8,
@@ -79,7 +78,7 @@ def test_sirius_cli_places_options_under_their_documented_subcommands() -> None:
             "output_name": "sample one",
             "output": "/work/sirius",
         }
-    ) == [
+    )) == [
         "sirius",
         "--input",
         "input.ms",
@@ -143,7 +142,7 @@ def test_mzmine_and_msdial_use_explicit_staged_state(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="user_file"):
         MZmineBatchProcessingNode.render_command({"batch_file": "workflow.mzbatch", "user_file": ""})
 
-    assert MSDIALProcessingNode.render_command(
+    assert posix(MSDIALProcessingNode.render_command(
         {
             "msdial_executable": "/tools/MsdialConsoleApp.exe",
             "input_dir": "/inputs",
@@ -155,7 +154,7 @@ def test_mzmine_and_msdial_use_explicit_staged_state(tmp_path: Path) -> None:
             "output_name": "dia",
             "output": "/work/msdial",
         }
-    ) == [
+    )) == [
         "mono",
         "/tools/MsdialConsoleApp.exe",
         "lcmsdia",

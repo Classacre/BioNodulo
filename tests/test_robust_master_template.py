@@ -19,8 +19,8 @@ from typing import Any
 import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.validation import validate_workflow
+from tests.support.builtin_registry import shared_builtin_registry
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 TEMPLATE_PATH = TEMPLATES / "robust_designer.json"
@@ -55,12 +55,6 @@ def _load_template() -> dict[str, Any]:
     return json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
 
 
-def _registry() -> NodeRegistry:
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return registry
-
-
 def _iter_nodes(workflow: dict[str, Any]):
     """Yield (workflow_owner_path, node) for every node incl. nested subgraphs."""
     for node in workflow.get("nodes", []):
@@ -85,8 +79,8 @@ def _failures(result: dict[str, Any]) -> str:
     )
 
 
-def test_master_template_validates_against_the_registry() -> None:
-    result = validate_workflow(_load_template(), _registry())
+def test_master_template_validates_against_theshared_builtin_registry() -> None:
+    result = validate_workflow(_load_template(), shared_builtin_registry())
     assert result.valid is True, result.errors
 
 
@@ -126,6 +120,7 @@ def _miniature(workflow: dict[str, Any], smoke_fasta: Path) -> dict[str, Any]:
     return miniature
 
 
+@pytest.mark.slow
 @pytest.mark.asyncio
 async def test_miniature_master_run_does_not_crash_on_empty_batches(tmp_path: Path) -> None:
     """The engine must survive this graph shape: loops + subgraphs + evaluators
@@ -140,7 +135,7 @@ async def test_miniature_master_run_does_not_crash_on_empty_batches(tmp_path: Pa
     )
 
     executor = WorkflowExecutor(
-        workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_registry()
+        workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=shared_builtin_registry()
     )
     result = await executor.execute(
         "mini-master", _miniature(_load_template(), smoke_fasta), force=True,

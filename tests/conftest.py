@@ -5,22 +5,31 @@ tarball is ~4 GB, so a single unguarded node execution turns a 90-second suite
 into a stalled download. `tests/test_external_binary.py` unsets this variable
 for the cases that deliberately exercise provisioning.
 
-Windows compatibility: tests that exercise POSIX-only primitives (symlinks,
-FIFOs, O_NOFOLLOW/dir_fd, process groups, POSIX path assertions) are skipped
-on Windows via a collection hook below — production code either falls back
-gracefully or explicitly refuses non-POSIX platforms, so these tests verify
-behaviour that cannot be meaningfully exercised on Windows.
+Windows compatibility: tests that need something only POSIX has (symlink
+privilege, O_NOFOLLOW/dir_fd, process groups, a POSIX shell layout) are skipped
+on Windows. The one list of them is tests/windows_skip_inventory.py; the
+collection hook below applies it by node id. Each listed test also carries the
+``posix_only`` marker on every platform, so ``pytest -m posix_only`` shows the
+set. A Windows run of the whole suite fails when an entry no longer names a
+collected test, so a renamed or deleted test cannot leave a dead entry behind.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from tests.support.skip_matching import skip_reason, stale_entries
+from tests.windows_skip_inventory import WINDOWS_SKIP_TESTS
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+# Looked up in sys.modules so that a run which never touches the registry does not import it.
+_SHARED_REGISTRY_MODULE = "tests.support.builtin_registry"
 
 
 @pytest.fixture(autouse=True)
@@ -74,70 +83,84 @@ def _isolated_state_dir(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytes
     monkeypatch.setenv("BIONODULO_STATE_DIR", str(tmp_path_factory.getbasetemp() / "bionodulo-state"))
 
 
-# ---------------------------------------------------------------------------
-# Windows skip: applied at collection time so test files stay untouched.
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def private_catalog_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Expand packed bio.tools catalogs under this test's folder.
 
-_IS_WINDOWS = sys.platform == "win32"
-
-# Entire modules whose production code path requires POSIX descriptor
-# primitives (O_NOFOLLOW, dir_fd, os.open("/", ...), start_new_session).
-_WINDOWS_SKIP_MODULES = {
-    "tests/catalog/test_outputs.py": (
-        "output-contract requires O_NOFOLLOW/dir_fd (POSIX-only)"
-    ),
-    "tests/catalog/test_ledger.py": (
-        "POSIX directory fsync + mode bits; sentencepiece optional dep"
-    ),
-}
-
-# Individual tests (module_path::test_name) that exercise POSIX-only
-# primitives or assert POSIX paths.
-_WINDOWS_SKIP_TESTS = {
-    "tests/test_workspace.py::test_cloud_directory_snapshot_rejects_symbolic_links":
-        "symlink creation requires privilege on Windows",
-    "tests/test_execution_runtime.py::test_run_subprocess_cancel_kills_process_tree":
-        "process-group kill semantics differ on Windows",
-    "tests/test_execution_runtime.py::test_executor_dry_run_preview_plans_command_outputs_and_cache":
-        "POSIX path assertion",
-    "tests/test_execution_runtime.py::test_workflow_executor_persists_artifacts_in_run_metadata":
-        "POSIX path assertion",
-    "tests/test_execution_runtime.py::test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env":
-        "asserts /opt/pixi POSIX path",
-    "tests/test_execution_runtime.py::test_command_node_rejects_missing_planned_outputs":
-        "COMMAND ['true'] not found on Windows",
-    "tests/test_external_binary.py::test_an_executable_already_on_path_is_used_as_is":
-        "shutil.which does not find extension-less scripts on Windows",
-}
-
-# Bulk inventory generated from a Windows full-suite run (see
-# tests/windows_skip_inventory.py header for the regeneration contract).
-_inv_path = Path(__file__).parent / "windows_skip_inventory.py"
-if _inv_path.is_file():
-    _spec = importlib.util.spec_from_file_location("windows_skip_inventory", _inv_path)
-    _inv = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_inv)
-    _WINDOWS_SKIP_MODULES.update(_inv.WINDOWS_SKIP_MODULES)
-    _WINDOWS_SKIP_TESTS.update(_inv.WINDOWS_SKIP_TESTS)
+    For a test that packs a catalog of its own: its expansion would otherwise
+    stay in the app's cache in the system temp directory, which the suite
+    shares on purpose so that the packaged catalog is expanded only once.
+    """
+    monkeypatch.setenv("BIONODULO_CACHE_DIR", str(tmp_path / "catalog-cache"))
 
 
-def pytest_collection_modifyitems(items: list) -> None:
-    """Skip Windows-incompatible tests without editing any test file."""
-    if not _IS_WINDOWS:
-        return
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits() -> None:
+    """Start every test with full rate-limit budgets.
 
+    The limits count per client address for the whole process, and tests that
+    mint many collaboration tokens would otherwise spend the budget of the
+    tests that run after them.
+    """
+    rate_limits = sys.modules.get("bionodulo.api.rate_limits")
+    if rate_limits is not None:
+        rate_limits.limiter.reset()
+
+
+@pytest.fixture
+def builtin_registry() -> Any:
+    """The process-wide registry with every builtin node loaded, built once.
+
+    Read it, never change it: a test that registers, unregisters or counts
+    nodes builds its own with ``NodeRegistry.create_isolated()``.
+    """
+    from tests.support.builtin_registry import shared_builtin_registry
+
+    return shared_builtin_registry()
+
+
+@pytest.fixture(autouse=True)
+def _shared_registry_is_untouched() -> Iterator[None]:
+    yield
+    shared = sys.modules.get(_SHARED_REGISTRY_MODULE)
+    changed = shared.changes_to_shared_registry() if shared is not None else None
+    if changed:
+        pytest.fail(
+            f"this test changed the shared builtin registry ({changed}); use NodeRegistry.create_isolated() "
+            "for a test that registers, unregisters or clears nodes",
+            pytrace=False,
+        )
+
+
+def _collected_whole_suite(config: pytest.Config) -> bool:
+    """Whether this run collected every test under tests/, with nothing selected out."""
+    options = config.option
+    selected_out = (options.keyword, options.markexpr, options.deselect, options.ignore, options.ignore_glob)
+    if any(selected_out) or getattr(options, "lf", False):
+        return False
+    starts = {_REPO_ROOT, _REPO_ROOT / "tests"}
+    return all(Path(str(arg).split("::", 1)[0]).resolve() in starts for arg in config.args)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Mark the POSIX-only tests, and skip them on Windows.
+
+    It runs before ``-m`` deselects, so that ``-m posix_only`` finds them.
+    """
+    on_windows = sys.platform == "win32"
     for item in items:
-        # Normalise the path separator for matching
-        path = str(item.fspath).replace("\\", "/")
-        # Try both forward-slash and the module path relative to repo root
-        for module_path, reason in _WINDOWS_SKIP_MODULES.items():
-            if path.endswith(module_path.replace("tests/", "tests/")):
-                item.add_marker(pytest.mark.skip(reason=reason))
-                break
-        else:
-            # Check individual test-level skips
-            for test_id, reason in _WINDOWS_SKIP_TESTS.items():
-                module, test_name = test_id.split("::", 1)
-                if path.endswith(module) and item.name == test_name:
-                    item.add_marker(pytest.mark.skip(reason=reason))
-                    break
+        reason = skip_reason(item.nodeid, WINDOWS_SKIP_TESTS)
+        if reason is None:
+            continue
+        item.add_marker(pytest.mark.posix_only)
+        if on_windows:
+            item.add_marker(pytest.mark.skip(reason=reason))
+
+    if on_windows and _collected_whole_suite(config):
+        stale = stale_entries(WINDOWS_SKIP_TESTS, (item.nodeid for item in items))
+        if stale:
+            raise pytest.UsageError(
+                "tests/windows_skip_inventory.py names tests that no longer exist; remove or rename:\n  "
+                + "\n  ".join(stale)
+            )

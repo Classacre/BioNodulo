@@ -535,6 +535,7 @@ def test_the_corpus_is_generated_from_every_kind_of_word() -> None:
         assert word in corpus, word
 
 
+@pytest.mark.slow
 def test_every_name_the_tip_rule_masks_the_current_rule_masks() -> None:
     """The property: no name the branch tip masked is shown now, except under a written exemption."""
     lost, _gained = _differences()

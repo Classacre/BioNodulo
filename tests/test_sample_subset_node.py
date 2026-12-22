@@ -6,14 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -26,10 +19,8 @@ def _read_lines(path: str | Path) -> list[str]:
     return Path(path).read_text(encoding="utf-8").splitlines()
 
 
-def test_sample_subset_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_sample_subset_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["sample_subset"]["display_name"] == "Sample Subset"
     assert info["sample_subset"]["category"] == "data_transform"
@@ -53,7 +44,7 @@ async def test_sample_subset_random_tsv_is_deterministic_and_preserves_header(tm
         encoding="utf-8",
     )
 
-    node_class = _node_class("sample_subset")
+    node_class = builtin_node_class("sample_subset")
     first = await node_class().run(
         file=str(table),
         n=3,
@@ -81,7 +72,7 @@ async def test_sample_subset_first_n_fasta_records(tmp_path: Path) -> None:
     fasta = tmp_path / "reads.fa"
     fasta.write_text(">r1\nAAAA\n>r2\nCCCC\n>r3\nGGGG\n", encoding="utf-8")
 
-    result = await _node_class("sample_subset")().run(
+    result = await builtin_node_class("sample_subset")().run(
         file=str(fasta),
         n=2,
         mode="first_n",
@@ -103,7 +94,7 @@ async def test_sample_subset_first_n_fastq_records(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    result = await _node_class("sample_subset")().run(
+    result = await builtin_node_class("sample_subset")().run(
         file=str(fastq),
         n=2,
         mode="first_n",
@@ -130,7 +121,7 @@ async def test_sample_subset_every_nth_fasta_records(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    result = await _node_class("sample_subset")().run(
+    result = await builtin_node_class("sample_subset")().run(
         file=str(fasta),
         n=99,
         mode="every_nth",
@@ -157,7 +148,7 @@ async def test_sample_subset_stratified_table_sampling_and_output_type(tmp_path:
         encoding="utf-8",
     )
 
-    result = await _node_class("sample_subset")().run(
+    result = await builtin_node_class("sample_subset")().run(
         file=str(table),
         n=4,
         mode="stratified",

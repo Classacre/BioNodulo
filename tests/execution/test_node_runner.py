@@ -15,6 +15,7 @@ from bionodulo.execution.engine.node_policy import node_cache_key
 from bionodulo.execution.engine.node_runner import run_one_node
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
+from tests.support.builtin_registry import builtin_node_class
 
 
 class Echo:
@@ -345,16 +346,6 @@ async def test_a_replayed_node_shows_the_previews_it_registered_when_it_ran(tmp_
     assert registered(third) == []
 
 
-def _merge_class() -> type:
-    from bionodulo.nodes.registry import NodeRegistry
-
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    merge = registry.get("merge")
-    assert merge is not None
-    return merge
-
-
 def _into_a_merge(*, a: dict[str, Any], b: dict[str, Any], setting_edge: bool) -> dict[str, Any]:
     """``a`` and ``b`` into a Merge whose strategy can come from a step of its own."""
     edges = [
@@ -381,7 +372,7 @@ def _into_a_merge(*, a: dict[str, Any], b: dict[str, Any], setting_edge: bool) -
 async def test_a_merge_without_data_does_not_run_on_a_setting_that_is_connected(
     tmp_path: Path, setting_edge: bool
 ) -> None:
-    Registry.CLASSES["merge"] = _merge_class()
+    Registry.CLASSES["merge"] = builtin_node_class("merge")
     muted = {"muted": True}
     Echo.calls = []
 
@@ -399,7 +390,7 @@ async def test_a_merge_without_data_does_not_run_on_a_setting_that_is_connected(
 
 @pytest.mark.asyncio
 async def test_a_merge_still_runs_on_the_data_that_arrived(tmp_path: Path) -> None:
-    Registry.CLASSES["merge"] = _merge_class()
+    Registry.CLASSES["merge"] = builtin_node_class("merge")
     Echo.calls = []
 
     result, _events = await _run(_executor(tmp_path), _into_a_merge(a={"muted": True}, b={}, setting_edge=True))

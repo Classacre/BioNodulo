@@ -1,4 +1,8 @@
-"""Opt-in app queue proof for one source-derived, digest-locked OCI CWL node."""
+"""Opt-in app queue proof for one source-derived, digest-locked OCI CWL node.
+
+Needs Linux Docker and BIONODULO_OCI_E2E_CATALOG (a 16-spec catalog),
+BIONODULO_OCI_E2E_RUNTIME, BIONODULO_OCI_E2E_FIXTURE and BIONODULO_OCI_E2E_EVIDENCE.
+"""
 
 from __future__ import annotations
 
@@ -15,10 +19,10 @@ from bionodulo.nodes.registry import NodeRegistry
 from scripts.oci_twobit_oracle import decode_twobit
 
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
     not os.environ.get("BIONODULO_OCI_E2E_CATALOG"),
     reason="explicit OCI app catalog and audit runtime are required",
-)
+)]
 
 
 def test_oci_app_discovery_readiness_queue_publication_and_crate(tmp_path: Path, monkeypatch) -> None:

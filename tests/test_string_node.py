@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
 
 
 INTERACTION_TSV = (
@@ -30,16 +30,8 @@ MAPPING_TSV = (
 )
 
 
-def _node() -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node = registry.get("string_db")
-    assert node is not None
-    return node
-
-
 def test_string_node_is_version_pinned_and_preserves_template_ports() -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
     assert node.__module__ == "bionodulo.nodes.builtin.string_db_family.network"
     assert node.VERSION == "12.0"
@@ -68,7 +60,7 @@ def test_string_node_is_version_pinned_and_preserves_template_ports() -> None:
 
 @pytest.mark.asyncio
 async def test_string_transport_posts_to_stable_address(monkeypatch: pytest.MonkeyPatch) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -115,7 +107,7 @@ def test_string_all_query_modes_use_documented_post_bodies(
     expected_endpoint: str,
     expected_extra: dict[str, Any],
 ) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
     endpoint, body = module._request_contract(
         identifiers=["TP53", "MDM2"],
@@ -140,7 +132,7 @@ async def test_string_network_uses_documented_text_parameters(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
     calls: list[tuple[str, dict[str, Any]]] = []
     response = INTERACTION_TSV
@@ -180,7 +172,7 @@ async def test_string_network_uses_documented_text_parameters(
 
 @pytest.mark.asyncio
 async def test_string_preserves_zero_required_score(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
 
     async def fake_text(endpoint: str, data: dict[str, Any]) -> str:
@@ -200,7 +192,7 @@ async def test_string_reads_template_table_and_rejects_removed_image_mode(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
     table = tmp_path / "genes.tsv"
     table.write_text("gene\tpadj\nTP53\t0.01\nMDM2\t0.02\n", encoding="utf-8")
@@ -231,7 +223,7 @@ async def test_string_reads_template_table_and_rejects_removed_image_mode(
     ],
 )
 def test_string_parser_accepts_documented_query_specific_headers(query_type: str, response: str) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
     assert len(module._parse_tsv(response, query_type)) == 1
 
@@ -249,7 +241,7 @@ def test_string_parser_accepts_documented_query_specific_headers(query_type: str
     ],
 )
 def test_string_parser_rejects_empty_error_and_malformed_success_bodies(response: str, message: str) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
     with pytest.raises(RuntimeError, match=message):
         module._parse_tsv(response, "network")
@@ -257,7 +249,7 @@ def test_string_parser_rejects_empty_error_and_malformed_success_bodies(response
 
 @pytest.mark.asyncio
 async def test_string_transport_reports_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    node = _node()
+    node = builtin_node_class("string_db")
     module = importlib.import_module(node.__module__)
 
     class FakeClient:

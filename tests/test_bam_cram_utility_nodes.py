@@ -10,20 +10,12 @@ from bionodulo.nodes.builtin.bam_cram_utils_family.cramino import CraminoNode
 from bionodulo.nodes.builtin.bam_cram_utils_family.diff import BamUtilDiffNode
 from bionodulo.nodes.registry import NodeRegistry
 from scripts.gen_node_index import build_index
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_bam_cram_utility_nodes_expose_bionodulo_builtin_metadata() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_bam_cram_utility_nodes_expose_bionodulo_builtin_metadata(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     expected = {
         "cramino": {
@@ -96,9 +88,9 @@ def test_bam_cram_utility_ids_have_focused_source_pinned_owners() -> None:
 
 
 def test_cramino_renders_optional_qc_outputs(tmp_path: Path) -> None:
-    node_class = _node_class("cramino")
+    node_class = builtin_node_class("cramino")
 
-    assert node_class.render_command(
+    assert posix(node_class.render_command(
         {
             "input_file": "reads.cram",
             "reference": "ref.fa",
@@ -114,7 +106,7 @@ def test_cramino_renders_optional_qc_outputs(tmp_path: Path) -> None:
             "scaled": True,
             "output": "/work/cramino",
         }
-    ) == [
+    )) == [
         "cramino",
         "reads.cram",
         "--threads",
@@ -151,9 +143,9 @@ def test_cramino_renders_optional_qc_outputs(tmp_path: Path) -> None:
 
 
 def test_bamutil_clip_overlap_renders_transform_command_and_outputs(tmp_path: Path) -> None:
-    node_class = _node_class("bamutil_clip_overlap")
+    node_class = builtin_node_class("bamutil_clip_overlap")
 
-    assert node_class.render_command(
+    assert posix(node_class.render_command(
         {
             "input": "aligned.bam",
             "storeOrig": "OC",
@@ -169,7 +161,7 @@ def test_bamutil_clip_overlap_renders_transform_command_and_outputs(tmp_path: Pa
             "params": True,
             "output": "/work/bamutil_clip_overlap",
         }
-    ) == [
+    )) == [
         "bam",
         "clipOverlap",
         "--in",
@@ -205,9 +197,9 @@ def test_bamutil_clip_overlap_renders_transform_command_and_outputs(tmp_path: Pa
 
 
 def test_bamutil_diff_renders_selective_sam_diff_command_and_outputs(tmp_path: Path) -> None:
-    node_class = _node_class("bamutil_diff")
+    node_class = builtin_node_class("bamutil_diff")
 
-    assert node_class.render_command(
+    assert posix(node_class.render_command(
         {
             "in1": "before.sam",
             "in2": "after.sam",
@@ -224,7 +216,7 @@ def test_bamutil_diff_renders_selective_sam_diff_command_and_outputs(tmp_path: P
             "output_as": "diff.sam",
             "output": "/work/bamutil_diff",
         }
-    ) == [
+    )) == [
         "bam",
         "diff",
         "--in1",

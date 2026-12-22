@@ -10,14 +10,8 @@ import pytest
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.asyncio_helpers import assert_loop_not_blocked
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _select_mocked_aws_cli(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -32,11 +26,8 @@ def _select_mocked_aws_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(s3_download.shutil, "which", fixture_aws)
 
 
-def test_s3_nodes_are_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_s3_nodes_are_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["s3_upload"]["display_name"] == "S3 Upload"
     assert info["s3_upload"]["category"] == "storage"
@@ -54,7 +45,7 @@ def test_s3_nodes_are_registered_for_frontend_discovery() -> None:
 
 
 def test_s3_upload_renders_aws_cli_command_preview(tmp_path: Path) -> None:
-    node_class = _node_class("s3_upload")
+    node_class = builtin_node_class("s3_upload")
     local_file = tmp_path / "results.vcf.gz"
     local_file.write_text("vcf", encoding="utf-8")
 
@@ -88,7 +79,7 @@ def test_s3_upload_renders_aws_cli_command_preview(tmp_path: Path) -> None:
 
 
 def test_s3_download_renders_aws_cli_command_preview(tmp_path: Path) -> None:
-    node_class = _node_class("s3_download")
+    node_class = builtin_node_class("s3_download")
     destination = tmp_path / "results.vcf.gz"
 
     command = node_class.render_command(
@@ -118,7 +109,7 @@ def test_s3_download_renders_aws_cli_command_preview(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_s3_upload_executes_aws_cli_and_writes_metadata(tmp_path: Path) -> None:
-    node_class = _node_class("s3_upload")
+    node_class = builtin_node_class("s3_upload")
     local_file = tmp_path / "summary.tsv"
     local_file.write_text("sample\treads\nS1\t10\n", encoding="utf-8")
     commands: list[dict[str, Any]] = []
@@ -186,7 +177,7 @@ async def test_s3_download_executes_aws_cli_and_writes_metadata(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("s3_download")
+    node_class = builtin_node_class("s3_download")
     destination = (tmp_path / "s3_download" / "downloads" / "summary.tsv").resolve()
     commands: list[dict[str, Any]] = []
 
@@ -200,7 +191,7 @@ async def test_s3_download_executes_aws_cli_and_writes_metadata(
         commands.append({"cmd": list(cmd), "cwd": cwd})
         transfer_path = Path(cmd[4])
         transfer_path.parent.mkdir(parents=True, exist_ok=True)
-        transfer_path.write_text("sample\treads\nS1\t10\n", encoding="utf-8")
+        transfer_path.write_bytes(b"sample\treads\nS1\t10\n")
         return {"returncode": 0, "stdout": "download complete\n", "stderr": ""}
 
     context = SimpleNamespace(node_dir=tmp_path, run_command=fake_run_command)
@@ -256,7 +247,7 @@ async def test_s3_download_executes_aws_cli_and_writes_metadata(
 
 
 def test_s3_upload_validates_required_inputs(tmp_path: Path) -> None:
-    node_class = _node_class("s3_upload")
+    node_class = builtin_node_class("s3_upload")
 
     assert node_class.VALIDATE_INPUTS({"local_path": "", "bucket": "bucket", "key": "key"}) == (
         "S3 Upload requires local_path"
@@ -276,7 +267,7 @@ def test_s3_upload_validates_required_inputs(tmp_path: Path) -> None:
 
 
 def test_s3_download_validates_required_inputs() -> None:
-    node_class = _node_class("s3_download")
+    node_class = builtin_node_class("s3_download")
 
     assert node_class.VALIDATE_INPUTS({"bucket": "", "key": "key", "local_path": "out.txt"}) == (
         "S3 Download requires bucket"
@@ -291,7 +282,7 @@ def test_s3_download_validates_required_inputs() -> None:
 
 @pytest.mark.parametrize("node_id", ["s3_upload", "s3_download"])
 def test_s3_nodes_reject_non_transfer_extra_args(node_id: str, tmp_path: Path) -> None:
-    node_class = _node_class(node_id)
+    node_class = builtin_node_class(node_id)
     local_path = tmp_path / "input.txt"
     local_path.write_text("data", encoding="utf-8")
     inputs = {
@@ -310,7 +301,7 @@ async def test_s3_download_never_accepts_a_stale_destination(
     tmp_path: Path,
 ) -> None:
     _select_mocked_aws_cli(monkeypatch)
-    node = _node_class("s3_download")()
+    node = builtin_node_class("s3_download")()
     destination = tmp_path / "s3_download" / "result.txt"
     destination.parent.mkdir(parents=True)
     destination.write_text("stale", encoding="utf-8")
@@ -340,7 +331,7 @@ async def test_s3_upload_fails_closed_without_a_runner_returncode(tmp_path: Path
         return {"stdout": "", "stderr": ""}
 
     with pytest.raises(RuntimeError, match="did not report an integer return code"):
-        await _node_class("s3_upload")().run(
+        await builtin_node_class("s3_upload")().run(
             local_path=str(local_path),
             bucket="bucket",
             key="input.txt",
@@ -362,7 +353,7 @@ async def test_s3_download_resolves_relative_paths_against_the_node_directory(
         Path(cmd[4]).write_text("fresh", encoding="utf-8")
         return {"returncode": 0, "stdout": "", "stderr": ""}
 
-    result = await _node_class("s3_download")().run(
+    result = await builtin_node_class("s3_download")().run(
         bucket="bucket",
         key="result.txt",
         local_path="downloads/result.txt",
@@ -375,18 +366,15 @@ async def test_s3_download_resolves_relative_paths_against_the_node_directory(
     assert commands[0][4] == str(expected.with_name(".result.txt.bionodulo-part"))
 
 
-def test_s3_environment_metadata_is_declared() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
+def test_s3_environment_metadata_is_declared(builtin_registry: NodeRegistry) -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["aws"] == "awscli"
     assert PACKAGE_MIN_VERSIONS["awscli"] == "2.36.2"
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "upload", "type": "s3_upload"}]}, registry).all_packages) == ["awscli"]
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "download", "type": "s3_download"}]}, registry).all_packages) == ["awscli"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "upload", "type": "s3_upload"}]}, builtin_registry).all_packages) == ["awscli"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "download", "type": "s3_download"}]}, builtin_registry).all_packages) == ["awscli"]
 
 
 def test_s3_download_anonymous_adds_no_sign_request(tmp_path: Path) -> None:
-    node_class = _node_class("s3_download")
+    node_class = builtin_node_class("s3_download")
     destination = tmp_path / "sgnex_run1.pod5"
 
     command = node_class.render_command(
@@ -453,7 +441,7 @@ async def test_s3_download_anonymous_https_fallback_without_aws_cli(
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
 
-    node_class = _node_class("s3_download")
+    node_class = builtin_node_class("s3_download")
     destination = tmp_path / "s3_download" / "out" / "sample.pod5"
     context = SimpleNamespace(node_dir=tmp_path, run_command=None)
 
@@ -521,7 +509,7 @@ async def test_s3_download_anonymous_large_object_uses_parallel_ranges(
 
     destination = tmp_path / "s3_download" / "big.pod5"
     context = SimpleNamespace(node_dir=tmp_path, run_command=None)
-    result = await _node_class("s3_download")().run(
+    result = await builtin_node_class("s3_download")().run(
         bucket="sg-nex-data",
         key="data/run1.pod5",
         local_path="big.pod5",
@@ -542,45 +530,32 @@ def test_s3_download_offloads_blocking_fetch_from_event_loop(monkeypatch, tmp_pa
     """The starvation fix: s3_download's run() is async, but the whole HTTP
     fetch (HEAD + ranged streams + reassembly) used to execute inline, parking
     the server's event loop for the entire transfer (hours on a 467 GB
-    object). The fetch now runs via asyncio.to_thread; a heartbeat coroutine
-    must keep ticking while a download is in flight."""
+    object). The fetch now runs via asyncio.to_thread; the loop must keep
+    serving while a download is in flight."""
     import asyncio
-    import time
     from types import SimpleNamespace
 
     import bionodulo.nodes.builtin.cloud_storage_family.s3_download as mod
 
-    ticks: list[float] = []
-
-    def slow_fetch(cls_self, url, transfer_path):
-        time.sleep(0.6)  # stands in for the blocking transfer
-        transfer_path.write_bytes(b"data")
-
     async def scenario():
+        loop = asyncio.get_running_loop()
+
+        def blocking_fetch(cls_self, url, transfer_path):
+            assert_loop_not_blocked(loop)  # stands in for the blocking transfer
+            transfer_path.write_bytes(b"data")
+
         node = mod.S3DownloadNode()
         ctx = SimpleNamespace(node_dir=str(tmp_path))
-        monkeypatch.setattr(mod.S3DownloadNode, "_fetch_https_anonymous", slow_fetch)
+        monkeypatch.setattr(mod.S3DownloadNode, "_fetch_https_anonymous", blocking_fetch)
         monkeypatch.setattr(mod.shutil, "which", lambda _: None)  # force HTTPS path
 
-        async def heartbeat():
-            for _ in range(6):
-                ticks.append(asyncio.get_running_loop().time())
-                await asyncio.sleep(0.05)
-
-        hb = asyncio.create_task(heartbeat())
-        result = await node.run(
+        return await node.run(
             context=ctx,
             bucket="example-bucket",
             key="some/object.pod5",
             local_path="out.pod5",
         )
-        await hb
-        return result
 
     out = asyncio.run(scenario())
     assert str(out["outputs"]["local_path"]).endswith("out.pod5")
     assert (tmp_path / "s3_download" / "out.pod5").read_bytes() == b"data"
-    # The heartbeat progressed DURING the blocking fetch rather than bunching
-    # up after it completed.
-    assert len(ticks) >= 4
-    assert ticks[-1] - ticks[0] >= 0.15

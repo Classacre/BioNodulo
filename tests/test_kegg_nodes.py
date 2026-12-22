@@ -11,19 +11,11 @@ from typing import Any
 import httpx
 import pytest
 
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node() -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node = registry.get("kegg_pathway")
-    assert node is not None
-    return node
+from tests.support.builtin_registry import builtin_node_class
 
 
 def test_kegg_node_is_focused_rate_limited_and_has_no_hidden_image_mode() -> None:
-    node = _node()
+    node = builtin_node_class("kegg_pathway")
     module = importlib.import_module(node.__module__)
     assert node.__module__ == "bionodulo.nodes.builtin.kegg_family.pathway"
     assert node.VERSION == "KEGG REST 2026-07-20 contract snapshot"
@@ -77,14 +69,14 @@ def test_kegg_query_modes_use_documented_resources(
     expected_resource: str,
     expected_query: str,
 ) -> None:
-    node = _node()
+    node = builtin_node_class("kegg_pathway")
     module = importlib.import_module(node.__module__)
     assert module._resource_for(query, query_type, "hsa") == (expected_resource, expected_query)
 
 
 @pytest.mark.asyncio
 async def test_kegg_transport_uses_bounded_cached_get(monkeypatch: pytest.MonkeyPatch) -> None:
-    node = _node()
+    node = builtin_node_class("kegg_pathway")
     module = importlib.import_module(node.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -117,7 +109,7 @@ async def test_kegg_pathway_genes_uses_documented_link_resource(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node()
+    node = builtin_node_class("kegg_pathway")
     module = importlib.import_module(node.__module__)
     calls: list[str] = []
 
@@ -148,7 +140,7 @@ async def test_kegg_flat_file_outputs_are_deterministic(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node()
+    node = builtin_node_class("kegg_pathway")
     module = importlib.import_module(node.__module__)
     response = "ENTRY       hsa04110\nNAME        Cell cycle - Homo sapiens\nCLASS       Cellular Processes\n///\n"
 
@@ -177,6 +169,6 @@ async def test_kegg_flat_file_outputs_are_deterministic(
 
 @pytest.mark.asyncio
 async def test_kegg_rejects_empty_non_list_query() -> None:
-    node = _node()
+    node = builtin_node_class("kegg_pathway")
     with pytest.raises(ValueError, match="non-empty query"):
         await node().run(query="", query_type="pathway_info")

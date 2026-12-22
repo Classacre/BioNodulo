@@ -24,6 +24,9 @@ from bionodulo.nodes.registry_catalog import (
     registry_execution_blockers,
 )
 
+# The catalogs packed here are test data: keep their expansions out of the shared cache.
+pytestmark = pytest.mark.usefixtures("private_catalog_cache")
+
 
 def _snapshot(tmp_path: Path, records: list[dict]) -> tuple[Path, Path]:
     content = b"".join(json.dumps(item, ensure_ascii=False).encode() + b"\n" for item in records)

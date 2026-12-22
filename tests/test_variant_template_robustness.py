@@ -34,7 +34,7 @@ def _has_edge(workflow: dict[str, Any], source: str, source_output: str, target:
 
 
 @pytest.mark.asyncio
-async def test_variant_template_dry_run_preserves_retry_bam_sidecar_pair(tmp_path: Path) -> None:
+async def test_variant_template_dry_run_preserves_retry_bam_sidecar_pair(tmp_path: Path, builtin_registry: NodeRegistry) -> None:
     """The retry policy must not invent a new BAM basename in the plan.
 
     GATK receives the BAM through ``retry.passthrough`` while its BAI is wired
@@ -42,12 +42,10 @@ async def test_variant_template_dry_run_preserves_retry_bam_sidecar_pair(tmp_pat
     unchanged at runtime, so a dry run must model that same identity or GATK's
     explicit colocated-index validation rejects an otherwise valid template.
     """
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
     executor = WorkflowExecutor(
         workspace_dir=tmp_path,
         cache_dir=tmp_path / "cache",
-        registry=registry,
+        registry=builtin_registry,
     )
 
     preview = await executor.dry_run(
