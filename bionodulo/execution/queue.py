@@ -22,6 +22,7 @@ from typing import Any, Callable, Literal
 
 from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.checkpoints import CheckpointManifest
+from bionodulo.execution.engine.plan import ExecutionPlan, PlanError, build_execution_plan
 from bionodulo.execution.events import (
     NODE_BYPASS,
     NODE_CACHE_HIT,
@@ -42,7 +43,7 @@ from bionodulo.execution.events import (
 )
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.run_store import TERMINAL_STATUSES, RunStore
-from bionodulo.workflow.graph import edge_source, edge_target, topological_sort
+from bionodulo.workflow.graph import edge_source, edge_target, reachable, topological_sort
 from bionodulo.workflow.ui_nodes import is_ui_only
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
@@ -98,6 +99,81 @@ def node_failure_reason(node_id: str, error: Any) -> str:
 
 def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
+# What a step that needs no further run is recorded with.
+FINISHED_NODE_STATUSES = frozenset({"completed", "cached", "resumed", "muted", "bypassed"})
+
+
+def recorded_node_statuses(result: Any) -> dict[str, str]:
+    """The status a run's result keeps for each step; empty for a run that recorded none.
+
+    ``node_results`` is read first: a muted, bypassed or skipped step is
+    stored only there, not in the run's metadata.
+    """
+    if not isinstance(result, dict):
+        return {}
+    metadata = result.get("metadata")
+    statuses: dict[str, str] = {}
+    for nodes in (result.get("node_results"), metadata.get("nodes") if isinstance(metadata, dict) else None):
+        for node_id, info in (nodes.items() if isinstance(nodes, dict) else ()):
+            if isinstance(info, dict) and info.get("status"):
+                statuses.setdefault(str(node_id), str(info["status"]))
+    return statuses
+
+
+def _plan_for_resume(registry: Any, workflow: Any, options: dict[str, Any]) -> ExecutionPlan | None:
+    """The plan of a stored run, or None when it has none.
+
+    A stored workflow may be too broken to read. That is for the check before
+    the run (:func:`validate_for_run`) to say, so it is no error here.
+    """
+    try:
+        return build_execution_plan(workflow, options, registry)
+    except PlanError:
+        return None
+    except Exception:
+        logger.warning("A stored run could not be planned", exc_info=True)
+        return None
+
+
+def covering_checkpoint(
+    registry: Any,
+    workflow: dict[str, Any],
+    options: dict[str, Any],
+    recorded: dict[str, str],
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """The first of *candidates* a repeat of a run can resume from without losing a step, or None.
+
+    A resumed run restores the checkpoint's step and executes what depends on it
+    and what those read. The steps it does not execute, the checkpoint's own
+    included, must have finished, by the statuses *recorded* for the run that is
+    repeated: a step can write its checkpoint and then fail its output check. A
+    step without a recorded status counts as finished only when it is the
+    checkpoint's own or one the checkpoint was written after. A checkpoint the
+    plan refuses (inside a loop body or a subgraph, outside the targeted part,
+    its file gone) is passed over.
+
+    Reads the checkpoint files and may import node modules: call it off the
+    event loop.
+    """
+    base = {key: value for key, value in options.items() if key != "resume_checkpoint"}
+    full = _plan_for_resume(registry, workflow, base)
+    if full is None:
+        return None
+    for candidate in candidates:
+        resumed = _plan_for_resume(registry, workflow, {**base, "resume_checkpoint": candidate})
+        if resumed is None or resumed.resume is None:
+            continue
+        restored = resumed.resume.node_id
+        behind = reachable({restored}, full.upstream_of)
+        if all(
+            recorded[node_id] in FINISHED_NODE_STATUSES if node_id in recorded else node_id in behind
+            for node_id in (set(full.nodes) - set(resumed.nodes)) | {restored}
+        ):
+            return dict(candidate)
+    return None
 
 
 class RunStatus(str, Enum):
@@ -413,8 +489,9 @@ class RunQueue:
         the ``max_history`` runs that finished last are loaded back into
         history, in the order they finished, so the UI keeps showing them (older ones stay in the store and are
         read on demand). With ``execution.on_interrupt == "auto_resume"`` (see
-        docs/decisions/0001) interrupted runs that have a locatable checkpoint
-        are resubmitted with ``resume_checkpoint`` set and metadata tagged
+        docs/decisions/0001) interrupted runs that have a checkpoint covering
+        their unfinished steps (:func:`covering_checkpoint`) are resubmitted
+        with ``resume_checkpoint`` set and metadata tagged
         ``resumed_after_interrupt``; runs that were still pending are re-enqueued
         instead of only becoming history. A run the check of ``POST /api/runs``
         refuses is neither: it stays in history as interrupted, with the reasons
@@ -465,12 +542,22 @@ class RunQueue:
             # ``interrupted`` rows stay manual so restarts cannot loop.
             if not auto_resume or run_id not in orphan_ids:
                 continue
-            checkpoint = CheckpointManifest(self.executor.workspace_dir).latest_for_run(run_id)
-            if checkpoint is None:
+            candidates = CheckpointManifest(self.executor.workspace_dir).for_run(run_id)
+            if not candidates:
                 continue
+            checkpoint = covering_checkpoint(
+                getattr(self.executor, "registry", None),
+                req.workflow,
+                req.options,
+                recorded_node_statuses(req.result),
+                candidates,
+            )
             options = dict(req.options)
-            options["resume_checkpoint"] = checkpoint
-            if self._recovery_refused(req, options):
+            if checkpoint is not None:
+                options["resume_checkpoint"] = checkpoint
+            # Asked without a covering checkpoint too: the reasons a stored
+            # workflow is refused are kept with the run either way.
+            if self._recovery_refused(req, options) or checkpoint is None:
                 continue
             resume_id = f"{run_id}_resume_{uuid.uuid4().hex[:6]}"
             metadata = dict(req.metadata)
@@ -706,6 +793,39 @@ class RunQueue:
         self._emit_queue()
         return snapshot
 
+    def _retry_checkpoint(
+        self,
+        run_id: str,
+        workflow: dict[str, Any],
+        options: dict[str, Any],
+        inherited: Any,
+        recorded: dict[str, str] | None,
+    ) -> dict[str, Any] | None:
+        """The checkpoint a retry of *run_id* resumes from, or None to start from the beginning.
+
+        *inherited* is the one the run itself resumed from: that resume is
+        repeated as long as it can be planned. Otherwise the run's own
+        checkpoints are looked at when it failed; *recorded* is then what it
+        recorded for its steps, and None for a run that did not fail.
+        Blocking: call it from a worker thread.
+        """
+        registry = getattr(self.executor, "registry", None)
+        if isinstance(inherited, dict) and inherited:
+            if _plan_for_resume(registry, workflow, {**options, "resume_checkpoint": inherited}) is not None:
+                return inherited
+        candidates: list[dict[str, Any]] = []
+        checkpoint: dict[str, Any] | None = None
+        if recorded is not None:
+            candidates = CheckpointManifest(self.executor.workspace_dir).for_run(run_id)
+        if recorded is not None and candidates:
+            checkpoint = covering_checkpoint(registry, workflow, options, recorded, candidates)
+        if checkpoint is None and (inherited or candidates):
+            logger.info(
+                "Retry of %s starts from the beginning: no checkpoint of it covers the steps that have to run again",
+                run_id,
+            )
+        return checkpoint
+
     async def retry(
         self, run_id: str, new_run_id: str | None = None, client_session_id: str | None = None
     ) -> str:
@@ -717,6 +837,11 @@ class RunQueue:
         The stored workflow passes the check of ``POST /api/runs`` first: a run
         stored by an older version may not; then :class:`RunRefusedError` is
         raised and nothing is queued.
+
+        A run that was itself resumed is resumed from the same checkpoint
+        again. A failed run is resumed from its newest checkpoint that covers
+        every step which has to run again; without one the new run starts from
+        the beginning, and finished steps replay from the cache.
         """
         async with self._lock:
             original = self._find(run_id)
@@ -731,8 +856,17 @@ class RunQueue:
             metadata = copy.deepcopy(original.metadata)
             force_nodes = set(original.force_nodes)
             force = original.force
-            status = original.status
+            failed = original.status is RunStatus.FAILED
+            recorded = recorded_node_statuses(original.result)
 
+        inherited = options.pop("resume_checkpoint", None)
+        metadata.pop("resume_checkpoint", None)
+        checkpoint = await asyncio.to_thread(
+            self._retry_checkpoint, run_id, workflow, options, inherited, recorded if failed else None
+        )
+        if checkpoint is not None:
+            options["resume_checkpoint"] = checkpoint
+            metadata["resume_checkpoint"] = checkpoint
         refusal = await asyncio.to_thread(self._refusal, workflow, options)
         if refusal is not None:
             raise RunRefusedError(refusal)
@@ -741,11 +875,6 @@ class RunQueue:
         metadata.pop("client_session_id", None)
         if client_session_id:
             metadata["client_session_id"] = client_session_id
-        if status is RunStatus.FAILED and not options.get("resume_checkpoint"):
-            resume_checkpoint = CheckpointManifest(self.executor.workspace_dir).latest_for_run(run_id)
-            if resume_checkpoint is not None:
-                options["resume_checkpoint"] = resume_checkpoint
-                metadata["resume_checkpoint"] = resume_checkpoint
         rid = new_run_id or f"{run_id}_retry_{uuid.uuid4().hex[:6]}"
         return await self.submit(
             workflow=workflow,

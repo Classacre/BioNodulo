@@ -386,6 +386,11 @@ async def apply_inline_output_validations(
     if not rules:
         return outputs
 
+    if ctx.registry is not None:
+        # The registry imports node modules under its lock. Importing the
+        # family here first could meet another thread half way through it. When
+        # the lookup finds nothing, the import below raises the real error.
+        await asyncio.to_thread(ctx.registry.get, "data_validator")
     try:
         from bionodulo.nodes.builtin.workflow_enhancement import DataValidatorNode
     except Exception as exc:  # pragma: no cover - import failure is environment-specific
@@ -449,19 +454,20 @@ async def process_node(state: RunState, index: int, node_id: str) -> str:
 
     This is what the scheduler calls per node: ``"stop"`` ends the
     dispatching of further nodes, ``"done"`` lets the nodes behind this one
-    start.
+    start. An error in any stage after the gate, a check that fails on a
+    result replayed from the cache included, is a failure of this node.
     """
     node = state.plan.nodes[node_id]
     step = NodeStep(node_id=node_id, node=node, node_type=node.get("type", "unknown"))
     outcome = gate_node(state, step, index)
     if outcome is None:
-        outcome = await prepare_node(state, step)
-    if outcome is None and step.marker is not None:
-        outcome = await replay_cache_hit(state, step, step.marker)
-    if outcome is None:
         try:
-            await finish_node(state, step, await run_node(state, step))
-            outcome = NodeOutcome.DONE
+            outcome = await prepare_node(state, step)
+            if outcome is None and step.marker is not None:
+                outcome = await replay_cache_hit(state, step, step.marker)
+            if outcome is None:
+                await finish_node(state, step, await run_node(state, step))
+                outcome = NodeOutcome.DONE
         except NodeCancelledError:
             outcome = cancel_node(state, step)
         except Exception as exc:
