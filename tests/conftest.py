@@ -10,8 +10,9 @@ privilege, O_NOFOLLOW/dir_fd, process groups, a POSIX shell layout) are skipped
 on Windows. The one list of them is tests/windows_skip_inventory.py; the
 collection hook below applies it by node id. Each listed test also carries the
 ``posix_only`` marker on every platform, so ``pytest -m posix_only`` shows the
-set. A Windows run of the whole suite fails when an entry no longer names a
-collected test, so a renamed or deleted test cannot leave a dead entry behind.
+set. tests/test_skip_inventory.py fails a Windows run of the whole suite when an
+entry no longer names a collected test, so a renamed or deleted test cannot
+leave a dead entry behind.
 """
 
 from __future__ import annotations
@@ -24,10 +25,9 @@ from typing import Any
 
 import pytest
 
-from tests.support.skip_matching import skip_reason, stale_entries
+from tests.support.skip_matching import skip_reason
 from tests.windows_skip_inventory import WINDOWS_SKIP_TESTS
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 # Looked up in sys.modules so that a run which never touches the registry does not import it.
 _SHARED_REGISTRY_MODULE = "tests.support.builtin_registry"
 
@@ -132,35 +132,16 @@ def _shared_registry_is_untouched() -> Iterator[None]:
         )
 
 
-def _collected_whole_suite(config: pytest.Config) -> bool:
-    """Whether this run collected every test under tests/, with nothing selected out."""
-    options = config.option
-    selected_out = (options.keyword, options.markexpr, options.deselect, options.ignore, options.ignore_glob)
-    if any(selected_out) or getattr(options, "lf", False):
-        return False
-    starts = {_REPO_ROOT, _REPO_ROOT / "tests"}
-    return all(Path(str(arg).split("::", 1)[0]).resolve() in starts for arg in config.args)
-
-
 @pytest.hookimpl(tryfirst=True)
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Mark the POSIX-only tests, and skip them on Windows.
 
     It runs before ``-m`` deselects, so that ``-m posix_only`` finds them.
     """
-    on_windows = sys.platform == "win32"
     for item in items:
         reason = skip_reason(item.nodeid, WINDOWS_SKIP_TESTS)
         if reason is None:
             continue
         item.add_marker(pytest.mark.posix_only)
-        if on_windows:
+        if sys.platform == "win32":
             item.add_marker(pytest.mark.skip(reason=reason))
-
-    if on_windows and _collected_whole_suite(config):
-        stale = stale_entries(WINDOWS_SKIP_TESTS, (item.nodeid for item in items))
-        if stale:
-            raise pytest.UsageError(
-                "tests/windows_skip_inventory.py names tests that no longer exist; remove or rename:\n  "
-                + "\n  ".join(stale)
-            )
