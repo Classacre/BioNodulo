@@ -9,6 +9,7 @@ import i18n, { setLanguage } from '../i18n';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import { setSetting } from '../settings/store';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode } from '../types';
+import { isDrawingOnly } from '../utils/drawingOnly';
 import { getVisibleInputSpecs } from '../utils/nodeInputVisibility';
 import { NODE_FIELDS_PAD, NODE_HEADER_H, NODE_PIN_H, isInlineFileValueSpec, isInteractiveWidgetSpec } from '../utils/nodeLayout';
 import { resolveNodeOutputs } from '../utils/nodeOutputs';
@@ -261,7 +262,7 @@ describe('the places of the rows', () => {
     for (const [name, workflow] of templates) {
       for (const item of workflow.nodes) {
         const meta = catalogue[item.type] ?? item.node_info ?? null;
-        if (!meta || item.ui?.height || item.ui?.collapsed || ['note', 'reroute', 'group'].includes(item.type)) continue;
+        if (!meta || item.ui?.height || item.ui?.collapsed || isDrawingOnly(item)) continue;
         const linked = workflow.edges.filter(link => link.to.node === item.id).map(link => link.to.input);
         const { inputs, outputs, fields } = nodeBodyRows(item, meta, linked, catalogue);
         const rows = Math.max(inputs.length, outputs.length) * NODE_PIN_H + fields.reduce((sum, row) => sum + row.height, 0);

@@ -13,6 +13,7 @@
 import i18n from '../i18n';
 import { getSetting } from '../settings/store';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
+import { isDrawingOnly } from './drawingOnly';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
   NODE_FIELD_ROW_H, NODE_HEADER_H, NODE_LINKED_ROW_H, NODE_PIN_H, NODE_TEXT_BOX_TEXT_W, NODE_TEXT_LINE_H, NODE_WIDTH,
@@ -75,7 +76,7 @@ const NO_ROWS: BodyRows = { inputs: [], outputs: [], fields: [] };
  * metadata; of a node the user made shorter, those that fit.
  */
 export function nodeBodyRows(node: WorkflowNode, meta: NodeMetadata | null, linked: readonly string[], objectInfo: ObjectInfo = {}): BodyRows {
-  if (!meta || meta.visual_only || node.ui?.collapsed || ['note', 'reroute', 'group'].includes(node.type)) return NO_ROWS;
+  if (!meta || meta.visual_only || node.ui?.collapsed || isDrawingOnly(node)) return NO_ROWS;
   const params = node.params || {};
   const portRows = (ports: ReadonlyArray<readonly [key: string, label: string]>) => ports.map(([key, label], index) => (
     { key, label, top: NODE_HEADER_H + 2 + index * NODE_PIN_H, height: NODE_PIN_H }));
