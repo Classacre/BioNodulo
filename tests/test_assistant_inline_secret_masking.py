@@ -219,11 +219,31 @@ def test_the_tree_rule_keeps_keys_other_values_and_schemas() -> None:
     assert value["url"] == URL
 
 
-def test_json_nested_deeper_than_python_can_walk_is_masked_as_text() -> None:
-    for depth in (400, 5_000, 200_000):
-        text = "[" * depth + f'"password={BODY_PASSWORD}"' + "]" * depth
-        assert BODY_PASSWORD not in redact_value_text(text)
-        assert BODY_PASSWORD not in json.dumps(tool_result_for_model("read_run_logs", {"r": text}, _context(_workflow(x=text))))
+def _texts_inside_texts(count: int) -> str:
+    text = f"password={BODY_PASSWORD}"
+    for _ in range(count):
+        text = "[" * 99 + json.dumps(text) + "]" * 99
+    return text
+
+
+def _nested(depth: int) -> str:
+    return "[" * depth + f'"password={BODY_PASSWORD}"' + "]" * depth
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    *(pytest.param(name, _nested(depth), id=f"{name}, {depth} levels")
+      for name in ("x", "headers") for depth in (100, 101, 400, 1_000, 2_000, 5_000)),
+    pytest.param("x", _nested(200_000), id="x, 200000 levels"),
+    *(pytest.param(name, _texts_inside_texts(10), id=f"{name}, 10 texts of 99 levels inside each other")
+      for name in ("x", "headers")),
+])
+def test_json_nested_deeper_than_python_can_walk_is_masked_as_text(name: str, text: str) -> None:
+    assert BODY_PASSWORD not in redact_value_text(text)
+    ctx = _context(_workflow(body="{}", **{name: text}))
+    answer = {"r": text, "log": f"the server refused {BODY_PASSWORD}"}
+    read = tool_result_for_model("read_run_logs", answer, ctx)
+    assert BODY_PASSWORD not in json.dumps(read)
+    assert read["log"] == "the server refused ***"
 
 
 @pytest.mark.parametrize(("original", "pieces"), [
@@ -275,6 +295,66 @@ def test_a_json_body_written_with_one_member_changed_keeps_the_masked_password()
     ctx = _context()
     assert _write(ctx, "fetch", body=json.dumps({"password": REDACTED, "user": "bob"}))["status"] == "ok"
     assert json.loads(_params(ctx.workflow, "fetch")["body"]) == {"password": BODY_PASSWORD, "user": "bob"}
+
+
+HOST_A = {"host": "a.org", "password": "HOSTA-0123456789"}
+HOST_B = {"host": "b.org", "password": "HOSTB-0123456789"}
+READ_A, READ_B = ({**host, "password": REDACTED} for host in (HOST_A, HOST_B))
+NEW_HOST = {"host": "c.org"}
+PAIR_A = {"name": "api_key", "value": "HOSTA-0123456789"}
+PAIR_B = {"name": "db_password", "value": "HOSTB-0123456789"}
+
+
+@pytest.mark.parametrize(("stored", "changed"), [
+    pytest.param([HOST_A, HOST_B], [READ_B], id="first entry removed"),
+    pytest.param([HOST_A, HOST_B], [READ_B, READ_A], id="entries reversed"),
+    pytest.param([HOST_A, HOST_B], [NEW_HOST, READ_A, READ_B], id="entry inserted in front"),
+    pytest.param([HOST_A, HOST_B], [{**READ_A, "host": "c.org"}, READ_B], id="entry changed around its mask"),
+    pytest.param({"hosts": [HOST_A, HOST_B]}, {"hosts": [READ_B]}, id="first entry of a list inside removed"),
+    pytest.param([{"password": "A-1"}, {"password": "B-2"}], [{"password": REDACTED}], id="one of two that read the same"),
+    pytest.param([{"id": "x", **HOST_A}, {"id": "x", **HOST_B}], [{"id": "x", **READ_B}], id="one of two with the same id"),
+    pytest.param([{"id": "x", **HOST_A}], [{"id": "y", **READ_A}], id="entry with a new id"),
+    pytest.param([{"id": "x", "type": "ftp", **HOST_A}], [{"id": "x", "type": "ssh", **READ_A}], id="entry with a new type"),
+    pytest.param([PAIR_A, PAIR_B], [{"name": "api_token", "value": REDACTED}, PAIR_B], id="pair renamed in a list"),
+    pytest.param(PAIR_A, {"name": "api_token", "value": REDACTED}, id="pair renamed"),
+    pytest.param(["--token", "A-0123456789", "--password", "B-0123456789"],
+                 ["--password", REDACTED, "--token", REDACTED], id="options of a command swapped"),
+    pytest.param({"password": BODY_PASSWORD, "user": "ada"}, {"passwd": REDACTED, "user": "ada"}, id="masked key renamed"),
+    pytest.param({"password": BODY_PASSWORD, "login": {}}, {"login": {"password": REDACTED}}, id="masked key moved"),
+    pytest.param({"login": {"password": BODY_PASSWORD}}, {"password": REDACTED}, id="masked key moved out"),
+    pytest.param({"password": "", "token": BODY_PASSWORD}, {"password": REDACTED, "token": REDACTED}, id="mask over an empty value"),
+    pytest.param([HOST_A], HOST_A | {"password": REDACTED}, id="list made an object"),
+    pytest.param({"inner": json.dumps([HOST_A, HOST_B])}, {"inner": json.dumps([READ_B])}, id="JSON text inside the JSON text"),
+])
+def test_a_json_text_whose_mask_has_no_certain_value_is_refused_and_changes_nothing(stored: Any, changed: Any) -> None:
+    ctx = _context(_workflow(body=json.dumps(stored)))
+    before = json.loads(json.dumps(ctx.workflow))
+    answer = _write(ctx, "fetch", body=json.dumps(changed), method="PUT")
+    assert answer["status"] == "error" and "'body'" in answer["error"]
+    assert "0123456789" not in answer["error"]
+    assert ctx.workflow == before
+
+
+@pytest.mark.parametrize(("stored", "changed", "expected"), [
+    pytest.param([HOST_A, HOST_B], [READ_A, READ_B, NEW_HOST], [HOST_A, HOST_B, NEW_HOST], id="entry added at the end"),
+    pytest.param([HOST_A, HOST_B], [READ_A], [HOST_A], id="last entry removed"),
+    pytest.param([HOST_A, HOST_B], [NEW_HOST, READ_B], [NEW_HOST, HOST_B], id="entry without a mask replaced"),
+    pytest.param([{"id": "a", **HOST_A}, {"id": "b", **HOST_B}],
+                 [{"id": "b", **READ_B, "port": 1}, {"id": "a", **READ_A}],
+                 [{"id": "b", **HOST_B, "port": 1}, {"id": "a", **HOST_A}], id="entries with an id moved and changed"),
+    pytest.param([PAIR_A, PAIR_B], [{**PAIR_B, "value": REDACTED}], [PAIR_B], id="first pair removed"),
+    pytest.param({"hosts": [HOST_A, HOST_B], "n": 1}, {"hosts": [READ_A, READ_B], "n": 2},
+                 {"hosts": [HOST_A, HOST_B], "n": 2}, id="member next to the list changed"),
+    pytest.param({"inner": json.dumps(HOST_A), "n": 1}, {"inner": json.dumps(READ_A), "n": 2},
+                 {"inner": json.dumps(HOST_A), "n": 2}, id="member next to a JSON text changed"),
+    pytest.param([HOST_A, HOST_B], [HOST_B], [HOST_B], id="new credentials given in clear"),
+])
+def test_a_json_text_whose_masks_are_certain_keeps_each_credential_with_its_owner(
+    stored: Any, changed: Any, expected: Any,
+) -> None:
+    ctx = _context(_workflow(body=json.dumps(stored)))
+    assert _write(ctx, "fetch", body=json.dumps(changed))["status"] == "ok"
+    assert json.loads(_params(ctx.workflow, "fetch")["body"]) == expected
 
 
 @pytest.mark.parametrize(("node_id", "params", "named"), [

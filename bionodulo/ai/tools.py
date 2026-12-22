@@ -31,6 +31,7 @@ from bionodulo.core.credentials import (
     is_pass_name,
     is_secret_key,
     masked_pieces,
+    parse_json_container,
     redact_error_text,
     redact_tree,
     redact_value_text,
@@ -352,12 +353,13 @@ def _collect_masked_values(original: Any, masked: Any, found: set[str]) -> None:
             # Hidden whole by its name: the credential inside it is one too.
             found.add(original)
             masked = redact_value_text(original)
+        members, hidden = parse_json_container(original), parse_json_container(masked)
         try:
-            members, hidden = json.loads(original), json.loads(masked)
-        except (ValueError, RecursionError):
-            found |= masked_pieces(original, masked)
-        else:
-            _collect_masked_values(members, hidden, found)
+            if members is not None and hidden is not None:
+                return _collect_masked_values(members, hidden, found)
+        except RecursionError:
+            pass  # JSON texts inside JSON texts: this one is read as plain text.
+        found |= masked_pieces(original, masked)
 
 
 def _hide_values(value: Any, secrets: set[str]) -> Any:
