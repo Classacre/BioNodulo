@@ -12,13 +12,19 @@ See the [client guide](https://docs.bionodulo.com/mcp/clients) for ChatGPT, Clau
 
 ## Local desktop connection
 
-The Python package in this directory provides a local MCP server for desktop tools such as node inspection, local queue status, and local runs. It talks to a BioNodulo desktop backend on the same computer (default `http://127.0.0.1:8765`). A local Claude Desktop `.mcpb` extension can be built with:
+The Python package in this directory provides a local MCP server for desktop tools such as node inspection, local queue status, and local runs. It talks to a BioNodulo desktop backend on the same computer and finds it on each use, in this order:
+
+1. `BIONODULO_DESKTOP_URL`, when set (it must be an `http` loopback address).
+2. The running desktop app: it writes `backend.json` into its data folder (`%APPDATA%\com.bionodulo.desktop` on Windows, `~/Library/Application Support/com.bionodulo.desktop` on macOS, `$XDG_DATA_HOME/com.bionodulo.desktop` or `~/.local/share/com.bionodulo.desktop` on Linux) while its backend runs. The address in it is used only when it is a loopback address and `/api/health` answers there within 1.5 seconds, so a file left behind by a crashed app is ignored. `BIONODULO_DESKTOP_DISCOVERY_FILE` names another file.
+3. `http://127.0.0.1:8765`, the address of a development backend started with `python main.py --dev --port 8765`.
+
+`desktop_status` reports the address in use and which of the three found it. A local Claude Desktop `.mcpb` extension can be built with:
 
 ```bash
 python mcp/scripts/build_native_plugins.py
 ```
 
-The [Claude Desktop extension download](https://github.com/Classacre/BioNodulo/releases/download/plugin-v0.1.0/bionodulo-desktop-0.1.0.mcpb) is the release build. Install it in Claude Desktop **Settings → Extensions**. It exposes only the local `desktop_*` tools; use the remote connector for cloud data. The portable plugin [release ZIP](https://github.com/Classacre/BioNodulo/releases/download/plugin-v0.1.0/bionodulo-plugin-0.1.0.zip) contains the cloud integration for supported plugin hosts. Sources live in `integrations/bionodulo/`; repository marketplace catalogs are under `.agents/plugins/` and `.claude-plugin/`.
+The [Claude Desktop extension download](https://github.com/Classacre/BioNodulo/releases/download/plugin-v0.1.2/bionodulo-desktop-0.1.1.mcpb) is the release build. Install it in Claude Desktop **Settings → Extensions**. It exposes only the local `desktop_*` tools and finds the running desktop app as above; use the remote connector for cloud data. The portable plugin [release ZIP](https://github.com/Classacre/BioNodulo/releases/download/plugin-v0.1.2/bionodulo-plugin-0.1.2.zip) contains the cloud integration for supported plugin hosts. Sources live in `integrations/bionodulo/`; repository marketplace catalogs are under `.agents/plugins/` and `.claude-plugin/`.
 
 For source development, install this Python package with `uv sync` from the `mcp/` directory and use `uv run bionodulo-mcp` for stdio. The desktop app must be running for `desktop_*` tools to work.
 
@@ -26,6 +32,6 @@ For source development, install this Python package with `uv sync` from the `mcp
 
 The legacy Python server can also call BioNodulo cloud APIs. Its `CLERK_SECRET_KEY` plus `BIONODULO_USER_EMAIL` or `BIONODULO_USER_ID` flow uses a **backend administrator secret** to mint session tokens. It is an advanced server-operator path, not user connection setup. Keep that secret in trusted server infrastructure; never put it in AI client configuration, an extension bundle, or documentation examples for end users. A fixed `BIONODULO_AUTH_TOKEN` is short-lived and likewise unsuitable as a general connection method.
 
-For developer reference, the package supports `BIONODULO_API_URL`, `BIONODULO_DESKTOP_URL`, `BIONODULO_DESKTOP`, and `BIONODULO_TEAM_ID`. Its optional HTTP transport can be protected with `BIONODULO_MCP_TOKEN`, but that legacy transport does not replace the public account-based OAuth endpoint above. The legacy package also includes cloud tools, three `bionodulo://` resources, and guided prompts; see its source modules for exact capabilities.
+For developer reference, the package supports `BIONODULO_API_URL`, `BIONODULO_DESKTOP_URL`, `BIONODULO_DESKTOP_DISCOVERY_FILE`, `BIONODULO_DESKTOP`, `BIONODULO_CLOUD`, and `BIONODULO_TEAM_ID` (`0`, `false`, `no` and `off`, in any case, turn a switch off). Its optional HTTP transport can be protected with `BIONODULO_MCP_TOKEN`, but that legacy transport does not replace the public account-based OAuth endpoint above. The legacy package also includes cloud tools, three `bionodulo://` resources, and guided prompts; see its source modules for exact capabilities.
 
 No live client or desktop operation is implied by building the package or installing a connector. Verify the connection and requested tools in the AI client after setup.

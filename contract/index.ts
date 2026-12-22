@@ -390,7 +390,6 @@ export interface EditorRoute {
 /** Every route of the shared editor; a route not listed is refused (403). The first row that matches a request decides. */
 export const EDITOR_SURFACE = [
   { "method": "GET", "path": "/", "match": "exact", "anonymous": false, "mcp_scope": null },
-  { "method": "GET", "path": "/assets", "match": "prefix", "anonymous": false, "mcp_scope": null },
   { "method": "GET", "path": "/api/health", "match": "exact", "anonymous": false, "mcp_scope": "bionodulo:read" },
   { "method": "GET", "path": "/api/config", "match": "exact", "anonymous": true, "mcp_scope": null },
   { "method": "GET", "path": "/api/ai/skills", "match": "exact", "anonymous": false, "mcp_scope": null },
@@ -997,6 +996,12 @@ export interface ApiEnvelope<T> {
   success: boolean;
   data?: T | null;
   error?: string | null;
+  /** A failure's machine-readable reason, when the route names one. */
+  code?: string | null;
+  /** A failure's structured detail (POST /api/runs: the preflight verdict). */
+  details?: unknown;
+  /** A body that failed its schema: one entry per problem (400 only). */
+  issues?: Record<string, unknown>[] | null;
 }
 
 /** The team a website request acts for. */
@@ -1081,7 +1086,7 @@ export interface ComputeSize {
 
 /** The machine a cloud run asks for (POST /api/billing/estimate takes it as its body). */
 export interface RunCompute {
-  /** A named profile; "small" when nothing is given. */
+  /** "gpu" for an A10 worker; a retired CPU name runs as a fixed size (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64, large 16/128, xlarge 32/256, extreme 64/1024. With no name and no size, the size of small. */
   resourceProfile?: string | null;
   compute?: ComputeSize | null;
   /** Same as compute.vcpu (the GPU profile's sizing). */
@@ -1105,7 +1110,7 @@ export interface RunInputs {
 
 /** Body of POST /api/runs. */
 export interface RunSubmit {
-  /** A named profile; "small" when nothing is given. */
+  /** "gpu" for an A10 worker; a retired CPU name runs as a fixed size (vCPU / GB RAM): micro 1/4, small 2/16, medium 8/64, large 16/128, xlarge 32/256, extreme 64/1024. With no name and no size, the size of small. */
   resourceProfile?: string | null;
   compute?: ComputeSize | null;
   /** Same as compute.vcpu (the GPU profile's sizing). */
@@ -1199,6 +1204,10 @@ export interface RunOutputs {
 /** Answer of GET /api/runs/{id}/events?after_seq=N&limit=K, in seq order. */
 export interface RunEventPage {
   events: RunEvent[];
+  /** The after_seq that continues after this page. */
+  nextAfterSeq?: number | null;
+  /** True when a stored event follows this page: continue from nextAfterSeq. */
+  truncated?: boolean | null;
 }
 
 /** A stored file of the team: an upload or a run output. */
@@ -1220,6 +1229,12 @@ export interface CloudFilePage {
   success: boolean;
   data?: CloudFile[] | null;
   error?: string | null;
+  /** A failure's machine-readable reason, when the route names one. */
+  code?: string | null;
+  /** A failure's structured detail (POST /api/runs: the preflight verdict). */
+  details?: unknown;
+  /** A body that failed its schema: one entry per problem (400 only). */
+  issues?: Record<string, unknown>[] | null;
   truncated?: boolean | null;
   nextCursor?: string | null;
 }
@@ -1243,6 +1258,11 @@ export interface UploadKey {
   key: string;
 }
 
+/** Body and answer of POST /api/files/verify: the body names upload keys; the answer holds those of them that are verified uploads of the team the caller may run, in the order asked. */
+export interface UploadKeyList {
+  keys: string[];
+}
+
 /** The team's credit balance (GET /api/billing/credits, answered bare). */
 export interface Credits {
   remaining: number;
@@ -1262,6 +1282,28 @@ export interface ComputeCaps {
   allowedProfiles: string[];
 }
 
+/** What a GPU worker costs on top of its machine, and the sizes it may have. */
+export interface GpuRates {
+  creditPerSecondPerGpu: number;
+  minVcpu: number;
+  maxVcpu: number;
+  minRamGb: number;
+  maxRamGb: number;
+  maxGpuCount: number;
+}
+
+/**
+ * The rates every price is computed from.
+ *
+ * A machine costs max(vCPU * creditPerVcpuSecond, GB * creditPerGbSecond)
+ * credits per second; a GPU worker adds gpu.creditPerSecondPerGpu per GPU.
+ */
+export interface ComputeRates {
+  creditPerVcpuSecond: number;
+  creditPerGbSecond: number;
+  gpu: GpuRates;
+}
+
 /** What a machine costs and whether the plan allows it (POST /api/billing/estimate, answered bare). */
 export interface ComputeEstimate {
   allowed: boolean;
@@ -1273,6 +1315,7 @@ export interface ComputeEstimate {
   creditPerSecond?: number | null;
   caps?: ComputeCaps | null;
   plan?: string | null;
+  rates?: ComputeRates | null;
 }
 
 /** Body of POST /api/collab/token. A guest may leave it out. */
@@ -1376,6 +1419,7 @@ export interface CloudApi {
   "GET /api/files": { request: never; response: CloudFilePage };
   "POST /api/files/presign": { request: PresignRequest; response: ApiEnvelope<PresignResponse> };
   "POST /api/files/complete": { request: UploadKey; response: ApiEnvelope<UploadKey> };
+  "POST /api/files/verify": { request: UploadKeyList; response: ApiEnvelope<UploadKeyList> };
   "POST /api/collab/token": { request: CollabTokenRequest; response: ApiEnvelope<CollabToken> };
   "POST /api/collab/join": { request: CollabJoinRequest; response: ApiEnvelope<CollabJoin> };
 }

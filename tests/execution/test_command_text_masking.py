@@ -23,6 +23,7 @@ import pytest
 
 from bionodulo.core.credentials import redact_argument_list, redact_error_text
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
+from bionodulo.execution.posix_shell import posix_shell_program
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
 from bionodulo.execution.subprocess_runner import (
@@ -725,8 +726,9 @@ async def test_a_shell_command_wrapped_for_an_environment_is_masked_before_it_is
         await _context(tmp_path, events, FAILING_PREFIX).run_command(command)
 
     starting = next(event["message"] for event in events if event["message"].startswith("[subprocess] Starting:"))
+    shell = shlex.quote(posix_shell_program())
     for text in (starting, str(raised.value)):
-        assert "-- bash -c \"curl -sS -u 'alice:***' --password '***' --token '***' https://x.org/a\"" in text
+        assert f"-- {shell} -c \"curl -sS -u 'alice:***' --password '***' --token '***' https://x.org/a\"" in text
         assert [piece for secret in secrets for piece in _pieces(secret) if piece in text] == []
 
 

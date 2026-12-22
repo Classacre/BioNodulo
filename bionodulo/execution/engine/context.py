@@ -13,6 +13,7 @@ from bionodulo.core.credentials import (
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, missing_environment_reason
 from bionodulo.execution.errors import NodeError
 from bionodulo.execution.events import LOG, PREVIEW
+from bionodulo.execution.posix_shell import posix_shell_program, posix_shell_script
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
 
 
@@ -87,6 +88,8 @@ class ExecutionContext:
     def _wrap_with_env_prefix(
         cmd: str | list[str],
         env_prefix: list[str],
+        *,
+        shell: str = "bash",
     ) -> str | list[str]:
         """Run ``cmd`` under ``env_prefix`` without letting it escape.
 
@@ -110,11 +113,14 @@ class ExecutionContext:
         on Windows is cmd.exe: cmd.exe does not read single quotes, so the
         quoted pixi path was no program name and an "&" inside the command
         ended the line there.
+
+        ``shell`` is the POSIX shell program (``posix_shell_program()``: the
+        full path of Git Bash on Windows, where a bare ``bash`` starts WSL).
         """
         if not env_prefix:
             return cmd
         if isinstance(cmd, str):
-            return [*env_prefix, "bash", "-c", cmd]
+            return [*env_prefix, shell, "-c", cmd]
         return env_prefix + list(cmd)
 
     async def run_command(
@@ -148,12 +154,18 @@ class ExecutionContext:
         if stderr_path is None:
             stderr_path = self.node_dir / "stderr.log"
 
-        wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(cmd, self.env_prefix)
-        # A shell command wrapped for an environment is shown as one quoted
-        # argument of "bash -c". Its secrets are masked before that quoting, which
-        # would hide them from the mask (-u 'a:b c' reads -u '"'"'a:b c'"'"').
         if self.env_prefix and isinstance(cmd, str):
-            shown_cmd = display_command([*self.env_prefix, "bash", "-c", shown_cmd or cmd])
+            shell = posix_shell_program()
+            wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(
+                posix_shell_script(cmd), self.env_prefix, shell=shell
+            )
+            # A shell command wrapped for an environment is shown as one quoted
+            # argument of "<shell> -c", without the PATH line in front of it. Its
+            # secrets are masked before that quoting, which would hide them from
+            # the mask (-u 'a:b c' reads -u '"'"'a:b c'"'"').
+            shown_cmd = display_command([*self.env_prefix, shell, "-c", shown_cmd or cmd])
+        else:
+            wrapped_cmd = self._wrap_with_env_prefix(cmd, self.env_prefix)
 
         return await run_subprocess(
             cmd=wrapped_cmd,

@@ -17,6 +17,7 @@ import type {
   RunSubmitted,
   RunSummary,
   UploadKey,
+  UploadKeyList,
   WorkflowRow,
   WorkflowSaved,
   WorkflowSummary,
@@ -28,7 +29,6 @@ import {
   getCloudRunForPolling,
   getCollabClientToken,
   getCurrentUser,
-  listCloudFiles,
   listCloudRunSummaries,
   listCloudWorkflows,
   presignCloudUpload,
@@ -38,6 +38,7 @@ import {
   workflowDefinition,
 } from '../api/website';
 import { finishUpload } from '../api/cloudFiles';
+import { listCloudFiles, verifyCloudUploads } from '../api/cloudFileList';
 import { joinCloudInvite, renewGuestRoom } from '../collab/cloudInvite';
 import { stableJson } from '../features/workflow/openWorkflow';
 
@@ -83,7 +84,7 @@ describe('the editor reads the website as the contract describes it', () => {
   it('reads the team\'s files, a page at a time', async () => {
     const page = fixture<CloudFilePage>('CloudFilePage');
     website(page);
-    await expect(listCloudFiles()).resolves.toEqual(page.data);
+    await expect(listCloudFiles()).resolves.toEqual({ files: page.data, truncated: page.truncated });
   });
 
   it('reads the signed-in account, the credit balance answered bare, and the workflow list', async () => {
@@ -146,6 +147,13 @@ describe('the editor reads the website as the contract describes it', () => {
     const requests = website(envelope(key));
     await expect(finishUpload(key.key)).resolves.toEqual(key);
     expect(requests.sent()[0]).toEqual({ url: '/api/files/complete', method: 'POST', body: key });
+  });
+
+  it('checks a run\'s uploads by key', async () => {
+    const verified = fixture<UploadKeyList>('UploadKeyList');
+    const requests = website(envelope(verified));
+    await expect(verifyCloudUploads(verified.keys)).resolves.toEqual(new Set(verified.keys));
+    expect(requests.sent()).toEqual([{ url: '/api/files/verify', method: 'POST', body: verified }]);
   });
 
   it('takes a room token, and a guest\'s invitation and renewal credential', async () => {

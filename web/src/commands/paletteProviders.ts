@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { TFunction } from 'i18next';
 import { logError } from '../state/logging';
+import { notifyCodeLoadFailure } from '../utils/codeLoadNotice';
 import type { CommandContext } from './context';
 
 /** A palette row that is not a command: it exists only as a search result. */
@@ -83,11 +84,12 @@ export function searchPaletteProvider(
   }
 }
 
-/** Run a row the way commands run: a failure is logged, not thrown at the caller. */
+/** Run a row the way commands run: a failure is logged, not thrown at the caller; code that could not load is said. */
 export async function runPaletteRow(provider: PaletteProvider, row: PaletteRow): Promise<void> {
   try {
     await row.run();
   } catch (err) {
     logError(`palette.provider.${provider.id}`, err);
+    notifyCodeLoadFailure(err);
   }
 }

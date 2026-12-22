@@ -20,6 +20,11 @@ let activeRuntime: McpCloudRuntime | undefined;
 export function getMcpRuntime(): McpCloudRuntime | undefined { return activeRuntime; }
 export function installMcpRuntime(runtime: McpCloudRuntime | undefined): void { activeRuntime = runtime; }
 
+/** A non-empty string, else undefined. */
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined;
+}
+
 function apiPath(path: string): string {
   if (!path.startsWith('/') || path.startsWith('//') || /[\\#]/.test(path)
     || [...path].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
@@ -98,10 +103,15 @@ export class McpCloudRuntime {
     if (selection !== this.teamSelection || this.runPending) throw new Error('The cloud destination changed while connecting. Try opening the team again.');
     this.scopeEpoch += 1;
     this.teamId = team.id;
+    // The account is the website's /api/me answer: with its Clerk ids the
+    // editor needs no second read of it.
     const config: CloudConfig = {
       editorMode: true,
-      user: { id: account.id, name: String(account.name || account.email || account.id), email: String(account.email || '') },
-      team: { id: team.id, name: String(team.name || team.id) },
+      user: {
+        id: account.id, name: String(account.name || account.email || account.id), email: String(account.email || ''),
+        clerkUserId: text(account.clerkUserId),
+      },
+      team: { id: team.id, name: String(team.name || team.id), clerkOrgId: text(team.clerkOrgId) },
       accountUrl: 'https://bionodulo.com',
       clerkPublishableKey: null, oauth: null,
     };
