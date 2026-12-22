@@ -20,8 +20,8 @@ export function isRebuilt(previous: Pick<Workflow, 'nodes'>, next: Pick<Workflow
   return stayed.length < next.nodes.length * FAMILIAR_SHARE;
 }
 
-/** Frames `next` when it is the workflow on screen and is rebuilt. */
+/** Frames `next` when it is the workflow on screen and is rebuilt; the canvas may show it already. */
 export function frameIfRebuilt(previous: Workflow, next: Workflow): void {
   const ctx = getCommandContext();
-  if (next.id && ctx?.activeWorkflowId === next.id && isRebuilt(previous, next)) ctx.canvas?.frameWorkflow(next.id);
+  if (next.id && ctx?.activeWorkflowId === next.id && isRebuilt(previous, next)) ctx.canvas?.frameWorkflow(next.id, previous.nodes);
 }

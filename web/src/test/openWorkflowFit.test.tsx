@@ -164,6 +164,18 @@ describe('framing a workflow when it is opened', () => {
     await waitFor(() => expectFramed(canvasRef, imported.nodes));
   });
 
+  it('frames the replaced content also when it is asked for after the canvas shows it', async () => {
+    const canvasRef = createRef<WorkflowCanvasRef>();
+    const view = render(canvas(first, canvasRef));
+    await flush();
+    const before = camera(canvasRef);
+    view.rerender(canvas({ ...first, nodes: imported.nodes }, canvasRef));
+    await flush();
+    expect(camera(canvasRef)).toEqual(before);
+    act(() => canvasRef.current!.frameWorkflow('first', first.nodes));
+    await waitFor(() => expectFramed(canvasRef, imported.nodes));
+  });
+
   it('frames clear of a side panel docked over the canvas', async () => {
     const pane = new DOMRect(0, 0, PANE, PANE);
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
