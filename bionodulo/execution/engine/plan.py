@@ -11,7 +11,7 @@ from __future__ import annotations
 import gzip
 import json
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -778,7 +778,7 @@ def body_nodes_in_workflow_order(
 
 def _reader_in_body(
     edge: Any,
-    body: Any,
+    body: Container[str],
     owner_of: dict[str, str] | None,
 ) -> str | None:
     """The node of *body* that reads what *edge* carries from another node of that body, or None.

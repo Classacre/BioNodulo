@@ -33,7 +33,10 @@ that one environment.
   A step that starts no command (one that works in the app's own Python, as
   ROBUST Designer's numpy steps do), a step that needs no package, a step
   replayed from the cache and a declarative CWL step (it brings its own
-  verified runtime) are not affected.
+  verified runtime) are not affected. The dry run gives the same reason
+  beforehand, as `environment_missing` on the plan entry of every step that
+  needs a package, on any level; it is worded as a condition, because the
+  preview cannot know whether a step starts a command.
 
 ## Named environments and pins on an inner level
 

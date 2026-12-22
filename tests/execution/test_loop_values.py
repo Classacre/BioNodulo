@@ -310,6 +310,35 @@ async def test_a_state_reader_wired_into_a_loop_and_its_body_runs_beside_the_loo
 
 
 @pytest.mark.asyncio
+async def test_a_state_reader_wired_into_a_while_loop_and_its_body_starts_the_loop_and_refreshes_it(
+    tmp_path: Path,
+) -> None:
+    """The loop starts from the reader's value, and takes it again after every pass, as it always did."""
+    workflow = {
+        "nodes": [
+            _node("seed", "source", text=7),
+            _node("pick", "reader"),
+            _node("loop", "while_loop", max_iterations=2),
+            _node("work", "step"),
+        ],
+        "edges": [
+            _edge("seed", "value", "pick", "data"),
+            _edge("pick", "value", "loop", "value"),
+            _edge("loop", "iteration", "work"),
+            _edge("pick", "value", "work", "ref"),
+            _edge("work", "out", "loop", "body_result"),
+        ],
+    }
+
+    result, _events = await _run(tmp_path, workflow)
+
+    assert result["status"] == "completed", result["node_results"]
+    assert _calls("work") == [("work", 7, 7), ("work", 7, 7)]
+    assert _calls("pick") == [("pick", "outside"), ("pick", 0), ("pick", 1)]
+    assert _outputs(result, "loop")["results"] == ["work<7|7>", "work<7|7>"]
+
+
+@pytest.mark.asyncio
 async def test_a_loop_in_a_try_branch_gets_the_list_a_step_inside_it_reads_too(tmp_path: Path) -> None:
     result, _events = await _run(tmp_path, source_into_a_loop_in_a_try_branch())
 
