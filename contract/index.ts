@@ -425,7 +425,7 @@ export const INVITE_TOKEN_PREFIX = "bni_";
 /** A redeemed invite: a guest's renewal credential for POST /api/collab/token. */
 export const INVITE_SESSION_PREFIX = "bns_";
 
-// ---- secret_keys: Which names of settings, parameters and fields hold a secret, for masking on both sides.
+// ---- secret_keys: Which names hold a secret, and what a credential inside a text looks like, for masking on both sides.
 
 /**
  * Whole words (or whole names) that mark a secret. `cookie` (a session cookie), `dsn` (a data source name with
@@ -983,6 +983,72 @@ export const SECRET_KEY_EXAMPLES = {
     "cookiecutter",
   ],
 } as const;
+
+/**
+ * How a name ends whose value inside a text is a secret (`DB_PASSWORD=x`, `"api_key": "x"`, `--token x`), read
+ * in any case. A regular expression in the syntax Python and JavaScript share, as the next one.
+ */
+export const SECRET_TEXT_KEYWORD = "(?:[A-Za-z0-9]*(?:password|passwd)|passphrase|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|account[_-]?key)";
+
+/**
+ * Secrets that give themselves away by their shape, whatever stands around them: private keys, bearer tokens, JSON
+ * web tokens and the prefixed keys of common providers. Read case by case (no flags).
+ */
+export const SECRET_SHAPE_PATTERN = "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|(?![\\s\\S]))|\\b(?:Bearer\\s+[A-Za-z0-9._~+/=-]{8,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{4,}|[sr]k[-_][A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[abeprs]-[A-Za-z0-9-]{10,}|A[KS]IA[0-9A-Z]{16}\\b|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{20,})";
+
+/**
+ * Parts of a query parameter's name (split at `-`, `_` and `.`) that sign a URL, besides the names of secrets
+ * (`X-Amz-Signature`, Azure's `sig`).
+ */
+export const URL_SIGNATURE_PARTS = [
+  "sig",
+  "signature",
+] as const;
+
+/**
+ * What the editor's MCP context writes behind a URL whose user info, query or fragment it left out, and in place of a
+ * URL it cannot read. A host may copy such a value into a workflow it saves: it is no value, and the write is refused.
+ */
+export const OMITTED_URL_MARKS = [
+  "[URL credentials/query omitted]",
+  "[invalid URL omitted]",
+] as const;
+
+/**
+ * Texts with what every copy of the text rule must hide in them and what it must keep readable. A plain query string
+ * is in no `kept` list: the editor's MCP context removes every query. The secrets repeat a few characters, so that no
+ * scanner of this repository takes one for real.
+ */
+export const INLINE_SECRET_EXAMPLES = [
+  { "text": "https://user:aaaa1111@api.example.org/v1/x?api_key=bbbb2222&q=1", "hidden": ["aaaa1111", "bbbb2222"], "kept": ["api.example.org/v1/x"] },
+  { "text": "{\"password\": \"aaaa1111\", \"user\": \"ada\"}", "hidden": ["aaaa1111"], "kept": ["ada"] },
+  { "text": "curl -H 'Authorization: Bearer aaaa1111' https://x && export API_KEY=bbbb2222", "hidden": ["aaaa1111", "bbbb2222"], "kept": ["curl -H", "export API_KEY="] },
+  { "text": "Authorization: Basic dXNlcjpwYXNzd29yZA==", "hidden": ["dXNlcjpwYXNzd29yZA"], "kept": ["Authorization: Basic"] },
+  { "text": "authorization=bearer aa11", "hidden": ["aa11"], "kept": ["authorization"] },
+  { "text": "X-Custom: Bearer aaaa1111", "hidden": ["aaaa1111"], "kept": ["X-Custom:"] },
+  { "text": "--db-password=aaaa1111 --threads 4", "hidden": ["aaaa1111"], "kept": ["--threads 4"] },
+  { "text": "tool --accessToken aaaa1111 --sortKey name", "hidden": ["aaaa1111"], "kept": ["--sortKey name"] },
+  { "text": "token: aaaa1111", "hidden": ["aaaa1111"], "kept": ["token:"] },
+  { "text": "user=alice,password=aaaa1111,host=db", "hidden": ["aaaa1111"], "kept": ["user=alice", "host=db"] },
+  { "text": "DB_PASSWORD='two words'; ls", "hidden": ["two", "words"], "kept": ["DB_PASSWORD=", "ls"] },
+  { "text": "clone with ghp_abababababababababababababababababab please", "hidden": ["ghp_abababababababababababababababababab"], "kept": ["clone with", "please"] },
+  { "text": "postgresql://ada:aaaa1111@db.example.org:5432/reads", "hidden": ["aaaa1111"], "kept": ["db.example.org:5432/reads"] },
+  { "text": "https://store.example.org/a.bam?sv=2024&sig=aaaa1111", "hidden": ["aaaa1111"], "kept": ["store.example.org/a.bam"] },
+  { "text": "curl -sS -H \"Accept: a; q=1\" -u aa:aaaa1111 https://x | wc -l", "hidden": ["aaaa1111"], "kept": ["-u aa:", "Accept: a; q=1", "wc -l"] },
+  { "text": "curl https://x | docker run -u 1000:1000 img", "hidden": [], "kept": ["-u 1000:1000"] },
+  { "text": "sshpass -p aaaa1111 ssh -p 22 host", "hidden": ["aaaa1111"], "kept": ["ssh -p 22 host"] },
+  { "text": "[\"curl\", \"-u\", \"aa:aaaa1111\", \"--token\", \"bbbb2222\", \"https://x\"]", "hidden": ["aaaa1111", "bbbb2222"], "kept": ["curl", "aa:", "https://x"] },
+  { "text": "Command '['curl', '-u', 'aa:aaaa1111', 'https://x']' returned 22", "hidden": ["aaaa1111"], "kept": ["aa:", "returned 22"] },
+  { "text": "{\"request\": \"{\\\"api_key\\\": \\\"aaaa1111\\\", \\\"page\\\": 2}\", \"env\": [{\"name\": \"DB_PASSWORD\", \"value\": \"bbbb2222\"}]}", "hidden": ["aaaa1111", "bbbb2222"], "kept": ["page", "DB_PASSWORD"] },
+  { "text": "max_tokens=512", "hidden": [], "kept": ["max_tokens=512"] },
+  { "text": "passage 12", "hidden": [], "kept": ["passage 12"] },
+  { "text": "md5 d41d8cd98f00b204e9800998ecf8427e", "hidden": [], "kept": ["md5 d41d8cd98f00b204e9800998ecf8427e"] },
+  { "text": "sort_key=gene_id", "hidden": [], "kept": ["sort_key=gene_id"] },
+  { "text": "invalid bearer credentials", "hidden": [], "kept": ["invalid bearer credentials"] },
+  { "text": "unexpected token: EOF", "hidden": [], "kept": ["unexpected token: EOF"] },
+  { "text": "(using password: YES)", "hidden": [], "kept": ["(using password: YES)"] },
+  { "text": "/etc/passwd: Permission denied", "hidden": [], "kept": ["/etc/passwd: Permission denied"] },
+] as const;
 
 // ---- cloud_api: The website's API as the editor, the desktop app and the MCP clients use it.
 

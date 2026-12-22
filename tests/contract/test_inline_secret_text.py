@@ -1,0 +1,170 @@
+"""Contract rule 11: a credential inside a text is masked, in the backend and in the MCP package's copy of its rule.
+
+The editor and the website run the same example list against their own copies
+(web/src/test/mcpContextInlineSecrets.test.ts, apps/web/__tests__/mcp-inline-secret-masking.test.ts there).
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from bionodulo.contract.secret_keys import (
+    INLINE_SECRET_EXAMPLES,
+    OMITTED_URL_MARKS,
+    SECRET_SHAPE_PATTERN,
+    SECRET_TEXT_KEYWORD,
+    URL_SIGNATURE_PARTS,
+)
+from bionodulo.core import credentials
+
+_MCP = Path(__file__).resolve().parents[2] / "mcp"
+
+
+def _load(name: str, path: Path, **options: Any) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path, **options)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def mcp_masking() -> ModuleType:
+    """The masking module of the MCP package, which is not installed here and needs nothing that is not."""
+    package = _MCP / "src" / "bionodulo_mcp"
+    _load("bionodulo_mcp", package / "__init__.py", submodule_search_locations=[str(package)])
+    return importlib.import_module("bionodulo_mcp.masking")
+
+
+def _text(example: dict[str, object]) -> str:
+    return str(example["text"])
+
+
+@pytest.mark.parametrize("example", INLINE_SECRET_EXAMPLES, ids=_text)
+def test_every_example_reads_the_same_in_the_backend_and_the_mcp_package(
+    example: dict[str, Any], mcp_masking: ModuleType,
+) -> None:
+    for shown in (credentials.redact_value_text(example["text"]), mcp_masking.mask_definition(example["text"])):
+        for secret in example["hidden"]:
+            assert secret in example["text"] and secret not in shown
+        for part in example["kept"]:
+            assert part in shown
+        assert credentials.redact_value_text(shown) == shown
+
+
+def test_the_backend_takes_the_shared_parts_from_the_contract() -> None:
+    assert credentials._SECRET_KEYWORD == SECRET_TEXT_KEYWORD
+    assert credentials._SIGNATURE_PARTS == frozenset(URL_SIGNATURE_PARTS)
+
+
+_KEY = "Ab1" * 12
+SHAPES = (
+    f"-----BEGIN RSA PRIVATE KEY-----\n{_KEY}\n-----END RSA PRIVATE KEY-----\nafter",
+    f"-----BEGIN PRIVATE KEY-----\n{_KEY}\nnever ends\n",
+    f"-----BEGIN EC PRIVATE KEY-----{_KEY}-----END EC PRIVATE KEY-----, -----BEGIN PRIVATE KEY-----x",
+    "Bearer abcdefgh", "Bearer\n abcdefgh", "bearer abcdefgh", "Bearer abcdefg", "xBearer abcdefgh",
+    f"eyJ{_KEY}.{_KEY}.{_KEY}", f"eyJ{_KEY}.{_KEY}", f"sk-{_KEY}", f"rk_{_KEY}", "sk-short", f"task-{_KEY}",
+    *(f"gh{kind}_{_KEY}" for kind in "pousrx"), f"github_pat_{_KEY}", f"glpat-{_KEY}",
+    *(f"xox{kind}-{_KEY}" for kind in "abeprsz"), "AKIA" + "A1" * 8, "ASIA" + "A1" * 8, "AKIA" + "A1" * 9,
+    f"AIza{_KEY}", f"hf_{_KEY}", f"half_{_KEY}", "a plain sentence",
+)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_the_published_shapes_are_those_of_the_backend(shape: str) -> None:
+    text = f"before {shape}"
+    masked = credentials._SECRET_SHAPE_RE.sub("***", text)
+    # The syntax JavaScript reads the same way: no flags, no \Z, no named groups.
+    assert re.sub(SECRET_SHAPE_PATTERN, "***", text) == masked
+    assert not re.search(r"\\Z|\(\?P|\(\?[aiLmsux]|\*\+|\+\+", SECRET_SHAPE_PATTERN + SECRET_TEXT_KEYWORD)
+
+
+def test_the_mcp_package_carries_the_current_rule() -> None:
+    script = _load("vendor_masking", _MCP / "scripts" / "vendor_masking.py")
+    for name, text in script.vendored_files().items():
+        copy = (script.TARGET / name).read_text(encoding="utf-8")
+        assert copy == text, f"{name} is stale: run python mcp/scripts/vendor_masking.py"
+
+
+# What the MCP package saves of a definition a host writes back
+
+
+URL = "https://user:URLPASS-0123456789@api.example.org/v1/x?api_key=URLQUERY-0123456789&q=1"
+BODY = json.dumps({"password": "BODYJSON-0123456789", "user": "ada"})
+
+
+def _definition(**params: Any) -> dict[str, Any]:
+    return {
+        "nodes": [{"id": "fetch", "type": "http_request", "params": {"url": URL, "body": BODY, **params}},
+                  {"id": "tell", "type": "notification", "params": {"secret_key": "TEAM_HOOK", "webhook_url": "https://h/x"}}],
+        "edges": [],
+        "parameters": [{"name": "db_password", "value": "PARAM-0123456789"}, {"name": "threads", "value": 4}],
+    }
+
+
+def test_the_mcp_package_restores_a_definition_written_back_as_read(mcp_masking: ModuleType) -> None:
+    stored = _definition(headers={"X-API-Key": "HEADER-0123456789"})
+    read = mcp_masking.mask_definition(stored)
+    assert "0123456789" not in json.dumps(read)
+    assert read["nodes"][1]["params"] == {"secret_key": "TEAM_HOOK", "webhook_url": "***"}
+    read["nodes"][0]["params"]["method"] = "PUT"
+    read["nodes"].reverse()
+    read["parameters"].reverse()
+    definition, refused = mcp_masking.restore_definition(read, stored)
+    assert refused == []
+    fetch, tell = stored["nodes"]
+    assert definition == {
+        **stored, "nodes": [tell, {**fetch, "params": {**fetch["params"], "method": "PUT"}}],
+        "parameters": stored["parameters"][::-1],
+    }
+
+
+@pytest.mark.parametrize(("name", "stored", "written"), [
+    ("url", URL, "https://***@api.example.org/v2/x?***"),
+    ("url", URL, f"https://api.example.org/v1/x {OMITTED_URL_MARKS[0]}"),
+    ("url", "https://api.example.org/x?db=nuccore", f"https://api.example.org/x {OMITTED_URL_MARKS[0]}"),
+    ("url", URL, OMITTED_URL_MARKS[1]),
+    ("body", BODY, json.dumps({"passwd": "***", "user": "ada"})),
+    ("login", {"password": "x1", "user": "ada"}, {"passwd": "***", "user": "ada"}),
+    ("headers", '{"X-API-Key": "x1"}', '{"X-Other-Key": "***"}'),
+    ("hosts", [{"h": "a", "password": "x1"}, {"h": "b", "password": "x2"}], [{"h": "b", "password": "***"}]),
+    ("args", ["curl", "-u", "a:x1", "x"], ["curl", "-v", "-u", "a:***", "x", "-u", "a:***"]),
+])
+def test_the_mcp_package_refuses_a_mask_without_a_certain_value(
+    name: str, stored: Any, written: Any, mcp_masking: ModuleType,
+) -> None:
+    before = _definition(**{name: stored})
+    after = mcp_masking.mask_definition(before)
+    after["nodes"][0]["params"][name] = written
+    assert mcp_masking.restore_definition(after, before)[1] == [f"'{name}' of node 'fetch'"]
+
+
+def test_the_mcp_package_saves_asterisks_that_stand_for_nothing(mcp_masking: ModuleType) -> None:
+    before = _definition(note="*** start ***")
+    after = mcp_masking.mask_definition(before)
+    after["nodes"][0]["params"]["note"] = "*** begin ***"
+    after["nodes"].append({"id": "new", "type": "note", "params": {"text": "***", "api_key": "***"}})
+    definition, refused = mcp_masking.restore_definition(after, before)
+    assert refused == []
+    assert definition["nodes"][0]["params"] == {"url": URL, "body": BODY, "note": "*** begin ***"}
+    assert definition["nodes"][2]["params"] == {"text": "***"}
+
+
+def test_the_mcp_package_restores_no_mask_in_a_node_made_anew(mcp_masking: ModuleType) -> None:
+    before = _definition(api_key="x1")
+    after = mcp_masking.mask_definition(before)
+    after["nodes"][0]["type"] = "download"
+    assert mcp_masking.restore_definition(after, before)[1] == ["'url' of node 'fetch'", "'body' of node 'fetch'"]
+    after["nodes"][0]["params"] = {"api_key": "***", "method": "GET"}
+    definition, refused = mcp_masking.restore_definition(after, before)
+    assert refused == [] and definition["nodes"][0]["params"] == {"method": "GET"}
