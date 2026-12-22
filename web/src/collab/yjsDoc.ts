@@ -354,10 +354,11 @@ export function docContentId(doc: Y.Doc, unknown: Pick<Workflow, 'name' | 'param
 }
 
 /**
- * What a participant wrote into the room after a save of theirs: the revision
- * of the saved workflow and the id of its content. A room whose content has
- * that id holds exactly that revision; a room that holds anything else was
- * edited since without a save.
+ * What a team member wrote into the room after a save of theirs was
+ * confirmed: the revision of the saved workflow and the id of its content.
+ * The room is that revision or that revision plus later edits. Which of the
+ * two the content tells: a room whose content has that id holds exactly that
+ * revision; a room that holds anything else was edited since without a save.
  */
 export interface RoomStamp {
   revision: string;

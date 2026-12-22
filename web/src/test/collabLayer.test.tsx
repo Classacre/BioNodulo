@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,9 +13,10 @@ import { workflowDocuments } from '../features/workflow/documents';
 import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
-  collabConnectionAtom, collabRequestsAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, dismissCollab,
+  collabConnectionAtom, collabRequestsAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, collabUnansweredAtom, dismissCollab,
   IDLE_COLLAB_SESSION,
 } from '../state/collabSession';
+import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import type { Workflow, WorkflowNode } from '../types';
 import '../i18n';
 
@@ -306,6 +307,39 @@ describe('what the save queue is told about a live cloud room', () => {
     expect(told(props)).toBe('wf');
     view.unmount();
     expect(told(props)).toBeNull();
+  });
+
+  it('names nothing from the moment the tab\'s first sync asks its question, also once the person put it off, and the workflow once it is answered', async () => {
+    const { tab, props } = shell();
+    workflowDocuments.markSaved('wf', workflowSaveKey(tab.current), '2026-11-27T09:00:00.000Z');
+    // A room without a stamp that holds something else, and someone in it: the person is asked.
+    const doc = new Y.Doc();
+    workflowToDoc({ ...tab.current, nodes: [node('older')] }, doc);
+    const awareness = new Awareness(doc);
+    detachAwareness = attachAwareness(awareness, { ...signedIn, sessionId: 'session-me' });
+    act(() => { peer(awareness); });
+    render(<CollabLayer {...props} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    // The room was named while it was connecting; with the question open the
+    // tab is beside it, so a save made from the room meanwhile is not the tab's.
+    expect(vi.mocked(props.setSharedWorkflow).mock.calls.map(([id]) => id)).toContain('wf');
+    expect(store.get(collabUnansweredAtom)).toEqual(['wf']);
+    expect(told(props)).toBeNull();
+
+    // Closed without an answer: the tab goes on beside the room.
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, null); });
+    expect(store.get(collabUnansweredAtom)).toEqual(['wf']);
+    expect(told(props)).toBeNull();
+    expect([...doc.getMap('nodes').keys()]).toEqual(['older']);
+
+    act(() => collabRoom.current?.askAgain());
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, 'mine'); });
+    expect(store.get(collabUnansweredAtom)).toEqual([]);
+    expect(told(props)).toBe('wf');
+    expect([...doc.getMap('nodes').keys()]).toEqual(['a']);
+    workflowDocuments.reset();
   });
 
   it('never names a room of the app\'s own backend, whose tabs are not cloud rows', () => {

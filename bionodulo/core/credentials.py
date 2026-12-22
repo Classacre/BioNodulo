@@ -23,11 +23,13 @@ from bionodulo.contract.secret_keys import (
     SECRET_KEY_PLURAL_WORDS,
     SECRET_KEY_WORDS,
     SECRET_KIND_FOLLOWERS,
+    SECRET_TEXT_KEYWORD,
     STORED_SECRET_NAME_PARAMETERS,
     STORED_SECRET_NAME_PATTERN,
     TOKEN_COUNT_WORDS,
     TOKEN_CREDENTIAL_WORDS,
     TOKENS_COUNT_WORDS,
+    URL_SIGNATURE_PARTS,
 )
 
 REDACTED = "***"
@@ -700,10 +702,7 @@ _SECRET_SHAPE_RE = re.compile(
 # (_SINGLE_QUOTED), and so is a bare value that stands inside a quoted word
 # ('--password=it'"'"'s'). A bare value ends at a comma that begins the next
 # pair of a list ("user=alice,password=x,host=db": host stays).
-_SECRET_KEYWORD = (
-    r"(?:[A-Za-z0-9]*(?:password|passwd)|passphrase|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key"
-    r"|private[_-]?key|account[_-]?key)"
-)
+_SECRET_KEYWORD = SECRET_TEXT_KEYWORD
 _CAMEL_CASE_SECRET = (
     r"[A-Za-z0-9]+(?-i:Token|Secret|Passphrase)"
     r"|[A-Za-z0-9]*(?-i:[Aa]pi|[Aa]ccess|[Ss]ecret|[Pp]rivate|[Aa]ccount)(?-i:Key)"
@@ -847,7 +846,7 @@ _PASSWORD_GROUPS = ("double", "single", "bare", "quoted")
 _URL_RE = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{1,15}://)([^\s/?#@'"<>]*@)?([^\s?#'"<>]*)(\?[^\s#'"<>]*)?""")
 # Query parameters that sign or authorise a URL besides those
 # :func:`is_secret_key` knows: X-Amz-Signature, X-Goog-Signature, Azure's sig.
-_SIGNATURE_PARTS = frozenset({"sig", "signature"})
+_SIGNATURE_PARTS = frozenset(URL_SIGNATURE_PARTS)
 # A long unbroken run of key-like characters is taken apart into its pieces
 # (a UUID, or letters and digits between separators). A piece that reads as
 # ordinary text is a word (camelCase included), an acronym or a number, each

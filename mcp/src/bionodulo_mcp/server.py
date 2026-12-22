@@ -23,6 +23,7 @@ from fastmcp.exceptions import ToolError
 from .auth import AuthError, build_token_provider
 from .client import ApiError, CloudClient, DesktopClient
 from .config import DesktopLocator, env_flag, load_settings
+from .masking import drop_masks, mask_definition, may_hold_a_mask, restore_definition
 
 
 def _http_auth():
@@ -82,18 +83,25 @@ def _cloud_client() -> CloudClient:
 
 async def _desktop_client() -> DesktopClient:
     """The client of the backend the desktop app runs now; a new one when it moved."""
+    client, _found_by = await _found_desktop()
+    return client
+
+
+async def _found_desktop() -> tuple[DesktopClient, str]:
+    """The same client, with how its address was found."""
     global _desktop
     if not _settings.desktop_enabled:
         raise ApiError(
             "Desktop integration is disabled (BIONODULO_DESKTOP=0). "
             "Enable it or use the cloud tools instead."
         )
-    url, _found_by = await _desktop_locator.url()
-    if _desktop is None or _desktop.base_url != url.rstrip("/"):
-        previous, _desktop = _desktop, DesktopClient(url)
+    url, found_by = await _desktop_locator.url()
+    client = _desktop
+    if client is None or client.base_url != url.rstrip("/"):
+        previous, _desktop = client, (client := DesktopClient(url))
         if previous is not None:
             await previous.aclose()
-    return _desktop
+    return client, found_by
 
 
 def _guard(func):
@@ -395,10 +403,17 @@ async def list_workflows() -> Any:
 async def get_workflow(workflow_id: str) -> Any:
     """Get a saved workflow, including its node-graph definition.
 
+    Secrets in node fields (passwords, tokens, API keys, webhook addresses)
+    and credentials inside URLs, request bodies and commands read as *** when
+    set; write the value back unchanged to keep it.
+
     Args:
         workflow_id: The workflow id.
     """
-    return await _cloud_client().get(f"/api/workflows/{workflow_id}")
+    workflow = await _cloud_client().get(f"/api/workflows/{workflow_id}")
+    if isinstance(workflow, dict) and "definition" in workflow:
+        return {**workflow, "definition": mask_definition(workflow["definition"])}
+    return workflow
 
 
 @_cloud_registration(mcp.tool(annotations={"openWorldHint": True, "idempotentHint": False}))
@@ -410,6 +425,9 @@ async def create_workflow(
 ) -> Any:
     """Create a new workflow in the team's workspace.
 
+    A secret copied as *** from get_workflow is not copied: the user enters it
+    in the editor.
+
     Args:
         name: Workflow name.
         description: Optional description.
@@ -419,7 +437,7 @@ async def create_workflow(
     if description is not None:
         body["description"] = description
     if definition is not None:
-        body["definition"] = definition
+        body["definition"] = drop_masks(definition)
     return await _cloud_client().post("/api/workflows", json=body)
 
 
@@ -432,6 +450,9 @@ async def update_workflow(
     definition: dict[str, Any] | None = None,
 ) -> Any:
     """Update a workflow's name, description and/or node-graph definition.
+
+    A value written back as get_workflow returned it keeps the stored secret.
+    A value changed around a *** is refused and nothing is saved.
 
     Args:
         workflow_id: The workflow id.
@@ -448,7 +469,19 @@ async def update_workflow(
         body["definition"] = definition
     if not body:
         return {"ok": False, "error": "Provide at least one of name, description, definition"}
-    return await _cloud_client().put(f"/api/workflows/{workflow_id}", json=body)
+    client = _cloud_client()
+    if may_hold_a_mask(definition):
+        stored = await client.get(f"/api/workflows/{workflow_id}")
+        body["definition"], refused = restore_definition(
+            definition, stored.get("definition") if isinstance(stored, dict) else None)
+        if refused:
+            more = f" and {len(refused) - 3} more" if len(refused) > 3 else ""
+            return {"ok": False, "error": (
+                f"Nothing was saved: {', '.join(refused[:3])}{more} would lose a credential you read as *** (or as "
+                "omitted). Write the value back exactly as get_workflow returns it, or ask the user to change it in "
+                "the editor."
+            )}
+    return await client.put(f"/api/workflows/{workflow_id}", json=body)
 
 
 @_cloud_registration(mcp.tool(annotations={"openWorldHint": True, "destructiveHint": True}))
@@ -688,8 +721,7 @@ async def desktop_status() -> Any:
     (BIONODULO_DESKTOP_URL), discovery (the running desktop app announced it)
     or development (the default of a backend started by hand).
     """
-    client = await _desktop_client()
-    _url, found_by = await _desktop_locator.url()
+    client, found_by = await _found_desktop()
     if await client.ping():
         return {"ok": True, "url": client.base_url, "found_by": found_by, "status": "reachable"}
     return {

@@ -1135,12 +1135,23 @@ it: the model can read two entries alike there that differ for the rules. A
 value written back exactly as it was read is always accepted.
 A new value the model writes is written; the model has it only from the person.
 
-The website's MCP server applies the same rule (its copy is
-`apps/web/lib/mcp/secret-masking.ts`, over the vendored contract lists):
-`get_workflow` and `open_bionodulo` answer a masked definition, and
-`update_workflow` and `create_workflow` read a mask in a definition the host
-writes back as "unchanged" against the stored one. The editor masks the
-context it hands an MCP host itself (`web/src/mcp/context.ts`).
+An MCP host reads a workflow by the same rules. The website's MCP server
+(`apps/web/lib/mcp/` there: `secret-masking.ts` for names, `secret-text.ts` for
+the content of a text) masks `get_workflow` and `open_bionodulo`; the MCP
+package masks its cloud `get_workflow` with an unchanged copy of
+`credentials.py` (`mcp/src/bionodulo_mcp/_vendored/`, written by
+`mcp/scripts/vendor_masking.py`, compared with its source by a test); the
+editor masks the context it hands an MCP host itself (`web/src/mcp/context.ts`,
+`web/src/utils/secretText.ts`), which also drops every query of an http
+address. The two TypeScript copies read a command more simply than the backend
+and mask more in it. `INLINE_SECRET_EXAMPLES` in the contract lists what every
+copy hides and keeps. In both servers `update_workflow` keeps the stored value
+where a value comes back as it was read, restores a masked member where it is
+certain which value it stands for, and otherwise refuses the whole update,
+naming the node and the parameter. It also refuses the marks the editor's
+context writes instead of a part of a URL (`OMITTED_URL_MARKS`), and, stricter
+than `update_node`, any masked member that was renamed. `create_workflow`
+leaves a copied mask out.
 
 ## Collaboration transports
 
@@ -1220,15 +1231,18 @@ room) and a **question**. By role:
 
 | Who | Facts | Outcome |
 |---|---|---|
-| anyone | the room is empty | push (an empty tab: bind) |
 | anyone | room and tab hold the same | bind |
-| a viewer | anything else | adopt |
-| team member (cloud) | the room is a saved revision older than the tab's row | push |
+| anyone | the room is empty, and the tab is empty or the person is a viewer | bind |
+| team member (cloud) | the room is empty and stamped at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
+| anyone who may write | the room is empty, nobody else is in it | push |
+| guest | the room is empty, someone else is in it, the tab holds nothing of the guest's own | adopt |
+| anyone else | the room is empty, someone else is in it | question: put mine into the session, or take the session's (mine stays as a copy) |
+| a viewer | a room with content | adopt |
 | team member | the room is at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
-| team member | the room holds unsaved edits on an older revision, others are in it | adopt; with unsaved edits: merge |
-| team member | the same, nobody is in it | question: keep the saved version, use the session's, or keep both |
-| team member | the room has no stamp, others are in it | adopt; with unsaved edits: merge |
+| team member | the room is exactly a saved revision older than the tab's row | push (an emptied and saved tab: the question of the row below) |
+| team member | the room holds unsaved edits on an older revision, nobody is in it | question: keep the saved version, use the session's, or keep both |
 | team member | the room has no stamp, nobody is in it | push (an empty tab: adopt) |
+| team member | the room has no stamp or holds unsaved edits on an older revision, others are in it | question: put mine into the session, or take the session's (mine stays as a copy); an empty tab: adopt |
 | guest of a cloud room | the room is a saved revision, nobody is in it | push what the invitation handed over |
 | guest of a cloud room | any other room | adopt; edits typed before the sync: merge |
 | host or guest (app's backend) | the tab is empty, or still holds what it held when it last matched the room | adopt |
@@ -1236,17 +1250,39 @@ room) and a **question**. By role:
 | host | the tab was changed outside the room, nobody is in the room | push |
 | host or guest | the tab was changed outside the room, otherwise | question: put mine into the session, or take the session's (mine stays as a copy) |
 
+That someone else is in a room says that the room is in use, not that it is
+newer than a tab: a guest who reopened an old link is in an old room. So
+presence never decides which side wins, only whether a tab may be written
+into the room without a question. With others in a room, a team member's tab
+that holds work takes the room, or is merged with it, only on the word of the
+room's stamp. An empty room with someone in it is being filled by them, was
+emptied by them, or has not arrived yet, so a tab is not written into it
+either.
+
 A merge that finds an entry changed on both sides, differently, asks "keep
 mine" or "keep theirs" for those entries; everything else is combined without
 a question. A question that is closed leaves the tab unbound and the room
-untouched, and is asked again when the tab comes back on screen.
+untouched, and is asked again when the tab comes back on screen. From the
+moment a question is asked until it is answered the tab is beside its room,
+not in it: the save queue does not count it among the people who save the
+room's content to one row (`CollabLayer`, `liveRoomId`), so a save made from
+the room meanwhile is a conflict for the tab, like any change from elsewhere.
 
 How "newer" is known. In a cloud room a team member writes a **stamp** into
-the room, `meta.saved = { revision, content }`, when a save of theirs is
-confirmed and the room holds exactly what was saved (`CollabLayer`): the row's
-revision and the `roomContentId` of the saved content. A room whose content
-has the stamp's id is exactly that saved revision; any other content is edits
-that were never saved. Revisions are compared as instants. The stamp is
+the room, `meta.saved = { revision, content }`, whenever a save of theirs is
+confirmed while their tab is bound to the room (`CollabLayer`): the row's
+revision and the `roomContentId` of the saved content. What a bound tab saves
+is a state of its room, so the room is that revision or that revision plus
+later edits: a room whose content has the stamp's id is exactly that saved
+revision, any other content is edits made since. Two kinds of revision stamp
+the room only while the room holds exactly the content the row holds there.
+The revision a tab already had when it bound, since the tab may have just
+taken a room that is not that revision. And a revision the save queue read
+from the row and moved the tab onto after a refused save or on leaving a
+session (`DocumentBaseline.rebased`): nothing of the tab is confirmed at it,
+it may be a save from outside the room, and the tab's own save that follows
+stamps the room once it is confirmed.
+Revisions are compared as instants. The stamp is
 ordinary room data: the Worker and the website know nothing of it, and a room
 written by an editor that sets none takes the "no stamp" rows. On the app's
 backend there are no revisions: the editor remembers, per workflow, the

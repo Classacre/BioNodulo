@@ -445,14 +445,30 @@ describe('saved state of a document', () => {
     documents.subscribe(changed);
     documents.rebase('a', 'rev-2');
     documents.rebase('a', 'rev-2');
-    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: false });
+    // The revision was read from the row, not confirmed by a save of this tab.
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: false, rebased: true });
     expect(changed).toHaveBeenCalledTimes(1);
     documents.setConflicted('a');
     documents.rebase('a', 'rev-3');
-    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: true });
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: true, rebased: true });
     // A document that is not open has no revision to move.
     documents.rebase('gone', 'rev-1');
     expect(documents.baseline('gone')).toBeUndefined();
+  });
+
+  it('says that a saved state was read from the row, until a save or a load of the tab is confirmed', () => {
+    const documents = new WorkflowDocuments();
+    documents.markSaved('a', 'key', 'rev-1');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-1', conflict: false });
+    // The row holds something else at a newer revision: the saved state the tab's next save may replace.
+    documents.rebase('a', 'rev-2', 'row-key');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'row-key', updatedAt: 'rev-2', conflict: false, rebased: true });
+    // A queue that is parked and taken up again goes on from the same state.
+    documents.restoreBaseline('b', documents.baseline('a')!);
+    expect(documents.baseline('b')?.rebased).toBe(true);
+    // The tab's own save is confirmed: this state is its own.
+    documents.markSaved('a', 'mine', 'rev-3');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'mine', updatedAt: 'rev-3', conflict: false });
   });
 
   it('reports a save status per tab that readers can subscribe to', () => {

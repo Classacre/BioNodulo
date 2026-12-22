@@ -22,6 +22,12 @@ export interface DocumentBaseline {
   savedKey?: string;
   updatedAt?: string;
   conflict: boolean;
+  /**
+   * The revision was read from the row and the tab moved onto it (rebase),
+   * with the content the row held there when that was something else: no save
+   * or load of this tab is confirmed at it. Absent after the next one that is.
+   */
+  rebased?: true;
 }
 
 type ViewportReader = () => DocumentViewport | undefined;
@@ -422,12 +428,13 @@ export class WorkflowDocuments {
    * when it holds something else that the tab's next save may replace: that
    * is the saved state then, so a tab is never taken for saved at a revision
    * that holds other content. A tab in conflict keeps the revision it was
-   * refused at.
+   * refused at. The saved state says that it was read, not saved (`rebased`),
+   * until a save or a load of the tab is confirmed.
    */
   rebase(id: string, updatedAt: string, savedKey?: string): void {
     const previous = this.baselines.get(id);
     if (!previous || previous.conflict) return;
-    const next = { ...previous, updatedAt, savedKey: savedKey ?? previous.savedKey };
+    const next: DocumentBaseline = { ...previous, updatedAt, savedKey: savedKey ?? previous.savedKey, rebased: true };
     if (next.updatedAt === previous.updatedAt && next.savedKey === previous.savedKey) return;
     this.baselines.set(id, next);
     this.changed();
