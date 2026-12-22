@@ -377,6 +377,44 @@ describe('a room an older editor kept its frames in as groups', () => {
     room.getMap('groups').set('h', group('h', 'Late', [900, 400]));
     expect(frameIds(viewer.tab.nodes).sort()).toEqual(['g', 'h']);
   });
+
+  it('has a viewer\'s frame follow its group when the older editor renames, recolours, moves or resizes it', () => {
+    const room = olderRoom();
+    const viewer = participant(workflow(), { role: () => 'cloudGuest', canWrite: () => false, countOthers: () => 1 });
+    viewer.sync.start(false);
+    connect(room, viewer.doc);
+    viewer.sync.markSynced();
+    const frame = () => viewer.tab.nodes.find(n => n.id === 'g');
+    const parentOf = (id: string) => viewer.tab.nodes.find(n => n.id === id)?.parentId;
+    expect(frame()?.ui).toMatchObject({ title: 'QC', color: '#f59e0b' });
+    expect(parentOf('a')).toBe('g');
+
+    // Renamed and recoloured where it lies.
+    room.getMap('groups').set('g', { ...group('g', 'Trimming', [0, 0]), color: '#3b82f6' });
+    expect(frameIds(viewer.tab.nodes)).toEqual(['g']);
+    expect(frame()?.ui).toMatchObject({ title: 'Trimming', color: '#3b82f6' });
+    expect(parentOf('a')).toBe('g');
+
+    // Moved off the node it lay around, onto the other one, and made larger.
+    const shown = viewer.tab.nodes;
+    room.getMap('groups').set('g', { ...group('g', 'Trimming', [860, 0]), color: '#3b82f6', width: 640, height: 480 });
+    expect(frame()?.position).toEqual([860, 0]);
+    expect(frame()?.ui).toMatchObject({ title: 'Trimming', width: 640, height: 480 });
+    expect(parentOf('a')).toBeUndefined();
+    expect(parentOf('far')).toBe('g');
+    expect(viewer.ids()).toEqual(['a', 'far', 'g']);
+
+    // A change of the groups that leaves this one as it is draws nothing anew.
+    const settled = viewer.tab.nodes;
+    expect(settled).not.toBe(shown);
+    room.getMap('groups').set('g', { ...group('g', 'Trimming', [860, 0]), color: '#3b82f6', width: 640, height: 480 });
+    expect(viewer.tab.nodes).toBe(settled);
+
+    // The viewer still writes nothing: the room holds the group, and no frame among its nodes.
+    expect(room.getMap('groups').size).toBe(1);
+    expect(room.getMap('nodes').has('g')).toBe(false);
+    expect(viewer.doc.getMap('nodes').has('g')).toBe(false);
+  });
 });
 
 describe('the name of a shared workflow', () => {

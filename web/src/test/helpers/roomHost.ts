@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import type { RoomHost } from '../../collab/roomSync';
+import { roomContentId, workflowToDoc, writeRoomStamp } from '../../collab/yjsDoc';
 import type { Workflow, WorkflowNode } from '../../types';
 
 /** A tab as a test holds it: what the room's host reads and replaces. */
@@ -43,6 +44,25 @@ export function roomHost(tab: TabRef, overrides: Partial<RoomHost> = {}): RoomHo
 /** What the room's server holds, handed to a participant's document as the room's content arriving. */
 export function syncFrom(server: Y.Doc, client: Y.Doc): void {
   Y.applyUpdate(client, Y.encodeStateAsUpdate(server), 'remote');
+}
+
+/**
+ * A room document that holds this workflow, as some earlier session left it.
+ * `stamp`: the saved revision the room says it holds, of this content or of
+ * the `workflow` named.
+ */
+export function roomOf(content: Workflow, stamp?: { revision: string; workflow?: Workflow }): Y.Doc {
+  const server = new Y.Doc();
+  workflowToDoc(content, server);
+  if (stamp) writeRoomStamp(server, { revision: stamp.revision, content: roomContentId(stamp.workflow ?? content) });
+  return server;
+}
+
+/** A participant's document after the room's content has arrived in it. */
+export function arrived(server: Y.Doc): Y.Doc {
+  const doc = new Y.Doc();
+  syncFrom(server, doc);
+  return doc;
 }
 
 /** What a participant's document holds and the server does not, sent as the socket would. */
