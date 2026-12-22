@@ -313,8 +313,11 @@ export class RoomSync {
   }
 
   private adopt(tab: Workflow): void {
+    // An empty room is taken as it is, without a write: whoever fills it
+    // names it, and a name written here would meet theirs as a concurrent write.
+    const filled = !isRoomEmpty(this.doc);
     this.replaceTab(tab, this.roomContent(tab));
-    this.bind();
+    this.bind(filled);
   }
 
   private async merge(tab: Workflow): Promise<void> {
@@ -343,7 +346,8 @@ export class RoomSync {
     this.host.applyRemote(() => content);
   }
 
-  private bind(): void {
+  /** `completeRoom`: a room without a name or parameters gets the tab's. */
+  private bind(completeRoom = true): void {
     const { doc, host } = this;
     const tabOf = () => host.getWorkflow();
     const bridge = new WorkflowYjsBridge(doc, {
@@ -363,7 +367,7 @@ export class RoomSync {
     this.state = 'bound';
     this.startTab = null;
     const tab = tabOf();
-    if (tab && host.canWrite()) {
+    if (tab && completeRoom && host.canWrite()) {
       // A room that never held a name or parameters gets the tab's. Only then:
       // the tab as last rendered may not show yet what it has just taken.
       if (!roomWorkflowName(doc)) bridge.onNameChanged(tab.name);

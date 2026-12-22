@@ -545,6 +545,39 @@ describe('an empty room against a tab with content', () => {
     sync.stop();
   });
 
+  it('is taken by a guest whose tab holds what the invitation handed over, without a write, and filled by whoever is there', () => {
+    // The room as its server holds it: nothing yet, not even a name.
+    const server = new Y.Doc();
+    const tab: TabRef = { current: { ...row, parameters: [{ name: 'threads', type: 'INT', value: 8 }] } };
+    const doc = arrived(server);
+    const written = vi.fn();
+    doc.on('update', (_update: Uint8Array, origin: unknown) => { if (origin !== 'remote') written(); });
+    const beforeReplace = vi.fn();
+    const sync = new RoomSync(doc, 'wf', roomHost(tab, {
+      role: () => 'cloudGuest',
+      countOthers: () => 1,
+      openedWith: () => ({ ...tab.current! }),
+      beforeReplace,
+    }));
+    sync.start(true);
+
+    expect(sync.bound).toBe(true);
+    expect(tabNodes(tab.current)).toEqual([]);
+    expect(beforeReplace).toHaveBeenCalledTimes(1);
+    // Nothing of the guest's can meet the other person's content as a concurrent write, the name and the parameters included.
+    expect(written).not.toHaveBeenCalled();
+    expect(Y.encodeStateAsUpdate(doc).byteLength).toBe(Y.encodeStateAsUpdate(new Y.Doc()).byteLength);
+
+    // The other person fills the room, with a name and parameters of their own: the guest's tab follows.
+    workflowToDoc(workflow('wf', 'Renamed by the member', [node('a', { x: 2 }), node('c')], { parameters: [{ name: 'threads', type: 'INT', value: 16 }] }), server);
+    syncFrom(server, doc);
+    expect(tabNodes(tab.current)).toEqual([['a', { x: 2 }], ['c', {}]]);
+    expect(tab.current?.name).toBe('Renamed by the member');
+    expect(tab.current?.parameters?.[0]?.value).toBe(16);
+    expect(written).not.toHaveBeenCalled();
+    sync.stop();
+  });
+
   it('is not filled when presence cannot be told: that counts as someone', async () => {
     const tab: TabRef = { current: row };
     const doc = arrived(new Y.Doc());
