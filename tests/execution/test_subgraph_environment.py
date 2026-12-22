@@ -399,6 +399,39 @@ async def test_always_isolation_lets_a_step_that_starts_no_command_run_without_t
 
 
 @pytest.mark.asyncio
+async def test_the_dry_run_says_which_steps_always_isolation_stops_without_the_environment(tmp_path: Path) -> None:
+    workflow = _workflow(
+        {"id": "label", "type": "plain"},
+        {"id": "index", "type": "bwa"},
+        _subgraph("sg", {"id": "sort", "type": "samtools"}, {"id": "score", "type": "in_process"}),
+    )
+    env_id = get_environment_plan_id(workflow_to_environment_plan(workflow, _Registry()))
+
+    preview = await _executor(tmp_path, "always").dry_run("preview", workflow, force=True)
+
+    assert preview["status"] == "dry_run", preview
+    hints = {entry["node_id"]: entry.get("environment_missing") for entry in preview["nodes"]}
+    stopped = f"The run stops this step if it starts a tool. {_refusal(env_id)}"
+    # A step that declares no package is not the environment's to provide, and a subgraph starts nothing itself.
+    assert hints == {"label": None, "index": stopped, "sg": None, "sg/sort": stopped, "sg/score": stopped}
+    assert [entry["env_prefix"] for entry in preview["nodes"]] == [[], [], [], [], []]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isolation, installed", [("auto", False), ("always", True)])
+async def test_the_dry_run_gives_no_such_hint_when_the_run_would_start_the_tools(
+    tmp_path: Path, isolation: str, installed: bool
+) -> None:
+    if installed:
+        _install(tmp_path, workflow_to_environment_plan(NESTED, _Registry()))
+
+    preview = await _executor(tmp_path, isolation).dry_run("preview", NESTED, force=True)
+
+    assert preview["status"] == "dry_run", preview
+    assert [entry["node_id"] for entry in preview["nodes"] if "environment_missing" in entry] == []
+
+
+@pytest.mark.asyncio
 async def test_always_isolation_runs_inner_tools_once_the_environment_is_installed(tmp_path: Path) -> None:
     manifest = _install(tmp_path, workflow_to_environment_plan(NESTED, _Registry()))
 
