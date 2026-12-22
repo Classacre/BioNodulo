@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -291,3 +292,38 @@ def test_the_preview_of_an_argument_list_masks_secrets_no_parameter_name_gives_a
 
     assert shown is not None and "hunter2" not in " ".join(shown) and "s3cret" not in " ".join(shown)
     assert shown[:2] == ["curl", "-u"] and shown[3:5] == ["-o", "reads.fq"]
+
+
+class _ShellPreview(CommandNode):
+    NODE_ID = "shell_preview"
+    SHELL = True
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("result",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"command": ("STRING", {"default": ""})}}
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs["command"])
+
+
+@pytest.mark.asyncio
+async def test_the_plan_of_a_shell_command_shows_no_secret_written_into_it(tmp_path: Path) -> None:
+    command = (
+        "curl -u alice:s3cret -H 'Authorization: Bearer tok-0123456789' 'https://bob:hunter2@data.example/x?db=n&id=1'"
+        " > out.txt"
+    )
+    registry = SimpleNamespace(get=lambda node_type: _ShellPreview)
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
+    workflow = {"nodes": [{"id": "s", "type": "shell_preview", "params": {"command": command}}], "edges": []}
+
+    plan = (await executor.dry_run("shell", workflow))["nodes"][0]
+
+    assert plan["command"] == (
+        "curl -u alice:*** -H 'Authorization: ***' 'https://bob:***@data.example/x?db=n&id=1' > out.txt"
+    )
+    assert plan["params"]["command"].startswith("curl -u alice:***")
+    for secret in ("s3cret", "tok-0123456789", "hunter2"):
+        assert secret not in json.dumps(plan)
