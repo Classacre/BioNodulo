@@ -3,17 +3,14 @@
 Aim B verification strand: the typed workflow graph is tool-agnostic, so a
 minimal workflow containing ANY registered node type must survive
 ``check_workflow_semantics``. The sweep is generated from
-``bionodulo/nodes/node_index.json`` (979 entries at the time of writing).
+``bionodulo/nodes/node_index.json``.
 Uncontracted node types are gradual: warned, never rejected [S26];
 contracted types must validate against their declared ports with default
 (empty) parameters.
 
-Measured on the development machine (2026-09-13): importing and
-introspecting all 979 node classes takes ~1.4 s (the registry import is
-lazy but cheap), and the single-node semantic sweep itself runs in
-<0.1 s. The full 979-node sweep plus the 60-pair consecutive sample below
-therefore runs far inside the 120 s budget; no reduction to 30 pairs was
-needed.
+Importing and introspecting every node class takes seconds and the
+single-node sweep itself well under one, so the pairwise sample below stays
+at 60 pairs.
 """
 
 from __future__ import annotations
@@ -26,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.semantic_checks import (
     SemanticCheckResult,
     check_workflow_semantics,
@@ -109,11 +107,10 @@ def _edge(
     }
 
 
-def test_sweep_covers_the_shipped_registry() -> None:
-    """Guard against accidental truncation of the generated parametrization:
-    the shipped registry carries 979 node types today."""
-    assert len(ALL_NODE_TYPES) > 900
-    assert "featurecounts" in ALL_NODE_TYPES
+def test_sweep_covers_the_shipped_registry(builtin_registry: NodeRegistry) -> None:
+    """The sweep is generated from the index, so a truncated index would shrink
+    it: it must name exactly the node types the builtin modules define."""
+    assert ALL_NODE_TYPES == sorted(builtin_registry.all())
 
 
 @pytest.mark.parametrize(

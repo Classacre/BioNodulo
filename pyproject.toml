@@ -89,3 +89,10 @@ target-version = "py311"
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
+# The repository root, for "from tests.support import ..." and "from scripts import ...".
+pythonpath = ["."]
+markers = [
+    "optin: runs only with the environment variables its module docstring names",
+    "posix_only: listed in tests/windows_skip_inventory.py and skipped on Windows",
+    "slow: takes tens of seconds; leave it out with -m 'not slow'",
+]

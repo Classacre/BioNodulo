@@ -9,20 +9,11 @@ from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.builtin.trimming_family import CutadaptNode, TrimGaloreNode, TrimmomaticNode
 from bionodulo.nodes.registry import NodeRegistry
 from scripts.gen_node_index import build_index
+from tests.support.builtin_registry import builtin_node_class
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_trim_galore_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_trim_galore_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["trim_galore"]
     assert node_info["display_name"] == "Trim Galore"
@@ -53,7 +44,7 @@ def test_trim_galore_is_registered_for_frontend_discovery() -> None:
 
 
 def test_trim_galore_renders_paired_bisulfite_command() -> None:
-    node_class = _node_class("trim_galore")
+    node_class = builtin_node_class("trim_galore")
 
     cmd = node_class.render_command({
         "reads": ["reads_1.fq", "reads_2.fq"],
@@ -101,7 +92,7 @@ def test_trim_galore_renders_paired_bisulfite_command() -> None:
 
 
 def test_trim_galore_renders_single_end_command_and_preserves_explicit_zero_cutoffs() -> None:
-    node_class = _node_class("trim_galore")
+    node_class = builtin_node_class("trim_galore")
 
     cmd = node_class.render_command({
         "reads": "reads.fq.gz",
@@ -146,7 +137,7 @@ def test_trim_galore_renders_single_end_command_and_preserves_explicit_zero_cuto
 
 
 def test_trim_galore_plans_paired_trimmed_reads_and_report() -> None:
-    node_class = _node_class("trim_galore")
+    node_class = builtin_node_class("trim_galore")
 
     outputs = node_class.PLAN_OUTPUTS(
         {
@@ -158,7 +149,7 @@ def test_trim_galore_plans_paired_trimmed_reads_and_report() -> None:
         "/tmp/run",
     )
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/trim_galore/reads_1_val_1.fq.gz",
         "/tmp/run/trim_galore/reads_2_val_2.fq.gz",
         "/tmp/run/trim_galore/reads_1_val_1_fastqc.html",
@@ -169,21 +160,21 @@ def test_trim_galore_plans_paired_trimmed_reads_and_report() -> None:
 
 
 def test_trim_galore_plans_single_end_trimmed_read_and_report() -> None:
-    node_class = _node_class("trim_galore")
+    node_class = builtin_node_class("trim_galore")
 
     outputs = node_class.PLAN_OUTPUTS(
         {"reads": "sample.fastq.gz", "paired": False, "threads": 1},
         "/tmp/run",
     )
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/trim_galore/sample_trimmed.fq.gz",
         "/tmp/run/trim_galore/sample.fastq.gz_trimming_report.txt",
     ]
 
 
 def test_trim_galore_rejects_invalid_paired_reads_and_threads() -> None:
-    node_class = _node_class("trim_galore")
+    node_class = builtin_node_class("trim_galore")
 
     assert node_class.VALIDATE_INPUTS({"reads": ["r1.fq"], "paired": True, "threads": 1}) == "paired mode requires exactly 2 reads."
     assert node_class.VALIDATE_INPUTS({"reads": ["r1.fq", "r2.fq"], "paired": False, "threads": 1}) == "single-end mode requires exactly 1 read."
@@ -228,15 +219,13 @@ def test_trim_galore_enforces_documented_mode_dependencies_and_uncompressed_outp
     ]
 
 
-def test_trim_galore_environment_metadata_is_declared() -> None:
+def test_trim_galore_environment_metadata_is_declared(builtin_registry: NodeRegistry) -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["trim_galore"] == "trim-galore"
     assert PACKAGE_MIN_VERSIONS["trim-galore"] == "0.6.10"
     assert PACKAGE_MIN_VERSIONS["trimmomatic"] == "0.40"
     assert PACKAGE_MIN_VERSIONS["cutadapt"] == "5.2"
 
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "trim", "type": "trim_galore"}]}, registry).all_packages) == [
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "trim", "type": "trim_galore"}]}, builtin_registry).all_packages) == [
         "cutadapt",
         "fastqc",
         "trim-galore",

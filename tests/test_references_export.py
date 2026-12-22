@@ -12,13 +12,6 @@ from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.export import export_workflow
 
 
-@pytest.fixture(scope="module")
-def registry() -> NodeRegistry:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    return registry
-
-
 def _workflow(*node_types: str, node_info: dict[str, Any] | None = None) -> dict:
     return {
         "id": "references-test",
@@ -37,9 +30,9 @@ def _workflow(*node_types: str, node_info: dict[str, Any] | None = None) -> dict
     }
 
 
-def test_collect_references_gathers_single_doi_node(registry: NodeRegistry) -> None:
-    references = collect_references(_workflow("bayescan"), registry)
-    node_class = registry.get("bayescan")
+def test_collect_references_gathers_single_doi_node(builtin_registry: NodeRegistry) -> None:
+    references = collect_references(_workflow("bayescan"), builtin_registry)
+    node_class = builtin_registry.get("bayescan")
 
     assert len(references) == 1
     reference = references[0]
@@ -54,15 +47,15 @@ def test_collect_references_gathers_single_doi_node(registry: NodeRegistry) -> N
     assert reference["text"]
 
 
-def test_collect_references_skips_note_and_uncited_nodes(registry: NodeRegistry) -> None:
-    references = collect_references(_workflow("note", "bayescan"), registry)
+def test_collect_references_skips_note_and_uncited_nodes(builtin_registry: NodeRegistry) -> None:
+    references = collect_references(_workflow("note", "bayescan"), builtin_registry)
 
     node_ids = [node["id"] for reference in references for node in reference["nodes"]]
     assert node_ids == ["node-1"]
 
 
-def test_collect_references_dedupes_nodes_sharing_a_doi(registry: NodeRegistry) -> None:
-    references = collect_references(_workflow("abyss-pe", "abyss_pe"), registry)
+def test_collect_references_dedupes_nodes_sharing_a_doi(builtin_registry: NodeRegistry) -> None:
+    references = collect_references(_workflow("abyss-pe", "abyss_pe"), builtin_registry)
 
     assert len(references) == 1
     assert references[0]["dois"] == ["10.1101/gr.214346.116", "10.1101/gr.089532.108"]
@@ -93,8 +86,8 @@ def test_collect_references_falls_back_to_embedded_node_info() -> None:
     ]
 
 
-def test_ris_multi_doi_reference_yields_one_record_per_doi(registry: NodeRegistry) -> None:
-    exported = export_references(_workflow("abyss-pe"), registry, "ris")
+def test_ris_multi_doi_reference_yields_one_record_per_doi(builtin_registry: NodeRegistry) -> None:
+    exported = export_references(_workflow("abyss-pe"), builtin_registry, "ris")
 
     assert exported.count("TY  - JOUR") == 2
     assert exported.count("ER  - ") == 2
@@ -102,8 +95,8 @@ def test_ris_multi_doi_reference_yields_one_record_per_doi(registry: NodeRegistr
     assert "DO  - 10.1101/gr.089532.108" in exported
 
 
-def test_ris_structure(registry: NodeRegistry) -> None:
-    exported = export_references(_workflow("bayescan"), registry, "ris")
+def test_ris_structure(builtin_registry: NodeRegistry) -> None:
+    exported = export_references(_workflow("bayescan"), builtin_registry, "ris")
 
     assert exported.startswith("TY  - ")
     assert "DO  - 10.1534/genetics.108.092221" in exported
@@ -131,9 +124,9 @@ def test_ris_url_only_reference_uses_comp_type() -> None:
     assert "DO  - " not in exported
 
 
-def test_bibtex_entries_balance_braces_and_use_unique_keys(registry: NodeRegistry) -> None:
+def test_bibtex_entries_balance_braces_and_use_unique_keys(builtin_registry: NodeRegistry) -> None:
     workflow = _workflow("bayescan", "abyss-pe", "abyss_pe")
-    exported = export_references(workflow, registry, "bibtex")
+    exported = export_references(workflow, builtin_registry, "bibtex")
 
     entries = re.findall(r"@misc\{([^,]+),", exported)
     assert len(entries) == 2
@@ -145,8 +138,8 @@ def test_bibtex_entries_balance_braces_and_use_unique_keys(registry: NodeRegistr
     assert "used by: node-1, node-2" in exported
 
 
-def test_csv_rows_parse_with_header_and_skip_doi_mirror_urls(registry: NodeRegistry) -> None:
-    exported = export_references(_workflow("abyss-pe"), registry, "csv")
+def test_csv_rows_parse_with_header_and_skip_doi_mirror_urls(builtin_registry: NodeRegistry) -> None:
+    exported = export_references(_workflow("abyss-pe"), builtin_registry, "csv")
 
     rows = list(csv.reader(io.StringIO(exported, newline="")))
     assert rows[0] == ["node_id", "node_display_name", "node_version", "doi", "url", "citation_text"]
@@ -156,19 +149,19 @@ def test_csv_rows_parse_with_header_and_skip_doi_mirror_urls(registry: NodeRegis
     assert all(row[4] == "" for row in rows[1:])
 
 
-def test_empty_workflow_returns_empty_string_for_every_format(registry: NodeRegistry) -> None:
+def test_empty_workflow_returns_empty_string_for_every_format(builtin_registry: NodeRegistry) -> None:
     for fmt in ("ris", "bibtex", "csv"):
-        assert export_references({"nodes": [], "edges": []}, registry, fmt) == ""
+        assert export_references({"nodes": [], "edges": []}, builtin_registry, fmt) == ""
 
 
-def test_export_workflow_dispatches_reference_formats(registry: NodeRegistry) -> None:
+def test_export_workflow_dispatches_reference_formats(builtin_registry: NodeRegistry) -> None:
     workflow = _workflow("bayescan")
 
-    assert export_workflow(workflow, "ris", registry=registry).startswith("TY  - ")
-    assert export_workflow(workflow, "bibtex", registry=registry).startswith("@misc{bionodulo_")
-    assert export_workflow(workflow, "csv", registry=registry).startswith("node_id,")
+    assert export_workflow(workflow, "ris", registry=builtin_registry).startswith("TY  - ")
+    assert export_workflow(workflow, "bibtex", registry=builtin_registry).startswith("@misc{bionodulo_")
+    assert export_workflow(workflow, "csv", registry=builtin_registry).startswith("node_id,")
 
 
-def test_export_references_rejects_unknown_format(registry: NodeRegistry) -> None:
+def test_export_references_rejects_unknown_format(builtin_registry: NodeRegistry) -> None:
     with pytest.raises(ValueError, match="Unsupported references export format: 'xml'"):
-        export_references(_workflow("bayescan"), registry, "xml")
+        export_references(_workflow("bayescan"), builtin_registry, "xml")

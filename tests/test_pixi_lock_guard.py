@@ -7,7 +7,6 @@ changes one field away from what Pixi 0.68.1 serializes.
 from __future__ import annotations
 
 import json
-import sys
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
@@ -281,7 +280,6 @@ def test_lock_v7_requires_exact_bytes() -> None:
         pytest.param(b"#" + b"x" * (8 * 1024 * 1024), id="oversize_8m"),
     ),
 )
-@pytest.mark.skipif(sys.platform == "win32", reason="parametrized values exceed Windows env var limit (32767 chars)")
 def test_lock_v7_requires_bounded_bytes(content: bytes) -> None:
     with pytest.raises(ValueError, match="size|bytes"):
         pixi_lock_guard.validate_pixi_lock(

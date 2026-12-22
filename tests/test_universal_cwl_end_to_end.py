@@ -26,10 +26,10 @@ from bionodulo.nodes.contract.environments import EnvironmentSpec
 from bionodulo.nodes.registry import NodeRegistry
 
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
     not os.environ.get("BIONODULO_CWL_E2E_ENVIRONMENT"),
     reason="explicit native CWL runtime lock required",
-)
+)]
 FIXTURES = Path(__file__).parent / "fixtures" / "cwl-upstream"
 
 

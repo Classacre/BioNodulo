@@ -8,14 +8,7 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -31,10 +24,8 @@ def _write_table(path: Path, rows: list[dict[str, Any]], delimiter: str = "\t") 
         writer.writerows(rows)
 
 
-def test_split_file_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_split_file_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["split_file"]["display_name"] == "Split File"
     assert info["split_file"]["category"] == "data_transform"
@@ -51,7 +42,7 @@ async def test_split_file_splits_tsv_by_line_count_preserving_header(tmp_path: P
         {"sample": "S3", "condition": "control"},
     ])
 
-    result = await _node_class("split_file")().run(
+    result = await builtin_node_class("split_file")().run(
         file=str(table),
         split_mode="by_line_count",
         lines_per_chunk=2,
@@ -82,7 +73,7 @@ async def test_split_file_splits_tsv_by_column_value(tmp_path: Path) -> None:
         {"sample": "S3", "condition": "case"},
     ])
 
-    result = await _node_class("split_file")().run(
+    result = await builtin_node_class("split_file")().run(
         file=str(table),
         split_mode="by_column_value",
         split_column="condition",
@@ -107,7 +98,7 @@ async def test_split_file_splits_tsv_by_record_count_preserving_header(tmp_path:
         {"sample": "S3", "condition": "control"},
     ])
 
-    result = await _node_class("split_file")().run(
+    result = await builtin_node_class("split_file")().run(
         file=str(table),
         split_mode="by_record_count",
         records_per_chunk=2,

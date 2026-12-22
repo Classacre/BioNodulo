@@ -17,6 +17,7 @@ from bionodulo.manager.resolver import resolve_workflow_async
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.ui_nodes import UI_ONLY_NODE_TYPES, is_ui_only
 from bionodulo.workflow.validation import validate_workflow
+from tests.support.builtin_registry import shared_builtin_registry
 
 GROUP = {"id": "group_1", "type": "group", "position": [0, 0], "params": {}, "ui": {"title": "Group", "width": 600}}
 NOTE = {"id": "note_1", "type": "note", "position": [0, 0], "params": {"text": "why"}}
@@ -55,9 +56,7 @@ def _subgraph(inner: dict[str, Any]) -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def registry() -> NodeRegistry:
-    loaded = NodeRegistry()
-    loaded.load_builtin_nodes()
-    return loaded
+    return shared_builtin_registry()
 
 
 def test_ui_only_types() -> None:

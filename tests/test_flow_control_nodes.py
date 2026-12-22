@@ -13,22 +13,11 @@ import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _loaded_registry() -> NodeRegistry:
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return registry
-
-
-def _node_class(node_id: str) -> type:
-    node_class = _loaded_registry().get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class, shared_builtin_registry
 
 
 def test_flow_control_nodes_are_registered_for_frontend_discovery() -> None:
-    info = _loaded_registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     assert info["if_condition"]["display_name"] == "If Condition"
     assert info["if_condition"]["category"] == "flow_control"
@@ -154,7 +143,7 @@ def test_flow_control_nodes_register_without_http_extras(monkeypatch: pytest.Mon
 
 
 def test_switch_frontend_metadata_exposes_dynamic_branch_contract() -> None:
-    switch_info = _loaded_registry().object_info("switch")
+    switch_info = shared_builtin_registry().object_info("switch")
 
     num_branches_type, num_branches_config = switch_info["input"]["optional"]["num_branches"]
 
@@ -172,7 +161,7 @@ def test_switch_frontend_metadata_exposes_dynamic_branch_contract() -> None:
 
 @pytest.mark.asyncio
 async def test_if_condition_routes_value_to_selected_branch() -> None:
-    node = _node_class("if_condition")()
+    node = builtin_node_class("if_condition")()
 
     result = await node.run(
         value="PASS",
@@ -190,7 +179,7 @@ async def test_if_condition_routes_value_to_selected_branch() -> None:
 
 @pytest.mark.asyncio
 async def test_if_condition_supports_additional_comparison_modes() -> None:
-    node = _node_class("if_condition")()
+    node = builtin_node_class("if_condition")()
 
     numeric = await node.run(value="12", condition_mode="numeric_not_equal", compare_to="10")
     string = await node.run(value="tumor_RNA.fastq.gz", condition_mode="string_startswith", compare_to="tumor")
@@ -207,7 +196,7 @@ async def test_if_condition_supports_additional_comparison_modes() -> None:
 
 @pytest.mark.asyncio
 async def test_if_condition_combines_second_condition_with_and() -> None:
-    node = _node_class("if_condition")()
+    node = builtin_node_class("if_condition")()
 
     result = await node.run(
         value="tumor_RNA.fastq.gz",
@@ -228,7 +217,7 @@ async def test_if_condition_combines_second_condition_with_and() -> None:
 
 @pytest.mark.asyncio
 async def test_if_condition_combines_second_condition_with_or() -> None:
-    node = _node_class("if_condition")()
+    node = builtin_node_class("if_condition")()
 
     result = await node.run(
         value="tumor_RNA.fastq.gz",
@@ -249,7 +238,7 @@ async def test_if_condition_combines_second_condition_with_or() -> None:
 
 @pytest.mark.asyncio
 async def test_if_condition_signal_output_mode_emits_booleans() -> None:
-    node = _node_class("if_condition")()
+    node = builtin_node_class("if_condition")()
 
     result = await node.run(
         value="PASS",
@@ -268,7 +257,7 @@ async def test_if_condition_signal_output_mode_emits_booleans() -> None:
 
 @pytest.mark.asyncio
 async def test_switch_routes_passthrough_to_matching_case() -> None:
-    node = _node_class("switch")()
+    node = builtin_node_class("switch")()
 
     result = await node.run(
         value="human",
@@ -288,7 +277,7 @@ async def test_switch_routes_passthrough_to_matching_case() -> None:
 
 @pytest.mark.asyncio
 async def test_switch_num_branches_routes_to_dynamic_case_output() -> None:
-    node = _node_class("switch")()
+    node = builtin_node_class("switch")()
 
     result = await node.run(
         value="zebrafish",
@@ -311,7 +300,7 @@ async def test_switch_num_branches_routes_to_dynamic_case_output() -> None:
 
 @pytest.mark.asyncio
 async def test_switch_json_rules_route_regex_match() -> None:
-    node = _node_class("switch")()
+    node = builtin_node_class("switch")()
 
     result = await node.run(
         value="sample_RNA_001.fastq.gz",
@@ -334,7 +323,7 @@ async def test_switch_json_rules_route_regex_match() -> None:
 
 @pytest.mark.asyncio
 async def test_switch_json_rules_route_prefix_suffix_matches() -> None:
-    node = _node_class("switch")()
+    node = builtin_node_class("switch")()
 
     result = await node.run(
         value="sample_RNA_001.fastq.gz",
@@ -354,7 +343,7 @@ async def test_switch_json_rules_route_prefix_suffix_matches() -> None:
 
 @pytest.mark.asyncio
 async def test_switch_numeric_range_and_fallback_error() -> None:
-    node = _node_class("switch")()
+    node = builtin_node_class("switch")()
 
     result = await node.run(
         value="42",
@@ -379,7 +368,7 @@ async def test_switch_numeric_range_and_fallback_error() -> None:
 
 @pytest.mark.asyncio
 async def test_switch_json_rules_numeric_range_accepts_documented_pattern() -> None:
-    node = _node_class("switch")()
+    node = builtin_node_class("switch")()
 
     result = await node.run(
         value="42",
@@ -397,7 +386,7 @@ async def test_switch_json_rules_numeric_range_accepts_documented_pattern() -> N
 
 @pytest.mark.asyncio
 async def test_switch_all_match_marks_multiple_outputs_active() -> None:
-    node = _node_class("switch")()
+    node = builtin_node_class("switch")()
 
     result = await node.run(
         value="tumor_RNA",
@@ -417,7 +406,7 @@ async def test_switch_all_match_marks_multiple_outputs_active() -> None:
 
 @pytest.mark.asyncio
 async def test_foreach_rejects_items_beyond_max_iterations_without_body() -> None:
-    node = _node_class("foreach")()
+    node = builtin_node_class("foreach")()
 
     with pytest.raises(RuntimeError, match="Loop foreach would exceed max_iterations=2"):
         await node.run(items=["S1", "S2", "S3"], max_iterations=2)
@@ -432,7 +421,7 @@ async def test_sleep_waits_for_requested_seconds_and_passes_value(monkeypatch: p
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
-    result = await _node_class("sleep")().run(seconds=2.5, value="sample.bam")
+    result = await builtin_node_class("sleep")().run(seconds=2.5, value="sample.bam")
 
     assert sleeps == [2.5]
     assert result["outputs"]["done"] is True
@@ -451,7 +440,7 @@ async def test_wait_for_file_exists_triggers_without_sleep(tmp_path: Path, monke
     marker = tmp_path / "finished.flag"
     marker.write_text("done\n", encoding="utf-8")
 
-    result = await _node_class("wait_for")().run(
+    result = await builtin_node_class("wait_for")().run(
         condition="file_exists",
         path=str(marker),
         timeout=1.0,
@@ -472,7 +461,7 @@ async def test_wait_for_timeout_can_pass_through(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
-    result = await _node_class("wait_for")().run(
+    result = await builtin_node_class("wait_for")().run(
         condition="file_exists",
         path=str(tmp_path / "missing.flag"),
         poll_interval=0.25,
@@ -488,7 +477,7 @@ async def test_wait_for_timeout_can_pass_through(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.asyncio
 async def test_break_continue_emits_triggered_loop_control_signal() -> None:
-    node = _node_class("break_continue")()
+    node = builtin_node_class("break_continue")()
 
     result = await node.run(action="break", condition=True, value="sample-3", reason="QC failed")
 
@@ -508,7 +497,7 @@ async def test_break_continue_emits_triggered_loop_control_signal() -> None:
 
 @pytest.mark.asyncio
 async def test_break_continue_condition_false_emits_noop_signal() -> None:
-    node = _node_class("break_continue")()
+    node = builtin_node_class("break_continue")()
 
     result = await node.run(action="continue", condition=False, value="sample-3")
 
@@ -528,7 +517,7 @@ async def test_break_continue_condition_false_emits_noop_signal() -> None:
 
 @pytest.mark.asyncio
 async def test_try_catch_initial_phase_routes_input_to_try_branch() -> None:
-    node = _node_class("try_catch")()
+    node = builtin_node_class("try_catch")()
 
     result = await node.run(try_input="sample.bam", max_retries=2)
 
@@ -547,7 +536,7 @@ async def test_try_catch_initial_phase_routes_input_to_try_branch() -> None:
 
 @pytest.mark.asyncio
 async def test_try_catch_success_phase_returns_try_result() -> None:
-    node = _node_class("try_catch")()
+    node = builtin_node_class("try_catch")()
 
     result = await node.run(
         try_input="sample.bam",
@@ -571,7 +560,7 @@ async def test_try_catch_success_phase_returns_try_result() -> None:
 
 @pytest.mark.asyncio
 async def test_try_catch_failure_retries_before_catch_branch() -> None:
-    node = _node_class("try_catch")()
+    node = builtin_node_class("try_catch")()
 
     result = await node.run(
         try_input="sample.bam",
@@ -593,7 +582,7 @@ async def test_try_catch_failure_retries_before_catch_branch() -> None:
 
 @pytest.mark.asyncio
 async def test_try_catch_failure_routes_to_catch_after_retries() -> None:
-    node = _node_class("try_catch")()
+    node = builtin_node_class("try_catch")()
 
     result = await node.run(
         try_input="sample.bam",
@@ -619,7 +608,7 @@ async def test_try_catch_failure_routes_to_catch_after_retries() -> None:
 
 @pytest.mark.asyncio
 async def test_try_catch_ignores_uncaught_error_types() -> None:
-    node = _node_class("try_catch")()
+    node = builtin_node_class("try_catch")()
 
     result = await node.run(
         try_input="sample.bam",
@@ -637,7 +626,7 @@ async def test_try_catch_ignores_uncaught_error_types() -> None:
 
 @pytest.mark.asyncio
 async def test_try_catch_catch_phase_returns_catch_result() -> None:
-    node = _node_class("try_catch")()
+    node = builtin_node_class("try_catch")()
 
     result = await node.run(
         try_input="sample.bam",
@@ -661,7 +650,7 @@ async def test_try_catch_catch_phase_returns_catch_result() -> None:
 
 @pytest.mark.asyncio
 async def test_executor_try_catch_continues_with_try_branch_result(tmp_path: Path) -> None:
-    try_catch_node = _node_class("try_catch")
+    try_catch_node = builtin_node_class("try_catch")
 
     class RiskyNode:
         NODE_ID = "risky"
@@ -755,7 +744,7 @@ async def test_executor_try_catch_continues_with_try_branch_result(tmp_path: Pat
 
 @pytest.mark.asyncio
 async def test_executor_try_catch_runs_catch_branch_after_try_failure(tmp_path: Path) -> None:
-    try_catch_node = _node_class("try_catch")
+    try_catch_node = builtin_node_class("try_catch")
 
     class RiskyNode:
         NODE_ID = "risky"
@@ -851,7 +840,7 @@ async def test_executor_try_catch_runs_catch_branch_after_try_failure(tmp_path: 
 
 @pytest.mark.asyncio
 async def test_executor_try_catch_retries_try_branch_before_catch(tmp_path: Path) -> None:
-    try_catch_node = _node_class("try_catch")
+    try_catch_node = builtin_node_class("try_catch")
 
     class FlakyNode:
         NODE_ID = "flaky"
@@ -930,7 +919,7 @@ async def test_executor_try_catch_retries_try_branch_before_catch(tmp_path: Path
 
 @pytest.mark.asyncio
 async def test_executor_try_catch_branch_can_use_outer_upstream_outputs(tmp_path: Path) -> None:
-    try_catch_node = _node_class("try_catch")
+    try_catch_node = builtin_node_class("try_catch")
 
     class ConstantNode:
         NODE_ID = "constant"
@@ -1002,7 +991,7 @@ async def test_executor_try_catch_branch_can_use_outer_upstream_outputs(tmp_path
 
 @pytest.mark.asyncio
 async def test_gate_passes_value_when_condition_succeeds(tmp_path: Path) -> None:
-    node = _node_class("gate")()
+    node = builtin_node_class("gate")()
     marker = tmp_path / "reads.fastq.gz"
     marker.write_text("reads", encoding="utf-8")
 
@@ -1015,7 +1004,7 @@ async def test_gate_passes_value_when_condition_succeeds(tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_gate_skip_failure_marks_output_inactive() -> None:
-    node = _node_class("gate")()
+    node = builtin_node_class("gate")()
 
     result = await node.run(value=10, condition_mode="numeric_greater", compare_to="20", on_fail="skip")
 
@@ -1026,7 +1015,7 @@ async def test_gate_skip_failure_marks_output_inactive() -> None:
 
 @pytest.mark.asyncio
 async def test_gate_default_failure_outputs_default_value() -> None:
-    node = _node_class("gate")()
+    node = builtin_node_class("gate")()
 
     result = await node.run(
         value="sample-a",
@@ -1043,7 +1032,7 @@ async def test_gate_default_failure_outputs_default_value() -> None:
 
 @pytest.mark.asyncio
 async def test_gate_halt_failure_raises_custom_error() -> None:
-    node = _node_class("gate")()
+    node = builtin_node_class("gate")()
 
     with pytest.raises(RuntimeError, match="Reference genome not indexed"):
         await node.run(
@@ -1056,7 +1045,7 @@ async def test_gate_halt_failure_raises_custom_error() -> None:
 
 @pytest.mark.asyncio
 async def test_executor_skips_downstream_of_gate_skip_output(tmp_path: Path) -> None:
-    gate_node = _node_class("gate")
+    gate_node = builtin_node_class("gate")
 
     class RecordingNode:
         NODE_ID = "record"
@@ -1108,7 +1097,7 @@ async def test_executor_skips_downstream_of_gate_skip_output(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_merge_append_strategy_flattens_inputs() -> None:
-    node = _node_class("merge")()
+    node = builtin_node_class("merge")()
 
     result = await node.run(
         num_inputs=4,
@@ -1127,7 +1116,7 @@ async def test_merge_append_strategy_flattens_inputs() -> None:
 
 @pytest.mark.asyncio
 async def test_merge_dict_merge_and_last_valid_strategies() -> None:
-    node = _node_class("merge")()
+    node = builtin_node_class("merge")()
 
     dict_result = await node.run(
         num_inputs=3,
@@ -1151,7 +1140,7 @@ async def test_merge_dict_merge_and_last_valid_strategies() -> None:
 
 @pytest.mark.asyncio
 async def test_merge_wait_modes_filter_received_inputs() -> None:
-    node = _node_class("merge")()
+    node = builtin_node_class("merge")()
 
     any_result = await node.run(
         num_inputs=3,
@@ -1178,7 +1167,7 @@ async def test_merge_wait_modes_filter_received_inputs() -> None:
 
 @pytest.mark.asyncio
 async def test_merge_timeout_raises_when_all_expected_inputs_do_not_arrive() -> None:
-    node = _node_class("merge")()
+    node = builtin_node_class("merge")()
 
     with pytest.raises(RuntimeError, match="Merge timed out"):
         await node.run(
@@ -1192,7 +1181,7 @@ async def test_merge_timeout_raises_when_all_expected_inputs_do_not_arrive() -> 
 
 @pytest.mark.asyncio
 async def test_merge_zip_and_interleave_strategies() -> None:
-    node = _node_class("merge")()
+    node = builtin_node_class("merge")()
 
     zip_result = await node.run(num_inputs=2, strategy="zip", input_0=["S1", "S2"], input_1=[10, 20])
     interleave_result = await node.run(
@@ -1212,7 +1201,7 @@ async def test_merge_zip_and_interleave_strategies() -> None:
 
 @pytest.mark.asyncio
 async def test_executor_fans_in_two_branches_with_merge_node(tmp_path: Path) -> None:
-    merge_node = _node_class("merge")
+    merge_node = builtin_node_class("merge")
 
     class ConstantNode:
         NODE_ID = "constant"
@@ -1262,8 +1251,8 @@ async def test_executor_fans_in_two_branches_with_merge_node(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_executor_runs_merge_fanin_after_inactive_conditional_branch(tmp_path: Path) -> None:
-    if_node = _node_class("if_condition")
-    merge_node = _node_class("merge")
+    if_node = builtin_node_class("if_condition")
+    merge_node = builtin_node_class("merge")
 
     class Registry:
         def get(self, node_type: str) -> type | None:
@@ -1311,7 +1300,7 @@ async def test_executor_runs_merge_fanin_after_inactive_conditional_branch(tmp_p
 
 @pytest.mark.asyncio
 async def test_delay_wait_zero_delay_passes_value_through() -> None:
-    node = _node_class("delay_wait")()
+    node = builtin_node_class("delay_wait")()
 
     result = await node.run(mode="delay", delay_seconds=0, value="sample-ready")
 
@@ -1322,7 +1311,7 @@ async def test_delay_wait_zero_delay_passes_value_through() -> None:
 
 @pytest.mark.asyncio
 async def test_delay_wait_file_exists_succeeds_when_file_present(tmp_path: Path) -> None:
-    node = _node_class("delay_wait")()
+    node = builtin_node_class("delay_wait")()
     marker = tmp_path / "done.txt"
     marker.write_text("ok", encoding="utf-8")
 
@@ -1340,7 +1329,7 @@ async def test_delay_wait_file_exists_succeeds_when_file_present(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_delay_wait_timeout_can_pass_through(tmp_path: Path) -> None:
-    node = _node_class("delay_wait")()
+    node = builtin_node_class("delay_wait")()
 
     result = await node.run(
         mode="file_exists",
@@ -1358,7 +1347,7 @@ async def test_delay_wait_timeout_can_pass_through(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_delay_wait_timeout_raises_by_default(tmp_path: Path) -> None:
-    node = _node_class("delay_wait")()
+    node = builtin_node_class("delay_wait")()
 
     with pytest.raises(RuntimeError, match="Delay / Wait timed out"):
         await node.run(
@@ -1372,7 +1361,7 @@ async def test_delay_wait_timeout_raises_by_default(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_delay_wait_poll_url_uses_shared_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    node = _node_class("delay_wait")()
+    node = builtin_node_class("delay_wait")()
     from bionodulo.nodes.builtin.flow_control_family import adapter as module
 
     calls: list[dict[str, Any]] = []
@@ -1408,7 +1397,7 @@ async def test_delay_wait_poll_url_uses_shared_http_client(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_counter_accumulator_increments_shared_loop_state() -> None:
-    node = _node_class("counter_accumulator")()
+    node = builtin_node_class("counter_accumulator")()
     loop_state: dict[str, Any] = {}
 
     first = await node.run(operation="increment", accumulator_key="samples", _loop_state=loop_state, _iteration=0)
@@ -1421,7 +1410,7 @@ async def test_counter_accumulator_increments_shared_loop_state() -> None:
 
 @pytest.mark.asyncio
 async def test_counter_accumulator_add_and_reset_operations() -> None:
-    node = _node_class("counter_accumulator")()
+    node = builtin_node_class("counter_accumulator")()
     loop_state: dict[str, Any] = {}
 
     added = await node.run(
@@ -1446,7 +1435,7 @@ async def test_counter_accumulator_add_and_reset_operations() -> None:
 
 @pytest.mark.asyncio
 async def test_counter_accumulator_appends_and_reports_length() -> None:
-    node = _node_class("counter_accumulator")()
+    node = builtin_node_class("counter_accumulator")()
     loop_state: dict[str, Any] = {}
 
     await node.run(operation="append", operand="S1", accumulator_key="samples", _loop_state=loop_state)
@@ -1460,7 +1449,7 @@ async def test_counter_accumulator_appends_and_reports_length() -> None:
 
 @pytest.mark.asyncio
 async def test_counter_accumulator_read_only_does_not_mutate_state() -> None:
-    node = _node_class("counter_accumulator")()
+    node = builtin_node_class("counter_accumulator")()
     loop_state: dict[str, Any] = {"reads": 42}
 
     result = await node.run(
@@ -1478,7 +1467,7 @@ async def test_counter_accumulator_read_only_does_not_mutate_state() -> None:
 
 @pytest.mark.asyncio
 async def test_parallel_for_scatter_chunks_items() -> None:
-    node = _node_class("parallel_for")()
+    node = builtin_node_class("parallel_for")()
 
     result = await node.run(
         items=["chr1", "chr2", "chr3", "chr4", "chr5"],
@@ -1502,7 +1491,7 @@ async def test_parallel_for_scatter_chunks_items() -> None:
 
 @pytest.mark.asyncio
 async def test_parallel_for_gathers_first_non_null_results() -> None:
-    node = _node_class("parallel_for")()
+    node = builtin_node_class("parallel_for")()
 
     any_result = await node.run(items=["a", "b"], gather="any", _parallel_results=[None, "ready", "late"])
     first_result = await node.run(
@@ -1529,7 +1518,7 @@ async def test_parallel_for_gathers_first_non_null_results() -> None:
 
 @pytest.mark.asyncio
 async def test_parallel_for_sorts_dict_results_by_key() -> None:
-    node = _node_class("parallel_for")()
+    node = builtin_node_class("parallel_for")()
 
     result = await node.run(
         items=["S2", "S1", "S3"],
@@ -1556,7 +1545,7 @@ async def test_parallel_for_sorts_dict_results_by_key() -> None:
 
 @pytest.mark.asyncio
 async def test_while_loop_initial_condition_false_converges_without_iteration(tmp_path: Path) -> None:
-    node = _node_class("while_loop")()
+    node = builtin_node_class("while_loop")()
     marker = tmp_path / "done.txt"
     marker.write_text("ok", encoding="utf-8")
 
@@ -1570,7 +1559,7 @@ async def test_while_loop_initial_condition_false_converges_without_iteration(tm
 
 @pytest.mark.asyncio
 async def test_while_loop_initial_condition_true_requests_iteration() -> None:
-    node = _node_class("while_loop")()
+    node = builtin_node_class("while_loop")()
 
     result = await node.run(condition_mode="numeric_less", value=1, compare_to="3", max_iterations=5)
 
@@ -1584,7 +1573,7 @@ async def test_while_loop_initial_condition_true_requests_iteration() -> None:
 
 @pytest.mark.asyncio
 async def test_while_loop_iteration_accumulates_result_and_converges() -> None:
-    node = _node_class("while_loop")()
+    node = builtin_node_class("while_loop")()
     initial = await node.run(condition_mode="numeric_less", value=1, compare_to="3", max_iterations=5)
     loop_state = initial["flow_control"]["loop_state"]
 
@@ -1610,7 +1599,7 @@ async def test_while_loop_iteration_accumulates_result_and_converges() -> None:
 
 @pytest.mark.asyncio
 async def test_while_loop_honors_check_frequency_between_condition_checks() -> None:
-    node = _node_class("while_loop")()
+    node = builtin_node_class("while_loop")()
     initial = await node.run(
         condition_mode="numeric_less",
         value=1,
@@ -1663,7 +1652,7 @@ async def test_while_loop_honors_check_frequency_between_condition_checks() -> N
 
 @pytest.mark.asyncio
 async def test_while_loop_stops_at_max_iterations_without_convergence() -> None:
-    node = _node_class("while_loop")()
+    node = builtin_node_class("while_loop")()
     initial = await node.run(condition_mode="boolean_is_true", value=True, max_iterations=1)
     loop_state = initial["flow_control"]["loop_state"]
 
@@ -1683,7 +1672,7 @@ async def test_while_loop_stops_at_max_iterations_without_convergence() -> None:
 
 @pytest.mark.asyncio
 async def test_executor_runs_while_loop_body_until_condition_is_false(tmp_path: Path) -> None:
-    while_node = _node_class("while_loop")
+    while_node = builtin_node_class("while_loop")
 
     class IncrementNode:
         NODE_ID = "increment"
@@ -1738,8 +1727,8 @@ async def test_executor_runs_while_loop_body_until_condition_is_false(tmp_path: 
 
 @pytest.mark.asyncio
 async def test_executor_while_loop_honors_break_continue_break_signal(tmp_path: Path) -> None:
-    while_node = _node_class("while_loop")
-    break_continue_node = _node_class("break_continue")
+    while_node = builtin_node_class("while_loop")
+    break_continue_node = builtin_node_class("break_continue")
 
     class BreakNode:
         NODE_ID = "break_node"
@@ -1823,8 +1812,8 @@ async def test_executor_while_loop_honors_break_continue_break_signal(tmp_path: 
 
 @pytest.mark.asyncio
 async def test_executor_while_loop_honors_break_continue_continue_signal(tmp_path: Path) -> None:
-    while_node = _node_class("while_loop")
-    break_continue_node = _node_class("break_continue")
+    while_node = builtin_node_class("while_loop")
+    break_continue_node = builtin_node_class("break_continue")
 
     class ContinueNode:
         NODE_ID = "continue_node"
@@ -1914,7 +1903,7 @@ async def test_executor_while_loop_honors_break_continue_continue_signal(tmp_pat
 
 @pytest.mark.asyncio
 async def test_executor_skips_inactive_if_branch_and_descendants(tmp_path: Path) -> None:
-    if_node = _node_class("if_condition")
+    if_node = builtin_node_class("if_condition")
 
     class RecordingNode:
         NODE_ID = "record"
@@ -2177,7 +2166,7 @@ async def test_executor_skips_nodes_listed_in_branch_meta_skip_downstream(tmp_pa
 
 @pytest.mark.asyncio
 async def test_executor_skips_inactive_switch_outputs(tmp_path: Path) -> None:
-    switch_node = _node_class("switch")
+    switch_node = builtin_node_class("switch")
 
     class RecordingNode:
         NODE_ID = "record"
@@ -2233,7 +2222,7 @@ async def test_executor_skips_inactive_switch_outputs(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_executor_skips_inactive_switch_rule_outputs(tmp_path: Path) -> None:
-    switch_node = _node_class("switch")
+    switch_node = builtin_node_class("switch")
 
     class RecordingNode:
         NODE_ID = "record"
@@ -2302,7 +2291,7 @@ async def test_executor_skips_inactive_switch_rule_outputs(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_cached_flow_control_preserves_inactive_outputs(tmp_path: Path) -> None:
-    if_node = _node_class("if_condition")
+    if_node = builtin_node_class("if_condition")
 
     class RecordingNode:
         NODE_ID = "record"
@@ -2435,7 +2424,7 @@ async def test_cached_flow_control_preserves_skip_downstream(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_executor_runs_foreach_body_subgraph_for_each_item(tmp_path: Path) -> None:
-    foreach_node = _node_class("foreach")
+    foreach_node = builtin_node_class("foreach")
 
     class BodyNode:
         NODE_ID = "body"
@@ -2527,7 +2516,7 @@ async def test_executor_runs_foreach_body_subgraph_for_each_item(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_executor_runs_parallel_for_body_subgraph_and_gathers_results(tmp_path: Path) -> None:
-    parallel_for_node = _node_class("parallel_for")
+    parallel_for_node = builtin_node_class("parallel_for")
 
     class BodyNode:
         NODE_ID = "body"
@@ -2621,7 +2610,7 @@ async def test_executor_runs_parallel_for_body_subgraph_and_gathers_results(tmp_
 
 @pytest.mark.asyncio
 async def test_executor_parallel_for_honors_max_concurrency_and_preserves_result_order(tmp_path: Path) -> None:
-    parallel_for_node = _node_class("parallel_for")
+    parallel_for_node = builtin_node_class("parallel_for")
 
     class SlowBodyNode:
         NODE_ID = "slow_body"
@@ -2687,7 +2676,7 @@ async def test_executor_parallel_for_honors_max_concurrency_and_preserves_result
 async def test_executor_foreach_injects_shared_loop_state_and_iteration_for_counter_accumulator(
     tmp_path: Path,
 ) -> None:
-    registry = _loaded_registry()
+    registry = shared_builtin_registry()
     workflow = {
         "nodes": [
             {
@@ -2741,8 +2730,8 @@ async def test_executor_foreach_injects_shared_loop_state_and_iteration_for_coun
 
 @pytest.mark.asyncio
 async def test_executor_foreach_continue_skips_remaining_body_for_iteration(tmp_path: Path) -> None:
-    foreach_node = _node_class("foreach")
-    break_continue_node = _node_class("break_continue")
+    foreach_node = builtin_node_class("foreach")
+    break_continue_node = builtin_node_class("break_continue")
 
     class ContinueOnS2Node:
         NODE_ID = "continue_on_s2"
@@ -2822,8 +2811,8 @@ async def test_executor_foreach_continue_skips_remaining_body_for_iteration(tmp_
 
 @pytest.mark.asyncio
 async def test_executor_foreach_break_stops_remaining_iterations(tmp_path: Path) -> None:
-    foreach_node = _node_class("foreach")
-    break_continue_node = _node_class("break_continue")
+    foreach_node = builtin_node_class("foreach")
+    break_continue_node = builtin_node_class("break_continue")
 
     class BreakOnS2Node:
         NODE_ID = "break_on_s2"
@@ -2903,8 +2892,8 @@ async def test_executor_foreach_break_stops_remaining_iterations(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_executor_foreach_body_honors_inactive_branch_outputs(tmp_path: Path) -> None:
-    foreach_node = _node_class("foreach")
-    if_node = _node_class("if_condition")
+    foreach_node = builtin_node_class("foreach")
+    if_node = builtin_node_class("if_condition")
 
     class BranchRecorderNode:
         NODE_ID = "branch_recorder"
@@ -3012,7 +3001,7 @@ async def test_while_loop_patience_tolerates_plateau_before_completing() -> None
     """Convergence stopping with patience: a condition failing for a few
     iterations must not stop the loop early, and a recovery must reset the
     failure count; only patience+1 consecutive failures complete it."""
-    node = _node_class("while_loop")()
+    node = builtin_node_class("while_loop")()
 
     def state_from(result: dict) -> dict:
         return result["flow_control"]["loop_state"]
@@ -3076,7 +3065,7 @@ async def test_while_loop_condition_operand_separate_from_value() -> None:
     body; wiring best_so_far.improved into the SAME port breaks that flow. A
     dedicated 'condition' input stops the loop without touching data flow.
     """
-    node = _node_class("while_loop")()
+    node = builtin_node_class("while_loop")()
 
     # Initial call: value is the data payload (a dict), condition is PI.
     result = await node.run(

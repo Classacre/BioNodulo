@@ -4,25 +4,11 @@ from pathlib import Path
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.environments.plan import workflow_to_environment_plan
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def _registry() -> NodeRegistry:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    return registry
+from tests.support.builtin_registry import builtin_node_class, shared_builtin_registry
 
 
 def test_bakta_exposes_bionodulo_builtin_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["bakta"]
+    node_info = shared_builtin_registry().object_info()["bakta"]
 
     assert node_info["display_name"] == "Bakta"
     assert node_info["category"] == "annotation"
@@ -119,7 +105,7 @@ def test_bakta_exposes_bionodulo_builtin_metadata_inputs_outputs_and_doi() -> No
 
 
 def test_bakta_renders_galaxy_command_outputs_and_validation(tmp_path: Path) -> None:
-    node_class = _node_class("bakta")
+    node_class = builtin_node_class("bakta")
 
     command = node_class.render_command(
         {
@@ -205,7 +191,7 @@ def test_bakta_renders_galaxy_command_outputs_and_validation(tmp_path: Path) -> 
 
 
 def test_bakta_environment_metadata_is_declared() -> None:
-    registry = _registry()
+    registry = shared_builtin_registry()
 
     assert EXECUTABLE_TO_CONDA_PACKAGE["bakta"] == "bakta"
     assert PACKAGE_MIN_VERSIONS["bakta"] == "1.9.4"

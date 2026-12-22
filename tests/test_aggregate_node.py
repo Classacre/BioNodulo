@@ -8,14 +8,7 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -36,10 +29,8 @@ def _read_table(path: str | Path, delimiter: str = "\t") -> list[dict[str, str]]
         return list(csv.DictReader(fh, delimiter=delimiter))
 
 
-def test_aggregate_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_aggregate_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["aggregate"]["display_name"] == "Aggregate"
     assert info["aggregate"]["category"] == "data_transform"
@@ -57,7 +48,7 @@ async def test_aggregate_groups_by_multiple_columns_and_sums_values(tmp_path: Pa
         {"condition": "control", "gene": "A", "count": "7"},
     ])
 
-    result = await _node_class("aggregate")().run(
+    result = await builtin_node_class("aggregate")().run(
         table=str(table),
         group_columns="condition,gene",
         agg_column="count",
@@ -85,7 +76,7 @@ async def test_aggregate_supports_second_aggregation(tmp_path: Path) -> None:
         {"condition": "control", "sample": "S3", "count": "8"},
     ])
 
-    result = await _node_class("aggregate")().run(
+    result = await builtin_node_class("aggregate")().run(
         table=str(table),
         group_columns="condition",
         agg_column="count",

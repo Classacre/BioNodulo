@@ -348,14 +348,13 @@ def test_a_while_loop_s_feedback_link_is_not_a_second_link(registry: NodeRegistr
     assert _new_kind_findings(result) == []
 
 
-def test_the_list_input_rule_is_the_engine_s_for_every_node_class(registry: NodeRegistry) -> None:
-    registry.load_builtin_nodes()
-    node_types = sorted(registry.all())
-    graph = WorkflowGraph.read({"nodes": {node_type: {"type": node_type} for node_type in node_types}}, registry)
+def test_the_list_input_rule_is_the_engine_s_for_every_node_class(builtin_registry: NodeRegistry) -> None:
+    node_types = sorted(builtin_registry.all())
+    graph = WorkflowGraph.read({"nodes": {node_type: {"type": node_type} for node_type in node_types}}, builtin_registry)
 
     differing = [
         node_type for node_type in node_types
-        if graph.list_input_names(node_type) != list_input_ports(registry, {"type": node_type})
+        if graph.list_input_names(node_type) != list_input_ports(builtin_registry, {"type": node_type})
     ]
 
     assert len(node_types) > 1000

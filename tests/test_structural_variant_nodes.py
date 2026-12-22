@@ -5,20 +5,12 @@ from pathlib import Path
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_sniffles2_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_sniffles2_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["sniffles2"]
     assert node_info["display_name"] == "Sniffles2 SV Caller"
@@ -42,7 +34,7 @@ def test_sniffles2_is_registered_for_frontend_discovery() -> None:
 
 
 def test_sniffles2_renders_long_read_sv_command() -> None:
-    node_class = _node_class("sniffles2")
+    node_class = builtin_node_class("sniffles2")
 
     cmd = node_class.render_command({
         "bam": "sample.sorted.bam",
@@ -76,17 +68,15 @@ def test_sniffles2_renders_long_read_sv_command() -> None:
 
 
 def test_sniffles2_plans_compressed_vcf_output() -> None:
-    node_class = _node_class("sniffles2")
+    node_class = builtin_node_class("sniffles2")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == ["/tmp/run/sniffles2/sv_vcf.vcf.gz"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/sniffles2/sv_vcf.vcf.gz"]
 
 
-def test_sniffles2_call_is_registered_for_workflow_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_sniffles2_call_is_registered_for_workflow_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["sniffles2_call"]
     assert node_info["display_name"] == "Sniffles2 Call"
@@ -104,7 +94,7 @@ def test_sniffles2_call_is_registered_for_workflow_discovery() -> None:
 
 
 def test_sniffles2_call_renders_workflow_compatible_command() -> None:
-    node_class = _node_class("sniffles2_call")
+    node_class = builtin_node_class("sniffles2_call")
 
     cmd = node_class.render_command({
         "bam": "sample.sorted.bam",
@@ -132,34 +122,29 @@ def test_sniffles2_call_renders_workflow_compatible_command() -> None:
         "--minsupport",
         "10",
     ]
-    assert [str(path) for path in outputs] == ["/tmp/run/sniffles2_call/sv_vcf.vcf.gz"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/sniffles2_call/sv_vcf.vcf.gz"]
 
 
-def test_sv_workflow_alias_environment_metadata_is_available() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "manta", "type": "manta_call"}]}, registry).all_packages) == ["manta"]
+def test_sv_workflow_alias_environment_metadata_is_available(builtin_registry: NodeRegistry) -> None:
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "manta", "type": "manta_call"}]}, builtin_registry).all_packages) == ["manta"]
     manta_plan = workflow_to_environment_plan(
         {"nodes": [{"id": "manta", "type": "manta_call"}]},
-        registry,
+        builtin_registry,
     )
     assert manta_plan.default_packages == ()
     assert manta_plan.named_environments == (("manta", ("manta",)),)
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "delly", "type": "delly_call"}]}, registry).all_packages) == [
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "delly", "type": "delly_call"}]}, builtin_registry).all_packages) == [
         "bcftools",
         "delly",
         "htslib",
     ]
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "sniffles2", "type": "sniffles2_call"}]}, registry).all_packages) == [
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "sniffles2", "type": "sniffles2_call"}]}, builtin_registry).all_packages) == [
         "sniffles"
     ]
 
 
-def test_sv_stats_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_sv_stats_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["sv_stats"]
     assert node_info["display_name"] == "SV Stats"
@@ -178,7 +163,7 @@ def test_sv_stats_is_registered_for_frontend_discovery() -> None:
 
 
 def test_sv_stats_renders_embedded_python_command() -> None:
-    node_class = _node_class("sv_stats")
+    node_class = builtin_node_class("sv_stats")
 
     cmd = node_class.render_command({
         "sv_vcf": "calls.vcf.gz",
@@ -208,20 +193,18 @@ def test_sv_stats_renders_embedded_python_command() -> None:
 
 
 def test_sv_stats_plans_json_and_image_outputs() -> None:
-    node_class = _node_class("sv_stats")
+    node_class = builtin_node_class("sv_stats")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/sv_stats/stats_json.json",
         "/tmp/run/sv_stats/stats_plot.png",
     ]
 
 
-def test_vcf_comparison_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_vcf_comparison_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["vcf_comparison"]
     assert node_info["display_name"] == "VCF Comparison"
@@ -240,7 +223,7 @@ def test_vcf_comparison_is_registered_for_frontend_discovery() -> None:
 
 
 def test_vcf_comparison_renders_rtg_vcfeval_command() -> None:
-    node_class = _node_class("vcf_comparison")
+    node_class = builtin_node_class("vcf_comparison")
 
     cmd = node_class.render_command({
         "vcf_a": "truth.vcf.gz",
@@ -267,11 +250,11 @@ def test_vcf_comparison_renders_rtg_vcfeval_command() -> None:
 
 
 def test_vcf_comparison_plans_json_and_image_outputs() -> None:
-    node_class = _node_class("vcf_comparison")
+    node_class = builtin_node_class("vcf_comparison")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/vcf_comparison/comparison.json",
         "/tmp/run/vcf_comparison/venn_plot.png",
     ]
@@ -282,10 +265,8 @@ def test_vcf_comparison_dependency_metadata_is_available() -> None:
     assert PACKAGE_MIN_VERSIONS["rtg-tools"] == ">=3.12"
 
 
-def test_strelka2_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_strelka2_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["strelka2"]
     assert node_info["display_name"] == "Strelka2"
@@ -304,7 +285,7 @@ def test_strelka2_is_registered_for_frontend_discovery() -> None:
 
 
 def test_strelka2_renders_germline_workflow_command() -> None:
-    node_class = _node_class("strelka2")
+    node_class = builtin_node_class("strelka2")
 
     cmd = node_class.render_command({
         "bam": "sample.bam",
@@ -330,7 +311,7 @@ def test_strelka2_renders_germline_workflow_command() -> None:
 
 
 def test_strelka2_renders_somatic_workflow_command() -> None:
-    node_class = _node_class("strelka2")
+    node_class = builtin_node_class("strelka2")
 
     cmd = node_class.render_command({
         "bam": "tumor.bam",
@@ -350,11 +331,11 @@ def test_strelka2_renders_somatic_workflow_command() -> None:
 
 
 def test_strelka2_plans_small_variant_outputs() -> None:
-    node_class = _node_class("strelka2")
+    node_class = builtin_node_class("strelka2")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/strelka2/snv_vcf.vcf.gz",
         "/tmp/run/strelka2/indel_vcf.vcf.gz",
     ]
@@ -366,10 +347,8 @@ def test_strelka2_dependency_metadata_is_available() -> None:
     assert PACKAGE_MIN_VERSIONS["strelka"] == ">=2.9.10"
 
 
-def test_gridss_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_gridss_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["gridss"]
     assert node_info["display_name"] == "GRIDSS SV Caller"
@@ -388,7 +367,7 @@ def test_gridss_is_registered_for_frontend_discovery() -> None:
 
 
 def test_gridss_renders_joint_calling_command_with_optional_flags() -> None:
-    node_class = _node_class("gridss")
+    node_class = builtin_node_class("gridss")
 
     cmd = node_class.render_command({
         "bams": ["tumor.bam", "normal.bam"],
@@ -430,7 +409,7 @@ def test_gridss_renders_joint_calling_command_with_optional_flags() -> None:
 
 
 def test_gridss_omits_optional_flags_for_single_sample_calling() -> None:
-    node_class = _node_class("gridss")
+    node_class = builtin_node_class("gridss")
 
     cmd = node_class.render_command({
         "bams": "sample.bam",
@@ -467,18 +446,18 @@ def test_gridss_omits_optional_flags_for_single_sample_calling() -> None:
 
 
 def test_gridss_plans_vcf_and_assembly_bam_outputs() -> None:
-    node_class = _node_class("gridss")
+    node_class = builtin_node_class("gridss")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/gridss/sv_vcf.vcf.gz",
         "/tmp/run/gridss/assembly_bam.bam",
     ]
 
 
 def test_gridss_rejects_empty_bams_reference_threads_and_mismatched_labels() -> None:
-    node_class = _node_class("gridss")
+    node_class = builtin_node_class("gridss")
 
     assert (
         node_class.VALIDATE_INPUTS({"bams": [], "reference": "GRCh38.fa", "threads": 4})
@@ -503,19 +482,14 @@ def test_gridss_rejects_empty_bams_reference_threads_and_mismatched_labels() -> 
     )
 
 
-def test_gridss_environment_metadata_is_available() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
+def test_gridss_environment_metadata_is_available(builtin_registry: NodeRegistry) -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["gridss"] == "gridss"
     assert PACKAGE_MIN_VERSIONS["gridss"] == ">=2.13.2"
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "gridss", "type": "gridss"}]}, registry).all_packages) == ["gridss"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "gridss", "type": "gridss"}]}, builtin_registry).all_packages) == ["gridss"]
 
 
-def test_melt_mobile_elements_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_melt_mobile_elements_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["melt_mobile_elements"]
     assert node_info["display_name"] == "MELT Mobile Elements"
@@ -542,7 +516,7 @@ def test_melt_mobile_elements_is_registered_for_frontend_discovery() -> None:
 
 
 def test_melt_mobile_elements_renders_single_command() -> None:
-    node_class = _node_class("melt_mobile_elements")
+    node_class = builtin_node_class("melt_mobile_elements")
 
     cmd = node_class.render_command({
         "bam": "sample.sorted.bam",
@@ -556,7 +530,7 @@ def test_melt_mobile_elements_renders_single_command() -> None:
         "output": "/tmp/run/melt_mobile_elements",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "java",
         "-jar",
         "/opt/MELT/MELT.jar",
@@ -579,7 +553,7 @@ def test_melt_mobile_elements_renders_single_command() -> None:
 
 
 def test_melt_mobile_elements_supports_exome_mode_and_plans_output_directory() -> None:
-    node_class = _node_class("melt_mobile_elements")
+    node_class = builtin_node_class("melt_mobile_elements")
 
     cmd = node_class.render_command({
         "bam": "sample.sorted.bam",
@@ -595,11 +569,11 @@ def test_melt_mobile_elements_supports_exome_mode_and_plans_output_directory() -
     outputs = node_class.PLAN_OUTPUTS({"output_prefix": "sample"}, "/tmp/run")
 
     assert cmd[-2:] == ["-exome", "true"]
-    assert [str(path) for path in outputs] == ["/tmp/run/melt_mobile_elements/sample"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/melt_mobile_elements/sample"]
 
 
 def test_melt_mobile_elements_rejects_empty_paths_prefix_and_invalid_threads() -> None:
-    node_class = _node_class("melt_mobile_elements")
+    node_class = builtin_node_class("melt_mobile_elements")
     valid_inputs = {
         "bam": "sample.sorted.bam",
         "reference": "GRCh38.fa",
@@ -624,19 +598,14 @@ def test_melt_mobile_elements_rejects_empty_paths_prefix_and_invalid_threads() -
     assert node_class.VALIDATE_INPUTS(valid_inputs | {"coverage": 0}) == "Input 'coverage' must be at least 1"
 
 
-def test_melt_mobile_elements_environment_metadata_uses_java_without_fake_melt_package() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
+def test_melt_mobile_elements_environment_metadata_uses_java_without_fake_melt_package(builtin_registry: NodeRegistry) -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["java"] == "openjdk"
     assert PACKAGE_MIN_VERSIONS["openjdk"] == ">=17"
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "melt", "type": "melt_mobile_elements"}]}, registry).all_packages) == ["openjdk"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "melt", "type": "melt_mobile_elements"}]}, builtin_registry).all_packages) == ["openjdk"]
 
 
-def test_survivor_merge_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_survivor_merge_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["survivor_merge"]
     assert node_info["display_name"] == "SURVIVOR Merge"
@@ -655,7 +624,7 @@ def test_survivor_merge_is_registered_for_frontend_discovery() -> None:
 
 
 def test_survivor_merge_writes_input_list_and_renders_command(tmp_path: Path) -> None:
-    node_class = _node_class("survivor_merge")
+    node_class = builtin_node_class("survivor_merge")
     output_dir = tmp_path / "survivor_merge"
     output_dir.mkdir()
 
@@ -685,7 +654,7 @@ def test_survivor_merge_writes_input_list_and_renders_command(tmp_path: Path) ->
 
 
 def test_survivor_merge_accepts_single_vcf_string(tmp_path: Path) -> None:
-    node_class = _node_class("survivor_merge")
+    node_class = builtin_node_class("survivor_merge")
     output_dir = tmp_path / "survivor_merge"
     output_dir.mkdir()
 
@@ -699,10 +668,8 @@ def test_survivor_merge_accepts_single_vcf_string(tmp_path: Path) -> None:
     assert cmd[-1] == str(output_dir / "merged_sv.vcf")
 
 
-def test_cutesv_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_cutesv_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["cutesv"]
     assert node_info["display_name"] == "cuteSV Caller"
@@ -721,7 +688,7 @@ def test_cutesv_is_registered_for_frontend_discovery() -> None:
 
 
 def test_cutesv_renders_long_read_sv_command() -> None:
-    node_class = _node_class("cutesv")
+    node_class = builtin_node_class("cutesv")
 
     cmd = node_class.render_command({
         "bam": "sample.sorted.bam",
@@ -754,17 +721,15 @@ def test_cutesv_renders_long_read_sv_command() -> None:
 
 
 def test_cutesv_plans_vcf_output() -> None:
-    node_class = _node_class("cutesv")
+    node_class = builtin_node_class("cutesv")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == ["/tmp/run/cutesv/sv_vcf.vcf"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/cutesv/sv_vcf.vcf"]
 
 
-def test_svim_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_svim_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["svim"]
     assert node_info["display_name"] == "SVIM SV Caller"
@@ -788,7 +753,7 @@ def test_svim_is_registered_for_frontend_discovery() -> None:
 
 
 def test_svim_renders_long_read_sv_command() -> None:
-    node_class = _node_class("svim")
+    node_class = builtin_node_class("svim")
 
     cmd = node_class.render_command({
         "bam": "sample.sorted.bam",
@@ -821,17 +786,15 @@ def test_svim_renders_long_read_sv_command() -> None:
 
 
 def test_svim_plans_vcf_output() -> None:
-    node_class = _node_class("svim")
+    node_class = builtin_node_class("svim")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == ["/tmp/run/svim/sv_vcf.vcf"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/svim/sv_vcf.vcf"]
 
 
-def test_smoove_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_smoove_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["smoove"]
     assert node_info["display_name"] == "Smoove SV Caller"
@@ -850,7 +813,7 @@ def test_smoove_is_registered_for_frontend_discovery() -> None:
 
 
 def test_smoove_renders_structural_variant_command() -> None:
-    node_class = _node_class("smoove")
+    node_class = builtin_node_class("smoove")
 
     cmd = node_class.render_command({
         "bam": "sample.sorted.bam",
@@ -881,8 +844,8 @@ def test_smoove_renders_structural_variant_command() -> None:
 
 
 def test_smoove_plans_genotyped_vcf_output() -> None:
-    node_class = _node_class("smoove")
+    node_class = builtin_node_class("smoove")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == ["/tmp/run/smoove/genotyped_sv.vcf.gz"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/smoove/genotyped_sv.vcf.gz"]

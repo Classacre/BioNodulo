@@ -6,20 +6,12 @@ from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAG
 from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.builtin.annotation_family.funcotate_table import FuncotateTableNode
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_annovar_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_annovar_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["annovar"]
     assert node_info["display_name"] == "ANNOVAR"
@@ -41,7 +33,7 @@ def test_annovar_is_registered_for_frontend_discovery() -> None:
 
 
 def test_annovar_renders_direct_table_annovar_vcf_command() -> None:
-    node_class = _node_class("annovar")
+    node_class = builtin_node_class("annovar")
 
     cmd = node_class.render_command({
         "vcf": "variants.vcf.gz",
@@ -52,7 +44,7 @@ def test_annovar_renders_direct_table_annovar_vcf_command() -> None:
         "output": "/tmp/run/annovar",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "table_annovar.pl",
         "variants.vcf.gz",
         "/refs/annovar/humandb",
@@ -73,7 +65,7 @@ def test_annovar_renders_direct_table_annovar_vcf_command() -> None:
 
 
 def test_annovar_uses_default_protocol_and_operation() -> None:
-    node_class = _node_class("annovar")
+    node_class = builtin_node_class("annovar")
 
     cmd = node_class.render_command({
         "vcf": "variants.vcf",
@@ -88,30 +80,25 @@ def test_annovar_uses_default_protocol_and_operation() -> None:
 
 
 def test_annovar_plans_outputs() -> None:
-    node_class = _node_class("annovar")
+    node_class = builtin_node_class("annovar")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/annovar/annovar.hg38_multianno.vcf",
         "/tmp/run/annovar/annovar.hg38_multianno.txt",
     ]
 
 
-def test_annovar_environment_metadata_is_declared() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
+def test_annovar_environment_metadata_is_declared(builtin_registry: NodeRegistry) -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["table_annovar.pl"] == ""
     assert EXECUTABLE_TO_CONDA_PACKAGE["convert2annovar.pl"] == ""
     assert "annovar" not in PACKAGE_MIN_VERSIONS
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "annotate", "type": "annovar"}]}, registry).all_packages) == []
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "annotate", "type": "annovar"}]}, builtin_registry).all_packages) == []
 
 
-def test_funcotate_table_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_funcotate_table_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["funcotate_table"]
     assert node_info["display_name"] == "Funcotate Table"
@@ -145,7 +132,7 @@ def test_funcotate_table_is_registered_for_frontend_discovery() -> None:
 
 
 def test_funcotate_table_renders_gatk_funcotator_command() -> None:
-    node_class = _node_class("funcotate_table")
+    node_class = builtin_node_class("funcotate_table")
 
     cmd = node_class.render_command({
         "vcf": "somatic.vcf.gz",
@@ -163,7 +150,7 @@ def test_funcotate_table_renders_gatk_funcotator_command() -> None:
         "output": "/tmp/run/funcotate_table",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "gatk",
         "Funcotator",
         "-R",
@@ -192,7 +179,7 @@ def test_funcotate_table_renders_gatk_funcotator_command() -> None:
 
 
 def test_funcotate_table_supports_vcf_output_and_omits_empty_optional_flags() -> None:
-    node_class = _node_class("funcotate_table")
+    node_class = builtin_node_class("funcotate_table")
 
     cmd = node_class.render_command({
         "vcf": "germline.vcf.gz",
@@ -214,29 +201,27 @@ def test_funcotate_table_supports_vcf_output_and_omits_empty_optional_flags() ->
     assert "--annotation-default" not in cmd
     assert "--annotation-override" not in cmd
     assert "-L" not in cmd
-    assert "/tmp/run/funcotate_table/annotated.vcf" in cmd
+    assert "/tmp/run/funcotate_table/annotated.vcf" in posix(cmd)
 
 
 def test_funcotate_table_plans_outputs_by_format() -> None:
-    node_class = _node_class("funcotate_table")
+    node_class = builtin_node_class("funcotate_table")
 
     maf_outputs = node_class.PLAN_OUTPUTS({"output_format": "MAF"}, "/tmp/run")
     vcf_outputs = node_class.PLAN_OUTPUTS({"output_format": "VCF"}, "/tmp/run")
 
-    assert [str(path) for path in maf_outputs] == [
+    assert [path.as_posix() for path in maf_outputs] == [
         "/tmp/run/funcotate_table/annotated.maf",
     ]
-    assert [str(path) for path in vcf_outputs] == [
+    assert [path.as_posix() for path in vcf_outputs] == [
         "/tmp/run/funcotate_table/annotated.vcf",
     ]
 
 
-def test_funcotator_alias_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_funcotator_alias_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
-    node_class = registry.get("funcotator")
+    node_class = builtin_registry.get("funcotator")
     assert node_class is not None
     assert issubclass(node_class, FuncotateTableNode)
     assert node_class.render_command.__func__ is FuncotateTableNode.render_command.__func__
@@ -263,7 +248,7 @@ def test_funcotator_alias_is_registered_for_frontend_discovery() -> None:
 
 
 def test_funcotator_alias_renders_gatk_funcotator_command() -> None:
-    node_class = _node_class("funcotator")
+    node_class = builtin_node_class("funcotator")
 
     cmd = node_class.render_command({
         "vcf": "somatic.vcf.gz",
@@ -281,7 +266,7 @@ def test_funcotator_alias_renders_gatk_funcotator_command() -> None:
         "output": "/tmp/run/funcotator",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "gatk",
         "Funcotator",
         "-R",
@@ -310,15 +295,15 @@ def test_funcotator_alias_renders_gatk_funcotator_command() -> None:
 
 
 def test_funcotator_alias_plans_outputs_under_funcotator_directory() -> None:
-    node_class = _node_class("funcotator")
+    node_class = builtin_node_class("funcotator")
 
     maf_outputs = node_class.PLAN_OUTPUTS({"output_format": "MAF"}, "/tmp/run")
     vcf_outputs = node_class.PLAN_OUTPUTS({"output_format": "VCF"}, "/tmp/run")
 
-    assert [str(path) for path in maf_outputs] == [
+    assert [path.as_posix() for path in maf_outputs] == [
         "/tmp/run/funcotator/annotated.maf",
     ]
-    assert [str(path) for path in vcf_outputs] == [
+    assert [path.as_posix() for path in vcf_outputs] == [
         "/tmp/run/funcotator/annotated.vcf",
     ]
 
@@ -328,10 +313,8 @@ def test_funcotate_table_environment_metadata_is_declared() -> None:
     assert PACKAGE_MIN_VERSIONS["gatk4"] == "4.6.2.0"
 
 
-def test_bcftools_annotate_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_bcftools_annotate_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["bcftools_annotate"]
     assert node_info["display_name"] == "BCFtools Annotate"
@@ -357,7 +340,7 @@ def test_bcftools_annotate_is_registered_for_frontend_discovery() -> None:
 
 
 def test_bcftools_annotate_renders_custom_annotation_command() -> None:
-    node_class = _node_class("bcftools_annotate")
+    node_class = builtin_node_class("bcftools_annotate")
 
     cmd = node_class.render_command({
         "vcf": "variants.vcf.gz",
@@ -403,7 +386,7 @@ def test_bcftools_annotate_renders_custom_annotation_command() -> None:
 
 
 def test_bcftools_annotate_omits_empty_optional_flags() -> None:
-    node_class = _node_class("bcftools_annotate")
+    node_class = builtin_node_class("bcftools_annotate")
 
     cmd = node_class.render_command({
         "vcf": "variants.vcf.gz",
@@ -446,11 +429,11 @@ def test_bcftools_annotate_omits_empty_optional_flags() -> None:
 
 
 def test_bcftools_annotate_plans_outputs() -> None:
-    node_class = _node_class("bcftools_annotate")
+    node_class = builtin_node_class("bcftools_annotate")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/bcftools_annotate/annotated.vcf.gz",
     ]
 
@@ -460,10 +443,8 @@ def test_bcftools_annotate_environment_metadata_is_declared() -> None:
     assert PACKAGE_MIN_VERSIONS["bcftools"] == "1.24"
 
 
-def test_annotate_vcf_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_annotate_vcf_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["annotate_vcf"]
     assert node_info["display_name"] == "Annotate VCF"
@@ -494,7 +475,7 @@ def test_annotate_vcf_environment_metadata_is_declared() -> None:
 
 
 def test_annotate_vcf_renders_vcfanno_multi_source_command(tmp_path: Path) -> None:
-    node_class = _node_class("annotate_vcf")
+    node_class = builtin_node_class("annotate_vcf")
     config = tmp_path / "annotation.toml"
     config.write_text(
         '[[annotation]]\nfile="genes.vcf.gz"\nfields=["GENE"]\nops=["self"]\n'
@@ -513,17 +494,20 @@ def test_annotate_vcf_renders_vcfanno_multi_source_command(tmp_path: Path) -> No
         "output_name": "sample annotations",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "set",
         "-euo",
         "pipefail",
+        "&&",
+        "cd",
+        "/tmp/run/annotate_vcf/annotation_sources",
         "&&",
         "vcfanno",
         "-p",
         "6",
         "-base-path",
         "/tmp/run/annotate_vcf/annotation_sources",
-        str(config),
+        config.as_posix(),
         "variants.vcf.gz",
         "|",
         "bcftools",
@@ -541,7 +525,7 @@ def test_annotate_vcf_renders_vcfanno_multi_source_command(tmp_path: Path) -> No
 
 
 def test_annotate_vcf_renders_bcftools_custom_annotation_command() -> None:
-    node_class = _node_class("annotate_vcf")
+    node_class = builtin_node_class("annotate_vcf")
 
     cmd = node_class.render_command({
         "vcf": "variants.vcf.gz",
@@ -554,7 +538,7 @@ def test_annotate_vcf_renders_bcftools_custom_annotation_command() -> None:
         "output": "/tmp/run/annotate_vcf",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "set",
         "-euo",
         "pipefail",
@@ -596,18 +580,18 @@ def test_annotate_vcf_renders_bcftools_custom_annotation_command() -> None:
 
 
 def test_annotate_vcf_plans_named_outputs() -> None:
-    node_class = _node_class("annotate_vcf")
+    node_class = builtin_node_class("annotate_vcf")
 
     outputs = node_class.PLAN_OUTPUTS({"output_name": "sample annotations"}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/annotate_vcf/sample_annotations.annotated.vcf.gz",
         "/tmp/run/annotate_vcf/sample_annotations.annotated.vcf.gz.tbi",
     ]
 
 
 def test_annotate_vcf_rejects_missing_mode_inputs_and_invalid_mode() -> None:
-    node_class = _node_class("annotate_vcf")
+    node_class = builtin_node_class("annotate_vcf")
     paired = {
         "annotation_files": ["genes.bed.gz"],
         "annotation_indexes": ["genes.bed.gz.tbi"],
@@ -651,10 +635,8 @@ def test_annotate_vcf_rejects_missing_mode_inputs_and_invalid_mode() -> None:
     assert node_class.VALIDATE_INPUTS({"vcf": "variants.vcf.gz", "mode": "custom", **paired}) == "Unsupported annotation mode: custom"
 
 
-def test_interproscan_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_interproscan_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["interproscan"]
     assert node_info["display_name"] == "InterProScan"
@@ -676,7 +658,7 @@ def test_interproscan_is_registered_for_frontend_discovery() -> None:
 
 
 def test_interproscan_renders_command_with_annotation_flags() -> None:
-    node_class = _node_class("interproscan")
+    node_class = builtin_node_class("interproscan")
 
     cmd = node_class.render_command({
         "fasta": "proteins.faa",
@@ -707,7 +689,7 @@ def test_interproscan_renders_command_with_annotation_flags() -> None:
 
 
 def test_interproscan_omits_disabled_optional_flags() -> None:
-    node_class = _node_class("interproscan")
+    node_class = builtin_node_class("interproscan")
 
     cmd = node_class.render_command({
         "fasta": "proteins.faa",
@@ -737,11 +719,11 @@ def test_interproscan_omits_disabled_optional_flags() -> None:
 
 
 def test_interproscan_plans_outputs() -> None:
-    node_class = _node_class("interproscan")
+    node_class = builtin_node_class("interproscan")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/interproscan/ipr.tsv",
         "/tmp/run/interproscan/ipr.json",
         "/tmp/run/interproscan/ipr.gff3",
@@ -753,10 +735,8 @@ def test_interproscan_environment_metadata_is_declared() -> None:
     assert PACKAGE_MIN_VERSIONS["interproscan"] == "5.59_91.0"
 
 
-def test_pbsv_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_pbsv_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["pbsv"]
     assert node_info["display_name"] == "PBSV Caller"
@@ -776,7 +756,7 @@ def test_pbsv_is_registered_for_frontend_discovery() -> None:
 
 
 def test_pbsv_renders_discover_and_call_command() -> None:
-    node_class = _node_class("pbsv")
+    node_class = builtin_node_class("pbsv")
 
     cmd = node_class.render_command({
         "bam": "aligned.bam",
@@ -808,7 +788,7 @@ def test_pbsv_renders_discover_and_call_command() -> None:
 
 
 def test_pbsv_omits_disabled_optional_flags() -> None:
-    node_class = _node_class("pbsv")
+    node_class = builtin_node_class("pbsv")
 
     cmd = node_class.render_command({
         "bam": "aligned.bam",
@@ -839,18 +819,18 @@ def test_pbsv_omits_disabled_optional_flags() -> None:
 
 
 def test_pbsv_plans_outputs() -> None:
-    node_class = _node_class("pbsv")
+    node_class = builtin_node_class("pbsv")
 
     outputs = node_class.PLAN_OUTPUTS({"sample_name": "HG002"}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/pbsv/HG002.pbsv.vcf",
         "/tmp/run/pbsv/HG002.svsig.gz",
     ]
 
 
 def test_pbsv_rejects_empty_sample_name() -> None:
-    node_class = _node_class("pbsv")
+    node_class = builtin_node_class("pbsv")
 
     validation = node_class.VALIDATE_INPUTS({
         "bam": "aligned.bam",

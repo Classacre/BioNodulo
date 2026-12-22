@@ -18,16 +18,11 @@ from pathlib import Path
 
 import pytest
 
+from bionodulo.nodes.node_info import to_frontend_input_spec
+from bionodulo.nodes.registry import NodeRegistry
+from scripts import gen_node_index
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
-from bionodulo.nodes.node_info import to_frontend_input_spec  # noqa: E402
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-
-sys.path.insert(0, str(_REPO_ROOT / "scripts"))
-import gen_node_index  # noqa: E402
-
 NODE_INDEX_PATH = _REPO_ROOT / "bionodulo/nodes/node_index.json"
 NODE_METADATA_PATH = _REPO_ROOT / "bionodulo/nodes/node_metadata.json"
 NODE_ID_BASELINE_PATH = _REPO_ROOT / "tests/fixtures/node_id_baseline.json"

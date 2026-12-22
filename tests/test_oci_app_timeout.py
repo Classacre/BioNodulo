@@ -1,4 +1,8 @@
-"""Opt-in app timeout must remove a running pinned-image container."""
+"""Opt-in app timeout must remove a running pinned-image container.
+
+Needs Linux Docker and BIONODULO_OCI_E2E_CATALOG, BIONODULO_OCI_E2E_RUNTIME
+and BIONODULO_OCI_E2E_EVIDENCE.
+"""
 
 from __future__ import annotations
 
@@ -19,10 +23,10 @@ from bionodulo.nodes.contract.compiler import parse_catalog_entry
 from bionodulo.nodes.registry import NodeRegistry
 
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
     not os.environ.get("BIONODULO_OCI_E2E_CATALOG"),
     reason="explicit isolated OCI app runtime required",
-)
+)]
 
 
 def test_queue_timeout_removes_real_container(tmp_path: Path, monkeypatch) -> None:

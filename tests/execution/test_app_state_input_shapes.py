@@ -38,7 +38,7 @@ from bionodulo.execution.engine.node_policy import declared_hidden_inputs, decla
 from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.nodes.builtin.input_family import adapter as input_adapter
-from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import shared_builtin_registry
 
 WINDOWS = sys.platform == "win32"
 REFUSAL = "BioNodulo keeps its own"
@@ -74,9 +74,7 @@ def ws(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 @pytest.fixture(scope="module")
 def registry(ws: Path) -> dict[str, type]:
-    catalogue = NodeRegistry()
-    catalogue.load_builtin_nodes(strict=True)
-    return catalogue.all()
+    return shared_builtin_registry().all()
 
 
 def _step_folder(root: Path) -> Path:
@@ -230,6 +228,7 @@ def _choices(token: Any, config: dict[str, Any]) -> list[Any]:
     return options if isinstance(options, list) else []
 
 
+@pytest.mark.slow
 def test_no_default_and_no_choice_of_the_registry_is_refused(
     ws: Path, registry: dict[str, type], working_folder: Path,
 ) -> None:

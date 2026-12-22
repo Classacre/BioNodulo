@@ -15,7 +15,7 @@ import json
 import shlex
 import subprocess
 import sys
-import time
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -27,6 +27,7 @@ from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.execution.posix_shell import posix_shell_program
 from bionodulo.execution.subprocess_runner import CommandExecutionError, display_command
 from bionodulo.nodes.command_node import _shown_shell_command
+from tests.support.timing import assert_scales_linearly
 
 SECRET = "Kq8Wj5x"
 URL = "https://x.org/data.tsv"
@@ -444,32 +445,32 @@ def test_the_kill_reports_of_bash_and_zsh_are_still_read(stderr: str) -> None:
     assert looks_like_oom(1, stderr)
 
 
-def _best_process_time(mask: Any, value: Any) -> float:
-    def once() -> float:
-        started = time.process_time()
-        mask(value)
-        return time.process_time() - started
-
-    return min(once() for _ in range(3))
+def _repeats(unit: str) -> Callable[[int], str]:
+    return lambda count: unit * count
 
 
-LONG_INPUTS = {
-    "quoted scripts with curl": (redact_error_text, "bash -c 'curl x && pip install -U g:h; curl -u a:b y' " * 3_700),
-    "nested quoted scripts": (redact_error_text, "ssh h \"bash -c 'curl x | y -u a:b'\" " * 6_000),
-    "one quoted word of curls": (redact_error_text, "'" + "curl -u a:b x; " * 13_000 + "'"),
-    "quoted curls with blanks": (redact_error_text, "'curl ' 'a b' " * 14_000),
-    "printed argument lists": (redact_error_text, str(["curl", "-u", "alice:pw", "--token", "t"] * 5_000)),
-    "unclosed printed lists": (redact_error_text, "['a', " * 33_000),
-    "brackets inside printed strings": (redact_error_text, "['[', '[', " * 18_000),
-    "printed strings full of brackets": (redact_error_text, "[\"['a', 'b'\", " * 13_000),
-    "camelCase options": (redact_error_text, "--accessTokenValue x " * 10_000),
-    "pairs with commas": (redact_error_text, "password=a,b,c,d,e,f,g " * 9_000),
-    "launchers": (display_command, ["sudo", "-u", "x", "env", "A=1", "timeout", "5"] * 6_000 + ["mysql", "-px"]),
-    "program arguments": (display_command, ["mysql", *["-pX", "--password", "x"] * 9_000]),
+# Each long input as (mask, builder, count): the builder makes the same input with any number of
+# repeats, so that its cost at the full count can be compared with its cost at an eighth of it.
+LONG_INPUTS: dict[str, tuple[Callable[[Any], object], Callable[[int], Any], int]] = {
+    "quoted scripts with curl": (redact_error_text, _repeats("bash -c 'curl x && pip install -U g:h; curl -u a:b y' "), 3_700),
+    "nested quoted scripts": (redact_error_text, _repeats("ssh h \"bash -c 'curl x | y -u a:b'\" "), 6_000),
+    "one quoted word of curls": (redact_error_text, lambda n: "'" + "curl -u a:b x; " * n + "'", 13_000),
+    "quoted curls with blanks": (redact_error_text, _repeats("'curl ' 'a b' "), 14_000),
+    "printed argument lists": (redact_error_text, lambda n: str(["curl", "-u", "alice:pw", "--token", "t"] * n), 5_000),
+    "unclosed printed lists": (redact_error_text, _repeats("['a', "), 33_000),
+    "brackets inside printed strings": (redact_error_text, _repeats("['[', '[', "), 18_000),
+    "printed strings full of brackets": (redact_error_text, _repeats("[\"['a', 'b'\", "), 13_000),
+    "camelCase options": (redact_error_text, _repeats("--accessTokenValue x "), 10_000),
+    "pairs with commas": (redact_error_text, _repeats("password=a,b,c,d,e,f,g "), 9_000),
+    "launchers": (display_command, lambda n: ["sudo", "-u", "x", "env", "A=1", "timeout", "5"] * n + ["mysql", "-px"], 6_000),
+    "program arguments": (display_command, lambda n: ["mysql", *["-pX", "--password", "x"] * n], 9_000),
 }
 
 
-@pytest.mark.parametrize(("mask", "value"), LONG_INPUTS.values(), ids=LONG_INPUTS.keys())
-def test_masking_the_new_forms_stays_fast(mask: Any, value: Any) -> None:
+@pytest.mark.parametrize(("mask", "input_of", "count"), LONG_INPUTS.values(), ids=LONG_INPUTS.keys())
+def test_masking_the_new_forms_stays_fast(
+    mask: Callable[[Any], object], input_of: Callable[[int], Any], count: int
+) -> None:
+    value = input_of(count)
     assert len(value if isinstance(value, str) else " ".join(value)) >= 150_000
-    assert _best_process_time(mask, value) < 0.5
+    assert_scales_linearly(mask, input_of, large=count)
