@@ -1,8 +1,9 @@
 import type * as Y from 'yjs';
 import type { WorkflowRow } from '@bionodulo/contract';
 import { rowToWorkflow } from '../api/website';
+import { withoutParent } from '../components/canvas/model/groups';
 import type { WorkflowDocuments } from '../features/workflow/documents';
-import { workflowSaveKey } from '../features/workflow/openWorkflow';
+import { stableJson, workflowSaveKey } from '../features/workflow/openWorkflow';
 import { logError } from '../state/logging';
 import type { Workflow, WorkflowNode } from '../types';
 import { createRemoteFillFit } from '../utils/cameraPolicy';
@@ -376,7 +377,9 @@ export class RoomSync {
    * Groups an older editor keeps in the room become frames among its nodes:
    * whoever may write the room moves them there, and every bound tab takes
    * the frames from the nodes map. A viewer, who may not, draws them as
-   * frames in its own tab until someone who may does.
+   * frames in its own tab until someone who may does, and those frames follow
+   * their groups: a group the older editor renames, recolours, moves or
+   * resizes is drawn as it is now, with the nodes that lie on it now.
    */
   private takeLegacyGroups(): void {
     if (this.state !== 'bound') return;
@@ -385,23 +388,41 @@ export class RoomSync {
       return;
     }
     const read = docToWorkflow(this.doc).nodes;
-    const missing = (tab: Workflow) => {
+    // The frames that stand for groups are the ones the room's nodes do not hold.
+    const stored = this.doc.getMap('nodes');
+    const frames = new Map(read.filter(node => node.type === 'group' && !stored.has(node.id)).map(frame => [frame.id, frame]));
+    if (frames.size === 0) return;
+    const parentOf = new Map(read.map(node => [node.id, node.parentId]));
+    const look = (frame: WorkflowNode) => stableJson([frame.position, frame.ui]);
+    /** The tab's nodes with those frames as they are now, or null when it shows them so already. */
+    const drawn = (tab: Workflow): WorkflowNode[] | null => {
       const own = new Set(tab.nodes.map(node => node.id));
-      return read.filter(node => node.type === 'group' && !own.has(node.id));
+      const added = [...frames.values()].filter(frame => !own.has(frame.id));
+      let changed = added.length > 0;
+      const nodes = tab.nodes.map(node => {
+        const frame = frames.get(node.id);
+        if (frame) {
+          if (node.type !== 'group' || look(node) === look(frame)) return node;
+          changed = true;
+          return frame;
+        }
+        // Which of those frames a node lies on follows the room too; a frame
+        // among the room's nodes keeps the nodes the room says it has.
+        if (node.parentId && !frames.has(node.parentId)) return node;
+        const parentId = parentOf.get(node.id);
+        const on = parentId && frames.has(parentId) ? parentId : undefined;
+        if (on === node.parentId) return node;
+        changed = true;
+        return on ? { ...node, parentId: on } : withoutParent(node);
+      });
+      // Frames first: a parent comes before its children.
+      return changed ? [...added, ...nodes] : null;
     };
     const shown = this.host.getWorkflow();
-    if (!shown || missing(shown).length === 0) return;
-    const parentOf = new Map(read.map(node => [node.id, node.parentId]));
+    if (!shown || !drawn(shown)) return;
     this.host.applyRemote(tab => {
-      const added = missing(tab);
-      if (!added.length) return {};
-      const framed = new Set(added.map(frame => frame.id));
-      const placed = (node: WorkflowNode) => {
-        const parentId = parentOf.get(node.id);
-        return !node.parentId && parentId && framed.has(parentId) ? { ...node, parentId } : node;
-      };
-      // Frames first: a parent comes before its children.
-      return { nodes: [...added, ...tab.nodes.map(placed)] };
+      const nodes = drawn(tab);
+      return nodes ? { nodes } : {};
     });
   }
 }
