@@ -4,7 +4,6 @@ the content reaches the model."""
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +11,7 @@ import pytest
 
 from bionodulo.ai.tools import ToolContext, _redact_structured_text, execute_tool
 from bionodulo.core.credentials import REDACTED, is_secret_key, redact_tree
+from tests.support.timing import assert_scales_linearly
 
 # ---------------------------------------------------------------------------
 # read_run_logs
@@ -173,27 +173,22 @@ def test_unparsable_text_masks_a_dashed_option() -> None:
 
 
 def test_unparsable_text_with_a_long_unbroken_run_is_linear() -> None:
-    text = '{"seq": "' + "A" * 1_000_000
+    def text_of(length: int) -> str:
+        return '{"seq": "' + "A" * length
 
-    started = time.perf_counter()
-    redacted = _redact_structured_text(text, ".json")
-    elapsed = time.perf_counter() - started
+    redacted = assert_scales_linearly(lambda text: _redact_structured_text(text, ".json"), text_of, large=1_000_000)
 
-    assert redacted == text
-    assert elapsed < 2.0, elapsed
+    assert redacted == text_of(1_000_000)
 
 
 def test_unparsable_text_with_many_short_secret_pairs_is_linear() -> None:
     # A 2.4 MB line of empty quoted secrets: each value is matched in place, so
     # the line is not copied once per key.
-    text = 'password:"" ' * 200_000
-
-    started = time.perf_counter()
-    redacted = _redact_structured_text(text, ".json")
-    elapsed = time.perf_counter() - started
+    redacted = assert_scales_linearly(
+        lambda text: _redact_structured_text(text, ".json"), lambda pairs: 'password:"" ' * pairs, large=200_000
+    )
 
     assert redacted == 'password:"***" ' * 200_000
-    assert elapsed < 2.0, elapsed
 
 
 ORDINARY_FILES = {

@@ -9,14 +9,7 @@ import httpx
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _adapter_module() -> Any:
@@ -25,11 +18,8 @@ def _adapter_module() -> Any:
     )
 
 
-def test_uniprot_retrieve_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_uniprot_retrieve_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["uniprot_retrieve"]["display_name"] == "UniProt Retrieve"
     assert info["uniprot_retrieve"]["category"] == "databases"
@@ -54,11 +44,8 @@ def test_uniprot_retrieve_is_registered_for_frontend_discovery() -> None:
     )
 
 
-def test_uniprot_search_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_uniprot_search_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["uniprot_search"]["display_name"] == "UniProt Search"
     assert info["uniprot_search"]["category"] == "databases"
@@ -84,7 +71,7 @@ def test_uniprot_search_is_registered_for_frontend_discovery() -> None:
 async def test_uniprot_request_uses_shared_http_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _node_class("uniprot_retrieve")
+    builtin_node_class("uniprot_retrieve")
     module = _adapter_module()
     calls: list[dict[str, Any]] = []
 
@@ -144,7 +131,7 @@ async def test_uniprot_retrieve_fetches_json_and_writes_fasta(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_retrieve")
+    node_class = builtin_node_class("uniprot_retrieve")
     module = _adapter_module()
     calls: list[tuple[str, str]] = []
 
@@ -200,7 +187,7 @@ async def test_uniprot_retrieve_accepts_planned_uniprot_ids_and_format(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_retrieve")
+    node_class = builtin_node_class("uniprot_retrieve")
     module = _adapter_module()
     calls: list[tuple[str, str]] = []
 
@@ -242,7 +229,7 @@ async def test_uniprot_retrieve_supports_comma_separated_accessions(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_retrieve")
+    node_class = builtin_node_class("uniprot_retrieve")
     module = _adapter_module()
     json_calls: list[str] = []
     fasta_calls: list[str] = []
@@ -283,7 +270,7 @@ async def test_uniprot_search_database_option_selects_search_endpoint(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_search")
+    node_class = builtin_node_class("uniprot_search")
     module = _adapter_module()
     calls: list[str] = []
 
@@ -310,7 +297,7 @@ async def test_uniprot_search_summarizes_uniref_json_results(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_search")
+    node_class = builtin_node_class("uniprot_search")
     module = _adapter_module()
 
     async def fake_json(resource: str, **_: Any) -> dict[str, Any]:
@@ -357,7 +344,7 @@ async def test_uniprot_search_summarizes_uniparc_json_results(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_search")
+    node_class = builtin_node_class("uniprot_search")
     module = _adapter_module()
 
     async def fake_json(resource: str, **_: Any) -> dict[str, Any]:
@@ -402,7 +389,7 @@ async def test_uniprot_search_accepts_planned_size_alias(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_search")
+    node_class = builtin_node_class("uniprot_search")
     module = _adapter_module()
     calls: list[dict[str, Any] | None] = []
 
@@ -433,7 +420,7 @@ async def test_uniprot_search_accepts_planned_tsv_format(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_search")
+    node_class = builtin_node_class("uniprot_search")
     module = _adapter_module()
     calls: list[tuple[str, dict[str, Any] | None]] = []
 
@@ -506,7 +493,7 @@ async def test_uniprot_search_accepts_planned_raw_text_formats(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_search")
+    node_class = builtin_node_class("uniprot_search")
     module = _adapter_module()
     calls: list[tuple[str, dict[str, Any] | None]] = []
 
@@ -573,7 +560,7 @@ async def test_uniprot_search_writes_summary_tsv_and_returns_payload(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("uniprot_search")
+    node_class = builtin_node_class("uniprot_search")
     module = _adapter_module()
     calls: list[tuple[str, dict[str, Any] | None]] = []
 
@@ -641,8 +628,8 @@ async def test_uniprot_search_writes_summary_tsv_and_returns_payload(
 
 @pytest.mark.asyncio
 async def test_uniprot_nodes_forward_include_isoform(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    search_class = _node_class("uniprot_search")
-    retrieve_class = _node_class("uniprot_retrieve")
+    search_class = builtin_node_class("uniprot_search")
+    retrieve_class = builtin_node_class("uniprot_retrieve")
     module = _adapter_module()
     calls: list[tuple[str, dict[str, Any] | None]] = []
 

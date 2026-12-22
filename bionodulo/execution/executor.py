@@ -121,6 +121,7 @@ class WorkflowExecutor:
         _run_dir: Path | None = None,
         _subgraph_path: str = "",
         _scoped_prefix: str = "",
+        _workflow_env: WorkflowEnv | None = None,
     ) -> dict[str, Any]:
         """Execute a workflow.
 
@@ -142,6 +143,9 @@ class WorkflowExecutor:
             _scoped_prefix: Internal — the place of the subgraph node this
                 execution is nested under, which the events of its nodes are
                 named behind ("" at the top level).
+            _workflow_env: Internal — the environment of the run this
+                execution is nested in (None at the top level, where it is
+                decided from *workflow*).
 
         Returns:
             Execution result dict with ``status``, ``outputs``, ``previews``,
@@ -164,13 +168,16 @@ class WorkflowExecutor:
                 "; ".join(violation.explanation() for violation in semantic_result.violations),
                 semantics=semantic_result.to_dict(), node_results={},
             )
+
+        def decide_env() -> WorkflowEnv:
+            # The environment of the run is decided here, once, from the
+            # workflow that was started, and travels in the plan. A
+            # subgraph's inner run comes through this method again and is
+            # handed that decision: its tools belong to the same environment.
+            return _workflow_env if _workflow_env is not None else resolve_workflow_env(self, workflow)
+
         try:
-            # The environment of the run is decided here, once, and travels
-            # in the plan. A subgraph's inner run comes through this method
-            # again and decides its own.
-            plan = build_execution_plan(
-                workflow, options, self.registry, resolve_env=lambda: resolve_workflow_env(self, workflow)
-            )
+            plan = build_execution_plan(workflow, options, self.registry, resolve_env=decide_env)
         except PlanError as exc:
             return refuse(str(exc), exc.announce)
 
@@ -216,12 +223,13 @@ class WorkflowExecutor:
         _nested: bool = False,
         _fed_slots: dict[str, set[str]] | None = None,
         _read_slots: dict[str, set[str]] | None = None,
+        _workflow_env: WorkflowEnv | None = None,
     ) -> dict[str, Any]:
         """Return a no-execute preview of node commands, outputs, cache, and environments.
 
         See :func:`bionodulo.execution.engine.dry_run.preview_run`. *_nested*,
-        *_fed_slots* and *_read_slots* are set for the inner workflow of a
-        subgraph.
+        *_fed_slots*, *_read_slots* and *_workflow_env* (the environment of
+        the run around it) are set for the inner workflow of a subgraph.
         """
         return await preview_run(
             self,
@@ -233,4 +241,5 @@ class WorkflowExecutor:
             nested=_nested,
             fed_slots=_fed_slots,
             read_slots=_read_slots,
+            workflow_env=_workflow_env,
         )

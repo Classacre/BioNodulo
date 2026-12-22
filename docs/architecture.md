@@ -59,6 +59,12 @@ never sees it. A node id that cannot name a folder, a registry definition and
 a broken data contract keep their 400 answers. The assistant's `run_workflow`
 uses the same check.
 
+A subgraph's inner workflow has parameters of its own: validation checks its
+`{{name}}` references against what it declares and `subgraph_seed`, and the
+run and the dry run hand it its seed and nothing else
+(`inner_run_parameters` in `bionodulo/execution/engine/subgraph.py`), so the
+values a run is started with belong to the outer level.
+
 Local execution, HPC submission and cloud workers have different runtime
 requirements. The shared editor mode serves catalog and editing endpoints
 without creating a local execution queue or loading user custom-node code.
@@ -234,6 +240,26 @@ result lists those ports under `withheld_outputs` next to `inactive_outputs`.
 A branch that an if/else or switch did not take is ordinary control flow: its
 consumers are skipped with `inactive_branch` in the same way, inside a subgraph
 or outside it, and no warning is written.
+
+### The environment a run's tools use
+
+A workflow has one pixi environment, content-addressed by the packages its
+tool nodes need at every level: the nodes inside its subgraphs count as its
+own (`nodes_at_every_level` and `workflow_to_environment_plan` in
+`bionodulo/environments/plan.py`). Install, `/api/manager/resolve`, the
+readiness answer of `/api/workflow/validate` and the cloud worker provision
+that one environment. A run decides once, from the workflow that was
+started, whether its tools run inside it (`resolve_workflow_env`), and loop
+and try/catch bodies and subgraphs at any depth use that decision. With
+isolation `always`, a step that needs a package and would start its tool
+while the environment is not installed fails there
+(`ExecutionContext.run_command`), instead of taking the tool from the system
+PATH. Named environments, pins, existing installs and committed locks are
+covered in `docs/design/subgraph-environments.md`. Pixi itself starts with the
+process's environment without its credentials, as a tool step does
+(`bionodulo/environments/pixi.py`): an install may run a package's build
+scripts, and a cloud worker provisions with its run token and storage keys in
+its environment.
 
 ### Result cache keys
 

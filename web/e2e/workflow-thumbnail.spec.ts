@@ -11,6 +11,7 @@ test('workflow thumbnail rasterises SVG to a valid PNG in the browser', async ({
 
   const result = await page.evaluate(async () => {
     const mod = await import('/src/utils/workflowThumbnail.ts');
+    const picture = await import('/src/utils/workflowPicture.ts');
     const workflow = {
       version: '2.0',
       app: 'BioNodulo',
@@ -27,7 +28,7 @@ test('workflow thumbnail rasterises SVG to a valid PNG in the browser', async ({
     // Sync path returns an inline SVG data URL.
     const svg = mod.renderWorkflowThumbnail(workflow as never);
     // Async path rasterises it to a PNG data URL.
-    const png = await mod.renderWorkflowThumbnailPng(workflow as never);
+    const png = await picture.renderWorkflowThumbnailPng(workflow as never);
     return { svg: svg.slice(0, 32), png: png.slice(0, 32), pngLen: png.length };
   });
 

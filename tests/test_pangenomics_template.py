@@ -30,7 +30,7 @@ def test_pggb_environment_resolves_the_portable_wfa_build_and_invalidates_unsafe
     )
 
     workflow = _load_template("pangenomics_graph_pipeline.json")
-    plan = workflow_to_environment_plan(workflow, NodeRegistry())
+    plan = workflow_to_environment_plan(workflow, NodeRegistry.create_isolated())
     environment_id = get_environment_plan_id(plan)
     assert environment_id != "5f56c77e87adf0dc"
     bundle = ROOT / "bionodulo/environments/locks" / environment_id

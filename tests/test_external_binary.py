@@ -7,12 +7,14 @@ error that names neither the tool nor the reason.
 
 from __future__ import annotations
 
+import os
 import tarfile
 from pathlib import Path
 
 import pytest
 
 from bionodulo.execution import external_binary
+from tests.support.builtin_registry import shared_builtin_registry
 
 
 class _Vendor:
@@ -194,7 +196,8 @@ def test_an_executable_already_on_path_is_used_as_is(
     """A worker image may bake the binary in; do not re-download 4 GB."""
     bin_dir = tmp_path / "prebaked"
     bin_dir.mkdir()
-    binary = bin_dir / "toolx"
+    # Windows finds a program on PATH by its extension, not by an execute bit.
+    binary = bin_dir / ("toolx.bat" if os.name == "nt" else "toolx")
     binary.write_text("#!/bin/sh\n", encoding="utf-8")
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir))
@@ -216,13 +219,8 @@ def test_every_vendor_binary_node_routes_its_env_through_the_helper() -> None:
     """
     import inspect
 
-    from bionodulo.nodes.registry import NodeRegistry
-
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-
     offenders: list[str] = []
-    for node_id, node_class in registry._nodes.items():
+    for node_id, node_class in shared_builtin_registry().all().items():
         if external_binary.spec_for(node_class) is None:
             continue
         run = node_class.__dict__.get("run")

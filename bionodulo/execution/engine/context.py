@@ -10,7 +10,8 @@ from typing import Any, Callable
 from bionodulo.core.credentials import (
     merge_api_secrets,
 )
-from bionodulo.execution.engine.env_prefix import WorkflowEnv
+from bionodulo.execution.engine.env_prefix import WorkflowEnv, missing_environment_reason
+from bionodulo.execution.errors import NodeError
 from bionodulo.execution.events import LOG, PREVIEW
 from bionodulo.execution.posix_shell import posix_shell_program, posix_shell_script
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
@@ -35,7 +36,7 @@ class ExecutionContext:
         executor: The active workflow executor instance.
         registry: The active node registry for type resolution.
         workflow_env: The run's environment decision, handed on to the
-            nodes of loop and try/catch bodies.
+            nodes of loop and try/catch bodies and to a subgraph's inner run.
         scope_tags: Where this node runs (``scope``, and ``scoped_id`` when
             it does not run in the run's own graph), as its events say it.
     """
@@ -137,11 +138,17 @@ class ExecutionContext:
         """Run a subprocess command within this execution context.
 
         If ``env_prefix`` is set, commands are wrapped for isolated execution.
-        Stream paths default to the node's existing ``stdout.log`` and
-        ``stderr.log`` files. ``shown_cmd`` is the command line to show for a
-        shell command that the caller joined from an argument list and masked
-        before quoting it.
+        Under isolation ``always`` a step whose packages belong in the run's
+        environment starts no command while that environment is not
+        installed (:func:`missing_environment_reason`). Stream paths default
+        to the node's existing ``stdout.log`` and ``stderr.log`` files.
+        ``shown_cmd`` is the command line to show for a shell command that
+        the caller joined from an argument list and masked before quoting it.
         """
+        if not self.env_prefix:
+            refused = missing_environment_reason(self.registry, {"type": self.node_type}, self.workflow_env)
+            if refused is not None:
+                raise NodeError(refused)
         if stdout_path is None:
             stdout_path = self.node_dir / "stdout.log"
         if stderr_path is None:

@@ -16,16 +16,15 @@ FIXTURE = ROOT / "tests/fixtures/samtools_first_wave/workflow.json"
 @pytest.mark.asyncio
 async def test_samtools_canary_uses_normal_registry_and_command_path(
     tmp_path: Path,
+    builtin_registry: NodeRegistry,
 ) -> None:
     workflow = json.loads(FIXTURE.read_text(encoding="utf-8"))
     assert "catalog_canary" not in workflow
 
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
     preview = await WorkflowExecutor(
         workspace_dir=tmp_path,
         cache_dir=tmp_path / "cache",
-        registry=registry,
+        registry=builtin_registry,
     ).dry_run("samtools-cloud-canary", workflow)
 
     assert preview["status"] == "dry_run"

@@ -14,7 +14,7 @@ test('robust designer thumbnail embeds and restores the workflow', async ({ page
   const workflow = JSON.parse(readFileSync(templatePath, 'utf-8'));
 
   const result = await page.evaluate(async (wf) => {
-    const thumb = await import('/src/utils/workflowThumbnail.ts');
+    const thumb = await import('/src/utils/workflowPicture.ts');
     const png = await import('/src/utils/pngMetadata.ts');
     const dataUrl = await thumb.renderWorkflowThumbnailPng(wf, { quality: 1 });
     const blob = png.embedWorkflowInPngDataUrl(dataUrl, wf);

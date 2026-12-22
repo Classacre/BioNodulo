@@ -8,7 +8,7 @@ import i18n from '../../i18n';
 import type { ObjectInfo, Workflow } from '../../types';
 import { saveToFile } from '../../utils';
 import { embedWorkflowInPngDataUrl } from '../../utils/pngMetadata';
-import { appThumbnailTheme, renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
+import { appThumbnailTheme, renderWorkflowThumbnailPng } from '../../utils/workflowPicture';
 import { zipArchive } from '../../utils/zipArchive';
 import { workflowForFile } from '../workflow/workflowFile';
 import '../../i18n/locales/en-surfaces/exportModal';

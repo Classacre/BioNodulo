@@ -15,7 +15,7 @@ import json
 import logging
 import shlex
 import sys
-import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ from bionodulo.execution.subprocess_runner import (
     run_subprocess,
 )
 from bionodulo.nodes.command_node import CommandNode, _shown_shell_command
+from tests.support.timing import assert_scales_linearly
 
 PASSWORD = "hunter2"
 USER = f"alice:{PASSWORD}"
@@ -666,33 +667,30 @@ async def test_the_real_runner_shows_no_piece_of_a_secret(
         assert "***" in text
 
 
-LONG_ARGUMENT_LISTS = {
-    "20,000 file names": ["cat", *(f"s{number:05d}.fq" for number in range(20_000))],
-    "20,000 arguments with secrets": ["curl", *["-u", "al:hunter2", "--password=x1", "PGPASSWORD=p1"] * 5_000],
-    "20,000 secret options": ["tool", *["--password"] * 20_000],
-    "20,000 quoted arguments": ["echo", *['it\'s "b"'] * 20_000],
-    "one 200 KB argument": ["echo", "a" * 200_000],
-    "one 200 KB password": ["curl", "-u", "alice:" + "x'y " * 50_000],
-    "one 200 KB attached password": ["tool", "--password=" + "p'w " * 50_000],
-    "one 200 KB URL": ["curl", "https://alice:" + "p/w#" * 50_000 + "@host/x"],
-    "one 200 KB dotted name": ["tool", "a.b-c_d." * 25_000],
-    "one 200 KB option": ["tool", "--" + "a-" * 100_000],
-    "one 200 KB list of pairs": ["tool", "a=b&" * 50_000],
-    "one 200 KB script": ["bash", "-c", "curl -u 'a:b'\"'\"'c' https://x; " * 6_000],
-    "one 200 KB argument of quotes": ["echo", "'\"" * 100_000],
+# Each long list as (builder, count): the builder makes the same list with any number of repeats,
+# so that its cost at the full count can be compared with its cost at an eighth of it.
+LONG_ARGUMENT_LISTS: dict[str, tuple[Callable[[int], list[str]], int]] = {
+    "20,000 file names": (lambda n: ["cat", *(f"s{number:05d}.fq" for number in range(n))], 20_000),
+    "20,000 arguments with secrets": (lambda n: ["curl", *["-u", "al:hunter2", "--password=x1", "PGPASSWORD=p1"] * n], 5_000),
+    "20,000 secret options": (lambda n: ["tool", *["--password"] * n], 20_000),
+    "20,000 quoted arguments": (lambda n: ["echo", *['it\'s "b"'] * n], 20_000),
+    "one 200 KB argument": (lambda n: ["echo", "a" * n], 200_000),
+    "one 200 KB password": (lambda n: ["curl", "-u", "alice:" + "x'y " * n], 50_000),
+    "one 200 KB attached password": (lambda n: ["tool", "--password=" + "p'w " * n], 50_000),
+    "one 200 KB URL": (lambda n: ["curl", "https://alice:" + "p/w#" * n + "@host/x"], 50_000),
+    "one 200 KB dotted name": (lambda n: ["tool", "a.b-c_d." * n], 25_000),
+    "one 200 KB option": (lambda n: ["tool", "--" + "a-" * n], 100_000),
+    "one 200 KB list of pairs": (lambda n: ["tool", "a=b&" * n], 50_000),
+    "one 200 KB script": (lambda n: ["bash", "-c", "curl -u 'a:b'\"'\"'c' https://x; " * n], 6_000),
+    "one 200 KB argument of quotes": (lambda n: ["echo", "'\"" * n], 100_000),
 }
 
 
-@pytest.mark.parametrize("argv", LONG_ARGUMENT_LISTS.values(), ids=LONG_ARGUMENT_LISTS.keys())
-def test_showing_a_long_argument_list_stays_fast(argv: list[str]) -> None:
-    # The same bound as for 200 KB of text. The processor time of the best of
-    # three runs, so that a busy machine does not fail it.
-    def shown_once() -> float:
-        started = time.process_time()
-        display_command(argv)
-        return time.process_time() - started
-
-    assert min(shown_once() for _ in range(3)) < 0.5
+@pytest.mark.parametrize(("argv_of", "count"), LONG_ARGUMENT_LISTS.values(), ids=LONG_ARGUMENT_LISTS.keys())
+def test_showing_a_long_argument_list_stays_fast(argv_of: Callable[[int], list[str]], count: int) -> None:
+    # The same requirement as for long texts: showing it costs about as much per argument,
+    # or per character, however long the list is.
+    assert_scales_linearly(display_command, argv_of, large=count)
 
 
 def _context(tmp_path: Path, events: list[dict[str, Any]], env_prefix: list[str]) -> ExecutionContext:

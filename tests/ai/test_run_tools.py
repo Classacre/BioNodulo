@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-import time
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -72,13 +72,24 @@ async def _settled(queue: RunQueue, run_id: str) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_run_workflow_queues_the_run_and_returns_at_once(tmp_path: Path) -> None:
-    registry = _Registry()
+    release = asyncio.Event()
+
+    class HeldNode(_DoneNode):
+        async def run(self, context=None, fixed=False, **_):
+            await release.wait()
+            return await super().run(context=context, fixed=fixed)
+
+    class HeldRegistry(_Registry):
+        def get(self, node_type: str):
+            return {"flaky": HeldNode}.get(node_type)
+
+    registry = HeldRegistry()
     queue = RunQueue(executor=WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry))
     ctx = ToolContext(workflow=_workflow(fixed=True), registry=registry, run_queue=queue, settings_manager=CODE_TOOLS_ON)
     try:
-        started = time.monotonic()
-        result = await aexecute_tool("run_workflow", {}, ctx)
-        assert time.monotonic() - started < 1.0
+        # The run cannot finish before it is released below, so a tool that
+        # waited for it would run into this limit.
+        result = await asyncio.wait_for(aexecute_tool("run_workflow", {}, ctx), 30)
         assert result["status"] == "ok", result
         run_id = result["result"]["run_id"]
         assert result["result"]["status"] == "queued"
@@ -89,6 +100,7 @@ async def test_run_workflow_queues_the_run_and_returns_at_once(tmp_path: Path) -
             run["run_id"]: run for run in queue.list_history()}
         assert listed[run_id]["workflow_id"] == "wf-assistant"
         assert listed[run_id]["workflow_name"] == "Assistant test"
+        release.set()
         record = await _settled(queue, run_id)
         assert record["status"] == "completed"
         status = await aexecute_tool("get_run_status", {"run_id": run_id}, ctx)
@@ -394,8 +406,11 @@ async def test_dependency_report_works_inside_a_running_event_loop(tmp_path: Pat
 
 @pytest.mark.asyncio
 async def test_a_blocking_tool_times_out_while_other_requests_are_served(monkeypatch) -> None:
+    release, returned = threading.Event(), threading.Event()
+
     def blocking_tool(ctx: ToolContext, **_: Any) -> dict[str, Any]:
-        time.sleep(1.0)
+        release.wait(30)
+        returned.set()
         return {"done": True}
 
     sleeper = ToolDefinition("blocking_probe", "Sleeps", [], blocking_tool)
@@ -418,19 +433,19 @@ async def test_a_blocking_tool_times_out_while_other_requests_are_served(monkeyp
             await asyncio.sleep(0.02)
             ticks += 1
 
-    started = time.monotonic()
     turn, _ = await asyncio.gather(
         run_turn(messages=[], model=model, execute=lambda name, args: aexecute_tool(name, args, ctx),
                  allowed_tools={"blocking_probe"}, truncate=lambda text: text, tool_timeout=0.2),
         other_request(),
     )
-    elapsed = time.monotonic() - started
+    waited_for_the_thread = returned.is_set()
+    release.set()
 
     result = next(step for step in turn.steps if step.type == "tool_result")
     assert result.status == "error"
     assert "timed out" in result.result["error"]
     assert ticks == 10
-    assert elapsed < 0.9  # the turn did not wait for the blocked thread
+    assert not waited_for_the_thread
     assert turn.reply == "done"
 
 

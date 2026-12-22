@@ -4,11 +4,10 @@
 //
 // The graph is drawn declaratively as an SVG string (matching the React Flow
 // DOM aesthetic, with the canvas's node colours and sizes from utils/nodeColor
-// and utils/nodeLayout) — there is NO Canvas2D node renderer here. For the paths that
-// need real PNG bytes (the export download + template drag-drop, which embed
-// the workflow JSON as a PNG tEXt chunk for the Python `workflow_embed.py`
-// interop), `rasterizeSvgToPng` converts the SVG to a PNG using an <img> +
-// one-shot canvas purely for image encoding.
+// and utils/nodeLayout) — there is NO Canvas2D node renderer here. This module
+// is part of the start-up JavaScript; the port and parameter rows of a picture
+// large enough to read them and the PNG encoding are in utils/workflowPicture,
+// which only code loaded on first use imports.
 
 import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import i18n from '../i18n';
@@ -35,7 +34,7 @@ function isFrame(node: WorkflowNode): boolean { return node.type === 'group'; }
  * when it was added, or by resizing), else the default (a reroute is drawn
  * larger here, to be seen).
  */
-function drawnWidth(node: WorkflowNode): number {
+export function drawnWidth(node: WorkflowNode): number {
   if (isReroute(node)) return 40;
   if (isFrame(node)) return node.ui?.width ?? GROUP_DEFAULT_SIZE.width;
   if (typeof node.ui?.width === 'number' && node.ui.width > 0) return node.ui.width;
@@ -43,7 +42,7 @@ function drawnWidth(node: WorkflowNode): number {
 }
 
 /** `textWidth`: what a text box wraps its text in on this node, which grows with the node. */
-function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown, textWidth: number): number {
+export function fieldHeight(meta: NodeMetadata, key: string, spec: InputSpec, value: unknown, textWidth: number): number {
   if (spec.multiline || spec.type === 'JSON') {
     const lines = wrappedLineCount(formatJsonWidgetValue(value ?? spec.default), textWidth);
     return NODE_TEXT_FIELD_H + (Math.min(lines, NODE_TEXT_MAX_LINES) - 1) * NODE_TEXT_LINE_H;
@@ -96,9 +95,14 @@ export function estimateNodeHeight(node: WorkflowNode, meta: NodeMetadata | null
   return NODE_HEADER_H + io + widgetBlock + 24;
 }
 
-// Escape text for inclusion in SVG element bodies / attribute values.
-function esc(text: string): string {
+// The characters XML 1.0 forbids and lone surrogates (half an emoji, as a cut
+// title can end in): either makes the whole picture unreadable or unencodable.
+const UNWRITABLE = /[^\P{Cc}\t\n\r\x7f-\x9f]|[\p{Cs}\ufffe\uffff]/gu;
+
+/** Escape text for inclusion in SVG element bodies / attribute values. */
+export function esc(text: string): string {
   return text
+    .replace(UNWRITABLE, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -121,22 +125,20 @@ export interface ThumbnailTheme {
 
 // What a thumbnail looked like before it could take the app's colours: the
 // recents and template cards keep it.
-const DEFAULT_THEME: ThumbnailTheme = {
+export const DEFAULT_THEME: ThumbnailTheme = {
   canvas: '#0f172a', surface: 'rgba(30,41,59,0.9)', text: '#ffffff', muted: '#94a3b8', border: 'rgba(45,212,191,0.35)',
 };
 
-/** The colours of the palette the editor shows now, for a picture that should look like the canvas. */
-export function appThumbnailTheme(): ThumbnailTheme {
-  if (typeof document === 'undefined') return DEFAULT_THEME;
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string, fallback: string) => style.getPropertyValue(`--${name}`).trim() || fallback;
-  return {
-    canvas: token('canvas', DEFAULT_THEME.canvas),
-    surface: token('surface', DEFAULT_THEME.surface),
-    text: token('text', DEFAULT_THEME.text),
-    muted: token('muted', DEFAULT_THEME.muted),
-    border: token('border', DEFAULT_THEME.border),
-  };
+/** What a node's body holds, drawn by utils/workflowPicture; without it a body is empty, as the recent cards have it. */
+export interface NodeBodyPainter {
+  /** The rows of a node drawn at x, y (picture pixels), as SVG; `scale` is picture pixels per canvas pixel. */
+  rows(
+    node: WorkflowNode, meta: NodeMetadata | null, linked: readonly string[], x: number, y: number, width: number, scale: number,
+  ): string;
+  /** How far below the node's top a link meets this port (canvas pixels); undefined where its row is not drawn. */
+  anchor(
+    node: WorkflowNode, meta: NodeMetadata | null, linked: readonly string[], port: string, side: 'in' | 'out', scale: number,
+  ): number | undefined;
 }
 
 export interface RenderOptions {
@@ -145,7 +147,7 @@ export interface RenderOptions {
   background?: string;
   /**
    * PNG resolution multiplier (SVG is vector, so this only affects the
-   * rasterised PNG output via `renderWorkflowThumbnailPng`). 1.0 keeps the
+   * rasterised PNG output of utils/workflowPicture). 1.0 keeps the
    * requested width/height; 0.5 halves them, etc. Clamped to [0.25, 1].
    */
   quality?: number;
@@ -162,11 +164,17 @@ export interface RenderOptions {
   objectInfo?: ObjectInfo;
   /** The colours to draw in; the dark look of the recents and template cards when left out. */
   theme?: ThumbnailTheme;
+  /** Draws what the node bodies hold; they are empty when left out. */
+  body?: NodeBodyPainter;
+  /** How large a picture pixel is where the picture is shown: 1 for a file, less for a card that shows it smaller. Read only by the painter. */
+  shownScale?: number;
 }
 
 // Compact SVG thumbnail used to stamp recents in localStorage. SVG is plain
 // text, so a small graph serialises to a few KB — well under the origin quota
-// even across the full recents list.
+// even across the full recents list. Its node bodies are empty: it is shown at
+// about a fifth of its size, where rows would be too small even as marks, and
+// this module is on the start-up path, which their painter must stay off.
 export function renderRecentThumbnail(workflow: Workflow, objectInfo?: ObjectInfo): string {
   try {
     return renderWorkflowThumbnail(workflow, { width: 240, height: 150, objectInfo });
@@ -177,8 +185,8 @@ export function renderRecentThumbnail(workflow: Workflow, objectInfo?: ObjectInf
 
 /**
  * Render the workflow to an inline SVG data URL. Synchronous and safe to use
- * directly as an `<img src>`; call `rasterizeSvgToPng` on the result when real
- * PNG bytes are required (e.g. the workflow-embedded export download).
+ * directly as an `<img src>`; utils/workflowPicture makes a PNG where real PNG
+ * bytes are required (e.g. the workflow-embedded export download).
  */
 export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptions = {}): string {
   const width = Math.max(64, options.width ?? 640);
@@ -211,9 +219,10 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     const inputs = linkedTo.get(edge.to.node);
     if (inputs) inputs.push(edge.to.input); else linkedTo.set(edge.to.node, [edge.to.input]);
   }
+  const linkedOf = (node: WorkflowNode) => linkedTo.get(node.id) ?? [];
   const heights = new Map(nodes.map(node => [node.id, isFrame(node)
     ? node.ui?.height ?? GROUP_DEFAULT_SIZE.height
-    : estimateNodeHeight(node, metaOf(node), linkedTo.get(node.id) ?? [])]));
+    : estimateNodeHeight(node, metaOf(node), linkedOf(node))]));
   const estimateOf = (node: WorkflowNode) => heights.get(node.id) ?? NODE_HEADER_H;
 
   let minX = Infinity;
@@ -260,15 +269,15 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
 
   // Edges (behind nodes).
   const byId = new Map(nodes.map(node => [node.id, node]));
+  // A link meets its port's row where that is drawn, else the middle of the node.
+  const linkY = (node: WorkflowNode, port: string, side: 'in' | 'out') => node.position[1]
+    + (options.body?.anchor(node, metaOf(node), linkedOf(node), port, side, scale) ?? estimateOf(node) / 2);
   for (const edge of workflow.edges || []) {
     const a = byId.get(edge.from.node);
     const b = byId.get(edge.to.node);
     if (!a || !b) continue;
-    const aW = drawnWidth(a);
-    const aH = estimateOf(a);
-    const bH = estimateOf(b);
-    const [x1, y1] = toScreen(a.position[0] + aW, a.position[1] + aH / 2);
-    const [x2, y2] = toScreen(b.position[0], b.position[1] + bH / 2);
+    const [x1, y1] = toScreen(a.position[0] + drawnWidth(a), linkY(a, edge.from.output, 'out'));
+    const [x2, y2] = toScreen(b.position[0], linkY(b, edge.to.input, 'in'));
     const cd = Math.max(20, Math.hypot(x2 - x1, y2 - y1) * 0.25);
     body.push(
       `<path d="M${x1.toFixed(1)},${y1.toFixed(1)} C${(x1 + cd).toFixed(1)},${y1.toFixed(1)} ` +
@@ -308,6 +317,7 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
         `h${(w - 2 * radius).toFixed(1)} q${radius.toFixed(1)},0 ${radius.toFixed(1)},${radius.toFixed(1)} ` +
         `v${(headerH - radius).toFixed(1)} h${(-w).toFixed(1)} Z" fill="${esc(color)}"/>`,
       );
+      if (options.body) body.push(options.body.rows(node, metaOf(node), linkedOf(node), x0, y0, w, scale));
     }
     // As on the canvas: the node's own title, else its catalogue name, never its type id when there is one.
     const label = ui.title || metaOf(node)?.display_name || node.type || i18n.t('workflowThumbnail.nodeFallback');
@@ -340,59 +350,4 @@ function svgDataUrl(width: number, height: number, inner: string): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ` +
     `viewBox="0 0 ${width} ${height}">${inner}</svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
-
-/**
- * Rasterise an SVG data URL to a PNG data URL. The canvas here is used purely
- * as an image encoder (it draws a fully-formed SVG image), not as a graph
- * renderer. Needed by the paths that embed the workflow JSON into PNG metadata.
- */
-function rasterizeSvgToPng(
-  svgDataUrl: string,
-  options: { width?: number; height?: number; background?: string; timeoutMs?: number } = {},
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    // Guard against an <img> that never fires load/error (which would strand
-    // callers like ExportModal in a stuck loading state).
-    const timer = setTimeout(() => {
-      img.onload = img.onerror = null;
-      reject(new Error('Timed out rasterising SVG thumbnail'));
-    }, options.timeoutMs ?? 10_000);
-    img.onload = () => {
-      clearTimeout(timer);
-      const width = options.width ?? img.width ?? 640;
-      const height = options.height ?? img.height ?? 400;
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) { reject(new Error('Canvas 2D context unavailable')); return; }
-      if (options.background) {
-        ctx.fillStyle = options.background;
-        ctx.fillRect(0, 0, width, height);
-      }
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/png'));
-    };
-    img.onerror = () => {
-      clearTimeout(timer);
-      reject(new Error('Failed to rasterise SVG thumbnail'));
-    };
-    img.src = svgDataUrl;
-  });
-}
-
-/**
- * Convenience: render the workflow and rasterise it to a PNG data URL in one
- * step, for callers that need real PNG bytes (export download, template embed).
- */
-export async function renderWorkflowThumbnailPng(workflow: Workflow, options: RenderOptions = {}): Promise<string> {
-  const svg = renderWorkflowThumbnail(workflow, options);
-  const scale = Math.max(0.25, Math.min(1, options.quality ?? 1));
-  return rasterizeSvgToPng(svg, {
-    width: Math.round((options.width ?? 640) * scale),
-    height: Math.round((options.height ?? 400) * scale),
-    background: options.transparent ? undefined : (options.background ?? (options.theme ?? DEFAULT_THEME).canvas),
-  });
 }

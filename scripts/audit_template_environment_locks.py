@@ -4,7 +4,8 @@
 Cloud workers deliberately refuse to solve workflow environments at runtime.
 Every official template that needs external packages must therefore resolve to
 an exact ``bionodulo/environments/locks/<environment-id>/`` bundle containing
-both ``pixi.toml`` and ``pixi.lock``.
+both ``pixi.toml`` and ``pixi.lock``. A template's environment holds the tools
+of every level, those inside its subgraphs included, as a run installs it.
 
 This command performs no solve or install. It exits non-zero with a stable,
 actionable inventory when a bundle is missing or inconsistent.
@@ -25,9 +26,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from bionodulo.environments.manifest import (  # noqa: E402
+from bionodulo.environments.plan import (  # noqa: E402
     _manifest_text_for_plan,
     get_environment_plan_id,
+    nodes_at_every_level,
     workflow_to_environment_plan,
 )
 from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
@@ -65,15 +67,15 @@ class TemplateLockReport:
 
 
 def _workflow_node_types(workflow: dict[str, Any]) -> tuple[str, ...]:
-    raw_nodes = workflow.get("nodes", [])
-    if isinstance(raw_nodes, dict):
-        nodes = list(raw_nodes.values())
-    elif isinstance(raw_nodes, list):
-        nodes = raw_nodes
-    else:
+    """The types of the nodes a run of *workflow* may execute, at every level, as its environment plan reads them.
+
+    Notes and frames are drawn by the editor and a subgraph is the workflow
+    inside it, so none of them is a type the registry has to know.
+    """
+    if not isinstance(workflow.get("nodes", []), (dict, list)):
         raise ValueError("workflow nodes must be a list or object")
     node_types: set[str] = set()
-    for node in nodes:
+    for node in nodes_at_every_level(workflow):
         if not isinstance(node, dict):
             raise ValueError("workflow nodes must be objects")
         node_type = node.get("type")

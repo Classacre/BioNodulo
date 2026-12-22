@@ -9,7 +9,7 @@ const thumbnailMocks = vi.hoisted(() => ({
   renderWorkflowThumbnailPng: vi.fn(),
   appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
 }));
-vi.mock('../utils/workflowThumbnail', () => thumbnailMocks);
+vi.mock('../utils/workflowPicture', () => thumbnailMocks);
 
 const utilsMocks = vi.hoisted(() => ({ saveToFile: vi.fn() }));
 vi.mock('../utils', async importOriginal => ({

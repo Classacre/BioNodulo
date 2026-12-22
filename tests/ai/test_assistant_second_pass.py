@@ -39,6 +39,7 @@ from bionodulo.core.config import SettingsManager
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.editor_workflow_fields import editor_workflow_fields
 
 REPO = Path(__file__).resolve().parents[2]
@@ -1035,9 +1036,7 @@ REVIEWED_WRITERS = {
 
 @pytest.fixture(scope="module")
 def catalogue() -> dict[str, Any]:
-    full = NodeRegistry.create_isolated()
-    full.load_builtin_nodes()
-    return full.all()
+    return shared_builtin_registry().all()
 
 
 def test_every_type_that_writes_a_file_the_workflow_supplies_counts_or_was_reviewed(catalogue: dict[str, Any]) -> None:
