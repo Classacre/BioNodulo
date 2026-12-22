@@ -6,7 +6,8 @@ import { GROUP_DEFAULT_COLOR, nodeColor } from '../utils/nodeColor';
 import { findNodeCategory } from '../utils/nodeCategories';
 import { NODE_FIELD_ROW_H, NODE_NOTE_WIDTH, NODE_WIDTH } from '../utils/nodeLayout';
 import { DARK_TEXT_ON_COLOR, frameTitleColor, textColorOn } from '../utils/typeColors';
-import { appThumbnailTheme, renderWorkflowThumbnail } from '../utils/workflowThumbnail';
+import { appThumbnailTheme } from '../utils/workflowPicture';
+import { renderWorkflowThumbnail } from '../utils/workflowThumbnail';
 
 function svgOf(nodes: WorkflowNode[], objectInfo?: ObjectInfo): string {
   const workflow = { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Thumb', nodes, edges: [] } as unknown as Workflow;
