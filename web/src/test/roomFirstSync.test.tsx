@@ -27,7 +27,9 @@ import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { writeOpenWorkflows } from '../state/openWorkflows';
 import type { Workflow } from '../types';
 import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
-import { arrived, node, roomHost, roomNodes, roomOf, syncFrom, syncTo, tabNodes, workflow, type TabRef } from './helpers/roomHost';
+import {
+  arrived, node, roomAnswers, roomHost, roomNodes, roomOf, syncFrom, syncTo, tabNodes, workflow, type TabRef,
+} from './helpers/roomHost';
 import '../i18n';
 
 const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
@@ -660,7 +662,7 @@ async function openCloudEditor(row: Workflow, revision: string) {
 /** The room of the workflow on screen opens with this content, as the Worker kept it. */
 function openRoom(id: string, server: Y.Doc): Y.Doc {
   const docs = connection.docs as RoomDocs;
-  const doc = docs.open(id, () => new Y.Doc());
+  const doc = docs.entry(id, () => new Y.Doc()).doc;
   act(() => report({ room: { doc, workflowId: id }, connected: true }));
   syncFrom(server, doc);
   act(() => report({ synced: true }));
@@ -713,7 +715,7 @@ describe('a team member whose saved workflow is newer than its room', () => {
     const { api, view } = await openCloudEditor(tuesday, R2);
     // Others are in the room, and its stamp says it is at the tab's revision: the room is the newer side.
     const docs = connection.docs as RoomDocs;
-    const doc = docs.open('saved-a', () => new Y.Doc());
+    const doc = docs.entry('saved-a', () => new Y.Doc()).doc;
     const { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } = await import('y-protocols/awareness');
     const { attachAwareness } = await import('../collab/awarenessStore');
     const awareness = new Awareness(doc);
@@ -879,7 +881,7 @@ describe('the room document of a tab', () => {
 
   /** Back on the tab: the connection is attached to the document the session kept, and both sides exchange what the other is missing. */
   function reconnect(server: Y.Doc, kept: Y.Doc, docs: RoomDocs) {
-    const doc = docs.open('wf', () => new Y.Doc());
+    const doc = docs.entry('wf', () => new Y.Doc()).doc;
     expect(doc).toBe(kept);
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, connecting: false, reconnectAttempt: 0 }));
     syncFrom(server, doc);
@@ -922,7 +924,7 @@ describe('the room document of a tab', () => {
   it('never goes on under another person: a change of owner drops every document', () => {
     const docs = new RoomDocs();
     docs.setOwner('ada');
-    const doc = docs.open('wf', () => new Y.Doc());
+    const doc = docs.entry('wf', () => new Y.Doc()).doc;
     docs.noteMatched('wf', 'content');
     docs.setOwner('ada');
     expect(docs.get('wf')?.doc).toBe(doc);
@@ -972,6 +974,8 @@ describe('the room document of a tab', () => {
     const { api, view, docs } = localEditorWith([workflow('wf', 'Shared', [node('a')])]);
     openRoom('wf', new Y.Doc());
     await waitFor(() => expect(docs().get('wf')?.sync?.bound).toBe(true));
+    // The tab filled the room, and the room has confirmed that it holds it.
+    roomAnswers(docs(), 'wf');
     act(() => store.set(collabSessionAtom, IDLE_COLLAB_SESSION));
     expect(docs().matchedContent('wf')).toBe(roomContentId(api.current.activeWorkflow));
 
@@ -988,6 +992,9 @@ describe('the room document of a tab', () => {
     const { api, view, docs } = localEditorWith([workflow('wf', 'Shared', [node('a')])]);
     openRoom('wf', new Y.Doc());
     await waitFor(() => expect(docs().get('wf')?.sync?.bound).toBe(true));
+    roomAnswers(docs(), 'wf');
+    act(() => docs().rememberAll());
+    expect(docs().matchedContent('wf')).toBeDefined();
     // The connection drops; an edit goes into the document only; the session ends.
     act(() => report({ connected: false, connecting: true }));
     const edited = [node('a'), node('offline')];

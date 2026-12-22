@@ -60,10 +60,15 @@ async function createLink(page: Page, name: string): Promise<{ workflow_id: stri
   await page.getByRole('menuitem', { name: 'Create collaboration link' }).click();
   await signIn(page, name);
   const room = await (await answered).json() as { workflow_id: string; invite_token: string };
-  await expect(page.getByRole('dialog', { name: 'Share workflow' })).toBeVisible();
-  await page.keyboard.press('Escape');
+  await closeShareDialog(page);
   await expect(page.locator('.collab-badge')).toContainText('Live');
   return room;
+}
+
+/** The dialog with the link, which opens once a link was made. */
+async function closeShareDialog(page: Page) {
+  await expect(page.getByRole('dialog', { name: 'Share workflow' })).toBeVisible();
+  await page.keyboard.press('Escape');
 }
 
 /** The tabs as this browser stores them, once the write that follows a change has been made. */
@@ -103,6 +108,58 @@ async function addNode(page: Page, search: string) {
   await page.locator('.quick-add-list [role="option"]').first().waitFor();
   await page.keyboard.press('Enter');
   await expect(nodes).toHaveCount(before + 1);
+}
+
+/**
+ * The person's collaboration socket goes through this line, which can fall
+ * silent: the socket that is open then stays open for the page, and nothing
+ * gets through in either direction any more, as when a network goes away
+ * without a word. A socket opened later works.
+ */
+async function roomLine(page: Page) {
+  interface Socket { silent: boolean; seen: Array<'edit' | 'request' | 'answer'> }
+  const sockets: Socket[] = [];
+  // The first two bytes: a sync message, and its step.
+  const note = (socket: Socket, message: string | Buffer, steps: Partial<Record<number, Socket['seen'][number]>>) => {
+    const step = typeof message === 'string' || message[0] !== 0 ? undefined : steps[message[1]];
+    if (step) socket.seen.push(step);
+  };
+  await page.routeWebSocket(/\/ws\/collab\//, ws => {
+    const socket: Socket = { silent: false, seen: [] };
+    sockets.push(socket);
+    const server = ws.connectToServer();
+    ws.onMessage(message => {
+      if (socket.silent) return;
+      note(socket, message, { 0: 'request', 2: 'edit' });
+      server.send(message);
+    });
+    server.onMessage(message => {
+      if (socket.silent) return;
+      note(socket, message, { 1: 'answer' });
+      ws.send(message);
+    });
+  });
+  return {
+    fallSilent: () => sockets.forEach(socket => { socket.silent = true; }),
+    /** Whether the room answered a state request that was sent after the last edit on the socket opened last. */
+    editConfirmed: () => {
+      const seen = sockets.at(-1)?.seen ?? [];
+      const last = seen.lastIndexOf('edit');
+      const request = last < 0 ? -1 : seen.indexOf('request', last);
+      return request >= 0 && seen.includes('answer', request);
+    },
+  };
+}
+
+/** Reloads the page and starts the session again for the workflow on screen: the browser still has the person's sign-in. */
+async function reloadAndCreateLink(page: Page, whileAway?: () => Promise<void>) {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#bn-boot').waitFor({ state: 'detached' });
+  await expect(page.locator('.react-flow__node')).toHaveCount(2);
+  await whileAway?.();
+  await page.locator('.collab-badge').click();
+  await page.getByRole('menuitem', { name: 'Create collaboration link' }).click();
+  await closeShareDialog(page);
 }
 
 /** Ends the session, so the backend stops asking the next spec's editor for a sign-in. */
@@ -222,6 +279,64 @@ test.describe('a collaboration room on the app\'s own backend', () => {
     await expect(host.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
     await expect(guest.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
     expect(Object.keys((await roomOf(host.page, 'e2e-host-offline')).nodes)).toHaveLength(3);
+
+    await guest.context.close();
+    await stopSession(host.page);
+    await host.context.close();
+  });
+
+  /** A host with a guest in the room of its workflow, whose socket goes through a line the test holds. */
+  async function hostWithGuest(browser: Browser, baseURL: string | undefined, id: string) {
+    const host = await person(browser, baseURL, [hostWorkflow(id)]);
+    const line = await roomLine(host.page);
+    await open(host.page, '/');
+    const room = await createLink(host.page, 'Ada Host');
+    const guest = await person(browser, baseURL, []);
+    await open(guest.page, `/?workflow=${encodeURIComponent(room.workflow_id)}&invite=${encodeURIComponent(room.invite_token)}`);
+    await signIn(guest.page, 'Grace Guest');
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(1);
+    await expect(host.page.locator('.collab-badge')).toContainText('2');
+    return { host, guest, line };
+  }
+
+  test('an edit made on a line that died unnoticed is not dropped at the next session: the host is asked', async ({ browser, baseURL }) => {
+    const { host, guest, line } = await hostWithGuest(browser, baseURL, 'e2e-host-silent');
+    line.fallSilent();
+    await addNode(host.page, 'sleep');
+    // Longer than an edit takes to be confirmed, and well before the socket is given up (30 s).
+    await host.page.waitForTimeout(1500);
+    await expect(host.page.locator('.collab-badge')).toContainText('Live');
+    await expect.poll(async () => (await storedTabs(host.page))[0]?.nodes.length).toBe(2);
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(1);
+
+    await reloadAndCreateLink(host.page);
+    const question = host.page.getByRole('dialog', { name: 'Two versions of this workflow' });
+    await expect(question).toBeVisible();
+    await expect(host.page.locator('.react-flow__node')).toHaveCount(2);
+    await expect(host.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
+    expect(Object.keys((await roomOf(host.page, 'e2e-host-silent')).nodes)).toHaveLength(1);
+
+    // "Keep mine" takes the edit to the room.
+    await question.getByRole('button', { name: 'Keep mine' }).click();
+    await expect(guest.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
+
+    await guest.context.close();
+    await stopSession(host.page);
+    await host.context.close();
+  });
+
+  test('an edit the room has confirmed counts as shared: the next session takes what a guest added since, without a question', async ({ browser, baseURL }) => {
+    const { host, guest, line } = await hostWithGuest(browser, baseURL, 'e2e-host-confirmed');
+    await addNode(host.page, 'sleep');
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(2);
+    await expect.poll(() => line.editConfirmed()).toBe(true);
+    await expect.poll(async () => (await storedTabs(host.page))[0]?.nodes.length).toBe(2);
+
+    await reloadAndCreateLink(host.page, () => addNode(guest.page, 'debug'));
+    await expect(host.page.locator('.react-flow__node')).toHaveCount(3);
+    await expect(host.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
+    await expect(host.page.locator('.collab-badge')).toContainText('2');
+    await expect(host.page.getByRole('dialog', { name: 'Two versions of this workflow' })).toHaveCount(0);
 
     await guest.context.close();
     await stopSession(host.page);

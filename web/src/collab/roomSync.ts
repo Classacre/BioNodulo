@@ -45,6 +45,8 @@ export interface RoomHost {
   savedBase: () => { content: RoomContent; revision: string | undefined; dirty: boolean } | null;
   /** roomContentId of the tab when it last held what this room held, if this editor remembers. */
   matched: () => string | undefined;
+  /** Whether the room is known to hold everything this person wrote into its document. */
+  delivered: () => boolean;
   /**
    * The tab leaves the room holding this content (roomContentId), or null
    * when it holds edits the room may never have got.
@@ -111,8 +113,6 @@ export class RoomSync {
   // The tab as it was when the room was opened: what it held before any edit
   // made while waiting for the room.
   private startTab: Workflow | null = null;
-  private connected = false;
-  private unsent = false;
 
   constructor(
     readonly doc: Y.Doc,
@@ -149,28 +149,18 @@ export class RoomSync {
     const tab = this.host.getWorkflow();
     if (!tab || roomContentId(tab) === docContentId(this.doc, tab)) return;
     workflowToDoc(tab, this.doc);
-    this.noteLocalEdit();
-  }
-
-  /** Whether the room's socket is open. Edits handed over while it is not are in the document only. */
-  noteConnection(connected: boolean): void {
-    this.connected = connected;
-    if (connected) this.unsent = false;
-  }
-
-  /** An edit of this person went into the document. */
-  noteLocalEdit(): void {
-    if (!this.connected) this.unsent = true;
   }
 
   /**
    * Notes what the tab and the room agree on now, for the next time they
    * meet: when the document is dropped, and when the page goes away. Nothing
-   * is agreed while the document holds edits the room may never have got.
+   * is agreed while the document holds edits the room has not confirmed: on a
+   * line that died unnoticed they are in this document only.
    */
   remember(): void {
     if (this.state !== 'bound') return;
-    this.host.noteMatched(this.unsent ? null : docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }));
+    const agreed = this.host.delivered();
+    this.host.noteMatched(agreed ? docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }) : null);
   }
 
   stop(): void {
@@ -268,13 +258,14 @@ export class RoomSync {
   private async ask(question: RoomQuestion): Promise<RoomAnswer> {
     this.state = 'asking';
     this.questionOpen = true;
-    // Said when the question opens, not when it is closed: whoever treats the
-    // tab as part of its room stops doing so before anyone in the room can
-    // save something the tab does not hold.
+    // Said when the question opens, not when it is closed: from here on the
+    // tab waits for an answer, and the badge and the tab strip show it.
     this.host.onUnanswered?.(true);
     try {
       const answer = await this.host.ask(question);
-      this.host.onUnanswered?.(!answer);
+      // Not once this room was left: stop() said that nothing waits, and by
+      // now the tab may be in the room again with a document of its own.
+      if (!this.stopped) this.host.onUnanswered?.(!answer);
       return answer;
     } finally {
       this.questionOpen = false;

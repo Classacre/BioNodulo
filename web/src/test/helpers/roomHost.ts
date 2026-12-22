@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import type { RoomDocs } from '../../collab/roomDocs';
 import type { RoomHost } from '../../collab/roomSync';
 import { roomContentId, workflowToDoc, writeRoomStamp } from '../../collab/yjsDoc';
 import type { Workflow, WorkflowNode } from '../../types';
@@ -33,6 +34,7 @@ export function roomHost(tab: TabRef, overrides: Partial<RoomHost> = {}): RoomHo
     countOthers: () => 0,
     savedBase: () => null,
     matched: () => undefined,
+    delivered: () => true,
     noteMatched: () => undefined,
     beforeReplace: () => undefined,
     ask: async () => null,
@@ -80,4 +82,15 @@ export function roomNodes(doc: Y.Doc): Array<[string, unknown]> {
 /** The nodes of a tab in the same form. */
 export function tabNodes(tab: Workflow | null): Array<[string, unknown]> {
   return (tab?.nodes ?? []).map((item): [string, unknown] => [item.id, item.params]).sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/**
+ * The room answers a state request sent now: everything written into the
+ * document of this workflow so far is known to be in the room. For a test that
+ * drives the connection itself and moves the updates by hand.
+ */
+export function roomAnswers(docs: RoomDocs, workflowId: string): void {
+  const { delivery } = docs.get(workflowId)!;
+  delivery.requested();
+  delivery.answered();
 }
