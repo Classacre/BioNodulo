@@ -73,7 +73,7 @@ export const NO_COLLAB_CONNECTION: CollabConnection = {
 
 export const collabConnectionAtom = atom<CollabConnection>(NO_COLLAB_CONNECTION);
 
-/** The workflows whose room asked a question that was closed without an answer. */
+/** The workflows whose room asked a question that waits for an answer: open, or closed without one. */
 export const collabUnansweredAtom = atom<readonly string[]>([]);
 
 /** Who the backend says is in a room (local transport only; elsewhere the room's own presence is used). */

@@ -6,6 +6,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
+import type * as Y from 'yjs';
 import { apiGet } from '../api/client';
 import { isTunnelGuest, useEditorIdentity } from '../auth/identity';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
@@ -238,28 +239,51 @@ function CollabLayer({
         else noteForeignContent(null, copy);
         openCopyTab(shellRef.current, copy);
       },
-      onBound: () => stampRef.current(id),
+      onBound: () => stampRef.current(id, 'bound'),
     };
   });
   roleOf.current = id => hostOf(id).role();
   const sessionIdRef = useRef(localSessionId);
   sessionIdRef.current = localSessionId;
 
-  // A team member writes into the room which saved revision it holds, once a
-  // save of theirs is confirmed and the room holds exactly what was saved.
-  // Whoever opens the room later reads from it whether the room or their row
-  // is the newer one. A room that holds anything else is left without: a
-  // stamp on content that was not saved would call unsaved edits saved.
-  const stampRef = useRef((id: string) => {
+  // A team member writes into the room which saved revision it holds: whoever
+  // opens the room later reads from that stamp whether the room or their row
+  // is the newer one. The stamp names a revision and the content saved as it.
+  //
+  // A revision that a save or a load of this tab confirmed while the tab is
+  // bound stamps the room also when the room has moved on since. What a bound
+  // tab saves is a state of its room, so the room is that revision plus later
+  // edits, and the content named with the revision tells a reader that the
+  // room holds more. Stamping only a room that still held exactly what was
+  // saved left a session people were editing without a stamp for most of its
+  // saves, and a team member who joined could not tell it from a stale room.
+  //
+  // Two kinds of revision are another matter, and stamp the room only while
+  // it holds exactly what the row holds there:
+  // - the one a tab already had when it bound: the tab may have just taken a
+  //   room that has nothing to do with that revision;
+  // - one the save queue read from the row and moved the tab onto (a refused
+  //   save in a live room, a room that was left). Nothing of this tab is
+  //   confirmed there: the row may hold a save from outside the room, and if
+  //   the tab's own save never lands, the room would stay stamped with a
+  //   revision it never held and be taken, without a question, by whoever
+  //   wrote that revision. A colleague's save from the room stamps the room
+  //   itself, and this tab's resend stamps it once it is confirmed.
+  const [boundAt] = useState(() => new WeakMap<Y.Doc, string | undefined>());
+  const stampRef = useRef((id: string, when: 'bound' | 'saved') => {
     const entry = docs.get(id);
-    if (COLLAB_TRANSPORT !== 'cloud' || !entry?.sync?.bound || hostOf(id).role() !== 'cloudMember') return;
+    if (!entry) return;
+    if (when === 'bound') boundAt.set(entry.doc, workflowDocuments.updatedAt(id));
+    if (COLLAB_TRANSPORT !== 'cloud' || !entry.sync?.bound || hostOf(id).role() !== 'cloudMember') return;
     const baseline = workflowDocuments.baseline(id);
     if (!baseline?.savedKey || !baseline.updatedAt || baseline.conflict) return;
     const stamp = readRoomStamp(entry.doc);
     if (stamp && Date.parse(stamp.revision) >= Date.parse(baseline.updatedAt)) return;
     const saved = workflowOfSaveKey(baseline.savedKey);
     const content = roomContentId(saved);
-    if (content === docContentId(entry.doc, saved)) writeRoomStamp(entry.doc, { revision: baseline.updatedAt, content });
+    const confirmedSinceBound = when === 'saved' && !baseline.rebased
+      && boundAt.has(entry.doc) && boundAt.get(entry.doc) !== baseline.updatedAt;
+    if (confirmedSinceBound || content === docContentId(entry.doc, saved)) writeRoomStamp(entry.doc, { revision: baseline.updatedAt, content });
   });
   useEffect(() => {
     const stamped = new Map<string, string | undefined>();
@@ -270,7 +294,7 @@ function CollabLayer({
         const revision = workflowDocuments.updatedAt(id);
         if (stamped.get(id) === revision) continue;
         stamped.set(id, revision);
-        stampRef.current(id);
+        stampRef.current(id, 'saved');
       }
     });
   }, [docs]);
@@ -355,9 +379,18 @@ function CollabLayer({
   // Everyone in a live cloud room saves the same merged workflow to one row,
   // so a save of theirs is not a conflict for the others. That holds only
   // while the room is connected and someone else is in it: a tab alone in its
-  // room is checked like any other.
+  // room is checked like any other. So is a tab whose first sync waits for an
+  // answer: until then it goes on beside the room, not in it, and a save from
+  // the room is a change from elsewhere for it. That starts when the question
+  // is asked, not when it is closed. The save queue settles a room that stops
+  // being named against the row as it is at that moment (leaveRoom), and
+  // counts what it finds there as the room's last save, which the tab's next
+  // save may replace. So that moment has to come while the row is still the
+  // one the tab was opened from, before anyone in the room can save while the
+  // question is up.
   const others = useRoster().length;
-  const liveRoomId = editorMode && connected && others > 0 ? roomId : null;
+  const unanswered = useAtomValue(collabUnansweredAtom).includes(workflowId);
+  const liveRoomId = editorMode && connected && others > 0 && !unanswered ? roomId : null;
   useEffect(() => {
     setSharedWorkflow(liveRoomId);
   }, [setSharedWorkflow, liveRoomId]);

@@ -15,7 +15,7 @@ import {
 import { RoomDocs } from '../collab/roomDocs';
 import { RoomSync, rowBase } from '../collab/roomSync';
 import type { CollabRoomState } from '../collab/useCollab';
-import { docContentId, readRoomStamp, roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
+import { docContentId, readRoomStamp, roomContentId, workflowToDoc } from '../collab/yjsDoc';
 import { workflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey } from '../features/workflow/openWorkflow';
 import { foreignContent } from '../features/runs/foreignContent';
@@ -27,7 +27,7 @@ import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { writeOpenWorkflows } from '../state/openWorkflows';
 import type { Workflow } from '../types';
 import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
-import { node, roomHost, roomNodes, syncFrom, syncTo, tabNodes, workflow, type TabRef } from './helpers/roomHost';
+import { arrived, node, roomHost, roomNodes, roomOf, syncFrom, syncTo, tabNodes, workflow, type TabRef } from './helpers/roomHost';
 import '../i18n';
 
 const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
@@ -87,21 +87,6 @@ const R1 = '2026-11-23T09:00:00.000Z';
 const R2 = '2026-11-24T09:00:00.000Z';
 const R3 = '2026-11-25T09:00:00.000Z';
 
-/** A room document that holds this workflow, as some earlier session left it. */
-function roomOf(content: Workflow, stamp?: { revision: string; workflow?: Workflow }): Y.Doc {
-  const server = new Y.Doc();
-  workflowToDoc(content, server);
-  if (stamp) writeRoomStamp(server, { revision: stamp.revision, content: roomContentId(stamp.workflow ?? content) });
-  return server;
-}
-
-/** A participant's document after the room's content has arrived in it. */
-function arrived(server: Y.Doc): Y.Doc {
-  const doc = new Y.Doc();
-  syncFrom(server, doc);
-  return doc;
-}
-
 const facts = (over: Partial<FirstSyncFacts>): FirstSyncFacts => ({
   role: 'cloudMember', canWrite: true, others: 0, roomEmpty: false, roomContent: 'room', tabContent: 'tab',
   tabBlank: false, tabChanged: false, hasBase: true, stamp: null, tabRevision: R2, ...over,
@@ -124,14 +109,15 @@ describe('the decision at first sync, one case per row', () => {
     ['member: a room newer than the row is taken as well', { stamp: { revision: R3, content: 'other' } }, 'adopt'],
     ['member: a room at the row or newer and a tab with unsaved edits are merged',
       { stamp: { revision: R3, content: 'room' }, tabChanged: true }, 'merge'],
-    ['member: unsaved room edits on an older revision win while others are in the room',
-      { stamp: { revision: R1, content: 'other' }, others: 2 }, 'adopt'],
-    ['member: the same with unsaved edits in the tab is merged',
-      { stamp: { revision: R1, content: 'other' }, others: 1, tabChanged: true }, 'merge'],
+    ['member: unsaved room edits on an older revision, with others in the room: the person is asked',
+      { stamp: { revision: R1, content: 'other' }, others: 2 }, 'askSession'],
+    ['member: the same with unsaved edits in the tab: asked as well, not merged',
+      { stamp: { revision: R1, content: 'other' }, others: 1, tabChanged: true }, 'askSession'],
     ['member: unsaved room edits on an older revision and nobody in the room: the person is asked',
       { stamp: { revision: R1, content: 'other' } }, 'askSaved'],
-    ['member: a room without a stamp is live with others in it', { others: 1 }, 'adopt'],
-    ['member: a room without a stamp and a tab with unsaved edits are merged', { others: 1, tabChanged: true }, 'merge'],
+    ['member: a room without a stamp with others in it is not known to be newer: the person is asked', { others: 1 }, 'askSession'],
+    ['member: a room without a stamp, others in it and a tab with unsaved edits: asked as well, not merged',
+      { others: 1, tabChanged: true }, 'askSession'],
     ['member: a room without a stamp and nobody in it is abandoned, the row wins', {}, 'push'],
     ['member: an empty tab never replaces an abandoned room', { tabBlank: true }, 'adopt'],
     ['member: an emptied and saved workflow against an older saved room: the person is asked',
@@ -202,9 +188,9 @@ describe('a room that outlived its last session (a team member)', () => {
     sync.stop();
   });
 
-  it('takes a room without a stamp while others are in it, as one undo step', () => {
+  it('takes a room stamped at the tab\'s revision while others are in it, as one undo step', () => {
     const tab: TabRef = { current: tuesday };
-    const doc = arrived(roomOf(monday));
+    const doc = arrived(roomOf(monday, { revision: R2 }));
     const beforeReplace = vi.fn();
     const sync = new RoomSync(doc, 'wf', member(tab, { countOthers: () => 1, beforeReplace }));
     sync.start(true);
@@ -725,7 +711,7 @@ describe('a team member whose saved workflow is newer than its room', () => {
 
   it('takes a live room as one undo step, and Undo brings back what the tab held', async () => {
     const { api, view } = await openCloudEditor(tuesday, R2);
-    // Others are in the room: its unsaved content is the session's.
+    // Others are in the room, and its stamp says it is at the tab's revision: the room is the newer side.
     const docs = connection.docs as RoomDocs;
     const doc = docs.open('saved-a', () => new Y.Doc());
     const { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } = await import('y-protocols/awareness');
@@ -736,7 +722,7 @@ describe('a team member whose saved workflow is newer than its room', () => {
     remote.setLocalState({ user: { id: 'user-b', name: 'B', color: '#abcdef', sessionId: 'session-b' }, cursor: null, selection: { nodeIds: [] } });
     applyAwarenessUpdate(awareness, encodeAwarenessUpdate(remote, [remote.clientID]), 'remote');
     act(() => report({ room: { doc, workflowId: 'saved-a' }, connected: true }));
-    syncFrom(roomOf(monday), doc);
+    syncFrom(roomOf(monday, { revision: R2 }), doc);
     act(() => report({ synced: true }));
 
     await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 1 }], ['z', {}]]));
@@ -749,7 +735,7 @@ describe('a team member whose saved workflow is newer than its room', () => {
     view.unmount();
   }, 20000);
 
-  it('stamps the room after a save only while the room holds exactly what was saved', async () => {
+  it('stamps the room with every confirmed save, and an edit of someone else alone does not move the stamp', async () => {
     const { api, view, row } = await openCloudEditor(tuesday, R2);
     const doc = openRoom('saved-a', new Y.Doc());
     expect(readRoomStamp(doc)).toEqual({ revision: R2, content: roomContentId(tuesday) });
@@ -767,9 +753,16 @@ describe('a team member whose saved workflow is newer than its room', () => {
     // An edit of someone else reaches the room and is not saved by this tab yet:
     // the room no longer holds the stamped content, and the stamp does not move.
     const before = readRoomStamp(doc);
-    doc.transact(() => doc.getMap('nodes').set('theirs', { id: 'theirs', type: 'fastqc', position: [0, 0], params: {} }), 'test');
+    act(() => {
+      doc.transact(() => doc.getMap('nodes').set('theirs', { id: 'theirs', type: 'fastqc', position: [0, 0], params: {} }), 'test');
+    });
     expect(readRoomStamp(doc)).toEqual(before);
     expect(before?.content).not.toBe(docContentId(doc, api.current.activeWorkflow));
+
+    // This tab saves what the room handed it: the stamp follows that save.
+    await settle();
+    expect(row().updatedAt).not.toBe(before?.revision);
+    expect(readRoomStamp(doc)).toEqual({ revision: row().updatedAt, content: docContentId(doc, api.current.activeWorkflow) });
     view.unmount();
   }, 20000);
 
