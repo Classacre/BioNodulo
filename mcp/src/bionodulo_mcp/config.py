@@ -70,7 +70,11 @@ def _announced_url(text: str) -> str | None:
         record = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(record, dict) or record.get("schema") != DISCOVERY_SCHEMA:
+    if not isinstance(record, dict):
+        return None
+    schema = record.get("schema")
+    # JSON's true equals 1 in Python and is no version.
+    if isinstance(schema, bool) or not isinstance(schema, int) or schema != DISCOVERY_SCHEMA:
         return None
     url = record.get("url")
     if not isinstance(url, str) or not is_loopback_url(url):

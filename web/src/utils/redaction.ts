@@ -17,7 +17,7 @@ import {
   TOKENS_COUNT_WORDS,
 } from '@bionodulo/contract';
 
-const REDACTED = '***';
+export const REDACTED = '***';
 
 // One rule with the backend (bionodulo/core/credentials.py is_secret_key). The
 // rule is bionodulo/contract/secret_keys.py; its word lists come from the
@@ -105,7 +105,7 @@ function nameWords(key: unknown): string[] {
     .filter(Boolean);
 }
 
-function isSecretKey(key: unknown): boolean {
+export function isSecretKey(key: unknown): boolean {
   const words = nameWords(key);
   if (words.length === 0) return false;
   if (words.length > 1 && COUNT_ENDINGS.has(words[words.length - 1] ?? '')) return false;
@@ -127,14 +127,29 @@ function holdsMembers(key: unknown): boolean {
   return MEMBER_LISTS.some(ending => ending.every((word, index) => words[words.length - ending.length + index] === word));
 }
 
-function redactMemberText(text: string): string {
-  let parsed: unknown;
+// JSON nested deeper than this is read as plain text, as on the backend: the walks over a parsed value are recursive.
+const JSON_MAX_DEPTH = 100;
+
+/** The object or array a text is the JSON of, or undefined for any other text and for JSON nested too deep to walk. */
+export function parseContainer(text: string): object | undefined {
+  if (!/^\s*[[{]/.test(text)) return undefined;
+  let parsed: object;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text) as object;
   } catch {
-    parsed = undefined;
+    return undefined;
   }
-  if (parsed && typeof parsed === 'object') {
+  let level: object[] = [parsed];
+  for (let depth = 0; depth < JSON_MAX_DEPTH && level.length; depth += 1) {
+    level = level.flatMap(container => Object.values(container)
+      .filter((item): item is object => Boolean(item) && typeof item === 'object'));
+  }
+  return level.length ? undefined : parsed;
+}
+
+function redactMemberText(text: string): string {
+  const parsed = parseContainer(text);
+  if (parsed) {
     const masked = redactSecrets(parsed);
     return JSON.stringify(masked) === JSON.stringify(parsed) ? text : JSON.stringify(masked);
   }
@@ -154,10 +169,12 @@ function namesASecret(record: Record<string, unknown>): boolean {
 
 // A true or false under a secret name stays, as on the backend: it says
 // whether there is a secret (inherit_secrets, a tool's "pass" switch) and is
-// none itself. The secret members of headers and query parameters are masked
-// one by one, and a node's parameter that names a stored secret shows the name.
+// none itself. So does an empty value: a reader can tell a secret that is set
+// from one that is not. The secret members of headers and query parameters are
+// masked one by one, and a node's parameter that names a stored secret shows
+// the name.
 export function redactSecrets(value: unknown, parentKey: unknown = ''): unknown {
-  if (isSecretKey(parentKey) && typeof value !== 'boolean') return REDACTED;
+  if (isSecretKey(parentKey) && typeof value !== 'boolean') return value === '' || value == null ? value : REDACTED;
   if (typeof value === 'string') return value && holdsMembers(parentKey) ? redactMemberText(value) : value;
   if (Array.isArray(value)) return value.map(item => redactSecrets(item, parentKey));
   if (value && typeof value === 'object') {

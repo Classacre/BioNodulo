@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from bionodulo_mcp import config, server
-from bionodulo_mcp.client import DesktopClient
+from bionodulo_mcp.client import ApiError, DesktopClient
 from bionodulo_mcp.config import DEVELOPMENT_DESKTOP_URL, DesktopLocator, env_flag
 
 
@@ -104,6 +104,9 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_another_schema_or_a_broken_file_is_ignored(self):
         with _Running() as backend:
             self.announce(backend.url, schema=2)
+            self.assertEqual((await DesktopLocator().url())[1], "development")
+            # Python reads JSON's true as 1.
+            self.announce(backend.url, schema=True)
             self.assertEqual((await DesktopLocator().url())[1], "development")
             self.file.write_text("{not json", encoding="utf-8")
             self.assertEqual((await DesktopLocator().url())[1], "development")
@@ -203,6 +206,22 @@ class DesktopClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("python main.py --dev --port 8765", message)
         self.assertIn("BIONODULO_DESKTOP_URL", message)
         await client.aclose()
+
+    async def test_a_call_whose_client_is_closed_on_its_way_reports_an_unreachable_app(self):
+        client = DesktopClient("http://127.0.0.1:8188")
+        http = client._http()
+        await http.aclose()
+        with self.assertRaisesRegex(ApiError, "Cannot reach the local BioNodulo app"):
+            await client.get("/api/queue")
+
+    async def test_the_status_looks_the_address_up_once(self):
+        locator = AsyncMock()
+        locator.url.side_effect = [("http://127.0.0.1:8188", "discovery"), ("http://127.0.0.1:8300", "development")]
+        with patch.object(server, "_desktop", None), patch.object(server, "_desktop_locator", locator), \
+                patch.object(DesktopClient, "ping", AsyncMock(return_value=True)):
+            status = await server.desktop_status()
+        self.assertEqual((status["url"], status["found_by"]), ("http://127.0.0.1:8188", "discovery"))
+        self.assertEqual(locator.url.await_count, 1)
 
     async def test_a_moved_backend_gets_a_new_client(self):
         locator = AsyncMock()

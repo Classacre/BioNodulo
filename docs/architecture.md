@@ -1119,12 +1119,23 @@ it: the model can read two entries alike there that differ for the rules. A
 value written back exactly as it was read is always accepted.
 A new value the model writes is written; the model has it only from the person.
 
-The website's MCP server applies the same rule (its copy is
-`apps/web/lib/mcp/secret-masking.ts`, over the vendored contract lists):
-`get_workflow` and `open_bionodulo` answer a masked definition, and
-`update_workflow` and `create_workflow` read a mask in a definition the host
-writes back as "unchanged" against the stored one. The editor masks the
-context it hands an MCP host itself (`web/src/mcp/context.ts`).
+An MCP host reads a workflow by the same rules. The website's MCP server
+(`apps/web/lib/mcp/` there: `secret-masking.ts` for names, `secret-text.ts` for
+the content of a text) masks `get_workflow` and `open_bionodulo`; the MCP
+package masks its cloud `get_workflow` with an unchanged copy of
+`credentials.py` (`mcp/src/bionodulo_mcp/_vendored/`, written by
+`mcp/scripts/vendor_masking.py`, compared with its source by a test); the
+editor masks the context it hands an MCP host itself (`web/src/mcp/context.ts`,
+`web/src/utils/secretText.ts`), which also drops every query of an http
+address. The two TypeScript copies read a command more simply than the backend
+and mask more in it. `INLINE_SECRET_EXAMPLES` in the contract lists what every
+copy hides and keeps. In both servers `update_workflow` keeps the stored value
+where a value comes back as it was read, restores a masked member where it is
+certain which value it stands for, and otherwise refuses the whole update,
+naming the node and the parameter. It also refuses the marks the editor's
+context writes instead of a part of a URL (`OMITTED_URL_MARKS`), and, stricter
+than `update_node`, any masked member that was renamed. `create_workflow`
+leaves a copied mask out.
 
 ## Collaboration transports
 

@@ -118,6 +118,20 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[0].url.path, "/api/files/download")
         self.assertEqual(dict(requests[0].url.params), {"key": "uploads/t/a.txt", "source": "upload"})
 
+    async def test_a_redirect_of_the_api_itself_is_no_download_link(self):
+        real_client = httpx.AsyncClient
+        path = "/api/files/download"
+        for status, location in (
+            (308, "https://www.example.test/api/files/download?key=a"), (302, "https://www.example.test/api/files/download?key=a"),
+            (302, "https://example.test/sign-in"), (302, "/sign-in"), (302, "https://app.other.test/api/files/download?key=a"),
+            (307, "https://storage.example/a.txt"),
+        ):
+            with self.subTest(status=status, location=location), patch(
+                    "bionodulo_mcp.client.httpx.AsyncClient", side_effect=lambda **kw: real_client(**kw, transport=httpx.MockTransport(
+                        lambda request: httpx.Response(status, headers={"location": location})))):
+                with self.assertRaisesRegex(ApiError, "returned no link"):
+                    await CloudClient("https://example.test", None).redirect_target(path)
+
     async def test_a_redirect_without_a_link_is_an_error(self):
         real_client = httpx.AsyncClient
         with patch("bionodulo_mcp.client.httpx.AsyncClient", side_effect=lambda **kw: real_client(
