@@ -1,5 +1,5 @@
 import '../../styles/ux/export.css';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ObjectInfo, Workflow } from '../../types';
 import {
@@ -40,6 +40,12 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
   const spec = exportSpec(format);
   const preview = useExportPreview(spec, workflow, options, { objectInfo });
   const { content, generating } = preview;
+  // Read from the picture shown, which is the file Download saves.
+  const [pictureSize, setPictureSize] = useState<{ width: number; height: number } | null>(null);
+  const showsPicture = content?.kind === 'image';
+  useEffect(() => {
+    if (!showsPicture) setPictureSize(null);
+  }, [showsPicture]);
   const error = downloadError ?? preview.error;
   const extension = spec.extension(options);
   const setOption = <K extends keyof ExportOptions>(key: K, value: ExportOptions[K]) => {
@@ -120,6 +126,7 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
             <label className="export-option">
               <span className="export-option-name">{t('exportModal.resolution')}</span>
               <input
+                id="export-resolution"
                 type="range"
                 min={0.5}
                 max={1}
@@ -129,6 +136,10 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
               />
               <span className="export-option-value">{Math.round(options.quality * 100)}%</span>
             </label>
+            {/* Here also while it is empty: a live region is announced when its text changes, not when it appears. */}
+            <output className="export-option export-option-value" htmlFor="export-resolution">
+              {showsPicture && pictureSize ? t('exportModal.pictureSize', pictureSize) : null}
+            </output>
           </div>
         )}
 
@@ -165,6 +176,7 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
             className={`export-image${options.transparent ? ' transparent' : ''}`}
             src={content.dataUrl}
             alt={t('exportModal.thumbnailAlt')}
+            onLoad={({ currentTarget }) => setPictureSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
           />
         )}
 

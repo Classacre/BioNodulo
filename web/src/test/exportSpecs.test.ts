@@ -8,7 +8,7 @@ vi.mock('../api/client', async importOriginal => ({
 }));
 
 const thumbnailMocks = vi.hoisted(() => ({
-  renderWorkflowThumbnailPng: vi.fn(),
+  renderExportPicturePng: vi.fn(),
   appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
 }));
 vi.mock('../utils/workflowPicture', () => thumbnailMocks);
@@ -32,8 +32,8 @@ const fixture: Workflow = {
 beforeEach(() => {
   apiMocks.apiPost.mockReset();
   apiMocks.apiPost.mockImplementation(async (_path: string, body: { format: string }) => ({ content: `converted to ${body.format}` }));
-  thumbnailMocks.renderWorkflowThumbnailPng.mockReset();
-  thumbnailMocks.renderWorkflowThumbnailPng.mockResolvedValue('data:image/png;base64,iVBORw0KGgo=');
+  thumbnailMocks.renderExportPicturePng.mockReset();
+  thumbnailMocks.renderExportPicturePng.mockResolvedValue('data:image/png;base64,iVBORw0KGgo=');
   utilsMocks.saveToFile.mockReset();
 });
 
@@ -60,7 +60,7 @@ describe('export formats', () => {
 
   it('render the image with its options', async () => {
     await exportSpec('image').generate(fixture, { ...DEFAULT_EXPORT_OPTIONS, transparent: true, quality: 0.5 });
-    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledWith(fixture, expect.objectContaining({ transparent: true, quality: 0.5 }));
+    expect(thumbnailMocks.renderExportPicturePng).toHaveBeenCalledWith(fixture, expect.objectContaining({ transparent: true, quality: 0.5 }));
   });
 
   it('mark the image and the JSON as the whole workflow, which can be opened again, and nothing else', () => {

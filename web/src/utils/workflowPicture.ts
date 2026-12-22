@@ -10,6 +10,7 @@
 // Only code loaded on first use may import this module (the export dialog, the
 // template gallery): code of the start-up path must never do so.
 
+import { distinctWidth } from '../components/canvas/portLabels';
 import i18n from '../i18n';
 import { getSetting } from '../settings/store';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
@@ -33,6 +34,8 @@ import {
 export const ROW_NAMES_SCALE = 0.5;
 /** From this share on a row has a mark; below it marks would run into each other. */
 export const ROW_MARKS_SCALE = 0.25;
+/** Two ways to compute one scale can differ in their last bit; a row that stands on a boundary is on its upper side. */
+const SCALE_TOLERANCE = 1e-9;
 /** No name is drawn smaller than this, in pixels as shown, as no title of a node is. */
 const MIN_TEXT_PX = 9;
 
@@ -47,9 +50,30 @@ const clampQuality = (quality: number) => Math.max(0.25, Math.min(1, quality));
  * keeps (`quality`) and the share it is shown at (`shownScale`).
  */
 export function rowTier(scale: number, quality = 1, shownScale = 1): RowTier {
-  const drawn = scale * clampQuality(quality) * shownScale;
+  const drawn = scale * clampQuality(quality) * shownScale + SCALE_TOLERANCE;
   if (drawn >= ROW_NAMES_SCALE) return 'names';
   return drawn >= ROW_MARKS_SCALE ? 'marks' : 'none';
+}
+
+/** The sizes of an exported picture before Resolution, all 8:5. */
+const SMALLEST_WIDTH = 640;
+const LARGEST_WIDTH = 2560;
+const heightFor = (width: number) => width * 5 / 8;
+/** The Resolution a size is chosen for: the slider's stop where the thumb of its default, 92 %, stands. */
+const NAMES_RESOLUTION = 0.9;
+
+/**
+ * The size of an exported picture before Resolution: the smallest at which
+ * the names of its rows are drawn, the largest when none is. `smallestScale`
+ * is the scale the workflow has at the smallest size, undefined when no node
+ * of it has a body.
+ */
+export function pictureSize(smallestScale: number | undefined): { width: number; height: number } {
+  let width = SMALLEST_WIDTH;
+  if (smallestScale) {
+    while (width < LARGEST_WIDTH && rowTier(smallestScale * width / SMALLEST_WIDTH, NAMES_RESOLUTION) !== 'names') width += 8;
+  }
+  return { width, height: heightFor(width) };
 }
 
 /** One row of a node's body, in canvas pixels from the node's top. */
@@ -227,6 +251,9 @@ export function nodeBodyPainter({ objectInfo, theme, quality = 1, shownScale = 1
     const gutter = GUTTER * scale;
     const row = width - 2 * gutter;
     const both = row - COLUMN_GAP * scale;
+    const portNames = [...inputs, ...outputs].map(port => port.label);
+    // What a port's name needs to be told from the node's other port names.
+    const need = (port: BodyRow) => distinctWidth([port.label], measure, portNames);
     const text = (item: BodyRow, name: string, end = false) => {
       if (!name) return '';
       // Half the height of a capital under the middle: not every browser hands dominant-baseline down from a group.
@@ -237,10 +264,16 @@ export function nodeBodyPainter({ objectInfo, theme, quality = 1, shownScale = 1
     for (let index = 0; index < Math.max(inputs.length, outputs.length); index += 1) {
       const input = inputs[index];
       const output = outputs[index];
-      // As on the canvas, a name keeps what it needs before either is cut: half the row, and what the other leaves.
-      const roomBeside = (other: BodyRow | undefined) => (other ? Math.max(both / 2, both - measure(other.label)) : row);
-      if (input) parts.push(text(input, cut(input.label, roomBeside(output), measure)));
-      if (output) parts.push(text(output, cut(output.label, roomBeside(input), measure), true));
+      // As on the canvas, a name keeps what it needs before either is cut: half
+      // the row, what the other leaves, and what tells it from the node's other
+      // names, unless the row cannot give both theirs. The canvas decides that for
+      // whole columns; here each row can share its own room.
+      let needs = [input ? need(input) : 0, output ? need(output) : 0];
+      if (needs[0] + needs[1] > both) needs = [0, 0];
+      const roomBeside = (other: BodyRow | undefined, own: number, others: number) => (
+        other ? Math.max(own, Math.min(both / 2, both - others), both - measure(other.label)) : row);
+      if (input) parts.push(text(input, cut(input.label, roomBeside(output, needs[0], needs[1]), measure)));
+      if (output) parts.push(text(output, cut(output.label, roomBeside(input, needs[1], needs[0]), measure), true));
     }
     // No control is drawn beside a parameter's name, so it has the whole row, not only the canvas's label column.
     for (const field of fields) parts.push(text(field, cut(field.label, row, measure)));
@@ -298,6 +331,56 @@ export function workflowPicture(workflow: Workflow, options: RenderOptions = {})
   return renderWorkflowThumbnail(workflow, { ...options, body: nodeBodyPainter({ objectInfo, theme, quality, shownScale }) });
 }
 
+/** The picture an export saves, at its size before Resolution. */
+export interface ExportPicture {
+  svg: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * The workflow with a description on every subgraph that has none (a shared
+ * room keeps none, and the catalogue has no entry for the type), made from the
+ * ports the subgraph stores. Their type is one no parameter has.
+ */
+function withSubgraphsDescribed(workflow: Workflow, objectInfo: ObjectInfo | undefined): Workflow {
+  const nodes = workflow.nodes || [];
+  const bare = (node: WorkflowNode) => node.type === 'subgraph' && !objectInfo?.subgraph && !node.node_info;
+  if (!nodes.some(bare)) return workflow;
+  const describe = (node: WorkflowNode): NodeMetadata => {
+    const outputs = getSubgraphPorts(node, 'output_ports');
+    return {
+      id: 'subgraph', display_name: '', category: '',
+      input_types: { required: Object.fromEntries(getSubgraphPorts(node, 'input_ports').map(({ name }) => [name, { type: 'ANY' }])) },
+      return_types: outputs.map(() => 'ANY'),
+      return_names: outputs.map(({ name }) => name),
+    };
+  };
+  return { ...workflow, nodes: nodes.map(node => (bare(node) ? { ...node, node_info: describe(node) } : node)) };
+}
+
+/** The scale the renderer gives the workflow at the smallest size; undefined when no node has a body. */
+function smallestScaleOf(workflow: Workflow, objectInfo: ObjectInfo | undefined): number | undefined {
+  let found: number | undefined;
+  renderWorkflowThumbnail(workflow, {
+    width: SMALLEST_WIDTH,
+    height: heightFor(SMALLEST_WIDTH),
+    objectInfo,
+    body: {
+      rows: (_node, _meta, _linked, _x, _y, _width, scale) => { found = scale; return ''; },
+      anchor: () => undefined,
+    },
+  });
+  return found;
+}
+
+/** The workflow as an SVG data URL, as large as the names of its rows need (see pictureSize). */
+export function exportPicture(workflow: Workflow, options: Omit<RenderOptions, 'width' | 'height'> = {}): ExportPicture {
+  const described = withSubgraphsDescribed(workflow, options.objectInfo);
+  const size = pictureSize(smallestScaleOf(described, options.objectInfo));
+  return { svg: workflowPicture(described, { ...options, ...size }), ...size };
+}
+
 /**
  * Rasterise an SVG data URL to a PNG data URL. The canvas here is used purely
  * as an image encoder (it draws a fully-formed SVG image), not as a graph
@@ -305,7 +388,7 @@ export function workflowPicture(workflow: Workflow, options: RenderOptions = {})
  */
 function rasterizeSvgToPng(
   svgDataUrl: string,
-  options: { width?: number; height?: number; background?: string; timeoutMs?: number } = {},
+  options: { width?: number; height?: number; background?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -317,6 +400,8 @@ function rasterizeSvgToPng(
     }, options.timeoutMs ?? 10_000);
     img.onload = () => {
       clearTimeout(timer);
+      // Encoding is the expensive part: a picture nobody waits for any more is not drawn.
+      if (options.signal?.aborted) { reject(options.signal.reason); return; }
       const width = options.width ?? img.width ?? 640;
       const height = options.height ?? img.height ?? 400;
       const canvas = document.createElement('canvas');
@@ -329,7 +414,10 @@ function rasterizeSvgToPng(
         ctx.fillRect(0, 0, width, height);
       }
       ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/png'));
+      const png = canvas.toDataURL('image/png');
+      // Gives the pixels back now (up to 16 MB), not at the next garbage collection.
+      canvas.width = canvas.height = 0;
+      resolve(png);
     };
     img.onerror = () => {
       clearTimeout(timer);
@@ -339,16 +427,31 @@ function rasterizeSvgToPng(
   });
 }
 
+/** A picture as a PNG data URL, at the share of its size and on the background the options ask for. */
+function pictureToPng({ svg, width, height }: ExportPicture, options: RenderOptions, signal?: AbortSignal): Promise<string> {
+  const scale = clampQuality(options.quality ?? 1);
+  return rasterizeSvgToPng(svg, {
+    width: Math.round(width * scale),
+    height: Math.round(height * scale),
+    background: options.transparent ? undefined : (options.background ?? (options.theme ?? DEFAULT_THEME).canvas),
+    signal,
+  });
+}
+
 /**
  * Convenience: render the workflow and rasterise it to a PNG data URL in one
  * step, for callers that need real PNG bytes (export download, template embed).
  */
 export async function renderWorkflowThumbnailPng(workflow: Workflow, options: RenderOptions = {}): Promise<string> {
-  const svg = workflowPicture(workflow, options);
-  const scale = clampQuality(options.quality ?? 1);
-  return rasterizeSvgToPng(svg, {
-    width: Math.round((options.width ?? 640) * scale),
-    height: Math.round((options.height ?? 400) * scale),
-    background: options.transparent ? undefined : (options.background ?? (options.theme ?? DEFAULT_THEME).canvas),
-  });
+  return pictureToPng({ svg: workflowPicture(workflow, options), width: options.width ?? 640, height: options.height ?? 400 }, options);
+}
+
+/**
+ * The picture the export saves, as a PNG data URL. Rejects without encoding it
+ * when `signal` is aborted before its image has loaded.
+ */
+export async function renderExportPicturePng(
+  workflow: Workflow, { signal, ...options }: Omit<RenderOptions, 'width' | 'height'> & { signal?: AbortSignal } = {},
+): Promise<string> {
+  return pictureToPng(exportPicture(workflow, options), options, signal);
 }

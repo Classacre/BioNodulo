@@ -1,13 +1,12 @@
-import { test, expect } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // The SVG→PNG rasteriser (renderWorkflowThumbnailPng) depends on the browser
 // decoding an SVG data URL through <img>, which jsdom/vitest cannot do. This
 // exercises it in a real browser: render a small workflow to a thumbnail and
 // assert we get back a valid PNG data URL (magic bytes), proving the headless
 // thumbnail path works without any Canvas2D graph renderer.
-test('workflow thumbnail rasterises SVG to a valid PNG in the browser', async ({ page }) => {
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('button', { name: /Run workflow/ })).toBeVisible();
+test('workflow thumbnail rasterises SVG to a valid PNG in the browser', async ({ editorHost, page }) => {
+  await editorHost.open();
 
   const result = await page.evaluate(async () => {
     const mod = await import('/src/utils/workflowThumbnail.ts');
