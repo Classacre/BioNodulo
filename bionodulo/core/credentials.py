@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import re
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping
+from urllib.parse import unquote
 
 from bionodulo.contract.secret_keys import (
     COUNT_NAME_ENDINGS,
@@ -192,21 +194,41 @@ def holds_members(key: Any) -> bool:
 # The name of a member in text that is not JSON: "Authorization: Bearer x",
 # "api_key=x&q=1", "?key=x". A name starts the text or follows a separator.
 _MEMBER_NAME_RE = re.compile(r"""(?:^|[\s,;&?{\[(])["']?([A-Za-z0-9_.\-]+)["']?[ \t]*[:=]""")
-_NOT_JSON = object()
+_JSON_CONTAINER_RE = re.compile(r"\s*[\[{]")
+# JSON nested deeper than this is read as plain text: the walks over a parsed
+# value are recursive, and a log may hold any number of brackets.
+_JSON_MAX_DEPTH = 100
 
 
-def _parse_members(text: str) -> Any:
+def parse_json_container(text: str) -> dict[str, Any] | list[Any] | None:
+    """The object or array a text is the JSON of, or None for any other text and for JSON nested too deep to walk."""
+    if not _JSON_CONTAINER_RE.match(text):
+        return None
     try:
         parsed = json.loads(text)
-    except ValueError:
-        return _NOT_JSON
-    return parsed if isinstance(parsed, (dict, list)) else _NOT_JSON
+    except (ValueError, RecursionError):
+        return None
+    may_be_deep = text.count("[") + text.count("{") > _JSON_MAX_DEPTH
+    return None if may_be_deep and _is_nested_deeper(parsed, _JSON_MAX_DEPTH) else parsed
+
+
+def _is_nested_deeper(value: Any, depth: int) -> bool:
+    level = [value]
+    for _ in range(depth):
+        level = [
+            item for container in level
+            for item in (container.values() if isinstance(container, dict) else container)
+            if isinstance(item, (dict, list))
+        ]
+        if not level:
+            return False
+    return True
 
 
 def _redact_member_text(text: str, keep_empty: bool) -> str:
     """Headers or query parameters written as text, with their secret members masked (contract rule 9)."""
-    parsed = _parse_members(text)
-    if parsed is _NOT_JSON:
+    parsed = parse_json_container(text)
+    if parsed is None:
         names_a_secret = any(is_secret_key(match.group(1)) for match in _MEMBER_NAME_RE.finditer(text))
         return REDACTED if names_a_secret else text
     masked = redact_tree(parsed, keep_empty=keep_empty)
@@ -273,7 +295,137 @@ def redact_tree(
     return value
 
 
+def redact_value_text(text: str) -> str:
+    """A text value as a reader without the right to its credentials sees it.
+
+    The name rule (:func:`redact_tree`) knows a secret by the name of its
+    parameter. A credential inside an ordinary value (a URL's user info or
+    signed query, a request body, a shell command) is masked here by the text
+    itself: JSON of an object or array member by member, any other text by
+    :func:`redact_error_text`, so a checksum and a plain query stay readable.
+    A text without a credential is returned as it is, its formatting included,
+    and masking a masked text changes nothing.
+    """
+    parsed = parse_json_container(text)
+    if parsed is None:
+        return redact_error_text(text)
+    try:
+        masked = redact_value_tree(redact_tree(parsed, keep_empty=True))
+    except RecursionError:
+        # JSON texts inside JSON texts, each of them within the depth limit.
+        return redact_error_text(text)
+    return text if masked == parsed else json.dumps(masked, ensure_ascii=False)
+
+
+def redact_value_tree(value: Any, *, schema_keys: frozenset[str] = frozenset()) -> Any:
+    """The same tree with :func:`redact_value_text` applied to every text in it.
+
+    Keys and other values stay, and so does what stands under a key of
+    ``schema_keys`` (see :func:`redact_tree`). A list of texts may be the
+    arguments of a command, where an option and its password are two items: it
+    gets the rules of an argument list first.
+    """
+    if isinstance(value, str):
+        return redact_value_text(value)
+    if isinstance(value, dict):
+        return {
+            key: item if key in schema_keys else redact_value_tree(item, schema_keys=schema_keys)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        items = redact_argument_list(value, text_rules=False) if _is_text_list(value) else value
+        return [redact_value_tree(item, schema_keys=schema_keys) for item in items]
+    return value
+
+
+def _is_text_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) > 1 and all(isinstance(item, str) for item in value)
+
+
+def read_view(value: Any, key: Any) -> Any:
+    """What a reader sees of the value of the parameter ``key``: the name rule, then the text rule."""
+    return redact_value_tree(redact_tree(value, parent_key=key, keep_empty=True))
+
+
+# A bearer or basic credential masked together with its scheme.
+_SCHEME_AND_CREDENTIAL_RE = re.compile(r"(?:bearer|basic)\s+(\S+)", re.IGNORECASE)
+# What the text rule masks after a secret's name although it is no secret: a
+# braced shell variable, or a call up to its first argument (os.environ.get().
+_CODE_REFERENCE_RE = re.compile(r"\$\{\w+\}|\w+(?:\.\w+)+\(\)?")
+_MASK_RUN_RE = re.compile(r"(?:\*\*\*)+")
+_BETWEEN_PUNCTUATION_RE = re.compile(r"""[^\s"'\\,;&=:@()\[\]{}]+""")
+
+
+def masked_pieces(original: str, masked: str) -> set[str]:
+    """What the text rule hid in ``original`` to make ``masked``: each hidden span, and the credentials inside it.
+
+    A span can hold more than the secret (``user:password`` of a URL, a whole
+    signed query, ``Bearer`` with its token), and a log may quote the secret
+    alone. The plain members of a signed query are not secrets.
+    """
+    if original == masked:
+        return set()
+    pieces: set[str] = set()
+    for start, end in _masked_spans(original, masked):
+        span = original[start:end]
+        found = {span}
+        if original.startswith("@", end) and original.endswith("://", 0, start):
+            password = span.partition(":")[2]
+            found |= {password, unquote(password)}
+        for member in re.split("[&;]", span):
+            name, _, value = member.partition("=")
+            if value and _signs_a_url(name):
+                found |= {value, unquote(value)}
+        if scheme := _SCHEME_AND_CREDENTIAL_RE.fullmatch(span):
+            found.add(scheme.group(1))
+        pieces |= found
+    return {piece for piece in pieces if piece.strip("*") and not _CODE_REFERENCE_RE.fullmatch(piece)}
+
+
+def _masked_spans(original: str, masked: str) -> set[tuple[int, int]]:
+    """Where the spans of ``original`` are that read ``***`` in ``masked``.
+
+    The text between two masks is unchanged, so its places in the original
+    bound the spans. Where that text also stands inside a credential, it can
+    be placed in more than one way: the first and the last way are both taken.
+    """
+    kept = _MASK_RUN_RE.split(masked)
+    first = _spans_between(original, kept)
+    if first is None:
+        # A printed argument list is quoted anew around a masked argument, so
+        # its text is not all there: take the words that are gone.
+        left = set(_BETWEEN_PUNCTUATION_RE.findall(masked))
+        return {word.span() for word in _BETWEEN_PUNCTUATION_RE.finditer(original) if word.group() not in left}
+    last = _spans_between(original[::-1], [text[::-1] for text in reversed(kept)]) or []
+    size = len(original)
+    return {*first, *((size - end, size - start) for start, end in last)}
+
+
+def _spans_between(text: str, kept: list[str]) -> list[tuple[int, int]] | None:
+    """The spans of ``text`` between the ``kept`` parts, each part placed as early as it can be; None if one is missing."""
+    end = len(text) - len(kept[-1])
+    if not text.startswith(kept[0]) or not text.endswith(kept[-1]):
+        return None
+    spans = []
+    position = len(kept[0])
+    for part in kept[1:-1]:
+        start = text.find(part, position + 1, end)
+        if start < 0:
+            return None
+        spans.append((position, start))
+        position = start + len(part)
+    if position >= end:
+        return None
+    return [*spans, (position, end)]
+
+
 _ABSENT = object()
+# A list item with a mask that may stand for more than one stored item, or for none that is known.
+_UNCERTAIN = object()
+
+
+class UnknownMaskError(Exception):
+    """A mask written back whose stored value is not known for certain."""
 
 
 def restore_masked(written: Any, stored: Any) -> Any:
@@ -285,17 +437,28 @@ def restore_masked(written: Any, stored: Any) -> Any:
     of headers or query parameters) means "unchanged", and the value at the
     same place in ``stored`` is kept. With nothing stored there, the entry is
     left out, so a node falls back to its default rather than to the text
-    ``***``. Nodes and other list items with an ``id`` are matched by id, and
-    name/value pairs by their name (any case), never by position: a masked
+    ``***``. A value equal to its :func:`read_view` was copied as read and
+    stands for the stored one. The masked members of a JSON text are
+    restored one by one, all of them or none: where one has no stored value at
+    its place, or stands in a list whose entries moved, the text is returned as
+    written, and so is any other text changed around a ``***``, for the caller
+    to refuse. In a list that was changed, nodes and other items with an ``id``
+    are matched by id, and name/value pairs by their name (any case): a masked
     pair value comes only from the stored pair of the same name. An item whose
     ``type`` differs from the stored item's is new: no mask in it is restored.
-    Any other value, a new secret or an empty one included, is written as
-    given.
+    An item without an id or name of its own is restored only where it stands
+    unchanged at its place and no other item reads the same; a mask in any
+    other one raises :class:`UnknownMaskError`, since it could stand for
+    another item's credential. Any other value, a new secret or an empty one
+    included, is written as given.
     """
     return _restore(written, stored, "")
 
 
 def _restore(written: Any, stored: Any, key: Any) -> Any:
+    # First of all: the branches below take a value apart, and what a mask in a part stands for can be less certain.
+    if _is_copied_as_read(written, stored, key):
+        return stored
     if written == REDACTED and (is_secret_key(key) or holds_members(key)):
         return stored
     if isinstance(written, str) and holds_members(key) and written:
@@ -314,31 +477,76 @@ def _restore(written: Any, stored: Any, key: Any) -> Any:
                 result[name] = value
         return result
     if isinstance(written, list):
-        old_items = stored if isinstance(stored, list) else []
-        by_id = {item["id"]: item for item in old_items if _item_id(item) is not None}
-        by_name: dict[str, list[Any]] = {}
-        for item in old_items:
-            if (pair := _pair_name(item)) is not None:
-                by_name.setdefault(pair, []).append(item)
         items = []
-        for index, item in enumerate(written):
-            match: Any = _ABSENT
-            if (item_id := _item_id(item)) is not None:
-                match = by_id.get(item_id, _ABSENT)
-            elif (pair := _pair_name(item)) is not None:
-                # The n-th pair of a name stands for the n-th stored pair of that name.
-                same = by_name.get(pair)
-                match = same.pop(0) if same else _ABSENT
-            elif index < len(old_items) and _item_id(old_items[index]) is None and _pair_name(old_items[index]) is None:
-                # Any other item stands for the stored item at its place, unless that one goes by an id or a name.
-                match = old_items[index]
-            if _retyped(item, match):
-                match = _ABSENT
-            value = _restore(item, match, key)
-            if value is not _ABSENT:
+        for item, match in zip(written, _stored_items_or_absent(written, stored, key)):
+            if not _holds_a_mask(item):
+                items.append(item)
+            elif match is _UNCERTAIN:
+                raise UnknownMaskError
+            elif (value := _restore(item, match, key)) is not _ABSENT:
                 items.append(value)
         return items
+    if isinstance(written, str) and REDACTED in written and isinstance(stored, str):
+        try:
+            return _restore_json_text(written, stored)
+        except UnknownMaskError:
+            return written
     return written
+
+
+def _is_copied_as_read(written: Any, stored: Any, key: Any) -> bool:
+    return _holds_a_mask(written) and written == read_view(stored, key)
+
+
+def _stored_items_or_absent(written: list[Any], stored: Any, key: Any) -> list[Any]:
+    """:func:`_stored_items` for a list parameter, where a mask over a list that hides nothing stands for nothing."""
+    if not isinstance(stored, list) or read_view(stored, key) == stored:
+        return [_ABSENT] * len(written)
+    if len(written) == len(stored) == 1 and _item_name(written[0]) is _item_name(stored[0]) is None:
+        # The only item, masked by name alone, may be changed around its mask as an object on its own may.
+        if read_view(stored[0], key) == redact_tree(stored[0], parent_key=key, keep_empty=True):
+            return [_ABSENT if _retyped(written[0], stored[0]) else stored[0]]
+    return _stored_items(written, stored, key)
+
+
+def _stored_items(written: list[Any], stored: list[Any], key: Any) -> list[Any]:
+    """For each item of a changed list the stored item that a mask in it stands for.
+
+    An item with an id or a pair name of its own stands for the stored item of
+    that id or name: ``_ABSENT`` when there is none, or one of another type.
+    Any other item stands for the stored item at its place, and only when it
+    was not changed: after an entry is added, removed or moved, another item
+    stands there. Two items that read the same cannot be told apart, so
+    neither is certain.
+    """
+    read = [read_view(item, key) for item in stored]
+    names, stored_names = [_item_name(item) for item in written], [_item_name(item) for item in stored]
+    texts, stored_texts = [_item_text(item) for item in written], [_item_text(item) for item in read]
+    name_times, stored_name_times = Counter(names), Counter(stored_names)
+    text_times, stored_text_times = Counter(texts), Counter(stored_texts)
+    by_name = dict(zip(stored_names, stored))
+    matches: list[Any] = []
+    for index, (item, name, text) in enumerate(zip(written, names, texts)):
+        if name is not None and name_times[name] == 1 and stored_name_times[name] <= 1:
+            match = by_name.get(name, _ABSENT)
+            matches.append(_ABSENT if _retyped(item, match) else match)
+        # What a text that is nothing but a mask stands for depends on the item before it, as in ["--token", "***"].
+        elif (item != REDACTED and index < len(stored) and text == stored_texts[index]
+              and text_times[text] == stored_text_times[text] == 1):
+            matches.append(stored[index])
+        else:
+            matches.append(_UNCERTAIN)
+    return matches
+
+
+def _item_name(item: Any) -> tuple[str, str] | None:
+    """What a list item goes by: its id, else its pair name. None where that is masked, as in {"key": "***"}."""
+    kind, name = ("id", item_id) if (item_id := _item_id(item)) is not None else ("name", _pair_name(item))
+    return None if name is None or REDACTED in name else (kind, name)
+
+
+def _item_text(item: Any) -> str:
+    return json.dumps(item, sort_keys=True, default=str)
 
 
 def _item_id(item: Any) -> str | None:
@@ -371,12 +579,70 @@ def _retyped(written: Any, stored: Any) -> bool:
 
 
 def _restore_member_text(written: str, stored: Any) -> Any:
-    parsed = _parse_members(written)
-    if parsed is _NOT_JSON:
+    parsed = parse_json_container(written)
+    if parsed is None:
         return written
-    old = _parse_members(stored) if isinstance(stored, str) else _NOT_JSON
-    restored = _restore(parsed, {} if old is _NOT_JSON else old, "")
+    old = parse_json_container(stored) if isinstance(stored, str) else None
+    restored = _restore(parsed, {} if old is None else old, "")
     return written if restored == parsed else json.dumps(restored, ensure_ascii=False)
+
+
+def _restore_json_text(written: str, stored: str) -> str:
+    """A JSON text (a request body) written back, with every mask in it replaced by the value it stands for.
+
+    Raises :class:`UnknownMaskError` where that value is not certain. A body
+    without its masked member, or with the password of another host, would be
+    stored and sent without anyone noticing, so nothing is left out or guessed.
+    """
+    parsed, old = parse_json_container(written), parse_json_container(stored)
+    if parsed is None or old is None:
+        raise UnknownMaskError
+    return json.dumps(_restore_certain(parsed, old, ""), ensure_ascii=False)
+
+
+def _restore_certain(written: Any, stored: Any, key: Any) -> Any:
+    if not _holds_a_mask(written):
+        return written
+    if written == read_view(stored, key):
+        return stored
+    if isinstance(written, dict) and isinstance(stored, dict):
+        return {name: _restore_certain_member(written, stored, name) for name in written}
+    if isinstance(written, list) and isinstance(stored, list):
+        return _restore_certain_items(written, stored, key)
+    if isinstance(written, str) and isinstance(stored, str):
+        return _restore_json_text(written, stored)
+    raise UnknownMaskError
+
+
+def _restore_certain_member(written: dict[str, Any], stored: dict[str, Any], name: str) -> Any:
+    item = written[name]
+    if not _holds_a_mask(item):
+        return item
+    if name not in stored:
+        raise UnknownMaskError
+    if name.lower() == _PAIR_VALUE_KEY:
+        if _pair_name(written) != _pair_name(stored):
+            raise UnknownMaskError
+        if item == REDACTED and _names_a_secret(stored):
+            return stored[name]
+    return _restore_certain(item, stored[name], name)
+
+
+def _restore_certain_items(written: list[Any], stored: list[Any], key: Any) -> list[Any]:
+    """The items of a changed list inside a JSON text, where a mask without one certain value raises."""
+    items = []
+    for item, match in zip(written, _stored_items(written, stored, key)):
+        if _holds_a_mask(item) and (match is _UNCERTAIN or match is _ABSENT):
+            raise UnknownMaskError
+        items.append(_restore_certain(item, match, key))
+    return items
+
+
+def _holds_a_mask(value: Any) -> bool:
+    if isinstance(value, str):
+        return REDACTED in value
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return any(map(_holds_a_mask, items))
 
 
 # Secrets that give themselves away by their shape, whatever name they sit
@@ -605,6 +871,15 @@ def _mask_url(match: re.Match[str]) -> str:
 @lru_cache(maxsize=256)
 def _signs_a_url(name: str) -> bool:
     return is_secret_key(name) or not _SIGNATURE_PARTS.isdisjoint(re.split(r"[-_.]", name.lower()))
+
+
+def _mask_url_password(match: re.Match[str]) -> str:
+    """Mask the password in the user info of a URL, or all of it where it is one word (a token), and nothing else."""
+    scheme, user_info, location, query = match.groups()
+    if not user_info:
+        return match.group(0)
+    name, colon, _ = user_info[:-1].partition(":")
+    return f"{scheme}{name + colon if colon else ''}{REDACTED}@{location}{query or ''}"
 
 
 def _mask_signed_url(match: re.Match[str]) -> str:
@@ -922,6 +1197,15 @@ def redact_error_text(text: str) -> str:
     the failure.
     """
     return _URL_RE.sub(_mask_signed_url, _mask_secret_words(text))
+
+
+def redact_shell_text(text: str) -> str:
+    """Mask the secrets in a command written as shell text, for the preview of a run.
+
+    The rules of :func:`redact_error_text`, except that a URL keeps its user
+    name and its query: only the value after a secret's name is masked in it.
+    """
+    return _URL_RE.sub(_mask_url_password, _mask_secret_words(text))
 
 
 # A command given as an argument list is masked argument by argument, before

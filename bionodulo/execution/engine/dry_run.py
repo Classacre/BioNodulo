@@ -9,7 +9,13 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bionodulo.core.credentials import REDACTED, redact_argument_list, redact_tree
+from bionodulo.core.credentials import (
+    REDACTED,
+    redact_argument_list,
+    redact_shell_text,
+    redact_tree,
+    redact_value_tree,
+)
 from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, env_prefix_for_node, resolve_workflow_env
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
@@ -212,7 +218,14 @@ def redact_command(command: str | list[str] | None, resolved_params: dict[str, A
         # The text rules stay off so a signed URL keeps its other query
         # parameters readable; the parameter masks above hide the signature.
         return redact_argument_list((_redact_text(str(part)) for part in command), text_rules=False)
-    return _redact_text(command)
+    # A command written as one string has no arguments to go by: the text rules
+    # find the same secrets in it, and leave a URL's query as readable.
+    return redact_shell_text(_redact_text(command))
+
+
+def _masked_plan_values(values: dict[str, Any]) -> Any:
+    """Values as the plan shows them: a command or URL with a secret in it is a parameter too."""
+    return public_plan_values(redact_value_tree(redact_tree(values)))
 
 
 def public_plan_values(value: Any) -> Any:
@@ -392,7 +405,7 @@ async def preview_run(
                             node_id,
                             node_type,
                             node_class,
-                            planned_outputs=public_plan_values(redact_tree(passed_on)),
+                            planned_outputs=_masked_plan_values(passed_on),
                             status="bypassed",
                             passed=passed,
                             inactive_outputs=sorted(left_empty),
@@ -471,8 +484,8 @@ async def preview_run(
                 node_id,
                 node_type,
                 node_class,
-                inputs=public_plan_values(redact_tree(resolved_inputs)),
-                params=public_plan_values(redact_tree(resolved_params)),
+                inputs=_masked_plan_values(resolved_inputs),
+                params=_masked_plan_values(resolved_params),
                 command=redact_command(command, resolved_params),
                 shell=bool(getattr(node_class, "SHELL", False)) if node_class else False,
                 **requirements,
