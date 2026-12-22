@@ -79,7 +79,7 @@ def _failures(result: dict[str, Any]) -> str:
     )
 
 
-def test_master_template_validates_against_theshared_builtin_registry() -> None:
+def test_master_template_validates_against_the_registry() -> None:
     result = validate_workflow(_load_template(), shared_builtin_registry())
     assert result.valid is True, result.errors
 
