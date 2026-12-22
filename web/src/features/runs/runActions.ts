@@ -207,8 +207,9 @@ export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun }: {
       return data.run_id;
     } catch (err) {
       logError('app.run.retry', err);
-      const { refusalText } = await import('./runRefusal');
-      toast.error(i18n.t('console.actions.couldNotRetryRun'), { message: refusalText(err) });
+      // The reader of refusals is a file of the same engine: without an answer it would not load either.
+      const message = err instanceof ApiError ? (await import('./runRefusal')).refusalText(err) : errorText(err);
+      toast.error(i18n.t('console.actions.couldNotRetryRun'), { message });
       return undefined;
     }
   };

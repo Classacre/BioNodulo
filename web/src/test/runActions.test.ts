@@ -123,6 +123,18 @@ describe('startup queue and history', () => {
     expect(toastSpies.error).toHaveBeenCalledExactlyOnceWith('Could not retry run', { message: 'HTTP 404 Not Found' });
   });
 
+  it('says that a retry failed when the engine does not answer, without the file that reads refusals', async () => {
+    // That file comes from the same engine, so it cannot be loaded either.
+    vi.doMock('../features/runs/runRefusal', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+    try {
+      mocks.apiPost.mockRejectedValue(new TypeError('Failed to fetch'));
+      expect(await createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() })(run())).toBeUndefined();
+      expect(toastSpies.error).toHaveBeenCalledExactlyOnceWith('Could not retry run', { message: 'Failed to fetch' });
+    } finally {
+      vi.doUnmock('../features/runs/runRefusal');
+    }
+  });
+
   it('drops a payload that fails validation instead of mapping it', () => {
     expect(runRecordsFromQueueAndHistory({ not: 'a list' }, { history: [record('done', 'completed')] }, 'Untitled').map(item => item.run_id))
       .toEqual(['done']);
