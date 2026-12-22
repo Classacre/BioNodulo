@@ -213,6 +213,7 @@
 }
 .console-tabs-spacer { flex: 1; }
 .console-empty { color: var(--muted); }
+.console-log-note { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--muted); font-size: 11px; }
 .console-solver-note { color: var(--muted); font-size: 11px; padding: 4px 0; }
 
 .console-preview-grid { display: flex; gap: 12px; flex-wrap: wrap; overflow-y: auto; }

@@ -1,6 +1,6 @@
 // Everything that would stop a run of the open workflow, or stopped its last
-// one, as one list. Four sources feed it: the graph checks (an input nothing
-// fills), the dependency report (tools this computer lacks), the host check
+// one, as one list. Five sources feed it: the graph checks (an input nothing
+// fills), the engine's own check of the workflow, the dependency report (tools this computer lacks), the host check
 // (programs the app itself needs) and the newest run of the workflow (the
 // nodes that failed). The Issues panel lists it, the canvas marks the nodes
 // and ports it names, the rail and the Run button count it, and the run gate
@@ -19,6 +19,7 @@ import { hostStatusAtom } from '../../state/runAtoms';
 import { canvasRunAtom, isActiveRun } from '../../state/runs';
 import type { HostStatus, NodeMetadata, ObjectInfo, ResolveReport, RunRecord, Workflow, WorkflowNode } from '../../types';
 import { getInnerWorkflow } from '../../utils/subgraphView';
+import { runContentKey } from '../runs/foreignContent';
 import type { PanelBadge } from '../panels/panelRegistry';
 import { checkGraph, nodeTitleOf } from './graphChecks';
 
@@ -90,6 +91,36 @@ export const issueSourcesAtom = atom<IssueSources>({
 
 /** The graph checks of one workflow, recomputed a moment after it changes. */
 export const graphIssuesAtom = atom<{ workflowId: string | null; issues: Issue[] }>({ workflowId: null, issues: [] });
+
+/** A problem only the engine's check found, with the content of the workflow it found it in. */
+export interface EngineIssue {
+  issue: Issue;
+  /** contentOf the node, or of the whole workflow for a problem of no one node. */
+  foundIn: string;
+}
+
+export const engineIssuesAtom = atom<{ workflowId: string | null; found: EngineIssue[] }>({ workflowId: null, found: [] });
+
+/** What a check of a node (or of the whole workflow) read: its values, its flags and its links. */
+export function contentOf(workflow: Workflow, nodeId?: string): string {
+  if (nodeId === undefined) return runContentKey(workflow);
+  return runContentKey({
+    id: workflow.id,
+    nodes: workflow.nodes.filter(node => node.id === nodeId),
+    edges: workflow.edges.filter(edge => edge.from.node === nodeId || edge.to.node === nodeId),
+  });
+}
+
+/** The engine's problems that still hold: an edit of the node or its links takes its problems away until the next check. */
+function engineIssues({ workflowId, found }: { workflowId: string | null; found: EngineIssue[] }, workflow: Workflow | null, graph: Issue[]): Issue[] {
+  if (!workflow || workflowId !== (workflow.id ?? null)) return [];
+  return found
+    .filter(({ issue, foundIn }) => foundIn === contentOf(workflow, issue.nodeId)
+      // An empty input the graph check lists too, on the node itself or inside a subgraph node.
+      && !(issue.input && graph.some(other => other.path?.[0] === issue.nodeId
+        || (other.nodeId === issue.nodeId && other.input === issue.input))))
+    .map(({ issue }) => issue);
+}
 
 /** Waiting for an edit to settle before the graph is checked again. */
 export const GRAPH_CHECK_DELAY_MS = 150;
@@ -254,13 +285,18 @@ export function runIssues(run: RunRecord | null, workflow: Workflow | null, obje
   for (const status of run.node_statuses) {
     if (status.status !== 'error') continue;
     const node = nodes.get(status.node_id);
+    // Inside a subgraph node, the step that failed there is where to look.
+    const inside = status.failed_inside;
+    const inner = inside && allNodes(workflow.nodes).find(at => viewIdOf(at) === [...inside.path, inside.node_id].join('.'));
+    const shown = inner?.node ?? node;
     const submitted = run.node_params_hash?.[status.node_id];
     issues.push({
       id: `run:${run.run_id}:${status.node_id}`,
       kind: 'run',
       severity: 'warning',
-      ...(node ? { nodeId: node.id } : {}),
-      title: node ? nodeTitleOf(node, objectInfo[node.type] ?? null) : (status.type ?? status.node_id),
+      ...(shown ? { nodeId: shown.id } : {}),
+      ...(inner ? { path: inner.path } : {}),
+      title: shown ? nodeTitleOf(shown, objectInfo[shown.type] ?? null) : (status.type ?? status.node_id),
       message: { key: 'issues.run.failed' },
       detail: status.error ? failureReason(status.error) : undefined,
       runId: run.run_id,
@@ -290,9 +326,11 @@ function merged(...lists: Issue[][]): Issue[] {
 
 export const issuesAtom: Atom<Issue[]> = atom(get => {
   const { workflow, objectInfo, resolveReport, localHost, hostChecks } = get(issueSourcesAtom);
-  const graph = get(graphIssuesAtom);
+  const checked = get(graphIssuesAtom);
+  const graph = workflow && checked.workflowId === (workflow.id ?? null) ? checked.issues : [];
   return merged(
-    workflow && graph.workflowId === (workflow.id ?? null) ? graph.issues : [],
+    graph,
+    engineIssues(get(engineIssuesAtom), workflow, graph),
     localHost ? toolIssues(resolveReport, workflow, objectInfo) : [],
     hostChecks ? hostIssues(get(hostStatusAtom)) : [],
     runIssues(get(canvasRunAtom), workflow, objectInfo),

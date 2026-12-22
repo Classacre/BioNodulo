@@ -10,12 +10,17 @@ vi.mock('../api/client', async importOriginal => ({
 }));
 vi.mock('../state/logging', () => loggingMocks);
 
+import { getDefaultStore } from 'jotai';
+import { engineIssuesAtom } from '../features/issues/issuesStore';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 
 const workflow: Workflow = {
   id: 'wf-validate', version: '2.0', app: 'bionodulo', name: 'Validate me', description: '',
   nodes: [], edges: [], outputs: {},
 };
+
+const found = () => getDefaultStore().get(engineIssuesAtom).found.map(({ issue }) => issue.message.values?.text);
+const refused = (text: string) => ({ valid: false, errors: [text], node_errors: {}, graph_errors: [{ code: 'cycle', message: text }] });
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -31,19 +36,19 @@ describe('useWorkflow validate', () => {
 
   it('keeps the last known result when a validate request fails instead of marking the workflow valid', async () => {
     const { result } = renderHook(() => useWorkflow());
-    clientMocks.apiPost.mockResolvedValueOnce({ valid: false, errors: ['x'] });
+    clientMocks.apiPost.mockResolvedValueOnce(refused('x'));
     await act(async () => {
-      await expect(result.current.validate(workflow)).resolves.toEqual({ valid: false, errors: ['x'] });
+      await expect(result.current.validate(workflow)).resolves.toMatchObject({ valid: false, errors: ['x'] });
     });
     expect(clientMocks.apiPost).toHaveBeenCalledWith('/workflow/validate', { workflow });
-    expect(result.current.validation).toEqual({ valid: false, errors: ['x'] });
+    expect(found()).toEqual(['x']);
 
     const failure = new Error('server unreachable');
     clientMocks.apiPost.mockRejectedValueOnce(failure);
     await act(async () => {
-      await expect(result.current.validate(workflow)).resolves.toBeNull();
+      await expect(result.current.validate(workflow)).resolves.toEqual({ valid: false, errors: [], unavailable: true });
     });
-    expect(result.current.validation).toEqual({ valid: false, errors: ['x'] });
+    expect(found()).toEqual(['x']);
     expect(loggingMocks.logError).toHaveBeenCalledWith('workflow.validate', failure);
   });
 
@@ -60,16 +65,16 @@ describe('useWorkflow validate', () => {
       newerCall = result.current.validate(workflow);
     });
     await act(async () => {
-      newer.resolve({ valid: false, errors: ['newer'] });
+      newer.resolve(refused('newer'));
       await newerCall;
     });
-    expect(result.current.validation).toEqual({ valid: false, errors: ['newer'] });
+    expect(found()).toEqual(['newer']);
 
     await act(async () => {
       older.resolve({ valid: true, errors: [] });
-      // The older caller still gets its own answer; only the indicator ignores it.
+      // The older caller still gets its own answer; only the issue list ignores it.
       await expect(olderCall).resolves.toEqual({ valid: true, errors: [] });
     });
-    expect(result.current.validation).toEqual({ valid: false, errors: ['newer'] });
+    expect(found()).toEqual(['newer']);
   });
 });

@@ -185,13 +185,18 @@ export interface NodeRunDetails {
   passed?: Record<string, string>;
   inactive_outputs?: string[];
   why_nothing_passed?: string;
+  failed_inside?: NodeStatus['failed_inside'];
 }
 
-/** Record one node's status (and its times, reason and outputs) on a run the editor already knows. */
+/**
+ * Record one node's status (and its times, reason and outputs) on a run the
+ * editor already knows. A null status leaves the one the node has: the event
+ * is older than what the run shows, and only completes it.
+ */
 export function setNodeRunStatus(
   runId: string,
   nodeId: string,
-  status: NodeStatus['status'],
+  status: NodeStatus['status'] | null,
   error?: string,
   details: Omit<NodeRunDetails, 'error'> = {},
 ): void {
@@ -199,7 +204,9 @@ export function setNodeRunStatus(
   setRuns(previous => previous.map(run => {
     if (run.run_id !== runId) return run;
     const existing = run.node_statuses.find(node => node.node_id === nodeId);
-    const nodeStatus: NodeStatus = { ...existing, node_id: nodeId, status, ...(error ? { error } : {}) };
+    const shown = status ?? existing?.status;
+    if (!shown) return run;
+    const nodeStatus: NodeStatus = { ...existing, node_id: nodeId, status: shown, ...(error ? { error } : {}) };
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined) (nodeStatus as unknown as Record<string, unknown>)[key] = value;
     }

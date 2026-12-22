@@ -22,6 +22,7 @@ import Icon from '../ui/Icon';
 import { getCommandContext } from '../../commands/context';
 import { executeCommand, executeCommandForResult } from '../../commands/registry';
 import { setRunsDrawerOpen } from '../../features/layout/layoutActions';
+import { showRunInPanel } from '../../features/runs/runDetail';
 import { pendingRunRecord } from '../../features/runs/runSubmission';
 import { workflowDocuments } from '../../features/workflow/documents';
 import { logError } from '../../state/logging';
@@ -225,7 +226,7 @@ export function RunProposalCard({
         <p className="ai-run-proposal-status">{status}</p>
         {outcome?.choice === 'run' && (
           <div className="ai-run-proposal-actions">
-            <button type="button" className="btn btn-sm" onClick={() => setRunsDrawerOpen(true)}>
+            <button type="button" className="btn btn-sm" onClick={() => (outcome.runIds[0] ? showRunInPanel(outcome.runIds[0]) : setRunsDrawerOpen(true))}>
               {t('aiWorkflow.runProposal.showInRuns')}
             </button>
           </div>

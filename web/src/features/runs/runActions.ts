@@ -65,23 +65,6 @@ type CancelDeps = {
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/**
- * Why a retry failed. The engine refuses a stored workflow it cannot run as it
- * refuses a new run: a message and the errors, of which the first three are
- * shown. Any other failure is shown as its own text.
- */
-function retryErrorText(err: unknown): string {
-  const detail = err instanceof ApiError ? (err.body as { detail?: unknown } | null)?.detail : undefined;
-  if (detail && typeof detail === 'object') {
-    const { message, errors } = detail as { message?: unknown; errors?: unknown };
-    if (typeof message === 'string' && Array.isArray(errors)) {
-      const first = errors.filter((error): error is string => typeof error === 'string').slice(0, 3);
-      return first.length ? `${message}: ${first.join('; ')}` : message;
-    }
-  }
-  return errorText(err);
-}
-
 /** The question before one run is cancelled. */
 export function cancelRunQuestion(run: RunRecord): DialogOptions {
   return {
@@ -224,7 +207,8 @@ export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun }: {
       return data.run_id;
     } catch (err) {
       logError('app.run.retry', err);
-      toast.error(i18n.t('console.actions.couldNotRetryRun'), { message: retryErrorText(err) });
+      const { refusalText } = await import('./runRefusal');
+      toast.error(i18n.t('console.actions.couldNotRetryRun'), { message: refusalText(err) });
       return undefined;
     }
   };
@@ -235,18 +219,17 @@ export function createMoveRunHandler({ getRuns, setRuns }: {
   setRuns: SetRuns;
 }) {
   return async (run: RunRecord, direction: 'up' | 'down') => {
-    const pending = getRuns().filter(candidate => candidate.status === 'pending');
-    const currentIndex = pending.findIndex(candidate => candidate.run_id === run.run_id);
-    if (currentIndex < 0) return;
-    const nextIndex = direction === 'up' ? Math.max(0, currentIndex - 1) : Math.min(pending.length - 1, currentIndex + 1);
-    if (nextIndex === currentIndex) return;
+    // The list is newest first; the engine starts the waiting runs from the other end.
+    const waiting = getRuns().filter(candidate => candidate.status === 'pending' && candidate.options?.cloud !== true).reverse();
+    const currentIndex = waiting.findIndex(candidate => candidate.run_id === run.run_id);
+    const nextIndex = currentIndex + (direction === 'up' ? -1 : 1);
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= waiting.length) return;
     try {
       await apiPost('/api/queue/reorder', { run_id: run.run_id, index: nextIndex });
       setRuns(prev => {
         const next = [...prev];
         const from = next.findIndex(candidate => candidate.run_id === run.run_id);
-        const targetRunId = pending[nextIndex]?.run_id;
-        const to = next.findIndex(candidate => candidate.run_id === targetRunId);
+        const to = next.findIndex(candidate => candidate.run_id === waiting[nextIndex].run_id);
         if (from < 0 || to < 0) return prev;
         const [removed] = next.splice(from, 1);
         next.splice(to, 0, removed);

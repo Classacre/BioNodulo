@@ -72,11 +72,12 @@ export function setLogs(update: SetStateAction<LogEntry[]>): void {
   store.set(logsAtom, update);
 }
 
-/** Lines fetched for earlier runs, appended under the same cap as live lines. */
-export function appendHistoryLogs(entries: LogEntry[]): void {
-  if (entries.length === 0) return;
-  setLogs(previous => capLogs(previous.concat(entries)));
-}
+/**
+ * Finished runs whose stored log can be opened in the console although none of
+ * its lines are in the buffer: the newest ones at start. Clearing the console
+ * empties it with the buffer.
+ */
+export const storedLogRunsAtom = atom<readonly string[]>([]);
 
 // --- Index -------------------------------------------------------------------
 

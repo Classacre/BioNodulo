@@ -1,24 +1,33 @@
 import { useCallback, useRef, useState } from 'react';
+import type { PreflightReport } from '@bionodulo/contract';
+import { getDefaultStore } from 'jotai';
 import { apiPost } from '../../api/client';
+import { engineIssuesAtom } from '../../features/issues/issuesStore';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { logError } from '../../state/logging';
 import type { ResolveReport, Workflow } from '../../types';
 
-export interface WorkflowValidation {
+export interface WorkflowValidation extends Partial<Pick<PreflightReport, 'node_errors' | 'graph_errors'>> {
   valid: boolean;
   errors: string[];
+  /** The check could not be made: it says nothing about the workflow, and nothing found it valid. */
+  unavailable?: boolean;
 }
 
-const UNCHECKED: WorkflowValidation = { valid: true, errors: [] };
+const store = getDefaultStore();
+
+function forgetEngineIssues(): void {
+  store.set(engineIssuesAtom, previous => (previous.found.length === 0 ? previous : { workflowId: null, found: [] }));
+}
 
 /**
- * Whether the workflow can run (validate) and what it needs installed
- * (resolve), as last answered by the backend. `isCurrentOwner` is false once
- * the account or team a request was made for is no longer the open one: its
- * answer then describes somebody else's tabs and is dropped.
+ * Whether the workflow can run (validate; what stops it is listed in Issues
+ * and marked on the nodes) and what it needs installed (resolve), as last
+ * answered by the backend. `isCurrentOwner` is false once the account or team
+ * a request was made for is no longer the open one: its answer then describes
+ * somebody else's tabs and is dropped.
  */
 export function useWorkflowValidation(isCurrentOwner: () => boolean) {
-  const [validation, setValidation] = useState<WorkflowValidation>(UNCHECKED);
   const [resolveReport, setResolveReport] = useState<ResolveReport | null>(null);
   const validateRequestId = useRef(0);
   const resolveRequestId = useRef(0);
@@ -29,35 +38,37 @@ export function useWorkflowValidation(isCurrentOwner: () => boolean) {
 
   /** Forgets both answers and any still on their way. */
   const reset = useCallback(() => {
-    setValidation(UNCHECKED);
+    forgetEngineIssues();
     validateRequestId.current += 1;
     setResolveReport(null);
     resolveRequestId.current += 1;
   }, []);
 
-  // A failed validation request says nothing about the workflow: keep the last
-  // known result instead of reporting it valid, and let only the newest of
-  // overlapping requests (auto-validate plus Run) update the indicator. With
-  // `targetNodes` (Run selected) only what a run of them executes is checked,
-  // and the answer is not the whole workflow's.
-  const validate = useCallback(async (wf: Workflow, targetNodes?: readonly string[]): Promise<WorkflowValidation | null> => {
+  // Only the newest of overlapping requests (auto-validate plus Run) updates
+  // the issue list. With `targetNodes` (Run selected) only what a run of them
+  // executes is checked, and the answer is not the whole workflow's.
+  const validate = useCallback(async (wf: Workflow, targetNodes?: readonly string[]): Promise<WorkflowValidation> => {
     const part = Boolean(targetNodes?.length);
     const requestId = part ? validateRequestId.current : ++validateRequestId.current;
     const ownerChanged = { valid: false, errors: ['The account or team changed. Validate this workflow again.'] };
     try {
       const data = await apiPost<WorkflowValidation>('/workflow/validate', part ? { workflow: wf, target_nodes: targetNodes } : { workflow: wf });
       if (!isCurrentOwner()) return ownerChanged;
-      if (!part && requestId === validateRequestId.current) setValidation(data);
+      if (requestId === validateRequestId.current) {
+        if (Object.keys(data.node_errors ?? {}).length > 0 || data.graph_errors?.length) {
+          const { publishEngineErrors } = await import('../../features/issues/engineIssues');
+          if (!isCurrentOwner()) return ownerChanged;
+          if (requestId === validateRequestId.current) publishEngineErrors(wf, data, { part });
+        } else if (!part) {
+          forgetEngineIssues();
+        }
+      }
       return data;
     } catch (error) {
       if (!isCurrentOwner()) return ownerChanged;
-      if (getMcpRuntime()) {
-        const failed = { valid: false, errors: [error instanceof Error ? error.message : 'Cloud validation failed.'] };
-        if (!part && requestId === validateRequestId.current) setValidation(failed);
-        return failed;
-      }
+      if (getMcpRuntime()) return { valid: false, errors: [error instanceof Error ? error.message : 'Cloud validation failed.'] };
       logError('workflow.validate', error);
-      return null;
+      return { valid: false, errors: [], unavailable: true };
     }
   }, [isCurrentOwner]);
 
@@ -76,5 +87,5 @@ export function useWorkflowValidation(isCurrentOwner: () => boolean) {
     return null;
   }, [isCurrentOwner]);
 
-  return { validation, resolveReport, validate, resolve, clearResolveReport, reset };
+  return { resolveReport, validate, resolve, clearResolveReport, reset };
 }

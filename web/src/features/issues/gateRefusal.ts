@@ -88,7 +88,9 @@ export function refuseAtBlockers(blockers: Issue[], workflow: Workflow, objectIn
 
 /** What the gate's message says of a blocker: where it is (a subgraph names itself), the node and the problem. */
 function blockerText(issue: Issue, workflow: Workflow, objectInfo: ObjectInfo): string {
-  const node = [...issueSubgraphTitles(issue, workflow, objectInfo), issue.title].join(' › ');
-  return `${node}: ${i18n.t(issue.message.key, issue.message.values)}`;
+  const node = [...issueSubgraphTitles(issue, workflow, objectInfo), issue.title].filter(Boolean).join(' › ');
+  const problem = i18n.t(issue.message.key, issue.message.values);
+  // An error of the workflow as a whole names no node.
+  return node ? `${node}: ${problem}` : problem;
 }
 

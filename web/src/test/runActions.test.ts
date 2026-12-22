@@ -222,10 +222,14 @@ describe('cancelling several runs at once', () => {
 
 describe('queue and history actions', () => {
   it('use the /api paths of the engine', async () => {
-    const runs = [run({ run_id: 'first' }), run({ run_id: 'second' })];
+    // The list is newest first, so the last one starts first.
+    const runs = [run({ run_id: 'third' }), run({ run_id: 'second' }), run({ run_id: 'first' })];
+    let listed = runs;
     mocks.apiPost.mockResolvedValue({});
     mocks.apiDelete.mockResolvedValue({});
-    await createMoveRunHandler({ getRuns: () => runs, setRuns: vi.fn() })(runs[1], 'up');
+    await createMoveRunHandler({ getRuns: () => runs, setRuns: update => { listed = update(listed); } })(runs[1], 'up');
+    expect(listed.map(item => item.run_id)).toEqual(['third', 'first', 'second']);
+    await createMoveRunHandler({ getRuns: () => runs, setRuns: vi.fn() })(runs[0], 'down');
     await createClearHistoryHandler({ setRuns: vi.fn() })();
     await createDeleteHistoryEntryHandler({ setRuns: vi.fn() })(run({ run_id: 'a/b' }));
     expect(mocks.apiPost.mock.calls).toEqual([
@@ -281,7 +285,7 @@ describe('queue and history action failures', () => {
       pollCloudRun: vi.fn(), addWorkflow: vi.fn(), editorMode: false, canvasRef: { current: null } })(run())],
     ['app.run.retry', () => createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() })(run())],
     ['app.queue.reorder', () => createMoveRunHandler({ setRuns: vi.fn(),
-      getRuns: () => [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
+      getRuns: () => [run({ run_id: 'run' }), run({ run_id: 'first' })] })(run(), 'up')],
     ['app.queue.clear', () => createClearQueueHandler({ getRuns: () => [run()], setRuns: vi.fn() })()],
     ['app.history.clear', () => createClearHistoryHandler({ setRuns: vi.fn() })()],
     ['app.history.delete', () => createDeleteHistoryEntryHandler({ setRuns: vi.fn() })(run())],
