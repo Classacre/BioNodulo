@@ -239,6 +239,79 @@ def state_reader_into_foreach_and_body(*, reverse_edges: bool = False) -> dict[s
     }
 
 
+def state_reader_into_a_loop_and_a_step_one_loop_deeper(*, reverse_edges: bool = False) -> dict[str, Any]:
+    """``pick`` feeds the outer loop its items; the step that reads it as well sits in the loop inside that loop."""
+    edges = [
+        _edge("lst", "value", "pick", "data"),
+        _edge("pick", "value", "samples", "items"),
+        _edge("samples", "iteration", "regions", "collect_mode"),
+        _edge("regions", "iteration", "call"),
+        _edge("pick", "value", "call", "ref"),
+        _edge("call", "out", "regions", "body_result"),
+        _edge("regions", "results", "samples", "body_result"),
+    ]
+    return {
+        "nodes": [
+            _node("lst", "source", text=["s1", "s2"]),
+            _node("pick", "reader"),
+            _node("samples", "foreach"),
+            _node("regions", "foreach", items=["c1"]),
+            _node("call", "step"),
+        ],
+        "edges": edges[::-1] if reverse_edges else edges,
+    }
+
+
+def state_reader_into_a_body_step_and_a_step_outside(*, reverse_edges: bool = False) -> dict[str, Any]:
+    """``pick`` feeds a step inside the loop and ``after``, which no loop runs."""
+    edges = [
+        _edge("lst", "value", "pick", "data"),
+        _edge("pick", "value", "work", "ref"),
+        _edge("loop", "iteration", "work"),
+        _edge("work", "out", "loop", "body_result"),
+        _edge("pick", "value", "after"),
+    ]
+    return {
+        "nodes": [
+            _node("lst", "source", text=["s1", "s2"]),
+            _node("pick", "reader"),
+            _node("loop", "foreach", items=["a", "b"]),
+            _node("work", "step"),
+            _node("after", "step"),
+        ],
+        "edges": edges[::-1] if reverse_edges else edges,
+    }
+
+
+def readers_of_an_outer_body_that_feed_the_inner_loop(outer: dict[str, Any], port: str, result: str) -> dict[str, Any]:
+    """``first`` and ``second`` are steps of the body of *outer*; ``second`` also feeds a step of the loop inside.
+
+    The inner loop is listed before the control node around it and the edge
+    list ends with the link that starts the chain: the order in which the
+    inner loop pulls in both readers and is found first as their owner.
+    """
+    return {
+        "nodes": [
+            _node("regions", "foreach", items=["c1"]),
+            outer,
+            _node("first", "reader"),
+            _node("second", "reader"),
+            _node("call", "step"),
+            _node("beside", "step"),
+        ],
+        "edges": [
+            _edge("regions", "results", outer["id"], result),
+            _edge("second", "value", "beside"),
+            _edge("call", "out", "regions", "body_result"),
+            _edge("regions", "iteration", "call"),
+            _edge(outer["id"], port, "regions", "collect_mode"),
+            _edge("second", "value", "call", "ref"),
+            _edge("first", "value", "second", "data"),
+            _edge(outer["id"], port, "first", "data"),
+        ],
+    }
+
+
 def source_into_a_loop_in_a_try_branch() -> dict[str, Any]:
     return {
         "nodes": [
@@ -336,6 +409,77 @@ async def test_a_state_reader_wired_into_a_while_loop_and_its_body_starts_the_lo
     assert _calls("work") == [("work", 7, 7), ("work", 7, 7)]
     assert _calls("pick") == [("pick", "outside"), ("pick", 0), ("pick", 1)]
     assert _outputs(result, "loop")["results"] == ["work<7|7>", "work<7|7>"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse_edges", [False, True], ids=["edges as drawn", "edges reversed"])
+async def test_a_state_reader_read_one_loop_deeper_still_gives_the_outer_loop_its_items(
+    tmp_path: Path, reverse_edges: bool
+) -> None:
+    workflow = state_reader_into_a_loop_and_a_step_one_loop_deeper(reverse_edges=reverse_edges)
+
+    result, _events = await _run(tmp_path / "run", workflow)
+
+    assert result["status"] == "completed", result["node_results"]
+    whole = "['s1', 's2']"
+    assert _outputs(result, "samples")["results"] == [[f"call<c1|{whole}>"], [f"call<c1|{whole}>"]]
+    assert _outputs(result, "samples")["count"] == 2
+    # The list is there before the reader runs beside the loops: reversed, the inner loop holds the list too.
+    assert CALLS[:2] == [("lst", "ran"), ("pick", "outside")]
+    assert _calls("call") == [("call", "c1", ["s1", "s2"]), ("call", "c1", ["s1", "s2"])]
+    # In the passes it runs in the inner loop, which hands it that loop's pass.
+    assert _calls("pick")[1:] == [("pick", 0), ("pick", 0)]
+
+    plan = await _dry(tmp_path / "plan", workflow)
+
+    assert plan["status"] == "dry_run", plan
+    assert [entry["node_id"] for entry in plan["nodes"] if "scope" not in entry] == ["lst", "pick", "samples"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverse_edges", [False, True], ids=["edges as drawn", "edges reversed"])
+async def test_a_state_reader_a_step_outside_the_loop_reads_too_runs_there_on_its_input(
+    tmp_path: Path, reverse_edges: bool
+) -> None:
+    workflow = state_reader_into_a_body_step_and_a_step_outside(reverse_edges=reverse_edges)
+
+    result, _events = await _run(tmp_path, workflow)
+
+    assert result["status"] == "completed", result["node_results"]
+    assert _calls("after") == [("after", ["s1", "s2"], "-")]
+    assert CALLS[:2] == [("lst", "ran"), ("pick", "outside")]
+    assert _outputs(result, "loop")["results"] == ["work<a|['s1', 's2']>", "work<b|['s1', 's2']>"]
+    assert _calls("pick")[1:] == [("pick", 0), ("pick", 1)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outer", "port", "result", "handed_back"),
+    [
+        (
+            _node("samples", "foreach", items=["a", "b"]),
+            "iteration",
+            "body_result",
+            ("results", [["call<c1|a>"], ["call<c1|b>"]]),
+        ),
+        (_node("guard", "try_catch", try_input="t"), "try", "_try_result", ("output", ["call<c1|t>"])),
+    ],
+    ids=["in a loop", "in a try branch"],
+)
+async def test_a_step_of_an_outer_body_the_inner_loop_pulled_in_is_not_taken_out_of_that_body(
+    tmp_path: Path, outer: dict[str, Any], port: str, result: str, handed_back: tuple[str, Any]
+) -> None:
+    """``first`` reads the control node around the loops, so it cannot run before that node: the run is not a cycle."""
+    workflow = readers_of_an_outer_body_that_feed_the_inner_loop(outer, port, result)
+
+    plan = build_execution_plan(workflow, {}, Registry())
+    ran, _events = await _run(tmp_path, workflow)
+
+    assert {"first", "second"} <= plan.loop_bodies["regions"]
+    assert "first" not in plan.nodes
+    assert ran["status"] == "completed", ran.get("error")
+    output, value = handed_back
+    assert _outputs(ran, outer["id"])[output] == value
 
 
 @pytest.mark.asyncio

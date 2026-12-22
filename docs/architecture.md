@@ -208,7 +208,9 @@ reader): it depends on nothing the loop hands out, so it also runs once in
 the outer graph for the nodes that read it there. A source that the loop node
 reads itself is an input of the loop and is not pulled into its body, and a
 state reader that feeds its own loop node also runs once beside it, so the
-loop has its items or starting value.
+loop has its items or starting value. A source that runs in the outer graph
+this way takes along the sources it reads that were pulled in with it, so it
+has its own input there whatever the order of the edge list.
 
 Every event about a node says where the node runs: `scope` is `outer` for a
 step of the run's own graph, `loop_body` or `try_catch` for a body node and

@@ -210,16 +210,21 @@ def build_execution_plan(
     # depends on nothing the loop hands out, so a node outside the body may
     # read it as well: it then also runs once in the outer graph.
     behind_the_loop = {
-        owner: body_walk(registry, owner, LOOP_BODY_PORTS, edges, all_nodes)
-        for owner in {owner_of[edge_source(edge)] for edge in leaving}
-        if owner in loop_bodies
+        loop_id: body_walk(registry, loop_id, LOOP_BODY_PORTS, edges, all_nodes) for loop_id in loop_bodies
     }
     shared = {
         edge_source(edge)
         for edge in leaving
         if edge_source(edge) not in behind_the_loop.get(owner_of[edge_source(edge)], all_nodes)
     }
-    shared |= _state_readers_beside_their_loop(registry, loop_bodies, try_catch_regions, owner_of, edges, all_nodes)
+    shared |= _state_readers_beside_their_loop(
+        registry, loop_bodies, try_catch_regions, owner_of, behind_the_loop, edges, all_nodes
+    )
+    # Whatever runs in the outer graph this way takes along the providers it
+    # reads that were pulled in like it (the constant behind a state reader).
+    # Which of those a body holds depends on the order of the edge list, and
+    # left behind they would not exist at the level the node now also runs in.
+    shared = reachable(shared, _pulled_in_providers(loop_bodies, try_catch_regions, behind_the_loop, edges))
     nodes = {node_id: node for node_id, node in all_nodes.items() if node_id not in owner_of or node_id in shared}
     outer_edges = [edge for edge in edges if edge_source(edge) in nodes and edge_target(edge) in nodes]
     waits = control_ordering_links(nodes, edges, owner_of)
@@ -365,20 +370,19 @@ def _state_readers_beside_their_loop(
     loop_bodies: dict[str, set[str]],
     try_catch_regions: dict[str, dict[str, set[str]]],
     owner_of: dict[str, str],
+    behind_the_loop: dict[str, set[str]],
     edges: list[dict[str, Any]],
     all_nodes: dict[str, dict[str, Any]],
 ) -> set[str]:
-    """The state readers a loop pulled into its body that also feed the loop node itself, and what they read.
+    """The state readers a loop pulled into its body that also feed the loop node itself.
 
     Such a node runs in every pass, where it sees the loop's state. The loop
     node needs its value before the first pass as well (the items of a For
     Each, the starting value of a While), so it also runs once at the level
     the loop node runs in. A reader that only hands the body's result back
-    gives the loop nothing to start from and stays as it is. With such a
-    node go the nodes of the body it reads from
-    that were pulled in like it (a constant that feeds it): which of those
-    the body holds depends on the order of the edge list, and without them
-    it would run beside the loop without its input.
+    gives the loop nothing to start from and stays as it is. What such a
+    node reads is not looked at here: the plan takes that along for every
+    node that also runs in the outer graph.
 
     A reader the control node around the loop already runs is left alone:
     that body runs it at the loop node's level, and one more run in the
@@ -393,7 +397,6 @@ def _state_readers_beside_their_loop(
         }
         if not feeders:
             continue
-        pulled_in = body - body_walk(registry, loop_id, LOOP_BODY_PORTS, edges, all_nodes)
         around = owner_of.get(loop_id)
         if around is None:
             runs_already: set[str] = set()
@@ -402,15 +405,37 @@ def _state_readers_beside_their_loop(
         else:
             branches = try_catch_regions.get(around, {})
             runs_already = branches.get("try", set()) | branches.get("catch", set())
-        starters = (feeders & pulled_in) - runs_already
-        if not starters:
-            continue
-        reads: dict[str, list[str]] = {}
-        for edge in edges:
-            if edge_source(edge) in pulled_in and edge_target(edge) in pulled_in:
-                reads.setdefault(edge_target(edge), []).append(edge_source(edge))
-        beside |= reachable(starters, reads)
+        beside |= feeders - behind_the_loop[loop_id] - runs_already
     return beside
+
+
+def _pulled_in_providers(
+    loop_bodies: dict[str, set[str]],
+    try_catch_regions: dict[str, dict[str, set[str]]],
+    behind_the_loop: dict[str, set[str]],
+    edges: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """node id -> the providers it reads that the same loop pulled into its body with it.
+
+    Only where nothing a control node hands out reaches either end of the
+    link. A node behind a loop or in a try/catch branch stays a step of
+    that body when a loop nested there pulled it in as well: taken along
+    into the outer graph it would wait for the control node that runs it,
+    while that control node waits for the node that took it along.
+    """
+    steps: set[str] = set().union(
+        *behind_the_loop.values(),
+        *(branch for branches in try_catch_regions.values() for branch in branches.values()),
+    )
+    pulled_in = [together for body in loop_bodies.values() if len(together := body - steps) > 1]
+    reads: dict[str, list[str]] = {}
+    if not pulled_in:
+        return reads
+    for edge in edges:
+        source, target = edge_source(edge), edge_target(edge)
+        if any(source in together and target in together for together in pulled_in):
+            reads.setdefault(target, []).append(source)
+    return reads
 
 
 def _restrict_for_resume(
