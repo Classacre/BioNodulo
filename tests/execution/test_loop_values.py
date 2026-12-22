@@ -346,6 +346,52 @@ async def test_a_source_only_a_step_in_the_loop_reads_still_runs_in_every_pass(t
     assert _calls("ref") == [("ref", "ran"), ("ref", "ran")]
 
 
+@pytest.mark.asyncio
+async def test_a_source_wired_into_a_step_and_into_the_loop_s_result_stays_the_result_of_every_pass(
+    tmp_path: Path,
+) -> None:
+    """A link into the result input hands a result back; it is no input the loop starts from."""
+    workflow = {
+        "nodes": [_node("const", "source", text="K"), _node("loop", "foreach", items=["a", "b"]), _node("work", "step")],
+        "edges": [
+            _edge("loop", "iteration", "work"),
+            _edge("const", "value", "work", "ref"),
+            _edge("const", "value", "loop", "body_result"),
+        ],
+    }
+
+    result, _events = await _run(tmp_path, workflow)
+
+    assert _outputs(result, "loop")["results"] == ["K", "K"]
+    assert _calls("work") == [("work", "a", "K"), ("work", "b", "K")]
+    assert _calls("const") == [("const", "ran"), ("const", "ran")]
+    assert "const" not in result["node_results"]
+
+
+@pytest.mark.asyncio
+async def test_a_state_reader_that_only_hands_the_result_back_does_not_run_beside_the_loop(tmp_path: Path) -> None:
+    workflow = {
+        "nodes": [
+            _node("lst", "source", text=["s1", "s2"]),
+            _node("pick", "reader"),
+            _node("loop", "foreach", items=["a", "b"]),
+            _node("work", "step"),
+        ],
+        "edges": [
+            _edge("lst", "value", "pick", "data"),
+            _edge("loop", "iteration", "work"),
+            _edge("pick", "index", "work", "ref"),
+            _edge("pick", "index", "loop", "body_result"),
+        ],
+    }
+
+    result, _events = await _run(tmp_path, workflow)
+
+    assert _outputs(result, "loop")["results"] == [0, 1]
+    assert _calls("pick") == [("pick", 0), ("pick", 1)]
+    assert _calls("work") == [("work", "a", 0), ("work", "b", 1)]
+
+
 # ---------------------------------------------------------------------------
 # The loop's state inside a try/catch in the loop
 # ---------------------------------------------------------------------------

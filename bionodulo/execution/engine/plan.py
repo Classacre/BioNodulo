@@ -21,6 +21,7 @@ from bionodulo.execution.engine.node_policy import coerce_node_id_set, declared_
 from bionodulo.workflow.control_flow import (
     LOOP_BODY_PORTS,
     TRY_CATCH_PORTS,
+    control_result_inputs,
     executes_loop_body,
     executes_try_catch_branches,
     innermost_bodies,
@@ -372,7 +373,9 @@ def _state_readers_beside_their_loop(
     Such a node runs in every pass, where it sees the loop's state. The loop
     node needs its value before the first pass as well (the items of a For
     Each, the starting value of a While), so it also runs once at the level
-    the loop node runs in. With it go the nodes of the body it reads from
+    the loop node runs in. A reader that only hands the body's result back
+    gives the loop nothing to start from and stays as it is. With such a
+    node go the nodes of the body it reads from
     that were pulled in like it (a constant that feeds it): which of those
     the body holds depends on the order of the edge list, and without them
     it would run beside the loop without its input.
@@ -384,11 +387,9 @@ def _state_readers_beside_their_loop(
     beside: set[str] = set()
     for loop_id, body in loop_bodies.items():
         feeders = {
-            edge_source(edge)
-            for edge in edges
-            if edge_target(edge) == loop_id
-            and edge_source(edge) in body
-            and "_loop_state" in declared_hidden_inputs(node_class_for(registry, all_nodes[edge_source(edge)]))
+            provider
+            for provider in _feeding_the_loop_node(registry, loop_id, edges, all_nodes) & body
+            if "_loop_state" in declared_hidden_inputs(node_class_for(registry, all_nodes[provider]))
         }
         if not feeders:
             continue
@@ -453,6 +454,22 @@ def _restrict_for_resume(
             if source in kept and target in kept and target != resume_node_id
         ],
     )
+
+
+def _feeding_the_loop_node(
+    registry: Any,
+    loop_node_id: str,
+    edges: list[dict[str, Any]],
+    nodes: dict[str, dict[str, Any]],
+) -> set[str]:
+    """The nodes with a link into an input of the loop node itself, a link that hands back a body's result aside."""
+    loop_node = nodes[loop_node_id]
+    result_inputs = control_result_inputs(node_class_for(registry, loop_node), loop_node.get("type"))
+    return {
+        edge_source(edge)
+        for edge in edges
+        if edge_target(edge) == loop_node_id and edge_target_port(edge) not in result_inputs
+    }
 
 
 def find_loop_bodies(
@@ -523,7 +540,7 @@ def find_loop_body(
     """
     own = body_walk(registry, loop_node_id, LOOP_BODY_PORTS, edges, nodes)
     body = innermost_bodies(_with_nested_reaches(registry, loop_node_id, own, edges, nodes))[loop_node_id]
-    feeds_the_loop_node = {edge_source(edge) for edge in edges if edge_target(edge) == loop_node_id}
+    feeds_the_loop_node = _feeding_the_loop_node(registry, loop_node_id, edges, nodes)
 
     # State providers: nodes that declare the hidden ``_loop_state`` input
     # (e.g. read-only counter_accumulator readers) but sit upstream of the
@@ -539,7 +556,9 @@ def find_loop_body(
     # of the loop, which the body steps read from the level around the pass
     # like any other outer value. Pulled in, it would no longer feed the loop
     # node (a For Each without items), and a constant must never become the
-    # value a While loop is handed back after a pass.
+    # value a While loop is handed back after a pass. A source wired into the
+    # loop's result input alone is no input of the loop: it stays the result
+    # every pass hands back.
     for edge in edges:
         provider = edge_source(edge)
         consumer = edge_target(edge)
