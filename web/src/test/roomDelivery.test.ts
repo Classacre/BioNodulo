@@ -61,11 +61,11 @@ describe('what a room is known to hold', () => {
     expect(delivery.settled).toBe(true);
   });
 
-  it('gets nothing from a request the connection took with it', () => {
+  it('gets nothing from a request the connection before took with it', () => {
     const { delivery, write } = room();
     write();
     delivery.requested();
-    delivery.closed();
+    // That connection closed without an answer, and the next one opened.
     delivery.opened();
     delivery.answered();
     expect(delivery.settled).toBe(false);

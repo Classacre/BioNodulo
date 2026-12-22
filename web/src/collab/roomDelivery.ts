@@ -49,9 +49,10 @@ export class RoomDelivery {
   }
 
   /**
-   * A connection opened. The provider sends a state request of its own at
-   * once, before what was written while the connection was down goes out (that
-   * is its reply to the room's own request), so the answer confirms nothing new.
+   * A connection opened. What was asked over the one before gets no answer any
+   * more. The provider sends a state request of its own at once, before what
+   * was written while the connection was down goes out (that is its reply to
+   * the room's own request), so the answer to it confirms nothing new.
    */
   opened(): void {
     this.asked = [this.held];
@@ -69,11 +70,6 @@ export class RoomDelivery {
    */
   answered(): void {
     this.held = this.asked.shift() ?? this.held;
-  }
-
-  /** The connection closed. Requests without an answer get none any more. */
-  closed(): void {
-    this.asked = [];
   }
 }
 
@@ -129,20 +125,13 @@ export function confirmDelivery(
       if (provider.ws === socket && isStateAnswer(event.data)) delivery.answered();
     });
   };
-  const closed = () => {
-    clearTimeout(afterEdit);
-    afterEdit = undefined;
-    delivery.closed();
-  };
 
   // The provider made its first socket, and said so, before anyone could listen.
   listen();
   provider.on('status', ({ status }) => {
     if (status === 'connecting') listen();
     else if (status === 'connected') delivery.opened();
-    else closed();
   });
-  provider.on('connection-close', closed);
   provider.on('sync', synced => {
     if (synced) ask();
   });
@@ -151,7 +140,7 @@ export function confirmDelivery(
 
   return () => {
     clearInterval(periodic);
+    clearTimeout(afterEdit);
     doc.off('update', askSoon);
-    closed();
   };
 }
