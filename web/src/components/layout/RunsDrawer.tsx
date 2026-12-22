@@ -1,10 +1,11 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { RunOutput, RunOutputs } from '@bionodulo/contract';
 import type { RunRecord, ObjectInfo } from '../../types';
 import { openModal } from '../../features/modals/modalRegistry';
+import { openRunIdAtom } from '../../features/runs/runDetail';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
@@ -239,9 +240,10 @@ function RunsDrawerBody({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<RunFilter>('all');
   const [collapsedHistoryBuckets, setCollapsedHistoryBuckets] = useState<Set<HistoryBucketId>>(new Set());
-  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [expandedRunId, setExpandedRunId] = useAtom(openRunIdAtom);
 
-  const queue = useMemo(() => runs.filter(isActiveRun), [runs]);
+  // In the order they start: what runs now, then what waits, next one first.
+  const queue = useMemo(() => runs.filter(isActiveRun).reverse(), [runs]);
   const historicalRuns = useMemo(() => runs.filter(run => !isActiveRun(run)), [runs]);
   const allRuns = useMemo(() => [...queue, ...historicalRuns], [queue, historicalRuns]);
   const filteredRuns = useMemo(() => {
@@ -277,7 +279,23 @@ function RunsDrawerBody({
 
   const toggleRun = useCallback((runId: string) => {
     setExpandedRunId(previous => previous === runId ? null : runId);
-  }, []);
+  }, [setExpandedRunId]);
+
+  // A run opened from elsewhere (a message, the assistant) shows past a filter
+  // and in a folded section; its row then scrolls itself into view.
+  const listed = useRef({ allRuns, filteredRuns });
+  listed.current = { allRuns, filteredRuns };
+  useEffect(() => {
+    const isOpened = (run: RunRecord) => run.run_id === expandedRunId;
+    const opened = listed.current.allRuns.find(isOpened);
+    if (!opened) return;
+    if (!listed.current.filteredRuns.some(isOpened)) {
+      setQuery('');
+      setStatusFilter('all');
+    }
+    const bucket = bucketIdForRun(opened, new Date());
+    setCollapsedHistoryBuckets(previous => (previous.has(bucket) ? new Set([...previous].filter(id => id !== bucket)) : previous));
+  }, [expandedRunId]);
 
   const toggleHistoryBucket = (id: HistoryBucketId) => {
     setCollapsedHistoryBuckets(prev => {

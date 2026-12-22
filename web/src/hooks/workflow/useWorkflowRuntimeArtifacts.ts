@@ -9,7 +9,7 @@ import {
   validateResolvePauseRequestResponse,
   validateWorkflowTriggerEvaluationResponse,
   validateWorkflowTriggersResponse,
-} from '../../api/validators';
+} from '../../api/runtimeArtifactValidators';
 
 export interface CheckpointManifestResponse {
   exists: boolean;

@@ -17,13 +17,13 @@ import type { ObjectInfo, Workflow } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { locateNode } from '../issues/locateNode';
-import { openPanel, setRunsDrawerOpen, showConsole } from '../layout/layoutActions';
+import { openPanel, showConsole } from '../layout/layoutActions';
 import { runFeedback } from '../runFeedback/runFeedback';
 import {
   createCancelRunHandler, createClearHistoryHandler, createClearQueueHandler, createDeleteHistoryEntryHandler,
   createLoadRunWorkflowHandler, createMoveRunHandler, createRetryRunHandler,
 } from './runActions';
-import { showRunLog } from './runDetail';
+import { showRunInPanel, showRunLog } from './runDetail';
 import { submitWorkflowRun, type RunSubmissionHost } from './runSubmission';
 
 export interface RunControlsInput {
@@ -70,6 +70,7 @@ export function useRunControls(input: RunControlsInput): RunControls {
       const now = latest.current;
       return {
         editorMode: now.editorMode, objectInfo: now.objectInfo, ...now.submission, cloudRuns: now.cloudRuns,
+        openWorkflow: () => latest.current.workflow,
         runOnCloud: now.editorMode ? undefined : () => { void runOnCloud(); },
       };
     };
@@ -146,7 +147,7 @@ export function useRunControls(input: RunControlsInput): RunControls {
         // The last step of the run is where its result is.
         const last = [...(run?.execution_plan ?? [])].reverse().find(nodeId => done.has(nodeId) && onCanvas.has(nodeId));
         if (last) void locateNode({ nodeId: last });
-        else setRunsDrawerOpen(true);
+        else showRunInPanel(runId);
       },
       showConsole: (runId, nodeId) => (runId ? showRunLog(runId, nodeId) : showConsole()),
     });

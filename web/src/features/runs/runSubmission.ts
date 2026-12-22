@@ -12,7 +12,7 @@
 import type { RunInputs } from '@bionodulo/contract';
 import { getDefaultStore } from 'jotai';
 import type { AIChatStep } from '../../api/aiChat';
-import { apiGet } from '../../api/client';
+import { ApiError, apiGet } from '../../api/client';
 import type { RunOptions } from '../../api/runs';
 import {
   localDirectorySize,
@@ -42,7 +42,7 @@ import { isDrawingOnly } from '../../utils/drawingOnly';
 import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
-import { confirmMissingTools, passesIssueGate } from '../issues/useRunGate';
+import { confirmMissingTools, passesIssueGate, RUN_GATE_TOAST_ID } from '../issues/useRunGate';
 import { showConsole } from '../layout/layoutActions';
 import { dryRunSummary, runFeedback, type DryRunSummary } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
@@ -80,6 +80,8 @@ export interface RunRequest {
    * tab the queue modes are paused for (features/runs/foreignContent).
    */
   trigger?: 'auto';
+  /** The person chose to run although the engine could not check the workflow. */
+  unchecked?: boolean;
 }
 
 /** What starting a run needs from the editor it was started in. */
@@ -87,11 +89,13 @@ export interface RunSubmissionHost {
   editorMode: boolean;
   objectInfo: ObjectInfo;
   /**
-   * Checks the workflow and updates the validation indicator, or with target
-   * nodes checks only what a run of them executes; null when the check could
-   * not be made.
+   * Has the engine check the workflow and lists what it finds in Issues, or
+   * with target nodes checks only what a run of them executes. `unavailable`
+   * when the check could not be made.
    */
-  validate: (workflow: Workflow, targetNodes?: readonly string[]) => Promise<WorkflowValidation | null>;
+  validate: (workflow: Workflow, targetNodes?: readonly string[]) => Promise<WorkflowValidation>;
+  /** The open tab's workflow now, for a run that is started later than it was asked for. */
+  openWorkflow?: () => Workflow;
   /** What the workflow needs installed on this computer; null when that could not be found out. */
   resolve: (workflow: Workflow) => Promise<ResolveReport | null>;
   /** Sends one run to this computer's engine, or through the tab's cloud save queue to the cloud runner. */
@@ -212,17 +216,31 @@ export function registerRun(run: RunRecord): void {
 }
 
 /**
- * False, with the engine's first reason, when the engine finds the workflow
- * cannot run. What the editor can find itself (an input nothing fills) the
- * run gate has already stopped, with the node it concerns.
+ * Whether the engine finds that the workflow can run. Otherwise its errors are
+ * listed on the nodes they concern; what the editor can find itself (an input
+ * nothing fills) the run gate has already stopped. A check that could not be
+ * made stops the run too, and the person may start it all the same.
  */
-async function validateOrToast(
-  workflow: Workflow, host: Pick<RunSubmissionHost, 'validate'>, targetNodes?: readonly string[],
-): Promise<boolean> {
+async function passesEngineCheck(request: RunRequest, host: RunSubmissionHost): Promise<boolean> {
+  if (request.unchecked) return true;
+  const { workflow, targetNodes } = request;
   const validation = await (targetNodes ? host.validate(workflow, targetNodes) : host.validate(workflow));
-  if (!validation || validation.valid !== false || !Array.isArray(validation.errors) || validation.errors.length === 0) {
-    return true;
+  if (validation.valid !== false) return true;
+  if (validation.unavailable) {
+    const runAnyway = () => {
+      // As the tab is by then, if it is still open.
+      const open = host.openWorkflow?.();
+      void submitWorkflowRun({ ...request, workflow: open && open.id === workflow.id ? open : workflow, trigger: undefined, unchecked: true }, host);
+    };
+    toast.warning(i18n.t('console.actions.uncheckedTitle'), {
+      id: RUN_GATE_TOAST_ID, message: i18n.t('console.actions.uncheckedMessage'), duration: 0,
+      actions: [{ label: i18n.t('console.actions.runAnyway'), onClick: runAnyway, dismiss: true }],
+    });
+    return false;
   }
+  const { refuseWithErrors } = await import('./runRefusal');
+  const quiet = request.trigger === 'auto';
+  if (refuseWithErrors(validation, workflow, host.objectInfo, { part: Boolean(targetNodes), quiet })) return false;
   toast.error(i18n.t('console.actions.validationFailed', { count: validation.errors.length }), {
     message: String(validation.errors[0]),
   });
@@ -408,10 +426,20 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
  * request whose answer was lost may have started one: neither is called a
  * failure, so nobody hunts a problem that does not exist or submits twice.
  */
-function reportSubmissionError(
-  err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost, workflow: Workflow,
-): void {
-  const message = err instanceof Error ? err.message : String(err);
+async function reportSubmissionError(
+  err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost, request: RunRequest,
+): Promise<void> {
+  const { workflow } = request;
+  let message = err instanceof Error ? err.message : String(err);
+  if (err instanceof ApiError) {
+    const { readRefusal, refusalText, refuseWithErrors } = await import('./runRefusal');
+    message = refusalText(err);
+    const refusal = readRefusal(err);
+    // The rows of a sample sheet hold values of their own, not the ones on the canvas.
+    if (refusal && !submitted && kind !== 'sampleSheet' && refuseWithErrors(
+      refusal, workflow, host.objectInfo, { part: kind === 'selection', quiet: request.trigger === 'auto' },
+    )) return;
+  }
   const outcomeUnknown = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
   if (err instanceof CloudRunSubmissionError) {
     host.cloudRuns.reconcileSubmission(outcomeUnknown ? err.workflowId : undefined, outcomeUnknown ? workflow.id : undefined);
@@ -514,7 +542,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     // run (Run selected at the part that runs: the selection and what it reads
     // from); the runs of a sample sheet and Run on Cloud are checked where
     // they are submitted.
-    if ((kind === 'run' || kind === 'selection') && !await validateOrToast(workflow, host, request.targetNodes)) return started;
+    if ((kind === 'run' || kind === 'selection') && !await passesEngineCheck(request, host)) return started;
     if (press.halted) return started;
     const parameters = request.samples ? {} : await promptParameters(workflow);
     if (parameters === null || press.halted) return started;
@@ -552,7 +580,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
     if (request.samples) toast.success(i18n.t('console.actions.sampleSheetRunsQueued', { count: request.samples.length }));
     revealRunsOnStart();
   } catch (err) {
-    reportSubmissionError(err, kind, submitted, host, workflow);
+    await reportSubmissionError(err, kind, submitted, host, request);
   } finally {
     if (sending === press) sending = null;
     if (request.trigger !== 'auto' && RUNS_WHOLE_TAB.has(kind) && started.length > 0 && workflow.id) {

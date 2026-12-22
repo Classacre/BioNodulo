@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { logIndexAtom } from '../../state/logs';
 import { foreignRunIdsAtom } from '../../state/runs';
 import { nodeResultAtomFamily, outputText } from '../../features/runFeedback/runResults';
+import { ensureRunLog } from '../../features/runs/runLogs';
 import Icon from '../ui/Icon';
 import type { LogEntry } from '../../types';
 import { formatClock } from '../../utils/runTime';
@@ -106,6 +107,11 @@ export default function NodeLogsPopover({
     [nodeLogs, foreignRuns],
   );
   const newestLines = newest?.lines ?? NO_LINES;
+  // The run may be from before the page was loaded, when only the newest run's log is read.
+  const shownRunId = result?.runId;
+  useEffect(() => {
+    if (shownRunId) ensureRunLog(shownRunId);
+  }, [shownRunId]);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   // Follow the tail: a running node appends, and the interesting line is the

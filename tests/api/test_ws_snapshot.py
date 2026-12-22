@@ -6,6 +6,7 @@ import asyncio
 import socket
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -84,12 +85,15 @@ def test_snapshot_follows_connected_and_lists_a_running_run_with_node_statuses(t
     ]
 
 
-def test_snapshot_queue_is_null_without_a_run_queue() -> None:
+def test_snapshot_queue_is_null_without_a_run_queue_and_says_when_it_was_taken() -> None:
     hub = EventHub()
+    before = datetime.now(timezone.utc)
     with TestClient(_app(None, hub)) as client, client.websocket_connect("/ws") as socket_:
         socket_.receive_json()
         snapshot = socket_.receive_json()
+    taken_at = snapshot["data"].pop("timestamp")
     assert snapshot == {"type": "snapshot", "v": events.PROTOCOL_VERSION, "data": {"queue": None}}
+    assert before <= datetime.fromisoformat(taken_at) <= datetime.now(timezone.utc)
 
 
 def test_a_client_that_fell_behind_gets_a_fresh_snapshot(tmp_path: Path) -> None:

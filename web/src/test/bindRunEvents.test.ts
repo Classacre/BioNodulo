@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../i18n';
 import { ApiError } from '../api/client';
 import { runFeedback, PROGRESS_DELAY_MS } from '../features/runFeedback/runFeedback';
-import { handleRunEvent, reconcileActiveRuns } from '../features/runs/bindRunEvents';
+import { handleRunEvent } from '../features/runs/bindRunEvents';
 import { ownRunIdsAtom, rememberOwnRun } from '../features/runs/runOwnership';
+import { followSnapshot } from '../features/runs/storedRun';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
 import { getRuns, setRuns } from '../state/runs';
@@ -17,6 +18,7 @@ vi.mock('../api/client', async importOriginal => ({
 }));
 
 const t = i18n.t.bind(i18n) as TFunction;
+const NOTHING_LISTED: ReadonlySet<string> = new Set();
 
 function send(type: string, data: Record<string, unknown> = {}) {
   handleRunEvent({ type, data }, { t });
@@ -123,7 +125,7 @@ describe('a run another client started', () => {
   });
 });
 
-describe('after a reconnect', () => {
+describe('after a snapshot that does not list a run', () => {
   it('ends the message of a run seen only through its events', async () => {
     // Submitted from this profile before the page was reloaded.
     rememberOwnRun('earlier-run');
@@ -135,7 +137,7 @@ describe('after a reconnect', () => {
     setRuns([]);
 
     mocks.apiGet.mockResolvedValue({ run_id: 'earlier-run', status: 'completed', finished_at: 1_762_905_600 });
-    reconcileActiveRuns();
+    followSnapshot(NOTHING_LISTED);
 
     await vi.waitFor(() => expect(runToast('earlier-run')?.tone).toBe('success'));
     expect(runToasts()).toHaveLength(1);
@@ -154,7 +156,7 @@ describe('after a reconnect', () => {
     mocks.apiGet.mockResolvedValue({
       run_id: 'r1', status: 'interrupted', finished_at: 1_762_905_600, execution_plan: ['a', 'b'], node_statuses: [],
     });
-    reconcileActiveRuns();
+    followSnapshot(NOTHING_LISTED);
 
     await vi.waitFor(() => expect(runToast('r1')).toMatchObject({ tone: 'warning', title: 'Run stopped by a restart', message: 'Calc' }));
     expect(getRuns()[0]).toMatchObject({
@@ -177,7 +179,7 @@ describe('after a reconnect', () => {
     expect(runToast('gone')).toMatchObject({ tone: 'loading' });
 
     mocks.apiGet.mockRejectedValue(notFound('gone'));
-    reconcileActiveRuns();
+    followSnapshot(NOTHING_LISTED);
 
     await vi.waitFor(() => expect(runToast('gone')).toBeUndefined());
     expect(getRuns()[0].status).toBe('cancelled');
@@ -190,7 +192,7 @@ describe('after a reconnect', () => {
   it('keeps a run the server could not be asked about as it is', async () => {
     setRuns([record({ run_id: 'r1', status: 'running', node_statuses: [{ node_id: 'a', status: 'running' }] })]);
     mocks.apiGet.mockRejectedValue(new ApiError('Server error', 500, 'Internal Server Error', null));
-    reconcileActiveRuns();
+    followSnapshot(NOTHING_LISTED);
     await vi.waitFor(() => expect(mocks.apiGet).toHaveBeenCalled());
     await vi.advanceTimersByTimeAsync(0);
     expect(getRuns()[0]).toMatchObject({ status: 'running', node_statuses: [{ node_id: 'a', status: 'running' }] });
@@ -208,13 +210,67 @@ describe('the workflow a run belongs to', () => {
 });
 
 describe('a live end of a run stopped by a restart', () => {
-  it('marks its running nodes as stopped by the restart', () => {
+  it('marks the nodes its record leaves out as stopped by the restart', async () => {
     setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'a', status: 'running' }] })]);
-    mocks.apiGet.mockReturnValue(new Promise(() => {}));
+    mocks.apiGet.mockResolvedValue({ run_id: 'r1', status: 'interrupted', node_statuses: [], execution_plan: [] });
     send('queue_finish', { run_id: 'r1', status: 'interrupted' });
-    expect(getRuns()[0]).toMatchObject({
-      status: 'cancelled', node_statuses: [{ node_id: 'a', status: 'skipped', skip_reason: 'interrupted' }],
+    expect(getRuns()[0].status).toBe('cancelled');
+    await vi.waitFor(() => expect(getRuns()[0].node_statuses).toEqual([
+      expect.objectContaining({ node_id: 'a', status: 'skipped', skip_reason: 'interrupted' }),
+    ]));
+  });
+});
+
+describe('the end of a run', () => {
+  it('does not guess how the steps ended before its record is read', async () => {
+    setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'a', status: 'running' }, { node_id: 'b', status: 'running' }] })]);
+    mocks.apiGet.mockResolvedValue({
+      run_id: 'r1', status: 'failed', node_statuses: [{ node_id: 'a', status: 'completed' }, { node_id: 'b', status: 'failed', error: 'bad' }],
     });
+    send('queue_error', { run_id: 'r1', error: 'Workflow failed' });
+    expect(getRuns()[0]).toMatchObject({ status: 'error', node_statuses: [{ status: 'running' }, { status: 'running' }] });
+    expect(mocks.apiGet).not.toHaveBeenCalled();
+    send('queue_finish', { run_id: 'r1', status: 'failed' });
+    await vi.waitFor(() => expect(getRuns()[0].node_statuses).toMatchObject([{ status: 'completed' }, { status: 'error', error: 'bad' }]));
+    expect(mocks.apiGet).toHaveBeenCalledExactlyOnceWith('/api/runs/r1');
+  });
+
+  it('keeps the end its events told when the engine forgot the run at once', async () => {
+    setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'a', status: 'running' }] })]);
+    mocks.apiGet.mockRejectedValue(notFound('r1'));
+    send('queue_finish', { run_id: 'r1', status: 'completed', timestamp: '2026-11-20T10:00:00.000Z' });
+    await vi.waitFor(() => expect(getRuns()[0].node_statuses[0].status).toBe('skipped'));
+    expect(getRuns()[0]).toMatchObject({ status: 'completed', end_time: '2026-11-20T10:00:00.000Z' });
+  });
+
+  it('shows a run another client cancelled as cancelled, with a step still at work stopping', () => {
+    setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'a', status: 'running' }] }), record({ run_id: 'waiting', status: 'pending' })]);
+    send('queue_cancel', { run_id: 'r1' });
+    send('queue_cancel', { run_id: 'waiting' });
+    send('queue_cancel', { run_id: 'unknown' });
+    expect(getRuns().map(run => [run.run_id, run.status])).toEqual([['r1', 'cancelled'], ['waiting', 'cancelled']]);
+    expect(getRuns()[0].node_statuses).toEqual([{ node_id: 'a', status: 'running' }]);
+  });
+});
+
+describe('a step inside another one', () => {
+  it('leaves a node of the canvas with the same id alone, and tells the subgraph node which one failed', () => {
+    setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'math', status: 'completed' }] })]);
+    send('node_start', { run_id: 'r1', node_id: 'sub', scope: 'outer' });
+    send('node_start', { run_id: 'r1', node_id: 'math', scope: 'subgraph', scoped_id: 'sub/math', subgraph_path: 'sub' });
+    send('node_error', { run_id: 'r1', node_id: 'math', error: 'no', scope: 'subgraph', scoped_id: 'sub/math', subgraph_path: 'sub' });
+    expect(getRuns()[0].node_statuses).toMatchObject([
+      { node_id: 'math', status: 'completed' },
+      { node_id: 'sub', status: 'running', failed_inside: { node_id: 'math', path: ['sub'] } },
+    ]);
+  });
+
+  it('paints a step of a loop body with its latest pass', () => {
+    setRuns([record({ run_id: 'r1' })]);
+    for (const type of ['node_start', 'node_complete', 'node_start']) {
+      send(type, { run_id: 'r1', node_id: 'align', scope: 'loop_body', scoped_id: 'loop@0003/align' });
+    }
+    expect(getRuns()[0].node_statuses).toMatchObject([{ node_id: 'align', status: 'running' }]);
   });
 });
 

@@ -121,6 +121,8 @@ interface RunState {
   nodeTypes: Map<string, string>;
   failedNodeId?: string;
   error?: string;
+  /** The last failure inside a subgraph node, which may yet be handled there. */
+  inside?: { host: string; error: string };
   /** The run was seen before it ended, so its outcome is news. */
   tracked: boolean;
   /** This editor submitted or cancelled the run itself, so it is own whatever else is known. */
@@ -200,14 +202,12 @@ function shorten(text: string): string {
 }
 
 /**
- * The node on the top level of the workflow that holds the event's node, for
- * an event from inside a subgraph; null for a top-level node. Inner nodes are
- * numbered and named within their subgraph, so only the host is on the canvas.
+ * Whether the event is about a step of the run's own graph. A step inside a
+ * subgraph, a loop or a try/catch belongs to the step that holds it: its
+ * failure may be handled there, and is the holder's own if it is not.
  */
-function subgraphHost(payload: Payload): string | null {
-  const path = payload.subgraph_path;
-  if (typeof path !== 'string' || !path) return null;
-  return path.split('.')[0] || null;
+function isOwnStep(payload: Payload): boolean {
+  return (payload.scope ?? 'outer') === 'outer' && !payload.subgraph_path;
 }
 
 export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
@@ -466,9 +466,9 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
         case 'node_start': {
           const state = stateOf(runId, true);
           start(state);
-          // A node inside a subgraph is one step of its host node, which is
-          // the step the progress counts; its own "1/2" is of the subgraph.
-          if (subgraphHost(payload)) {
+          // The progress counts the run's own steps; an inner step's "1/2" is
+          // of the graph it is in.
+          if (!isOwnStep(payload)) {
             armTimer(state);
             return;
           }
@@ -488,8 +488,14 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
           const state = stateOf(runId, true);
           // The first failure is the cause; later ones follow from it.
           if (state.failedNodeId || typeof payload.node_id !== 'string') return;
-          state.failedNodeId = subgraphHost(payload) ?? payload.node_id;
-          if (typeof payload.error === 'string' && payload.error) state.error = payload.error;
+          const error = typeof payload.error === 'string' ? payload.error : '';
+          if (!isOwnStep(payload)) {
+            // Kept for the subgraph node: if it fails too, this is why.
+            state.inside = { host: String(payload.subgraph_path ?? '').split('.')[0], error };
+            return;
+          }
+          state.failedNodeId = payload.node_id;
+          state.error = (state.inside?.host === payload.node_id && state.inside.error) || error || state.error;
           return;
         }
         case 'queue_error': {
@@ -509,7 +515,6 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
           else finish(state, 'cancelled');
           return;
         }
-        case 'queue_interrupt':
         case 'queue_cancel':
           finish(stateOf(runId, false), 'cancelled');
           return;

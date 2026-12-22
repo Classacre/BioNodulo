@@ -101,7 +101,7 @@ export function useWorkflow() {
   });
   const { queue } = cloud;
   const isCurrentOwner = useCallback(() => !editorMode || queue.alive(), [editorMode, queue]);
-  const { validation, resolveReport, validate, resolve, clearResolveReport, reset } = useWorkflowValidation(isCurrentOwner);
+  const { resolveReport, validate, resolve, clearResolveReport, reset } = useWorkflowValidation(isCurrentOwner);
   resetValidation.current = reset;
   useCloudSaveNotices(cloud.saveStates, cloud.masked ? undefined : workflows[activeIndex]?.id, {
     retry: cloud.retryCloudSave, loadLatest: cloud.loadLatest, saveAsCopy: cloud.saveAsCopy,
@@ -417,10 +417,12 @@ export function useWorkflow() {
 
   /** Tab `id` shows the other window's version: what it held is one Undo away, and the tab's open room gets it. */
   const showOtherWindowsVersion = useCallback((id: string, theirs: OpenWorkflow) => {
-    workflowDocuments.contentReplaced(id, current.current.find(wf => wf.id === id));
+    const mine = current.current.find(wf => wf.id === id);
+    workflowDocuments.contentReplaced(id, mine);
     workflowDocuments.markSaved(id, workflowSaveKey(theirs));
     setWorkflows(prev => prev.map(wf => (wf.id === id ? theirs : wf)));
     if (getDefaultStore().get(collabRoomIdAtom) === id) collabRoom.current?.replaceWorkflow(theirs);
+    if (mine) void import('../../features/workflow/frameReplaced').then(({ frameIfRebuilt }) => frameIfRebuilt(mine, theirs)).catch(() => {});
   }, []);
 
   /** A local tab whose workflow another window stored a newer version of takes that version; false when there is none to take. */
@@ -492,6 +494,9 @@ export function useWorkflow() {
       persist: editorMode ? persistForRun : async target => ({ id: await persistRunOnCloudTarget(
         target, cloudWriteContext(accountId, teamId), runTargetsKey) }),
       currentRevision: editorMode ? revisionForRun : undefined,
+      // On the desktop the tab is not the row: the next run finds the row
+      // gone, forgets it and stores a new one (persistRunOnCloudTarget).
+      deletedMessageKey: editorMode ? undefined : 'cloudSave.runTargetDeletedMessage',
     }).catch(noteGone);
   }, [editorMode, queue, persistForRun, revisionForRun, accountId, teamId, runTargetsKey]);
 
@@ -520,7 +525,6 @@ export function useWorkflow() {
     activeIndex: masked ? 0 : activeIndex,
     activeWorkflow,
     dirtyIds, markSaved, tabSaves, saveStateOf,
-    validation: masked ? { valid: true, errors: [] } : validation,
     setWorkflow, updateWorkflow, editWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex,
     isCloudRow: queue.isServerBacked.bind(queue),

@@ -321,6 +321,22 @@ describe('useWorkflow cloud submission', () => {
     expect(submittedRows()).toEqual(['cloud-2']);
   });
 
+  it('says that the cloud copy was deleted while the run was on its way, and stores a new one for the next run', async () => {
+    const { result } = renderHook(() => useWorkflow(), { wrapper: desktopWrapper() });
+    websiteMocks.submitCloudRun.mockImplementationOnce(async (id: string) => {
+      website.rows.delete(id);
+      throw new CloudRunSubmissionError('Not found', false, id, 404);
+    });
+    await expect(act(async () => {
+      await result.current.submitRun(workflow, { forceCloud: true });
+    })).rejects.toThrow('The cloud copy of this workflow was deleted, so it did not run. Run on Cloud again to store a new copy and run it.');
+
+    await runOnCloud(result);
+
+    expect([...website.rows.keys()]).toEqual(['cloud-2']);
+    expect(submittedRows().at(-1)).toBe('cloud-2');
+  });
+
   it('does not submit when workflow persistence fails', async () => {
     const persistenceError = new Error('workflow persistence failed');
     websiteMocks.createCloudWorkflowRow.mockRejectedValueOnce(persistenceError);
