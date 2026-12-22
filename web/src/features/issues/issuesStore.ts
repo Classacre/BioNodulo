@@ -1,10 +1,10 @@
 // Everything that would stop a run of the open workflow, or stopped its last
 // one, as one list. Five sources feed it: the graph checks (an input nothing
-// fills), the engine's own check of the workflow, the dependency report (tools this computer lacks), the host check
-// (programs the app itself needs) and the newest run of the workflow (the
-// nodes that failed). The Issues panel lists it, the canvas marks the nodes
-// and ports it names, the rail and the Run button count it, and the run gate
-// reads it before a run is sent. Texts are keys and values, so a row follows
+// fills), the engine's own check of the workflow, the dependency report (tools
+// this computer lacks), the host check (programs the app itself needs) and the
+// newest run of the workflow (the nodes that failed). The Issues panel lists
+// it, the canvas marks the nodes and ports it names, the rail and the Run
+// button count it, and the run gate reads it before a run is sent. Texts are keys and values, so a row follows
 // the language; only what a tool or a run said is shown as it came.
 
 import { useEffect, useLayoutEffect, useRef } from 'react';

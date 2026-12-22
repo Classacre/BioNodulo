@@ -79,7 +79,10 @@ type Ids = Record<'str' | 'up' | 'dbg', string>;
 
 function socketControl(editorHost: EditorHost) {
   let socket: WebSocketRoute | null = null;
-  editorHost.beforeLoad(page => page.routeWebSocket(url => url.pathname.startsWith('/ws'), ws => { socket = ws; }));
+  editorHost.beforeLoad(page => page.routeWebSocket(url => url.pathname.startsWith('/ws'), ws => {
+    socket = ws;
+    ws.send(editorHost.snapshot());
+  }));
   return {
     send(frames: Array<{ type: string; data: Record<string, unknown> }>) {
       if (!socket) throw new Error('the editor has not opened its socket');

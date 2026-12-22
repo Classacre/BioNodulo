@@ -121,8 +121,11 @@ export async function readRun(runId: string, { cleared = false } = {}): Promise<
     // nothing about the run; the next snapshot asks again.
     if (!(err instanceof ApiError) || err.status !== 404) return;
     missedLines.delete(runId);
-    if (storedRunOf(runId)) {
-      applyStoredRun(runId, {}, 'cancelled', { outcome: 'gone', at: new Date().toISOString() });
+    const run = storedRunOf(runId);
+    if (run) {
+      // An end its events told stays; only a run without one is closed here.
+      const now = new Date().toISOString();
+      applyStoredRun(runId, {}, isActiveRun(run) ? 'cancelled' : run.status, { outcome: 'gone', at: isActiveRun(run) ? now : run.end_time ?? now });
     }
     runFeedback.onCleared([runId]);
     return;

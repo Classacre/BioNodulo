@@ -1365,7 +1365,7 @@ const es = {
       maxConcurrentRuns: 'Máximo de ejecuciones simultáneas',
       maxConcurrentRunsDescription: 'Cuántas ejecuciones trabajan a la vez. Las demás esperan su turno en la cola.',
       runRetention: 'Ejecuciones terminadas que se conservan',
-      runRetentionDescription: 'Cuántas ejecuciones terminadas y sus registros se guardan en el disco. 0 las conserva todas. La primera vez que se eliminan ejecuciones antiguas, antes se hace una copia de la lista de ejecuciones.',
+      runRetentionDescription: 'Cuántas ejecuciones terminadas quedan en el historial. 0 las conserva todas. Las más antiguas salen de él para siempre y sus carpetas de resultados siguen en el disco; antes de la primera eliminación se hace una copia del historial.',
       contentHashing: 'Huella de caché',
       contentHashingDescription: 'Cómo se identifican los archivos de entrada para la caché de resultados',
       contentHashingFast: 'Rápida (tamaño + fecha de modificación)',

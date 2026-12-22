@@ -376,7 +376,8 @@ test.describe('Issues', () => {
     await page.getByRole('button', { name: 'Run options' }).click();
     await page.getByRole('menuitem', { name: /Run selected/ }).click();
     await expect.poll(() => posted.count).toBe(1);
-    expect(checked.at(-1)).toEqual([ids.dbg]);
+    // The check of the whole workflow two seconds after it was opened can come later than this one.
+    expect(checked).toContainEqual([ids.dbg]);
     await expect(page.locator('.island')).not.toContainText('Validation failed');
   });
 

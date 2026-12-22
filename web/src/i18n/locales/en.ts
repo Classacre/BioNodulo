@@ -730,7 +730,7 @@ const en = {
       maxConcurrentRuns: 'Maximum concurrent runs',
       maxConcurrentRunsDescription: 'How many runs work at the same time. The others wait their turn in the queue.',
       runRetention: 'Finished runs to keep',
-      runRetentionDescription: 'How many finished runs and their logs stay on disk. 0 keeps all. The run list is backed up before the first older runs are removed.',
+      runRetentionDescription: 'How many finished runs stay in the history. 0 keeps all. Older ones leave it for good, their output folders stay on disk; the history is backed up before the first removal.',
       contentHashing: 'Cache fingerprint',
       contentHashingDescription: 'How input files are fingerprinted for the result cache',
       contentHashingFast: 'Fast (size + modified time)',

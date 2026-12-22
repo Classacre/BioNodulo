@@ -235,6 +235,14 @@ describe('the end of a run', () => {
     expect(mocks.apiGet).toHaveBeenCalledExactlyOnceWith('/api/runs/r1');
   });
 
+  it('keeps the end its events told when the engine forgot the run at once', async () => {
+    setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'a', status: 'running' }] })]);
+    mocks.apiGet.mockRejectedValue(notFound('r1'));
+    send('queue_finish', { run_id: 'r1', status: 'completed', timestamp: '2026-11-20T10:00:00.000Z' });
+    await vi.waitFor(() => expect(getRuns()[0].node_statuses[0].status).toBe('skipped'));
+    expect(getRuns()[0]).toMatchObject({ status: 'completed', end_time: '2026-11-20T10:00:00.000Z' });
+  });
+
   it('shows a run another client cancelled as cancelled, with a step still at work stopping', () => {
     setRuns([record({ run_id: 'r1', node_statuses: [{ node_id: 'a', status: 'running' }] }), record({ run_id: 'waiting', status: 'pending' })]);
     send('queue_cancel', { run_id: 'r1' });
