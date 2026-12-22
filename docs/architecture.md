@@ -1246,7 +1246,11 @@ either.
 A merge that finds an entry changed on both sides, differently, asks "keep
 mine" or "keep theirs" for those entries; everything else is combined without
 a question. A question that is closed leaves the tab unbound and the room
-untouched, and is asked again when the tab comes back on screen.
+untouched, and is asked again when the tab comes back on screen. From the
+moment a question is asked until it is answered the tab is beside its room,
+not in it: the save queue does not count it among the people who save the
+room's content to one row (`CollabLayer`, `liveRoomId`), so a save made from
+the room meanwhile is a conflict for the tab, like any change from elsewhere.
 
 How "newer" is known. In a cloud room a team member writes a **stamp** into
 the room, `meta.saved = { revision, content }`, whenever a save of theirs is
@@ -1254,9 +1258,14 @@ confirmed while their tab is bound to the room (`CollabLayer`): the row's
 revision and the `roomContentId` of the saved content. What a bound tab saves
 is a state of its room, so the room is that revision or that revision plus
 later edits: a room whose content has the stamp's id is exactly that saved
-revision, any other content is edits made since. The revision a tab already
-had when it bound stamps the room only while the room holds exactly that
-content, since the tab may have just taken a room that is not that revision.
+revision, any other content is edits made since. Two kinds of revision stamp
+the room only while the room holds exactly the content the row holds there.
+The revision a tab already had when it bound, since the tab may have just
+taken a room that is not that revision. And a revision the save queue read
+from the row and moved the tab onto after a refused save or on leaving a
+session (`DocumentBaseline.rebased`): nothing of the tab is confirmed at it,
+it may be a save from outside the room, and the tab's own save that follows
+stamps the room once it is confirmed.
 Revisions are compared as instants. The stamp is
 ordinary room data: the Worker and the website know nothing of it, and a room
 written by an editor that sets none takes the "no stamp" rows. On the app's

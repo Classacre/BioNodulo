@@ -53,7 +53,11 @@ export interface RoomHost {
   /** The tab's content is about to be replaced: what it holds becomes an undo step. */
   beforeReplace: () => void;
   ask: (question: RoomQuestion) => Promise<RoomAnswer>;
-  /** A question was closed without an answer (true), or no question waits any more (false). */
+  /**
+   * A question waits for an answer (true): from the moment it is asked, and
+   * on after it was closed without one. Or none waits any more (false). While
+   * one waits the tab goes on beside the room, not in it.
+   */
   onUnanswered?: (waiting: boolean) => void;
   /** Opens this content as a workflow of its own, in a tab that does not come on screen. */
   keepCopy: (workflow: Workflow, of: 'mine' | 'session') => void;
@@ -264,6 +268,10 @@ export class RoomSync {
   private async ask(question: RoomQuestion): Promise<RoomAnswer> {
     this.state = 'asking';
     this.questionOpen = true;
+    // Said when the question opens, not when it is closed: whoever treats the
+    // tab as part of its room stops doing so before anyone in the room can
+    // save something the tab does not hold.
+    this.host.onUnanswered?.(true);
     try {
       const answer = await this.host.ask(question);
       this.host.onUnanswered?.(!answer);

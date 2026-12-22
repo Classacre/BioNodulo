@@ -309,7 +309,7 @@ describe('what the save queue is told about a live cloud room', () => {
     expect(told(props)).toBeNull();
   });
 
-  it('names nothing while the tab\'s first sync waits for an answer the person put off, and the workflow once it is answered', async () => {
+  it('names nothing from the moment the tab\'s first sync asks its question, also once the person put it off, and the workflow once it is answered', async () => {
     const { tab, props } = shell();
     workflowDocuments.markSaved('wf', workflowSaveKey(tab.current), '2026-11-27T09:00:00.000Z');
     // A room without a stamp that holds something else, and someone in it: the person is asked.
@@ -321,7 +321,11 @@ describe('what the save queue is told about a live cloud room', () => {
     render(<CollabLayer {...props} />);
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
     await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
-    expect(told(props)).toBe('wf');
+    // The room was named while it was connecting; with the question open the
+    // tab is beside it, so a save made from the room meanwhile is not the tab's.
+    expect(vi.mocked(props.setSharedWorkflow).mock.calls.map(([id]) => id)).toContain('wf');
+    expect(store.get(collabUnansweredAtom)).toEqual(['wf']);
+    expect(told(props)).toBeNull();
 
     // Closed without an answer: the tab goes on beside the room.
     await act(async () => { resolveDialog(getDialogSnapshot()[0].id, null); });
