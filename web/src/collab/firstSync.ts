@@ -60,22 +60,29 @@ export interface FirstSyncFacts {
 /**
  * The decision, by role.
  *
- * Everyone: an empty room takes the tab; equal content binds; a viewer takes
- * the room; an empty tab never replaces a room.
+ * Everyone: equal content binds; a viewer takes the room and writes nothing;
+ * an empty tab never replaces a room.
+ *
+ * That someone else is in a room says the room is in use. It does not say the
+ * room is newer than a tab: a guest who reopened last week's link is in last
+ * week's room. So presence never decides which side wins, only whether a tab
+ * may be written into the room without a question.
  *
  * A team member compares the room's stamp with the tab's row revision:
- * - the room is a saved revision older than the tab's: the row moved on
- *   without the room (a session that ended, work saved since), the room takes
- *   the tab;
- * - the room is at the tab's revision or a later one: the room is newer;
- * - the room holds edits that were never saved, on top of a revision older
- *   than the tab's: with others in it the live session wins, with nobody in
- *   it the person is asked;
- * - no stamp (a room written by an editor that sets none): with others in it
- *   the room is live and wins, with nobody in it it is abandoned and the row
- *   wins.
- * "The room is newer" means: a tab without work of its own takes the room, a
- * tab with unsaved work has that work applied onto the room.
+ * 1. the stamp is at the tab's revision or a later one: the room is that
+ *    revision plus what was done since, the newer side. A tab without work of
+ *    its own takes the room, a tab with unsaved work has that work applied
+ *    onto the room;
+ * 2. the stamp is older and the room holds exactly the stamped content: the
+ *    row moved on without the room (a session that ended, work saved since).
+ *    The room takes the tab;
+ * 3. anything else (no stamp, or edits that were never saved on top of an
+ *    older revision): nothing shows the room to be newer than the row. With
+ *    others in the room the person is asked, whether the tab holds unsaved
+ *    work or not: taking the room would put content of unknown age over the
+ *    row, and applying the tab's unsaved work onto it would too, entry by
+ *    entry, since that work was made from the row. With nobody in the room an
+ *    unstamped room is abandoned and the row wins, and a stamped one asks.
  *
  * A guest of a cloud room has no row. A room that is exactly a saved revision,
  * with nobody in it, and differs from what the invitation just handed over is
@@ -84,23 +91,37 @@ export interface FirstSyncFacts {
  * On the app's own backend there are no revisions. A tab that still holds what
  * it held when it last matched the room takes the room. A tab changed since:
  * the host's own replaces a room nobody is in; otherwise the person is asked.
+ *
+ * An empty room is filled by the tab only when nobody else is in it. With
+ * someone in it, it is being filled by them, was emptied by them, or has not
+ * arrived here yet: a tab written into it would be a write concurrent with
+ * theirs, entry against entry, and emptying a tab that holds work because
+ * someone is there would take presence for newer the other way round. A guest
+ * whose tab holds nothing of their own takes it; everyone else is asked. A
+ * team member reads the stamp first, as in a room with content: a room that
+ * was emptied and saved at the tab's revision or later is the newer side.
  */
 export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
-  if (facts.roomEmpty) return facts.tabBlank || !facts.canWrite ? 'bind' : 'push';
+  const takeRoom = (): FirstSyncOutcome => (!facts.tabChanged ? 'adopt' : facts.hasBase ? 'merge' : 'askSession');
+  // The stamp of a room a team member can compare with a row: at the tab's revision or later, or older.
+  const stamp = facts.role === 'cloudMember' && facts.tabRevision !== undefined ? facts.stamp : null;
+  const roomIsNewer = stamp !== null && Date.parse(stamp.revision) >= Date.parse(facts.tabRevision as string);
+  if (facts.roomEmpty) {
+    if (facts.tabBlank || !facts.canWrite) return 'bind';
+    if (roomIsNewer) return takeRoom();
+    if (facts.others === 0) return 'push';
+    const guest = facts.role === 'cloudGuest' || facts.role === 'localGuest';
+    return guest && !facts.tabChanged ? 'adopt' : 'askSession';
+  }
   if (facts.roomContent === facts.tabContent) return 'bind';
   if (!facts.canWrite) return 'adopt';
-  const takeRoom = (): FirstSyncOutcome => (!facts.tabChanged ? 'adopt' : facts.hasBase ? 'merge' : 'askSession');
   switch (facts.role) {
-    case 'cloudMember': {
-      const stamp = facts.tabRevision === undefined ? null : facts.stamp;
-      if (!stamp) {
-        if (facts.others > 0) return takeRoom();
-        return facts.tabBlank ? 'adopt' : 'push';
-      }
-      if (Date.parse(stamp.revision) >= Date.parse(facts.tabRevision as string)) return takeRoom();
-      if (stamp.content === facts.roomContent) return facts.tabBlank ? 'askSaved' : 'push';
-      return facts.others > 0 ? takeRoom() : 'askSaved';
-    }
+    case 'cloudMember':
+      if (roomIsNewer) return takeRoom();
+      if (stamp?.content === facts.roomContent) return facts.tabBlank ? 'askSaved' : 'push';
+      if (facts.others > 0) return facts.tabBlank ? takeRoom() : 'askSession';
+      if (stamp) return 'askSaved';
+      return facts.tabBlank ? 'adopt' : 'push';
     case 'cloudGuest':
       if (facts.others === 0 && facts.stamp?.content === facts.roomContent && !facts.tabBlank) return 'push';
       return facts.tabBlank ? 'adopt' : takeRoom();
@@ -116,7 +137,9 @@ export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
  * What the person is asked when nothing says which side is newer.
  * - saved: the room holds changes that were never saved, the workflow was
  *   saved elsewhere since, and nobody is in the room.
- * - session: the tab was changed outside the room, and the room may be in use.
+ * - session: the tab holds work the room is not known to hold (changed
+ *   outside the room, or saved since the room was last known to be saved),
+ *   and the room may be in use.
  * - overlap: the same entries were changed here and in the room.
  */
 export type RoomQuestion =
