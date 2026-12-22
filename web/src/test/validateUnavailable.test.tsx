@@ -6,7 +6,7 @@ import '../i18n';
 import { ApiError } from '../api/client';
 import { submitWorkflowRun, type RunSubmissionHost } from '../features/runs/runSubmission';
 import { refusalText } from '../features/runs/runRefusal';
-import { engineIssuesAtom, issueSourcesAtom, issuesAtom, issuesForNodeAtomFamily, recheckGraph } from '../features/issues/issuesStore';
+import { engineIssuesAtom, issueSourcesAtom, issuesAtom, issuesForNodeAtomFamily, recheckGraph, runIssues } from '../features/issues/issuesStore';
 import { useWorkflowValidation, type WorkflowValidation } from '../hooks/workflow/useWorkflowValidation';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
@@ -184,5 +184,29 @@ describe('a run the engine refuses', () => {
     ['500', new ApiError('HTTP 500 Server Error', 500, 'Server Error', null), 'HTTP 500 Server Error'],
   ])('reads a %s answer', (_name, err, text) => {
     expect(refusalText(err)).toBe(text);
+  });
+});
+
+describe('a run that failed inside a subgraph', () => {
+  const inner = { id: 'math', type: 'align', position: [0, 0], params: {} };
+  const host = { id: 'sub', type: 'subgraph', position: [0, 0], params: { workflow: { nodes: [inner], edges: [] } } };
+  const nested = { ...workflow, nodes: [host] } as unknown as Workflow;
+  const failed = (failed_inside?: { node_id: string; path: string[] }) => ({
+    run_id: 'r1', status: 'error', workflow_name: 'Calc', node_outputs: {}, execution_plan: [], previews: {}, artifacts: {},
+    node_statuses: [{ node_id: 'sub', status: 'error', error: 'boom', failed_inside }],
+  }) as RunRecord;
+
+  it('is listed at the step that failed there, so that Locate finds it', () => {
+    expect(runIssues(failed({ node_id: 'math', path: ['sub'] }), nested, objectInfo)).toMatchObject([
+      { id: 'run:r1:sub', nodeId: 'math', path: ['sub'], title: 'Align reads' },
+    ]);
+  });
+
+  it('is listed at the subgraph node when the step is not known, or no longer there', () => {
+    for (const run of [failed(), failed({ node_id: 'deleted', path: ['sub'] })]) {
+      const [issue] = runIssues(run, nested, objectInfo);
+      expect(issue).toMatchObject({ nodeId: 'sub' });
+      expect(issue.path).toBeUndefined();
+    }
   });
 });
