@@ -69,6 +69,9 @@ class ToolContext:
         self.settings = settings
         self.settings_manager = settings_manager
         self.run_queue = run_queue
+        # Every secret hidden from the model this turn, also one the draft has replaced since: a value read
+        # before that is written back with the masks it had then.
+        self.hidden_secrets: set[str] = set()
 
     def has_unapplied_changes(self) -> bool:
         """Whether this turn's graph tools drafted something the user has not applied."""
@@ -320,11 +323,15 @@ def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -
 
 
 def _as_the_model_reads(value: Any, ctx: ToolContext) -> Any:
-    masked = _mask_secrets(value, keep_empty=True)
-    secrets = _secret_values(ctx.applied_workflow)
+    return _hide_workflow_secrets(_mask_secrets(value, keep_empty=True), ctx)
+
+
+def _hide_workflow_secrets(masked: Any, ctx: ToolContext) -> Any:
+    """``masked`` with the secrets the open workflow holds, or held this turn, hidden wherever it quotes them."""
+    ctx.hidden_secrets |= _secret_values(ctx.applied_workflow)
     if ctx.workflow != ctx.applied_workflow:
-        secrets |= _secret_values(ctx.workflow)
-    return _hide_values(masked, secrets) if secrets else masked
+        ctx.hidden_secrets |= _secret_values(ctx.workflow)
+    return _hide_values(masked, ctx.hidden_secrets) if ctx.hidden_secrets else masked
 
 
 def _mask_secrets(value: Any, *, keep_empty: bool = False) -> Any:
@@ -726,33 +733,40 @@ def _update_node(
 def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """The values to store for the parameters the model wrote, and the names of those it must not change like this.
 
-    The model reads secrets masked: a mask it writes back keeps the person's
-    value. Where it changed the text around a mask, the credential's place in
+    The model reads secrets masked: a value it writes back exactly as it read
+    it keeps the person's value. A changed value that still holds a mask is
+    restored where each mask is certain to stand for one stored credential.
+    Where the model changed the text around a mask, the credential's place in
     the new text is not known, and storing the mask would overwrite it.
     """
     current = node.get("params") or {}
+    masked = [name for name, value in params.items() if name in current and _masked_lines(value)]
+    written = restore_masked({name: value for name, value in params.items() if name not in masked}, current)
+    if not masked:
+        return written, []
+    by_the_rules = _mask_secrets({"type": node.get("type"), "params": current}, keep_empty=True)
+    read = _hide_workflow_secrets(by_the_rules, ctx)["params"]
     refused: list[str] = []
-    suspect: list[str] = []
-    for name, value in params.items():
+    for name in masked:
+        value, stored = params[name], current[name]
+        if value == read[name]:
+            written[name] = stored
+            continue
         try:
-            restore_masked({name: value}, current)
+            restored = restore_masked({name: value}, current)[name]
         except UnknownMaskError:
-            suspect.append(name)
-    written = restore_masked({name: value for name, value in params.items() if name not in suspect}, current)
-    suspect += [
-        name for name in written
-        if _masked_lines(written[name]) - _masked_lines(current.get(name)) or _lacks_a_member(written[name], params[name])
-    ]
-    if suspect:
-        # Masks more than restore_masked knows: a secret of another parameter is hidden wherever it is quoted.
-        read = _as_the_model_reads({"type": node.get("type"), "params": current}, ctx)["params"]
-        for name in suspect:
-            if name not in current or read[name] == current[name]:
-                continue
-            if params[name] == read[name]:
-                written[name] = current[name]
-            else:
-                refused.append(name)
+            refused.append(name)
+            continue
+        if read[name] != stored and (
+            # A secret kept elsewhere is hidden where this value quotes it. restore_masked does not know of that
+            # mask, and would take two entries for different ones that the model reads alike.
+            read[name] != by_the_rules["params"][name]
+            or _masked_lines(restored) - _masked_lines(stored)
+            or _lacks_a_member(restored, value)
+        ):
+            refused.append(name)
+        else:
+            written[name] = restored
     return written, refused
 
 

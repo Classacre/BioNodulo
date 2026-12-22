@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import random
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +26,7 @@ from bionodulo.core.credentials import (
     redact_value_tree,
     restore_masked,
 )
+from tests.support.timing import assert_scales_linearly
 
 URL_PASSWORD = "URLPASS-0123456789"
 URL_KEY = "URLQUERY-0123456789"
@@ -274,13 +274,30 @@ def test_a_code_reference_is_masked_where_it_stands_and_not_hidden_elsewhere() -
 
 
 def test_masking_a_long_script_takes_no_longer_than_its_length_asks() -> None:
-    script = "\n".join(f"password = tiger-{i:06d}\nx{i} = compute({i}, 'sample_{i}')" for i in range(4_000))
-    ctx = _context(_workflow(script=script))
-    started = time.perf_counter()
-    read = json.dumps(tool_result_for_model("get_run_status", {"error": "tiger-003999 refused"}, ctx))
-    assert "tiger" not in read
-    # A character diff of the two texts takes minutes.
-    assert time.perf_counter() - started < 10
+    def context_of(lines: int) -> ToolContext:
+        script = "\n".join(f"password = tiger-{i:06d}\nx{i} = compute({i}, 'sample_{i}')" for i in range(lines))
+        return _context(_workflow(script=script))
+
+    # A character diff of the script and its masked text grows with the square of the length.
+    read = assert_scales_linearly(
+        lambda ctx: tool_result_for_model("get_run_status", {"error": "tiger-003999 refused"}, ctx),
+        context_of, large=4_000,
+    )
+    assert read == {"error": "*** refused"}
+
+
+def test_writing_to_a_long_list_takes_no_longer_than_its_length_asks() -> None:
+    def write_of(count: int) -> tuple[ToolContext, list[Any]]:
+        ctx = _context(_workflow(reads=[{"host": f"h{i}", "password": f"PW{i}-0123456789"} for i in range(count)]))
+        return ctx, _params(_read(ctx), "fetch")["reads"]
+
+    def append_and_remove(write: tuple[ToolContext, list[Any]]) -> tuple[str, str]:
+        ctx, read = write
+        removed = _write(ToolContext(workflow=ctx.workflow, workflow_id="wf-inline"), "fetch", reads=read[1:])
+        added = _write(ToolContext(workflow=ctx.workflow, workflow_id="wf-inline"), "fetch", reads=[*read, NEW_HOST])
+        return removed["status"], added["status"]
+
+    assert assert_scales_linearly(append_and_remove, write_of, large=1_600) == ("error", "ok")
 
 
 # What the model writes back
@@ -450,6 +467,18 @@ ENTRY_SHAPES = (
     lambda n, secret: {"name": "link", "value": f"https://h{n}.example.org/?token={secret}"},
     lambda n, secret: [f"h{n}", {"password": secret}],
 )
+# Nothing but the credential tells these entries apart.
+ALIKE_SHAPES = (
+    lambda n, secret: f"--key={secret}",
+    lambda n, secret: {"arg": secret, "n": 1},
+    lambda n, secret: {"name": "X-Auth", "value": secret},
+)
+QUOTED = "hunter2hunter2"
+
+
+def _credential(rng: random.Random, n: int) -> str:
+    """The entry's own credential, one that another parameter holds too, or asterisks the person typed."""
+    return rng.choice((f"sk-SECRET{n}-0123456789abcdef",) * 2 + (QUOTED, REDACTED))
 
 
 def _with_port(entry: Any) -> Any:
@@ -460,21 +489,37 @@ def _with_port(entry: Any) -> Any:
     return json.dumps(_with_port(json.loads(entry))) if entry.startswith("{") else f"{entry}&port=1"
 
 
+def _without_typed_asterisks(value: Any) -> Any:
+    """``value`` without the members that are asterisks: a mask that stands for nothing is left out, and no credential."""
+    if isinstance(value, dict):
+        return {name: _without_typed_asterisks(item) for name, item in value.items() if item != REDACTED}
+    return [_without_typed_asterisks(item) for item in value] if isinstance(value, list) else value
+
+
+@pytest.mark.parametrize("as_text", [False, True], ids=["list", "JSON text"])
 @pytest.mark.parametrize("seed", range(4))
-def test_no_random_edit_of_a_list_gives_an_entry_the_credential_of_another(seed: int) -> None:
+def test_no_random_edit_of_a_list_gives_an_entry_the_credential_of_another(seed: int, as_text: bool) -> None:
     rng = random.Random(seed)
     accepted = 0
-    for _ in range(400):
-        shapes = [rng.choice(ENTRY_SHAPES)] * 4 if rng.random() < 0.7 else rng.choices(ENTRY_SHAPES, k=4)
-        stored = [shape(n, f"SECRET{n}-0123456789") for n, shape in enumerate(shapes[:rng.randint(1, 4)])]
-        ctx = _context(_workflow(reads=stored))
+    for _ in range(300):
+        pool = rng.choice((ENTRY_SHAPES, ALIKE_SHAPES))
+        shapes = [rng.choice(pool)] * 4 if rng.random() < 0.7 else rng.choices(pool, k=4)
+        stored = [shape(n, _credential(rng, n)) for n, shape in enumerate(shapes[:rng.choice((1, 2, 2, 3, 4))])]
+        params = {"reads": json.dumps(stored) if as_text else stored, "password": QUOTED}
+        ctx = _context({"nodes": [{"id": "fetch", "type": "http_request", "params": params}], "edges": []})
         read = _params(_read(ctx), "fetch")["reads"]
+        read = json.loads(read) if as_text else read
+        assert "SECRET" not in json.dumps(read) and QUOTED not in json.dumps(read)
         # Each entry as the model writes it, with the value it had before.
         entries = list(zip(read, stored, strict=True))
-        for change in rng.choices(("remove", "reverse", "insert", "append", "duplicate", "edit"), k=rng.randint(1, 3)):
+        changes = ("remove", "remove", "remove", "reverse", "insert", "append", "duplicate", "swap", "edit")
+        for change in rng.choices(changes, k=rng.choice((1, 1, 2, 3))):
             place = rng.randrange(len(entries) + 1)
             if change == "reverse":
                 entries.reverse()
+            elif change == "swap" and len(entries) > 1:
+                first, second = rng.sample(range(len(entries)), 2)
+                entries[first], entries[second] = entries[second], entries[first]
             elif change in ("insert", "append"):
                 entries.insert(place if change == "insert" else len(entries), ("new", "new"))
             elif place < len(entries):
@@ -485,9 +530,11 @@ def test_no_random_edit_of_a_list_gives_an_entry_the_credential_of_another(seed:
         # Entries that read the same and changed places: nobody can tell, and the list stays as it was.
         expected = stored if written == read else [entry[1] for entry in entries]
         before = json.loads(json.dumps(ctx.workflow))
-        if _write(ctx, "fetch", reads=written)["status"] == "ok":
+        if _write(ctx, "fetch", reads=json.dumps(written) if as_text else written)["status"] == "ok":
             accepted += 1
-            assert _params(ctx.workflow, "fetch")["reads"] == expected, (stored, written)
+            kept = _params(ctx.workflow, "fetch")["reads"]
+            kept = json.loads(kept) if as_text else kept
+            assert _without_typed_asterisks(kept) == _without_typed_asterisks(expected), (stored, written)
         else:
             assert ctx.workflow == before and written != read
     assert accepted > 50
@@ -554,6 +601,44 @@ def test_a_list_masked_because_it_quotes_a_credential_kept_elsewhere_is_kept_or_
     assert _params(ctx.workflow, "fetch")["steps"] == steps
     assert _write(ctx, "fetch", steps=[*read, NEW_HOST])["status"] == "error"
     assert _params(ctx.workflow, "fetch")["steps"] == steps
+
+
+SHAPED_KEY = "sk-ABCDEFGHIJ0123456789abcd"
+ALIKE = {
+    "options": [f"--key={SHAPED_KEY}", f"--key={BODY_PASSWORD}"],
+    "objects": [{"arg": SHAPED_KEY, "n": 1}, {"arg": BODY_PASSWORD, "n": 1}],
+    "options, one typed": ["--key=***", f"--key={BODY_PASSWORD}"],
+    "objects, one typed": [{"arg": "***", "n": 1}, {"arg": BODY_PASSWORD, "n": 1}],
+    "objects, one with another credential": [{"arg": BODY_PASSWORD, "n": 1}, {"arg": "x", "password": "OTHER-0123456789"}],
+}
+
+
+@pytest.mark.parametrize("as_text", [False, True], ids=["list", "JSON text"])
+@pytest.mark.parametrize("stored", ALIKE.values(), ids=ALIKE)
+def test_entries_that_quote_a_credential_kept_elsewhere_are_kept_or_refused(stored: list[Any], as_text: bool) -> None:
+    ctx = _context(_workflow(x=json.dumps(stored) if as_text else stored, password=BODY_PASSWORD))
+    before = json.loads(json.dumps(ctx.workflow))
+    read = _params(_read(ctx), "fetch")["x"]
+    assert BODY_PASSWORD not in json.dumps(read) and SHAPED_KEY not in json.dumps(read)
+    entries = json.loads(read) if as_text else read
+    for changed in (entries[1:], entries[:1], [*entries, NEW_HOST]):
+        answer = _write(ctx, "fetch", x=json.dumps(changed) if as_text else changed, method="PUT")
+        assert answer["status"] == "error" and "'x'" in answer["error"]
+        assert ctx.workflow == before
+    assert _write(ctx, "fetch", x=read)["status"] == "ok"
+    assert ctx.workflow == before
+
+
+def test_a_list_read_before_the_quoted_credential_was_replaced_is_still_kept_or_refused() -> None:
+    stored = ALIKE["options"]
+    ctx = _context(_workflow(x=stored, password=""))
+    assert _write(ctx, "fetch", password=BODY_PASSWORD)["status"] == "ok"
+    read = _params(_read(ctx), "fetch")["x"]
+    assert read == ["--key=***", "--key=***"]
+    assert _write(ctx, "fetch", password="OTHER-0123456789")["status"] == "ok"
+    assert _write(ctx, "fetch", x=read[1:])["status"] == "error"
+    assert _write(ctx, "fetch", x=read)["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")["x"] == stored
 
 
 def test_asterisks_the_person_wrote_do_not_stop_an_edit() -> None:
