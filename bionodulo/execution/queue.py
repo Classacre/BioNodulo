@@ -146,12 +146,14 @@ def covering_checkpoint(
 ) -> dict[str, Any] | None:
     """The first of *candidates* a repeat of a run can resume from without losing a step, or None.
 
-    A resumed run executes the checkpoint's step, what depends on it and what
-    those read. It may leave out only steps that finished, by the statuses
-    *recorded* for the run that is repeated. A run that recorded nothing for a
-    step can only have finished it if the checkpoint was written after it. A
-    checkpoint the plan refuses (inside a loop body or a subgraph, outside the
-    targeted part, its file gone) is passed over.
+    A resumed run restores the checkpoint's step and executes what depends on it
+    and what those read. The steps it does not execute, the checkpoint's own
+    included, must have finished, by the statuses *recorded* for the run that is
+    repeated: a step can write its checkpoint and then fail its output check. A
+    step without a recorded status counts as finished only when it is the
+    checkpoint's own or one the checkpoint was written after. A checkpoint the
+    plan refuses (inside a loop body or a subgraph, outside the targeted part,
+    its file gone) is passed over.
 
     Reads the checkpoint files and may import node modules: call it off the
     event loop.
@@ -164,10 +166,11 @@ def covering_checkpoint(
         resumed = _plan_for_resume(registry, workflow, {**base, "resume_checkpoint": candidate})
         if resumed is None or resumed.resume is None:
             continue
-        behind = reachable({resumed.resume.node_id}, full.upstream_of) - {resumed.resume.node_id}
+        restored = resumed.resume.node_id
+        behind = reachable({restored}, full.upstream_of)
         if all(
             recorded[node_id] in FINISHED_NODE_STATUSES if node_id in recorded else node_id in behind
-            for node_id in set(full.nodes) - set(resumed.nodes)
+            for node_id in (set(full.nodes) - set(resumed.nodes)) | {restored}
         ):
             return dict(candidate)
     return None

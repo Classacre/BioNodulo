@@ -1,9 +1,10 @@
 """A run is resumed on its own only from a checkpoint that covers what has to run again.
 
 Retry of a failed run, and the start-up recovery with auto-resume, pick a
-checkpoint without asking anyone. A resumed run executes the checkpoint's
-step, what depends on it and what those read, so a checkpoint is good for that
-only when every step the resume would leave out has finished.
+checkpoint without asking anyone. A resumed run restores the checkpoint's step
+and executes what depends on it and what those read, so a checkpoint is good
+for that only when every step the resume does not execute, the checkpoint's own
+included, has finished.
 """
 
 from __future__ import annotations
@@ -199,6 +200,23 @@ async def test_a_step_that_failed_behind_the_checkpoint_still_resumes_and_so_doe
     assert second.status == "completed"
     assert second.resumed_from == "cp"
     assert second.called == {"align", "report"}
+
+
+@pytest.mark.asyncio
+async def test_a_checkpoint_step_that_failed_its_own_check_runs_again(queue: RunQueue) -> None:
+    workflow = _behind()
+    too_big = {"checkpoint_file": {"enabled": True, "min_size_bytes": 10**9}}
+    next(node for node in workflow["nodes"] if node["id"] == "cp")["ui"] = {"validation": {"outputs": too_big}}
+    original = await _submitted(queue, workflow, "orig")
+    assert (original.status, original.nodes["cp"]) == ("failed", "failed")
+    written = CheckpointManifest(queue.executor.workspace_dir).latest_for_run("orig")
+    assert written is not None and written["node_id"] == "cp"
+
+    retry = await _retried(queue, "orig", "r1")
+
+    assert retry.resumed_from is None
+    assert (retry.status, retry.nodes["cp"]) == ("failed", "failed")
+    assert retry.called.isdisjoint({"align", "report"})
 
 
 @pytest.mark.asyncio
