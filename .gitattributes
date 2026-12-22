@@ -1,13 +1,19 @@
-# The environment compiler hashes and parses canonical Pixi lock bytes.
+# The lock checks read and hash pixi.lock byte for byte.
 # Preserve LF on Windows checkouts as well as POSIX checkouts.
 pixi.lock text eol=lf
 # OCI audit receipts hash the generated catalog bytes across hosts.
 reports/oci-reference/*.json text eol=lf
-# The catalog compiler hashes editor metadata bytes across operating systems.
+# The website records the hashes of the generated node manifests, so every checkout
+# holds the same bytes.
 bionodulo/nodes/node_metadata.json text eol=lf
+bionodulo/nodes/node_index.json text eol=lf
+bionodulo/nodes/generated/*.json text eol=lf
 # Scientific receipt hashes cover exact bytes, including upstream whitespace.
 reports/run-receipts/** -text -whitespace
 tests/nodes/**/fixtures/** -text -whitespace
+# Vendored wrapper scripts are compared with the hashes of the pinned upstream files.
+bionodulo/nodes/builtin/wrapped_amplicon_trimming_family/assets/** text eol=lf
+bionodulo/nodes/builtin/wrapped_beacon_ucsc_family/assets/** text eol=lf
 # Template source receipts compare these exact public-source bytes.
 tests/fixtures/synthetic_biology_repressilator.xml -text -whitespace
 tests/fixtures/phylogenetics_cloud_tree.treefile -text -whitespace
