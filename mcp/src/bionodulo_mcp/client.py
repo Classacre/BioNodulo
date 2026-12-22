@@ -14,13 +14,14 @@ Desktop app: the local BioNodulo backend, found by config.DesktopLocator.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from .auth import USER_AGENT
 from .config import is_loopback_url
 
-_REDIRECTS = frozenset({301, 302, 303, 307, 308})
+_FOUND = 302
 
 
 class ApiError(RuntimeError):
@@ -60,13 +61,23 @@ class CloudClient:
         return self._handle(resp, method, path, envelope=envelope)
 
     async def redirect_target(self, path: str, *, params: dict[str, Any] | None = None) -> str:
-        """The Location a GET answers with (a short-lived link the route mints), not what it points to."""
+        """The Location a GET answers with (a short-lived link the route mints), not what it points to.
+
+        A redirect of the API itself (bionodulo.com to www.bionodulo.com, http
+        to https) is no such link.
+        """
         resp = await self._send("GET", path, params=params)
         location = resp.headers.get("location")
-        if resp.status_code in _REDIRECTS and location:
+        if resp.status_code == _FOUND and location and not self._is_api_address(location, path):
             return location
         self._handle(resp, "GET", path)
         raise ApiError(f"GET {path} returned no link.", status_code=resp.status_code)
+
+    def _is_api_address(self, location: str, path: str) -> bool:
+        """Whether an address is one of the API: its host, with or without "www.", or the route that was asked."""
+        target, api = urlsplit(location), urlsplit(self._base_url)
+        hosts = {address.netloc.lower().removeprefix("www.") for address in (target, api)}
+        return not target.netloc or len(hosts) == 1 or target.path == path
 
     async def _send(
         self,
@@ -167,9 +178,13 @@ class DesktopClient:
         params: dict[str, Any] | None = None,
         json: Any = None,
     ) -> Any:
+        http = self._http()
         try:
-            resp = await self._http().request(method, path, params=params, json=json)
-        except httpx.HTTPError as exc:
+            resp = await http.request(method, path, params=params, json=json)
+        except (httpx.HTTPError, RuntimeError) as exc:
+            # A RuntimeError of a closed client: the desktop app moved and aclose() ran while this call was on its way.
+            if isinstance(exc, RuntimeError) and not http.is_closed:
+                raise
             raise ApiError(
                 f"Cannot reach the local BioNodulo app at {self.base_url} ({type(exc).__name__}). "
                 "Start BioNodulo Desktop, or run `python main.py --dev --port 8765`, "
@@ -191,6 +206,6 @@ class DesktopClient:
             return False
 
     async def aclose(self) -> None:
-        if self._client is not None:
-            await self._client.aclose()
-            self._client = None
+        client, self._client = self._client, None
+        if client is not None:
+            await client.aclose()
