@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import subprocess
 import sys
@@ -18,10 +17,10 @@ from bionodulo.execution.engine.plan import (
     nodes_for_semantic_check,
 )
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.control_flow import control_bodies
 from bionodulo.workflow.graph import edge_ref
 from bionodulo.workflow.semantic_checks import check_workflow_semantics
+from tests.support.builtin_registry import shared_builtin_registry
 
 TEMPLATES = Path(__file__).resolve().parents[2] / "templates"
 
@@ -56,13 +55,6 @@ class Count:
         return {"outputs": {"out": int(value) + 1}}
 
 
-@functools.lru_cache(maxsize=1)
-def _builtin() -> NodeRegistry:
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return registry
-
-
 class Registry:
     """The shipped control nodes, and two plain tools."""
 
@@ -71,7 +63,7 @@ class Registry:
     def get(self, node_type: str) -> type | None:
         if node_type in ("tool", "count"):
             return Tool if node_type == "tool" else Count
-        return _builtin().get(node_type) if node_type in self.CONTROL else None
+        return shared_builtin_registry().get(node_type) if node_type in self.CONTROL else None
 
 
 def _edge(source: str, output: str, target: str, target_input: str) -> dict[str, str]:
@@ -401,7 +393,7 @@ def _levels(workflow: dict[str, Any], name: str) -> Any:
 
 def test_the_run_gives_the_semantic_verdict_the_editor_s_validation_gives(tmp_path: Path) -> None:
     """Loop bodies are known to both: no made-up cycle, and the links of a body are checked."""
-    registry = _builtin()
+    registry = shared_builtin_registry()
     executor = WorkflowExecutor(workspace_dir=tmp_path / "ws", cache_dir=tmp_path / "cache", registry=registry)
     template = json.loads((TEMPLATES / "robust_designer.json").read_text(encoding="utf-8"))
     looped = 0
@@ -420,7 +412,7 @@ def test_the_run_gives_the_semantic_verdict_the_editor_s_validation_gives(tmp_pa
 
 def test_a_loop_runs_what_validation_calls_its_body_and_the_providers_it_pulls_in() -> None:
     """The engine's body is validation's body plus the state readers and constants that must run per round."""
-    registry = _builtin()
+    registry = shared_builtin_registry()
     template = json.loads((TEMPLATES / "robust_designer.json").read_text(encoding="utf-8"))
     pulled_in = 0
     for name, level in _levels(template, "robust_designer"):

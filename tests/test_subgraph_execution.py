@@ -18,17 +18,11 @@ from typing import Any
 import pytest
 
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
-from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.validation import validate_workflow
+from tests.support.builtin_registry import shared_builtin_registry
 
 # candidate_generator rejects base sequences containing stop codons.
 BASE_CDS = "ATGGCTAAATTTGGCTTTGTT"
-
-
-def _loaded_registry() -> NodeRegistry:
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return registry
 
 
 class _HybridRegistry:
@@ -185,7 +179,7 @@ def _inner_candidates_workflow(seed_value: Any = "{{subgraph_seed}}") -> dict[st
 
 async def _reference_candidates(tmp_path: Path, seed: int) -> str:
     """Run candidate_generator directly with *seed* and return its JSON text."""
-    gen_class = _loaded_registry().get("candidate_generator")
+    gen_class = shared_builtin_registry().get("candidate_generator")
     assert gen_class is not None
     node_dir = tmp_path / "reference" / f"seed-{seed}"
     node_dir.mkdir(parents=True, exist_ok=True)
@@ -211,7 +205,7 @@ async def _reference_candidates(tmp_path: Path, seed: int) -> str:
 
 @pytest.mark.asyncio
 async def test_subgraph_maps_parent_inputs_to_inner_slots_and_outputs_back(tmp_path: Path) -> None:
-    registry = _HybridRegistry(STUB_CLASSES, base=_loaded_registry())
+    registry = _HybridRegistry(STUB_CLASSES, base=shared_builtin_registry())
     subgraph = _subgraph_node(
         "sub",
         _inner_candidates_workflow(seed_value=11),
@@ -269,7 +263,7 @@ async def test_subgraph_maps_parent_inputs_to_inner_slots_and_outputs_back(tmp_p
 
 @pytest.mark.asyncio
 async def test_subgraph_input_port_named_seed_defaults_to_derived_seed(tmp_path: Path) -> None:
-    registry = _HybridRegistry(STUB_CLASSES, base=_loaded_registry())
+    registry = _HybridRegistry(STUB_CLASSES, base=shared_builtin_registry())
     inner = {
         "nodes": [
             {
@@ -383,7 +377,7 @@ async def test_nested_subgraphs_root_artifacts_and_tag_events(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_master_seed_derives_deterministic_inner_seeds(tmp_path: Path) -> None:
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_loaded_registry())
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=shared_builtin_registry())
 
     def build(subgraph_id: str) -> dict[str, Any]:
         subgraph = _subgraph_node(
@@ -438,7 +432,7 @@ async def test_master_seed_derives_deterministic_inner_seeds(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_resume_skips_subgraph_and_downstream_consumes_mapped_output(tmp_path: Path) -> None:
-    registry = _HybridRegistry(STUB_CLASSES, base=_loaded_registry())
+    registry = _HybridRegistry(STUB_CLASSES, base=shared_builtin_registry())
     inner = {
         "nodes": [{"id": "maker", "type": "sentinel", "params": {"payload": "built"}, "outputs": {"out": {}}}],
         "edges": [],
@@ -550,7 +544,7 @@ def _subgraph_workflow(inner: dict[str, Any], edges: list[dict[str, str]] | None
 
 
 def test_validation_accepts_subgraph_and_validates_inner_recursively() -> None:
-    result = validate_workflow(_subgraph_workflow(_valid_inner()), _loaded_registry())
+    result = validate_workflow(_subgraph_workflow(_valid_inner()), shared_builtin_registry())
 
     assert result.valid is True, result.errors
     assert "sub/gen" in result.sorted_node_order
@@ -578,7 +572,7 @@ def test_validation_rejects_unknown_subgraph_port_on_edge() -> None:
             {"source_node": "sub", "target_node": "sink", "source_output": "nope", "target_input": "cds"},
         ],
     }
-    registry = _loaded_registry()
+    registry = shared_builtin_registry()
 
     target_result = validate_workflow(bad_target, registry)
     source_result = validate_workflow(bad_source, registry)
@@ -605,7 +599,7 @@ def test_validation_rejects_cycle_inside_subgraph() -> None:
             {"source_node": "metrics", "target_node": "gen", "source_output": "metrics", "target_input": "base_cds"},
         ],
     }
-    result = validate_workflow(_subgraph_workflow(cyclic_inner), _loaded_registry())
+    result = validate_workflow(_subgraph_workflow(cyclic_inner), shared_builtin_registry())
 
     assert result.valid is False
     assert any("Subgraph 'sub'" in error and "Cycle" in error for error in result.errors)
@@ -656,7 +650,7 @@ def test_validation_accepts_nested_subgraphs() -> None:
             "innerSlot": "in__gen__base_cds",
         }
     ]
-    result = validate_workflow(workflow, _loaded_registry())
+    result = validate_workflow(workflow, shared_builtin_registry())
 
     assert result.valid is True, result.errors
     assert "sub/inner_sub/gen" in result.sorted_node_order
@@ -713,7 +707,7 @@ async def test_dry_run_recurses_into_real_inner_workflow(tmp_path: Path) -> None
     executor = WorkflowExecutor(
         workspace_dir=tmp_path,
         cache_dir=tmp_path / "cache",
-        registry=_loaded_registry(),
+        registry=shared_builtin_registry(),
     )
 
     preview = await executor.dry_run("plan-real", _subgraph_workflow(_valid_inner()))
@@ -740,7 +734,7 @@ async def test_dry_run_recurses_into_real_inner_workflow(tmp_path: Path) -> None
 @pytest.mark.asyncio
 async def test_subgraph_inside_while_loop_body_runs_each_iteration(tmp_path: Path) -> None:
     """A subgraph node inside a while_loop body executes once per iteration."""
-    registry = _HybridRegistry(STUB_CLASSES, base=_loaded_registry())
+    registry = _HybridRegistry(STUB_CLASSES, base=shared_builtin_registry())
     inner = {
         "nodes": [
             {"id": "inc", "type": "increment", "outputs": {"value": {}}},
@@ -800,7 +794,7 @@ async def test_subgraph_inside_while_loop_body_runs_each_iteration(tmp_path: Pat
 @pytest.mark.asyncio
 async def test_while_loop_inside_foreach_body_executes_nested(tmp_path: Path) -> None:
     """A while_loop node inside a foreach body iterates per foreach item."""
-    registry = _HybridRegistry(STUB_CLASSES, base=_loaded_registry())
+    registry = _HybridRegistry(STUB_CLASSES, base=shared_builtin_registry())
     workflow = {
         "nodes": [
             {
@@ -847,7 +841,7 @@ async def test_while_loop_inside_foreach_body_executes_nested(tmp_path: Path) ->
 @pytest.mark.asyncio
 async def test_subgraph_inside_foreach_body_runs_per_item(tmp_path: Path) -> None:
     """A subgraph node inside a foreach body executes once per item."""
-    registry = _HybridRegistry(STUB_CLASSES, base=_loaded_registry())
+    registry = _HybridRegistry(STUB_CLASSES, base=shared_builtin_registry())
     inner = {
         "nodes": [
             {"id": "maker", "type": "sentinel", "outputs": {"out": {}},
@@ -933,7 +927,7 @@ async def test_loop_state_provider_outside_frontier_joins_body(tmp_path: Path) -
     """
     stubs = dict(STUB_CLASSES)
     stubs["decreasing_gen"] = DecreasingGenNode
-    registry = _HybridRegistry(stubs, base=_loaded_registry())
+    registry = _HybridRegistry(stubs, base=shared_builtin_registry())
     workflow = {
         "nodes": [
             {

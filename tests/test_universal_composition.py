@@ -24,16 +24,10 @@ from bionodulo.nodes.builtin.ml_design_family.best_so_far import BestSoFarNode
 from bionodulo.nodes.builtin.ml_design_family.candidate_generator import CandidateGeneratorNode
 from bionodulo.nodes.builtin.ml_design_family.group_relative_optimizer import GroupRelativeOptimizerNode
 from bionodulo.nodes.builtin.ml_design_family.multi_objective_scorer import MultiObjectiveScorerNode
-from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.validation import validate_workflow
+from tests.support.builtin_registry import shared_builtin_registry
 
 BASE_CDS = "ATGGCTAAATTTGGCTTTGTTCAAGGACGATCAGTCGTG"  # codon-diverse, no stop codons
-
-
-def _registry() -> NodeRegistry:
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return registry
 
 
 def _context(tmp_path: Path, name: str) -> Any:
@@ -235,9 +229,9 @@ async def test_input_node_outputs_are_never_cached_across_runs(tmp_path: Path) -
     other = tmp_path / "other.tsv"
     other.write_text("id\tw\na\t2\n", encoding="utf-8")
     workflow = _input_join_workflow(source, other)
-    assert validate_workflow(workflow, _registry()).valid is True
+    assert validate_workflow(workflow, shared_builtin_registry()).valid is True
 
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_registry())
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=shared_builtin_registry())
 
     first = await executor.execute("run-a", copy_wf(workflow))
     assert first["status"] == "completed", first.get("node_results")
@@ -381,9 +375,9 @@ async def test_while_loop_with_empty_evaluator_tables_completes(tmp_path: Path) 
     marker = tmp_path / "marker.tsv"
     marker.write_text("id\tv\na\t1\n", encoding="utf-8")
     workflow = _empty_evaluator_loop_workflow(marker)
-    assert validate_workflow(workflow, _registry()).valid is True, validate_workflow(workflow, _registry()).errors
+    assert validate_workflow(workflow, shared_builtin_registry()).valid is True, validate_workflow(workflow, shared_builtin_registry()).errors
 
-    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_registry())
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=shared_builtin_registry())
     result = await executor.execute("empty-loop", workflow, force=True, emit=lambda *_: None)
 
     assert result["status"] == "completed", result.get("node_results")

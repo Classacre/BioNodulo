@@ -17,7 +17,6 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from bionodulo.api.rate_limits import limiter
 
 TUNNEL_HOST = "quiet-river.trycloudflare.com"
 TUNNEL_URL = f"https://{TUNNEL_HOST}"
@@ -53,9 +52,6 @@ def app_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tupl
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path / "workspace"))
     monkeypatch.setenv("BIONODULO_JWT_SECRET", "test-secret-for-tunnel-guest-identity-32b")
     monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
-    # Token minting is limited per client address for the whole process; these
-    # tests mint many tokens, so they must not spend the budget of later tests.
-    limiter.reset()
     app = server.create_app()
     with TestClient(app) as client:
         app.state.settings_manager.set("bionodulo.collab.enabled", True)
@@ -64,7 +60,6 @@ def app_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tupl
         app.state.collab_public_url = TUNNEL_URL
         app.state.collab_tunnel_url = TUNNEL_URL
         yield app, client
-    limiter.reset()
 
 
 def _token(client: TestClient, name: str, headers: dict[str, str] | None = None, invite: str | None = None) -> tuple[str, str]:

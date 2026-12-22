@@ -9,23 +9,14 @@ import pytest
 
 from bionodulo.nodes.node_info import node_info
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_volcano_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("volcano_plot")
+def test_volcano_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("volcano_plot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["volcano_plot"]["display_name"] == "Volcano Plot"
     assert info["volcano_plot"]["category"] == "visualization"
@@ -35,13 +26,11 @@ def test_volcano_plot_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_ma_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("ma_plot")
+def test_ma_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("ma_plot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["ma_plot"]["display_name"] == "MA Plot"
     assert info["ma_plot"]["category"] == "visualization"
@@ -51,13 +40,11 @@ def test_ma_plot_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_scatter_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("scatter_plot")
+def test_scatter_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("scatter_plot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["scatter_plot"]["display_name"] == "Scatter Plot"
     assert info["scatter_plot"]["category"] == "visualization"
@@ -67,13 +54,11 @@ def test_scatter_plot_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_bar_chart_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("bar_chart")
+def test_bar_chart_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("bar_chart")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["bar_chart"]["display_name"] == "Bar Chart"
     assert info["bar_chart"]["category"] == "visualization"
@@ -83,13 +68,11 @@ def test_bar_chart_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_line_chart_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("line_chart")
+def test_line_chart_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("line_chart")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["line_chart"]["display_name"] == "Line Chart"
     assert info["line_chart"]["category"] == "visualization"
@@ -99,13 +82,11 @@ def test_line_chart_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_heatmap_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("heatmap")
+def test_heatmap_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("heatmap")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["heatmap"]["display_name"] == "Heatmap"
     assert info["heatmap"]["category"] == "visualization"
@@ -115,13 +96,11 @@ def test_heatmap_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_manhattan_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("manhattan_plot")
+def test_manhattan_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("manhattan_plot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["manhattan_plot"]["display_name"] == "Manhattan Plot"
     assert info["manhattan_plot"]["category"] == "visualization"
@@ -131,13 +110,11 @@ def test_manhattan_plot_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_forest_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("forest_plot")
+def test_forest_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("forest_plot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["forest_plot"]["display_name"] == "Forest Plot"
     assert info["forest_plot"]["category"] == "visualization"
@@ -147,13 +124,11 @@ def test_forest_plot_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_coverage_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("coverage_plot")
+def test_coverage_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("coverage_plot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["coverage_plot"]["display_name"] == "Coverage Plot"
     assert info["coverage_plot"]["category"] == "visualization"
@@ -164,13 +139,11 @@ def test_coverage_plot_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["alignment_index"][0] == "FILE"
 
 
-def test_phylogenetic_tree_viewer_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("phylo_tree_viewer")
+def test_phylogenetic_tree_viewer_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("phylo_tree_viewer")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["phylo_tree_viewer"]["display_name"] == "Phylogenetic Tree Viewer"
     assert info["phylo_tree_viewer"]["category"] == "visualization"
@@ -180,16 +153,14 @@ def test_phylogenetic_tree_viewer_is_registered_for_frontend_discovery() -> None
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_phylogenetic_tree_viewer_proposal_id_is_registered_as_compatibility_alias() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    canonical_class = registry.get("phylo_tree_viewer")
-    compatibility_class = registry.get("phylogenetic_tree_viewer")
+def test_phylogenetic_tree_viewer_proposal_id_is_registered_as_compatibility_alias(builtin_registry: NodeRegistry) -> None:
+    canonical_class = builtin_registry.get("phylo_tree_viewer")
+    compatibility_class = builtin_registry.get("phylogenetic_tree_viewer")
     assert canonical_class is not None
     assert compatibility_class is not None
     assert issubclass(compatibility_class, canonical_class)
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["phylogenetic_tree_viewer"]["display_name"] == "Phylogenetic Tree Viewer"
     assert info["phylogenetic_tree_viewer"]["category"] == "visualization"
@@ -199,13 +170,11 @@ def test_phylogenetic_tree_viewer_proposal_id_is_registered_as_compatibility_ali
     assert node_info(compatibility_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_vcf_stats_chart_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("vcf_stats_chart")
+def test_vcf_stats_chart_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("vcf_stats_chart")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["vcf_stats_chart"]["display_name"] == "VCF Stats Chart"
     assert info["vcf_stats_chart"]["category"] == "visualization"
@@ -215,13 +184,11 @@ def test_vcf_stats_chart_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_circos_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("circos_plot")
+def test_circos_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("circos_plot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["circos_plot"]["display_name"] == "Circos Plot"
     assert info["circos_plot"]["category"] == "visualization"
@@ -231,13 +198,11 @@ def test_circos_plot_is_registered_for_frontend_discovery() -> None:
     assert node_info(node_class)["input"]["optional"]["format"][1]["options"] == ["png", "svg", "html"]
 
 
-def test_igv_snapshot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("igv_snapshot")
+def test_igv_snapshot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    node_class = builtin_registry.get("igv_snapshot")
     assert node_class is not None
 
-    info = registry.object_info()
+    info = builtin_registry.object_info()
 
     assert info["igv_snapshot"]["display_name"] == "IGV Snapshot"
     assert info["igv_snapshot"]["category"] == "visualization"
@@ -249,7 +214,7 @@ def test_igv_snapshot_is_registered_for_frontend_discovery() -> None:
 
 @pytest.mark.asyncio
 async def test_volcano_plot_writes_svg_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("volcano_plot")
+    node_class = builtin_node_class("volcano_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text(
         "gene\tlog2FoldChange\tpadj\n"
@@ -295,7 +260,7 @@ async def test_volcano_plot_writes_svg_and_registers_preview(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_volcano_plot_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("volcano_plot")
+    node_class = builtin_node_class("volcano_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text(
         "gene\tlog2FoldChange\tpadj\n"
@@ -343,7 +308,7 @@ async def test_volcano_plot_writes_interactive_html_and_registers_preview(tmp_pa
 
 @pytest.mark.asyncio
 async def test_ma_plot_writes_svg_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("ma_plot")
+    node_class = builtin_node_class("ma_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text(
         "gene\tbaseMean\tlog2FoldChange\tpadj\n"
@@ -389,7 +354,7 @@ async def test_ma_plot_writes_svg_and_registers_preview(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_ma_plot_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("ma_plot")
+    node_class = builtin_node_class("ma_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text(
         "gene\tbaseMean\tlog2FoldChange\tpadj\n"
@@ -437,7 +402,7 @@ async def test_ma_plot_writes_interactive_html_and_registers_preview(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_scatter_plot_writes_svg_with_groups_regression_and_preview(tmp_path: Path) -> None:
-    node_class = _node_class("scatter_plot")
+    node_class = builtin_node_class("scatter_plot")
     table = tmp_path / "pca.tsv"
     table.write_text(
         "sample\tPC1\tPC2\tcondition\tvariance\n"
@@ -483,7 +448,7 @@ async def test_scatter_plot_writes_svg_with_groups_regression_and_preview(tmp_pa
 
 @pytest.mark.asyncio
 async def test_scatter_plot_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("scatter_plot")
+    node_class = builtin_node_class("scatter_plot")
     table = tmp_path / "pca.tsv"
     table.write_text(
         "sample\tPC1\tPC2\tcondition\tvariance\n"
@@ -531,7 +496,7 @@ async def test_scatter_plot_writes_interactive_html_and_registers_preview(tmp_pa
 
 @pytest.mark.asyncio
 async def test_bar_chart_writes_grouped_svg_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("bar_chart")
+    node_class = builtin_node_class("bar_chart")
     table = tmp_path / "read_counts.tsv"
     table.write_text(
         "sample\tread_count\tcondition\n"
@@ -574,7 +539,7 @@ async def test_bar_chart_writes_grouped_svg_and_registers_preview(tmp_path: Path
 
 @pytest.mark.asyncio
 async def test_bar_chart_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("bar_chart")
+    node_class = builtin_node_class("bar_chart")
     table = tmp_path / "read_counts.tsv"
     table.write_text(
         "sample\tread_count\tcondition\n"
@@ -620,7 +585,7 @@ async def test_bar_chart_writes_interactive_html_and_registers_preview(tmp_path:
 
 @pytest.mark.asyncio
 async def test_line_chart_writes_multiseries_svg_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("line_chart")
+    node_class = builtin_node_class("line_chart")
     table = tmp_path / "expression.tsv"
     table.write_text(
         "timepoint\tgene_A\tgene_B\n"
@@ -669,7 +634,7 @@ async def test_line_chart_writes_multiseries_svg_and_registers_preview(tmp_path:
 
 @pytest.mark.asyncio
 async def test_line_chart_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("line_chart")
+    node_class = builtin_node_class("line_chart")
     table = tmp_path / "expression.tsv"
     table.write_text(
         "timepoint\tgene_A\tgene_B\n"
@@ -718,7 +683,7 @@ async def test_line_chart_writes_interactive_html_and_registers_preview(tmp_path
 
 @pytest.mark.asyncio
 async def test_heatmap_writes_scaled_svg_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("heatmap")
+    node_class = builtin_node_class("heatmap")
     matrix = tmp_path / "expression.tsv"
     matrix.write_text(
         "gene\tS1\tS2\tS3\n"
@@ -764,7 +729,7 @@ async def test_heatmap_writes_scaled_svg_and_registers_preview(tmp_path: Path) -
 
 @pytest.mark.asyncio
 async def test_heatmap_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("heatmap")
+    node_class = builtin_node_class("heatmap")
     matrix = tmp_path / "expression.tsv"
     matrix.write_text(
         "gene\tS1\tS2\tS3\n"
@@ -811,7 +776,7 @@ async def test_heatmap_writes_interactive_html_and_registers_preview(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_manhattan_plot_writes_svg_with_thresholds_labels_and_preview(tmp_path: Path) -> None:
-    node_class = _node_class("manhattan_plot")
+    node_class = builtin_node_class("manhattan_plot")
     table = tmp_path / "gwas.tsv"
     table.write_text(
         "CHR\tBP\tP\tSNP\n"
@@ -860,7 +825,7 @@ async def test_manhattan_plot_writes_svg_with_thresholds_labels_and_preview(tmp_
 
 @pytest.mark.asyncio
 async def test_manhattan_plot_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("manhattan_plot")
+    node_class = builtin_node_class("manhattan_plot")
     table = tmp_path / "gwas.tsv"
     table.write_text(
         "CHR\tBP\tP\tSNP\n"
@@ -910,7 +875,7 @@ async def test_manhattan_plot_writes_interactive_html_and_registers_preview(tmp_
 
 @pytest.mark.asyncio
 async def test_forest_plot_writes_svg_with_intervals_pooled_row_and_preview(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "meta_analysis.tsv"
     table.write_text(
         "study\tlogFC\tci_lower\tci_upper\tweight\tpooled\n"
@@ -960,7 +925,7 @@ async def test_forest_plot_writes_svg_with_intervals_pooled_row_and_preview(tmp_
 
 @pytest.mark.asyncio
 async def test_forest_plot_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "meta_analysis.tsv"
     table.write_text(
         "study\tlogFC\tci_lower\tci_upper\tweight\tpooled\n"
@@ -1012,7 +977,7 @@ async def test_forest_plot_writes_interactive_html_and_registers_preview(tmp_pat
 
 @pytest.mark.asyncio
 async def test_forest_plot_derives_intervals_from_standard_error(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "meta_analysis.tsv"
     table.write_text(
         "study\tlogFC\tSE\n"
@@ -1034,7 +999,7 @@ async def test_forest_plot_derives_intervals_from_standard_error(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_forest_plot_uses_standard_error_when_row_interval_is_missing(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "meta_analysis.tsv"
     table.write_text(
         "study\tlogFC\tci_lower\tci_upper\tSE\n"
@@ -1056,7 +1021,7 @@ async def test_forest_plot_uses_standard_error_when_row_interval_is_missing(tmp_
 
 @pytest.mark.asyncio
 async def test_coverage_plot_writes_svg_from_bedgraph_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("coverage_plot")
+    node_class = builtin_node_class("coverage_plot")
     coverage = tmp_path / "sample.bedgraph"
     coverage.write_text(
         "chr1\t100\t110\t5\n"
@@ -1097,7 +1062,7 @@ async def test_coverage_plot_writes_svg_from_bedgraph_and_registers_preview(tmp_
 
 @pytest.mark.asyncio
 async def test_coverage_plot_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("coverage_plot")
+    node_class = builtin_node_class("coverage_plot")
     coverage = tmp_path / "sample.bedgraph"
     coverage.write_text(
         "chr1\t100\t110\t5\n"
@@ -1139,7 +1104,7 @@ async def test_coverage_plot_writes_interactive_html_and_registers_preview(tmp_p
 
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_viewer_writes_svg_with_bootstrap_and_preview(tmp_path: Path) -> None:
-    node_class = _node_class("phylo_tree_viewer")
+    node_class = builtin_node_class("phylo_tree_viewer")
     tree = tmp_path / "tree.nwk"
     tree.write_text("((Sample_A:0.1,Sample_B:0.2)95:0.3,Sample_C:0.4);", encoding="utf-8")
     previews: list[tuple[str, str]] = []
@@ -1176,7 +1141,7 @@ async def test_phylogenetic_tree_viewer_writes_svg_with_bootstrap_and_preview(tm
 
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_viewer_writes_interactive_html_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("phylo_tree_viewer")
+    node_class = builtin_node_class("phylo_tree_viewer")
     tree = tmp_path / "tree.nwk"
     tree.write_text("((Sample_A:0.1,Sample_B:0.2)95:0.3,Sample_C:0.4);", encoding="utf-8")
     previews: list[tuple[str, str]] = []
@@ -1217,7 +1182,7 @@ async def test_phylogenetic_tree_viewer_writes_interactive_html_and_registers_pr
 
 @pytest.mark.asyncio
 async def test_vcf_stats_chart_reads_bgzip_compatible_vcf_and_writes_svg_json(tmp_path: Path) -> None:
-    node_class = _node_class("vcf_stats_chart")
+    node_class = builtin_node_class("vcf_stats_chart")
     vcf = tmp_path / "variants.vcf.gz"
     with gzip.open(vcf, "wt", encoding="utf-8") as handle:
         handle.write(
@@ -1277,7 +1242,7 @@ async def test_vcf_stats_chart_reads_bgzip_compatible_vcf_and_writes_svg_json(tm
 
 @pytest.mark.asyncio
 async def test_vcf_stats_chart_renders_a_valid_header_only_no_call_vcf(tmp_path: Path) -> None:
-    node_class = _node_class("vcf_stats_chart")
+    node_class = builtin_node_class("vcf_stats_chart")
     vcf = tmp_path / "no_calls.vcf.gz"
     with gzip.open(vcf, "wt", encoding="utf-8") as handle:
         handle.write(
@@ -1308,7 +1273,7 @@ async def test_vcf_stats_chart_renders_a_valid_header_only_no_call_vcf(tmp_path:
 
 @pytest.mark.asyncio
 async def test_vcf_stats_chart_writes_interactive_html_json_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("vcf_stats_chart")
+    node_class = builtin_node_class("vcf_stats_chart")
     vcf = tmp_path / "variants.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
@@ -1360,7 +1325,7 @@ async def test_vcf_stats_chart_writes_interactive_html_json_and_registers_previe
 
 @pytest.mark.asyncio
 async def test_circos_plot_writes_svg_with_tracks_and_preview(tmp_path: Path) -> None:
-    node_class = _node_class("circos_plot")
+    node_class = builtin_node_class("circos_plot")
     chrom_sizes = tmp_path / "chrom_sizes.tsv"
     chrom_sizes.write_text("chr1\t0\t1000\nchr2\t0\t800\n", encoding="utf-8")
     genes = tmp_path / "genes.bed"
@@ -1411,7 +1376,7 @@ async def test_circos_plot_writes_svg_with_tracks_and_preview(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_circos_plot_writes_interactive_html_with_tracks_and_preview(tmp_path: Path) -> None:
-    node_class = _node_class("circos_plot")
+    node_class = builtin_node_class("circos_plot")
     chrom_sizes = tmp_path / "chrom_sizes.tsv"
     chrom_sizes.write_text("chr1\t0\t1000\nchr2\t0\t800\n", encoding="utf-8")
     genes = tmp_path / "genes.bed"
@@ -1465,7 +1430,7 @@ async def test_circos_plot_writes_interactive_html_with_tracks_and_preview(tmp_p
 
 @pytest.mark.asyncio
 async def test_igv_snapshot_writes_svg_with_variant_and_annotation_tracks(tmp_path: Path) -> None:
-    node_class = _node_class("igv_snapshot")
+    node_class = builtin_node_class("igv_snapshot")
     variants = tmp_path / "variants.vcf"
     variants.write_text(
         "##fileformat=VCFv4.2\n"
@@ -1514,7 +1479,7 @@ async def test_igv_snapshot_writes_svg_with_variant_and_annotation_tracks(tmp_pa
 
 @pytest.mark.asyncio
 async def test_igv_snapshot_writes_interactive_html_with_tracks_and_preview(tmp_path: Path) -> None:
-    node_class = _node_class("igv_snapshot")
+    node_class = builtin_node_class("igv_snapshot")
     variants = tmp_path / "variants.vcf"
     variants.write_text(
         "##fileformat=VCFv4.2\n"
@@ -1564,7 +1529,7 @@ async def test_igv_snapshot_writes_interactive_html_with_tracks_and_preview(tmp_
 
 @pytest.mark.asyncio
 async def test_volcano_plot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("volcano_plot")
+    node_class = builtin_node_class("volcano_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text(
         "gene\tlog2FoldChange\tpadj\n"
@@ -1589,7 +1554,7 @@ async def test_volcano_plot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_ma_plot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("ma_plot")
+    node_class = builtin_node_class("ma_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text(
         "gene\tbaseMean\tlog2FoldChange\tpadj\n"
@@ -1615,7 +1580,7 @@ async def test_ma_plot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_scatter_plot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("scatter_plot")
+    node_class = builtin_node_class("scatter_plot")
     table = tmp_path / "points.tsv"
     table.write_text(
         "x\ty\n"
@@ -1640,7 +1605,7 @@ async def test_scatter_plot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_bar_chart_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("bar_chart")
+    node_class = builtin_node_class("bar_chart")
     table = tmp_path / "counts.tsv"
     table.write_text(
         "sample\tread_count\n"
@@ -1665,7 +1630,7 @@ async def test_bar_chart_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_line_chart_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("line_chart")
+    node_class = builtin_node_class("line_chart")
     table = tmp_path / "expression.tsv"
     table.write_text(
         "timepoint\tgene_A\n"
@@ -1690,7 +1655,7 @@ async def test_line_chart_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_heatmap_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("heatmap")
+    node_class = builtin_node_class("heatmap")
     matrix = tmp_path / "matrix.tsv"
     matrix.write_text(
         "gene\tS1\tS2\n"
@@ -1710,7 +1675,7 @@ async def test_heatmap_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_manhattan_plot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("manhattan_plot")
+    node_class = builtin_node_class("manhattan_plot")
     table = tmp_path / "gwas.tsv"
     table.write_text(
         "CHR\tBP\tP\n"
@@ -1730,7 +1695,7 @@ async def test_manhattan_plot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_forest_plot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "meta_analysis.tsv"
     table.write_text(
         "study\tlogFC\tci_lower\tci_upper\n"
@@ -1750,7 +1715,7 @@ async def test_forest_plot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_coverage_plot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("coverage_plot")
+    node_class = builtin_node_class("coverage_plot")
     coverage = tmp_path / "sample.bedgraph"
     coverage.write_text(
         "chr1\t100\t110\t5\n"
@@ -1773,7 +1738,7 @@ async def test_coverage_plot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_viewer_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("phylo_tree_viewer")
+    node_class = builtin_node_class("phylo_tree_viewer")
     tree = tmp_path / "tree.nwk"
     tree.write_text("(A:0.1,B:0.2,C:0.3);", encoding="utf-8")
     context = SimpleNamespace(node_dir=tmp_path)
@@ -1788,7 +1753,7 @@ async def test_phylogenetic_tree_viewer_writes_default_png(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_vcf_stats_chart_writes_default_png_and_json(tmp_path: Path) -> None:
-    node_class = _node_class("vcf_stats_chart")
+    node_class = builtin_node_class("vcf_stats_chart")
     vcf = tmp_path / "variants.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
@@ -1810,7 +1775,7 @@ async def test_vcf_stats_chart_writes_default_png_and_json(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_circos_plot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("circos_plot")
+    node_class = builtin_node_class("circos_plot")
     chrom_sizes = tmp_path / "chrom_sizes.tsv"
     chrom_sizes.write_text("chr1\t0\t1000\nchr2\t0\t800\n", encoding="utf-8")
     context = SimpleNamespace(node_dir=tmp_path)
@@ -1825,7 +1790,7 @@ async def test_circos_plot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_igv_snapshot_writes_default_png(tmp_path: Path) -> None:
-    node_class = _node_class("igv_snapshot")
+    node_class = builtin_node_class("igv_snapshot")
     variants = tmp_path / "variants.vcf"
     variants.write_text(
         "##fileformat=VCFv4.2\n"
@@ -1845,7 +1810,7 @@ async def test_igv_snapshot_writes_default_png(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_volcano_plot_rejects_missing_columns(tmp_path: Path) -> None:
-    node_class = _node_class("volcano_plot")
+    node_class = builtin_node_class("volcano_plot")
     table = tmp_path / "bad.tsv"
     table.write_text("gene\tfold_change\tq\nTP53\t2.5\t0.001\n", encoding="utf-8")
 
@@ -1859,7 +1824,7 @@ async def test_volcano_plot_rejects_missing_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_volcano_plot_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("volcano_plot")
+    node_class = builtin_node_class("volcano_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text("gene\tlog2FoldChange\tpadj\nTP53\t2.5\t0.001\n", encoding="utf-8")
 
@@ -1874,7 +1839,7 @@ async def test_volcano_plot_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_bar_chart_rejects_missing_columns(tmp_path: Path) -> None:
-    node_class = _node_class("bar_chart")
+    node_class = builtin_node_class("bar_chart")
     table = tmp_path / "bad.tsv"
     table.write_text("sample\tcount\nS1\t120\n", encoding="utf-8")
 
@@ -1888,7 +1853,7 @@ async def test_bar_chart_rejects_missing_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_bar_chart_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("bar_chart")
+    node_class = builtin_node_class("bar_chart")
     table = tmp_path / "counts.tsv"
     table.write_text("sample\tread_count\nS1\t120\n", encoding="utf-8")
 
@@ -1903,7 +1868,7 @@ async def test_bar_chart_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_line_chart_rejects_missing_columns(tmp_path: Path) -> None:
-    node_class = _node_class("line_chart")
+    node_class = builtin_node_class("line_chart")
     table = tmp_path / "bad.tsv"
     table.write_text("timepoint\tgene_A\n0\t10\n", encoding="utf-8")
 
@@ -1917,7 +1882,7 @@ async def test_line_chart_rejects_missing_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_line_chart_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("line_chart")
+    node_class = builtin_node_class("line_chart")
     table = tmp_path / "expression.tsv"
     table.write_text("timepoint\tgene_A\n0\t10\n", encoding="utf-8")
 
@@ -1932,7 +1897,7 @@ async def test_line_chart_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_heatmap_rejects_non_numeric_matrix(tmp_path: Path) -> None:
-    node_class = _node_class("heatmap")
+    node_class = builtin_node_class("heatmap")
     matrix = tmp_path / "bad.tsv"
     matrix.write_text(
         "gene\tS1\tS2\n"
@@ -1946,7 +1911,7 @@ async def test_heatmap_rejects_non_numeric_matrix(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_heatmap_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("heatmap")
+    node_class = builtin_node_class("heatmap")
     matrix = tmp_path / "matrix.tsv"
     matrix.write_text("gene\tS1\nTP53\t10\n", encoding="utf-8")
 
@@ -1956,7 +1921,7 @@ async def test_heatmap_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_manhattan_plot_rejects_missing_columns(tmp_path: Path) -> None:
-    node_class = _node_class("manhattan_plot")
+    node_class = builtin_node_class("manhattan_plot")
     table = tmp_path / "bad.tsv"
     table.write_text("CHR\tP\n1\t0.01\n", encoding="utf-8")
 
@@ -1971,7 +1936,7 @@ async def test_manhattan_plot_rejects_missing_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_manhattan_plot_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("manhattan_plot")
+    node_class = builtin_node_class("manhattan_plot")
     table = tmp_path / "gwas.tsv"
     table.write_text("CHR\tBP\tP\n1\t100\t0.01\n", encoding="utf-8")
 
@@ -1981,7 +1946,7 @@ async def test_manhattan_plot_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_forest_plot_rejects_missing_columns(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "bad.tsv"
     table.write_text("study\teffect\tlower\nGSE12345\t0.42\t0.10\n", encoding="utf-8")
 
@@ -1997,7 +1962,7 @@ async def test_forest_plot_rejects_missing_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_forest_plot_rejects_non_numeric_intervals(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "bad.tsv"
     table.write_text(
         "study\tlogFC\tci_lower\tci_upper\n"
@@ -2011,7 +1976,7 @@ async def test_forest_plot_rejects_non_numeric_intervals(tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_forest_plot_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("forest_plot")
+    node_class = builtin_node_class("forest_plot")
     table = tmp_path / "meta_analysis.tsv"
     table.write_text("study\tlogFC\tci_lower\tci_upper\nGSE12345\t0.42\t0.10\t0.74\n", encoding="utf-8")
 
@@ -2021,7 +1986,7 @@ async def test_forest_plot_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_coverage_plot_rejects_invalid_region(tmp_path: Path) -> None:
-    node_class = _node_class("coverage_plot")
+    node_class = builtin_node_class("coverage_plot")
     coverage = tmp_path / "sample.bedgraph"
     coverage.write_text("chr1\t100\t110\t5\n", encoding="utf-8")
 
@@ -2031,7 +1996,7 @@ async def test_coverage_plot_rejects_invalid_region(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_coverage_plot_rejects_missing_alignment(tmp_path: Path) -> None:
-    node_class = _node_class("coverage_plot")
+    node_class = builtin_node_class("coverage_plot")
 
     with pytest.raises(FileNotFoundError, match="Coverage input not found"):
         await node_class().run(alignment=str(tmp_path / "missing.bedgraph"), region="chr1:1-10")
@@ -2039,7 +2004,7 @@ async def test_coverage_plot_rejects_missing_alignment(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_viewer_rejects_bad_layout(tmp_path: Path) -> None:
-    node_class = _node_class("phylo_tree_viewer")
+    node_class = builtin_node_class("phylo_tree_viewer")
     tree = tmp_path / "tree.nwk"
     tree.write_text("(A:0.1,B:0.2);", encoding="utf-8")
 
@@ -2049,7 +2014,7 @@ async def test_phylogenetic_tree_viewer_rejects_bad_layout(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_viewer_rejects_missing_tree(tmp_path: Path) -> None:
-    node_class = _node_class("phylo_tree_viewer")
+    node_class = builtin_node_class("phylo_tree_viewer")
 
     with pytest.raises(FileNotFoundError, match="Phylogenetic tree file not found"):
         await node_class().run(tree_file=str(tmp_path / "missing.nwk"))
@@ -2057,7 +2022,7 @@ async def test_phylogenetic_tree_viewer_rejects_missing_tree(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_vcf_stats_chart_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("vcf_stats_chart")
+    node_class = builtin_node_class("vcf_stats_chart")
     vcf = tmp_path / "variants.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
@@ -2072,7 +2037,7 @@ async def test_vcf_stats_chart_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_vcf_stats_chart_rejects_missing_vcf(tmp_path: Path) -> None:
-    node_class = _node_class("vcf_stats_chart")
+    node_class = builtin_node_class("vcf_stats_chart")
 
     with pytest.raises(FileNotFoundError, match="VCF file not found"):
         await node_class().run(vcf=str(tmp_path / "missing.vcf"))
@@ -2080,7 +2045,7 @@ async def test_vcf_stats_chart_rejects_missing_vcf(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_circos_plot_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("circos_plot")
+    node_class = builtin_node_class("circos_plot")
     chrom_sizes = tmp_path / "chrom_sizes.tsv"
     chrom_sizes.write_text("chr1\t0\t1000\n", encoding="utf-8")
 
@@ -2090,7 +2055,7 @@ async def test_circos_plot_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_circos_plot_rejects_missing_chromosome_sizes(tmp_path: Path) -> None:
-    node_class = _node_class("circos_plot")
+    node_class = builtin_node_class("circos_plot")
 
     with pytest.raises(FileNotFoundError, match="Chromosome sizes file not found"):
         await node_class().run(chromosome_sizes=str(tmp_path / "missing.tsv"))
@@ -2098,7 +2063,7 @@ async def test_circos_plot_rejects_missing_chromosome_sizes(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_igv_snapshot_rejects_no_tracks(tmp_path: Path) -> None:
-    node_class = _node_class("igv_snapshot")
+    node_class = builtin_node_class("igv_snapshot")
 
     with pytest.raises(ValueError, match="At least one IGV snapshot track"):
         await node_class().run(region="chr1:1-100")
@@ -2106,7 +2071,7 @@ async def test_igv_snapshot_rejects_no_tracks(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_igv_snapshot_rejects_invalid_region(tmp_path: Path) -> None:
-    node_class = _node_class("igv_snapshot")
+    node_class = builtin_node_class("igv_snapshot")
     variants = tmp_path / "variants.vcf"
     variants.write_text(
         "##fileformat=VCFv4.2\n"
@@ -2121,7 +2086,7 @@ async def test_igv_snapshot_rejects_invalid_region(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_igv_snapshot_rejects_missing_track(tmp_path: Path) -> None:
-    node_class = _node_class("igv_snapshot")
+    node_class = builtin_node_class("igv_snapshot")
 
     with pytest.raises(FileNotFoundError, match="IGV track file not found"):
         await node_class().run(region="chr1:1-100", variant_track=str(tmp_path / "missing.vcf"))
@@ -2129,7 +2094,7 @@ async def test_igv_snapshot_rejects_missing_track(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_scatter_plot_rejects_missing_columns(tmp_path: Path) -> None:
-    node_class = _node_class("scatter_plot")
+    node_class = builtin_node_class("scatter_plot")
     table = tmp_path / "bad.tsv"
     table.write_text("x\tgroup\n1\tcontrol\n", encoding="utf-8")
 
@@ -2143,7 +2108,7 @@ async def test_scatter_plot_rejects_missing_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_scatter_plot_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("scatter_plot")
+    node_class = builtin_node_class("scatter_plot")
     table = tmp_path / "points.tsv"
     table.write_text("x\ty\n0\t0\n", encoding="utf-8")
 
@@ -2158,7 +2123,7 @@ async def test_scatter_plot_rejects_bad_format(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_ma_plot_rejects_missing_columns(tmp_path: Path) -> None:
-    node_class = _node_class("ma_plot")
+    node_class = builtin_node_class("ma_plot")
     table = tmp_path / "bad.tsv"
     table.write_text("gene\tmean\tfold_change\tq\nTP53\t120\t2.5\t0.001\n", encoding="utf-8")
 
@@ -2173,7 +2138,7 @@ async def test_ma_plot_rejects_missing_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_ma_plot_rejects_bad_format(tmp_path: Path) -> None:
-    node_class = _node_class("ma_plot")
+    node_class = builtin_node_class("ma_plot")
     table = tmp_path / "deseq2_results.tsv"
     table.write_text("gene\tbaseMean\tlog2FoldChange\tpadj\nTP53\t120\t2.5\t0.001\n", encoding="utf-8")
 

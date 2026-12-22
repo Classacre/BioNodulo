@@ -6,21 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import builtin_node_class
 
 
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
-
-
-def test_html_report_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_html_report_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["html_report"]["display_name"] == "HTML Report"
     assert info["html_report"]["category"] == "reporting"
@@ -29,11 +19,8 @@ def test_html_report_is_registered_for_frontend_discovery() -> None:
     assert info["html_report"]["output_node"] is True
 
 
-def test_pdf_report_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_pdf_report_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["pdf_report"]["display_name"] == "PDF Report"
     assert info["pdf_report"]["category"] == "reporting"
@@ -42,11 +29,8 @@ def test_pdf_report_is_registered_for_frontend_discovery() -> None:
     assert info["pdf_report"]["output_node"] is True
 
 
-def test_qc_dashboard_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_qc_dashboard_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["qc_dashboard"]["display_name"] == "QC Dashboard"
     assert info["qc_dashboard"]["category"] == "reporting"
@@ -57,7 +41,7 @@ def test_qc_dashboard_is_registered_for_frontend_discovery() -> None:
 
 @pytest.mark.asyncio
 async def test_html_report_writes_multisection_report_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("html_report")
+    node_class = builtin_node_class("html_report")
     image = tmp_path / "plot.svg"
     image.write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">'
@@ -104,7 +88,7 @@ async def test_html_report_writes_multisection_report_and_registers_preview(tmp_
 
 @pytest.mark.asyncio
 async def test_pdf_report_writes_report_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("pdf_report")
+    node_class = builtin_node_class("pdf_report")
     table = tmp_path / "stats.tsv"
     table.write_text("sample\treads\nS1\t120\nS2\t240\n", encoding="utf-8")
     previews: list[tuple[str, str]] = []
@@ -139,7 +123,7 @@ async def test_pdf_report_writes_report_and_registers_preview(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_qc_dashboard_writes_dashboard_from_metrics_and_registers_preview(tmp_path: Path) -> None:
-    node_class = _node_class("qc_dashboard")
+    node_class = builtin_node_class("qc_dashboard")
     flagstat = tmp_path / "sample.flagstat"
     flagstat.write_text(
         "1000 + 0 in total (QC-passed reads + QC-failed reads)\n"
@@ -192,7 +176,7 @@ async def test_qc_dashboard_writes_dashboard_from_metrics_and_registers_preview(
 
 @pytest.mark.asyncio
 async def test_qc_dashboard_derives_read_retention_from_custom_metrics(tmp_path: Path) -> None:
-    node_class = _node_class("qc_dashboard")
+    node_class = builtin_node_class("qc_dashboard")
     context = SimpleNamespace(node_dir=tmp_path)
 
     result = await node_class().run(
@@ -212,7 +196,7 @@ async def test_qc_dashboard_derives_read_retention_from_custom_metrics(tmp_path:
 
 @pytest.mark.asyncio
 async def test_html_report_rejects_bad_theme() -> None:
-    node_class = _node_class("html_report")
+    node_class = builtin_node_class("html_report")
 
     with pytest.raises(ValueError, match="Unsupported HTML report theme"):
         await node_class().run(title="Report", theme="sepia")
@@ -220,7 +204,7 @@ async def test_html_report_rejects_bad_theme() -> None:
 
 @pytest.mark.asyncio
 async def test_html_report_rejects_missing_file(tmp_path: Path) -> None:
-    node_class = _node_class("html_report")
+    node_class = builtin_node_class("html_report")
 
     with pytest.raises(FileNotFoundError, match="Report input file not found"):
         await node_class().run(title="Report", images=str(tmp_path / "missing.svg"))
@@ -228,7 +212,7 @@ async def test_html_report_rejects_missing_file(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_pdf_report_rejects_bad_page_size() -> None:
-    node_class = _node_class("pdf_report")
+    node_class = builtin_node_class("pdf_report")
 
     with pytest.raises(ValueError, match="Unsupported PDF page size"):
         await node_class().run(title="Report", page_size="Legal")
@@ -236,7 +220,7 @@ async def test_pdf_report_rejects_bad_page_size() -> None:
 
 @pytest.mark.asyncio
 async def test_pdf_report_rejects_missing_file(tmp_path: Path) -> None:
-    node_class = _node_class("pdf_report")
+    node_class = builtin_node_class("pdf_report")
 
     with pytest.raises(FileNotFoundError, match="Report input file not found"):
         await node_class().run(title="Report", tables=str(tmp_path / "missing.tsv"))
@@ -244,7 +228,7 @@ async def test_pdf_report_rejects_missing_file(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_qc_dashboard_rejects_bad_theme() -> None:
-    node_class = _node_class("qc_dashboard")
+    node_class = builtin_node_class("qc_dashboard")
 
     with pytest.raises(ValueError, match="Unsupported QC dashboard theme"):
         await node_class().run(run_name="Sample", theme="sepia")
@@ -252,7 +236,7 @@ async def test_qc_dashboard_rejects_bad_theme() -> None:
 
 @pytest.mark.asyncio
 async def test_qc_dashboard_rejects_missing_file(tmp_path: Path) -> None:
-    node_class = _node_class("qc_dashboard")
+    node_class = builtin_node_class("qc_dashboard")
 
     with pytest.raises(FileNotFoundError, match="QC dashboard input file not found"):
         await node_class().run(run_name="Sample", alignment_stats=str(tmp_path / "missing.flagstat"))

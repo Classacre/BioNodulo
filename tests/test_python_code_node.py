@@ -9,15 +9,7 @@ import pytest
 
 from bionodulo.execution.subprocess_runner import CommandExecutionError
 from bionodulo.nodes.builtin import python_code
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -75,7 +67,7 @@ async def test_python_code_appends_missing_uidmap_prerequisites_to_sandbox_failu
         "newuidmap": None,
         "newgidmap": None,
     }
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     async def fail_sandbox(_context, _command, out_dir: Path, _timeout_seconds: int) -> dict[str, object]:
         stderr_path = out_dir / "stderr.log"
@@ -103,7 +95,7 @@ async def test_python_code_uses_the_workflow_python_to_launch_its_sandbox(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
     context = _context(tmp_path, "workflow-env")
     context.env_prefix = tmp_path / "pixi-env"
     captured: dict[str, object] = {}
@@ -138,7 +130,7 @@ async def test_python_code_uses_the_workflow_python_to_launch_its_sandbox(
 @pytest.mark.asyncio
 async def test_python_code_node_executes_json_inputs_in_bwrap(tmp_path: Path) -> None:
     _require_bwrap()
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     result_json, result, stdout = await node.run(
         code="""
@@ -162,7 +154,7 @@ output = {"sample_count": len(inputs["samples"]), "total": total}
 @pytest.mark.asyncio
 async def test_python_code_node_allows_numpy_but_blocks_network_by_namespace(tmp_path: Path) -> None:
     _require_bwrap()
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     _result_json, result, _stdout = await node.run(
         code="""
@@ -190,7 +182,7 @@ async def test_python_code_node_blocks_host_file_reads(tmp_path: Path) -> None:
     _require_bwrap()
     secret = tmp_path / "host-secret.txt"
     secret.write_text("top-secret", encoding="utf-8")
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     result_json, result, _stdout = await node.run(
         code=f"""
@@ -211,7 +203,7 @@ except Exception as exc:
 @pytest.mark.asyncio
 async def test_python_code_node_times_out_long_running_code(tmp_path: Path) -> None:
     _require_bwrap()
-    node = _node_class("python_code")()
+    node = builtin_node_class("python_code")()
 
     with pytest.raises(TimeoutError, match="timed out after 1 second"):
         await node.run(

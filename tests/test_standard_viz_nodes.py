@@ -8,15 +8,10 @@ from pathlib import Path
 
 from bionodulo.nodes.builtin.metagenomics_family.krona import KronaTaxonomyNode
 from bionodulo.nodes.builtin.single_cell_spatial_family.scanpy_umap import ScanpyUmapNode
-from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import shared_builtin_registry
+from tests.support.paths import posix
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _registry() -> NodeRegistry:
-    r = NodeRegistry.create_isolated()
-    r.load_builtin_nodes()
-    return r
 
 
 def _template(name: str) -> dict:
@@ -31,7 +26,7 @@ def _has_edge(wf: dict, src: str, out: str, dst: str, inp: str) -> bool:
 
 
 def test_krona_and_scanpy_nodes_registered_for_discovery() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
     assert info["krona"]["category"] == "metagenomics"
     assert info["scanpy_umap"]["category"] == "single_cell"
     assert "ktImportTaxonomy" in KronaTaxonomyNode.REQUIRED_EXECUTABLES
@@ -39,7 +34,7 @@ def test_krona_and_scanpy_nodes_registered_for_discovery() -> None:
 
 
 def test_inline_preview_flag_marks_terminal_visual_nodes() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
     # Terminal-visual producers render on the node (no separate preview sink).
     for nid in ("bar_chart", "volcano_plot", "heatmap", "r_plot", "r_pheatmap",
                 "quast", "krona", "multiqc", "coverage_plot"):
@@ -62,7 +57,7 @@ def test_krona_command_targets_kraken_columns() -> None:
     assert "-q" in cmd and "2" in cmd and "-t" in cmd and "3" in cmd
     assert cmd[cmd.index("-tax") + 1] == "taxonomy"
     assert cmd[-1] == "reads.kraken"
-    assert "krona-output/krona.html" in cmd
+    assert "krona-output/krona.html" in posix(cmd)
 
 
 def test_scanpy_script_runs_standard_pipeline() -> None:

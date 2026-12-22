@@ -87,6 +87,25 @@ dependencies installed, so `pip install -e ".[dev]"` reproduces CI's lint and
 type-check results. Limit pytest workers on machines with little available
 memory.
 
+### Python tests
+
+- The registry with every builtin node is built once per test process: take the
+  `builtin_registry` fixture, or `builtin_node_class("<node id>")` from
+  `tests/support/builtin_registry.py`. A test that registers, unregisters or
+  counts nodes builds its own with `NodeRegistry.create_isolated()`; a test
+  that changes the shared one fails.
+- Markers: `-m "not slow"` leaves out the slowest tests, `-m posix_only` lists
+  the tests skipped on Windows, and `-m optin --co` lists the suites that run
+  only with the environment variables their module docstring names.
+- Windows skips live in one file, `tests/windows_skip_inventory.py`. Add a test
+  only when it needs something an ordinary Windows account lacks; fix path
+  separators and line endings instead (`tests/support/paths.py`). A whole-suite
+  run on Windows fails on an entry that no longer names a test.
+- Do not limit a test to a number of seconds: a busy machine breaks it. To show
+  that a text operation stays linear, use `assert_scales_linearly` from
+  `tests/support/timing.py`; to show that a blocking step leaves the event loop
+  free, use `assert_loop_not_blocked` from `tests/support/asyncio_helpers.py`.
+
 ### Editor start-up budget
 
 The JavaScript the editor fetches before its first paint (the entry, the App

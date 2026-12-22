@@ -11,20 +11,12 @@ from typing import Any
 import httpx
 import pytest
 
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node = registry.get(node_id)
-    assert node is not None
-    return node
+from tests.support.builtin_registry import builtin_node_class
 
 
 def test_ensembl_nodes_have_pinned_focused_contracts() -> None:
-    lookup = _node("ensembl_gene_lookup")
-    vep = _node("ensembl_vep")
+    lookup = builtin_node_class("ensembl_gene_lookup")
+    vep = builtin_node_class("ensembl_vep")
     adapter = importlib.import_module("bionodulo.nodes.builtin.ensembl_family.adapter")
 
     assert lookup.__module__ == "bionodulo.nodes.builtin.ensembl_family.gene_lookup"
@@ -163,13 +155,13 @@ async def test_adapter_bounds_http_errors_without_credential_inputs(
     assert message == f"Ensembl lookup/id/ENSG1 failed with HTTP 400: {'x' * 500}"
 
     for node_id in ("ensembl_gene_lookup", "ensembl_vep"):
-        inputs = _node(node_id).INPUT_TYPES()
+        inputs = builtin_node_class(node_id).INPUT_TYPES()
         assert not {"api_key", "token", "password"}.intersection(inputs["optional"] | inputs["hidden"])
 
 
 @pytest.mark.asyncio
 async def test_gene_lookup_routes_symbols_ids_and_homology(monkeypatch: pytest.MonkeyPatch) -> None:
-    node = _node("ensembl_gene_lookup")
+    node = builtin_node_class("ensembl_gene_lookup")
     module = importlib.import_module(node.__module__)
     calls: list[tuple[str, dict[str, Any], str]] = []
 
@@ -222,7 +214,7 @@ async def test_gene_lookup_routes_symbols_ids_and_homology(monkeypatch: pytest.M
 async def test_gene_lookup_fails_closed_for_invalid_assembly_and_homology(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    node = _node("ensembl_gene_lookup")
+    node = builtin_node_class("ensembl_gene_lookup")
     module = importlib.import_module(node.__module__)
 
     async def fake_request(resource: str, params: dict[str, Any], *, base_url: str) -> dict[str, Any]:
@@ -253,7 +245,7 @@ async def test_vep_chunks_hgvs_at_documented_limit_and_writes_deterministic_outp
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node("ensembl_vep")
+    node = builtin_node_class("ensembl_vep")
     module = importlib.import_module(node.__module__)
     calls: list[tuple[str, dict[str, Any], dict[str, Any], str]] = []
 
@@ -307,7 +299,7 @@ async def test_vep_region_post_uses_documented_vcf_body(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node("ensembl_vep")
+    node = builtin_node_class("ensembl_vep")
     module = importlib.import_module(node.__module__)
     vcf = tmp_path / "variants.vcf"
     vcf.write_text(
@@ -353,7 +345,7 @@ async def test_vep_rejects_invalid_inputs_and_responses(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node("ensembl_vep")
+    node = builtin_node_class("ensembl_vep")
     module = importlib.import_module(node.__module__)
     short_vcf = tmp_path / "short.vcf"
     short_vcf.write_text("1\t100\t.\tA\tG\n", encoding="utf-8")

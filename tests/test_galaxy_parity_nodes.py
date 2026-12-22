@@ -11,23 +11,19 @@ import pytest
 
 
 from bionodulo.core.paths import PYTHON_WITHOUT_WORKING_FOLDER, script_folder_made
+from bionodulo.execution.posix_shell import posix_shell_program
 from bionodulo.nodes.builtin.amas_family.adapter import AMAS_MODULE
 from bionodulo.nodes.command_node import _shell_join
-from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.nodes.types import file_extension_for
+from tests.support.builtin_registry import shared_builtin_registry
+from tests.support.paths import posix, posix_command
 
 # How AMAS starts its module (the code takes the working folder off the module path first).
 AMAS_START = _shell_join(AMAS_MODULE)
 
 
-def _registry() -> NodeRegistry:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    return registry
-
-
 def _node_class(node_id: str) -> type:
-    node_class = _registry().get(node_id)
+    node_class = shared_builtin_registry().get(node_id)
     assert node_class is not None, f"{node_id} is not registered"
     return node_class
 
@@ -74,7 +70,7 @@ def _assert_staged_ucsc_command(command: str, output: str, executable: str) -> N
 
 
 def test_bionodulo_builtin_wrapped_nodes_do_not_use_generic_galaxy_alias() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
     allowlist = {"taxonomy_krona_chart"}
 
     offenders = sorted(
@@ -89,7 +85,7 @@ def test_bionodulo_builtin_wrapped_nodes_do_not_use_generic_galaxy_alias() -> No
 
 
 def test_bionodulo_builtin_wrapped_nodes_live_in_flat_builtin_modules() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     offenders = sorted(
         node_id
@@ -101,7 +97,7 @@ def test_bionodulo_builtin_wrapped_nodes_live_in_flat_builtin_modules() -> None:
 
 
 def test_anndata_export_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["anndata_export"]
+    node_info = shared_builtin_registry().object_info()["anndata_export"]
 
     assert node_info["display_name"] == "Export AnnData"
     assert node_info["category"] == "single_cell"
@@ -153,7 +149,7 @@ def test_anndata_export_renders_generated_script_command_outputs_and_validation(
 
 
 def test_anndata_import_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["anndata_import"]
+    node_info = shared_builtin_registry().object_info()["anndata_import"]
 
     assert node_info["display_name"] == "Import Anndata"
     assert node_info["category"] == "single_cell"
@@ -305,7 +301,7 @@ def test_anndata_import_renders_custom_annotated_matrix_command_and_validates() 
 
 
 def test_celltypist_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["celltypist"]
+    node_info = shared_builtin_registry().object_info()["celltypist"]
 
     assert node_info["display_name"] == "CellTypist"
     assert node_info["category"] == "single_cell"
@@ -536,7 +532,7 @@ def test_celltypist_renders_training_model_pdf_dotplot_command_and_validates(tmp
 
 
 def test_cemitool_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    node_info = _registry().object_info()["cemitool"]
+    node_info = shared_builtin_registry().object_info()["cemitool"]
 
     assert node_info["display_name"] == "CEMiTool"
     assert node_info["category"] == "rna_seq"
@@ -711,7 +707,7 @@ def test_cemitool_renders_full_inputs_tables_plots_command_and_validates(tmp_pat
 
 
 def test_charts_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["charts"]
+    node_info = shared_builtin_registry().object_info()["charts"]
 
     assert node_info["display_name"] == "Charts"
     assert node_info["category"] == "visualization"
@@ -782,7 +778,7 @@ def test_charts_renders_rscript_command_outputs_and_validation(tmp_path: Path) -
 
 
 def test_anndata_inspect_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["anndata_inspect"]
+    node_info = shared_builtin_registry().object_info()["anndata_inspect"]
 
     assert node_info["display_name"] == "Inspect AnnData"
     assert node_info["category"] == "single_cell"
@@ -974,7 +970,7 @@ def test_anndata_inspect_renders_uns_obsm_and_varm_commands_and_outputs(tmp_path
 
 
 def test_anndata_manipulate_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["anndata_manipulate"]
+    node_info = shared_builtin_registry().object_info()["anndata_manipulate"]
 
     assert node_info["display_name"] == "Manipulate AnnData"
     assert node_info["category"] == "single_cell"
@@ -1250,7 +1246,7 @@ def test_anndata_manipulate_renders_rename_flag_copy_and_split_commands(tmp_path
 def test_modify_loom_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     assert file_extension_for("LOOM") == ".loom"
 
-    node_info = _registry().object_info()["modify_loom"]
+    node_info = shared_builtin_registry().object_info()["modify_loom"]
 
     assert node_info["display_name"] == "Loom operations"
     assert node_info["category"] == "single_cell"
@@ -1391,7 +1387,7 @@ def test_modify_loom_renders_import_commands_outputs_and_validation(tmp_path: Pa
 
 
 def test_annotatemyids_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["annotatemyids"]
+    node_info = shared_builtin_registry().object_info()["annotatemyids"]
 
     assert node_info["display_name"] == "annotateMyIDs"
     assert node_info["category"] == "annotation"
@@ -1559,7 +1555,7 @@ def test_annotatemyids_renders_custom_columns_duplicate_filter_and_rscript_outpu
 
 
 def test_anndata2ri_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["anndata2ri"]
+    node_info = shared_builtin_registry().object_info()["anndata2ri"]
 
     assert node_info["display_name"] == "anndata2ri"
     assert node_info["category"] == "single_cell"
@@ -1631,7 +1627,7 @@ def test_anndata2ri_validates_required_input_and_direction() -> None:
 
 
 def test_argnorm_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["argnorm"]
+    node_info = shared_builtin_registry().object_info()["argnorm"]
 
     assert node_info["display_name"] == "argNorm"
     assert node_info["category"] == "annotation"
@@ -1732,7 +1728,7 @@ def test_argnorm_validates_tool_and_conditional_database_options() -> None:
 
 
 def test_autobigs_cli_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["autobigs-cli"]
+    node_info = shared_builtin_registry().object_info()["autobigs-cli"]
 
     assert node_info["display_name"] == "autoBIGS.cli"
     assert node_info["category"] == "typing"
@@ -1810,7 +1806,7 @@ def test_autobigs_cli_validates_operation_database_and_mode_inputs() -> None:
 
 
 def test_mlst_exposes_iuc_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["mlst"]
+    node_info = shared_builtin_registry().object_info()["mlst"]
 
     assert node_info["display_name"] == "MLST"
     assert node_info["category"] == "typing"
@@ -1913,7 +1909,7 @@ def test_mlst_renders_advanced_manual_scheme_and_validates(tmp_path: Path) -> No
 
 
 def test_mlst_list_exposes_metadata_renders_command_and_outputs(tmp_path: Path) -> None:
-    node_info = _registry().object_info()["mlst_list"]
+    node_info = shared_builtin_registry().object_info()["mlst_list"]
     node_class = _node_class("mlst_list")
 
     assert node_info["display_name"] == "MLST List"
@@ -1939,7 +1935,7 @@ def test_mlst_list_exposes_metadata_renders_command_and_outputs(tmp_path: Path) 
 
 
 def test_seqsero2_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["seqsero2"]
+    node_info = shared_builtin_registry().object_info()["seqsero2"]
 
     assert node_info["display_name"] == "SeqSero2"
     assert node_info["category"] == "typing"
@@ -2073,7 +2069,7 @@ def test_seqsero2_renders_assembly_and_nanopore_commands_outputs_and_validates(t
 
 
 def test_bam_to_scidx_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["bam_to_scidx"]
+    node_info = shared_builtin_registry().object_info()["bam_to_scidx"]
 
     assert node_info["display_name"] == "Convert BAM to ScIdx"
     assert node_info["category"] == "chip_seq"
@@ -2163,7 +2159,7 @@ def test_bam_to_scidx_validates_required_inputs_modes_and_insert_sizes() -> None
 
 
 def test_b2btools_single_sequence_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
-    node_info = _registry().object_info()["b2btools_single_sequence"]
+    node_info = shared_builtin_registry().object_info()["b2btools_single_sequence"]
 
     assert node_info["display_name"] == "b2bTools: Biophysical predictors for single sequences"
     assert node_info["category"] == "proteomics"
@@ -2265,7 +2261,7 @@ def test_b2btools_single_sequence_validates_required_input_and_predictors() -> N
 
 
 def test_bp_genbank2gff3_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["bp_genbank2gff3"]
+    node_info = shared_builtin_registry().object_info()["bp_genbank2gff3"]
 
     assert node_info["display_name"] == "Genbank to GFF3"
     assert node_info["category"] == "annotation"
@@ -2354,7 +2350,7 @@ def test_bp_genbank2gff3_validates_required_inputs_and_select_options() -> None:
 
 
 def test_basil_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["basil"]
+    node_info = shared_builtin_registry().object_info()["basil"]
 
     assert node_info["display_name"] == "basil"
     assert node_info["category"] == "variant"
@@ -2431,7 +2427,7 @@ def test_basil_validates_required_inputs_reference_source_and_support_threshold(
 
 
 def test_bbgtobigwig_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["bbgtobigwig"]
+    node_info = shared_builtin_registry().object_info()["bbgtobigwig"]
 
     assert node_info["display_name"] == "BAM BED GFF coverage bigWigs"
     assert node_info["category"] == "genomics"
@@ -2522,7 +2518,7 @@ def test_bbgtobigwig_auto_detects_bed_input_and_validates_options() -> None:
 
 
 def test_baredsc_1d_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["baredsc_1d"]
+    info = shared_builtin_registry().object_info()["baredsc_1d"]
 
     assert info["display_name"] == "baredSC 1d"
     assert info["category"] == "single_cell"
@@ -2658,7 +2654,7 @@ def test_baredsc_1d_renders_anndata_minimal_seurat_command() -> None:
 
 
 def test_baredsc_2d_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["baredsc_2d"]
+    info = shared_builtin_registry().object_info()["baredsc_2d"]
 
     assert info["display_name"] == "baredSC 2d"
     assert info["category"] == "single_cell"
@@ -2804,7 +2800,7 @@ def test_baredsc_2d_renders_anndata_minimal_seurat_command() -> None:
 
 
 def test_baredsc_combine_1d_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["baredsc_combine_1d"]
+    info = shared_builtin_registry().object_info()["baredsc_combine_1d"]
 
     assert info["display_name"] == "Combine multiple 1D Models"
     assert info["category"] == "single_cell"
@@ -2887,7 +2883,7 @@ def test_baredsc_combine_1d_renders_command_outputs_and_validates(tmp_path: Path
 
 
 def test_baredsc_combine_2d_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["baredsc_combine_2d"]
+    info = shared_builtin_registry().object_info()["baredsc_combine_2d"]
 
     assert info["display_name"] == "Combine multiple 2D Models"
     assert info["category"] == "single_cell"
@@ -2993,7 +2989,7 @@ def test_baredsc_combine_2d_renders_command_outputs_and_validates(tmp_path: Path
 
 
 def test_bax2bam_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["bax2bam"]
+    node_info = shared_builtin_registry().object_info()["bax2bam"]
 
     assert node_info["display_name"] == "bax2bam"
     assert node_info["category"] == "conversion"
@@ -3084,7 +3080,7 @@ def test_bax2bam_plans_conditional_outputs_and_validates_options(tmp_path: Path)
 
 
 def test_berokka_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["berokka"]
+    node_info = shared_builtin_registry().object_info()["berokka"]
 
     assert node_info["display_name"] == "Berokka"
     assert node_info["category"] == "assembly"
@@ -3160,7 +3156,7 @@ def test_berokka_validates_required_input_and_numeric_bounds() -> None:
 
 
 def test_fasta_regex_finder_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["fasta_regex_finder"]
+    node_info = shared_builtin_registry().object_info()["fasta_regex_finder"]
 
     assert node_info["display_name"] == "Fasta regular expression finder"
     assert node_info["category"] == "sequence"
@@ -3238,7 +3234,7 @@ def test_fasta_regex_finder_validates_required_inputs_and_advanced_options() -> 
 
 
 def test_cd_hit_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
-    node_info = _registry().object_info()["cd_hit"]
+    node_info = shared_builtin_registry().object_info()["cd_hit"]
 
     assert node_info["display_name"] == "cd-hit"
     assert node_info["category"] == "clustering"
@@ -3362,7 +3358,7 @@ def test_cd_hit_validates_modes_ranges_and_required_second_input() -> None:
 
 
 def test_clustering_from_distmat_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["clustering_from_distmat"]
+    node_info = shared_builtin_registry().object_info()["clustering_from_distmat"]
 
     assert node_info["display_name"] == "Distance matrix-based hierarchical clustering"
     assert node_info["category"] == "clustering"
@@ -3524,7 +3520,7 @@ class _RecordingCommandContext:
 
 
 def test_bionodulo_builtin_batch_nodes_expose_citation_and_dependency_metadata() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     expected = {
         "busco": {
@@ -4529,7 +4525,7 @@ def test_htseq_count_renders_counting_command_and_output(tmp_path: Path) -> None
 
 
 def test_featurecounts_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["featurecounts"]
+    node_info = shared_builtin_registry().object_info()["featurecounts"]
 
     assert node_info["display_name"] == "featureCounts"
     assert node_info["category"] == "rna_seq"
@@ -4631,7 +4627,7 @@ def test_featurecounts_renders_builtin_fragment_bam_and_junction_command(tmp_pat
         }
     )
 
-    assert cmd == (
+    assert posix(cmd) == (
         "export FC_PATH=$(command -v featureCounts | sed 's@/bin/featureCounts$@@') && "
         "featureCounts -a ${FC_PATH}/annotation/hg19_RefSeq_exon.txt -F SAF -o output "
         "-T 1 -s 0 -Q 0 -O -M --fraction -J -G 'ref genome.fa' "
@@ -4710,7 +4706,7 @@ def test_featurecounts_validates_required_conditional_and_range_inputs(tmp_path:
 
 
 def test_roary_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["roary"]
+    node_info = shared_builtin_registry().object_info()["roary"]
 
     assert node_info["display_name"] == "Roary"
     assert node_info["category"] == "pangenomics"
@@ -4917,7 +4913,7 @@ def test_seqkit_stats_renders_statistics_command() -> None:
 
 
 def test_seqkit_grep_exposes_sequence_and_count_outputs() -> None:
-    info = _registry().object_info()["seqkit_grep"]
+    info = shared_builtin_registry().object_info()["seqkit_grep"]
 
     assert info["output"] == ["FASTQ", "FASTA", "STATS_FILE"]
     assert info["output_name"] == ["fastq_output", "fasta_output", "count"]
@@ -5005,7 +5001,7 @@ def test_seqkit_grep_renders_pattern_file_count_command_and_output(tmp_path: Pat
 
 
 def test_seqkit_head_exposes_galaxy_aligned_output_and_citation() -> None:
-    info = _registry().object_info()["seqkit_head"]
+    info = shared_builtin_registry().object_info()["seqkit_head"]
 
     assert info["output"] == ["FASTQ"]
     assert info["output_name"] == ["head_output"]
@@ -5035,7 +5031,7 @@ def test_seqkit_head_renders_head_command_and_output(tmp_path: Path) -> None:
 
 
 def test_abricate_exposes_galaxy_aligned_metadata_and_software_citation() -> None:
-    info = _registry().object_info()["abricate"]
+    info = shared_builtin_registry().object_info()["abricate"]
 
     assert info["display_name"] == "ABRicate"
     assert info["category"] == "annotation"
@@ -5121,7 +5117,7 @@ def test_abricate_renders_scan_command_outputs_and_validates(tmp_path: Path) -> 
 
 
 def test_abricate_list_exposes_galaxy_aligned_metadata_and_software_citation() -> None:
-    info = _registry().object_info()["abricate_list"]
+    info = shared_builtin_registry().object_info()["abricate_list"]
 
     assert info["display_name"] == "ABRicate List"
     assert info["category"] == "annotation"
@@ -5152,7 +5148,7 @@ def test_abricate_list_renders_database_list_command_and_output(tmp_path: Path) 
 
 
 def test_abricate_summary_exposes_galaxy_aligned_metadata_and_software_citation() -> None:
-    info = _registry().object_info()["abricate_summary"]
+    info = shared_builtin_registry().object_info()["abricate_summary"]
 
     assert info["display_name"] == "ABRicate Summary"
     assert info["category"] == "annotation"
@@ -5211,7 +5207,7 @@ def test_abricate_summary_renders_summary_command_outputs_and_validates(tmp_path
 
 
 def test_plasmidfinder_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["plasmidfinder"]
+    info = shared_builtin_registry().object_info()["plasmidfinder"]
 
     assert info["display_name"] == "PlasmidFinder"
     assert info["category"] == "annotation"
@@ -5332,7 +5328,7 @@ def test_plasmidfinder_renders_commands_outputs_and_validates(tmp_path: Path) ->
 
 
 def test_staramr_search_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["staramr_search"]
+    info = shared_builtin_registry().object_info()["staramr_search"]
 
     assert info["display_name"] == "staramr"
     assert info["category"] == "annotation"
@@ -5521,7 +5517,7 @@ def test_staramr_search_renders_pointfinder_options_and_validates(tmp_path: Path
 
 
 def test_add_input_name_as_column_exposes_galaxy_metadata_without_citation_doi() -> None:
-    info = _registry().object_info()["add_input_name_as_column"]
+    info = shared_builtin_registry().object_info()["add_input_name_as_column"]
 
     assert info["display_name"] == "Add input name as column"
     assert info["category"] == "data_transform"
@@ -5597,7 +5593,7 @@ def test_add_input_name_as_column_renders_commands_outputs_and_validates(tmp_pat
 
 
 def test_add_input_name_as_column_galaxy_id_exposes_existing_metadata() -> None:
-    node_info = _registry().object_info()
+    node_info = shared_builtin_registry().object_info()
 
     canonical_info = node_info["add_input_name_as_column"]
     galaxy_info = node_info["addName"]
@@ -5651,7 +5647,7 @@ def test_add_input_name_as_column_galaxy_id_inherits_validation() -> None:
 
 
 def test_column_remove_by_header_exposes_galaxy_metadata_without_citations() -> None:
-    info = _registry().object_info()["column_remove_by_header"]
+    info = shared_builtin_registry().object_info()["column_remove_by_header"]
 
     assert info["display_name"] == "Remove columns"
     assert info["category"] == "data_transform"
@@ -5730,7 +5726,7 @@ def test_column_remove_by_header_renders_remove_keep_commands_outputs_and_valida
 
 
 def test_column_order_header_sort_exposes_galaxy_metadata_without_citations() -> None:
-    info = _registry().object_info()["column_order_header_sort"]
+    info = shared_builtin_registry().object_info()["column_order_header_sort"]
 
     assert info["display_name"] == "Sort Column Order"
     assert info["category"] == "data_transform"
@@ -5802,7 +5798,7 @@ def test_column_order_header_sort_renders_commands_outputs_and_validation(tmp_pa
 
 
 def test_datamash_nodes_expose_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     ops = info["datamash_ops"]
     assert ops["display_name"] == "Datamash"
@@ -5929,7 +5925,7 @@ def test_datamash_nodes_validate_inputs_operations_and_ranges() -> None:
 
 
 def test_falco_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["falco"]
+    info = shared_builtin_registry().object_info()["falco"]
 
     assert info["display_name"] == "Falco"
     assert info["category"] == "qc"
@@ -6022,7 +6018,7 @@ def test_falco_validates_required_input_format_and_subsample() -> None:
 
 
 def test_happy_sompy_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["som.py"]
+    info = shared_builtin_registry().object_info()["som.py"]
 
     assert info["display_name"] == "som.py and hap.py"
     assert info["category"] == "variant"
@@ -6121,7 +6117,7 @@ def test_happy_sompy_validates_program_reference_and_vcfs() -> None:
 
 
 def test_bwameth_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["bwameth"]
+    info = shared_builtin_registry().object_info()["bwameth"]
 
     assert info["display_name"] == "bwameth"
     assert info["category"] == "alignment"
@@ -6215,7 +6211,7 @@ def test_bwameth_validates_reference_and_fastq_modes() -> None:
 
 
 def test_crossmap_bed_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["crossmap_bed"]
+    info = shared_builtin_registry().object_info()["crossmap_bed"]
 
     assert info["display_name"] == "CrossMap BED"
     assert info["category"] == "annotation"
@@ -6292,7 +6288,7 @@ def test_crossmap_bed_validates_required_inputs_and_options() -> None:
 
 
 def test_crossmap_bam_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["crossmap_bam"]
+    info = shared_builtin_registry().object_info()["crossmap_bam"]
 
     assert info["display_name"] == "CrossMap BAM"
     assert info["category"] == "alignment"
@@ -6371,7 +6367,7 @@ def test_crossmap_bam_validates_required_inputs_and_numeric_parameters() -> None
 
 
 def test_crossmap_bw_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["crossmap_bw"]
+    info = shared_builtin_registry().object_info()["crossmap_bw"]
 
     assert info["display_name"] == "CrossMap BigWig"
     assert info["category"] == "genomics"
@@ -6428,7 +6424,7 @@ def test_crossmap_bw_validates_required_inputs_and_options() -> None:
 
 
 def test_crossmap_gff_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["crossmap_gff"]
+    info = shared_builtin_registry().object_info()["crossmap_gff"]
 
     assert info["display_name"] == "CrossMap GFF"
     assert info["category"] == "annotation"
@@ -6489,7 +6485,7 @@ def test_crossmap_gff_validates_required_inputs_and_options() -> None:
 
 
 def test_crossmap_region_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["crossmap_region"]
+    info = shared_builtin_registry().object_info()["crossmap_region"]
 
     assert info["display_name"] == "CrossMap region"
     assert info["category"] == "annotation"
@@ -6570,7 +6566,7 @@ def test_crossmap_region_validates_required_inputs_and_options() -> None:
 
 
 def test_crossmap_vcf_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["crossmap_vcf"]
+    info = shared_builtin_registry().object_info()["crossmap_vcf"]
 
     assert info["display_name"] == "CrossMap VCF"
     assert info["category"] == "variant"
@@ -6652,7 +6648,7 @@ def test_crossmap_vcf_validates_required_inputs_and_options() -> None:
 
 
 def test_crossmap_wig_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["crossmap_wig"]
+    info = shared_builtin_registry().object_info()["crossmap_wig"]
 
     assert info["display_name"] == "CrossMap Wig"
     assert info["category"] == "genomics"
@@ -6721,7 +6717,7 @@ def _galaxy_helper(tmp_path: Path, *names: str) -> Path:
 
 
 def test_column_maker_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["Add_a_column1"]
+    info = shared_builtin_registry().object_info()["Add_a_column1"]
 
     assert info["display_name"] == "Compute on rows"
     assert info["category"] == "data_transform"
@@ -6835,7 +6831,7 @@ def test_column_maker_validates_required_inputs_actions_and_options() -> None:
 
 
 def test_calculate_numeric_param_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["calculate_numeric_param"]
+    info = shared_builtin_registry().object_info()["calculate_numeric_param"]
 
     assert info["display_name"] == "Calculate numeric parameter value"
     assert info["category"] == "data_transform"
@@ -6909,7 +6905,7 @@ def test_calculate_numeric_param_validates_components_and_operators() -> None:
 
 
 def test_compose_text_param_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["compose_text_param"]
+    info = shared_builtin_registry().object_info()["compose_text_param"]
 
     assert info["display_name"] == "Compose text parameter value"
     assert info["category"] == "data_transform"
@@ -6976,7 +6972,7 @@ def test_compose_text_param_validates_components_and_parameter_types() -> None:
 
 
 def test_compress_file_exposes_galaxy_metadata_without_citations() -> None:
-    info = _registry().object_info()["compress_file"]
+    info = shared_builtin_registry().object_info()["compress_file"]
 
     assert info["display_name"] == "Compress file(s)"
     assert info["category"] == "data_transform"
@@ -7008,7 +7004,7 @@ def test_compress_file_renders_gzip_command_outputs_and_validation(tmp_path: Pat
 
 
 def test_collection_column_join_exposes_galaxy_metadata_without_citations() -> None:
-    info = _registry().object_info()["collection_column_join"]
+    info = shared_builtin_registry().object_info()["collection_column_join"]
 
     assert info["display_name"] == "Column join"
     assert info["category"] == "data_transform"
@@ -7119,8 +7115,9 @@ def test_collection_column_join_executes_coreutils_script_with_literal_tab_delim
     node_class = _node_class("collection_column_join")
     input_a = tmp_path / "in_a.tsv"
     input_b = tmp_path / "in_b.tsv"
-    input_a.write_text("#KEY\tc2\tc3\none\tA1\tA2\ntwo\tA3\tA4\n", encoding="utf-8")
-    input_b.write_text("#KEY\tc2\tc3\none\tB1\tB2\ntwo\tB3\tB4\n", encoding="utf-8")
+    # The inputs as the tools write them: with LF, also on Windows.
+    input_a.write_bytes(b"#KEY\tc2\tc3\none\tA1\tA2\ntwo\tA3\tA4\n")
+    input_b.write_bytes(b"#KEY\tc2\tc3\none\tB1\tB2\ntwo\tB3\tB4\n")
     output_dir = tmp_path / "out"
     command = node_class.render_command(
         {
@@ -7136,7 +7133,7 @@ def test_collection_column_join_executes_coreutils_script_with_literal_tab_delim
         }
     )
 
-    subprocess.run(command, shell=True, check=True, cwd=tmp_path)
+    subprocess.run([posix_shell_program(), "-c", command], check=True, cwd=tmp_path)
 
     assert (output_dir / "tabular_output.tsv").read_text(encoding="utf-8") == (
         "#KEY\tin_a.tsv_c2\tin_a.tsv_c3\tin_b.tsv_c2\tin_b.tsv_c3\n"
@@ -7146,7 +7143,7 @@ def test_collection_column_join_executes_coreutils_script_with_literal_tab_delim
 
 
 def test_collection_element_identifiers_exposes_galaxy_metadata_without_citations() -> None:
-    info = _registry().object_info()["collection_element_identifiers"]
+    info = shared_builtin_registry().object_info()["collection_element_identifiers"]
 
     assert info["display_name"] == "Extract element identifiers"
     assert info["category"] == "data_transform"
@@ -7201,7 +7198,7 @@ def test_collection_element_identifiers_runs_collections_outputs_and_validation(
 
 
 def test_calculate_contrast_threshold_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["calculate_contrast_threshold"]
+    info = shared_builtin_registry().object_info()["calculate_contrast_threshold"]
 
     assert info["display_name"] == "Calculate Contrast threshold"
     assert info["category"] == "visualization"
@@ -7314,7 +7311,7 @@ def test_calculate_contrast_threshold_validates_required_inputs_modes_and_ranges
 
 
 def test_coverage_report_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["CoverageReport2"]
+    info = shared_builtin_registry().object_info()["CoverageReport2"]
 
     assert info["display_name"] == "Panel Coverage Report"
     assert info["category"] == "qc"
@@ -7406,7 +7403,7 @@ def test_coverage_report_validates_required_inputs_and_options() -> None:
 
 
 def test_extract_genomic_dna_exposes_galaxy_metadata_without_citation_doi() -> None:
-    info = _registry().object_info()["Extract genomic DNA 1"]
+    info = shared_builtin_registry().object_info()["Extract genomic DNA 1"]
 
     assert info["display_name"] == "Extract Genomic DNA"
     assert info["category"] == "sequence"
@@ -7586,7 +7583,7 @@ def test_extract_genomic_dna_validates_required_inputs_and_options() -> None:
 
 
 def test_barcode_splitter_exposes_galaxy_metadata_and_software_doi() -> None:
-    info = _registry().object_info()["barcode_splitter"]
+    info = shared_builtin_registry().object_info()["barcode_splitter"]
 
     assert info["display_name"] == "Barcode Splitter"
     assert info["category"] == "sequence"
@@ -7726,7 +7723,7 @@ def test_barcode_splitter_validates_required_inputs_modes_and_index_reads() -> N
 
 
 def test_bctools_convert_to_binary_barcode_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["bctools_convert_to_binary_barcode"]
+    info = shared_builtin_registry().object_info()["bctools_convert_to_binary_barcode"]
 
     assert info["display_name"] == "Create binary barcodes"
     assert info["category"] == "sequence"
@@ -7780,7 +7777,7 @@ def test_bctools_convert_to_binary_barcode_quotes_paths_and_validates_required_i
 
 
 def test_bctools_remaining_wrappers_expose_galaxy_metadata_and_doi() -> None:
-    object_info = _registry().object_info()
+    object_info = shared_builtin_registry().object_info()
 
     expected = {
         "bctools_extract_crosslinked_nucleotides": (
@@ -8019,7 +8016,7 @@ def test_bctools_remaining_wrappers_validate_required_inputs_and_options() -> No
 
 
 def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata_and_dois() -> None:
-    object_info = _registry().object_info()
+    object_info = shared_builtin_registry().object_info()
 
     prepare = object_info["cat_prepare"]
     assert prepare["display_name"] == "CAT prepare"
@@ -8508,7 +8505,7 @@ def test_cat_bins_validates_modes_ranges_and_previous_inputs() -> None:
 
 
 def test_cawlign_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["cawlign"]
+    node_info = shared_builtin_registry().object_info()["cawlign"]
 
     assert node_info["display_name"] == "cawlign"
     assert node_info["category"] == "alignment"
@@ -8690,7 +8687,7 @@ def test_cat_summarise_renders_command_outputs_and_validates(tmp_path: Path) -> 
 
 
 def test_blastxml_to_gapped_gff3_exposes_galaxy_metadata_without_citation_doi() -> None:
-    info = _registry().object_info()["blastxml_to_gapped_gff3"]
+    info = shared_builtin_registry().object_info()["blastxml_to_gapped_gff3"]
 
     assert info["display_name"] == "BlastXML to gapped GFF3"
     assert info["category"] == "annotation"
@@ -8778,7 +8775,7 @@ def test_blastxml_to_gapped_gff3_validates_required_inputs_and_options() -> None
 
 
 def test_aegean_canongff3_exposes_galaxy_metadata_without_citation_doi() -> None:
-    info = _registry().object_info()["aegean_canongff3"]
+    info = shared_builtin_registry().object_info()["aegean_canongff3"]
 
     assert info["display_name"] == "AEGeAn CanonGFF3"
     assert info["category"] == "annotation"
@@ -8829,7 +8826,7 @@ def test_aegean_canongff3_renders_commands_outputs_and_validates(tmp_path: Path)
 
 
 def test_aegean_gaeval_exposes_galaxy_metadata_without_citation_doi() -> None:
-    info = _registry().object_info()["aegean_gaeval"]
+    info = shared_builtin_registry().object_info()["aegean_gaeval"]
 
     assert info["display_name"] == "AEGeAn GAEVAL"
     assert info["category"] == "annotation"
@@ -8904,7 +8901,7 @@ def test_aegean_gaeval_renders_commands_outputs_and_validates(tmp_path: Path) ->
 
 
 def test_aegean_locuspocus_exposes_galaxy_metadata_with_iloci_doi() -> None:
-    info = _registry().object_info()["aegean_locuspocus"]
+    info = shared_builtin_registry().object_info()["aegean_locuspocus"]
 
     assert info["display_name"] == "AEGeAn LocusPocus"
     assert info["category"] == "annotation"
@@ -8991,7 +8988,7 @@ def test_aegean_locuspocus_renders_commands_outputs_and_validates(tmp_path: Path
 
 
 def test_aegean_parseval_exposes_galaxy_metadata_with_doi() -> None:
-    info = _registry().object_info()["aegean_parseval"]
+    info = shared_builtin_registry().object_info()["aegean_parseval"]
 
     assert info["display_name"] == "AEGeAn ParsEval"
     assert info["category"] == "annotation"
@@ -9068,7 +9065,7 @@ def test_aegean_parseval_renders_commands_outputs_and_validates(tmp_path: Path) 
 
 
 def test_augustus_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
-    info = _registry().object_info()["augustus"]
+    info = shared_builtin_registry().object_info()["augustus"]
 
     assert info["display_name"] == "Augustus"
     assert info["category"] == "annotation"
@@ -9220,7 +9217,7 @@ def test_augustus_renders_builtin_history_commands_outputs_and_validates(tmp_pat
 
 
 def test_augustus_training_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
-    info = _registry().object_info()["augustus_training"]
+    info = shared_builtin_registry().object_info()["augustus_training"]
 
     assert info["display_name"] == "Train Augustus"
     assert info["category"] == "annotation"
@@ -9268,7 +9265,7 @@ def test_augustus_training_renders_command_output_and_validates(tmp_path: Path) 
 
 
 def test_arriba_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["arriba"]
+    info = shared_builtin_registry().object_info()["arriba"]
 
     assert info["display_name"] == "Arriba"
     assert info["category"] == "rna_seq"
@@ -9462,7 +9459,7 @@ def test_arriba_renders_commands_outputs_and_validates(tmp_path: Path) -> None:
 
 
 def test_arriba_draw_fusions_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["arriba_draw_fusions"]
+    info = shared_builtin_registry().object_info()["arriba_draw_fusions"]
 
     assert info["display_name"] == "Arriba Draw Fusions"
     assert info["category"] == "visualization"
@@ -9574,7 +9571,7 @@ def test_arriba_draw_fusions_renders_commands_outputs_and_validates(tmp_path: Pa
 
 
 def test_arriba_get_filters_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["arriba_get_filters"]
+    info = shared_builtin_registry().object_info()["arriba_get_filters"]
 
     assert info["display_name"] == "Arriba Get Filters"
     assert info["category"] == "databases"
@@ -9651,7 +9648,7 @@ def test_arriba_get_filters_renders_command_outputs_and_validates(tmp_path: Path
 
 
 def test_artic_guppyplex_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["artic_guppyplex"]
+    info = shared_builtin_registry().object_info()["artic_guppyplex"]
 
     assert info["display_name"] == "ARTIC guppyplex"
     assert info["category"] == "sequence"
@@ -9744,7 +9741,7 @@ def test_artic_guppyplex_renders_commands_outputs_and_validates(tmp_path: Path) 
 
 
 def test_artic_minion_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["artic_minion"]
+    info = shared_builtin_registry().object_info()["artic_minion"]
 
     assert info["display_name"] == "ARTIC minion"
     assert info["category"] == "variant"
@@ -9895,7 +9892,7 @@ def test_artic_minion_renders_commands_outputs_and_validates(tmp_path: Path) -> 
 
 
 def test_seqkit_fx2tab_exposes_galaxy_aligned_output_and_citation() -> None:
-    info = _registry().object_info()["seqkit_fx2tab"]
+    info = shared_builtin_registry().object_info()["seqkit_fx2tab"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["tabular"]
@@ -9938,7 +9935,7 @@ def test_seqkit_fx2tab_renders_rich_conversion_command_and_output(tmp_path: Path
 
 
 def test_seqkit_sort_exposes_galaxy_aligned_output_and_citation() -> None:
-    info = _registry().object_info()["seqkit_sort"]
+    info = shared_builtin_registry().object_info()["seqkit_sort"]
 
     assert info["output"] == ["FASTQ"]
     assert info["output_name"] == ["sorted_sequences"]
@@ -9970,7 +9967,7 @@ def test_seqkit_sort_renders_sort_command_and_output(tmp_path: Path) -> None:
 
 
 def test_seqkit_locate_exposes_galaxy_aligned_outputs_and_citation() -> None:
-    info = _registry().object_info()["seqkit_locate"]
+    info = shared_builtin_registry().object_info()["seqkit_locate"]
 
     assert info["output"] == ["TSV", "BED", "GFF_GTF"]
     assert info["output_name"] == ["tabular", "bed", "gtf"]
@@ -10044,7 +10041,7 @@ def test_seqkit_locate_renders_pattern_file_gtf_command_without_incompatible_fmi
 
 
 def test_seqkit_translate_exposes_galaxy_aligned_outputs_and_citation() -> None:
-    info = _registry().object_info()["seqkit_translate"]
+    info = shared_builtin_registry().object_info()["seqkit_translate"]
 
     assert info["output"] == ["FASTA", "FASTQ"]
     assert info["output_name"] == ["translated_fasta", "translated_fastq"]
@@ -10122,7 +10119,7 @@ def test_seqkit_translate_renders_trim_fastq_command_without_unknown_translation
 
 
 def test_seqkit_split2_exposes_galaxy_aligned_directory_outputs_and_citation() -> None:
-    info = _registry().object_info()["seqkit_split2"]
+    info = shared_builtin_registry().object_info()["seqkit_split2"]
 
     assert info["output"] == ["DIRECTORY", "DIRECTORY"]
     assert info["output_name"] == ["split_files", "paired_split_files"]
@@ -10188,7 +10185,7 @@ def test_seqkit_split2_renders_paired_part_split_command_and_output(tmp_path: Pa
 
 
 def test_amrfinderplus_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["amrfinderplus"]
+    info = shared_builtin_registry().object_info()["amrfinderplus"]
 
     assert info["output"] == ["TSV", "TSV", "FASTA", "FASTA", "FASTA"]
     assert info["output_name"] == [
@@ -10358,7 +10355,7 @@ def test_amrfinderplus_renders_combined_mode_with_mutation_and_version_columns(t
 
 
 def test_checkm2_exposes_quality_and_discovered_output_collections() -> None:
-    info = _registry().object_info()["checkm2"]
+    info = shared_builtin_registry().object_info()["checkm2"]
 
     assert info["output"] == ["TSV", "FASTA_LIST", "TSV_LIST"]
     assert info["output_name"] == ["quality", "protein_files", "diamond_files"]
@@ -10462,7 +10459,7 @@ def test_checkm2_renders_specific_model_command_with_safe_input_names() -> None:
 
 
 def test_cherri_eval_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["cherri_eval"]
+    info = shared_builtin_registry().object_info()["cherri_eval"]
 
     assert info["display_name"] == "Evaluation of RRIs using CheRRI"
     assert info["category"] == "rna_seq"
@@ -10559,7 +10556,7 @@ def test_cherri_eval_renders_command_outputs_and_validation(tmp_path: Path) -> N
 
 
 def test_cherri_train_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["cherri_train"]
+    info = shared_builtin_registry().object_info()["cherri_train"]
 
     assert info["display_name"] == "Train a CheRRI model using RRIs"
     assert info["category"] == "rna_seq"
@@ -10683,7 +10680,7 @@ def test_cherri_train_renders_mixed_model_command_with_options() -> None:
 
 def test_chira_collapse_renders_deduplication_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("chira_collapse")
-    info = _registry().object_info()["chira_collapse"]
+    info = shared_builtin_registry().object_info()["chira_collapse"]
 
     assert info["display_name"] == "ChiRA collapse"
     assert info["category"] == "rna_seq"
@@ -10732,7 +10729,7 @@ def test_chira_collapse_renders_deduplication_command_outputs_and_validation(tmp
 
 def test_chira_map_renders_alignment_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("chira_map")
-    info = _registry().object_info()["chira_map"]
+    info = shared_builtin_registry().object_info()["chira_map"]
 
     assert info["display_name"] == "ChiRA map"
     assert info["category"] == "rna_seq"
@@ -10827,7 +10824,7 @@ def test_chira_map_renders_alignment_command_outputs_and_validation(tmp_path: Pa
 
 def test_chira_merge_renders_locus_merging_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("chira_merge")
-    info = _registry().object_info()["chira_merge"]
+    info = shared_builtin_registry().object_info()["chira_merge"]
 
     assert info["display_name"] == "ChiRA merge"
     assert info["category"] == "rna_seq"
@@ -10917,7 +10914,7 @@ def test_chira_merge_renders_locus_merging_command_outputs_and_validation(tmp_pa
 
 def test_chira_quantify_renders_locus_quantification_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("chira_quantify")
-    info = _registry().object_info()["chira_quantify"]
+    info = shared_builtin_registry().object_info()["chira_quantify"]
 
     assert info["display_name"] == "ChiRA quantify"
     assert info["category"] == "rna_seq"
@@ -10987,7 +10984,7 @@ def test_chira_quantify_renders_locus_quantification_command_outputs_and_validat
 
 def test_chira_extract_renders_chimera_extraction_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("chira_extract")
-    info = _registry().object_info()["chira_extract"]
+    info = shared_builtin_registry().object_info()["chira_extract"]
 
     assert info["display_name"] == "ChiRA extract"
     assert info["category"] == "rna_seq"
@@ -11102,7 +11099,7 @@ def test_chira_extract_renders_chimera_extraction_command_outputs_and_validation
 
 
 def test_chewbbaca_allelecall_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_allelecall"]
+    info = shared_builtin_registry().object_info()["chewbbaca_allelecall"]
 
     assert info["display_name"] == "ChewBBACA AlleleCall"
     assert info["category"] == "typing"
@@ -11196,7 +11193,7 @@ def test_chewbbaca_allelecall_renders_command_outputs_and_validation(tmp_path: P
 
 
 def test_chewbbaca_allelecallevaluator_exposes_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_allelecallevaluator"]
+    info = shared_builtin_registry().object_info()["chewbbaca_allelecallevaluator"]
 
     assert info["display_name"] == "chewBBACA AlleleCallEvaluator"
     assert info["category"] == "typing"
@@ -11304,7 +11301,7 @@ def test_chewbbaca_allelecallevaluator_renders_command_outputs_and_validation(tm
 
 
 def test_chewbbaca_createschema_exposes_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_createschema"]
+    info = shared_builtin_registry().object_info()["chewbbaca_createschema"]
 
     assert info["display_name"] == "chewBBACA CreateSchema"
     assert info["category"] == "typing"
@@ -11377,7 +11374,7 @@ def test_chewbbaca_createschema_renders_command_outputs_and_validation(tmp_path:
 
 
 def test_chewbbaca_downloadschema_exposes_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_downloadschema"]
+    info = shared_builtin_registry().object_info()["chewbbaca_downloadschema"]
 
     assert info["display_name"] == "chewBBACA DownloadSchema"
     assert info["category"] == "typing"
@@ -11424,7 +11421,7 @@ def test_chewbbaca_downloadschema_renders_command_outputs_and_validation(tmp_pat
 
 
 def test_chewbbaca_extractcgmlst_exposes_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_extractcgmlst"]
+    info = shared_builtin_registry().object_info()["chewbbaca_extractcgmlst"]
 
     assert info["display_name"] == "chewBBACA ExtractCgMLST"
     assert info["category"] == "typing"
@@ -11475,7 +11472,7 @@ def test_chewbbaca_extractcgmlst_renders_command_outputs_and_validation(tmp_path
 
 
 def test_chewbbaca_joinprofiles_exposes_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_joinprofiles"]
+    info = shared_builtin_registry().object_info()["chewbbaca_joinprofiles"]
 
     assert info["display_name"] == "chewBBACA JoinProfiles"
     assert info["category"] == "typing"
@@ -11518,7 +11515,7 @@ def test_chewbbaca_joinprofiles_renders_command_outputs_and_validation(tmp_path:
 
 
 def test_chewbbaca_nsstats_exposes_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_nsstats"]
+    info = shared_builtin_registry().object_info()["chewbbaca_nsstats"]
 
     assert info["display_name"] == "chewBBACA NSStats"
     assert info["category"] == "typing"
@@ -11564,7 +11561,7 @@ def test_chewbbaca_nsstats_renders_command_outputs_and_validation(tmp_path: Path
 
 
 def test_chewbbaca_prepexternalschema_exposes_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["chewbbaca_prepexternalschema"]
+    info = shared_builtin_registry().object_info()["chewbbaca_prepexternalschema"]
 
     assert info["display_name"] == "chewBBACA PrepExternalSchema"
     assert info["category"] == "typing"
@@ -11625,7 +11622,7 @@ def test_chewbbaca_prepexternalschema_renders_command_outputs_and_validation(tmp
 
 
 def test_checkm_lineage_wf_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_lineage_wf"]
+    info = shared_builtin_registry().object_info()["checkm_lineage_wf"]
 
     assert info["display_name"] == "CheckM lineage_wf"
     assert info["category"] == "metagenomics"
@@ -11886,7 +11883,7 @@ def test_checkm_lineage_wf_renders_collection_command_with_identifiers_and_valid
 
 
 def test_checkm_tree_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_tree"]
+    info = shared_builtin_registry().object_info()["checkm_tree"]
 
     assert info["display_name"] == "CheckM tree"
     assert info["category"] == "metagenomics"
@@ -12081,7 +12078,7 @@ def test_checkm_tree_renders_individual_gene_bins_and_validates(tmp_path: Path) 
 
 
 def test_checkm_tree_qa_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_tree_qa"]
+    info = shared_builtin_registry().object_info()["checkm_tree_qa"]
 
     assert info["display_name"] == "CheckM tree_qa"
     assert info["category"] == "metagenomics"
@@ -12263,7 +12260,7 @@ def test_checkm_tree_qa_renders_alignment_command_and_validates(tmp_path: Path) 
 
 
 def test_checkm_lineage_set_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_lineage_set"]
+    info = shared_builtin_registry().object_info()["checkm_lineage_set"]
 
     assert info["display_name"] == "CheckM lineage_set"
     assert info["category"] == "metagenomics"
@@ -12403,7 +12400,7 @@ def test_checkm_lineage_set_validates_required_inputs_and_thresholds() -> None:
 
 
 def test_checkm_taxon_set_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_taxon_set"]
+    info = shared_builtin_registry().object_info()["checkm_taxon_set"]
 
     assert info["display_name"] == "CheckM taxon_set"
     assert info["category"] == "metagenomics"
@@ -12473,7 +12470,7 @@ def test_checkm_taxon_set_renders_command_outputs_and_validates(tmp_path: Path) 
 
 
 def test_checkm_taxonomy_wf_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_taxonomy_wf"]
+    info = shared_builtin_registry().object_info()["checkm_taxonomy_wf"]
 
     assert info["display_name"] == "CheckM taxonomy_wf"
     assert info["category"] == "metagenomics"
@@ -12646,7 +12643,7 @@ def test_checkm_taxonomy_wf_renders_command_outputs_and_validates(tmp_path: Path
 
 
 def test_checkm_tetra_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_tetra"]
+    info = shared_builtin_registry().object_info()["checkm_tetra"]
 
     assert info["display_name"] == "CheckM tetra"
     assert info["category"] == "metagenomics"
@@ -12690,7 +12687,7 @@ def test_checkm_tetra_renders_command_outputs_and_validates(tmp_path: Path) -> N
 
 
 def test_checkm_plot_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_plot"]
+    info = shared_builtin_registry().object_info()["checkm_plot"]
 
     assert info["display_name"] == "CheckM plot"
     assert info["category"] == "visualization"
@@ -12893,7 +12890,7 @@ def test_checkm_plot_renders_commands_outputs_and_validates(tmp_path: Path) -> N
 
 
 def test_checkm_analyze_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_analyze"]
+    info = shared_builtin_registry().object_info()["checkm_analyze"]
 
     assert info["display_name"] == "CheckM analyze"
     assert info["category"] == "metagenomics"
@@ -13029,7 +13026,7 @@ def test_checkm_analyze_renders_individual_gene_bins_and_validates(tmp_path: Pat
 
 
 def test_checkm_qa_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["checkm_qa"]
+    info = shared_builtin_registry().object_info()["checkm_qa"]
 
     assert info["display_name"] == "CheckM qa"
     assert info["category"] == "metagenomics"
@@ -13270,7 +13267,7 @@ def test_checkm_qa_renders_sequence_output_command_and_validates(tmp_path: Path)
 
 
 def test_das_tool_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["das_tool"]
+    info = shared_builtin_registry().object_info()["das_tool"]
 
     assert info["output"] == ["TSV", "TSV", "TEXT", "TSV", "FASTA_LIST", "FASTA", "FASTA"]
     assert info["output_name"] == [
@@ -13405,7 +13402,7 @@ def test_das_tool_plans_optional_bins_unbinned_and_proteins_outputs(tmp_path: Pa
 
 
 def test_fasta_to_contig2bin_exposes_single_tabular_output() -> None:
-    info = _registry().object_info()["fasta_to_contig2bin"]
+    info = shared_builtin_registry().object_info()["fasta_to_contig2bin"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["contigs2bin"]
@@ -13449,7 +13446,7 @@ def test_fasta_to_contig2bin_renders_galaxy_helper_command_and_output(tmp_path: 
 
 
 def test_bandage_nodes_expose_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     assert info["bandage_info"]["output"] == ["TSV"]
     assert info["bandage_info"]["output_name"] == ["outfile"]
@@ -13535,7 +13532,7 @@ def test_bandage_image_renders_graph_image_command_and_dynamic_output(tmp_path: 
 
 
 def test_adapter_removal_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["adapter_removal"]
+    info = shared_builtin_registry().object_info()["adapter_removal"]
 
     assert info["output"] == [
         "TEXT",
@@ -13665,7 +13662,7 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
 
 
 def test_trimn_exposes_galaxy_metadata_and_citations() -> None:
-    node_info = _registry().object_info()["trimn"]
+    node_info = shared_builtin_registry().object_info()["trimn"]
 
     assert node_info["display_name"] == "TrimN"
     assert node_info["category"] == "trimming"
@@ -13711,7 +13708,7 @@ def test_trimn_validates_required_fasta_input() -> None:
 
 
 def test_trimn_galaxy_id_exposes_existing_metadata() -> None:
-    node_info = _registry().object_info()
+    node_info = shared_builtin_registry().object_info()
 
     canonical_info = node_info["trimn"]
     galaxy_info = node_info["trimns"]
@@ -13755,7 +13752,7 @@ def test_trimn_galaxy_id_inherits_validation() -> None:
 
 
 def test_barrnap_exposes_galaxy_metadata_inputs_and_citation_url() -> None:
-    node_info = _registry().object_info()["barrnap"]
+    node_info = shared_builtin_registry().object_info()["barrnap"]
 
     assert node_info["display_name"] == "barrnap"
     assert node_info["category"] == "annotation"
@@ -13835,7 +13832,7 @@ def test_barrnap_validates_inputs_and_numeric_thresholds() -> None:
 
 
 def test_fasta_stats_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["fasta-stats"]
+    node_info = shared_builtin_registry().object_info()["fasta-stats"]
 
     assert node_info["display_name"] == "Fasta Statistics"
     assert node_info["category"] == "qc"
@@ -13915,7 +13912,7 @@ def test_fasta_stats_validates_required_fasta_and_genome_size() -> None:
 
 
 def test_chopper_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["chopper"]
+    node_info = shared_builtin_registry().object_info()["chopper"]
 
     assert node_info["display_name"] == "Chopper"
     assert node_info["category"] == "trimming"
@@ -14009,7 +14006,7 @@ def test_chopper_validates_input_ranges_and_trimming_modes() -> None:
 
 def test_chopin2_renders_supervised_learning_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("chopin2")
-    node_info = _registry().object_info()["chopin2"]
+    node_info = shared_builtin_registry().object_info()["chopin2"]
 
     assert node_info["display_name"] == "chopin2"
     assert node_info["category"] == "ai"
@@ -14102,7 +14099,7 @@ def test_chopin2_renders_supervised_learning_command_outputs_and_validation(tmp_
 
 
 def test_cite_seq_count_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["cite_seq_count"]
+    node_info = shared_builtin_registry().object_info()["cite_seq_count"]
 
     assert node_info["display_name"] == "CITE-seq-Count"
     assert node_info["category"] == "single_cell"
@@ -14324,7 +14321,7 @@ def test_cite_seq_count_renders_commands_outputs_and_validation(tmp_path: Path) 
 
 def test_cialign_renders_alignment_cleaning_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("cialign")
-    info = _registry().object_info()["cialign"]
+    info = shared_builtin_registry().object_info()["cialign"]
 
     assert info["display_name"] == "CIAlign"
     assert info["category"] == "alignment"
@@ -14555,7 +14552,7 @@ def test_cialign_renders_alignment_cleaning_command_outputs_and_validation(tmp_p
 
 def test_chromap_renders_mapping_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("chromap")
-    info = _registry().object_info()["chromap"]
+    info = shared_builtin_registry().object_info()["chromap"]
 
     assert info["display_name"] == "chromap"
     assert info["category"] == "alignment"
@@ -14683,7 +14680,7 @@ def test_chromap_renders_mapping_command_outputs_and_validation(tmp_path: Path) 
 
 def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("circexplorer2")
-    info = _registry().object_info()["circexplorer2"]
+    info = shared_builtin_registry().object_info()["circexplorer2"]
 
     assert info["display_name"] == "CIRCexplorer2"
     assert info["category"] == "rna_seq"
@@ -14897,7 +14894,7 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
 
 def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     node_class = _node_class("circos")
-    info = _registry().object_info()["circos"]
+    info = shared_builtin_registry().object_info()["circos"]
 
     assert info["display_name"] == "Circos"
     assert info["category"] == "visualization"
@@ -15062,7 +15059,7 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path, monk
 
 def test_circos_resample_renders_track_downsampling_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("circos_resample")
-    info = _registry().object_info()["circos_resample"]
+    info = shared_builtin_registry().object_info()["circos_resample"]
 
     assert info["display_name"] == "Circos: Resample 1/2D data"
     assert info["category"] == "visualization"
@@ -15118,7 +15115,7 @@ def test_circos_gc_skew_renders_bigwig_command_outputs_and_validation(
     node_class = _node_class("circos_gc_skew")
     tools = _galaxy_helper(tmp_path, 'gc_skew.py')
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
-    info = _registry().object_info()["circos_gc_skew"]
+    info = shared_builtin_registry().object_info()["circos_gc_skew"]
 
     assert info["display_name"] == "GC Skew"
     assert info["category"] == "visualization"
@@ -15185,7 +15182,7 @@ def test_circos_wiggle_to_scatter_renders_bigwig_conversion_command_outputs_and_
     node_class = _node_class("circos_wiggle_to_scatter")
     tools = _galaxy_helper(tmp_path, 'scatter-from-wiggle.py')
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
-    info = _registry().object_info()["circos_wiggle_to_scatter"]
+    info = shared_builtin_registry().object_info()["circos_wiggle_to_scatter"]
 
     assert info["display_name"] == "Circos: bigWig to Scatter"
     assert info["category"] == "visualization"
@@ -15229,7 +15226,7 @@ def test_circos_interval_to_text_renders_bed_gff3_commands_outputs_and_validatio
     node_class = _node_class("circos_interval_to_text")
     tools = _galaxy_helper(tmp_path, 'text-from-bed.py', 'text-from-gff3.py')
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
-    info = _registry().object_info()["circos_interval_to_text"]
+    info = shared_builtin_registry().object_info()["circos_interval_to_text"]
 
     assert info["display_name"] == "Circos: Interval to Circos Text Labels"
     assert info["category"] == "visualization"
@@ -15294,7 +15291,7 @@ def test_circos_interval_to_tile_renders_bed_gff3_commands_outputs_and_validatio
     node_class = _node_class("circos_interval_to_tile")
     tools = _galaxy_helper(tmp_path, 'tiles-from-bed.py', 'tiles-from-gff3.py')
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
-    info = _registry().object_info()["circos_interval_to_tile"]
+    info = shared_builtin_registry().object_info()["circos_interval_to_tile"]
 
     assert info["display_name"] == "Circos: Interval to Tiles"
     assert info["category"] == "visualization"
@@ -15357,7 +15354,7 @@ def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_va
     node_class = _node_class("circos_aln_to_links")
     tools = _galaxy_helper(tmp_path, 'alignments-to-links.py')
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
-    info = _registry().object_info()["circos_aln_to_links"]
+    info = shared_builtin_registry().object_info()["circos_aln_to_links"]
 
     assert info["display_name"] == "Circos: Alignments to links"
     assert info["category"] == "visualization"
@@ -15412,7 +15409,7 @@ def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_va
 
 def test_circos_binlinks_renders_link_density_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("circos_binlinks")
-    info = _registry().object_info()["circos_binlinks"]
+    info = shared_builtin_registry().object_info()["circos_binlinks"]
 
     assert info["display_name"] == "Circos: Link Density Track"
     assert info["category"] == "visualization"
@@ -15479,7 +15476,7 @@ def test_circos_binlinks_renders_link_density_command_outputs_and_validation(tmp
 
 def test_circos_bundlelinks_renders_link_bundling_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("circos_bundlelinks")
-    info = _registry().object_info()["circos_bundlelinks"]
+    info = shared_builtin_registry().object_info()["circos_bundlelinks"]
 
     assert info["display_name"] == "Circos: Bundle Links"
     assert info["category"] == "visualization"
@@ -15559,7 +15556,7 @@ def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_valid
     node_class = _node_class("circos_wiggle_to_stacked")
     tools = _galaxy_helper(tmp_path, 'stack-histogram.py')
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
-    info = _registry().object_info()["circos_wiggle_to_stacked"]
+    info = shared_builtin_registry().object_info()["circos_wiggle_to_stacked"]
 
     assert info["display_name"] == "Circos: Stack bigWigs as Histogram"
     assert info["category"] == "visualization"
@@ -15616,7 +15613,7 @@ def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(
     node_class = _node_class("circos_tableviewer")
     tools = _galaxy_helper(tmp_path, 'circos_tableviewer.conf', 'circos_tableviewer_parse_table.conf')
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
-    info = _registry().object_info()["circos_tableviewer"]
+    info = shared_builtin_registry().object_info()["circos_tableviewer"]
 
     assert info["display_name"] == "Circos: Table viewer"
     assert info["category"] == "visualization"
@@ -15713,7 +15710,7 @@ def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(
 
 
 def test_filtlong_exposes_galaxy_metadata_inputs_outputs_and_github_citation() -> None:
-    node_info = _registry().object_info()["filtlong"]
+    node_info = shared_builtin_registry().object_info()["filtlong"]
 
     assert node_info["display_name"] == "filtlong"
     assert node_info["category"] == "trimming"
@@ -15805,7 +15802,7 @@ def test_filtlong_validates_thresholds_weights_and_unit_suffixes() -> None:
 
 
 def test_gfa_to_fa_exposes_galaxy_metadata_inputs_outputs_and_spec_citation() -> None:
-    node_info = _registry().object_info()["gfa_to_fa"]
+    node_info = shared_builtin_registry().object_info()["gfa_to_fa"]
 
     assert node_info["display_name"] == "GFA to FASTA"
     assert node_info["category"] == "assembly"
@@ -15862,7 +15859,7 @@ def test_gfa_to_fa_validates_required_gfa_input() -> None:
 
 
 def test_assembly_stats_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["assembly_stats"]
+    info = shared_builtin_registry().object_info()["assembly_stats"]
 
     assert info["output"] == ["HTML_REPORT", "JSON"]
     assert info["output_name"] == ["output_html", "output_json"]
@@ -15913,7 +15910,7 @@ def test_assembly_stats_renders_json_command_and_output(tmp_path: Path) -> None:
 
 
 def test_amas_summary_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["amas_summary"]
+    info = shared_builtin_registry().object_info()["amas_summary"]
 
     assert info["output"] == ["TEXT", "DIRECTORY"]
     assert info["output_name"] == ["summary_out", "taxon_summaries"]
@@ -15993,7 +15990,7 @@ def test_amas_summary_renders_minimal_command_and_summary_output(
 
 
 def test_amas_concat_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["amas_concat"]
+    info = shared_builtin_registry().object_info()["amas_concat"]
 
     assert info["output"] == ["ALIGNMENT", "TEXT"]
     assert info["output_name"] == ["output", "partitions_out"]
@@ -16043,7 +16040,7 @@ def test_amas_concat_plans_interleaved_nexus_and_raxml_partitions(tmp_path: Path
 
 
 def test_amas_split_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["amas_split"]
+    info = shared_builtin_registry().object_info()["amas_split"]
 
     assert info["output"] == ["DIRECTORY"]
     assert info["output_name"] == ["split_alignments"]
@@ -16127,7 +16124,7 @@ def test_amas_split_renders_minimal_nexus_command(tmp_path: Path, monkeypatch: p
 
 
 def test_amas_remove_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["amas_remove"]
+    info = shared_builtin_registry().object_info()["amas_remove"]
 
     assert info["output"] == ["DIRECTORY"]
     assert info["output_name"] == ["reduced_alignments"]
@@ -16211,7 +16208,7 @@ def test_amas_remove_renders_minimal_command(tmp_path: Path, monkeypatch: pytest
 
 
 def test_amas_replicate_exposes_galaxy_aligned_outputs() -> None:
-    info = _registry().object_info()["amas_replicate"]
+    info = shared_builtin_registry().object_info()["amas_replicate"]
 
     assert info["output"] == ["DIRECTORY"]
     assert info["output_name"] == ["replicate_alignments"]
@@ -16298,7 +16295,7 @@ def test_amas_replicate_renders_minimal_command(tmp_path: Path, monkeypatch: pyt
 
 
 def test_clustalw_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["clustalw"]
+    node_info = shared_builtin_registry().object_info()["clustalw"]
 
     assert node_info["display_name"] == "ClustalW"
     assert node_info["category"] == "phylogeny"
@@ -16400,7 +16397,7 @@ def test_clustalw_renders_protein_quicktree_command_and_validates_input(tmp_path
 
 
 def test_quicktree_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["quicktree"]
+    node_info = shared_builtin_registry().object_info()["quicktree"]
 
     assert node_info["display_name"] == "Quicktree"
     assert node_info["category"] == "phylogeny"
@@ -16461,7 +16458,7 @@ def test_quicktree_renders_alignment_and_distance_commands(tmp_path: Path) -> No
 
 
 def test_rapidnj_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["rapidnj"]
+    node_info = shared_builtin_registry().object_info()["rapidnj"]
 
     assert node_info["display_name"] == "RapidNJ"
     assert node_info["category"] == "phylogeny"
@@ -16545,7 +16542,7 @@ def test_rapidnj_renders_tree_and_matrix_commands_outputs_and_validation(tmp_pat
 
 
 def test_astral_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["astral"]
+    node_info = shared_builtin_registry().object_info()["astral"]
 
     assert node_info["display_name"] == "ASTRAL-III"
     assert node_info["category"] == "phylogeny"
@@ -16605,7 +16602,7 @@ def test_astral_renders_wrapper_command_outputs_and_validation(tmp_path: Path) -
 
 
 def test_phyml_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["phyml"]
+    node_info = shared_builtin_registry().object_info()["phyml"]
 
     assert node_info["display_name"] == "PhyML"
     assert node_info["category"] == "phylogeny"
@@ -16745,7 +16742,7 @@ def test_phyml_renders_protein_bootstrap_tree_command_and_validates(tmp_path: Pa
 
 
 def test_flash_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["flash"]
+    node_info = shared_builtin_registry().object_info()["flash"]
 
     assert node_info["display_name"] == "FLASH"
     assert node_info["category"] == "trimming"
@@ -16891,7 +16888,7 @@ def test_flash_renders_collection_reads_command_and_validates_inputs(tmp_path: P
 
 
 def test_iuc_pear_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["iuc_pear"]
+    node_info = shared_builtin_registry().object_info()["iuc_pear"]
 
     assert node_info["display_name"] == "Pear"
     assert node_info["category"] == "trimming"
@@ -17002,7 +16999,7 @@ def test_iuc_pear_renders_collection_command_optional_flags_and_validates(tmp_pa
 
 
 def test_fraggenescan_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["fraggenescan"]
+    node_info = shared_builtin_registry().object_info()["fraggenescan"]
 
     assert node_info["display_name"] == "FragGeneScan"
     assert node_info["category"] == "annotation"
@@ -17062,7 +17059,7 @@ def test_fraggenescan_renders_prediction_command_and_outputs(tmp_path: Path) -> 
 
 
 def test_prodigal_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["prodigal"]
+    node_info = shared_builtin_registry().object_info()["prodigal"]
 
     assert node_info["display_name"] == "Prodigal Gene Predictor"
     assert node_info["category"] == "annotation"
@@ -17160,7 +17157,7 @@ def test_prodigal_renders_gene_prediction_command_and_outputs(tmp_path: Path) ->
 
 
 def test_eukrep_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["eukrep"]
+    node_info = shared_builtin_registry().object_info()["eukrep"]
 
     assert node_info["display_name"] == "EukRep"
     assert node_info["category"] == "metagenomics"
@@ -17239,7 +17236,7 @@ def test_eukrep_renders_fasta_and_names_commands_and_outputs(tmp_path: Path) -> 
 
 
 def test_gamma_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["gamma"]
+    node_info = shared_builtin_registry().object_info()["gamma"]
 
     assert node_info["display_name"] == "GAMMA"
     assert node_info["category"] == "annotation"
@@ -17302,7 +17299,7 @@ def test_gamma_renders_gene_match_command_and_outputs(tmp_path: Path) -> None:
 
 
 def test_gamma_s_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["gamma_s"]
+    node_info = shared_builtin_registry().object_info()["gamma_s"]
 
     assert node_info["display_name"] == "GAMMA-S"
     assert node_info["category"] == "annotation"
@@ -17359,7 +17356,7 @@ def test_gamma_s_renders_sequence_match_command_and_output(tmp_path: Path) -> No
 
 
 def test_red_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["red"]
+    node_info = shared_builtin_registry().object_info()["red"]
 
     assert node_info["display_name"] == "Red"
     assert node_info["category"] == "genomics"
@@ -17407,7 +17404,7 @@ def test_red_renders_repeat_masking_command_and_outputs(tmp_path: Path) -> None:
 
 
 def test_abritamr_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["abritamr"]
+    node_info = shared_builtin_registry().object_info()["abritamr"]
 
     assert node_info["display_name"] == "abriTAMR"
     assert node_info["category"] == "annotation"
@@ -17476,7 +17473,7 @@ def test_abritamr_renders_manifest_command_and_outputs(tmp_path: Path) -> None:
 
 
 def test_nonpareil_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["nonpareil"]
+    node_info = shared_builtin_registry().object_info()["nonpareil"]
 
     assert node_info["display_name"] == "Nonpareil"
     assert node_info["category"] == "metagenomics"
@@ -17577,7 +17574,7 @@ def test_nonpareil_renders_coverage_command_and_outputs(tmp_path: Path) -> None:
 
 
 def test_bbtools_bbduk_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["bbtools_bbduk"]
+    node_info = shared_builtin_registry().object_info()["bbtools_bbduk"]
 
     assert node_info["display_name"] == "BBTools BBDuk"
     assert node_info["category"] == "trimming"
@@ -17748,7 +17745,7 @@ def test_bbtools_bbduk_renders_filtering_command_and_outputs(tmp_path: Path) -> 
 
 
 def test_bbtools_bbmerge_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["bbtools_bbmerge"]
+    node_info = shared_builtin_registry().object_info()["bbtools_bbmerge"]
 
     assert node_info["display_name"] == "BBTools BBMerge"
     assert node_info["category"] == "trimming"
@@ -17854,7 +17851,7 @@ def test_bbtools_bbmerge_renders_merge_command_and_outputs(tmp_path: Path) -> No
 
 
 def test_bbtools_bbnorm_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["bbtools_bbnorm"]
+    node_info = shared_builtin_registry().object_info()["bbtools_bbnorm"]
 
     assert node_info["display_name"] == "BBTools BBNorm"
     assert node_info["category"] == "qc"
@@ -17992,7 +17989,7 @@ def test_bbtools_bbnorm_renders_normalization_command_and_outputs(tmp_path: Path
 
 
 def test_bbtools_tadpole_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["bbtools_tadpole"]
+    node_info = shared_builtin_registry().object_info()["bbtools_tadpole"]
 
     assert node_info["display_name"] == "BBTools Tadpole"
     assert node_info["category"] == "assembly"
@@ -18067,7 +18064,7 @@ def test_bbtools_tadpole_renders_mode_command_and_outputs(tmp_path: Path) -> Non
 
 
 def test_bbtools_callvariants_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["bbtools_callvariants"]
+    node_info = shared_builtin_registry().object_info()["bbtools_callvariants"]
 
     assert node_info["display_name"] == "BBTools CallVariants"
     assert node_info["category"] == "variant"
@@ -18147,7 +18144,7 @@ def test_bbtools_callvariants_renders_variant_command_and_outputs(tmp_path: Path
 
 
 def test_bbtools_bbmap_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["bbtools_bbmap"]
+    node_info = shared_builtin_registry().object_info()["bbtools_bbmap"]
 
     assert node_info["display_name"] == "BBTools BBMap"
     assert node_info["category"] == "alignment"
@@ -18240,7 +18237,7 @@ def test_bbtools_bbmap_renders_alignment_command_and_outputs(tmp_path: Path) -> 
 
 
 def test_plasclass_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["plasclass"]
+    node_info = shared_builtin_registry().object_info()["plasclass"]
 
     assert node_info["display_name"] == "PlasClass"
     assert node_info["category"] == "metagenomics"
@@ -18290,7 +18287,7 @@ def test_plasclass_renders_classification_command_and_output(tmp_path: Path) -> 
 
 
 def test_plasflow_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["plasflow"]
+    node_info = shared_builtin_registry().object_info()["plasflow"]
 
     assert node_info["display_name"] == "PlasFlow"
     assert node_info["category"] == "metagenomics"
@@ -18346,7 +18343,7 @@ def test_plasflow_renders_galaxy_staging_command_and_outputs(tmp_path: Path) -> 
 
 
 def test_kleborate_exposes_galaxy_metadata_inputs_outputs_and_dois() -> None:
-    node_info = _registry().object_info()["kleborate"]
+    node_info = shared_builtin_registry().object_info()["kleborate"]
 
     assert node_info["display_name"] == "Kleborate"
     assert node_info["category"] == "typing"
@@ -18446,7 +18443,7 @@ def test_kleborate_renders_default_and_kaptive_commands_outputs_and_validates(tm
 
 
 def test_raven_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    node_info = _registry().object_info()["raven"]
+    node_info = shared_builtin_registry().object_info()["raven"]
 
     assert node_info["display_name"] == "Raven"
     assert node_info["category"] == "assembly"
@@ -18534,7 +18531,7 @@ def test_raven_renders_galaxy_default_and_optional_commands_outputs_and_validate
 
 
 def test_shovill_exposes_galaxy_metadata_inputs_outputs_and_citation_url() -> None:
-    node_info = _registry().object_info()["shovill"]
+    node_info = shared_builtin_registry().object_info()["shovill"]
 
     assert node_info["display_name"] == "Shovill"
     assert node_info["category"] == "assembly"
@@ -18647,7 +18644,7 @@ def test_shovill_renders_default_and_collection_commands_outputs_and_validates(t
 
 
 def test_snippy_exposes_galaxy_metadata_inputs_outputs_and_citation_url() -> None:
-    node_info = _registry().object_info()["snippy"]
+    node_info = shared_builtin_registry().object_info()["snippy"]
 
     assert node_info["display_name"] == "Snippy"
     assert node_info["category"] == "variant"
@@ -18773,7 +18770,7 @@ def test_snippy_renders_paired_and_contigs_commands_outputs_and_validates(tmp_pa
 
 
 def test_snippy_core_exposes_galaxy_metadata_inputs_outputs_and_citation_url() -> None:
-    node_info = _registry().object_info()["snippy_core"]
+    node_info = shared_builtin_registry().object_info()["snippy_core"]
 
     assert node_info["display_name"] == "snippy-core"
     assert node_info["category"] == "variant"
@@ -18880,7 +18877,7 @@ def test_snippy_core_renders_commands_outputs_and_validates(tmp_path: Path) -> N
 
 
 def test_snippy_clean_full_aln_exposes_galaxy_metadata_inputs_outputs_and_citation_url() -> None:
-    node_info = _registry().object_info()["snippy_clean_full_aln"]
+    node_info = shared_builtin_registry().object_info()["snippy_clean_full_aln"]
 
     assert node_info["display_name"] == "snippy-clean_full_aln"
     assert node_info["category"] == "variant"
@@ -18939,7 +18936,7 @@ def test_snippy_clean_full_aln_renders_commands_outputs_and_validates(tmp_path: 
 
 
 def test_minia_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["minia"]
+    node_info = shared_builtin_registry().object_info()["minia"]
 
     assert node_info["display_name"] == "Minia"
     assert node_info["category"] == "assembly"
@@ -18994,7 +18991,7 @@ def test_minia_renders_assembly_command_and_output(tmp_path: Path) -> None:
 
 
 def test_genomescope_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["genomescope"]
+    node_info = shared_builtin_registry().object_info()["genomescope"]
 
     assert node_info["display_name"] == "GenomeScope"
     assert node_info["category"] == "assembly"
@@ -19109,7 +19106,7 @@ def test_genomescope_renders_advanced_command_outputs_and_validates(tmp_path: Pa
 
 
 def test_art_illumina_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["art_illumina"]
+    node_info = shared_builtin_registry().object_info()["art_illumina"]
 
     assert node_info["display_name"] == "ART Illumina"
     assert node_info["category"] == "simulation"
@@ -19257,7 +19254,7 @@ def test_art_illumina_renders_paired_command_outputs_and_validates(tmp_path: Pat
 
 
 def test_art_454_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["art_454"]
+    node_info = shared_builtin_registry().object_info()["art_454"]
 
     assert node_info["display_name"] == "ART 454"
     assert node_info["category"] == "simulation"
@@ -19418,7 +19415,7 @@ def test_art_454_renders_paired_command_outputs_and_validates(tmp_path: Path) ->
 
 
 def test_art_solid_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["art_solid"]
+    node_info = shared_builtin_registry().object_info()["art_solid"]
 
     assert node_info["display_name"] == "ART SOLiD"
     assert node_info["category"] == "simulation"
@@ -19570,7 +19567,7 @@ def test_art_solid_renders_paired_and_mate_commands_outputs_and_validates(tmp_pa
 
 
 def test_amplican_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["amplican"]
+    info = shared_builtin_registry().object_info()["amplican"]
 
     assert info["display_name"] == "AmpliCan"
     assert info["category"] == "crispr"
@@ -19712,7 +19709,7 @@ def test_amplican_reduced_outputs_and_validation(tmp_path: Path) -> None:
 
 
 def test_ampvis2_alpha_diversity_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_alpha_diversity"]
+    info = shared_builtin_registry().object_info()["ampvis2_alpha_diversity"]
 
     assert info["display_name"] == "ampvis2 alpha diversity"
     assert info["category"] == "metagenomics"
@@ -19830,7 +19827,7 @@ def test_ampvis2_alpha_diversity_renders_script_outputs_and_validates(tmp_path: 
 
 
 def test_ampvis2_boxplot_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_boxplot"]
+    info = shared_builtin_registry().object_info()["ampvis2_boxplot"]
 
     assert info["display_name"] == "ampvis2 boxplot"
     assert info["category"] == "metagenomics"
@@ -19973,7 +19970,7 @@ def test_ampvis2_boxplot_renders_script_outputs_and_validates(tmp_path: Path) ->
 
 
 def test_ampvis2_core_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_core"]
+    info = shared_builtin_registry().object_info()["ampvis2_core"]
 
     assert info["display_name"] == "ampvis2 core community analysis"
     assert info["category"] == "metagenomics"
@@ -20091,7 +20088,7 @@ def test_ampvis2_core_renders_script_outputs_and_validates(tmp_path: Path) -> No
 
 
 def test_ampvis2_export_fasta_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_export_fasta"]
+    info = shared_builtin_registry().object_info()["ampvis2_export_fasta"]
 
     assert info["display_name"] == "ampvis2 export fasta"
     assert info["category"] == "metagenomics"
@@ -20144,7 +20141,7 @@ def test_ampvis2_export_fasta_renders_script_outputs_and_validates(tmp_path: Pat
 
 
 def test_ampvis2_export_otu_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_export_otu"]
+    info = shared_builtin_registry().object_info()["ampvis2_export_otu"]
 
     assert info["display_name"] == "ampvis2 export otu"
     assert info["category"] == "metagenomics"
@@ -20231,7 +20228,7 @@ def test_ampvis2_export_otu_renders_script_outputs_and_validates(tmp_path: Path)
 
 
 def test_ampvis2_frequency_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_frequency"]
+    info = shared_builtin_registry().object_info()["ampvis2_frequency"]
 
     assert info["display_name"] == "ampvis2 frequency plot"
     assert info["category"] == "metagenomics"
@@ -20337,7 +20334,7 @@ def test_ampvis2_frequency_renders_script_outputs_and_validates(tmp_path: Path) 
 
 
 def test_ampvis2_heatmap_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_heatmap"]
+    info = shared_builtin_registry().object_info()["ampvis2_heatmap"]
 
     assert info["display_name"] == "ampvis2 heatmap"
     assert info["category"] == "metagenomics"
@@ -20546,7 +20543,7 @@ def test_ampvis2_heatmap_renders_script_outputs_and_validates(tmp_path: Path) ->
 
 
 def test_ampvis2_load_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_load"]
+    info = shared_builtin_registry().object_info()["ampvis2_load"]
 
     assert info["display_name"] == "ampvis2 load"
     assert info["category"] == "metagenomics"
@@ -20688,7 +20685,7 @@ def test_ampvis2_load_renders_script_outputs_and_validates(tmp_path: Path) -> No
 
 
 def test_ampvis2_merge_ampvis2_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_merge_ampvis2"]
+    info = shared_builtin_registry().object_info()["ampvis2_merge_ampvis2"]
 
     assert info["display_name"] == "ampvis2 merge ampvis2 data sets"
     assert info["category"] == "metagenomics"
@@ -20747,7 +20744,7 @@ def test_ampvis2_merge_ampvis2_renders_script_outputs_and_validates(tmp_path: Pa
 
 
 def test_ampvis2_mergereplicates_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_mergereplicates"]
+    info = shared_builtin_registry().object_info()["ampvis2_mergereplicates"]
 
     assert info["display_name"] == "ampvis2 merge replicates"
     assert info["category"] == "metagenomics"
@@ -20824,7 +20821,7 @@ def test_ampvis2_mergereplicates_renders_script_outputs_and_validates(tmp_path: 
 
 
 def test_ampvis2_octave_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_octave"]
+    info = shared_builtin_registry().object_info()["ampvis2_octave"]
 
     assert info["display_name"] == "ampvis2 octave plot"
     assert info["category"] == "metagenomics"
@@ -20921,7 +20918,7 @@ def test_ampvis2_octave_renders_script_outputs_and_validates(tmp_path: Path) -> 
 
 
 def test_ampvis2_ordinate_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_ordinate"]
+    info = shared_builtin_registry().object_info()["ampvis2_ordinate"]
 
     assert info["display_name"] == "ampvis2 ordination plot"
     assert info["category"] == "metagenomics"
@@ -21112,7 +21109,7 @@ def test_ampvis2_ordinate_renders_script_outputs_and_validates(tmp_path: Path) -
 
 
 def test_ampvis2_otu_network_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_otu_network"]
+    info = shared_builtin_registry().object_info()["ampvis2_otu_network"]
 
     assert info["display_name"] == "ampvis2 OTU network plot"
     assert info["category"] == "metagenomics"
@@ -21240,7 +21237,7 @@ def test_ampvis2_otu_network_renders_script_outputs_and_validates(tmp_path: Path
 
 
 def test_ampvis2_rankabundance_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_rankabundance"]
+    info = shared_builtin_registry().object_info()["ampvis2_rankabundance"]
 
     assert info["display_name"] == "ampvis2 rank abundance plot"
     assert info["category"] == "metagenomics"
@@ -21338,7 +21335,7 @@ def test_ampvis2_rankabundance_renders_script_outputs_and_validates(tmp_path: Pa
 
 
 def test_ampvis2_rarecurve_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_rarecurve"]
+    info = shared_builtin_registry().object_info()["ampvis2_rarecurve"]
 
     assert info["display_name"] == "ampvis2 rarefaction curve"
     assert info["category"] == "metagenomics"
@@ -21428,7 +21425,7 @@ def test_ampvis2_rarecurve_renders_script_outputs_and_validates(tmp_path: Path) 
 
 
 def test_ampvis2_setmetadata_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_setmetadata"]
+    info = shared_builtin_registry().object_info()["ampvis2_setmetadata"]
 
     assert info["display_name"] == "ampvis2 set metadata"
     assert info["category"] == "metagenomics"
@@ -21511,7 +21508,7 @@ def test_ampvis2_setmetadata_renders_script_outputs_and_validates(tmp_path: Path
 
 
 def test_ampvis2_subset_samples_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_subset_samples"]
+    info = shared_builtin_registry().object_info()["ampvis2_subset_samples"]
 
     assert info["display_name"] == "ampvis2 subset samples"
     assert info["category"] == "metagenomics"
@@ -21618,7 +21615,7 @@ def test_ampvis2_subset_samples_renders_script_outputs_and_validates(tmp_path: P
 
 
 def test_ampvis2_subset_taxa_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_subset_taxa"]
+    info = shared_builtin_registry().object_info()["ampvis2_subset_taxa"]
 
     assert info["display_name"] == "ampvis2 subset data"
     assert info["category"] == "metagenomics"
@@ -21716,7 +21713,7 @@ def test_ampvis2_subset_taxa_renders_script_outputs_and_validates(tmp_path: Path
 
 
 def test_ampvis2_timeseries_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_timeseries"]
+    info = shared_builtin_registry().object_info()["ampvis2_timeseries"]
 
     assert info["display_name"] == "ampvis2 timeseries plot"
     assert info["category"] == "metagenomics"
@@ -21841,7 +21838,7 @@ def test_ampvis2_timeseries_renders_script_outputs_and_validates(tmp_path: Path)
 
 
 def test_ampvis2_venn_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ampvis2_venn"]
+    info = shared_builtin_registry().object_info()["ampvis2_venn"]
 
     assert info["display_name"] == "ampvis2 venn diagram"
     assert info["category"] == "metagenomics"
@@ -21938,7 +21935,7 @@ def test_ampvis2_venn_renders_script_outputs_and_validates(tmp_path: Path) -> No
 
 
 def test_aldex2_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["aldex2"]
+    info = shared_builtin_registry().object_info()["aldex2"]
 
     assert info["display_name"] == "ALDEx2"
     assert info["category"] == "metagenomics"
@@ -22114,7 +22111,7 @@ def test_aldex2_renders_mode_specific_commands_outputs_and_validates(tmp_path: P
 
 
 def test_allegro_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["allegro"]
+    info = shared_builtin_registry().object_info()["allegro"]
 
     assert info["display_name"] == "Allegro"
     assert info["category"] == "linkage"
@@ -22233,7 +22230,7 @@ def test_allegro_renders_config_command_outputs_and_validates(tmp_path: Path) ->
 
 
 def test_alphagenome_interval_predictor_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["alphagenome_interval_predictor"]
+    info = shared_builtin_registry().object_info()["alphagenome_interval_predictor"]
 
     assert info["display_name"] == "AlphaGenome Interval Predictor"
     assert info["category"] == "ai"
@@ -22359,7 +22356,7 @@ def test_alphagenome_interval_predictor_renders_command_outputs_and_validates(tm
 
 
 def test_alphagenome_ism_scanner_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["alphagenome_ism_scanner"]
+    info = shared_builtin_registry().object_info()["alphagenome_ism_scanner"]
 
     assert info["display_name"] == "AlphaGenome ISM Scanner"
     assert info["category"] == "ai"
@@ -22492,7 +22489,7 @@ def test_alphagenome_ism_scanner_renders_command_outputs_and_validates(tmp_path:
 
 
 def test_alphagenome_sequence_predictor_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["alphagenome_sequence_predictor"]
+    info = shared_builtin_registry().object_info()["alphagenome_sequence_predictor"]
 
     assert info["display_name"] == "AlphaGenome Sequence Predictor"
     assert info["category"] == "ai"
@@ -22617,7 +22614,7 @@ def test_alphagenome_sequence_predictor_renders_command_outputs_and_validates(tm
 
 
 def test_alphagenome_variant_effect_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["alphagenome_variant_effect"]
+    info = shared_builtin_registry().object_info()["alphagenome_variant_effect"]
 
     assert info["display_name"] == "AlphaGenome Variant Effect"
     assert info["category"] == "ai"
@@ -22727,7 +22724,7 @@ def test_alphagenome_variant_effect_renders_command_outputs_and_validates(tmp_pa
 
 
 def test_alphagenome_variant_scorer_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["alphagenome_variant_scorer"]
+    info = shared_builtin_registry().object_info()["alphagenome_variant_scorer"]
 
     assert info["display_name"] == "AlphaGenome Variant Scorer"
     assert info["category"] == "ai"
@@ -22842,7 +22839,7 @@ def test_alphagenome_variant_scorer_renders_command_outputs_and_validates(tmp_pa
 
 
 def test_ancombc_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["ancombc"]
+    info = shared_builtin_registry().object_info()["ancombc"]
 
     assert info["display_name"] == "ANCOM-BC"
     assert info["category"] == "metagenomics"
@@ -22946,7 +22943,7 @@ def test_ancombc_renders_wrapper_command_outputs_and_validates(tmp_path: Path) -
 
 
 def test_angsd_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["angsd"]
+    info = shared_builtin_registry().object_info()["angsd"]
 
     assert info["display_name"] == "ANGSD"
     assert info["category"] == "population_genetics"
@@ -23034,7 +23031,7 @@ def test_angsd_renders_internal_counts_command_outputs_and_validates(tmp_path: P
 
 
 def test_angsd_contamination_exposes_galaxy_metadata_and_citation() -> None:
-    info = _registry().object_info()["angsd_contamination"]
+    info = shared_builtin_registry().object_info()["angsd_contamination"]
 
     assert info["display_name"] == "ANGSD X-Contamination"
     assert info["category"] == "population_genetics"
@@ -23101,7 +23098,7 @@ def test_angsd_contamination_renders_command_outputs_and_validates(tmp_path: Pat
 
 
 def test_miniasm_exposes_galaxy_metadata_and_citation() -> None:
-    node_info = _registry().object_info()["miniasm"]
+    node_info = shared_builtin_registry().object_info()["miniasm"]
 
     assert node_info["display_name"] == "Miniasm"
     assert node_info["category"] == "assembly"
@@ -23170,7 +23167,7 @@ def test_miniasm_renders_galaxy_wrapper_command_and_output(tmp_path: Path) -> No
 
 
 def test_megahit_contig2fastg_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["megahit_contig2fastg"]
+    info = shared_builtin_registry().object_info()["megahit_contig2fastg"]
 
     assert info["display_name"] == "megahit contig2fastg"
     assert info["category"] == "assembly"
@@ -23218,7 +23215,7 @@ def test_megahit_contig2fastg_renders_conversion_command_outputs_and_validation(
 
 
 def test_prinseq_exposes_galaxy_aligned_outputs_and_citation() -> None:
-    info = _registry().object_info()["prinseq"]
+    info = shared_builtin_registry().object_info()["prinseq"]
 
     assert info["output"] == [
         "FASTQ",
@@ -23432,7 +23429,7 @@ def test_vsearch_search_and_cluster_render_commands_and_outputs(tmp_path: Path) 
 
 def test_vsearch_dereplication_renders_abundance_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("vsearch_dereplication")
-    info = _registry().object_info()["vsearch_dereplication"]
+    info = shared_builtin_registry().object_info()["vsearch_dereplication"]
 
     assert info["output"] == ["FASTA", "TSV"]
     assert info["output_name"] == ["dereplicated_sequences", "uclust_output"]
@@ -23483,7 +23480,7 @@ def test_vsearch_dereplication_renders_abundance_command_and_outputs(tmp_path: P
 
 def test_vsearch_masking_renders_maskfasta_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("vsearch_masking")
-    info = _registry().object_info()["vsearch_masking"]
+    info = shared_builtin_registry().object_info()["vsearch_masking"]
 
     assert info["output"] == ["FASTA"]
     assert info["output_name"] == ["masked_sequences"]
@@ -23536,7 +23533,7 @@ def test_vsearch_masking_renders_maskfasta_command_and_outputs(tmp_path: Path) -
 
 def test_vsearch_shuffling_renders_shuffle_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("vsearch_shuffling")
-    info = _registry().object_info()["vsearch_shuffling"]
+    info = shared_builtin_registry().object_info()["vsearch_shuffling"]
 
     assert info["output"] == ["FASTA"]
     assert info["output_name"] == ["shuffled_sequences"]
@@ -23590,7 +23587,7 @@ def test_vsearch_shuffling_renders_shuffle_command_and_outputs(tmp_path: Path) -
 
 def test_vsearch_sorting_renders_length_and_abundance_commands(tmp_path: Path) -> None:
     node_class = _node_class("vsearch_sorting")
-    info = _registry().object_info()["vsearch_sorting"]
+    info = shared_builtin_registry().object_info()["vsearch_sorting"]
 
     assert info["output"] == ["FASTA"]
     assert info["output_name"] == ["sorted_sequences"]
@@ -23652,7 +23649,7 @@ def test_vsearch_sorting_renders_length_and_abundance_commands(tmp_path: Path) -
 
 def test_vsearch_alignment_renders_allpairs_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("vsearch_alignment")
-    info = _registry().object_info()["vsearch_alignment"]
+    info = shared_builtin_registry().object_info()["vsearch_alignment"]
 
     assert info["output"] == ["STATS_FILE", "TSV"]
     assert info["output_name"] == ["alignments", "userfields"]
@@ -23730,7 +23727,7 @@ def test_vsearch_alignment_renders_allpairs_command_and_outputs(tmp_path: Path) 
 
 def test_vsearch_chimera_detection_renders_uchime_commands_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("vsearch_chimera_detection")
-    info = _registry().object_info()["vsearch_chimera_detection"]
+    info = shared_builtin_registry().object_info()["vsearch_chimera_detection"]
 
     assert info["output"] == ["FASTA", "FASTA", "STATS_FILE", "TSV"]
     assert info["output_name"] == ["chimeras", "nonchimeras", "uchime_alignments", "uchimeout"]
@@ -23912,7 +23909,7 @@ def test_diamond_nodes_render_database_and_alignment_commands(tmp_path: Path) ->
 
 
 def test_galaxy_diamond_nodes_expose_wrapper_ids_and_citation_metadata() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     for node_id, display_name, category in (
         ("bg_diamond_makedb", "Diamond makedb", "databases"),
@@ -24221,7 +24218,7 @@ def test_galaxy_diamond_nodes_validate_required_inputs_and_modes() -> None:
 
 def test_hmmer_alimask_renders_mask_ranges_and_output(tmp_path: Path) -> None:
     node_class = _node_class("hmmer_alimask")
-    info = _registry().object_info()["hmmer_alimask"]
+    info = shared_builtin_registry().object_info()["hmmer_alimask"]
 
     assert info["output"] == ["ALIGNMENT"]
     assert info["output_name"] == ["masked_alignment"]
@@ -24296,7 +24293,7 @@ def test_hmmer_alimask_renders_mask_ranges_and_output(tmp_path: Path) -> None:
 
 def test_hmmer_hmmalign_renders_stockholm_alignment_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("hmmer_hmmalign")
-    info = _registry().object_info()["hmmer_hmmalign"]
+    info = shared_builtin_registry().object_info()["hmmer_hmmalign"]
 
     assert info["output"] == ["ALIGNMENT"]
     assert info["output_name"] == ["alignment"]
@@ -24345,7 +24342,7 @@ def test_hmmer_hmmalign_renders_stockholm_alignment_command_and_output(tmp_path:
 
 def test_hmmer_hmmbuild_renders_profile_build_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("hmmer_hmmbuild")
-    info = _registry().object_info()["hmmer_hmmbuild"]
+    info = shared_builtin_registry().object_info()["hmmer_hmmbuild"]
 
     assert info["output"] == ["FILE"]
     assert info["output_name"] == ["hmm_profile"]
@@ -24489,7 +24486,7 @@ def test_hmmer_hmmbuild_renders_profile_build_command_and_output(tmp_path: Path)
 
 def test_hmmer_hmmconvert_renders_conversion_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("hmmer_hmmconvert")
-    info = _registry().object_info()["hmmer_hmmconvert"]
+    info = shared_builtin_registry().object_info()["hmmer_hmmconvert"]
 
     assert info["output"] == ["FILE"]
     assert info["output_name"] == ["converted_profile"]
@@ -24523,7 +24520,7 @@ def test_hmmer_hmmconvert_renders_conversion_command_and_output(tmp_path: Path) 
 
 def test_hmmer_hmmemit_renders_sampling_command_and_dynamic_output(tmp_path: Path) -> None:
     node_class = _node_class("hmmer_hmmemit")
-    info = _registry().object_info()["hmmer_hmmemit"]
+    info = shared_builtin_registry().object_info()["hmmer_hmmemit"]
 
     assert info["output"] == ["FILE"]
     assert info["output_name"] == ["emitted_sequences"]
@@ -24624,7 +24621,7 @@ def test_hmmer_hmmemit_renders_sampling_command_and_dynamic_output(tmp_path: Pat
 
 def test_hmmer_hmmfetch_renders_model_selection_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("hmmer_hmmfetch")
-    info = _registry().object_info()["hmmer_hmmfetch"]
+    info = shared_builtin_registry().object_info()["hmmer_hmmfetch"]
 
     assert info["output"] == ["FILE"]
     assert info["output_name"] == ["selected_hmm_models"]
@@ -24717,7 +24714,7 @@ def test_mmseqs2_easy_search_renders_sensitive_search_command() -> None:
 
 def test_mmseqs2_easy_cluster_renders_cascaded_cluster_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("mmseqs2_easy_cluster")
-    info = _registry().object_info()["mmseqs2_easy_cluster"]
+    info = shared_builtin_registry().object_info()["mmseqs2_easy_cluster"]
 
     assert info["output"] == ["FASTA", "FASTA", "TSV"]
     assert info["output_name"] == ["representative_sequences", "clustered_sequences", "cluster_tsv"]
@@ -24821,7 +24818,7 @@ def test_mmseqs2_easy_cluster_renders_cascaded_cluster_command_and_outputs(tmp_p
 
 def test_mmseqs2_easy_linclust_renders_linear_cluster_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("mmseqs2_easy_linclust_clustering")
-    info = _registry().object_info()["mmseqs2_easy_linclust_clustering"]
+    info = shared_builtin_registry().object_info()["mmseqs2_easy_linclust_clustering"]
 
     assert info["output"] == ["FASTA", "FASTA", "TSV"]
     assert info["output_name"] == ["representative_sequences", "clustered_sequences", "cluster_tsv"]
@@ -24926,7 +24923,7 @@ def test_mmseqs2_easy_linclust_renders_linear_cluster_command_and_outputs(tmp_pa
 
 def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("mmseqs2_easy_linsearch")
-    info = _registry().object_info()["mmseqs2_easy_linsearch"]
+    info = shared_builtin_registry().object_info()["mmseqs2_easy_linsearch"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["search_results"]
@@ -25038,7 +25035,7 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
 
 def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("mmseqs2_easy_rbh")
-    info = _registry().object_info()["mmseqs2_easy_rbh"]
+    info = shared_builtin_registry().object_info()["mmseqs2_easy_rbh"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["search_results"]
@@ -25157,7 +25154,7 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
 
 def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("mmseqs2_easy_taxonomy")
-    info = _registry().object_info()["mmseqs2_easy_taxonomy"]
+    info = shared_builtin_registry().object_info()["mmseqs2_easy_taxonomy"]
 
     assert info["output"] == ["TSV", "TXT", "TSV", "TXT"]
     assert info["output_name"] == ["lca_results", "kraken_report", "top_hit_alignments", "top_hit_report"]
@@ -25303,7 +25300,7 @@ def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(
 
 def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("mmseqs2_taxonomy_assignment")
-    info = _registry().object_info()["mmseqs2_taxonomy_assignment"]
+    info = shared_builtin_registry().object_info()["mmseqs2_taxonomy_assignment"]
 
     assert info["output"] == ["TSV", "TXT", "HTML"]
     assert info["output_name"] == ["taxonomy_tsv", "kraken_report", "krona_report"]
@@ -25493,7 +25490,7 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
 
 def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path: Path) -> None:
     node_class = _node_class("kaiju")
-    info = _registry().object_info()["kaiju"]
+    info = shared_builtin_registry().object_info()["kaiju"]
 
     assert info["output"] == ["TSV", "TSV"]
     assert info["output_name"] == ["taxonomic_classification", "best_matching_sequences"]
@@ -25602,7 +25599,7 @@ def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path:
 
 def test_kaiju_add_taxon_names_renders_annotation_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("kaiju_add_taxon_names")
-    info = _registry().object_info()["kaiju_add_taxon_names"]
+    info = shared_builtin_registry().object_info()["kaiju_add_taxon_names"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["taxon_names_table"]
@@ -25673,7 +25670,7 @@ def test_kaiju_add_taxon_names_renders_annotation_command_and_outputs(tmp_path: 
 
 def test_kaiju2krona_renders_krona_import_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("kaiju2krona")
-    info = _registry().object_info()["kaiju2krona"]
+    info = shared_builtin_registry().object_info()["kaiju2krona"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["krona_import_tsv"]
@@ -25734,7 +25731,7 @@ def test_kaiju2krona_renders_krona_import_command_and_outputs(tmp_path: Path) ->
 
 def test_kaiju_merge_outputs_renders_sorted_merge_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("kaiju_merge_outputs")
-    info = _registry().object_info()["kaiju_merge_outputs"]
+    info = shared_builtin_registry().object_info()["kaiju_merge_outputs"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["merged_classification"]
@@ -25786,7 +25783,7 @@ def test_kaiju_merge_outputs_renders_sorted_merge_command_and_outputs(tmp_path: 
 
 def test_kaiju2table_renders_summary_table_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("kaiju2table")
-    info = _registry().object_info()["kaiju2table"]
+    info = shared_builtin_registry().object_info()["kaiju2table"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["summary_table"]
@@ -25849,7 +25846,7 @@ def test_kaiju2table_renders_summary_table_command_and_outputs(tmp_path: Path) -
 
 
 def test_kraken_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["kraken"]
+    info = shared_builtin_registry().object_info()["kraken"]
 
     assert info["display_name"] == "Kraken"
     assert info["category"] == "metagenomics"
@@ -25969,7 +25966,7 @@ def test_kraken_renders_paired_collection_and_validates_wrapper_inputs() -> None
 
 
 def test_kraken_report_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["kraken_report"]
+    info = shared_builtin_registry().object_info()["kraken_report"]
 
     assert info["display_name"] == "Kraken Report"
     assert info["category"] == "metagenomics"
@@ -26034,7 +26031,7 @@ def test_kraken_report_validates_wrapper_inputs() -> None:
 
 
 def test_kraken_filter_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["kraken_filter"]
+    info = shared_builtin_registry().object_info()["kraken_filter"]
 
     assert info["display_name"] == "Kraken Filter"
     assert info["category"] == "metagenomics"
@@ -26112,7 +26109,7 @@ def test_kraken_filter_validates_wrapper_inputs() -> None:
 
 
 def test_kraken_translate_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["kraken_translate"]
+    info = shared_builtin_registry().object_info()["kraken_translate"]
 
     assert info["display_name"] == "Kraken Translate"
     assert info["category"] == "metagenomics"
@@ -26179,7 +26176,7 @@ def test_kraken_translate_validates_wrapper_inputs() -> None:
 
 
 def test_kraken_mpa_report_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["kraken_mpa_report"]
+    info = shared_builtin_registry().object_info()["kraken_mpa_report"]
 
     assert info["display_name"] == "Kraken MPA Report"
     assert info["category"] == "metagenomics"
@@ -26261,7 +26258,7 @@ def test_kraken_mpa_report_validates_wrapper_inputs() -> None:
 
 
 def test_bracken_est_abundance_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["est_abundance"]
+    info = shared_builtin_registry().object_info()["est_abundance"]
 
     assert info["display_name"] == "Bracken"
     assert info["category"] == "metagenomics"
@@ -26354,7 +26351,7 @@ def test_bracken_est_abundance_renders_optional_outputs_and_validates(tmp_path: 
 
 
 def test_biom_summarize_table_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["biom_summarize_table"]
+    info = shared_builtin_registry().object_info()["biom_summarize_table"]
 
     assert info["display_name"] == "BIOM summarize table"
     assert info["category"] == "metagenomics"
@@ -26412,7 +26409,7 @@ def test_biom_summarize_table_renders_command_outputs_and_validates(tmp_path: Pa
 
 
 def test_biom_normalize_table_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["biom_normalize_table"]
+    info = shared_builtin_registry().object_info()["biom_normalize_table"]
 
     assert info["display_name"] == "BIOM normalize table"
     assert info["category"] == "metagenomics"
@@ -26482,7 +26479,7 @@ def test_biom_normalize_table_renders_command_outputs_and_validates(tmp_path: Pa
 
 
 def test_biom_subset_table_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["biom_subset_table"]
+    info = shared_builtin_registry().object_info()["biom_subset_table"]
 
     assert info["display_name"] == "BIOM subset table"
     assert info["category"] == "metagenomics"
@@ -26549,7 +26546,7 @@ def test_biom_subset_table_renders_command_outputs_and_validates(tmp_path: Path)
 
 
 def test_biom_from_uc_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["biom_from_uc"]
+    info = shared_builtin_registry().object_info()["biom_from_uc"]
 
     assert info["display_name"] == "BIOM from UC"
     assert info["category"] == "metagenomics"
@@ -26607,7 +26604,7 @@ def test_biom_from_uc_renders_command_outputs_and_validates(tmp_path: Path) -> N
 
 
 def test_magicblast_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["magicblast"]
+    info = shared_builtin_registry().object_info()["magicblast"]
 
     assert info["display_name"] == "Magic-BLAST"
     assert info["category"] == "alignment"
@@ -26737,7 +26734,7 @@ def test_magicblast_renders_paired_fastq_bam_and_unaligned_bam_command(tmp_path:
 
 
 def test_bmtagger_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["bmtagger"]
+    info = shared_builtin_registry().object_info()["bmtagger"]
 
     assert info["display_name"] == "bmtagger"
     assert info["category"] == "metagenomics"
@@ -26848,7 +26845,7 @@ def test_bmtagger_renders_paired_cached_reference_command_and_outputs(tmp_path: 
 
 
 def test_biom_add_metadata_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["biom_add_metadata"]
+    info = shared_builtin_registry().object_info()["biom_add_metadata"]
 
     assert info["display_name"] == "BIOM add metadata"
     assert info["category"] == "metagenomics"
@@ -26926,7 +26923,7 @@ def test_biom_add_metadata_renders_command_outputs_and_validates(tmp_path: Path)
 
 
 def test_biom_convert_exposes_galaxy_metadata_and_doi() -> None:
-    info = _registry().object_info()["biom_convert"]
+    info = shared_builtin_registry().object_info()["biom_convert"]
 
     assert info["display_name"] == "BIOM convert"
     assert info["category"] == "metagenomics"
@@ -27056,7 +27053,7 @@ def test_biom_convert_renders_commands_outputs_and_validates(tmp_path: Path) -> 
 
 def test_krakentools_combine_kreports_renders_report_merge_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("krakentools_combine_kreports")
-    info = _registry().object_info()["krakentools_combine_kreports"]
+    info = shared_builtin_registry().object_info()["krakentools_combine_kreports"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["combined_report"]
@@ -27102,7 +27099,7 @@ def test_krakentools_combine_kreports_renders_report_merge_command_and_outputs(t
 
 def test_krakentools_alpha_diversity_renders_metric_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("krakentools_alpha_diversity")
-    info = _registry().object_info()["krakentools_alpha_diversity"]
+    info = shared_builtin_registry().object_info()["krakentools_alpha_diversity"]
 
     assert info["output"] == ["TEXT"]
     assert info["output_name"] == ["alpha_diversity"]
@@ -27140,7 +27137,7 @@ def test_krakentools_alpha_diversity_renders_metric_command_and_outputs(tmp_path
 
 def test_krakentools_beta_diversity_renders_distance_matrix_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("krakentools_beta_diversity")
-    info = _registry().object_info()["krakentools_beta_diversity"]
+    info = shared_builtin_registry().object_info()["krakentools_beta_diversity"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["beta_diversity"]
@@ -27189,7 +27186,7 @@ def test_krakentools_beta_diversity_renders_distance_matrix_command_and_outputs(
 
 def test_krakentools_kreport2krona_renders_conversion_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("krakentools_kreport2krona")
-    info = _registry().object_info()["krakentools_kreport2krona"]
+    info = shared_builtin_registry().object_info()["krakentools_kreport2krona"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["krona_text"]
@@ -27222,7 +27219,7 @@ def test_krakentools_kreport2krona_renders_conversion_command_and_outputs(tmp_pa
 
 
 def test_taxonomy_krona_chart_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["taxonomy_krona_chart"]
+    info = shared_builtin_registry().object_info()["taxonomy_krona_chart"]
 
     assert info["display_name"] == "Krona pie chart"
     assert info["category"] == "taxonomy"
@@ -27297,7 +27294,7 @@ def test_taxonomy_krona_chart_renders_taxonomy_and_text_commands_outputs_and_val
 
 
 def test_mothur_taxonomy_to_krona_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["mothur_taxonomy_to_krona"]
+    info = shared_builtin_registry().object_info()["mothur_taxonomy_to_krona"]
 
     assert info["display_name"] == "Taxonomy-to-Krona"
     assert info["category"] == "taxonomy"
@@ -27356,7 +27353,7 @@ def test_mothur_taxonomy_to_krona_renders_shell_pipeline_outputs_and_validation(
 
 def test_krakentools_kreport2mpa_renders_metaphlan_conversion_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("krakentools_kreport2mpa")
-    info = _registry().object_info()["krakentools_kreport2mpa"]
+    info = shared_builtin_registry().object_info()["krakentools_kreport2mpa"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["metaphlan_profile"]
@@ -27393,7 +27390,7 @@ def test_krakentools_kreport2mpa_renders_metaphlan_conversion_command_and_output
 
 def test_krakentools_extract_kraken_reads_renders_extraction_commands_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("krakentools_extract_kraken_reads")
-    info = _registry().object_info()["krakentools_extract_kraken_reads"]
+    info = shared_builtin_registry().object_info()["krakentools_extract_kraken_reads"]
 
     assert info["output"] == ["FASTA", "FASTA", "DIRECTORY"]
     assert info["output_name"] == ["forward_reads", "reverse_reads", "paired_reads"]
@@ -27457,7 +27454,7 @@ def test_krakentools_extract_kraken_reads_renders_extraction_commands_and_output
 
 
 def test_taxpasta_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["taxpasta"]
+    info = shared_builtin_registry().object_info()["taxpasta"]
 
     assert info["display_name"] == "Taxpasta"
     assert info["category"] == "taxonomy"
@@ -27603,7 +27600,7 @@ def test_taxpasta_renders_merge_biom_command_and_validates_wrapper_inputs(tmp_pa
 
 
 def test_humann_join_tables_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_join_tables"]
+    info = shared_builtin_registry().object_info()["humann_join_tables"]
 
     assert info["display_name"] == "HUMAnN Join Tables"
     assert info["category"] == "metagenomics"
@@ -27689,7 +27686,7 @@ def test_humann_join_tables_validates_wrapper_inputs() -> None:
 
 
 def test_humann_renorm_table_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_renorm_table"]
+    info = shared_builtin_registry().object_info()["humann_renorm_table"]
 
     assert info["display_name"] == "HUMAnN Renormalize Table"
     assert info["category"] == "metagenomics"
@@ -27780,7 +27777,7 @@ def test_humann_renorm_table_validates_wrapper_inputs() -> None:
 
 
 def test_humann_split_table_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_split_table"]
+    info = shared_builtin_registry().object_info()["humann_split_table"]
 
     assert info["display_name"] == "HUMAnN Split Table"
     assert info["category"] == "metagenomics"
@@ -27870,7 +27867,7 @@ def test_humann_split_table_validates_wrapper_inputs() -> None:
 
 
 def test_humann_split_stratified_table_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_split_stratified_table"]
+    info = shared_builtin_registry().object_info()["humann_split_stratified_table"]
 
     assert info["display_name"] == "HUMAnN Split Stratified Table"
     assert info["category"] == "metagenomics"
@@ -27948,7 +27945,7 @@ def test_humann_split_stratified_table_validates_wrapper_inputs() -> None:
 
 
 def test_humann_reduce_table_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_reduce_table"]
+    info = shared_builtin_registry().object_info()["humann_reduce_table"]
 
     assert info["display_name"] == "HUMAnN Reduce Table"
     assert info["category"] == "metagenomics"
@@ -28030,7 +28027,7 @@ def test_humann_reduce_table_validates_wrapper_inputs() -> None:
 
 
 def test_humann_regroup_table_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_regroup_table"]
+    info = shared_builtin_registry().object_info()["humann_regroup_table"]
 
     assert info["display_name"] == "HUMAnN Regroup Table"
     assert info["category"] == "metagenomics"
@@ -28154,7 +28151,7 @@ def test_humann_regroup_table_validates_wrapper_inputs() -> None:
 
 
 def test_humann_rename_table_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_rename_table"]
+    info = shared_builtin_registry().object_info()["humann_rename_table"]
 
     assert info["display_name"] == "HUMAnN Rename Table"
     assert info["category"] == "metagenomics"
@@ -28271,7 +28268,7 @@ def test_humann_rename_table_validates_wrapper_inputs() -> None:
 
 
 def test_humann_unpack_pathways_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_unpack_pathways"]
+    info = shared_builtin_registry().object_info()["humann_unpack_pathways"]
 
     assert info["display_name"] == "HUMAnN Unpack Pathways"
     assert info["category"] == "metagenomics"
@@ -28360,7 +28357,7 @@ def test_humann_unpack_pathways_validates_wrapper_inputs() -> None:
 
 
 def test_humann_barplot_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["humann_barplot"]
+    info = shared_builtin_registry().object_info()["humann_barplot"]
 
     assert info["display_name"] == "HUMAnN Barplot"
     assert info["category"] == "metagenomics"
@@ -28511,7 +28508,7 @@ def test_humann_barplot_validates_wrapper_inputs() -> None:
 
 
 def test_hybpiper_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hybpiper"]
+    info = shared_builtin_registry().object_info()["hybpiper"]
 
     assert info["display_name"] == "HybPiper"
     assert info["category"] == "phylogeny"
@@ -28781,7 +28778,7 @@ def test_hybpiper_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_absrel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_absrel"]
+    info = shared_builtin_registry().object_info()["hyphy_absrel"]
 
     assert info["display_name"] == "HyPhy-aBSREL"
     assert info["category"] == "phylogeny"
@@ -28970,7 +28967,7 @@ def test_hyphy_absrel_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_annotate_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_annotate"]
+    info = shared_builtin_registry().object_info()["hyphy_annotate"]
 
     assert info["display_name"] == "HyPhy Annotate"
     assert info["category"] == "phylogeny"
@@ -29106,7 +29103,7 @@ def test_hyphy_annotate_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_b_still_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_b_still"]
+    info = shared_builtin_registry().object_info()["hyphy_b_still"]
 
     assert info["display_name"] == "HyPhy-B-STILL"
     assert info["category"] == "phylogeny"
@@ -29283,7 +29280,7 @@ def test_hyphy_b_still_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_bgm_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_bgm"]
+    info = shared_builtin_registry().object_info()["hyphy_bgm"]
 
     assert info["display_name"] == "HyPhy-BGM"
     assert info["category"] == "phylogeny"
@@ -29470,7 +29467,7 @@ def test_hyphy_bgm_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_fade_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_fade"]
+    info = shared_builtin_registry().object_info()["hyphy_fade"]
 
     assert info["display_name"] == "HyPhy-FADE"
     assert info["category"] == "phylogeny"
@@ -29651,7 +29648,7 @@ def test_hyphy_fade_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_fel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_fel"]
+    info = shared_builtin_registry().object_info()["hyphy_fel"]
 
     assert info["display_name"] == "HyPhy-FEL"
     assert info["category"] == "phylogeny"
@@ -29845,7 +29842,7 @@ def test_hyphy_fel_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_fubar_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_fubar"]
+    info = shared_builtin_registry().object_info()["hyphy_fubar"]
 
     assert info["display_name"] == "HyPhy-FUBAR"
     assert info["category"] == "phylogeny"
@@ -30009,7 +30006,7 @@ def test_hyphy_fubar_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_gard_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_gard"]
+    info = shared_builtin_registry().object_info()["hyphy_gard"]
 
     assert info["display_name"] == "HyPhy-GARD"
     assert info["category"] == "phylogeny"
@@ -30197,7 +30194,7 @@ def test_hyphy_gard_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_infer_stasis_clusters_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_infer_stasis_clusters"]
+    info = shared_builtin_registry().object_info()["hyphy_infer_stasis_clusters"]
 
     assert info["display_name"] == "HyPhy-Infer Stasis Clusters"
     assert info["category"] == "phylogeny"
@@ -30333,7 +30330,7 @@ def test_hyphy_infer_stasis_clusters_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_meme_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_meme"]
+    info = shared_builtin_registry().object_info()["hyphy_meme"]
 
     assert info["display_name"] == "HyPhy-MEME"
     assert info["category"] == "phylogeny"
@@ -30532,7 +30529,7 @@ def test_hyphy_meme_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_prime_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_prime"]
+    info = shared_builtin_registry().object_info()["hyphy_prime"]
 
     assert info["display_name"] == "HyPhy-PRIME"
     assert info["category"] == "phylogeny"
@@ -30721,7 +30718,7 @@ def test_hyphy_prime_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_relax_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_relax"]
+    info = shared_builtin_registry().object_info()["hyphy_relax"]
 
     assert info["display_name"] == "HyPhy-RELAX"
     assert info["category"] == "phylogeny"
@@ -30954,7 +30951,7 @@ def test_hyphy_relax_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_slac_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_slac"]
+    info = shared_builtin_registry().object_info()["hyphy_slac"]
 
     assert info["display_name"] == "HyPhy-SLAC"
     assert info["category"] == "phylogeny"
@@ -31110,7 +31107,7 @@ def test_hyphy_slac_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_sm19_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_sm19"]
+    info = shared_builtin_registry().object_info()["hyphy_sm19"]
 
     assert info["display_name"] == "HyPhy-SM2019"
     assert info["category"] == "phylogeny"
@@ -31286,7 +31283,7 @@ def test_hyphy_sm19_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_strike_ambigs_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_strike_ambigs"]
+    info = shared_builtin_registry().object_info()["hyphy_strike_ambigs"]
 
     assert info["display_name"] == "Replace ambiguous codons"
     assert info["category"] == "phylogeny"
@@ -31389,7 +31386,7 @@ def test_hyphy_strike_ambigs_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_busted_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_busted"]
+    info = shared_builtin_registry().object_info()["hyphy_busted"]
 
     assert info["display_name"] == "HyPhy-BUSTED"
     assert info["category"] == "phylogeny"
@@ -31619,7 +31616,7 @@ def test_hyphy_busted_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_cfel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_cfel"]
+    info = shared_builtin_registry().object_info()["hyphy_cfel"]
 
     assert info["display_name"] == "HyPhy-CFEL"
     assert info["category"] == "phylogeny"
@@ -31783,7 +31780,7 @@ def test_hyphy_cfel_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_conv_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_conv"]
+    info = shared_builtin_registry().object_info()["hyphy_conv"]
 
     assert info["display_name"] == "HyPhy-Conv"
     assert info["category"] == "phylogeny"
@@ -31880,7 +31877,7 @@ def test_hyphy_conv_validates_wrapper_inputs() -> None:
 
 
 def test_hyphy_cln_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["hyphy_cln"]
+    info = shared_builtin_registry().object_info()["hyphy_cln"]
 
     assert info["display_name"] == "HyPhy-CLN"
     assert info["category"] == "phylogeny"
@@ -32005,7 +32002,7 @@ def test_hyphy_cln_validates_wrapper_inputs() -> None:
 
 def test_merge_metaphlan_tables_renders_join_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("merge_metaphlan_tables")
-    info = _registry().object_info()["merge_metaphlan_tables"]
+    info = shared_builtin_registry().object_info()["merge_metaphlan_tables"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["merged_abundance_table"]
@@ -32049,7 +32046,7 @@ def test_merge_metaphlan_tables_renders_join_command_and_outputs(tmp_path: Path)
 
 def test_extract_metaphlan_database_renders_database_export_command_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("extract_metaphlan_database")
-    info = _registry().object_info()["extract_metaphlan_database"]
+    info = shared_builtin_registry().object_info()["extract_metaphlan_database"]
 
     assert info["output"] == ["FASTA", "JSON"]
     assert info["output_name"] == ["marker_sequences", "marker_metadata"]
@@ -32099,7 +32096,7 @@ def test_extract_metaphlan_database_renders_database_export_command_and_outputs(
 
 def test_customize_metaphlan_database_renders_add_remove_keep_commands_and_outputs(tmp_path: Path) -> None:
     node_class = _node_class("customize_metaphlan_database")
-    info = _registry().object_info()["customize_metaphlan_database"]
+    info = shared_builtin_registry().object_info()["customize_metaphlan_database"]
 
     assert info["output"] == ["FASTA", "JSON"]
     assert info["output_name"] == ["out_fasta", "out_json"]
@@ -32216,7 +32213,7 @@ def test_customize_metaphlan_database_renders_add_remove_keep_commands_and_outpu
 
 
 def test_recentrifuge_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["recentrifuge"]
+    info = shared_builtin_registry().object_info()["recentrifuge"]
 
     assert info["display_name"] == "Recentrifuge"
     assert info["category"] == "metagenomics"
@@ -32395,7 +32392,7 @@ def test_recentrifuge_validates_required_wrapper_inputs() -> None:
 
 
 def test_centrifuge_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["centrifuge"]
+    info = shared_builtin_registry().object_info()["centrifuge"]
 
     assert info["display_name"] == "Centrifuge"
     assert info["category"] == "metagenomics"
@@ -32542,7 +32539,7 @@ def test_centrifuge_renders_sra_command_and_validates_wrapper_inputs(tmp_path: P
 
 
 def test_bionodulo_builtin_second_batch_nodes_expose_citation_and_dependency_metadata() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     expected = {
         "mash_dist": {
@@ -33013,7 +33010,7 @@ def test_mash_dist_renders_distance_command_and_output(tmp_path: Path) -> None:
 
 def test_mash_sketch_renders_reads_and_assembly_commands(tmp_path: Path) -> None:
     node_class = _node_class("mash_sketch")
-    info = _registry().object_info()["mash_sketch"]
+    info = shared_builtin_registry().object_info()["mash_sketch"]
 
     assert info["output"] == ["FILE"]
     assert info["output_name"] == ["sketch"]
@@ -33068,7 +33065,7 @@ def test_mash_sketch_renders_reads_and_assembly_commands(tmp_path: Path) -> None
 
 def test_mash_paste_renders_merge_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("mash_paste")
-    info = _registry().object_info()["mash_paste"]
+    info = shared_builtin_registry().object_info()["mash_paste"]
 
     assert info["output"] == ["FILE"]
     assert info["output_name"] == ["sketch"]
@@ -33087,7 +33084,7 @@ def test_mash_paste_renders_merge_command_and_output(tmp_path: Path) -> None:
 
 def test_mash_screen_renders_single_and_paired_commands_and_output(tmp_path: Path) -> None:
     node_class = _node_class("mash_screen")
-    info = _registry().object_info()["mash_screen"]
+    info = shared_builtin_registry().object_info()["mash_screen"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["screen"]
@@ -33124,7 +33121,7 @@ def test_mash_screen_renders_single_and_paired_commands_and_output(tmp_path: Pat
 
 
 def test_mashmap_exposes_galaxy_metadata_inputs_outputs_and_verified_dois() -> None:
-    node_info = _registry().object_info()["mashmap"]
+    node_info = shared_builtin_registry().object_info()["mashmap"]
 
     assert node_info["display_name"] == "MashMap"
     assert node_info["category"] == "genomics"
@@ -33434,7 +33431,7 @@ def test_lofreq_call_renders_configured_variant_call_command_and_output(tmp_path
 
 def test_lofreq_alnqual_renders_alignment_quality_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("lofreq_alnqual")
-    info = _registry().object_info()["lofreq_alnqual"]
+    info = shared_builtin_registry().object_info()["lofreq_alnqual"]
 
     assert info["output"] == ["BAM"]
     assert info["output_name"] == ["reads_with_alignment_qualities"]
@@ -33496,7 +33493,7 @@ def test_lofreq_alnqual_renders_alignment_quality_command_and_output(tmp_path: P
 
 def test_lofreq_indelqual_renders_uniform_and_dindel_commands_and_output(tmp_path: Path) -> None:
     node_class = _node_class("lofreq_indelqual")
-    info = _registry().object_info()["lofreq_indelqual"]
+    info = shared_builtin_registry().object_info()["lofreq_indelqual"]
 
     assert info["output"] == ["BAM"]
     assert info["output_name"] == ["reads_with_indel_qualities"]
@@ -33559,7 +33556,7 @@ def test_lofreq_indelqual_renders_uniform_and_dindel_commands_and_output(tmp_pat
 
 def test_lofreq_filter_renders_quality_coverage_af_and_strand_bias_filters(tmp_path: Path) -> None:
     node_class = _node_class("lofreq_filter")
-    info = _registry().object_info()["lofreq_filter"]
+    info = shared_builtin_registry().object_info()["lofreq_filter"]
 
     assert info["output"] == ["VCF"]
     assert info["output_name"] == ["filtered_variants"]
@@ -33665,7 +33662,7 @@ def test_lofreq_filter_renders_quality_coverage_af_and_strand_bias_filters(tmp_p
 
 def test_lofreq_viterbi_renders_realignment_sort_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("lofreq_viterbi")
-    info = _registry().object_info()["lofreq_viterbi"]
+    info = shared_builtin_registry().object_info()["lofreq_viterbi"]
 
     assert info["output"] == ["BAM"]
     assert info["output_name"] == ["realigned_reads"]
@@ -33745,7 +33742,7 @@ def test_lofreq_viterbi_renders_realignment_sort_command_and_output(tmp_path: Pa
 
 def test_ivar_trim_renders_primer_trim_pipeline_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ivar_trim")
-    info = _registry().object_info()["ivar_trim"]
+    info = shared_builtin_registry().object_info()["ivar_trim"]
 
     assert info["output"] == ["BAM"]
     assert info["output_name"] == ["trimmed_bam"]
@@ -33852,7 +33849,7 @@ def test_ivar_trim_renders_primer_trim_pipeline_and_output(tmp_path: Path) -> No
 
 def test_freyja_variants_renders_variant_and_depth_command_outputs(tmp_path: Path) -> None:
     node_class = _node_class("freyja_variants")
-    info = _registry().object_info()["freyja_variants"]
+    info = shared_builtin_registry().object_info()["freyja_variants"]
 
     assert info["output"] == ["TSV", "TSV"]
     assert info["output_name"] == ["variants", "depths"]
@@ -33883,7 +33880,7 @@ def test_freyja_variants_renders_variant_and_depth_command_outputs(tmp_path: Pat
 
 def test_freyja_demix_renders_lineage_abundance_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("freyja_demix")
-    info = _registry().object_info()["freyja_demix"]
+    info = shared_builtin_registry().object_info()["freyja_demix"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["abundances"]
@@ -33957,7 +33954,7 @@ def test_freyja_demix_renders_lineage_abundance_command_and_output(tmp_path: Pat
 
 def test_freyja_boot_renders_bootstrap_command_and_optional_plots(tmp_path: Path) -> None:
     node_class = _node_class("freyja_boot")
-    info = _registry().object_info()["freyja_boot"]
+    info = shared_builtin_registry().object_info()["freyja_boot"]
 
     assert info["output"] == ["CSV", "CSV", "PDF", "PDF"]
     assert info["output_name"] == [
@@ -34028,7 +34025,7 @@ def test_freyja_boot_renders_bootstrap_command_and_optional_plots(tmp_path: Path
 
 def test_freyja_aggregate_plot_renders_aggregate_dashboard_and_plot_outputs(tmp_path: Path) -> None:
     node_class = _node_class("freyja_aggregate_plot")
-    info = _registry().object_info()["freyja_aggregate_plot"]
+    info = shared_builtin_registry().object_info()["freyja_aggregate_plot"]
 
     assert info["output"] == ["TSV", "HTML_REPORT", "PDF"]
     assert info["output_name"] == ["aggregated", "abundances_dashboard", "abundances_plot"]
@@ -34133,7 +34130,7 @@ def test_freyja_aggregate_plot_renders_aggregate_dashboard_and_plot_outputs(tmp_
 
 def test_preseq_c_curve_renders_library_complexity_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("preseq_c_curve")
-    info = _registry().object_info()["preseq_c_curve"]
+    info = shared_builtin_registry().object_info()["preseq_c_curve"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["complexity_curve"]
@@ -34179,7 +34176,7 @@ def test_preseq_c_curve_renders_library_complexity_command_and_output(tmp_path: 
 
 def test_preseq_lc_extrap_renders_library_yield_extrapolation_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("preseq_lc_extrap")
-    info = _registry().object_info()["preseq_lc_extrap"]
+    info = shared_builtin_registry().object_info()["preseq_lc_extrap"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["yield_extrapolation"]
@@ -34218,7 +34215,7 @@ def test_preseq_lc_extrap_renders_library_yield_extrapolation_command_and_output
 
 def test_abyss_pe_renders_paired_and_long_read_assembly_command_outputs(tmp_path: Path) -> None:
     node_class = _node_class("abyss_pe")
-    info = _registry().object_info()["abyss_pe"]
+    info = shared_builtin_registry().object_info()["abyss_pe"]
 
     assert info["output"] == ["FASTA", "FASTA", "FASTA", "FASTA", "FASTA", "TSV"]
     assert info["output_name"] == ["unitigs", "contigs", "scaffolds", "long_scaffolds", "indels", "stats"]
@@ -34288,7 +34285,7 @@ def test_abyss_pe_renders_paired_and_long_read_assembly_command_outputs(tmp_path
 
 
 def test_abyss_pe_galaxy_id_exposes_existing_metadata() -> None:
-    node_info = _registry().object_info()
+    node_info = shared_builtin_registry().object_info()
 
     canonical_info = node_info["abyss_pe"]
     galaxy_info = node_info["abyss-pe"]
@@ -34347,7 +34344,7 @@ def test_abyss_pe_galaxy_id_renders_single_end_command_outputs(tmp_path: Path) -
 
 def test_bayescan_renders_population_selection_scan_command_outputs(tmp_path: Path) -> None:
     node_class = _node_class("bayescan")
-    info = _registry().object_info()["bayescan"]
+    info = shared_builtin_registry().object_info()["bayescan"]
 
     assert info["output"] == ["TXT", "TXT", "TXT", "TXT", "TXT", "TXT", "TXT"]
     assert info["output_name"] == [
@@ -34443,7 +34440,7 @@ def test_bayescan_renders_population_selection_scan_command_outputs(tmp_path: Pa
 
 
 def test_bayescan_galaxy_id_exposes_existing_metadata() -> None:
-    node_info = _registry().object_info()
+    node_info = shared_builtin_registry().object_info()
 
     canonical_info = node_info["bayescan"]
     galaxy_info = node_info["BayeScan"]
@@ -34525,7 +34522,7 @@ def test_bayescan_galaxy_id_renders_population_selection_scan_command_outputs(tm
 
 def test_bellerophon_renders_chimeric_read_filter_merge_command_output(tmp_path: Path) -> None:
     node_class = _node_class("bellerophon")
-    info = _registry().object_info()["bellerophon"]
+    info = shared_builtin_registry().object_info()["bellerophon"]
 
     assert info["output"] == ["BAM"]
     assert info["output_name"] == ["merged_bam"]
@@ -34581,7 +34578,7 @@ def test_bellerophon_renders_chimeric_read_filter_merge_command_output(tmp_path:
 
 
 def test_bellavista_prepare_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["bellavista_prepare"]
+    info = shared_builtin_registry().object_info()["bellavista_prepare"]
 
     assert info["display_name"] == "Bellavista"
     assert info["category"] == "visualization"
@@ -34731,7 +34728,7 @@ def test_bellavista_prepare_renders_merscope_command_outputs_and_validates(tmp_p
 
 def test_chromeister_renders_pairwise_genome_comparison_command_outputs(tmp_path: Path) -> None:
     node_class = _node_class("chromeister")
-    info = _registry().object_info()["chromeister"]
+    info = shared_builtin_registry().object_info()["chromeister"]
 
     assert info["output"] == ["TXT", "IMAGE", "CSV", "TXT", "IMAGE", "TXT"]
     assert info["output_name"] == ["matrix", "dotplot_png", "metainfo_csv", "events_txt", "events_png", "score"]
@@ -34822,7 +34819,7 @@ def test_chromeister_renders_pairwise_genome_comparison_command_outputs(tmp_path
 
 def test_bigwig_outlier_bed_renders_conditional_bed_and_table_outputs(tmp_path: Path) -> None:
     node_class = _node_class("bigwig_outlier_bed")
-    info = _registry().object_info()["bigwig_outlier_bed"]
+    info = shared_builtin_registry().object_info()["bigwig_outlier_bed"]
 
     assert info["output"] == ["BED", "BED", "BED", "BED", "TXT"]
     assert info["output_name"] == ["high_low_bed", "high_bed", "low_bed", "zero_bed", "contig_statistics"]
@@ -34884,7 +34881,7 @@ def test_bigwig_outlier_bed_renders_conditional_bed_and_table_outputs(tmp_path: 
 
 def test_ampligone_renders_primer_removal_command_and_optional_export(tmp_path: Path) -> None:
     node_class = _node_class("ampligone")
-    info = _registry().object_info()["ampligone"]
+    info = shared_builtin_registry().object_info()["ampligone"]
 
     assert info["output"] == ["FASTQ", "BED"]
     assert info["output_name"] == ["cleaned_reads", "primer_coordinates"]
@@ -34967,7 +34964,7 @@ def test_ampligone_renders_primer_removal_command_and_optional_export(tmp_path: 
 
 def test_binette_renders_binning_refinement_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("binette")
-    info = _registry().object_info()["binette"]
+    info = shared_builtin_registry().object_info()["binette"]
 
     assert info["output"] == ["DIRECTORY", "DIRECTORY", "TSV"]
     assert info["output_name"] == ["bins", "quality_reports", "final_quality_report"]
@@ -35117,7 +35114,7 @@ def test_binette_renders_binning_refinement_command_outputs_and_validation(tmp_p
 
 
 def test_biapy_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["biapy"]
+    info = shared_builtin_registry().object_info()["biapy"]
 
     assert info["display_name"] == "Build a workflow with BiaPy"
     assert info["category"] == "ai"
@@ -35298,7 +35295,7 @@ def test_biapy_renders_custom_config_command_outputs(tmp_path: Path) -> None:
 
 def test_bin_refiner_renders_refinement_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("bin_refiner")
-    info = _registry().object_info()["bin_refiner"]
+    info = shared_builtin_registry().object_info()["bin_refiner"]
 
     assert info["output"] == ["DIRECTORY", "TSV", "TSV"]
     assert info["output_name"] == ["refined_bins", "refined_contigs", "sources_and_length"]
@@ -35336,7 +35333,7 @@ def test_bin_refiner_renders_refinement_command_outputs_and_validation(tmp_path:
 
 def test_bioext_bam2msa_renders_indexed_bam_alignment_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("bioext_bam2msa")
-    info = _registry().object_info()["bioext_bam2msa"]
+    info = shared_builtin_registry().object_info()["bioext_bam2msa"]
 
     assert info["display_name"] == "Convert BAM"
     assert info["category"] == "alignment"
@@ -35380,7 +35377,7 @@ def test_bioext_bam2msa_renders_indexed_bam_alignment_command_outputs_and_valida
 
 def test_bioext_bealign_renders_alignment_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("bioext_bealign")
-    info = _registry().object_info()["bioext_bealign"]
+    info = shared_builtin_registry().object_info()["bioext_bealign"]
 
     assert info["display_name"] == "Align sequences"
     assert info["category"] == "alignment"
@@ -35488,7 +35485,7 @@ def test_bioext_bealign_renders_preset_background_and_saved_reference_command(tm
 
 def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("beagle")
-    info = _registry().object_info()["beagle"]
+    info = shared_builtin_registry().object_info()["beagle"]
 
     assert info["output"] == ["VCF", "TXT"]
     assert info["output_name"] == ["vcf_file", "log_file"]
@@ -35615,7 +35612,7 @@ def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_pa
 
 def test_breseq_renders_detect_annotate_commands_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("breseq")
-    info = _registry().object_info()["breseq"]
+    info = shared_builtin_registry().object_info()["breseq"]
 
     assert info["output"] == ["HTML_REPORT", "HTML_REPORT", "TSV", "TSV", "ZIP", "TXT", "TSV", "PHYLIP", "JSON"]
     assert info["output_name"] == [
@@ -35766,7 +35763,7 @@ def test_breseq_renders_detect_annotate_commands_outputs_and_validation(tmp_path
 
 def test_biscot_renders_scaffolding_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("biscot")
-    info = _registry().object_info()["biscot"]
+    info = shared_builtin_registry().object_info()["biscot"]
 
     assert info["output"] == ["TXT", "FASTA", "AGP"]
     assert info["output_name"] == ["log", "fasta", "agp"]
@@ -35879,7 +35876,7 @@ def test_biscot_renders_scaffolding_command_outputs_and_validation(tmp_path: Pat
 
 def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("bigscape")
-    info = _registry().object_info()["bigscape"]
+    info = shared_builtin_registry().object_info()["bigscape"]
 
     assert info["output"] == ["HTML_REPORT", "DIRECTORY", "DIRECTORY", "DIRECTORY", "DIRECTORY", "TXT"]
     assert info["output_name"] == [
@@ -36030,7 +36027,7 @@ def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path)
 
 def test_compleasm_renders_completeness_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("compleasm")
-    info = _registry().object_info()["compleasm"]
+    info = shared_builtin_registry().object_info()["compleasm"]
 
     assert info["output"] == ["TSV", "TSV", "GFF", "FASTA", "TXT"]
     assert info["output_name"] == ["full_table_busco", "full_table", "miniprot", "translated_protein", "summary"]
@@ -36129,7 +36126,7 @@ def test_compleasm_renders_completeness_command_outputs_and_validation(tmp_path:
 
 def test_eastr_renders_splice_junction_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("eastr")
-    info = _registry().object_info()["eastr"]
+    info = shared_builtin_registry().object_info()["eastr"]
 
     assert info["output"] == ["BED", "BAM", "BED", "BED", "TXT"]
     assert info["output_name"] == ["removed_junctions", "filtered_bam", "kept_junctions", "original_junctions", "log"]
@@ -36288,7 +36285,7 @@ def test_eastr_renders_splice_junction_command_outputs_and_validation(tmp_path: 
 
 def test_export2graphlan_renders_conversion_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("export2graphlan")
-    info = _registry().object_info()["export2graphlan"]
+    info = shared_builtin_registry().object_info()["export2graphlan"]
 
     assert info["output"] == ["TXT", "TXT"]
     assert info["output_name"] == ["tree", "annotation"]
@@ -36413,7 +36410,7 @@ def test_export2graphlan_renders_conversion_command_outputs_and_validation(tmp_p
 
 def test_graphlan_annotate_renders_annotation_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("graphlan_annotate")
-    info = _registry().object_info()["graphlan_annotate"]
+    info = shared_builtin_registry().object_info()["graphlan_annotate"]
 
     assert info["output"] == ["PHYLOXML"]
     assert info["output_name"] == ["output_tree"]
@@ -36446,7 +36443,7 @@ def test_graphlan_annotate_renders_annotation_command_outputs_and_validation(tmp
 
 def test_graphlan_renders_tree_image_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("graphlan")
-    info = _registry().object_info()["graphlan"]
+    info = shared_builtin_registry().object_info()["graphlan"]
 
     assert info["output"] == ["IMAGE"]
     assert info["output_name"] == ["image"]
@@ -36505,7 +36502,7 @@ def test_graphlan_renders_tree_image_command_outputs_and_validation(tmp_path: Pa
 
 def test_exonerate_renders_pairwise_alignment_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("exonerate")
-    info = _registry().object_info()["exonerate"]
+    info = shared_builtin_registry().object_info()["exonerate"]
     helper = _galaxy_helper(tmp_path, "exonerategff_to_gff3.py") / "exonerategff_to_gff3.py"
     quoted = shlex.quote(str(helper))
 
@@ -36587,7 +36584,7 @@ def test_exonerate_renders_pairwise_alignment_command_outputs_and_validation(tmp
 
 def test_evidencemodeler_renders_gene_structure_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("evidencemodeler")
-    info = _registry().object_info()["evidencemodeler"]
+    info = shared_builtin_registry().object_info()["evidencemodeler"]
 
     assert info["output"] == ["GFF3", "FASTA"]
     assert info["output_name"] == ["evm_gff", "evm_pep"]
@@ -36679,7 +36676,7 @@ def test_evidencemodeler_renders_gene_structure_command_outputs_and_validation(t
 
 def test_comebin_renders_binning_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("comebin")
-    info = _registry().object_info()["comebin"]
+    info = shared_builtin_registry().object_info()["comebin"]
 
     assert info["output"] == ["DIRECTORY"]
     assert info["output_name"] == ["bins"]
@@ -36734,7 +36731,7 @@ def test_comebin_renders_binning_command_outputs_and_validation(tmp_path: Path) 
 
 def test_comebin_bam_renders_coverage_bam_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("comebin_bam")
-    info = _registry().object_info()["comebin_bam"]
+    info = shared_builtin_registry().object_info()["comebin_bam"]
 
     assert info["output"] == ["BAM"]
     assert info["output_name"] == ["bam_file"]
@@ -36804,7 +36801,7 @@ def test_comebin_bam_renders_coverage_bam_command_outputs_and_validation(tmp_pat
 
 def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("drep_compare")
-    info = _registry().object_info()["drep_compare"]
+    info = shared_builtin_registry().object_info()["drep_compare"]
 
     assert info["output"] == ["TXT", "TXT", "PDF", "PDF", "PDF", "PDF", "CSV", "CSV", "CSV", "CSV"]
     assert info["output_name"] == [
@@ -36906,7 +36903,7 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
 
 def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("drep_dereplicate")
-    info = _registry().object_info()["drep_dereplicate"]
+    info = shared_builtin_registry().object_info()["drep_dereplicate"]
 
     assert info["output"] == ["DIRECTORY", "TXT", "TXT", "PDF", "PDF", "PDF", "PDF", "CSV", "CSV", "CSV", "CSV", "PDF", "PDF", "CSV", "TSV"]
     assert info["output_name"] == [
@@ -37029,7 +37026,7 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
 
 def test_cami_amber_renders_evaluation_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("cami_amber")
-    info = _registry().object_info()["cami_amber"]
+    info = shared_builtin_registry().object_info()["cami_amber"]
 
     assert info["output"] == ["HTML_REPORT", "TSV", "TSV", "TSV"]
     assert info["output_name"] == ["html", "result", "metrics_genome", "metrics_bin"]
@@ -37109,7 +37106,7 @@ def test_cami_amber_renders_evaluation_command_outputs_and_validation(tmp_path: 
 
 def test_cami_amber_add_renders_length_column_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("cami_amber_add")
-    info = _registry().object_info()["cami_amber_add"]
+    info = shared_builtin_registry().object_info()["cami_amber_add"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["file"]
@@ -37150,7 +37147,7 @@ def test_cami_amber_add_renders_length_column_command_outputs_and_validation(tmp
 
 def test_cami_amber_convert_renders_biobox_conversion_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("cami_amber_convert")
-    info = _registry().object_info()["cami_amber_convert"]
+    info = shared_builtin_registry().object_info()["cami_amber_convert"]
 
     assert info["output"] == ["TSV", "DIRECTORY"]
     assert info["output_name"] == ["binning_file", "binning_collection"]
@@ -37198,7 +37195,7 @@ def test_cami_amber_convert_renders_biobox_conversion_command_outputs_and_valida
 
 def test_biobox_add_taxid_renders_taxid_annotation_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("biobox_add_taxid")
-    info = _registry().object_info()["biobox_add_taxid"]
+    info = shared_builtin_registry().object_info()["biobox_add_taxid"]
 
     assert info["display_name"] == "Biobox add taxid"
     assert info["category"] == "metagenomics"
@@ -37271,7 +37268,7 @@ def test_biobox_add_taxid_renders_taxid_annotation_command_outputs_and_validatio
 
 def test_fargene_renders_arg_prediction_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("fargene")
-    info = _registry().object_info()["fargene"]
+    info = shared_builtin_registry().object_info()["fargene"]
 
     assert info["output"] == ["TXT", "TGZ", "TXT", "DIRECTORY", "DIRECTORY"]
     assert info["output_name"] == ["summary", "retrieved_fragments", "fargene_log", "hmmsearchresults", "predicted_genes"]
@@ -37367,7 +37364,7 @@ def test_fargene_renders_arg_prediction_command_outputs_and_validation(tmp_path:
 
 def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("metabat2")
-    info = _registry().object_info()["metabat2"]
+    info = shared_builtin_registry().object_info()["metabat2"]
 
     assert info["output"] == ["DIRECTORY", "TSV", "DIRECTORY", "FASTA", "FASTA", "FASTA", "TXT"]
     assert info["output_name"] == ["bins", "bin_saveCls", "bin_onlyLabel", "lowDepth", "tooShort", "unbinned", "process_log"]
@@ -37451,7 +37448,7 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
 
 def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("metabat2_jgi_summarize_bam_contig_depths")
-    info = _registry().object_info()["metabat2_jgi_summarize_bam_contig_depths"]
+    info = shared_builtin_registry().object_info()["metabat2_jgi_summarize_bam_contig_depths"]
 
     assert info["output"] == ["TSV", "FASTA", "TSV", "TSV", "TSV"]
     assert info["output_name"] == ["outputDepth", "outputPairedContigs", "outputGC", "outputReadStats", "outputKmers"]
@@ -37528,7 +37525,7 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
 
 def test_fastspar_renders_correlation_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("fastspar")
-    info = _registry().object_info()["fastspar"]
+    info = shared_builtin_registry().object_info()["fastspar"]
 
     assert info["output"] == ["TSV", "TSV"]
     assert info["output_name"] == ["correlation", "covariance"]
@@ -37576,7 +37573,7 @@ def test_fastspar_renders_correlation_command_outputs_and_validation(tmp_path: P
 
 def test_fastspar_reduce_renders_sparse_filter_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("fastspar_reduce")
-    info = _registry().object_info()["fastspar_reduce"]
+    info = shared_builtin_registry().object_info()["fastspar_reduce"]
 
     assert info["display_name"] == "FastSpar: Reduce correlation table"
     assert info["description"] == "Filter FastSpar correlation and p-value matrices into sparse tabular edge lists."
@@ -37631,7 +37628,7 @@ def test_fastspar_reduce_renders_sparse_filter_command_outputs_and_validation(tm
 
 def test_fastspar_pvalues_renders_bootstrap_pipeline_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("fastspar_pvalues")
-    info = _registry().object_info()["fastspar_pvalues"]
+    info = shared_builtin_registry().object_info()["fastspar_pvalues"]
 
     assert info["display_name"] == "FastSpar: estimate p-values"
     assert info["description"] == "Estimate empirical p-values for FastSpar correlations with bootstrap resampling."
@@ -37714,7 +37711,7 @@ def test_fastspar_pvalues_renders_bootstrap_pipeline_outputs_and_validation(tmp_
 
 def test_taxonkit_name2taxid_renders_taxonomy_setup_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("taxonkit_name2taxid")
-    info = _registry().object_info()["taxonkit_name2taxid"]
+    info = shared_builtin_registry().object_info()["taxonkit_name2taxid"]
 
     assert info["display_name"] == "Name2taxid"
     assert info["description"] == "Convert NCBI taxon names in a tabular column to taxids with TaxonKit."
@@ -37772,7 +37769,7 @@ def test_taxonkit_name2taxid_renders_taxonomy_setup_command_outputs_and_validati
 
 def test_taxonkit_profile2cami_renders_conversion_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("taxonkit_profile2cami")
-    info = _registry().object_info()["taxonkit_profile2cami"]
+    info = shared_builtin_registry().object_info()["taxonkit_profile2cami"]
 
     assert info["display_name"] == "Profile2CAMI"
     assert info["description"] == "Convert metagenomic taxonomic profile tables to CAMI format with TaxonKit."
@@ -37831,7 +37828,7 @@ def test_taxonkit_profile2cami_renders_conversion_command_outputs_and_validation
 
 def test_tracy_basecall_renders_chromatogram_basecall_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("tracy_basecall")
-    info = _registry().object_info()["tracy_basecall"]
+    info = shared_builtin_registry().object_info()["tracy_basecall"]
 
     assert info["display_name"] == "tracy Basecall"
     assert info["description"] == "Basecall a Sanger chromatogram trace file with Tracy."
@@ -37896,7 +37893,7 @@ def test_tracy_basecall_renders_chromatogram_basecall_command_outputs_and_valida
 
 def test_tracy_align_renders_trace_alignment_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("tracy_align")
-    info = _registry().object_info()["tracy_align"]
+    info = shared_builtin_registry().object_info()["tracy_align"]
 
     assert info["display_name"] == "tracy Align"
     assert info["description"] == "Align a Sanger chromatogram trace file to a FASTA, ABI, or SCF reference with Tracy."
@@ -37983,7 +37980,7 @@ def test_tracy_align_renders_trace_alignment_command_outputs_and_validation(tmp_
 
 def test_tracy_assemble_renders_trace_assembly_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("tracy_assemble")
-    info = _registry().object_info()["tracy_assemble"]
+    info = shared_builtin_registry().object_info()["tracy_assemble"]
 
     assert info["display_name"] == "tracy Assemble"
     assert info["description"] == "Assemble overlapping Sanger chromatogram trace files into a consensus sequence with Tracy."
@@ -38056,7 +38053,7 @@ def test_tracy_assemble_renders_trace_assembly_command_outputs_and_validation(tm
 
 def test_tracy_decompose_renders_heterozygous_decomposition_command_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("tracy_decompose")
-    info = _registry().object_info()["tracy_decompose"]
+    info = shared_builtin_registry().object_info()["tracy_decompose"]
 
     assert info["display_name"] == "tracy Decompose"
     assert info["description"] == "Decompose heterozygous Sanger chromatogram mutations and optionally call variants with Tracy."
@@ -38197,7 +38194,7 @@ def test_ivar_variants_renders_mpileup_pipeline_and_outputs(tmp_path: Path) -> N
 
 def test_ivar_consensus_renders_mpileup_pipeline_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ivar_consensus")
-    info = _registry().object_info()["ivar_consensus"]
+    info = shared_builtin_registry().object_info()["ivar_consensus"]
 
     assert info["output"] == ["FASTA"]
     assert info["output_name"] == ["consensus_fasta"]
@@ -38251,7 +38248,7 @@ def test_ivar_consensus_renders_mpileup_pipeline_and_output(tmp_path: Path) -> N
 
 def test_ivar_filtervariants_renders_replicate_filter_command_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ivar_filtervariants")
-    info = _registry().object_info()["ivar_filtervariants"]
+    info = shared_builtin_registry().object_info()["ivar_filtervariants"]
 
     assert info["output"] == ["TSV"]
     assert info["output_name"] == ["filtered_variants"]
@@ -38300,7 +38297,7 @@ def test_ivar_removereads_renders_mask_and_remove_pipeline_and_output(tmp_path: 
     from bionodulo.nodes.scripts import script_path
 
     node_class = _node_class("ivar_removereads")
-    info = _registry().object_info()["ivar_removereads"]
+    info = shared_builtin_registry().object_info()["ivar_removereads"]
 
     assert info["output"] == ["BAM"]
     assert info["output_name"] == ["filtered_bam"]
@@ -38375,7 +38372,7 @@ def test_ivar_removereads_renders_mask_and_remove_pipeline_and_output(tmp_path: 
 
 
 def test_bionodulo_builtin_third_batch_nodes_expose_citation_and_dependency_metadata() -> None:
-    info = _registry().object_info()
+    info = shared_builtin_registry().object_info()
 
     expected = {
         "gtdbtk_classify_wf": {
@@ -38484,7 +38481,7 @@ def test_gtdbtk_classify_wf_renders_classification_command_and_outputs(tmp_path:
 
 
 def test_bedops_sort_bed_exposes_citation_and_dependency_metadata() -> None:
-    node_info = _registry().object_info()["bedops_sort_bed"]
+    node_info = shared_builtin_registry().object_info()["bedops_sort_bed"]
 
     assert node_info["display_name"] == "BEDOPS Sort BED"
     assert node_info["category"] == "genomics"
@@ -38570,7 +38567,7 @@ def test_bedops_sort_bed_validates_inputs_and_filter_modes() -> None:
 
 
 def test_bedops_sort_bed_galaxy_id_exposes_existing_metadata() -> None:
-    node_info = _registry().object_info()
+    node_info = shared_builtin_registry().object_info()
 
     canonical_info = node_info["bedops_sort_bed"]
     galaxy_info = node_info["bedops-sort-bed"]
@@ -38803,7 +38800,7 @@ def test_bcftools_annotate_renders_vcf_annotation_and_removal_modes(tmp_path: Pa
 
 
 def test_cnvkit_access_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["cnvkit_access"]
+    info = shared_builtin_registry().object_info()["cnvkit_access"]
 
     assert info["display_name"] == "CNVkit Access"
     assert info["category"] == "variant"
@@ -38839,7 +38836,7 @@ def test_cnvkit_access_renders_command_outputs_and_validation(tmp_path: Path) ->
             "output": "/work/cnvkit_access",
         }
     )
-    assert command == [
+    assert posix(command) == [
         "cnvkit.py",
         "access",
         "reference genome.fa",
@@ -38864,7 +38861,7 @@ def test_cnvkit_access_renders_command_outputs_and_validation(tmp_path: Path) ->
 
 
 def test_cnvkit_antitarget_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["cnvkit_antitarget"]
+    info = shared_builtin_registry().object_info()["cnvkit_antitarget"]
 
     assert info["display_name"] == "CNVkit Antitarget"
     assert info["category"] == "variant"
@@ -38899,7 +38896,7 @@ def test_cnvkit_antitarget_renders_command_outputs_and_validation(tmp_path: Path
             "output": "/work/cnvkit_antitarget",
         }
     )
-    assert command == [
+    assert posix(command) == [
         "cnvkit.py",
         "antitarget",
         "capture targets.bed",
@@ -38924,7 +38921,7 @@ def test_cnvkit_antitarget_renders_command_outputs_and_validation(tmp_path: Path
 
 
 def test_cnvkit_target_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
-    info = _registry().object_info()["cnvkit_target"]
+    info = shared_builtin_registry().object_info()["cnvkit_target"]
 
     assert info["display_name"] == "CNVkit Target"
     assert info["category"] == "variant"
@@ -38962,7 +38959,7 @@ def test_cnvkit_target_renders_command_outputs_and_validation(tmp_path: Path) ->
             "output": "/work/cnvkit_target",
         }
     )
-    assert command == [
+    assert posix(command) == [
         "cnvkit.py",
         "target",
         "capture targets.bed",
@@ -38985,7 +38982,7 @@ def test_cnvkit_target_renders_command_outputs_and_validation(tmp_path: Path) ->
 
 
 def test_beacon2_analyses_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_analyses"]
+    node_info = shared_builtin_registry().object_info()["beacon2_analyses"]
 
     assert node_info["display_name"] == "Beacon2 Analyses"
     assert node_info["category"] == "metadata"
@@ -39055,7 +39052,7 @@ def test_beacon2_analyses_renders_search_command_outputs_and_validation(tmp_path
 
 
 def test_beacon2_biosamples_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_biosamples"]
+    node_info = shared_builtin_registry().object_info()["beacon2_biosamples"]
 
     assert node_info["display_name"] == "Beacon2 Biosamples"
     assert node_info["category"] == "metadata"
@@ -39125,7 +39122,7 @@ def test_beacon2_biosamples_renders_search_command_outputs_and_validation(tmp_pa
 
 
 def test_beacon2_bracket_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_bracket"]
+    node_info = shared_builtin_registry().object_info()["beacon2_bracket"]
 
     assert node_info["display_name"] == "Beacon2 Bracket"
     assert node_info["category"] == "metadata"
@@ -39213,7 +39210,7 @@ def test_beacon2_bracket_renders_search_command_outputs_and_validation(tmp_path:
 
 
 def test_beacon2_cnv_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_cnv"]
+    node_info = shared_builtin_registry().object_info()["beacon2_cnv"]
 
     assert node_info["display_name"] == "Beacon2 CNV"
     assert node_info["category"] == "metadata"
@@ -39300,7 +39297,7 @@ def test_beacon2_cnv_renders_search_command_outputs_and_validation(tmp_path: Pat
 
 
 def test_beacon2_cohorts_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_cohorts"]
+    node_info = shared_builtin_registry().object_info()["beacon2_cohorts"]
 
     assert node_info["display_name"] == "Beacon2 Cohorts"
     assert node_info["category"] == "metadata"
@@ -39375,7 +39372,7 @@ def test_beacon2_cohorts_renders_search_command_outputs_and_validation(tmp_path:
 
 
 def test_beacon2_datasets_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_datasets"]
+    node_info = shared_builtin_registry().object_info()["beacon2_datasets"]
 
     assert node_info["display_name"] == "Beacon2 Datasets"
     assert node_info["category"] == "metadata"
@@ -39445,7 +39442,7 @@ def test_beacon2_datasets_renders_search_command_outputs_and_validation(tmp_path
 
 
 def test_beacon2_gene_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_gene"]
+    node_info = shared_builtin_registry().object_info()["beacon2_gene"]
 
     assert node_info["display_name"] == "Beacon2 Gene"
     assert node_info["category"] == "metadata"
@@ -39523,7 +39520,7 @@ def test_beacon2_gene_renders_search_command_outputs_and_validation(tmp_path: Pa
 
 
 def test_beacon2_import_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_import"]
+    node_info = shared_builtin_registry().object_info()["beacon2_import"]
 
     assert node_info["display_name"] == "Beacon2 Import"
     assert node_info["category"] == "metadata"
@@ -39604,7 +39601,7 @@ def test_beacon2_import_renders_import_command_outputs_and_validation(tmp_path: 
 
 
 def test_beacon2_individuals_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_individuals"]
+    node_info = shared_builtin_registry().object_info()["beacon2_individuals"]
 
     assert node_info["display_name"] == "Beacon2 Individuals"
     assert node_info["category"] == "metadata"
@@ -39688,7 +39685,7 @@ def test_beacon2_individuals_renders_search_command_outputs_and_validation(tmp_p
 
 
 def test_beacon2_range_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_range"]
+    node_info = shared_builtin_registry().object_info()["beacon2_range"]
 
     assert node_info["display_name"] == "Beacon2 Range"
     assert node_info["category"] == "metadata"
@@ -39771,7 +39768,7 @@ def test_beacon2_range_renders_search_command_outputs_and_validation(tmp_path: P
 
 
 def test_beacon2_runs_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_runs"]
+    node_info = shared_builtin_registry().object_info()["beacon2_runs"]
 
     assert node_info["display_name"] == "Beacon2 Runs"
     assert node_info["category"] == "metadata"
@@ -39846,7 +39843,7 @@ def test_beacon2_runs_renders_search_command_outputs_and_validation(tmp_path: Pa
 
 
 def test_beacon2_sequence_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    node_info = _registry().object_info()["beacon2_sequence"]
+    node_info = shared_builtin_registry().object_info()["beacon2_sequence"]
 
     assert node_info["display_name"] == "Beacon2 Sequence"
     assert node_info["category"] == "metadata"
@@ -39923,7 +39920,7 @@ def test_beacon2_sequence_renders_search_command_outputs_and_validation(tmp_path
 
 
 def test_beacon2_nodes_expose_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    object_info = _registry().object_info()
+    object_info = shared_builtin_registry().object_info()
 
     csv2xlsx = object_info["beacon2_csv2xlsx"]
     assert csv2xlsx["display_name"] == "Beacon2 CSV2XLSX"
@@ -40056,7 +40053,7 @@ def test_beacon2_nodes_validate_required_and_option_inputs() -> None:
 
 
 def test_qq_manhattan_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["qq_manhattan"]
+    info = shared_builtin_registry().object_info()["qq_manhattan"]
 
     assert info["display_name"] == "Manhattan Plots"
     assert info["category"] == "visualization"
@@ -40117,7 +40114,7 @@ def test_qq_manhattan_validates_required_columns_and_title() -> None:
 
 
 def test_heinz_visualization_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["heinz_visualization"]
+    info = shared_builtin_registry().object_info()["heinz_visualization"]
 
     assert info["display_name"] == "Visualize Heinz subnetwork"
     assert info["category"] == "visualization"
@@ -40166,7 +40163,7 @@ def test_heinz_visualization_validates_required_input() -> None:
 
 
 def test_heinz_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["heinz"]
+    info = shared_builtin_registry().object_info()["heinz"]
 
     assert info["display_name"] == "Identify optimal scoring subnetwork"
     assert info["category"] == "statistics"
@@ -40222,7 +40219,7 @@ def test_heinz_renders_subnetwork_command_outputs_and_validation(tmp_path: Path)
 
 
 def test_heinz_scoring_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["heinz_scoring"]
+    info = shared_builtin_registry().object_info()["heinz_scoring"]
 
     assert info["display_name"] == "Calculate a Heinz score"
     assert info["category"] == "statistics"
@@ -40316,7 +40313,7 @@ def test_heinz_scoring_renders_commands_outputs_and_validation(tmp_path: Path) -
 
 
 def test_heinz_bum_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["heinz_bum"]
+    info = shared_builtin_registry().object_info()["heinz_bum"]
 
     assert info["display_name"] == "Fit a BUM model"
     assert info["category"] == "statistics"
@@ -40362,7 +40359,7 @@ def test_heinz_bum_validates_required_input() -> None:
 
 
 def test_brew3r_r_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
-    info = _registry().object_info()["brew3r_r"]
+    info = shared_builtin_registry().object_info()["brew3r_r"]
 
     assert info["display_name"] == "BREW3R.r"
     assert info["category"] == "annotation"
@@ -40444,7 +40441,7 @@ def test_brew3r_r_validates_required_inputs_and_flags() -> None:
 
 
 def test_ucsc_chainswap_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_chainswap"]
+    info = shared_builtin_registry().object_info()["ucsc_chainswap"]
 
     assert info["display_name"] == "chainSwap"
     assert info["category"] == "genomics"
@@ -40485,7 +40482,7 @@ def test_ucsc_chainswap_validates_required_input() -> None:
 
 
 def test_ucsc_chainsort_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_chainsort"]
+    info = shared_builtin_registry().object_info()["ucsc_chainsort"]
 
     assert info["display_name"] == "chainSort"
     assert info["category"] == "genomics"
@@ -40538,7 +40535,7 @@ def test_ucsc_chainsort_validates_required_input_and_sort_mode() -> None:
 
 
 def test_ucsc_netsyntenic_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_netsyntenic"]
+    info = shared_builtin_registry().object_info()["ucsc_netsyntenic"]
 
     assert info["display_name"] == "netSyntenic"
     assert info["category"] == "genomics"
@@ -40579,7 +40576,7 @@ def test_ucsc_netsyntenic_validates_required_input() -> None:
 
 
 def test_ucsc_netchainsubset_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_netchainsubset"]
+    info = shared_builtin_registry().object_info()["ucsc_netchainsubset"]
 
     assert info["display_name"] == "netChainSubset"
     assert info["category"] == "genomics"
@@ -40632,7 +40629,7 @@ def test_ucsc_netchainsubset_validates_required_inputs() -> None:
 
 
 def test_ucsc_netfilter_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_netfilter"]
+    info = shared_builtin_registry().object_info()["ucsc_netfilter"]
 
     assert info["display_name"] == "netFilter"
     assert info["category"] == "genomics"
@@ -40714,7 +40711,7 @@ def test_ucsc_netfilter_validates_required_input_modes_and_thresholds() -> None:
 
 
 def test_ucsc_chainprenet_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_chainprenet"]
+    info = shared_builtin_registry().object_info()["ucsc_chainprenet"]
 
     assert info["display_name"] == "chainPreNet"
     assert info["category"] == "genomics"
@@ -40811,7 +40808,7 @@ def test_ucsc_chainprenet_validates_required_inputs_reference_sources_and_pad() 
 
 
 def test_ucsc_nettoaxt_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_nettoaxt"]
+    info = shared_builtin_registry().object_info()["ucsc_nettoaxt"]
 
     assert info["display_name"] == "netToAxt"
     assert info["category"] == "genomics"
@@ -40885,7 +40882,7 @@ def test_ucsc_nettoaxt_validates_required_inputs_and_max_gap() -> None:
 
 
 def test_ucsc_twobittofa_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc-twobittofa"]
+    info = shared_builtin_registry().object_info()["ucsc-twobittofa"]
 
     assert info["display_name"] == "twoBitToFa"
     assert info["category"] == "genomics"
@@ -40951,7 +40948,7 @@ def test_ucsc_twobittofa_validates_required_input_coordinates_and_region_sources
 
 
 def test_ucsc_wigtobigwig_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_wigtobigwig"]
+    info = shared_builtin_registry().object_info()["ucsc_wigtobigwig"]
 
     assert info["display_name"] == "wigtobigwig"
     assert info["category"] == "genomics"
@@ -41057,7 +41054,7 @@ def test_ucsc_wigtobigwig_validates_reference_settings_and_numeric_options() -> 
 
 
 def test_ucsc_axtomaf_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_axtomaf"]
+    info = shared_builtin_registry().object_info()["ucsc_axtomaf"]
 
     assert info["display_name"] == "axtToMaf"
     assert info["category"] == "genomics"
@@ -41149,7 +41146,7 @@ def test_ucsc_axtomaf_validates_required_inputs_reference_sources_and_prefixes()
 
 
 def test_ucsc_axtchain_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_axtchain"]
+    info = shared_builtin_registry().object_info()["ucsc_axtchain"]
 
     assert info["display_name"] == "axtChain"
     assert info["category"] == "genomics"
@@ -41285,7 +41282,7 @@ def test_ucsc_axtchain_validates_required_inputs_formats_gap_options_and_scores(
 
 
 def test_ucsc_chainnet_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_chainnet"]
+    info = shared_builtin_registry().object_info()["ucsc_chainnet"]
 
     assert info["display_name"] == "chainNet"
     assert info["category"] == "genomics"
@@ -41387,7 +41384,7 @@ def test_ucsc_chainnet_validates_required_inputs_reference_sources_and_options()
 
 
 def test_fasplit_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["fasplit"]
+    info = shared_builtin_registry().object_info()["fasplit"]
 
     assert info["display_name"] == "faSplit"
     assert info["category"] == "genomics"
@@ -41505,7 +41502,7 @@ def test_fasplit_validates_required_inputs_modes_counts_and_options() -> None:
 
 
 def test_fatovcf_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["fatovcf"]
+    info = shared_builtin_registry().object_info()["fatovcf"]
 
     assert info["display_name"] == "faToVcf"
     assert info["category"] == "variant"
@@ -41619,7 +41616,7 @@ def test_fatovcf_validates_required_inputs_modes_and_numeric_options() -> None:
 
 
 def test_ucsc_maffilter_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_maffilter"]
+    info = shared_builtin_registry().object_info()["ucsc_maffilter"]
 
     assert info["display_name"] == "mafFilter"
     assert info["category"] == "genomics"
@@ -41730,7 +41727,7 @@ def test_ucsc_maffilter_validates_required_input_thresholds_and_score_modes() ->
 
 
 def test_ucsc_maffetch_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_maffetch"]
+    info = shared_builtin_registry().object_info()["ucsc_maffetch"]
 
     assert info["display_name"] == "mafFetch"
     assert info["category"] == "genomics"
@@ -41754,19 +41751,19 @@ def test_ucsc_maffetch_exposes_galaxy_metadata_inputs_outputs_and_citations() ->
 def test_ucsc_maffetch_renders_galaxy_config_lookup_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ucsc_maffetch")
 
-    default_command = node_class.render_command(
+    default_command = posix_command(node_class.render_command(
         {
             "bed_file": "mafFetch.bed",
             "genome": "hg19",
             "track": "multiz46way",
             "output": "/work/ucsc_maffetch",
         }
-    )
+    ))
     _assert_staged_ucsc_command(default_command, "/work/ucsc_maffetch", "mafFetch")
     assert default_command.endswith(
         "mafFetch hg19 multiz46way mafFetch.bed /work/ucsc_maffetch/out.maf"
     )
-    custom_command = node_class.render_command(
+    custom_command = posix_command(node_class.render_command(
         {
             "bed_file": "coding regions.bed",
             "genome": "hg38",
@@ -41774,7 +41771,7 @@ def test_ucsc_maffetch_renders_galaxy_config_lookup_and_output(tmp_path: Path) -
             "ucsc_db_connection": "custom hg.conf",
             "output": "/work/ucsc_maffetch",
         }
-    )
+    ))
     _assert_staged_ucsc_command(custom_command, "/work/ucsc_maffetch", "mafFetch")
     assert "cp 'custom hg.conf' /work/ucsc_maffetch/ucsc-home/.hg.conf" in custom_command
     assert custom_command.endswith(
@@ -41796,7 +41793,7 @@ def test_ucsc_maffetch_validates_required_inputs() -> None:
 
 
 def test_ucsc_mafaddirows_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_mafaddirows"]
+    info = shared_builtin_registry().object_info()["ucsc_mafaddirows"]
 
     assert info["display_name"] == "mafAddIRows"
     assert info["category"] == "genomics"
@@ -41876,7 +41873,7 @@ def test_ucsc_mafaddirows_validates_required_inputs_and_modes() -> None:
 
 
 def test_ucsc_maffrag_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_maffrag"]
+    info = shared_builtin_registry().object_info()["ucsc_maffrag"]
 
     assert info["display_name"] == "mafFrag"
     assert info["category"] == "genomics"
@@ -41904,7 +41901,7 @@ def test_ucsc_maffrag_exposes_galaxy_metadata_inputs_outputs_and_citations() -> 
 def test_ucsc_maffrag_renders_region_lookup_outname_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ucsc_maffrag")
 
-    default_command = node_class.render_command(
+    default_command = posix_command(node_class.render_command(
         {
             "genome": "hg19",
             "track": "multiz46way",
@@ -41914,13 +41911,13 @@ def test_ucsc_maffrag_renders_region_lookup_outname_and_output(tmp_path: Path) -
             "strand": "+",
             "output": "/work/ucsc_maffrag",
         }
-    )
+    ))
     assert default_command.startswith("touch /work/ucsc_maffrag/out.maf && ")
     _assert_staged_ucsc_command(default_command, "/work/ucsc_maffrag", "mafFrag")
     assert default_command.endswith(
         "mafFrag hg19 multiz46way chr17 7578370 7578400 + /work/ucsc_maffrag/out.maf"
     )
-    custom_command = node_class.render_command(
+    custom_command = posix_command(node_class.render_command(
         {
             "genome": "hg38",
             "track": "multiz100way",
@@ -41932,7 +41929,7 @@ def test_ucsc_maffrag_renders_region_lookup_outname_and_output(tmp_path: Path) -
             "ucsc_db_connection": "custom hg.conf",
             "output": "/work/ucsc_maffrag",
         }
-    )
+    ))
     assert custom_command.startswith("touch /work/ucsc_maffrag/out.maf && ")
     _assert_staged_ucsc_command(custom_command, "/work/ucsc_maffrag", "mafFrag")
     assert "cp 'custom hg.conf' /work/ucsc_maffrag/ucsc-home/.hg.conf" in custom_command
@@ -41978,7 +41975,7 @@ def test_ucsc_maffrag_validates_required_inputs_coordinates_and_strand() -> None
 
 
 def test_ucsc_maffrags_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_maffrags"]
+    info = shared_builtin_registry().object_info()["ucsc_maffrags"]
 
     assert info["display_name"] == "mafFrags"
     assert info["category"] == "genomics"
@@ -42008,19 +42005,19 @@ def test_ucsc_maffrags_exposes_galaxy_metadata_inputs_outputs_and_citations() ->
 def test_ucsc_maffrags_renders_default_flags_orgs_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ucsc_maffrags")
 
-    default_command = node_class.render_command(
+    default_command = posix_command(node_class.render_command(
         {
             "bed_file": "mafFrag_in.bed",
             "genome": "hg19",
             "track": "multiz46way",
             "output": "/work/ucsc_maffrags",
         }
-    )
+    ))
     _assert_staged_ucsc_command(default_command, "/work/ucsc_maffrags", "mafFrags")
     assert default_command.endswith(
         "mafFrags hg19 multiz46way mafFrag_in.bed /work/ucsc_maffrags/out.maf"
     )
-    custom_command = node_class.render_command(
+    custom_command = posix_command(node_class.render_command(
         {
             "bed_file": "regions bed12.bed",
             "genome": "hg38",
@@ -42032,14 +42029,14 @@ def test_ucsc_maffrags_renders_default_flags_orgs_and_output(tmp_path: Path) -> 
             "ucsc_db_connection": "custom hg.conf",
             "output": "/work/ucsc_maffrags",
         }
-    )
+    ))
     _assert_staged_ucsc_command(custom_command, "/work/ucsc_maffrags", "mafFrags")
     assert "cp 'custom hg.conf' /work/ucsc_maffrags/ucsc-home/.hg.conf" in custom_command
     assert custom_command.endswith(
         "mafFrags hg38 multiz100way 'regions bed12.bed' -bed12 -thickOnly -meFirst "
         "'-orgs=species order.txt' /work/ucsc_maffrags/out.maf"
     )
-    flags_command = node_class.render_command(
+    flags_command = posix_command(node_class.render_command(
         {
             "bed_file": "regions.bed",
             "genome": "hg38",
@@ -42048,7 +42045,7 @@ def test_ucsc_maffrags_renders_default_flags_orgs_and_output(tmp_path: Path) -> 
             "refCoords": True,
             "output": "/work/ucsc_maffrags",
         }
-    )
+    ))
     _assert_staged_ucsc_command(flags_command, "/work/ucsc_maffrags", "mafFrags")
     assert flags_command.endswith(
         "mafFrags hg38 multiz100way regions.bed -txStarts -refCoords /work/ucsc_maffrags/out.maf"
@@ -42078,7 +42075,7 @@ def test_ucsc_maffrags_validates_required_inputs_and_bed12_incompatible_options(
 
 
 def test_ucsc_mafgene_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_mafgene"]
+    info = shared_builtin_registry().object_info()["ucsc_mafgene"]
 
     assert info["display_name"] == "mafGene"
     assert info["category"] == "genomics"
@@ -42111,7 +42108,7 @@ def test_ucsc_mafgene_exposes_galaxy_metadata_inputs_outputs_and_citations() -> 
 def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path: Path) -> None:
     node_class = _node_class("ucsc_mafgene")
 
-    default_command = node_class.render_command(
+    default_command = posix_command(node_class.render_command(
         {
             "twoBitFile": "sacCer3.2bit",
             "db_name": "sacCer3",
@@ -42120,7 +42117,7 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
             "species_list": "species.lst",
             "output": "/work/ucsc_mafgene",
         }
-    )
+    ))
     assert "ln -s sacCer3.2bit /work/ucsc_mafgene/input.2bit" in default_command
     assert "ln -s sacCer3.bigMaf /work/ucsc_mafgene/input.bigMaf" in default_command
     assert "ln -s sgdGene.gp /work/ucsc_mafgene/input.gp" in default_command
@@ -42129,7 +42126,7 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
         "mafGene -twoBit=/work/ucsc_mafgene/input.2bit sacCer3 /work/ucsc_mafgene/input.bigMaf "
         "/work/ucsc_mafgene/input.gp species.lst /work/ucsc_mafgene/output.fasta -useFile"
     )
-    single_command = node_class.render_command(
+    single_command = posix_command(node_class.render_command(
         {
             "twoBitFile": "reference genome.2bit",
             "db_name": "hg38",
@@ -42147,7 +42144,7 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
             "ucsc_db_connection": "custom hg.conf",
             "output": "/work/ucsc_mafgene",
         }
-    )
+    ))
     assert "ln -s 'reference genome.2bit' /work/ucsc_mafgene/input.2bit" in single_command
     assert "ln -s 'alignment big maf.bigMaf' /work/ucsc_mafgene/input.bigMaf" in single_command
     assert "ln -s 'known genes.gp' /work/ucsc_mafgene/input.gp" in single_command
@@ -42158,7 +42155,7 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
         "/work/ucsc_mafgene/input.gp 'species order.txt' /work/ucsc_mafgene/output.fasta "
         "-geneName=TP53 -exons -noTrans -uniqAA -includeUtr -noDash -useFile -delay=2"
     )
-    bed_command = node_class.render_command(
+    bed_command = posix_command(node_class.render_command(
         {
             "twoBitFile": "hg38.2bit",
             "db_name": "hg38",
@@ -42169,7 +42166,7 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
             "gene_beds": "genes regions.bed",
             "output": "/work/ucsc_mafgene",
         }
-    )
+    ))
     _assert_staged_ucsc_command(bed_command, "/work/ucsc_mafgene", "mafGene")
     assert bed_command.endswith(
         "mafGene -twoBit=/work/ucsc_mafgene/input.2bit hg38 /work/ucsc_mafgene/input.bigMaf "
@@ -42224,7 +42221,7 @@ def test_ucsc_mafgene_validates_required_inputs_selection_modes_and_options() ->
 
 
 def test_gtftobed12_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["gtftobed12"]
+    info = shared_builtin_registry().object_info()["gtftobed12"]
 
     assert info["display_name"] == "Convert GTF to BED12"
     assert info["category"] == "genomics"
@@ -42308,7 +42305,7 @@ def test_gtftobed12_validates_required_inputs_selector_and_source_prefixes() -> 
 
 
 def test_gffread_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["gffread"]
+    info = shared_builtin_registry().object_info()["gffread"]
 
     assert info["display_name"] == "gffread"
     assert info["category"] == "annotation"
@@ -42449,7 +42446,7 @@ def test_gffread_validates_required_inputs_modes_ranges_and_reference_outputs() 
 
 
 def test_gffcompare_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["gffcompare"]
+    info = shared_builtin_registry().object_info()["gffcompare"]
 
     assert info["display_name"] == "GffCompare"
     assert info["category"] == "annotation"
@@ -42618,7 +42615,7 @@ def test_gffcompare_validates_required_inputs_reference_sequence_and_ranges() ->
 
 
 def test_ucsc_mafcoverage_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_mafcoverage"]
+    info = shared_builtin_registry().object_info()["ucsc_mafcoverage"]
 
     assert info["display_name"] == "mafCoverage"
     assert info["category"] == "genomics"
@@ -42645,18 +42642,18 @@ def test_ucsc_mafcoverage_exposes_galaxy_metadata_inputs_outputs_and_citations()
 def test_ucsc_mafcoverage_renders_galaxy_config_count_restrict_and_output(tmp_path: Path) -> None:
     node_class = _node_class("ucsc_mafcoverage")
 
-    default_command = node_class.render_command(
+    default_command = posix_command(node_class.render_command(
         {
             "maf_file": "mafFetch output.maf",
             "genome": "hg19",
             "output": "/work/ucsc_mafcoverage",
         }
-    )
+    ))
     _assert_staged_ucsc_command(default_command, "/work/ucsc_mafcoverage", "mafCoverage")
     assert default_command.endswith(
         "mafCoverage hg19 'mafFetch output.maf' > /work/ucsc_mafcoverage/coverage.txt"
     )
-    custom_command = node_class.render_command(
+    custom_command = posix_command(node_class.render_command(
         {
             "maf_file": "mafFetch.maf",
             "genome": "hg38",
@@ -42666,7 +42663,7 @@ def test_ucsc_mafcoverage_renders_galaxy_config_count_restrict_and_output(tmp_pa
             "ucsc_db_connection": "custom hg.conf",
             "output": "/work/ucsc_mafcoverage",
         }
-    )
+    ))
     _assert_staged_ucsc_command(custom_command, "/work/ucsc_mafcoverage", "mafCoverage")
     assert "cp 'custom hg.conf' /work/ucsc_mafcoverage/ucsc-home/.hg.conf" in custom_command
     assert custom_command.endswith(
@@ -42703,7 +42700,7 @@ def test_ucsc_mafcoverage_validates_required_inputs_restrict_and_count() -> None
 
 
 def test_maftoaxt_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["maftoaxt"]
+    info = shared_builtin_registry().object_info()["maftoaxt"]
 
     assert info["display_name"] == "mafToAxt"
     assert info["category"] == "genomics"
@@ -42766,7 +42763,7 @@ def test_maftoaxt_validates_required_inputs_and_target_mode() -> None:
 
 
 def test_ucsc_chainantirepeat_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None:
-    info = _registry().object_info()["ucsc_chainantirepeat"]
+    info = shared_builtin_registry().object_info()["ucsc_chainantirepeat"]
 
     assert info["display_name"] == "chainAntiRepeat"
     assert info["category"] == "genomics"

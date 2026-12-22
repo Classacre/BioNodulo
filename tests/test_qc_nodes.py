@@ -2,23 +2,17 @@ from pathlib import Path
 
 from bionodulo.nodes.builtin.qc_family.qualimap_bamqc import QualiMapNode
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
-def test_qualimap_alias_is_registered_by_builtin_loading() -> None:
-    registry = NodeRegistry.create_isolated()
-
-    registry.load_builtin_nodes()
-
-    alias = registry.get("qualimap")
+def test_qualimap_alias_is_registered_by_builtin_loading(builtin_registry: NodeRegistry) -> None:
+    alias = builtin_registry.get("qualimap")
     assert alias is not None
     assert issubclass(alias, QualiMapNode)
 
 
-def test_qualimap_alias_overrides_only_planner_metadata() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    alias = registry.get("qualimap")
+def test_qualimap_alias_overrides_only_planner_metadata(builtin_registry: NodeRegistry) -> None:
+    alias = builtin_registry.get("qualimap")
     assert alias is not None
 
     assert alias.NODE_ID == "qualimap"
@@ -41,11 +35,8 @@ def test_qualimap_alias_overrides_only_planner_metadata() -> None:
     assert alias.INPUT_TYPES() == QualiMapNode.INPUT_TYPES()
 
 
-def test_qualimap_alias_renders_and_plans_with_alias_output_path() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    alias = registry.get("qualimap")
+def test_qualimap_alias_renders_and_plans_with_alias_output_path(builtin_registry: NodeRegistry) -> None:
+    alias = builtin_registry.get("qualimap")
     assert alias is not None
 
     output = "/tmp/run/qualimap"
@@ -58,7 +49,7 @@ def test_qualimap_alias_renders_and_plans_with_alias_output_path() -> None:
     )
     planned_outputs = alias.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert cmd == [
+    assert posix(cmd) == [
         "qualimap",
         "bamqc",
         "-bam",
