@@ -26,6 +26,7 @@ export default addSurfaceStrings({
     },
     transparentBackground: 'Transparent background',
     resolution: 'Resolution',
+    pictureSize: '{{width}} × {{height}} pixels',
     generating: 'Generating...',
     defaultFilename: 'workflow',
     archiveFilename: 'workflows',
