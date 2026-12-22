@@ -46,6 +46,7 @@ import { confirmMissingTools, passesIssueGate, RUN_GATE_TOAST_ID } from '../issu
 import { showConsole } from '../layout/layoutActions';
 import { dryRunSummary, runFeedback, type DryRunSummary } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
+import { workflowDocuments } from '../workflow/documents';
 import { foreignContent, queuePauseOf } from './foreignContent';
 import { oneSubmissionAtATime } from './oneSubmissionAtATime';
 import { rememberOwnRun } from './runOwnership';
@@ -584,7 +585,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
   } finally {
     if (sending === press) sending = null;
     if (request.trigger !== 'auto' && RUNS_WHOLE_TAB.has(kind) && started.length > 0 && workflow.id) {
-      foreignContent.clear(workflow.id, seenAt);
+      foreignContent.clear(workflow.id, seenAt, workflowDocuments.isConflicted(workflow.id));
     }
     settle();
     store.set(runSubmittingAtom, false);

@@ -1353,7 +1353,13 @@ the person applied, a version of the shared workflow restored. A marked tab,
 and any tab while it is bound to a room, is not run by a queue mode until the
 person presses Run (or Run on cloud, or a sample sheet) for the whole tab;
 Run selected does not count, as it runs a part. The marks are kept in the
-browser by workflow id, so a reload keeps them. The run path refuses a run
+browser by workflow id, so a reload keeps them. The windows of a local editor
+share the list: a window takes on the marks the others store, and reads the
+list again when "Load the other window's version" or "Recently closed" brings
+in content another window stored. Run pressed in one window leaves the marks
+the others hold, and keeps the stored mark when the version it ran is not the
+one the mark speaks of. Loading the other window's version counts as opening a
+workflow, not as an edit, so "On change" does not run it. The run path refuses a run
 whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a
 desktop host could make the host's machine run a Command node by typing it.
