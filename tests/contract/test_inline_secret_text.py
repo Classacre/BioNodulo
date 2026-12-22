@@ -160,6 +160,20 @@ def test_the_mcp_package_saves_asterisks_that_stand_for_nothing(mcp_masking: Mod
     assert definition["nodes"][2]["params"] == {"text": "***"}
 
 
+@pytest.mark.parametrize(("stored", "written"), [(1, True), (0, False), (True, 1), (False, 0)])
+def test_the_mcp_package_saves_a_number_changed_to_a_boolean_beside_a_mask(
+    stored: Any, written: Any, mcp_masking: ModuleType,
+) -> None:
+    before = _definition(api_key="x1", n=stored)
+    after = mcp_masking.mask_definition(before)
+    after["nodes"][0]["params"]["n"] = written
+    definition, refused = mcp_masking.restore_definition(after, before)
+    assert refused == []
+    params = definition["nodes"][0]["params"]
+    assert params["n"] is written
+    assert params == {"url": URL, "body": BODY, "api_key": "x1", "n": written}
+
+
 def test_the_mcp_package_restores_no_mask_in_a_node_made_anew(mcp_masking: ModuleType) -> None:
     before = _definition(api_key="x1")
     after = mcp_masking.mask_definition(before)
