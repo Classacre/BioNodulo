@@ -48,7 +48,7 @@ vi.mock('../utils', async importOriginal => {
   };
 });
 
-vi.mock('../utils/workflowThumbnail', () => thumbnailMocks);
+vi.mock('../utils/workflowPicture', () => thumbnailMocks);
 vi.mock('../utils/pngMetadata', () => pngMetadataMocks);
 
 function workflow(partial: Partial<Workflow> = {}): Workflow {

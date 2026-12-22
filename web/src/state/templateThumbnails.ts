@@ -9,10 +9,13 @@
 // every template card's data URL alive forever.
 
 import type { ObjectInfo, Workflow } from '../types';
-import { renderWorkflowThumbnailPng } from '../utils/workflowThumbnail';
+import { renderWorkflowThumbnailPng } from '../utils/workflowPicture';
 import { embedWorkflowInPngDataUrl } from '../utils/pngMetadata';
 
 const MAX_ENTRIES = 50;
+
+/** How large the gallery's largest thumbnail (104 x 118 px, covered) shows the 640 x 400 picture: too small for rows but on a picture of a node or two. */
+export const TEMPLATE_CARD_SHOWN_SCALE = 118 / 400;
 
 interface CachedThumb {
   /** PNG data URL with the workflow JSON embedded as a tEXt chunk. */
@@ -71,7 +74,7 @@ export async function getOrRenderTemplateThumbnail(
   const pending = (async () => {
     let dataUrl: string;
     try {
-      dataUrl = await renderWorkflowThumbnailPng(workflow, { objectInfo });
+      dataUrl = await renderWorkflowThumbnailPng(workflow, { objectInfo, shownScale: TEMPLATE_CARD_SHOWN_SCALE });
     } catch {
       return null;
     }
