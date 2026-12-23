@@ -239,6 +239,30 @@ def _is_nested_deeper(value: Any, depth: int) -> bool:
     return True
 
 
+def read_every_member(text: str) -> Any:
+    """A JSON text read with every member of its objects, or None when no object in it names a member twice.
+
+    ``json.loads`` keeps the last member of a name only, so nothing would look
+    at the one in front of it. An object that names a member twice is read as
+    a list with one object for each member, which also holds the first name of
+    the object that makes its ``value`` a secret. ``text`` is one that
+    :func:`parse_json_container` reads.
+    """
+    named_twice = False
+
+    def members(pairs: list[tuple[str, Any]]) -> Any:
+        nonlocal named_twice
+        read = dict(pairs)
+        if len(read) == len(pairs):
+            return read
+        named_twice = True
+        name = next(({key: item} for key, item in pairs if _names_a_secret({key: item})), {})
+        return [{**name, key: item} for key, item in pairs]
+
+    every = json.loads(text, object_pairs_hook=members)
+    return every if named_twice else None
+
+
 def _redact_member_text(text: str, keep_empty: bool, levels: int | None) -> str:
     """Headers or query parameters written as text, with their secret members masked (contract rule 9)."""
     parsed = _read_json_container(text, levels)
@@ -247,7 +271,11 @@ def _redact_member_text(text: str, keep_empty: bool, levels: int | None) -> str:
     if parsed is None or parsed is _TOO_DEEP:
         names_a_secret = any(is_secret_key(match.group(1)) for match in _MEMBER_NAME_RE.finditer(text))
         return REDACTED if names_a_secret else text
-    masked = redact_tree(parsed, keep_empty=keep_empty, levels=_JSON_MAX_DEPTH if levels is None else levels)
+    depth = _JSON_MAX_DEPTH if levels is None else levels
+    every = read_every_member(text)
+    if every is not None:
+        return text if redact_tree(every, keep_empty=keep_empty, levels=depth) == every else REDACTED
+    masked = redact_tree(parsed, keep_empty=keep_empty, levels=depth)
     return text if masked == parsed else json.dumps(masked, ensure_ascii=False)
 
 
@@ -336,9 +364,10 @@ def redact_value_text(text: str, *, levels: int | None = None) -> str:
     signed query, a request body, a shell command) is masked here by the text
     itself: JSON of an object or array member by member, any other text by
     :func:`redact_error_text`, so a checksum and a plain query stay readable.
-    A text without a credential is returned as it is, its formatting included,
-    and masking a masked text changes nothing. ``levels`` is that of
-    :func:`redact_tree`.
+    JSON that names a member twice reads ``***`` as a whole when anything in it
+    is a credential: written anew it would lose a member. A text without a
+    credential is returned as it is, its formatting included, and masking a
+    masked text changes nothing. ``levels`` is that of :func:`redact_tree`.
     """
     parsed = _read_json_container(text, levels)
     if parsed is _TOO_DEEP and levels is not None:
@@ -346,7 +375,10 @@ def redact_value_text(text: str, *, levels: int | None = None) -> str:
     if parsed is None or parsed is _TOO_DEEP:
         return redact_error_text(text)
     depth = _JSON_MAX_DEPTH if levels is None else levels
-    masked = redact_value_tree(redact_tree(parsed, keep_empty=True, levels=depth), levels=depth)
+    every = read_every_member(text)
+    masked = redact_value_tree(redact_tree(parsed if every is None else every, keep_empty=True, levels=depth), levels=depth)
+    if every is not None:
+        return text if masked == every and redact_error_text(text) == text else REDACTED
     return text if masked == parsed else json.dumps(masked, ensure_ascii=False)
 
 
@@ -401,9 +433,9 @@ def masked_pieces(original: str, masked: str) -> set[str]:
     """What the text rule hid in ``original`` to make ``masked``: each hidden span, and the credentials inside it.
 
     A span can hold more than the secret (``user:password`` of a URL, a whole
-    signed query, ``Bearer`` with its token), and a log may quote the secret
-    alone. The plain members of a signed query are not secrets, and neither is
-    a short value of a cookie.
+    signed query, ``Bearer`` with its token, the lines of a YAML block), and a
+    log may quote the secret or one line alone. The plain members of a signed
+    query are not secrets, and neither is a short value of a cookie.
     """
     if original == masked:
         return set()
@@ -426,6 +458,8 @@ def masked_pieces(original: str, masked: str) -> set[str]:
             found.add(scheme.group(1))
         elif (scheme := _SCHEME_AND_BLANK_RE.match(span)) and _is_header_credential(span[scheme.end() :]):
             found.add(span[scheme.end() :])
+        if "\n" in span:
+            found |= {line.strip() for line in span.split("\n") if any(map(str.isalnum, line))}
         # Behind a value in escaped quotes the quoting may have been taken along.
         pieces |= found | {piece.rstrip("\\\"'") for piece in found}
     return {piece for piece in pieces if piece.strip("*") and not _CODE_REFERENCE_RE.fullmatch(piece)}
@@ -433,15 +467,9 @@ def masked_pieces(original: str, masked: str) -> set[str]:
 
 def _short_cookie_values(text: str) -> set[tuple[int, int]]:
     """Where the values of cookies stand in *text* that are too short to look for elsewhere."""
-    spans: set[tuple[int, int]] = set()
     if "cookie" not in text.lower():
-        return spans
-    for header in _COOKIE_RE.finditer(text):
-        for pair in _COOKIE_PAIR_RE.finditer(text, *header.span("pairs")):
-            start = pair.start(2) + (2 if pair.group(2).startswith('="') else 1)
-            if pair.end() - start < _COOKIE_PIECE_MIN_LENGTH:
-                spans.add((start, pair.end()))
-    return spans
+        return set()
+    return {(start, end) for start, end in _cookie_values(text) if end - start < _COOKIE_PIECE_MIN_LENGTH}
 
 
 def _masked_spans(original: str, masked: str) -> set[tuple[int, int]]:
@@ -518,9 +546,9 @@ def restore_masked(written: Any, stored: Any) -> Any:
     ``***``. A value equal to its :func:`read_view` was copied as read and
     stands for the stored one. The masked members of a JSON text are
     restored one by one, all of them or none: where one has no stored value at
-    its place, or stands in a list whose entries moved, the text is returned as
-    written, and so is any other text changed around a ``***``, for the caller
-    to refuse. In a list that was changed, nodes and other items with an ``id``
+    its place, stands in a list whose entries moved, or in a text that names a
+    member twice, the text is returned as written, and so is any other text
+    changed around a ``***``, for the caller to refuse. In a list that was changed, nodes and other items with an ``id``
     are matched by id, and name/value pairs by their name (any case): a masked
     pair value comes only from the stored pair of the same name. An item whose
     ``type`` differs from the stored item's is new: no mask in it is restored.
@@ -671,6 +699,13 @@ def _restore_member_text(written: str, stored: Any) -> Any:
     if parsed is None:
         return written
     old = parse_json_container(stored) if isinstance(stored, str) else None
+    every = read_every_member(written)
+    named_twice = every is not None or (old is not None and _names_a_member_twice(stored))
+    if named_twice and _holds_a_mask(parsed if every is None else every):
+        # Nothing is lost where no text is stored: the caller names the mask, or refuses it over an object.
+        if isinstance(stored, str):
+            raise UnknownMaskError
+        return written
     restored = _restore(parsed, {} if old is None else old, "")
     return written if same_value(restored, parsed) else json.dumps(restored, ensure_ascii=False)
 
@@ -683,9 +718,13 @@ def _restore_json_text(written: str, stored: str) -> str:
     stored and sent without anyone noticing, so nothing is left out or guessed.
     """
     parsed, old = parse_json_container(written), parse_json_container(stored)
-    if parsed is None or old is None:
+    if parsed is None or old is None or _names_a_member_twice(written) or _names_a_member_twice(stored):
         raise UnknownMaskError
     return json.dumps(_restore_certain(parsed, old, ""), ensure_ascii=False)
+
+
+def _names_a_member_twice(json_text: str) -> bool:
+    return read_every_member(json_text) is not None
 
 
 def _restore_certain(written: Any, stored: Any, key: Any) -> Any:
@@ -938,7 +977,8 @@ _KEYWORD_VALUE_RE = re.compile(
       | (?P<value>
             "(?={_DOUBLE_QUOTED}*?[A-Za-z0-9]){_DOUBLE_QUOTED}+
           | '(?:(?=[^'\n]*?[A-Za-z0-9])|(?=[^'\n]*{_QUOTE_BREAK})){_SINGLE_QUOTED}+
-          | (?=[^\s;&'"]*?[A-Za-z0-9])(?:[^\s;&'",]|,(?!{_PAIR_NAME}=))+(?:{_QUOTE_BREAK}{_SINGLE_QUOTED}*)?
+          | (?![|>][-+0-9]{{1,2}}[ \t]*(?:\#[^\n]*)?\r?\n)  # the header of a YAML block (_NamedLines)
+            (?=[^\s;&'"]*?[A-Za-z0-9])(?:[^\s;&'",]|,(?!{_PAIR_NAME}=))+(?:{_QUOTE_BREAK}{_SINGLE_QUOTED}*)?
         )
     )
     """,
@@ -950,6 +990,48 @@ _BARE_MEMBER_RE = re.compile(
     rf"""(?P<value>{_REFERENCE}(?=[\s;&"',}}\]\\]|\Z)|[^\s;&"',}}\]\\]+)""",
     re.IGNORECASE,
 )
+# "pass" and "pwd" on their own name a password as a quoted member
+# ({'pass': 'x'}, $login['pass'] = "x"), in a form body (user=a&pass=x) and
+# beside a user name (_NamedLines), and never with such a value: a yes, a
+# result or a count of a quality report, or the working directory.
+_NO_PASSWORD_RE = re.compile(
+    r"yes|no|true|false|none|null|ok|passed|fail|failed|[0-9][0-9.,:/%+-]*"
+    r"|(?:[/~]|\.\.?[/\\]|[A-Za-z]:[/\\]|\\\\)[^\n]*",
+    re.IGNORECASE,
+)
+_QUOTED_PASS_RE = re.compile(
+    rf"""(?P<name>(?<!\\)\\*["'](?:pass|pwd)\\*["']\]?[ \t]*(?:=>|[:=])[ \t]*)"""
+    rf"""(?P<esc>\\{{0,31}})(?P<quote>["'])(?P<value>{_IN_QUOTES}+){_QUOTES_END}""",
+    re.IGNORECASE,
+)
+# Without a "?" or "&" in front it is one of a form body only when a "&"
+# follows, which is asked for behind the match: a look-ahead would read the
+# rest of the text again from every "pass=".
+_FORM_PASS_RE = re.compile(
+    r"""(?P<name>(?:(?P<mark>[?&])|(?<![A-Za-z0-9_./\\-]))(?:pass|pwd)=)(?P<value>[^\s&"'#;<>\\]+)""", re.IGNORECASE
+)
+# A line that ends behind a secret's name: with the header of a YAML block
+# ("password: |", also "- password: >-  # comment"), or with nothing, so that
+# its value stands on the line below. The column is that of the name.
+_NAMED_LINE_RE = re.compile(
+    rf"""(?P<column>[ \t]*(?:-[ \t]+)*)(?P<quote>["']?)(?P<name>{_SECRET_NAME}|pass|pwd)(?P=quote)[ \t]*:"""
+    r"""(?P<block>[ \t]*[|>][-+0-9]{0,2})?(?:[ \t]+#[^\n]*)?[ \t]*\r?""",
+    re.IGNORECASE,
+)
+# One word or one string in quotes, with a comma or semicolon and a comment behind it.
+_LONE_VALUE_RE = re.compile(
+    rf"""(?:"(?P<double>{_DOUBLE_QUOTED}+)"|'(?P<single>(?:[^'\n]|'')+)'|(?P<word>[^ \t\r\f\v]+?))"""
+    r"""[,;]?(?:[ \t]+#[^\n]*)?[ \t]*\r?"""
+)
+# What stands below a name and is a list, an object, an alias, a tag, a block or an option, not a value.
+_NO_VALUE_BELOW_RE = re.compile(r"[#\[{&*!|>-]")
+_PAIR_LINE_RE = re.compile(
+    rf"""(?P<column>[ \t]*(?:-[ \t]+)*)(?:(?:export|set)[ \t]+)?(?P<quote>["']?)(?P<name>{_PAIR_NAME})(?P=quote)"""
+    r"""[ \t]*[:=][ \t]*(?P<value>[^\n]*)""",
+    re.IGNORECASE,
+)
+_USER_NAMES = frozenset({"user", "username", "user_name", "login"})
+_PASS_NAMES = frozenset({"pass", "pwd"})
 # An option quoted together with its value as one word, as shlex.quote and
 # the repr of an argument list write one whose value holds a blank:
 # '--password=two words', "--token=it's". The value ends where the quoted word
@@ -1011,21 +1093,29 @@ _BARE_AUTHORIZATION_RE = re.compile(
     rf"""(?P<first>{_HEADER_VALUE})(?:(?P<gap>[ \t]+)(?:(?P<second>{_HEADER_VALUE})|(?=\\*["'])))?""",
     re.IGNORECASE,
 )
+# The scheme bare and its credential in quotes: Authorization: Token "x".
+_QUOTED_CREDENTIAL_RE = re.compile(
+    rf"""(?P<head>{_AUTHORIZATION_NAME}(?:\\*["'])?\]?[ \t]*[:=][ \t]*{_SCHEME}[ \t]+(?P<open>\\*["']))"""
+    r"""(?P<value>[A-Za-z0-9][^\s"'\\]*)(?=(?P=open))""",
+    re.IGNORECASE,
+)
 _PLAIN_HEADER_WORD_RE = re.compile(rf"(?:[A-Z]?[a-z]+|[A-Z]+|[0-9]{{1,3}}){_WORD_END}")
 # What code writes there: "authorization": request.headers.get("x").
 _CODE_IN_HEADER_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)+\[?|.*(?:\(|://).*")
 _LETTERS_RE = re.compile("[A-Za-z]+")
 # A cookie holds a login as often as a language, so every value of a Cookie
 # header and the first one of Set-Cookie go. The names stay, and so do the
-# attributes of Set-Cookie (Path=/, HttpOnly) and a sentence after "Cookie:".
-_COOKIE_NAME = r"""[^\s=;,:"'\\]+"""
-_COOKIE_VALUE = rf"""="?(?:{_REFERENCE}(?=[\s;"'\\]|\Z)|[^\s;"'\\]*)"""
-_COOKIE_RE = re.compile(
-    rf"""(?P<head>(?<![A-Za-z0-9_-])(?P<set>Set-)?Cookie(?:\\*["'])?[ \t]*:[ \t]*(?:\\*["'])?)"""
-    rf"""(?P<pairs>{_COOKIE_NAME}{_COOKIE_VALUE}(?:;[ \t]*{_COOKIE_NAME}(?:{_COOKIE_VALUE}|(?![^\s=;,"'\\])))*)""",
-    re.IGNORECASE,
+# attributes of Set-Cookie (Path=/, HttpOnly), an entry that is no pair
+# ("Cookie: flag; sid=x") and a sentence after "Cookie:". A value may stand in
+# quotes; the rest of an entry behind it ("name=John Smith") is stepped over.
+_COOKIE_HEAD_RE = re.compile(
+    r"""(?<![A-Za-z0-9_-])(?P<set>Set-)?Cookie(?:\\*["'])?[ \t]*:[ \t]*(?:\\*["'])?""", re.IGNORECASE
 )
-_COOKIE_PAIR_RE = re.compile(rf"({_COOKIE_NAME})({_COOKIE_VALUE})")
+_COOKIE_VALUE = rf"""(?:{_REFERENCE}(?=[\s;"'\\]|\Z)|[^\s;"'\\]*)"""
+_COOKIE_ENTRY_RE = re.compile(
+    r"""[ \t]*(?:(?:(?!://)[^\s=;,"'\\])+="""
+    rf"""(?:(?P<open>\\*")(?P<quoted>{_COOKIE_VALUE})(?P=open)|"?(?P<bare>{_COOKIE_VALUE})))?[^;\n"'\\]*(?P<more>;)?"""
+)
 # A password handed to a command on its own flag, which no keyword names:
 # "curl -u user:password" (also --user, --user=, the proxy's -U and
 # --proxy-user, short flags run together such as -su, and a quoted value) and
@@ -1115,6 +1205,8 @@ _SSHPASS_RE = re.compile(
     rf"""|(?P<bare>{_SHELL_WORD}))|'-p(?P<quoted>{_SINGLE_QUOTED}+)))?"""
 )
 _PASSWORD_GROUPS = ("double", "single", "escaped", "bare", "quoted")
+# grep 'curl -u \"a:' f; sshpass -p \"x\" ssh h: the quote that seems to close curl's password opens that of sshpass.
+_ENDS_AT_SSHPASS_RE = re.compile(r"\bsshpass\b.*-p[ \t]*\Z", re.DOTALL)
 # scheme://, optional user info, host and path, optional query string. The
 # scheme is bounded so a long dotted word is not rescanned from every dot. The
 # user info ends at the last "@" in front of the path, since a password may
@@ -1203,10 +1295,15 @@ def _mask_certain_secrets(text: str, mask_url: Callable[[re.Match[str]], str]) -
     if "authorization" in names:
         for quoted in _QUOTED_AUTHORIZATION_RES:
             text = quoted.sub(_mask_quoted_authorization, text)
+        text = _QUOTED_CREDENTIAL_RE.sub(_mask_quoted_credential, text)
         text = _BARE_AUTHORIZATION_RE.sub(_mask_bare_authorization, text)
     if "cookie" in names:
-        text = _COOKIE_RE.sub(_mask_cookies, text)
-    return _mask_program_passwords(text) if _PASSWORD_PROGRAM_RE.search(names) else text
+        text = _mask_cookies(text)
+    if _PASSWORD_PROGRAM_RE.search(names):
+        text = _mask_program_passwords(text)
+    if "pass" in names or "pwd" in names:
+        text = _FORM_PASS_RE.sub(_mask_form_pass, _QUOTED_PASS_RE.sub(_mask_quoted_pass, text))
+    return _NamedLines(text).masked() if "\n" in text else text
 
 
 def _is_credential(value: str) -> bool:
@@ -1218,6 +1315,143 @@ def _is_header_credential(word: str) -> bool:
     """Whether a word behind the name of an authorization header is a credential, not one of a sentence, code or an address."""
     others = (_BARE_REFERENCE_RE, _PLAIN_HEADER_WORD_RE, _CODE_IN_HEADER_RE)
     return any(map(str.isalnum, word)) and not any(other.fullmatch(word) for other in others)
+
+
+def _is_password(value: str) -> bool:
+    """Whether the value behind "pass" or "pwd" is one, where a user name, quotes or a form body say that it may be."""
+    return _is_credential(value) and _NO_PASSWORD_RE.fullmatch(value) is None
+
+
+def _mask_quoted_pass(match: re.Match[str]) -> str:
+    name, backslashes, quote, value = match.group("name", "esc", "quote", "value")
+    return f"{name}{backslashes}{quote}{REDACTED}" if _is_password(value) else match.group(0)
+
+
+def _mask_form_pass(match: re.Match[str]) -> str:
+    in_a_form = match.group("mark") or match.string.startswith("&", match.end())
+    return match.group("name") + REDACTED if in_a_form and _is_password(match.group("value")) else match.group(0)
+
+
+@dataclass
+class _Run:
+    """The lines "name: value" or "name = value" below each other in one column, and those of them that may hold a password."""
+
+    column: int
+    names_a_user: bool = False
+    passwords: list[tuple[int, re.Match[str]]] = field(default_factory=list)
+
+
+class _NamedLines:
+    """The lines of a text, read once from the first to the last to mask the values that only the lines around them tell.
+
+    These are a YAML block and a value on a line of its own, below a secret's
+    name, and "pass" beside a user name.
+    """
+
+    def __init__(self, text: str) -> None:
+        self._lines = text.split("\n")
+        # None where a line belongs to a block that is masked as a whole.
+        self._shown: list[str | None] = [*self._lines]
+        names = text.lower()
+        self._may_name_a_user = ("pass" in names or "pwd" in names) and ("user" in names or "login" in names)
+        # The runs that go on, each deeper than the one before it.
+        self._runs: list[_Run] = []
+
+    def masked(self) -> str:
+        read_from = 0
+        for index, line in enumerate(self._lines):
+            if index < read_from:
+                continue
+            named = _NAMED_LINE_RE.fullmatch(line) if ":" in line else None
+            if named:
+                read_from = self._mask_below(index, named)
+            if self._may_name_a_user:
+                self._read_pair(index, line, named is None)
+        self._end_runs(-1)
+        return "\n".join(line for line in self._shown if line is not None)
+
+    def _mask(self, index: int, value: re.Match[str]) -> None:
+        line, (start, end) = self._lines[index], value.span(value.lastgroup or 0)
+        self._shown[index] = f"{line[:start]}{REDACTED}{line[end:]}"
+
+    def _mask_below(self, index: int, named: re.Match[str]) -> int:
+        """Mask the block, or the one value, below the name on line *index*; the line to read on from."""
+        column, is_block = named.end("column"), named.group("block") is not None
+        first = last = 0
+        for below in range(index + 1, len(self._lines)):
+            line = self._lines[below]
+            if _is_blank(line):
+                continue
+            if _indentation(line) <= column or (first and not is_block):
+                break
+            first, last = first or below, below
+        else:
+            below = len(self._lines)
+        if not first:
+            return index + 1
+        line = self._lines[first]
+        start = _indentation(line)
+        is_credential = _is_password if named.group("name").lower() in _PASS_NAMES else _is_credential
+        if is_block:
+            if is_credential("\n".join(self._lines[first : last + 1]).strip(f"{_LINE_BLANKS}\n")):
+                self._shown[first] = line[:start] + REDACTED + ("\r" if line.endswith("\r") else "")
+                self._shown[first + 1 : last + 1] = [None] * (last - first)
+            return last + 1
+        # Another line as deep as this one: a value of more than one line, or no value.
+        goes_on = below < len(self._lines) and _indentation(self._lines[below]) > column
+        lone = None if goes_on or _NO_VALUE_BELOW_RE.match(line, start) else _LONE_VALUE_RE.fullmatch(line, start)
+        if lone:
+            value = lone.group(lone.lastgroup or 0)
+            if not value.endswith(":") and not _is_no_secret(f"{named.group('name')}: ", value) and is_credential(value):
+                self._mask(first, lone)
+        return index + 1
+
+    def _read_pair(self, index: int, line: str, has_a_value: bool) -> None:
+        """Take a line into the run it belongs to, and end the runs that end with it."""
+        if _is_blank(line):
+            return self._end_runs(-1)
+        column = _indentation(line)
+        if line.startswith("#", column):
+            return
+        pair = _PAIR_LINE_RE.fullmatch(line)
+        if pair is None or line.startswith("-", column):
+            # A deeper line, a list or a text below one of the names of a run, does not end it.
+            self._end_runs(column - 1)
+        if pair is None:
+            return
+        column = pair.end("column")
+        self._end_runs(column)
+        if not self._runs or self._runs[-1].column < column:
+            self._runs.append(_Run(column))
+        name, value = pair.group("name").lower(), pair.group("value").strip(_LINE_BLANKS)
+        if name in _USER_NAMES and value and not value.startswith("#"):
+            self._runs[-1].names_a_user = True
+        elif name in _PASS_NAMES and has_a_value and (lone := _LONE_VALUE_RE.fullmatch(line, pair.start("value"))):
+            if _is_password(lone.group(lone.lastgroup or 0)):
+                self._runs[-1].passwords.append((index, lone))
+
+    def _end_runs(self, column: int) -> None:
+        """End the runs that stand deeper than *column*: what follows does not belong to them."""
+        while self._runs and self._runs[-1].column > column:
+            run = self._runs.pop()
+            if run.names_a_user:
+                for index, value in run.passwords:
+                    self._mask(index, value)
+
+
+_LINE_BLANKS = " \t\r"
+
+
+def _is_blank(line: str) -> bool:
+    return not line.strip(_LINE_BLANKS)
+
+
+def _indentation(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _mask_quoted_credential(match: re.Match[str]) -> str:
+    return match.group("head") + REDACTED if _is_header_credential(match.group("value")) else match.group(0)
 
 
 def _mask_quoted_authorization(match: re.Match[str]) -> str:
@@ -1249,14 +1483,28 @@ def _mask_word(word: str) -> str:
     return REDACTED + word[len(word.rstrip(".,:;!?)]}")) :]
 
 
-def _mask_cookies(match: re.Match[str]) -> str:
-    return match.group("head") + _COOKIE_PAIR_RE.sub(_mask_cookie, match.group("pairs"), count=1 if match.group("set") else 0)
+def _mask_cookies(text: str) -> str:
+    pieces: list[str] = []
+    copied = 0
+    for start, end in _cookie_values(text):
+        pieces += (text[copied:start], REDACTED)
+        copied = end
+    return "".join((*pieces, text[copied:]))
 
 
-def _mask_cookie(match: re.Match[str]) -> str:
-    name, value = match.groups()
-    quote = '="' if value.startswith('="') else "="
-    return f"{name}{quote}{REDACTED}" if _is_credential(value[len(quote) :]) else match.group(0)
+def _cookie_values(text: str) -> Iterator[tuple[int, int]]:
+    """Where the values of cookies stand in *text*, from left to right."""
+    heads = list(_COOKIE_HEAD_RE.finditer(text))
+    # The entries of a header end with its line, with the quote around it, or where the next header begins.
+    for head, end in zip(heads, [*(head.start() for head in heads[1:]), len(text)]):
+        position = head.end()
+        while entry := _COOKIE_ENTRY_RE.match(text, position, end):
+            value = "bare" if entry.group("quoted") is None else "quoted"
+            if _is_credential(entry.group(value) or ""):
+                yield entry.span(value)
+            if head.group("set") or not entry.group("more"):
+                break
+            position = entry.end()
 
 
 @dataclass
@@ -1449,12 +1697,21 @@ def _mask_curl_passwords(text: str) -> str:
         if first_curl == len(curls) or curls[first_curl] >= flag.start():
             continue
         user = _CURL_USER_RE.match(text, flag.start())
-        if user and (user.group("escaped") is None or _is_credential(user.group("escaped"))):
+        if user and (user.group("escaped") is None or _is_quoted_password(user)):
             start, end = _password_span(user)
             pieces += (text[copied:start], REDACTED)
             copied = position = end
     pieces.append(text[copied:])
     return "".join(pieces)
+
+
+def _is_quoted_password(user: re.Match[str]) -> bool:
+    """Whether curl's value in escaped quotes is a password, not a text up to the quote that opens another one."""
+    behind = user.end() + len(user.group("esc") + user.group("quote"))
+    opens_a_word = user.string[behind : behind + 1].strip("\"' \t\r\n);&|") != ""
+    if opens_a_word and _ENDS_AT_SSHPASS_RE.search(user.group("escaped")):
+        return False
+    return _is_credential(user.group("escaped"))
 
 
 def _password_span(match: re.Match[str]) -> tuple[int, int]:
@@ -1992,6 +2249,18 @@ _WORD_PART_RE = re.compile(
 # What may stand in front of a command: a prompt, a trace mark (set -x), the
 # mark of a list, a comment sign, a word of the shell or of a Dockerfile.
 _BEFORE_A_COMMAND = _options("$ # % ! { - + ++ +++ then do else elif if while until exec command eval RUN")
+# In a log or a copied terminal also: the level or what the program does, a
+# time or the number in a history, a tag or an environment in brackets, and a
+# prompt (ada@host:~$, C:\>; that of a folder, C:\Users\ada>, ends in front of
+# its ">"). A name of a person or a logger is none of them.
+_BEFORE_A_LOGGED_COMMAND_RE = re.compile(
+    r"debug|info|notice|warn|warning|error|critical|fatal|trace|running|executing|launching|starting|calling|invoking|ps"
+    r"|[0-9][0-9:.,/tz+-]*|\[\S*|\S*[\])]|[^$\s]\S*[$#%>]",
+    re.IGNORECASE,
+)
+_PROMPT_FOLDER_RE = re.compile(r"[A-Za-z]:\\\S*")
+# A program by its Windows path, whose backslashes are no escapes.
+_WINDOWS_PATH_RE = re.compile(r"""(?:[A-Za-z]:|\.{1,2})(?:\\{1,2}[^\s\\"']+)+""")
 
 
 class _Word(NamedTuple):
@@ -2029,9 +2298,13 @@ def _find_program_passwords(text: str, script: str, offset: int, depth: int, fou
     words: list[_Word] = []
     command_start = word_start = 0
     quoted_start = quoted_end = -1
+    in_brackets = False
 
     def end_word(end: int) -> None:
         nonlocal quoted_start, quoted_end
+        # Not the first word: (base) in a prompt opens in the same way.
+        if in_brackets and words:
+            end = _before_closing_brackets(script, word_start, end)
         if end > word_start:
             words.append(_Word(word_start, end, quoted_start, quoted_end))
         quoted_start = quoted_end = -1
@@ -2051,8 +2324,18 @@ def _find_program_passwords(text: str, script: str, offset: int, depth: int, fou
             if part.lastgroup == "end":
                 end_command(part.start())
                 command_start = word_start
+                in_brackets = part.group() == "("
     end_word(len(script))
     end_command(len(script))
+
+
+def _before_closing_brackets(script: str, start: int, end: int) -> int:
+    """Where a word of a command in brackets ends, without the brackets that close behind it."""
+    word = script[start:end].rstrip("\0")
+    kept = word.rstrip(")")
+    if len(kept) == len(word):
+        return end
+    return start + len(kept) + kept.endswith("\\")
 
 
 def _read_program_command(
@@ -2064,12 +2347,14 @@ def _read_program_command(
     for position, word in enumerate(words):
         value = _word_value(script[word.start : word.end])
         # A log line names what follows: "Command failed: mysql -px".
-        if (starts and value in _BEFORE_A_COMMAND) or (value.endswith(":") and not reader.runs_a_known_program()):
+        if (starts and _stands_before_a_command(script, word, value)) or (
+            value.endswith(":") and not reader.runs_a_known_program()
+        ):
             reader, starts = _CommandReader(), True
             continue
         starts = False
         value_of, expected = expected, ""
-        own = reader.read(value)
+        own = reader.read(_windows_path(script[word.start : word.end]) or value)
         if own and reader.program == "htpasswd":
             htpasswd.read(value, position)
         shown = _mask_expected_value(value, value_of)
@@ -2087,6 +2372,24 @@ def _read_program_command(
             _find_program_passwords(text, view, offset + word.quoted_start, depth + 1, found)
     if (password := htpasswd.password_position()) is not None:
         _add_password(text, script, words[password], 0, offset, found)
+
+
+def _stands_before_a_command(script: str, word: _Word, value: str) -> bool:
+    if value in _BEFORE_A_COMMAND:
+        return True
+    # A word in quotes is a script to read, and 7z is no time.
+    if word.quoted_start >= 0 or _PASSWORD_PROGRAM_RE.fullmatch(_program_name(value)):
+        return False
+    is_folder = script.startswith(">", word.end) and _PROMPT_FOLDER_RE.fullmatch(script, word.start, word.end)
+    return bool(is_folder or _BEFORE_A_LOGGED_COMMAND_RE.fullmatch(value))
+
+
+def _windows_path(word: str) -> str:
+    """The word as it stands where it is a program by its Windows path, else an empty text."""
+    path = word.replace("\0", "")
+    if "\\" not in path or '"' in path or "'" in path:
+        return ""
+    return path if path.lower().endswith((".exe", ".cmd", ".bat")) or _WINDOWS_PATH_RE.fullmatch(path) else ""
 
 
 def _word_value(word: str) -> str:
@@ -2107,7 +2410,8 @@ def _add_password(
 ) -> None:
     """Add what the program gets of *word* behind its first *kept* characters, unless it is no credential."""
     written = script[word.start : word.end]
-    if not _is_credential(_word_value(written)[kept:]):
+    password = _word_value(written)[kept:]
+    if not _is_credential(password) and not (any(map(str.isalnum, password)) and _has_two_parts(written, kept)):
         return
     end = word.start + len(written.rstrip("\0"))
     seen, read = 0, word.start
@@ -2131,6 +2435,32 @@ def _add_password(
             return
         seen, read = seen + len(value), part.end()
     found.append((offset + read + kept - seen, offset + end, ""))
+
+
+def _has_two_parts(word: str, kept: int) -> bool:
+    """Whether what *word* gives the program behind its first *kept* characters comes from two of its parts.
+
+    A part is a quoted text or the text between two of them. ``$PRE"x"`` reads
+    like one variable and is a variable with a text behind it.
+    """
+    parts = seen = read = 0
+    # Whether the part before is a text without quotes, which goes on behind a backslash.
+    goes_on = False
+    for part in (*_WORD_PART_RE.finditer(word), None):
+        between = (part.start() if part else len(word)) - read
+        if part and part.lastgroup == "character":
+            between += 1
+        seen += between
+        if between and seen > kept and not goes_on:
+            parts, goes_on = parts + 1, True
+        if part is None:
+            break
+        read = part.end()
+        if part.lastgroup and part.lastgroup != "character":
+            quoted = len(_part_value(part).replace("\0", ""))
+            seen, goes_on = seen + quoted, False
+            parts += quoted > 0 and seen > kept
+    return parts > 1
 
 
 # What stands after -c is a script, not one value, when a shell or Python
