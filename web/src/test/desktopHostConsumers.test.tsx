@@ -203,7 +203,7 @@ describe('Open in window', () => {
     shell.openInWindow.mockRejectedValue(new Error('Only a page of BioNodulo itself can be shown in a window.'));
     openInWindow('/api/previews/a.png', 'a.png');
     expect(shell.openInWindow).toHaveBeenCalledWith('/api/previews/a.png', 'a.png');
-    await waitFor(() => expect(open).toHaveBeenCalledWith('/api/previews/a.png', '_blank'));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('/api/previews/a.png', '_blank', 'noopener'));
   });
 });
 
