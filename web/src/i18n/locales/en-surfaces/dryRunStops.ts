@@ -5,7 +5,8 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 
 export default addSurfaceStrings({
   dryRunStops: {
-    message_one: 'The tools of this workflow are not installed and Environment isolation is set to Always. The run stops at this step if it starts a tool: {{names}}',
-    message_other: 'The tools of this workflow are not installed and Environment isolation is set to Always. The run stops at these {{count}} steps if they start a tool: {{names}}',
+    // The names stand before the reason: the first look of the message shows three lines.
+    message_one: 'The run stops at this step if it starts a tool: {{names}}. The tools of this workflow are not installed and Environment isolation is set to Always.',
+    message_other: 'The run stops at these {{count}} steps if they start a tool: {{names}}. The tools of this workflow are not installed and Environment isolation is set to Always.',
   },
 });

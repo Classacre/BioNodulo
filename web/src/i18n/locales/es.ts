@@ -1609,8 +1609,8 @@ const es = {
     resizeTitle: 'Arrastra para cambiar el tamaño',
   },
   dryRunStops: {
-    message_one: 'Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre. La ejecución se detiene en este paso si inicia una herramienta: {{names}}',
-    message_other: 'Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre. La ejecución se detiene en estos {{count}} pasos si inician una herramienta: {{names}}',
+    message_one: 'La ejecución se detiene en este paso si inicia una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
+    message_other: 'La ejecución se detiene en estos {{count}} pasos si inician una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
   },
   runRefusal: {
     contract: "'{{to}}' necesita {{what}} {{needs}} y '{{from}}' da {{gets}}",

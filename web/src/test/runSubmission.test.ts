@@ -204,11 +204,11 @@ describe('Run', () => {
       const [message, ...others] = getNotificationsSnapshot();
       expect(others).toEqual([]);
       expect(message).toMatchObject({ tone: 'warning', title: 'Dry run: 4 nodes would run, 0 from cache' });
-      expect(message.message).toMatch(/stops at these 4 steps if they start a tool: BWA, Sort, Index, \+1 more$/);
+      expect(message.message).toMatch(/stops at these 4 steps if they start a tool: BWA, Sort, Index, \+1 more\. The tools/);
       const lines = logLines();
       expect(lines.map(line => line.level)).toEqual(['info', 'warn']);
       expect(lines[1]).toMatchObject({ run_id: 'plan', node_id: 'engine' });
-      expect(lines[1].message).toMatch(/: BWA, Sort, Index, Call$/);
+      expect(lines[1].message).toMatch(/: BWA, Sort, Index, Call\. The tools/);
       expect(JSON.parse(lines[1].detail ?? '')).toMatchObject({ a: 'a is stopped', d: 'd is stopped' });
     });
 

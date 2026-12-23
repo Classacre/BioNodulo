@@ -268,9 +268,15 @@ and try/catch bodies and subgraphs at any depth use that decision. With
 isolation `always`, a step that needs a package and would start its tool
 while the environment is not installed fails there
 (`ExecutionContext.run_command`), instead of taking the tool from the system
-PATH. The dry run says so beforehand: the plan entry of such a step, at any
+PATH. The failure is an error of its own (`EnvironmentMissingError`, stored
+with the step as `error_code: environment_missing`), and no retry policy
+repeats it, neither for the step nor for a subgraph that failed because of
+it: nothing installs the tools while the run waits. The dry run says so
+beforehand: the plan entry of such a step, at any
 level, carries `environment_missing`, worded as a condition because a step
-that starts no tool is not stopped. Named environments, pins, existing installs and committed locks are
+that starts no tool is not stopped. A step whose stored result the run would
+replay does not carry it. The editor names these steps in the message of the
+dry run and in the console (`web/src/features/runs/dryRunStops.ts`). Named environments, pins, existing installs and committed locks are
 covered in `docs/design/subgraph-environments.md`. Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build
@@ -311,6 +317,27 @@ changes with every run. A node class corrects the name rule with
 names); a small table in `cache.py` does it for builtin nodes whose name
 misleads (the VEP `cache_dir` and the BUSCO `download_path` are databases the
 node reads).
+
+A step that needs packages is also keyed by where its tool comes from
+(`result_cache_key` in `bionodulo/execution/engine/env_prefix.py`). When it
+runs in the workflow's environment, and always under isolation `always`, its
+key also holds its own packages, their pins and the named environment
+(`node_environment_identity`), but not the environment id, which covers every
+tool of the workflow: adding another tool keeps the finished steps. A result
+made with a tool from the system PATH keeps the key without them, so it is not
+replayed once the workflow's tools are installed. The other way round, a
+result of the environment is still replayed under `auto` while the workflow's
+environment is not installed, which is the state after every added tool.
+Steps that declare `litellm` are left out: they ask a model from the app's own
+Python, so the environment does not change their answer, and asking again may
+cost money. A declarative CWL step brings its own runtime and is left out too.
+
+The key does not say everything about a tool. A package without a pin counts
+as "any version", so another solve of the same environment is not seen. A
+result from the system PATH does not record which version was there. A step
+that names no package (Generic Command, and tools a person installs, such as
+Cell Ranger) keeps its key when the environment is installed: force it, or
+clear the cache, to run it again.
 
 ### Tool commands and the shell
 

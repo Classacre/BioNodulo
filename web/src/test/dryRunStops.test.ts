@@ -6,6 +6,7 @@ import { setLanguage } from '../i18n';
 import { flushLogs, logsAtom, setLogs } from '../state/logs';
 
 const REFUSED = 'The run stops this step if it starts a tool.';
+const REASON = 'The tools of this workflow are not installed and Environment isolation is set to Always.';
 const step = (node_id: string, fields: Record<string, unknown> = {}) => ({
   node_id, display_name: '', cache: { hit: false }, environment_missing: REFUSED, ...fields,
 });
@@ -41,10 +42,8 @@ describe('the steps a run would stop at', () => {
     ]);
 
     expect(stops).toEqual({
-      message: 'The tools of this workflow are not installed and Environment isolation is set to Always. '
-        + 'The run stops at this step if it starts a tool: My sort',
-      all: 'The tools of this workflow are not installed and Environment isolation is set to Always. '
-        + 'The run stops at this step if it starts a tool: My sort',
+      message: `The run stops at this step if it starts a tool: My sort. ${REASON}`,
+      all: `The run stops at this step if it starts a tool: My sort. ${REASON}`,
       reasons: { sort: REFUSED },
     });
   });
@@ -58,16 +57,16 @@ describe('the steps a run would stop at', () => {
 
   it('are counted when there are several, and the message names three of them', () => {
     const three = dryRunStops([step('sort'), step('index'), step('call', { display_name: 'BCFtools Call' })]);
-    expect(three?.message).toMatch(/stops at these 3 steps if they start a tool: My sort, BWA Index, BCFtools Call$/);
+    expect(three?.message).toMatch(/stops at these 3 steps if they start a tool: My sort, BWA Index, BCFtools Call\. The tools/);
     expect(three?.all).toBe(three?.message);
 
     const five = dryRunStops(['sort', 'index', 'a', 'b', 'c'].map(id => step(id)));
-    expect(five?.message).toMatch(/these 5 steps if they start a tool: My sort, BWA Index, a, \+2 more$/);
-    expect(five?.all).toMatch(/these 5 steps if they start a tool: My sort, BWA Index, a, b, c$/);
+    expect(five?.message).toMatch(/these 5 steps if they start a tool: My sort, BWA Index, a, \+2 more\. The tools/);
+    expect(five?.all).toMatch(/these 5 steps if they start a tool: My sort, BWA Index, a, b, c\. The tools/);
   });
 
   it('are named as the canvas names them, and inside a subgraph behind its title', () => {
-    const named = (entry: unknown) => dryRunStops([entry])?.message.split('starts a tool: ')[1];
+    const named = (entry: unknown) => dryRunStops([entry])?.message.split('starts a tool: ')[1].replace(`. ${REASON}`, '');
 
     expect(named(step('sort', { display_name: 'SAMtools Sort' }))).toBe('My sort');
     expect(named(step('gone', { display_name: 'SAMtools Sort' }))).toBe('SAMtools Sort');
@@ -83,11 +82,11 @@ describe('the steps a run would stop at', () => {
     await setLanguage('es');
 
     expect(dryRunStops([step('sort')])?.message).toBe(
-      'Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre. '
-      + 'La ejecución se detiene en este paso si inicia una herramienta: My sort',
+      'La ejecución se detiene en este paso si inicia una herramienta: My sort. '
+      + 'Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
     );
     const many = dryRunStops(['sort', 'index', 'a', 'b'].map(id => step(id)));
-    expect(many?.message).toMatch(/se detiene en estos 4 pasos si inician una herramienta: My sort, BWA Index, a, \+1 más$/);
+    expect(many?.message).toMatch(/se detiene en estos 4 pasos si inician una herramienta: My sort, BWA Index, a, \+1 más\. Las/);
   });
 
   it('go to the console with the engine\'s reason for each', () => {
