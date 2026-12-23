@@ -222,6 +222,12 @@ export interface CollabRoomSync {
   replaceWorkflow: (workflow: Workflow) => void;
   /** Whether this person may change the room: a viewer may not. */
   canWrite: () => boolean;
+  /**
+   * Whether this person may only view the session they joined, whichever tab
+   * is on screen: a tab of their own has a room in the session too, which
+   * they may write.
+   */
+  viewerOfSession: () => boolean;
   /** Someone else is in the room right now. */
   othersPresent: () => boolean;
   /** Asks again a question about the room's tab that was closed without an answer. */

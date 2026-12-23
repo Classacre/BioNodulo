@@ -38,7 +38,9 @@ class ExecutionSettings:
     env_isolation: str = "auto"
     timeout_seconds: int = 3600
     # How node input files are fingerprinted for the result cache:
-    # "fast" (size+mtime), "strong" (sha256 of contents), or "off" (path-only).
+    # "fast" (the size and three samples of 1 MB of the contents: first, middle
+    # and last; not the modification time), "strong" (sha256 of contents), or
+    # "off" (path-only).
     content_hashing: str = "fast"
     # Recovery behaviour for runs interrupted by a restart:
     # "manual" (default) keeps today's behaviour — orphans are marked

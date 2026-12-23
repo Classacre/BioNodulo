@@ -35,7 +35,8 @@ execution:
   # Time limit in seconds for one CWL tool.
   timeout_seconds: 3600
   # How input files are fingerprinted for the result cache: fast (size and
-  # modification time), strong (sha256 of the contents) or "off" (quoted).
+  # samples of the contents: 1 MB each from the start, the middle and the
+  # end), strong (sha256 of all the contents) or "off" (quoted).
   content_hashing: fast
   # Runs cut off by a restart: manual (marked interrupted, you retry them) or
   # auto_resume (resumed from their last checkpoint; queued runs start again).
