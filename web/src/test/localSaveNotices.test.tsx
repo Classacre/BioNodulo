@@ -365,6 +365,66 @@ describe('when the notices cannot be loaded', () => {
     vi.resetModules();
   });
 
+  let asked = 0;
+  const savedLine = 'local-save-w';
+
+  /** An editor of its own modules, whose notices fail to load, with w brought into conflict. */
+  async function editorInConflict(tabs: Workflow[]) {
+    asked = 0;
+    vi.resetModules();
+    vi.doMock('../features/workflow/localSaveNotices', () => {
+      asked += 1;
+      throw new TypeError('Failed to fetch dynamically imported module');
+    });
+    const { useWorkflow: freshEditor } = await import('../hooks/workflow/useWorkflow');
+    const notifications = await import('../state/notifications');
+    seed(tabs);
+    const { result } = renderHook(() => freshEditor());
+    await tick();
+    const conflict = async (by: string) => {
+      act(() => otherWindowStores('w', { by: `the other window, ${by}` }));
+      act(() => result.current.updateWorkflow(0, { nodes: [node('a', { by })] }));
+      await tick(LOCAL_SAVE_DELAY_MS);
+      expect(result.current.saveStateOf('w')).toBe('conflict');
+    };
+    const warned = () => notifications.getNotificationsSnapshot().some(item => item.id === savedLine);
+    await conflict('first');
+    expect(warned()).toBe(true);
+    return { result, warned, conflict, dismissAll: notifications.dismissAllNotifications };
+  }
+
+  it('N14 its warning goes when the conflict ends', async () => {
+    const { result, warned } = await editorInConflict([wf('w', 'Shared')]);
+    act(() => { void result.current.loadLatest('w'); });
+    await tick();
+    expect(result.current.saveStateOf('w')).toBe('saved');
+    expect(warned()).toBe(false);
+  });
+
+  it('N15 its warning goes when the tab is closed', async () => {
+    const { result, warned } = await editorInConflict([wf('w', 'Shared'), wf('x', 'Other')]);
+    act(() => { result.current.closeTabs(['w']); });
+    await tick();
+    expect(result.current.workflows.map(open => open.id)).toEqual(['x']);
+    expect(warned()).toBe(false);
+  });
+
+  it('N16 nothing is asked for while no tab is owed a notice, and a new conflict asks again', async () => {
+    const { result, warned, conflict, dismissAll } = await editorInConflict([wf('w', 'Shared')]);
+    act(() => { void result.current.loadLatest('w'); });
+    await tick();
+    const before = asked;
+    act(() => result.current.updateWorkflow(0, { nodes: [node('a', { by: 'this window' })] }));
+    await tick(LOCAL_SAVE_DELAY_MS);
+    expect(result.current.saveStateOf('w')).toBe('saved');
+    expect(asked).toBe(before);
+
+    await conflict('second');
+    expect(asked).toBeGreaterThan(before);
+    expect(warned()).toBe(true);
+    dismissAll();
+  });
+
   it('N13 a tab in conflict still gets one lasting warning with its own conflict text', async () => {
     vi.resetModules();
     vi.doMock('../features/workflow/localSaveNotices', () => {

@@ -1,5 +1,6 @@
 import { inspectorShown, openInspector, toggleInspector, type InspectorTab } from '../../features/inspector/inspectorState';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
+import { getKeybindingsSnapshot } from '../../state/keybindings';
 import type { Command } from '../registry';
 
 // The inspector on the right of the canvas: every parameter of the selected
@@ -11,6 +12,18 @@ function nodeIdOf(args: unknown): string | undefined {
   if (typeof args !== 'object' || args === null) return undefined;
   const { nodeId } = args as { nodeId?: unknown };
   return typeof nodeId === 'string' ? nodeId : undefined;
+}
+
+/**
+ * Whether the key bound to `inspector.toggle` types nothing: a function key, or
+ * one with Ctrl or Cmd. A letter somebody chose is still typed in a search box,
+ * and so is one with Ctrl+Alt, which is what AltGr sends on Windows ('@' on a
+ * Spanish keyboard).
+ */
+function toggleKeyTypesNothing(): boolean {
+  const parts = getKeybindingsSnapshot().find(record => record.id === 'inspector.toggle')?.binding.split('+') ?? [];
+  if (/^F([1-9]|1[0-2])$/.test(parts[parts.length - 1])) return true;
+  return (parts.includes('Ctrl') || parts.includes('Meta')) && !parts.includes('Alt');
 }
 
 function showTab(id: string, titleKey: string, tab: InspectorTab, keywords: string[]): Command {
@@ -31,6 +44,10 @@ export const INSPECTOR_COMMANDS: Command[] = [
     group: COMMAND_GROUPS.View,
     keywords: ['properties', 'parameters', 'details', 'outline', 'toggle inspector'],
     defaultBinding: 'F4',
+    // Opened by its key, the inspector has the caret in its search box: the same key closes it there.
+    allowInInputs: field => field.matches('[data-inspector-focus]') && toggleKeyTypesNothing(),
+    // Held down, the key would open and close it in turn.
+    allowRepeat: false,
     checked: () => inspectorShown(),
     run: () => toggleInspector(),
   },

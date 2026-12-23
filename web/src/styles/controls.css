@@ -92,8 +92,9 @@ input[type="range"] {
   height: 4px;
   background: var(--border-2);
   border-radius: 2px;
-  outline: none;
 }
+/* The thumb stands 5px out of the 4px track: the ring goes round both. */
+input[type="range"]:focus-visible { outline-offset: 6px; }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;

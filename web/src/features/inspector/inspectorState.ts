@@ -8,7 +8,7 @@
 import { useEffect } from 'react';
 import { atom, getDefaultStore } from 'jotai';
 import { requestNodeSelection } from '../canvasInput/createNode';
-import { closeRightDock, openRightDock } from '../layout/layoutActions';
+import { closeRightDock, openRightDock, rightDockOpener } from '../layout/layoutActions';
 import { shellLayoutAtom } from '../layout/shellLayout';
 import { getSetting } from '../../settings/store';
 import type { WorkflowEdge, WorkflowNode } from '../../types';
@@ -68,10 +68,20 @@ export function openInspector(tab?: InspectorTab, nodeId?: string): void {
   store.set(inspectorFocusRequestAtom, request => ({ seq: request.seq + 1, nodeId }));
 }
 
-/** What F4 does: closes the inspector, or shows it (also when it waits out of sight). */
+/**
+ * What F4 does: closes the inspector, or shows it (also when it waits out of
+ * sight). A focus that would go with it goes where Escape puts it: to the
+ * selected node, else to what the inspector was opened from.
+ */
 export function toggleInspector(): void {
-  if (inspectorShown()) closeRightDock('inspector');
-  else openInspector();
+  if (!inspectorShown()) {
+    openInspector();
+    return;
+  }
+  const holdsFocus = document.activeElement?.closest('[data-dock="inspector"]');
+  closeRightDock('inspector');
+  if (!holdsFocus) return;
+  (document.querySelector<HTMLElement>('.react-flow__node.selected') ?? rightDockOpener('inspector'))?.focus({ preventScroll: true });
 }
 
 /**
