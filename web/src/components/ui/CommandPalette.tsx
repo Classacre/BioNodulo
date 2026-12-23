@@ -237,6 +237,15 @@ function CommandPaletteBody() {
     row?.scrollIntoView({ block: 'nearest' });
   }, [active]);
 
+  // Another query starts at its first row, also one typed before.
+  const changeQuery = (value: string) => {
+    if (value.trim() !== query.trim()) {
+      movedIn.current = null;
+      setActiveIndex(0);
+    }
+    setQuery(value);
+  };
+
   const moveActive = (direction: 1 | -1) => {
     if (!visibleItems.length) return;
     let next = active < 0 ? activeIndex : active;
@@ -287,13 +296,26 @@ function CommandPaletteBody() {
           <input
             aria-label={t('commandPalette.searchLabel')}
             className="bn-ui-command-input"
-            onChange={event => setQuery(event.target.value)}
+            onChange={event => changeQuery(event.target.value)}
             placeholder={t(scoped?.placeholderKey ?? 'commandPalette.placeholder')}
             ref={inputRef}
             value={query}
           />
           <kbd>{t('commandPalette.escapeKey')}</kbd>
         </div>
+        {/* Said here too: the message everywhere else lies behind this dialog. */}
+        {!scoped && matcher === 'failed' && deferredQuery && (
+          <div
+            className="bn-ui-command-notice"
+            role="alert"
+            // These keys press Reload; the frame would run the highlighted command with them.
+            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+          >
+            <strong>{t('errorBoundary.loadFailedTitle')}</strong>
+            <span>{t('errorBoundary.loadFailedHint')}</span>
+            <button type="button" className="btn btn-sm" onClick={() => window.location.reload()}>{t('errorBoundary.reload')}</button>
+          </div>
+        )}
         <div className="bn-ui-command-list" ref={listRef} role="listbox">
           {groups.length ? groups.map(group => (
             <div key={group.key}>

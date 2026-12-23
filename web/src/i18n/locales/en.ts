@@ -398,6 +398,7 @@ const en = {
     rename: 'Rename',
     duplicateCurrent: 'Duplicate current workflow tab',
     listLabel: 'Open workflows',
+    tabMenu: 'Tab menu',
     closeNamed: 'Close {{name}}',
     reopenFailed: '{{name}} could not be opened again',
     savedCopy: 'Saved a copy: {{name}}',

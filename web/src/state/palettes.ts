@@ -570,6 +570,8 @@ export function applyPalette(id = activePaletteId, mode?: PaletteMode, target?: 
   Object.entries(tokens).forEach(([token, value]) => {
     if (value) root.style.setProperty(`--${token}`, value, 'important');
   });
+  // From the colour, not the mode: a theme saved as light can have a dark surface.
+  root.toggleAttribute('data-dark-surface', textColorOn(tokens.surface) === '#ffffff');
 
   // Drive the light/dark class from the palette's mode so component CSS and the
   // canvas renderer (which reads `.dark`) stay in sync with the applied tokens.
@@ -591,6 +593,7 @@ export function clearPaletteOverrides(target?: HTMLElement): void {
   if (typeof document === 'undefined') return;
   const root = target ?? document.documentElement;
   ALL_PALETTE_TOKENS.forEach(token => root.style.removeProperty(`--${token}`));
+  root.removeAttribute('data-dark-surface');
   delete root.dataset.palette;
 }
 

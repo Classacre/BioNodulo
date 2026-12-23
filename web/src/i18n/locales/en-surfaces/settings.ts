@@ -28,6 +28,7 @@ export default addSurfaceStrings({
       makerSurface: 'Surface',
       makerText: 'Text',
       makerAccent: 'Accent',
+      makerAccentFaint: 'This accent colour is hard to see on this surface colour, so the keyboard focus ring will be faint.',
       makerBorder: 'Border',
       makerDanger: 'Danger',
       makerWarning: 'Warning',

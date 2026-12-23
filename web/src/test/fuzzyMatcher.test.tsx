@@ -1,7 +1,7 @@
 // The typo matcher (fuse.js) is loaded by the first node search, not with the
 // editor. Every case starts with fresh modules, so the library has not been
 // asked for, and holds its file back until release() lets it arrive.
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeMetadata, ObjectInfo } from '../types';
@@ -280,6 +280,81 @@ describe.each(SEARCHES)('%s while the typo matcher loads', (_name, open, nothing
     expect(search.addedIds()).toEqual(['fastqc']);
     expect(fuse.loads).toBe(1);
     errors.mockRestore();
+  });
+});
+
+describe('the highlight of the command palette when the query changes', () => {
+  it('is on the first row again, also when the query comes back before the matcher', async () => {
+    const search = await openPalette(described);
+    type(search, 'trimomatic');
+    press(search, 'ArrowDown');
+    type(search, 'trimomati');
+    type(search, 'trimomatic');
+    expect(search.highlighted()).toBe('Log Viewer');
+    await release();
+    expect(search.rows()).toEqual(['Trimmomatic', 'Log Viewer', 'Report Viewer']);
+    expect(search.highlighted()).toBe('Trimmomatic');
+  });
+
+  it('is on the first row of the new list', async () => {
+    const search = await openPalette(described);
+    await release();
+    type(search, 'trimomatic');
+    press(search, 'ArrowDown');
+    expect(search.highlighted()).toBe('Log Viewer');
+    type(search, 'viewer');
+    expect(search.rows().length).toBeGreaterThanOrEqual(2);
+    expect(search.highlighted()).toBe(search.rows()[0]);
+  });
+
+  it('stays where it was moved when only a blank is typed after the query', async () => {
+    const search = await openPalette(described);
+    type(search, 'trimomatic');
+    press(search, 'ArrowDown');
+    type(search, 'trimomatic ');
+    expect(search.highlighted()).toBe('Report Viewer');
+  });
+});
+
+describe('the command palette when the typo matcher could not be loaded', () => {
+  const notice = () => screen.queryByRole('alert');
+  let errors: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => { errors = vi.spyOn(console, 'error').mockImplementation(() => undefined); });
+  afterEach(() => { errors.mockRestore(); });
+
+  it('says so itself, with Reload, while there is a query', async () => {
+    const search = await openPalette(plain);
+    type(search, 'fastqc');
+    expect(notice()).toBeNull();
+    await settle(fuse.refuse);
+    expect(screen.getByRole('dialog')).toContainElement(notice());
+    expect(notice()).toHaveTextContent('This part of the editor could not be loaded');
+    expect(within(notice()!).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    type(search, '');
+    expect(notice()).toBeNull();
+  });
+
+  it('runs no command with the keys that press Reload', async () => {
+    const search = await openPalette(plain);
+    type(search, 'fastqc');
+    await settle(fuse.refuse);
+    const reload = within(notice()!).getByRole('button', { name: 'Reload' });
+    // true: the key is left to the browser, which presses the button with it.
+    expect(fireEvent.keyDown(reload, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(reload, { key: ' ' })).toBe(true);
+    expect(search.added).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('says nothing in a palette for the snippets, whose search does not use it', async () => {
+    const search = await openPalette(plain);
+    const { openCommandPalette } = await import('../state/commandPalette');
+    const { SNIPPET_PROVIDER_ID } = await import('../commands/snippetPaletteProvider');
+    search.close();
+    act(() => openCommandPalette(SNIPPET_PROVIDER_ID));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'fastqc' } });
+    await settle(fuse.refuse);
+    expect(notice()).toBeNull();
   });
 });
 
