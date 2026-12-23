@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from bionodulo.core.credentials import resolve_secret_value
+from bionodulo.execution.subprocess_runner import sanitized_parent_env
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin.api.http import APICache, APIHttpClient, TokenBucketRateLimiter
 
@@ -228,6 +229,7 @@ async def run_command(command: list[str], cwd: Path, context: Any) -> dict[str, 
         cwd=str(cwd),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=sanitized_parent_env(),
     )
     stdout, stderr = await process.communicate()
     return normalize_command_result({"returncode": process.returncode, "stdout": stdout, "stderr": stderr})

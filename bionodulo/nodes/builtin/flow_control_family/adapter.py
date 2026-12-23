@@ -1579,7 +1579,14 @@ class _CounterAccumulatorContract(FlowControlNode):
                 ),
             },
             "optional": {
-                "operand": ("ANY", {}),
+                "operand": (
+                    "ANY",
+                    {
+                        "description": (
+                            "Value the operation uses. Takes one link: of several, only the last that has a value counts"
+                        ),
+                    },
+                ),
                 "initial_value": ("ANY", {}),
                 "accumulator_key": ("STRING", {"default": "default"}),
                 "access_mode": (
