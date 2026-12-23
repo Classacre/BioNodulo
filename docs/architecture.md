@@ -1315,6 +1315,7 @@ the open tab's edits to `collabRoom`. Inside the unit:
   table above that only it has.
 - `useCollab.ts` opens the socket and the awareness of the tab on screen and
   renews the room token before it expires or when a reconnect is refused.
+- `roomArrival.ts` knows when a room's content has arrived over a connection.
 - `roomDocs.ts` keeps the room documents, one per open tab whose room was
   opened, and `roomSync.ts` binds each to its tab (see "A room's first sync").
 - `roomDelivery.ts` knows which edits of this person a room on the app's
@@ -1337,6 +1338,19 @@ one, and neither may simply win. The rule (`decideFirstSync` in
   the tab is not bound to the room document. The person works on the tab as
   on any tab, however long the connection takes; there is no timer. What they
   did meanwhile is settled by the decision.
+- **The content has arrived** (`roomArrival.ts`) once the document covers what
+  the room said it holds when the connection opened (its state vector) and a
+  state request was answered on that connection. The first answer alone does
+  not count: it may be meant for somebody else, who lacked nothing.
+- **Who is there is said before the room is asked.** On every connection the
+  editor sends its presence ahead of its state request. A room handles one
+  message after the other, so of two people who open an empty room together at
+  least one sees the other before the room's answer, and they never both fill
+  it taking themselves for alone.
+- **Nothing is decided while the room is away**: while the connection is down,
+  or another tab is on screen. A wait ends, a count of the people that comes
+  late is dropped, and an answer the person gives in that time is not acted on.
+  Once the content has arrived again the tab and the room are compared anew.
 - **It is decided once per document.** A decided document stays bound to its
   tab while the tab is open (`RoomDocs`): a reconnect, or coming back from
   another tab, attaches a new connection to the same document, and Yjs
@@ -1362,8 +1376,9 @@ room) and a **question**. By role:
 | anyone | the room is empty, and the tab is empty or the person is a viewer | bind |
 | team member (cloud) | the room is empty and stamped at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
 | anyone who may write | the room is empty, nobody else is in it | push |
-| guest | the room is empty, someone else is in it, the tab holds nothing of the guest's own | adopt |
-| anyone else | the room is empty, someone else is in it | question: put mine into the session, or take the session's (mine stays as a copy) |
+| anyone who may write | the room is empty, someone else is in it | wait up to 3 seconds for what they put in, then decide by the rows for a room with content; without any, the two rows below |
+| guest | the room is still empty after that, someone else is in it, the tab holds nothing of the guest's own | adopt |
+| anyone else | the room is still empty after that, someone else is in it | question: put mine into the session, or take the session's (mine stays as a copy) |
 | a viewer | a room with content | adopt |
 | team member | the room is at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
 | team member | the room is exactly a saved revision older than the tab's row | push (an emptied and saved tab: the question of the row below) |
@@ -1382,9 +1397,14 @@ newer than a tab: a guest who reopened an old link is in an old room. So
 presence never decides which side wins, only whether a tab may be written
 into the room without a question. With others in a room, a team member's tab
 that holds work takes the room, or is merged with it, only on the word of the
-room's stamp. An empty room with someone in it is being filled by them, was
-emptied by them, or has not arrived yet, so a tab is not written into it
-either.
+room's stamp. An empty room with someone in it is being filled by them or was
+emptied by them, so a tab is not written into it either. What they put in is
+looked at a quarter of a second after it came, since the stamp that says what
+it is follows in a message of its own. Whoever filled the room while the tab
+was there counts as someone in it, also when they have left by then: their
+content was not left behind by an old session. When such content, or its stamp,
+comes while the question is open and settles it, the question closes by itself
+and the tab goes on as the table says.
 
 A merge that finds an entry changed on both sides, differently, asks "keep
 mine" or "keep theirs" for those entries; everything else is combined without
@@ -1395,6 +1415,14 @@ room, not in it: the save queue does not count it among the people who save
 the room's content to one row (`CollabLayer`, `liveRoomId`). A save that
 reached the row before the tab was bound, from the room or from elsewhere, is
 a conflict for the tab and is not replaced by it.
+
+A room's content can take seconds to arrive, and a team member's save that is
+refused in that time puts the tab in conflict. When the tab is then bound to a
+room whose stamp is at the row's revision or a later one, the tab holds the
+save it was refused for, and the conflict is settled: the row's content becomes
+the tab's saved state and what the tab holds is saved
+(`CloudSaveQueue.settleWithRoom`). A row at a later revision than the stamp was
+saved by someone outside the room, and stays a conflict.
 
 How "newer" is known. In a cloud room a team member writes a **stamp** into
 the room, `meta.saved = { revision, content }`, whenever a save of theirs is
@@ -1432,10 +1460,11 @@ room has synced on a connection, and every 10 seconds. An edit that was not
 confirmed when the page closed or the session ended is not forgotten: at the
 next session the tab counts as changed outside the room, and the table above
 applies. What a viewer writes is never confirmed: the backend refuses it and
-answers all the same. A cloud room sends every answer to every socket in it, so
-an answer shows nothing there; nothing in the cloud asks, since a team
-member's tab is judged by its row and a guest's by what the invitation handed
-over.
+answers all the same. A cloud room sent every answer to every socket in it
+until the Worker answered only the one who asked. The Worker is deployed apart
+from the editor, so the editor still takes no answer there for a sign that the
+room holds an edit. Nothing in the cloud needs to know: a team member's tab is
+judged by its row and a guest's by what the invitation handed over.
 
 Joining a room never changes a tab that holds work (`openRoomTab` in
 `web/src/collab/roomTab.ts`). The backend is asked first; a refusal changes
