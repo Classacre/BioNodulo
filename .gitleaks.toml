@@ -15,6 +15,7 @@ paths = [
   '''^tests/test_secret_text_masking\.py$''',
   '''^tests/test_command_mask_third_pass\.py$''',
   '''^tests/test_assistant_secret_masking\.py$''',
+  '''^tests/test_assistant_inline_secret_masking\.py$''',
   '''^tests/execution/test_command_text_masking\.py$''',
   '''^tests/execution/test_node_policy\.py$''',
   '''^tests/execution/test_node_runner\.py$''',
@@ -22,18 +23,44 @@ paths = [
   '''^tests/api/test_access_log_masking\.py$''',
   '''^tests/ai/test_assistant_second_pass\.py$''',
   '''^tests/contract/test_key_names\.py$''',
+  '''^tests/contract/test_inline_secret_text\.py$''',
+  '''^mcp/tests/test_desktop_discovery\.py$''',
   '''^web/src/test/WorkflowOutline\.test\.tsx$''',
   # Fixed signing secrets that only exist inside a test process.
   '''^tests/api/test_blocking_work_off_loop\.py$''',
   '''^tests/api/test_environment_routes\.py$''',
   # Values a generic rule reads as keys: content hashes, a commit id, cache
-  # keys, a database name and an AnnData column name.
+  # keys and a database name.
   '''^tests/nodes/protein_database/test_alphafold_db_contract\.py$''',
   '''^tests/nodes/services/test_remaining_services\.py$''',
   '''^tests/test_run_report_null_cache_key\.py$''',
   '''^tests/test_galaxy_parity_nodes\.py$''',
-  '''^tests/test_spatial_transcriptomics_nodes\.py$''',
 ]
 regexes = [
   '''=\s*(<redacted>|placeholder|changeme|your-[a-z-]+|xxx+)''',
+  # The example room token of the contract: base64 of {"invite":"example"} and
+  # of the word "signature". The website carries the same generated copies.
+  '''^bns_eyJpbnZpdGUiOiJleGFtcGxlIn0\.c2lnbmF0dXJl$''',
+  # Names, not keys: an AnnData column and a browser storage key.
+  '''^q05_cell_abundance_w_sf$''',
+  '''^bionodulo\.banner\.dismissed\.v1$''',
 ]
+
+# The lines below add exceptions to two default rules; they do not replace them.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "SHA-256 of a pinned upstream file, whose name holds a word like API or access"
+regexTarget = "line"
+regexes = [
+  '''\b[A-Z0-9_]+_SHA256 = "[0-9a-f]{64}"''',
+  '''"[\w/]+\.py": "[0-9a-f]{64}"''',
+]
+
+[[rules]]
+id = "curl-auth-user"
+[[rules.allowlists]]
+description = "The made-up sign-ins the desktop log mask is explained and tested with"
+condition = "AND"
+paths = ['''^desktop/src-tauri/src/log_mask\.rs$''']
+regexes = ['''^(alice|bob|carol):''']
