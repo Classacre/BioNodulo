@@ -29,6 +29,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from bionodulo.execution.subprocess_runner import sanitized_parent_env
+
 
 def _eprint(msg: str) -> None:
     print(f"[reference_cache] {msg}", file=sys.stderr, flush=True)
@@ -128,7 +130,7 @@ def stage(ref_id: str) -> Optional[Path]:
         # zstd extract to local NVMe (fast sequential read of one big archive).
         proc = subprocess.run(
             ["tar", "--use-compress-program=unzstd", "-xf", str(archive), "-C", str(local)],
-            capture_output=True, text=True, timeout=3600,
+            capture_output=True, text=True, timeout=3600, env=sanitized_parent_env(),
         )
         if proc.returncode != 0:
             _eprint(f"extract failed: {proc.stderr[-300:]}")
@@ -155,7 +157,7 @@ def publish(ref_id: str, local_path: Path) -> None:
         proc = subprocess.run(
             ["tar", "--use-compress-program=zstd -T0", "-cf", str(archive),
              "-C", str(local_path), "."],
-            capture_output=True, text=True, timeout=7200,
+            capture_output=True, text=True, timeout=7200, env=sanitized_parent_env(),
         )
         if proc.returncode != 0 or not archive.exists():
             _eprint(f"pack failed: {proc.stderr[-300:]}")

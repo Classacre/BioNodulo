@@ -351,6 +351,7 @@ jobs:
           tests/test_app_state_files.py::test_windows_spellings_of_an_existing_store_are_sensitive
           tests/execution/test_app_state_inputs.py::test_a_drive_letter_followed_by_two_slashes_is_a_path_not_an_address
           tests/execution/test_app_state_inputs.py::test_a_path_the_system_opens_as_written_is_checked_as_written
+          tests/execution/test_file_address_readings.py
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
 

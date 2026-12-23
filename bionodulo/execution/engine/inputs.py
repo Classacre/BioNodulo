@@ -61,7 +61,7 @@ def file_parameter_names(node_class: Any) -> set[str]:
     file_params: set[str] = set()
     for section in ("required", "optional", "hidden"):
         for name, spec in input_types.get(section, {}).items():
-            if isinstance(spec, tuple) and len(spec) > 0:
+            if isinstance(spec, (list, tuple)) and spec:
                 type_name = spec[0]
                 if isinstance(type_name, str) and type_name.upper() in _FILE_TYPES:
                     file_params.add(name)
@@ -100,6 +100,27 @@ def _is_plain_name(value: Any) -> bool:
     )
 
 
+# What urlsplit drops in front of an address: every character up to the blank.
+_CONTROLS_AND_BLANK = "".join(map(chr, range(0x21)))
+
+
+def _path_readings(rest: str) -> list[str]:
+    """What the path parsers of Python make of *rest*, the part of an address after ``file:``."""
+    readers: list[tuple[Callable[[str], Any], str]] = [(urllib.request.url2pathname, rest)]
+    if rest[:12].lower() == "//localhost/":
+        readers.append((urllib.request.url2pathname, rest[11:]))
+    from_uri = getattr(Path, "from_uri", None)
+    if from_uri is not None:
+        readers.append((from_uri, f"file:{rest}"))
+    paths: list[str] = []
+    for read, given in readers:
+        try:
+            paths.append(os.fspath(read(given)))
+        except (OSError, ValueError):
+            continue
+    return paths
+
+
 def _address_paths(text: str) -> list[str]:
     """The paths a ``file:`` address names, read the ways its readers read it.
 
@@ -109,15 +130,35 @@ def _address_paths(text: str) -> list[str]:
     ``pathlib`` open), and with a host other than ``localhost`` the host in
     front: a drive (``file://C:/x``) as that drive, any other as a share or a
     device (``file://server/share``, ``file://%3F/C%3A/x`` for ``\\\\?\\C:\\x``).
+
+    ``urlsplit`` ends the path at ``?`` and ``#``. The parsers that do not are
+    read as well: :func:`~urllib.request.url2pathname` of everything after
+    ``file:``, the same without ``//localhost`` (older Pythons leave the host
+    in front off Windows), and ``Path.from_uri`` where Python has it (3.13).
+    The address is read as written and as ``urlsplit`` cleans it, because it
+    also finds a scheme behind blanks or control characters and across a tab
+    or a line break.
     """
-    if text[:5].lower() != "file:":
-        return []
+    cleaned = text.strip().lstrip(_CONTROLS_AND_BLANK)
+    for dropped_anywhere in "\t\r\n":
+        cleaned = cleaned.replace(dropped_anywhere, "")
+    paths = [
+        path
+        for spelled in dict.fromkeys((text, cleaned))
+        if spelled[:5].lower() == "file:"
+        for path in _spelled_address_paths(spelled)
+    ]
+    return [path for path in dict.fromkeys(paths) if path]
+
+
+def _spelled_address_paths(text: str) -> list[str]:
+    """The readings :func:`_address_paths` describes, of a *text* that begins with ``file:``."""
     rest = text[5:]
-    paths = [rest, urllib.parse.unquote(rest)]
+    paths = [rest, urllib.parse.unquote(rest), *_path_readings(rest)]
     try:
         address = urllib.parse.urlsplit(text)
     except ValueError:
-        return [path for path in dict.fromkeys(paths) if path]
+        return paths
     path = urllib.parse.unquote(address.path)
     paths.append(path)
     try:
@@ -128,7 +169,37 @@ def _address_paths(text: str) -> list[str]:
     if host and host.lower() != "localhost":
         is_drive = len(host) == 2 and host[0].isalpha() and host[1] in ":|"
         paths.append(f"{host[0]}:{path}" if is_drive else f"//{host}{path}")
-    return [path for path in dict.fromkeys(paths) if path]
+    return paths
+
+
+def _urlopen_paths(text: str) -> list[str]:
+    """The paths :func:`urllib.request.urlopen` opens for *text*, none for one that is no ``file:`` address to it.
+
+    It takes ``<URL:file:...>``, ``URL:file:...`` and ``<file:...>`` as the
+    address inside, and ends the path at the last ``#`` only, where
+    ``urlsplit`` ends it at the first. ``URLopener`` (Python up to 3.13)
+    unwraps the same way and ends it at none, so the path with the part after
+    that ``#`` is given too. The request itself is asked, so that the rules
+    are the parser's own.
+    """
+    try:
+        request = urllib.request.Request(text)
+    except (OSError, ValueError):
+        return []
+    if request.type != "file":
+        return []
+    selectors = [request.selector]
+    # An attribute of Request that its type stubs do not list.
+    fragment = getattr(request, "fragment", None)
+    if fragment:
+        selectors.append(f"{request.selector}#{fragment}")
+    paths: list[str] = []
+    for selector in selectors:
+        try:
+            paths.append(urllib.request.url2pathname(selector))
+        except (OSError, ValueError):
+            continue
+    return [path for path in paths if path]
 
 
 def _texts(value: Any, *, split: bool) -> list[str]:
@@ -139,11 +210,16 @@ def _texts(value: Any, *, split: bool) -> list[str]:
     and parses to a list or a mapping is walked as well, and a ``file:``
     address also gives the paths it names. With *split* a text that holds a
     list separator also gives each piece, as the nodes that split such a text
-    open them. Nothing is bounded by count, depth or length, because a bound
-    lets a padded value through; a container that holds itself is walked
-    once.
+    open them. What ``urlopen`` opens for any of these texts (see
+    :func:`_urlopen_paths`) is added last and is not walked itself. Nothing
+    is bounded by count, depth or length, because a bound lets a padded value
+    through; a container that holds itself is walked once.
     """
     texts: dict[str, None] = {}
+    # Kept apart from the texts: a path in there would keep the same text from
+    # being walked where it stands on its own, and walking the paths would
+    # multiply an address nested in addresses.
+    opened: dict[str, None] = {}
     # Each container walked so far, kept alive so that its id is not given to
     # a new one (a parsed JSON text) while the walk goes on.
     walked: dict[int, Any] = {}
@@ -186,9 +262,10 @@ def _texts(value: Any, *, split: bool) -> list[str]:
             if isinstance(parsed, (list, dict)):
                 pending.append(parsed)
         pending.extend(_address_paths(text))
+        opened.update(dict.fromkeys(_urlopen_paths(text)))
         if split and _LIST_SEPARATORS.search(text):
             pending.extend(piece.strip() for piece in _LIST_SEPARATORS.split(text))
-    return list(texts)
+    return list(texts | opened)
 
 
 def _home_expanded(path: Path) -> Path:
