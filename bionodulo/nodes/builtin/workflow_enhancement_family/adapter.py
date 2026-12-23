@@ -370,7 +370,15 @@ class DataValidatorNode(WorkflowEnhancementContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input": ("ANY", {"description": "File path or data value to validate"}),
+                "input": (
+                    "ANY",
+                    {
+                        "description": (
+                            "File path or data value to validate. Takes one link: to check several files, join them "
+                            "with a Merge node first (not for json or yaml: use one validator per file)"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "expected_format": (
