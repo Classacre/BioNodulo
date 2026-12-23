@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerPaletteProvider, type PaletteProvider } from '../commands/paletteProviders';
 import { registerCommands, type Command } from '../commands/registry';
 import { CommandPaletteHost } from '../components/ui/CommandPalette';
 import Icon from '../components/ui/Icon';
+import { loadFuzzyMatcher } from '../features/nodeSearch/fuzzyMatcher';
 import { setLanguage } from '../i18n';
 import {
   COMMAND_GROUPS,
@@ -49,6 +50,9 @@ function iconMarkup(name: string): string {
   unmount();
   return markup;
 }
+
+// The typo matcher loads on first use.
+beforeAll(() => loadFuzzyMatcher());
 
 describe('CommandPalette', () => {
   let commands: TestCommands;

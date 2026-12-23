@@ -11,6 +11,7 @@ import {
 } from '../../utils/nodeCategories';
 import { useNodeSearch, useRecentNodes, useNodeUsageStats } from '../../utils/nodeSearch';
 import HighlightedText from '../../features/nodeSearch/HighlightedText';
+import { loadFuzzyMatcher, useFuzzyMatcher, useKeptEnter } from '../../features/nodeSearch/fuzzyMatcher';
 import type { MatchRange } from '../../features/nodeSearch/searchNodes';
 import { setNodeSearchMounted, takeNodeSearchTyping } from '../../features/nodeSearch/typeahead';
 import { startNodeDrag } from '../../features/canvasInput/nodeDrag';
@@ -407,6 +408,9 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
   useEffect(() => subscribeNodeBookmarks(() => setBookmarkedIds(bookmarkedNodeIds())), []);
 
   const hasQuery = shownQuery.trim().length > 0;
+  const matcher = useFuzzyMatcher(hasQuery);
+  // Typo matches may still join the list: it does not say yet that nothing matches.
+  const matching = hasQuery && matcher === 'loading';
   const totalNodes = Object.values(objectInfo).length;
   const matchedResults = useMemo(
     () => (hasQuery ? searchResults.filter(result => inFilter(result.meta)) : []),
@@ -517,7 +521,12 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     committedKeyboard.current = { nodes: keyboardNodes, activeId: activeNodeId };
   });
 
+  const keptEnter = useKeptEnter(matcher, query.trim(), shownQuery.trim(), () => {
+    if (keyboardNodes.length) chooseNode(keyboardNodes[0]);
+  });
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape' || event.key === 'ArrowDown' || event.key === 'ArrowUp') keptEnter.drop();
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
@@ -526,7 +535,10 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
     if (event.key === 'Enter') {
       if (shownQuery !== query) flushSync(() => setEnterQuery(query));
       const { nodes, activeId } = committedKeyboard.current;
-      if (nodes.length === 0) return;
+      if (nodes.length === 0) {
+        keptEnter.keep();
+        return;
+      }
       event.preventDefault();
       chooseNode(nodes.find(node => node.id === activeId) || nodes[0]);
       return;
@@ -616,6 +628,7 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
               placeholder={t('nodeLibrary.searchPlaceholder')}
               value={query}
               onChange={e => setQuery(e.target.value)}
+              onFocus={() => void loadFuzzyMatcher()}
               onKeyDown={handleKeyDown}
               aria-activedescendant={activeRowKey && activeNodeId ? safeNodeDomId('node-library-result', activeNodeId) : undefined}
               aria-label={t('nodeLibrary.searchAria')}
@@ -661,10 +674,12 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
         )}
         {hasQuery ? (
           <div className="node-search-summary">
-            <span>
-              {t('nodeLibrary.matchCount', { count: matchedResults.length })}
-              {categoryFilters.size ? ` ${t('nodeLibrary.filteredSuffix')}` : ''}
-            </span>
+            {!(matching && matchedResults.length === 0) && (
+              <span>
+                {t('nodeLibrary.matchCount', { count: matchedResults.length })}
+                {categoryFilters.size ? ` ${t('nodeLibrary.filteredSuffix')}` : ''}
+              </span>
+            )}
           </div>
         ) : (
           <div className="node-library-tabs" role="tablist" aria-label={t('nodeLibrary.tabsAria')} onKeyDown={handleTabKeyDown}>
@@ -726,11 +741,11 @@ export default function NodeLibraryPanel({ objectInfo, loading, error, onRetry, 
             <SkeletonList count={6} rowHeight={18} widths={['65%', '90%', '40%', '75%', '85%', '55%']} />
           </div>
         )}
-        {rows.length > 0 ? (
+        {rows.length > 0 || matching ? (
         <VirtualList
           className="node-search-results node-library-results"
-          // Still showing the previous query's results.
-          aria-busy={shownQuery !== query}
+          // Still showing the previous query's results, or waiting for typo matches.
+          aria-busy={shownQuery !== query || matching}
           // The listbox holds the node rows only; the category headers and
           // "Show all" sit beside it, in their places on screen.
           listProps={{ id: listId, role: 'listbox', 'aria-label': t('nodeLibrary.resultsAria') }}
