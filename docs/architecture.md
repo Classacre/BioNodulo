@@ -160,14 +160,25 @@ continue-on-fail and the run's events. A loop or try/catch node among the
 body nodes runs its own body from there, at any depth, and its body nodes
 belong to it alone. A step that two nested control nodes reach (a step of an
 inner loop that also reads a value the outer loop's body made) belongs to the
-innermost one and reads the values of the bodies around it. A control node
+innermost one and reads the values of the bodies around it. A node that a
+control node reaches by itself belongs to that control node, never to a loop
+that only pulled it into its body; a source that loops only pulled in belongs
+to the outermost of those loops, and of loops side by side to the one whose
+id sorts first. Only a step that two control nodes side by side both reach by
+themselves still goes to the one listed first. A control node
 waits for every step its body reads, at any depth, in the outer graph and
 inside a body. A try or catch branch inside a loop pass sees that pass's loop
 state and pass number. Control nodes that each sit in the other's body are
 refused as a cycle, by validation and by the plan, and a dry run fails for a
-body that cannot be ordered, naming its control node. A body node always
-runs: a result cached for one pass is not replayed for another. What a failed
-pass means is the construct's own
+body that cannot be ordered, naming its control node. Validation and the plan
+read the bodies from one function (`control_bodies` in
+`bionodulo/workflow/control_flow.py`) and order the outer graph and every
+body by the same links, so they refuse the same workflows, whatever the order
+of the node list and the edge list. A try/catch node fails, before any of its
+steps runs, when one of its branches cannot be ordered: that is a fault of
+the wiring, not a failed attempt for the catch branch to handle. A body node
+always runs: a result cached for one pass is not replayed for another. What a
+failed pass means is the construct's own
 rule: a foreach ends, or with `stop_on_error` off collects an error entry; a
 parallel_for counts a failed chunk; a while loop fails; a try/catch retries
 or runs its catch branch.
@@ -208,10 +219,12 @@ reader): it depends on nothing the loop hands out, so it also runs once in
 the outer graph for the nodes that read it there. A source that the loop node
 reads itself is an input of the loop and is not pulled into its body, and a
 state reader that feeds its own loop node also runs once beside it, so the
-loop has its items or starting value. A source that runs in the outer graph
-this way takes along the sources it reads that a loop pulled into its body as
-well, whichever loop that is, so it has its own input there whatever the
-order of the edge list.
+loop has its items or starting value. A loop also pulls in what a pulled-in
+source reads, and what that one reads, until nothing joins, whatever the
+order of the edge list; a source that reads the loop node or one of its steps
+stays outside. A source that runs in the outer graph takes along the
+pulled-in sources it reads, whichever loop holds them, so it has its own
+input there.
 
 Every event about a node says where the node runs: `scope` is `outer` for a
 step of the run's own graph, `loop_body` or `try_catch` for a body node and

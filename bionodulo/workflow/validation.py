@@ -54,7 +54,7 @@ from typing import Any, NamedTuple
 
 from bionodulo.core.credentials import is_only_a_mask
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import control_result_inputs, nested_in_themselves, runner_in
+from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
@@ -348,44 +348,49 @@ def _check_level(
     # Loop and try/catch control nodes own their bodies: the executor
     # re-runs body nodes inside the control node and rewires a feedback edge
     # (body -> control node) into loop state, so those nodes and edges never
-    # form part of the outer DAG. Validate the outer graph and each control
-    # body as separate DAGs.
-    body_nodes = control.body_nodes
-    outer_ids = [nid for nid in nodes if nid not in body_nodes and not graph.is_ui_only(nid)]
+    # form part of the outer DAG. The outer graph and each body are checked
+    # as the run orders them: the same nodes, by the same links.
     refs = [link.ref for link in graph.links]
-    sorted_order = topological_order(outer_ids, refs)
-    held_back = cycle_nodes(outer_ids, refs)
+    position = {nid: index for index, nid in enumerate(nodes)}
+
+    def in_order(node_ids: set[str]) -> tuple[list[str], list[EdgeRef]]:
+        """The nodes of a body in the order of the node list, and the links the engine orders that body by."""
+        listed = sorted(node_ids, key=position.__getitem__)
+        out_of_the_body = (link.ref for nid in listed for link in graph.outgoing.get(nid, ()))
+        pairs = body_ordering_links(node_ids, out_of_the_body, control.owner_of)
+        return listed, [EdgeRef(source, None, reader, None) for source, reader in pairs]
+
+    # The outer graph: a control node also waits for what the steps inside it read.
+    outer_ids = [nid for nid in nodes if nid in control.outer]
+    waits = [EdgeRef(provider, None, control_id, None) for provider, control_id in control.waits]
+    held_back = cycle_nodes(outer_ids, [*refs, *waits])
     if held_back:
         report.graph("cycle", f"Cycle detected: {cycle_message(held_back)}")
-        sorted_order = sorted_order[: len(sorted_order) - len(held_back)]
 
-    owner_of = control.owner_of
-    circled = nested_in_themselves(owner_of)
-    if circled:
+    if control.circled:
         # Control nodes that each sit in the other's body: nothing starts them.
-        report.graph("cycle", f"Cycle detected: {cycle_message(circled)}")
+        report.graph("cycle", f"Cycle detected: {cycle_message(control.circled)}")
 
-    for control_id, body in sorted(control.bodies.items()):
-        body_ids = [nid for nid in nodes if nid in body]
-        # A control node in the body waits for every body node that a step
-        # of its own body reads, at any depth, as the engine orders them.
-        nested_waits = [
-            EdgeRef(ref.source, None, runner, None)
-            for ref in refs
-            if ref.source in body
-            and ref.target not in body
-            and (runner := runner_in(body, ref.target, owner_of)) is not None
-            and runner != ref.source
-        ]
-        body_held_back = cycle_nodes(body_ids, [*refs, *nested_waits])
-        if body_held_back:
-            report.node(
-                control_id,
-                "cycle",
-                f"Cycle detected inside control body of '{control_id}': {cycle_message(body_held_back)}",
-            )
+    # The list of steps starts with the nodes no control node reaches by
+    # itself. A provider a loop pulled into its body is one of them: it is
+    # listed where it stands on the canvas, not among that loop's steps.
+    in_a_body = set().union(*control.steps.values())
+    sorted_order = topological_order([nid for nid in nodes if nid not in in_a_body and not graph.is_ui_only(nid)], refs)
+    for control_id in sorted(control.steps):
+        if control_id in control.loop_bodies:
+            run_together = [control.loop_bodies[control_id]]
         else:
-            sorted_order.extend(topological_order(body_ids, [*refs, *nested_waits]))
+            run_together = [branch for branch in control.branches[control_id].values() if branch]
+        for body in run_together:
+            body_held_back = cycle_nodes(*in_order(body))
+            if body_held_back:
+                report.node(
+                    control_id,
+                    "cycle",
+                    f"Cycle detected inside control body of '{control_id}': {cycle_message(body_held_back)}",
+                )
+                break
+        sorted_order.extend(topological_order(*in_order(control.steps[control_id])))
 
     for subgraph_id, inner_order in sorted(subgraph_orders.items()):
         sorted_order.extend(f"{subgraph_id}/{inner_id}" for inner_id in inner_order)

@@ -39,6 +39,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from bionodulo.execution.subprocess_runner import sanitized_parent_env
+
 PROVISIONING_KEY = "external_worker_binary"
 
 _PROVISION_LOCKS: dict[str, threading.Lock] = {}
@@ -136,6 +138,7 @@ def _download(url: str, destination: Path) -> None:
             text=True,
             check=False,
             timeout=7200,  # generous for multi-GB downloads, but bounded
+            env=sanitized_parent_env(),
         )
         if result.returncode == 0 and destination.is_file() and destination.stat().st_size > 0:
             return

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from bionodulo.execution.line_reader import iter_lines
-from bionodulo.execution.subprocess_runner import _sanitized_parent_env
+from bionodulo.execution.subprocess_runner import sanitized_parent_env
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +177,7 @@ def _read_version_marker(pixi: Path) -> str | None:
 def _ask_version(pixi: Path) -> str | None:
     try:
         completed = subprocess.run(
-            [str(pixi), "--version"], capture_output=True, text=True, timeout=10, env=_sanitized_parent_env(),
+            [str(pixi), "--version"], capture_output=True, text=True, timeout=10, env=sanitized_parent_env(),
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -452,7 +452,7 @@ async def _run_pixi(
         proc = await asyncio.create_subprocess_exec(
             str(pixi), *args,
             cwd=str(env_dir),
-            env=_sanitized_parent_env(),
+            env=sanitized_parent_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
