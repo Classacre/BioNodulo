@@ -24,6 +24,7 @@ import {
   collabRequestsAtom, collabRoom, collabSessionAtom, collabUnansweredAtom, dismissCollab, IDLE_COLLAB_SESSION,
 } from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
 import type { Workflow } from '../types';
 import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
@@ -141,6 +142,12 @@ describe('the decision at first sync: an empty room', () => {
       { ...empty, stamp: { revision: R3, content: 'emptied' }, others: 2 }, 'adopt'],
     ['member, stamped at a later revision, unsaved edits in the tab: they are applied onto the room',
       { ...empty, stamp: { revision: R3, content: 'emptied' }, others: 1, tabChanged: true }, 'merge'],
+    ['someone else there, member: they get time to fill it first', { ...justOpened, others: 1 }, 'wait'],
+    ['someone else there, host: they get time to fill it first',
+      { ...justOpened, role: 'localHost', others: 1, tabChanged: true, hasBase: false }, 'wait'],
+    ['someone else there, guest of a cloud room: they get time to fill it first', { ...justOpened, role: 'cloudGuest', others: 1 }, 'wait'],
+    ['someone else there, guest on the app\'s backend: they get time to fill it first',
+      { ...justOpened, role: 'localGuest', others: 1 }, 'wait'],
     ['someone else there, member, no stamp: the person is asked', { ...empty, others: 1 }, 'askSession'],
     ['someone else there, member, a stamp older than the row: the person is asked',
       { ...empty, others: 1, stamp: { revision: R1, content: 'emptied' } }, 'askSession'],
@@ -251,11 +258,11 @@ async function openCloudEditor(row: Workflow, revision: string) {
 let leaveRoom: (() => void) | null = null;
 
 /**
- * The room of the workflow on screen opens with this content, as the Worker
- * kept it. `guest`: a share-link guest is in it already; the cloud room sends
- * who is there before its content.
+ * The connection to the room of the workflow on screen opens. `guest`: a
+ * share-link guest is in it already; the cloud room sends who is there before
+ * its content.
  */
-function openRoom(id: string, server: Y.Doc, guest = false): Y.Doc {
+function connectRoom(id: string, guest = false): Y.Doc {
   const docs = connection.docs as RoomDocs;
   const doc = docs.entry(id, () => new Y.Doc()).doc;
   if (guest) {
@@ -266,8 +273,18 @@ function openRoom(id: string, server: Y.Doc, guest = false): Y.Doc {
     applyAwarenessUpdate(awareness, encodeAwarenessUpdate(remote, [remote.clientID]), 'remote');
   }
   act(() => report({ room: { doc, workflowId: id }, connected: true }));
+  return doc;
+}
+
+/** The room's content arrives over that connection, as the Worker kept it. */
+function roomArrives(server: Y.Doc, doc: Y.Doc) {
   syncFrom(server, doc);
   act(() => report({ synced: true }));
+}
+
+function openRoom(id: string, server: Y.Doc, guest = false): Y.Doc {
+  const doc = connectRoom(id, guest);
+  roomArrives(server, doc);
   return doc;
 }
 
@@ -279,6 +296,7 @@ function cloudSetup() {
   vi.clearAllMocks();
   localStorage.clear();
   workflowDocuments.reset();
+  dismissAllNotifications();
   connection.state = connection.closed;
   store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' });
   store.set(collabRequestsAtom, []);
@@ -501,6 +519,77 @@ describe('a team member whose saved workflow is newer joins a room only a share-
     expect(written).not.toHaveBeenCalled();
     sync.stop();
   });
+});
+
+describe('a save that is refused while the room\'s content is on its way', () => {
+  beforeEach(cloudSetup);
+  afterEach(cloudTeardown);
+
+  const session = workflow('saved-a', 'Team workflow', [...tuesday.nodes, node('session')]);
+  const notice = () => getNotificationsSnapshot().some(toast => toast.id === 'cloud-save-saved-a');
+
+  /** A member has an unsaved node; the session has saved the workflow since, and its room is connected. */
+  async function joinWithUnsavedWork(someoneThere: boolean) {
+    const editor = await openCloudEditor(tuesday, R2);
+    const revision = editor.savedElsewhere(session);
+    act(() => {
+      editor.api.current.updateWorkflow(editor.api.current.activeIndex, { nodes: [...editor.api.current.activeWorkflow.nodes, node('mine')] });
+    });
+    return { ...editor, server: roomOf(session, { revision }), doc: connectRoom('saved-a', someoneThere) };
+  }
+  const refused = { status: 409, nodes: ['a', 'b', 'c', 'mine'] };
+  const both = ['a', 'b', 'c', 'mine', 'session'];
+
+  it.each([
+    ['with someone else in the room', true],
+    ['alone in the room', false],
+  ])('leaves no conflict once the tab holds what the session saved: both versions are saved (%s)', async (_case, someoneThere) => {
+    const { api, view, puts, rowNodes, server, doc } = await joinWithUnsavedWork(someoneThere);
+    await settle(3000);
+    expect(puts).toEqual([refused]);
+    expect(workflowDocuments.isConflicted('saved-a')).toBe(true);
+    expect(notice()).toBe(true);
+
+    roomArrives(server, doc);
+    await waitFor(() => expect(puts).toHaveLength(2), { timeout: 5000 });
+    await settle(1000);
+    expect(puts).toEqual([refused, { status: 200, nodes: both }]);
+    expect(rowNodes()).toEqual(both);
+    expect(tabNodes(api.current.activeWorkflow).map(([id]) => id)).toEqual(both);
+    expect(workflowDocuments.isConflicted('saved-a')).toBe(false);
+    expect(workflowDocuments.saveStatus('saved-a')).toBe('saved');
+    expect(notice()).toBe(false);
+    expect(getDialogSnapshot()).toEqual([]);
+    view.unmount();
+  }, 30000);
+
+  it('stays a conflict when someone outside the room has saved since: the row is not written', async () => {
+    const { api, view, puts, row, rowNodes, savedElsewhere, server, doc } = await joinWithUnsavedWork(true);
+    const outside = savedElsewhere(workflow('saved-a', 'Team workflow', [...tuesday.nodes, node('outside')]));
+    await settle(3000);
+    expect(puts).toEqual([refused]);
+
+    roomArrives(server, doc);
+    await waitFor(() => expect(tabNodes(api.current.activeWorkflow).map(([id]) => id)).toEqual(both));
+    await settle(3000);
+    expect(puts).toEqual([refused]);
+    expect(row().updatedAt).toBe(outside);
+    expect(rowNodes()).toEqual(['a', 'b', 'c', 'outside']);
+    expect(workflowDocuments.isConflicted('saved-a')).toBe(true);
+    expect(notice()).toBe(true);
+    view.unmount();
+  }, 30000);
+
+  it('does not come about when the content comes at once: the save goes on from the session\'s, also alone in the room', async () => {
+    const { view, puts, rowNodes, server, doc } = await joinWithUnsavedWork(false);
+    roomArrives(server, doc);
+    await waitFor(() => expect(puts).toHaveLength(2), { timeout: 5000 });
+    await settle(1000);
+    expect(puts).toEqual([{ status: 409, nodes: both }, { status: 200, nodes: both }]);
+    expect(rowNodes()).toEqual(both);
+    expect(workflowDocuments.isConflicted('saved-a')).toBe(false);
+    view.unmount();
+  }, 30000);
 });
 
 describe('the save stamp of a room a team member works in', () => {

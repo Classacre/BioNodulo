@@ -244,6 +244,10 @@ function CollabLayer({
       },
       onBound: () => {
         stampRef.current(id, 'bound');
+        // A save the tab was refused while the room was on its way may be in the tab now.
+        const doc = COLLAB_TRANSPORT === 'cloud' && role() === 'cloudMember' ? docs.get(id)?.doc : null;
+        const stamp = doc && readRoomStamp(doc);
+        if (stamp) workflowDocuments.announceRoomTaken(id, stamp.revision);
         noteBound();
       },
     };
