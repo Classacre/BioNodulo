@@ -60,6 +60,13 @@ export default function ImportModal({ onImport, onClose, draft }: ImportModalPro
   const [format, setFormat] = useState<ImportFormat>(draft?.format ?? 'json');
   const [source, setSource] = useState(draft?.source ?? '');
   const [parsing, setParsing] = useState(false);
+  // A file dropped for the dialog while it is open takes the place of its text.
+  const [taken, setTaken] = useState(draft);
+  if (draft && draft !== taken) {
+    setTaken(draft);
+    setFormat(draft.format);
+    setSource(draft.source);
+  }
 
   const parse = async () => {
     setParsing(true);

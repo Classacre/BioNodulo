@@ -369,6 +369,11 @@ function CollabLayer({
         workflowToDoc(workflow, target.sync.doc);
       },
       canWrite: () => hostOf(roomId).canWrite(),
+      viewerOfSession: () => {
+        const { session: { joined }, invite: invited } = who.current;
+        if (COLLAB_TRANSPORT === 'cloud') return Boolean(invited && !invited.member && invited.role === 'viewer');
+        return Boolean(joined && !LOCAL_WRITE_ROLES.has(joined.role));
+      },
       othersPresent: () => getRoster().length > 0,
       askAgain: () => docs.get(roomId)?.sync?.resume(),
     };

@@ -5,12 +5,14 @@
 // A queue mode runs what this person made. Content from elsewhere marks its
 // tab: a collaborator's or a guest's edit that the room applied, the content
 // of a room just joined, an assistant's draft the person applied, a version of
-// the shared workflow restored. A queue mode does not run a marked tab until
-// the person has pressed Run for it, so that nobody can make this
-// computer run a step by typing it into a shared workflow, and a draft does
-// not run before the person has looked at it. A tab bound to a room pauses the
-// queue modes for as long as it is bound, whatever it holds: anyone in the
-// room may change it at any moment.
+// the shared workflow restored, a workflow opened from a file, the Files panel
+// or a share address (the editor cannot tell whether the person wrote it). A
+// template that ships with the app does not. A queue mode does not run a
+// marked tab until the person has pressed Run for it, so that nobody can make
+// this computer run a step by typing it into a shared workflow or by sending a
+// file, and a draft does not run before the person has looked at it. A tab
+// bound to a room pauses the queue modes for as long as it is bound, whatever
+// it holds: anyone in the room may change it at any moment.
 //
 // Only a press that runs the whole workflow (Run, Run on Cloud, a sample
 // sheet) clears the mark, and only of what the tab held when the press began:

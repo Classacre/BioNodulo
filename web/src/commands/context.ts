@@ -83,8 +83,8 @@ export interface CommandServices {
   /** The ways out of a cloud save that someone else overtook or whose row was deleted, for tab `id`. */
   loadLatest(id: string): void | Promise<void>;
   saveMineAsCopy(id: string): void | Promise<void>;
-  /** Opens a workflow the person brought (a file, a share link) in a tab of its own, or into the shared tab it is for. */
-  importWorkflow(workflow: Workflow): void;
+  /** Opens a workflow the person brought (a file, a share link) in a tab of its own, or into the shared tab it is for. False when it was not opened. */
+  importWorkflow(workflow: Workflow): boolean;
   /** The workflow went out whole, in a file that can be imported again: a local tab that holds exactly that is saved. */
   markExported(workflow: Workflow): void;
   /** Runs the open workflow once per row of a sample sheet; resolves to the ids of the runs it started. */

@@ -253,6 +253,21 @@ describe('ImportModal i18n', () => {
     expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/import', { source: 'nextflow', content: 'process sort {}' });
   });
 
+  it('takes the text of a file dropped while it is open, and keeps what is typed after that', async () => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    const props = { onImport: () => true, onClose: () => undefined };
+    const { rerender } = render(<ImportModal {...props} />);
+    const text = screen.getByRole('textbox', { name: 'Workflow source' });
+    fireEvent.change(text, { target: { value: '{}' } });
+    const draft = { format: 'snakemake' as const, source: 'rule all:' };
+    rerender(<ImportModal {...props} draft={draft} />);
+    expect(text).toHaveValue('rule all:');
+    expect(screen.getByRole('button', { name: 'Snakemake' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(text, { target: { value: 'rule sort:' } });
+    rerender(<ImportModal {...props} draft={draft} />);
+    expect(text).toHaveValue('rule sort:');
+  });
+
   it('logs a text file that cannot be read and keeps what it shows', async () => {
     const { default: ImportModal } = await import('../components/modals/ImportModal');
     const failure = new DOMException('gone', 'NotFoundError');

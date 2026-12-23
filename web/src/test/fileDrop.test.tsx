@@ -22,7 +22,7 @@ import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { setLanguage } from '../i18n';
 import { collabRoom, collabRoomIdAtom, type CollabRoomSync } from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
-import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
 import { openWorkflowAtom, usePublishOpenTab } from '../state/openTab';
 import type { ObjectInfo, Workflow } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -56,7 +56,7 @@ const messages = () => getNotificationsSnapshot().map(({ tone, title, message })
 const isDragging = () => document.documentElement.hasAttribute('data-file-drag');
 
 let commands: TestCommands;
-let importWorkflow: ReturnType<typeof vi.fn<(workflow: Workflow) => void>>;
+let importWorkflow: ReturnType<typeof vi.fn<(workflow: Workflow) => boolean>>;
 let removeGuard: () => void;
 let page: HTMLElement;
 const at = (selector: string) => page.querySelector<HTMLElement>(selector)!;
@@ -64,11 +64,14 @@ const frame = () => at('.main-canvas').getAttribute('data-file-drop');
 
 const open = (workflow: Workflow, id: string) => store.set(openWorkflowAtom, { ...workflow, id });
 
+/** What the open room says of this person: an editor of the session, or somebody who may only view it. */
+const roomFor = (viewer: boolean) => ({ canWrite: () => !viewer, viewerOfSession: () => viewer }) as unknown as CollabRoomSync;
+
 /** The open tab is bound to a room this person may, or may not, write to. */
-function share(workflow: Workflow, canWrite = true) {
+function share(workflow: Workflow, viewer = false) {
   open(workflow, 'shared');
   store.set(collabRoomIdAtom, 'shared');
-  collabRoom.current = { canWrite: () => canWrite } as unknown as CollabRoomSync;
+  collabRoom.current = roomFor(viewer);
 }
 
 beforeAll(async () => { await import('../features/canvasInput/workspaceFileNodes'); });
@@ -82,7 +85,9 @@ beforeEach(async () => {
   // An import shows its workflow: in a tab of its own, or in the shared one.
   importWorkflow = vi.fn(workflow => {
     const room = store.get(collabRoomIdAtom);
-    open(workflow, room && store.get(openWorkflowAtom)?.id === room ? room : `opened-${opened += 1}`);
+    const own = !room || store.get(openWorkflowAtom)?.id !== room || collabRoom.current?.viewerOfSession();
+    open(workflow, own ? `opened-${opened += 1}` : room);
+    return true;
   });
   commands = installTestCommands({ services: { importWorkflow } });
   open(workflowNamed('Before', 0), 'before');
@@ -124,12 +129,13 @@ describe('a workflow file dropped on the canvas', () => {
   });
 
   it('opens each file of a drop in turn, in the services the shell offers by then', async () => {
-    const later = vi.fn((workflow: Workflow) => open(workflow, 'second'));
+    const later = vi.fn((workflow: Workflow) => { open(workflow, 'second'); return true; });
     importWorkflow.mockImplementation(workflow => {
       setTimeout(() => {
         commands.setContext({ services: { ...commands.services, importWorkflow: later } } as never);
         open(workflow, 'first');
       }, 50);
+      return true;
     });
     dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('A')), pngFile('b.png', workflowNamed('B')));
     await waitFor(() => expect(messages()).toEqual([{ tone: 'success', title: '2 workflows opened', message: 'A, B' }]));
@@ -138,7 +144,7 @@ describe('a workflow file dropped on the canvas', () => {
   });
 
   it('opens the next file after a second when the first never comes on screen', async () => {
-    importWorkflow.mockImplementation(() => undefined);
+    importWorkflow.mockImplementation(() => true);
     dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('A')), jsonFile('b.json', workflowNamed('B')));
     await waitFor(() => expect(messages()).toHaveLength(1), { timeout: 4000 });
     expect(importWorkflow).toHaveBeenCalledTimes(2);
@@ -341,14 +347,14 @@ describe('a file that does not open', () => {
 
   it.each([
     ['a picture without a workflow', () => plainPng('plot.png'),
-      'plot.png: This picture carries no BioNodulo workflow. Export the workflow as Image to get one that does; a program that saves the picture again can remove it.'],
-    ['other JSON', () => jsonFile('settings.json', { a: 1 }), 'settings.json: There is no BioNodulo workflow in it.'],
-    ['a workflow whose name is no text', () => jsonFile('odd.json', { ...workflowNamed('x'), name: { a: 1 } }), 'odd.json: There is no BioNodulo workflow in it.'],
-    ['broken JSON', () => new File(['{"nodes": ['], 'cut.json'), 'cut.json: It is damaged: this is not valid JSON.'],
-    ['a file that cannot be read', folder, 'folder.png: It could not be read. A folder cannot be opened.'],
-    ['a file over the limit', tooLarge, 'large.png: It is larger than 20 MB.'],
-    ['a data file', () => new File(['@r1'], 'reads.fastq'), `reads.fastq: ${LOCAL}`],
-    ['a folder without an extension', () => new File([], 'results'), `results: ${LOCAL}`],
+      '"plot.png": This picture carries no BioNodulo workflow. Export the workflow as Image to get one that does; a program that saves the picture again can remove it.'],
+    ['other JSON', () => jsonFile('settings.json', { a: 1 }), '"settings.json": There is no BioNodulo workflow in it.'],
+    ['a workflow whose name is no text', () => jsonFile('odd.json', { ...workflowNamed('x'), name: { a: 1 } }), '"odd.json": There is no BioNodulo workflow in it.'],
+    ['broken JSON', () => new File(['{"nodes": ['], 'cut.json'), '"cut.json": It is damaged: this is not valid JSON.'],
+    ['a file that cannot be read', folder, '"folder.png": It could not be read. A folder cannot be opened.'],
+    ['a file over the limit', tooLarge, '"large.png": It is larger than 20 MB.'],
+    ['a data file', () => new File(['@r1'], 'reads.fastq'), `"reads.fastq": ${LOCAL}`],
+    ['a folder without an extension', () => new File([], 'results'), `"results": ${LOCAL}`],
   ])('is named with the reason: %s', async (_what, make, message) => {
     const file = make();
     dropOn(at('.main-canvas'), file);
@@ -360,18 +366,18 @@ describe('a file that does not open', () => {
   it('says where data files go in the hosted editor, and to a guest of someone else\'s host only that they do not open', async () => {
     commands.setContext({ editorMode: true });
     dropOn(at('.main-canvas'), new File(['a,b'], 'table.csv'));
-    await waitFor(() => expect(messages()[0]?.message).toBe('table.csv: Only workflow files open here. Upload data files in the Files panel.'));
+    await waitFor(() => expect(messages()[0]?.message).toBe('"table.csv": Only workflow files open here. Upload data files in the Files panel.'));
     act(() => dismissAllNotifications());
     commands.setContext({ editorMode: false, hostGuest: true });
     dropOn(at('.main-canvas'), new File(['a,b'], 'table.csv'));
-    await waitFor(() => expect(messages()[0]?.message).toBe('table.csv: Only workflow files open here.'));
+    await waitFor(() => expect(messages()[0]?.message).toBe('"table.csv": Only workflow files open here.'));
   });
 
   it('is refused when the import cannot open it', async () => {
     const broken = new Error('trim is not a function');
     importWorkflow.mockImplementation(() => { throw broken; });
     dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('A')));
-    await waitFor(() => expect(messages()).toEqual([{ tone: 'warning', title: 'The file was not opened', message: 'a.json: There is no BioNodulo workflow in it.' }]));
+    await waitFor(() => expect(messages()).toEqual([{ tone: 'warning', title: 'The file was not opened', message: '"a.json": There is no BioNodulo workflow in it.' }]));
     expect(logged.logError).toHaveBeenCalledWith('fileDrop.open', broken);
   });
 
@@ -388,10 +394,30 @@ describe('a file that does not open', () => {
     await waitFor(() => expect(messages()).toHaveLength(1));
     expect(messages()[0]).toEqual({
       tone: 'warning', title: '4 files were not opened',
-      message: `a.fastq, b.fastq: ${LOCAL}\nSnakefile: Drop it alone to review it in the Import dialog.\ncut.json: It is damaged: this is not valid JSON.`,
+      message: `"a.fastq", "b.fastq": ${LOCAL} "Snakefile": Drop it alone to review it in the Import dialog. "cut.json": It is damaged: this is not valid JSON.`,
     });
     expect(importWorkflow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'W' }));
     expect(store.get(activeModalAtom)).toBeNull();
+  });
+
+  it('is counted as not opened, at once, when the import refused it', async () => {
+    importWorkflow.mockImplementation(() => false);
+    const started = performance.now();
+    dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('A')));
+    await waitFor(() => expect(messages()).toEqual([{
+      tone: 'warning', title: 'The file was not opened', message: '"a.json": The account changed while it was being opened. Drop it again.',
+    }]));
+    expect(performance.now() - started).toBeLessThan(900);
+  });
+
+  it('is said to be open before what the import has to say about it, which then is the message shown', async () => {
+    const show = importWorkflow.getMockImplementation()!;
+    importWorkflow.mockImplementation(workflow => {
+      void Promise.resolve().then(() => toast.info('2 nodes had no position in the file'));
+      return show(workflow);
+    });
+    dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('A')));
+    await waitFor(() => expect(messages().map(item => item.title)).toEqual(['2 nodes had no position in the file', 'Workflow opened']));
   });
 
   it('opens nothing of a drop of more than ten files', async () => {
@@ -405,7 +431,7 @@ describe('a file that does not open', () => {
     dropOn(at('.main-canvas'), new File(['{'], 'roto.json'), new File(['x'], 'datos.csv'));
     await waitFor(() => expect(messages()).toEqual([{
       tone: 'warning', title: 'No se abrieron 2 archivos',
-      message: 'roto.json: Está dañado: no es JSON válido.\ndatos.csv: Aquí solo se abren archivos de flujo de trabajo. Pon los datos en la carpeta de trabajo que muestra el panel Archivos y elígelos con Examinar en un nodo.',
+      message: '"roto.json": Está dañado: no es JSON válido. "datos.csv": Aquí solo se abren archivos de flujo de trabajo. Pon los datos en la carpeta de trabajo que muestra el panel Archivos y elígelos con Examinar en un nodo.',
     }]));
   });
 });
@@ -468,17 +494,25 @@ describe('a drop on a shared workflow', () => {
     await waitFor(() => expect(getDialogSnapshot()[0]?.message).toBe('Loading "Second" replaces "First" for everyone in this shared session.'));
   });
 
-  it.each([
-    ['another shared workflow is open', () => { open(workflowNamed('Theirs'), 'other'); store.set(collabRoomIdAtom, 'other'); }],
-    ['this person may no longer write', () => { collabRoom.current = { canWrite: () => false } as unknown as CollabRoomSync; }],
-  ])('opens nothing when %s by the time of the answer', async (_what, meanwhile) => {
+  it('opens nothing when another shared workflow is open by the time of the answer', async () => {
     share(workflowNamed('Ours'));
     dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('Mine')));
     const asked = await question();
-    meanwhile();
+    open(workflowNamed('Theirs'), 'other');
+    store.set(collabRoomIdAtom, 'other');
     act(() => resolveDialog(asked.id, true));
     await settle();
     expect(importWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('is left as it is when the person was made a viewer by the time of the answer: the file opens beside it', async () => {
+    share(workflowNamed('Ours'));
+    dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('Mine')));
+    const asked = await question();
+    collabRoom.current = roomFor(true);
+    act(() => resolveDialog(asked.id, true));
+    await waitFor(() => expect(importWorkflow).toHaveBeenCalledOnce());
+    expect(store.get(openWorkflowAtom)).toMatchObject({ id: 'opened-1', name: 'Mine' });
   });
 
   it('is asked about also when it was opened only while the file was read', async () => {
@@ -490,11 +524,24 @@ describe('a drop on a shared workflow', () => {
     expect(importWorkflow).not.toHaveBeenCalled();
   });
 
-  it('is refused to a viewer, and for several files at once', async () => {
-    share(workflowNamed('Ours'), false);
-    dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('Mine')));
-    await waitFor(() => expect(messages().map(item => item.title)).toEqual(['You can view this shared workflow but not replace it.']));
-    act(() => dismissAllNotifications());
+  it('by a viewer opens each file in a tab of its own, without a question', async () => {
+    share(workflowNamed('Ours'), true);
+    // In a session the new tab gets a room too, which its owner may write.
+    const show = importWorkflow.getMockImplementation()!;
+    importWorkflow.mockImplementation(workflow => {
+      show(workflow);
+      store.set(collabRoomIdAtom, store.get(openWorkflowAtom)!.id);
+      collabRoom.current = { canWrite: () => true, viewerOfSession: () => true } as unknown as CollabRoomSync;
+      return true;
+    });
+    dropOn(at('.main-canvas'), ...['A', 'B', 'C'].map(name => jsonFile(`${name}.json`, workflowNamed(name))));
+    await waitFor(() => expect(messages()).toEqual([{ tone: 'success', title: '3 workflows opened', message: 'A, B, C' }]));
+    expect(importWorkflow.mock.calls.map(([workflow]) => workflow.name)).toEqual(['A', 'B', 'C']);
+    expect(store.get(openWorkflowAtom)).toMatchObject({ id: 'opened-3', name: 'C' });
+    expect(getDialogSnapshot()).toEqual([]);
+  });
+
+  it('is refused for several files at once', async () => {
     share(workflowNamed('Ours'));
     dropOn(at('.main-canvas'), jsonFile('a.json', workflowNamed('A')), jsonFile('b.json', workflowNamed('B')));
     await waitFor(() => expect(messages().map(item => item.title)).toEqual(['In a shared session, drop one file at a time.']));
@@ -521,7 +568,7 @@ describe('in the editor\'s own tabs', () => {
       const tabs = useWorkflow();
       const active = tabs.activeWorkflow;
       usePublishOpenTab({ workflow: active, workflowNames: {}, catalog: {} });
-      importWorkflow.mockImplementation(workflow => { tabs.addWorkflow(workflow, { distinctName: true }); });
+      importWorkflow.mockImplementation(workflow => Boolean(tabs.addWorkflow(workflow, { distinctName: true })));
       useQueueMode({
         enabled: true, contentKey: runContentKey(active), submitting: false, paused: useQueuePause(active.id) !== null,
         activeNodes: active.nodes, activeWorkflowId: active.id, triggerRun,

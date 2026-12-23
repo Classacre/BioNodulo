@@ -108,18 +108,22 @@ function accepted(workflow: Workflow | null, refused: string): ReadFile {
   return workflow && typeof (workflow.name ?? '') === 'string' ? { workflow } : { refused };
 }
 
-/** The open workflow when everyone in a shared session has it: a drop replaces it. */
+/**
+ * The open workflow when everyone in a shared session has it: a drop replaces
+ * it. Not for somebody who may only view the session: what they drop opens in
+ * tabs of its own, as everywhere outside a session.
+ */
 function sharedWorkflow(): Workflow | null {
+  if (collabRoom.current?.viewerOfSession()) return null;
   const open = store.get(openWorkflowAtom);
   return open && store.get(collabRoomIdAtom) === open.id ? open : null;
 }
 
 /** Whether the open shared workflow takes a drop of `count` files; says why when it does not. */
 function sessionTakes(count: number): boolean {
-  if (!sharedWorkflow()) return true;
-  const refusal = collabRoom.current?.canWrite() === false ? 'fileDrop.viewer' : count > 1 ? 'fileDrop.oneInSession' : null;
-  if (refusal) toast.warning(i18n.t(refusal));
-  return !refusal;
+  if (count === 1 || !sharedWorkflow()) return true;
+  toast.warning(i18n.t('fileDrop.oneInSession'));
+  return false;
 }
 
 /** Whether a shared workflow with nodes may be replaced: nothing to ask elsewhere. */
@@ -133,9 +137,10 @@ async function mayReplace(name: string): Promise<boolean> {
     tone: 'danger',
   });
   if (!agreed) return false;
-  // The answer is about that workflow, and about what this person might do when asked.
+  // The answer is about that workflow. Somebody who was made a viewer meanwhile
+  // replaces nothing: the file opens beside it.
   const now = sharedWorkflow();
-  return !now || (now.id === shared.id && sessionTakes(1));
+  return !now || now.id === shared.id;
 }
 
 function changed(watched: Atom<unknown>, from: unknown): Promise<void> {
@@ -152,15 +157,14 @@ function changed(watched: Atom<unknown>, from: unknown): Promise<void> {
 }
 
 /**
- * Opens a workflow as an import does, and resolves once it is on screen: only
- * then do the tab names, and the content of a shared workflow, hold it, which
- * the next file is judged by.
+ * Opens a workflow as an import does; null when it did not open. The promise
+ * resolves once it is on screen: only then do the tab names, and the content
+ * of a shared workflow, hold it, which the next file is judged by.
  */
-async function open(workflow: Workflow, importWorkflow: (workflow: Workflow) => void): Promise<void> {
+function open(workflow: Workflow, importWorkflow: (workflow: Workflow) => boolean): Promise<void> | null {
   const watched: Atom<unknown> = sharedWorkflow() ? openWorkflowAtom : openWorkflowIdAtom;
   const before = store.get(watched);
-  importWorkflow(workflow);
-  await changed(watched, before);
+  return importWorkflow(workflow) ? changed(watched, before) : null;
 }
 
 async function openDroppedFiles(files: readonly File[]): Promise<void> {
@@ -179,7 +183,9 @@ async function openDroppedFiles(files: readonly File[]): Promise<void> {
   const opened: string[] = [];
   const refused = new Map<string, string[]>();
   const refuse = (reason: string, file: File) => refused.set(reason, [...(refused.get(reason) ?? []), file.name]);
+  let onScreen: Promise<void> | null = null;
   for (const file of files) {
+    await onScreen;
     const read = await readDroppedFile(file, files.length === 1);
     if ('refused' in read) {
       refuse(read.refused, file);
@@ -195,21 +201,26 @@ async function openDroppedFiles(files: readonly File[]): Promise<void> {
     const services = getCommandContext()?.services;
     if (!services) return;
     try {
-      await open(read.workflow, services.importWorkflow);
-      opened.push(name);
+      onScreen = open(read.workflow, services.importWorkflow);
+      if (onScreen) opened.push(name);
+      else refuse('fileDrop.reason.accountChanged', file);
     } catch (error) {
       logError('fileDrop.open', error);
       refuse('fileDrop.reason.noWorkflow', file);
     }
   }
 
-  // One message: the tabs show what opened, the message names what did not.
+  // One message: the tabs show what opened, the message names what did not. It
+  // does not wait for the last file to be on screen, so that what the import
+  // has to say about that one comes after it and is the message shown.
   const count = [...refused.values()].flat().length;
   if (count > 0) {
     toast.warning(i18n.t('fileDrop.notOpened', { count }), {
-      message: [...refused].map(([reason, names]) => `${names.join(', ')}: ${sentence(reason)}`).join('\n'),
+      // Shown as running text: the quotes tell where the next reason begins.
+      message: [...refused].map(([reason, names]) => `${names.map(name => `"${name}"`).join(', ')}: ${sentence(reason)}`).join(' '),
     });
   } else {
     toast.success(i18n.t('fileDrop.opened', { count: opened.length }), { message: opened.join(', ') });
   }
+  await onScreen;
 }
