@@ -512,6 +512,13 @@ def test_a_node_in_a_subgraph_is_judged_unless_its_port_is_fed(registry: NodeReg
     link = [{"id": "e", "from": {"node": "s", "output": "text"}, "to": {"node": "sub", "input": "address"}}]
     linked = _validated(registry, source, _subgraph(masked), edges=link)
     assert not [error for error in linked.node_errors.get("sub", []) if "***" in error["message"]]
+    # Nothing inside a subgraph that does not run is sent, at any depth.
+    for flag in ("muted", "bypassed"):
+        assert _validated(registry, {**_subgraph(masked), flag: True}).valid
+        around = _subgraph(masked)
+        around["params"]["workflow"] = {"nodes": [{**_subgraph(masked), "id": "n"}], "edges": []}
+        assert not _validated(registry, around).valid
+        assert _validated(registry, {**around, flag: True}).valid
     # Another input of the same inner node is not fed by it.
     other = _validated(registry, _subgraph(_http({"bearer_token": "***"}), address="https://h.org"))
     assert "'bearer_token' holds ***" in other.node_errors["sub"][0]["message"]

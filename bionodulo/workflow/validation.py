@@ -200,11 +200,12 @@ def _check_level(
     implicit_parameters: frozenset[str],
     *,
     depth: int,
-    fed_inputs: frozenset[tuple[str, str]] = frozenset(),
+    fed_inputs: frozenset[tuple[str, str]] | None = frozenset(),
 ) -> tuple[_Report, WorkflowGraph | None, list[str]]:
     """The structural checks of one workflow level; the graph is None when its nodes cannot be read.
 
-    ``fed_inputs`` are the inputs, as (node id, input), whose value a run takes from the level around a subgraph.
+    ``fed_inputs`` are the inputs, as (node id, input), whose value a run takes from the level around a subgraph;
+    None for the inside of a subgraph that does not run, whose values no run uses.
     """
     report = _Report()
     if depth > MAX_SUBGRAPH_DEPTH:
@@ -251,8 +252,10 @@ def _check_level(
         if is_ui_only(node_type):
             continue
         if node_type == SUBGRAPH_NODE_TYPE:
-            given = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
-            given |= graph.literal_input_names(node_id) | set(graph.values(node_id))
+            given: set[str] | None = None
+            if fed_inputs is not None and not _does_not_run(node):
+                given = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
+                given |= graph.literal_input_names(node_id) | set(graph.values(node_id))
             subgraph_orders[node_id] = _validate_subgraph_node(node_id, node, registry, report, depth, given)
             continue
         node_class = graph.node_class(node_id)
@@ -388,7 +391,8 @@ def _check_level(
     for node_id in nodes:
         if node_id in unreadable or not nodes[node_id] or _does_not_run(nodes[node_id]):
             continue
-        _report_masks(graph, node_id, fed_inputs, report)
+        if fed_inputs is not None:
+            _report_masks(graph, node_id, fed_inputs, report)
         required = (graph.input_types(node_id) or {}).get("required", {})
         if not isinstance(required, dict) or not required:
             continue
@@ -651,11 +655,12 @@ def _validate_subgraph_node(
     registry: Any,
     report: _Report,
     depth: int,
-    given_ports: set[str],
+    given_ports: set[str] | None,
 ) -> list[str]:
     """Validate a subgraph node's ports and its embedded inner workflow.
 
-    ``given_ports`` names the inputs of the node that a link or a value of its own feeds.
+    ``given_ports`` names the inputs of the node that a link or a value of its
+    own feeds; None when the node does not run.
 
     Returns the inner workflow's sorted node order (prefixed by the caller)
     so the outer result exposes ``<subgraph_id>/<inner_id>`` ordering.
@@ -669,7 +674,7 @@ def _validate_subgraph_node(
 
     inner_report, inner_graph, inner_order = _check_level(
         inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS, depth=depth + 1,
-        fed_inputs=_inputs_fed_through_ports(params.get("input_ports"), given_ports),
+        fed_inputs=None if given_ports is None else _inputs_fed_through_ports(params.get("input_ports"), given_ports),
     )
     inner = _with_semantics(inner_report, inner_graph, inner_order, inner_workflow, registry)
     for issue in inner_report.issues:
