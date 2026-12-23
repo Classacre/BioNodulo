@@ -1,10 +1,10 @@
 // Suggest the cloud to Windows users running locally -- once, dismissibly.
 //
-// Local execution is the default on Windows: the installer enables WSL2 while
-// elevated, and workflows run in a private Linux distribution on the user's own
-// machine. That is the right default (no credits, no upload, works offline),
-// but the cloud is genuinely better for large jobs, and a laptop running a
-// multi-hour alignment is a bad experience nobody warned them about.
+// Once it is set up, workflows run in a private Linux distribution (WSL2) on the
+// user's own machine; the installer asks before it switches WSL2 on. That is the
+// right default (no credits, no upload, works offline), but the cloud is
+// genuinely better for large jobs, and a laptop running a multi-hour alignment
+// is a bad experience nobody warned them about.
 //
 // So: a suggestion, not a gate. Shown at most once, and never again after it is
 // dismissed or acted on.

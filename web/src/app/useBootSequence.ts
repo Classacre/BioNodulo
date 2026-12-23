@@ -1,7 +1,8 @@
 // What the editor does as it starts: it moves the boot screen along and takes
 // it away once the settings and the node catalogue have settled; in the
-// desktop app it starts the desktop's part (desktop/session.ts); on a host of its own it reads the host's prerequisites, the queue and the
-// history, and connects to the run events.
+// desktop app it starts the desktop's part (desktop/session.ts); on a host of
+// its own it reads the host's prerequisites, the queue and the history, and
+// connects to the run events.
 import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { closeEvents, connectEvents } from '../api/events';
