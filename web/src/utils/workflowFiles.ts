@@ -146,10 +146,11 @@ function mayBeShown(name: string, spec: InputSpec | undefined, meta: NodeMetadat
 /**
  * Every file or folder input that has a value a run may read, at every depth
  * of subgraphs. A value is what the engine would resolve: what a subgraph's
- * port hands in, then the node's inputs, widgets and params. Left out is what
- * no run reads: muted and bypassed steps with everything inside them, a value
- * behind a link (unless the link's source may fail and the run goes on, when
- * the step falls back on it), a hidden input, a default and an accession.
+ * port hands in, then the node's inputs, widgets and params (params before
+ * widgets in a node without inputs). Left out is what no run reads: muted and
+ * bypassed steps with everything inside them, a value behind a link (unless the
+ * link's source may fail and the run goes on, when the step falls back on it),
+ * a hidden input, a default and an accession.
  */
 export function* fileInputs(
   level: Level, objectInfo: ObjectInfo, path: readonly string[] = [], handed: ReadonlyMap<string, Given> = new Map(),
@@ -166,8 +167,10 @@ export function* fileInputs(
     const widgets = record(record(node).widgets);
     const inputs = record(record(node).inputs);
     const inner = node.type === 'subgraph' ? getInnerWorkflow(node) : null;
-    // A subgraph node's params are read only while it has no inputs.
-    const sources = !inner ? [widgets, params] : Object.keys(inputs).length ? [] : [params];
+    // Without inputs the engine takes the params for them, so they go before the
+    // widgets. A subgraph node's params are read only while it has no inputs.
+    const hasInputs = Object.keys(inputs).length > 0;
+    const sources = inner ? (hasInputs ? [] : [params]) : hasInputs ? [widgets, params] : [params, widgets];
     const given = (name: string): Given => {
       const key = `${node.id}:${name}`;
       if (linked.has(key)) return 'link';

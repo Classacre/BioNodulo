@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.workflow import cloud_files
 from bionodulo.workflow.cloud_files import files_the_cloud_lacks
 from bionodulo.workflow.validation import MAX_SUBGRAPH_DEPTH, preflight_facts
@@ -41,6 +42,21 @@ def test_every_case(case: dict[str, Any], builtin_registry: Any) -> None:
 
     assert found == case["expected"]
     assert case["workflow"] == before
+
+
+@pytest.mark.parametrize("inputs", [None, {}, {"name": "reads"}, {"file": "data/inputs.txt"}])
+@pytest.mark.parametrize("others", [("widgets",), ("params",), ("widgets", "params")], ids="+".join)
+def test_the_value_judged_is_the_one_the_engine_runs(
+    inputs: dict[str, str] | None, others: tuple[str, ...], builtin_registry: Any
+) -> None:
+    node: dict[str, Any] = {"id": "reads", "type": "input_file", **{key: {"file": f"data/{key}.txt"} for key in others}}
+    if inputs is not None:
+        node["inputs"] = inputs
+    runs = with_defaults(node, resolve_inputs(builtin_registry, "reads", node, {}, {}))
+
+    found = files_the_cloud_lacks({"nodes": [node], "edges": []}, builtin_registry)
+
+    assert [entry["path"] for entry in found] == [runs["file"]]
 
 
 @pytest.mark.parametrize("path", TEMPLATES, ids=[path.stem for path in TEMPLATES])

@@ -283,8 +283,10 @@ class _Step:
         """The value the input *name* gets, ``_UNKNOWN`` when a link brings it, ``_NOT_SET`` when nothing does.
 
         The engine's order: a link, what the subgraph around the step hands
-        in, the step's ``inputs``, its widgets, its params. A subgraph node
-        reads its params only when it has no ``inputs``.
+        in, the step's ``inputs``, then its widgets before its params. A step
+        without ``inputs`` has its params taken for them, so there the params
+        go before the widgets. A subgraph node reads no widgets, and its
+        params only when it has no ``inputs``.
         """
         if (self.node_id, name) in self.level.linked:
             return _UNKNOWN
@@ -295,9 +297,13 @@ class _Step:
             entry = inputs[name]
             raw = entry["value"] if isinstance(entry, dict) and "value" in entry else entry
             return _Given(raw, self.level.parameters)
-        is_subgraph = self.node_id in self.level.inner
-        for key in () if is_subgraph and inputs else ("params",) if is_subgraph else ("widgets", "params"):
-            values = _mapping(self.node.get(key))
+        sources: tuple[str, ...]
+        if self.node_id in self.level.inner:
+            sources = () if inputs else ("params",)
+        else:
+            sources = ("widgets", "params") if inputs else ("params", "widgets")
+        for source in sources:
+            values = _mapping(self.node.get(source))
             if name in values:
                 return _Given(values[name], self.level.parameters)
         return _NOT_SET
