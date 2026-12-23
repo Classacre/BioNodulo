@@ -20,7 +20,7 @@ import { normalizeWorkflow, stableJson, type OpenWorkflow } from '../workflow/op
 import { openedAs, sameContent } from '../workflow/roomSteps';
 
 /** The room's tab, for as long as it is the one on screen and in its room. */
-export interface RoomTab {
+interface RoomTab {
   /** The tab as last drawn, or null once it is another tab's turn or the room was left. */
   current: () => OpenWorkflow | null;
   update: (updater: (workflow: Workflow) => Workflow) => void;
