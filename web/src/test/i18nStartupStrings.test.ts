@@ -5,7 +5,9 @@
 // the surfaces that belong to the start-up path (application menu and its
 // submenus, Help, the rail's More menu, the command palette with every command,
 // Quick Add, the canvas menus) and fails on any key i18next cannot find or any
-// text that looks like a key. Then a part is loaded the way a surface loads it.
+// text that looks like a key. The palette and Quick Add draw their waiting
+// search boxes from those strings; the searches bring their own and are checked
+// once they are there. Then a part is loaded the way a surface loads it.
 import { createElement } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -13,6 +15,8 @@ import { buildMenuItems } from '../components/canvas/canvasMenus';
 import type { MenuItem } from '../components/ui/Menu';
 import { getCommandContext } from '../commands/context';
 import { commandDescription, commandTitle, executeCommand, listCommands } from '../commands/registry';
+import { openQuickAdd } from '../features/canvasInput/quickAdd';
+import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import i18n from '../i18n';
 import en from '../i18n/locales/en';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
@@ -22,6 +26,17 @@ vi.mock('../api/events', async importOriginal => ({
   connectEvents: vi.fn(),
   closeEvents: vi.fn(),
 }));
+
+// The searches of the palette and Quick Add stay on their way until they are let in.
+const searches = vi.hoisted(() => {
+  let arrive = () => {};
+  const file = new Promise<void>(resolve => { arrive = resolve; });
+  return { file, arrive };
+});
+vi.mock('../features/nodeSearch/nodeSearches', async importOriginal => {
+  await searches.file;
+  return importOriginal();
+});
 
 // A few real catalogue entries, so node rows, categories and ports are drawn.
 const catalog = Object.fromEntries(Object.entries(rawMetadata as Record<string, unknown>).slice(0, 40));
@@ -148,15 +163,17 @@ describe('the editor with only the start-up strings', () => {
 
     // The command palette, Quick Add and the canvas menu.
     await act(async () => { await executeCommand('commandPalette.open'); });
-    await screen.findByRole('dialog');
-    await settle();
-    expectNoKeys('command palette');
+    expect(await screen.findByRole('dialog')).toHaveAccessibleName(en.commandPalette.title);
+    expect(screen.getByRole('textbox', { name: en.commandPalette.searchLabel })).toHaveFocus();
+    expectNoKeys('command palette, waiting');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    await act(async () => { await executeCommand('canvas.quickAdd'); });
-    await settle();
-    expectNoKeys('Quick Add');
+    // The command opens nothing here: the canvas has no size in jsdom.
+    const quickAdd = () => act(() => openQuickAdd({ flow: { x: 0, y: 0 }, screen: { x: 40, y: 40 } }));
+    quickAdd();
+    expect(document.querySelector('.quick-add')).not.toBeNull();
+    expectNoKeys('Quick Add, waiting');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await settle();
 
@@ -190,6 +207,23 @@ describe('the editor with only the start-up strings', () => {
 
     // Nothing above loaded a surface part: the check ran on the start-up strings alone.
     expect(onlyStartUpStrings()).toEqual([]);
+
+    // The searches bring the strings only they show.
+    await act(async () => {
+      searches.arrive();
+      await loadNodeSearches();
+    });
+    await act(async () => { await executeCommand('commandPalette.open'); });
+    expect(await screen.findAllByRole('option')).not.toHaveLength(0);
+    fireEvent.change(screen.getByRole('textbox', { name: en.commandPalette.searchLabel }), { target: { value: Object.keys(catalog)[0] } });
+    await settle();
+    expectNoKeys('command palette');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    quickAdd();
+    expect(document.querySelector('.quick-add-footer')).not.toBeNull();
+    await settle();
+    expectNoKeys('Quick Add');
   }, 60_000);
 
   it('adds a surface part to its group when the surface loads, keeping the start-up strings of that group', async () => {

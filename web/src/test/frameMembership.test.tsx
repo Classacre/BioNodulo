@@ -2,7 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { getDefaultStore } from 'jotai';
 import { createRef, forwardRef, useImperativeHandle, useRef, useState, type RefObject } from 'react';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { executeCommand } from '../commands/registry';
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { clipboardText, resetClipboardMirror, serializeSelection } from '../components/canvas/clipboard';
@@ -10,6 +10,7 @@ import { settleFrames } from '../components/canvas/model/groups';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import { addNodesToActiveWorkflow, createNodeFromMeta, requestNodeSelection } from '../features/canvasInput/createNode';
 import { closeQuickAdd } from '../features/canvasInput/quickAdd';
+import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { setLanguage } from '../i18n';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
@@ -36,6 +37,9 @@ const at = (nodes: readonly WorkflowNode[], id: string) => nodes.find(node => no
 const moveTo = (nodes: readonly WorkflowNode[], id: string, x: number, y: number) =>
   nodes.map(node => (node.id === id ? { ...node, position: [x, y] as [number, number] } : node));
 const parents = (nodes: readonly WorkflowNode[]) => Object.fromEntries(nodes.filter(node => node.type !== 'group').map(node => [node.id, node.parentId ?? null]));
+
+// Quick Add's search loads on first use.
+beforeAll(() => loadNodeSearches());
 
 describe('the frame a moved or added node belongs to', () => {
   const g = frame('g', 0, 0, 600, 300);

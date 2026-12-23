@@ -18,6 +18,7 @@ import { boot } from './boot';
 import { isMcpApp } from './mcp/hostUtils';
 import { bootFailed, bootProgress } from './state/bootLoader';
 import ErrorBoundary from './components/layout/ErrorBoundary';
+import { loadNodeSearchesWhenIdle } from './features/nodeSearch/searchesOnFirstUse';
 import { logError } from './state/logging';
 import { installPreloadErrorReload } from './utils/chunkLoad';
 
@@ -75,5 +76,6 @@ if (mcpApp) {
     );
     preloadErrorReload.started();
     loadWebFonts();
+    loadNodeSearchesWhenIdle();
   }).catch(failBoot);
 }

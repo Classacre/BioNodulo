@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react';
 import { Provider } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandButton } from '../commands/CommandButton';
 import { setCommandContext } from '../commands/context';
 import { startKeybindingService } from '../commands/keybindingService';
@@ -8,6 +8,7 @@ import { registerCommands, type Command } from '../commands/registry';
 import type { WorkflowCanvasRef } from '../components/canvas/WorkflowCanvas';
 import LeftRail from '../components/layout/LeftRail';
 import { CommandPaletteHost } from '../components/ui/CommandPalette';
+import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import { COMMAND_GROUPS, closeCommandPalette, isCommandPaletteOpen, openCommandPalette } from '../state/commandPalette';
 import { setKeybinding } from '../state/keybindings';
 import { installTestCommands, type TestCommands, type TestContext } from './helpers/commands';
@@ -41,6 +42,9 @@ function canvasStub() {
 function command(id: string, extra: Partial<Command> = {}): Command {
   return { id, titleKey: 'common.close', group: COMMAND_GROUPS.Tools, run: vi.fn(), ...extra };
 }
+
+// The palette's body loads on first use.
+beforeAll(() => loadNodeSearches());
 
 describe('the keybinding service', () => {
   let commands: TestCommands | undefined;
