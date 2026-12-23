@@ -453,7 +453,7 @@ def test_subprocess_env_strips_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     """H2: sensitive vars are removed from the tool subprocess environment."""
     from bionodulo.execution.subprocess_runner import (
         _is_sensitive_env_name,
-        _sanitized_parent_env,
+        sanitized_parent_env,
     )
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
@@ -462,7 +462,7 @@ def test_subprocess_env_strips_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_x")
     monkeypatch.setenv("PATH", "/usr/bin")  # must survive
 
-    env = _sanitized_parent_env()
+    env = sanitized_parent_env()
     assert "OPENAI_API_KEY" not in env
     assert "AWS_SECRET_ACCESS_KEY" not in env
     assert "DATABASE_URL" not in env
