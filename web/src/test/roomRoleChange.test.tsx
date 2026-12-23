@@ -166,9 +166,14 @@ describe('a connection to a room and the role of this person', () => {
   const VIEWER: RoomRoleNow = { canWrite: false, lowered: false };
 
   async function openRoom(askRole: AskRole | undefined = ask) {
-    const hook = renderHook(() => useCollab('room-1', user, docs, 'guest-1', askRole));
+    const seen: Array<{ connected: boolean; connecting: boolean }> = [];
+    const hook = renderHook(() => {
+      const state = useCollab('room-1', user, docs, 'guest-1', askRole);
+      seen.push(state);
+      return state;
+    });
     await waitFor(() => expect(hook.result.current.room).not.toBeNull());
-    return { ...hook, provider: sockets.FakeProvider.opened.at(-1)! };
+    return { ...hook, provider: sockets.FakeProvider.opened.at(-1)!, seen };
   }
   const answers = (role: RoomRoleNow | null, connection = questions.length - 1) => act(async () => { questions[connection].resolve(role); });
   const delivery = () => docs.get('room-1')!.delivery;
@@ -210,6 +215,11 @@ describe('a connection to a room and the role of this person', () => {
     expect(result.current.synced).toBe(false);
     act(() => { provider.ws!.receive(0, 0, 1, 0); provider.answer(); });
     expect(result.current.synced).toBe(true);
+    // What the connection before brought does not count for the next one.
+    act(() => provider.fail());
+    act(() => provider.open());
+    await answers(EDITOR);
+    expect(result.current.synced).toBe(false);
   });
 
   it('is synced at once where there is nothing to ask', async () => {
@@ -292,13 +302,17 @@ describe('a connection to a room and the role of this person', () => {
     ['keeps the document when the room has everything in it', false],
     ['opens the room anew when the document holds something the room is not known to have', true],
   ])('that was lowered %s', async (_case, unsent) => {
-    const { result, provider } = await openRoom();
+    const { result, provider, seen } = await openRoom();
     act(() => connect(provider));
     await answers(EDITOR);
     act(() => provider.fail());
     if (unsent) write(provider.doc, 'offline');
     act(() => connect(provider, undefined, false));
+    seen.length = 0;
     await answers({ canWrite: false, lowered: true });
+    // In no render is the room neither open nor on its way, which the badge shows as an error.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(state => state.connected || state.connecting)).toBe(true);
 
     expect(provider.doc.isDestroyed).toBe(unsent);
     expect(result.current.error).toBeNull();

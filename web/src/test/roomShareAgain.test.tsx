@@ -14,6 +14,7 @@ import { workflowDocuments } from '../features/workflow/documents';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import { collabRequestsAtom, collabRoom, collabSessionAtom, dismissCollab, IDLE_COLLAB_SESSION } from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import type { Workflow } from '../types';
 import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
 import { reportConnection, resetConnection, sessionDocs } from './helpers/roomConnection';
@@ -230,6 +231,25 @@ describe('a host who shares a workflow again, alone in its room', () => {
     view.unmount();
   });
 
+  it('who takes the session\'s version is told nothing more: they chose it themselves', async () => {
+    dismissAllNotifications();
+    const server = roomOf(shared());
+    const { api, view, doc } = await firstSession(server);
+    addNode(api, 'mine');
+    syncTo(doc, server);
+    endOnTheOtherTab(api);
+    guestAdds(server);
+    const again = shareAgain(api, server);
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    act(() => api.current.updateWorkflow(0, { name: 'Shared, renamed' }));
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, 'theirs'); });
+
+    expect(await outcome(api, again, server)).toEqual({ asked: [], tab: ['a', 'guest', 'mine'], room: ['a', 'guest', 'mine'], bound: true });
+    expect(api.current.workflows.map(tab => tab.name)).toEqual(['Shared', 'Other', 'Shared, renamed (my copy)']);
+    expect(getNotificationsSnapshot()).toEqual([]);
+    view.unmount();
+  });
+
   it('puts a workflow this browser never shared into an old room nobody is in, as before', async () => {
     localStorage.setItem('bionodulo.local.workflows', JSON.stringify({ workflows: [shared()], activeIndex: 0 }));
     const { api, view } = startEditor();
@@ -250,7 +270,7 @@ describe('what this browser remembers of a room', () => {
     return docs;
   }
   /** The host's tab meets the room, alone. */
-  async function join(docs: RoomDocs, server: Y.Doc, tab: TabRef) {
+  async function join(docs: RoomDocs, server: Y.Doc, tab: TabRef, meanwhile?: { others: number; edit: () => void }) {
     const asked: RoomQuestion[] = [];
     const entry = docs.entry('wf', () => arrived(server));
     entry.sync = new RoomSync(entry.doc, 'wf', roomHost(tab, {
@@ -258,9 +278,13 @@ describe('what this browser remembers of a room', () => {
       leftUnconfirmed: () => docs.leftUnconfirmed('wf'),
       noteMatched: (content, confirmed) => docs.noteMatched('wf', content, confirmed),
       delivered: () => entry.delivery.settled,
+      countOthers: () => meanwhile?.others ?? 0,
       ask: async question => { asked.push(question); return null; },
     }));
-    entry.sync.start(true);
+    // What is done while the room is on its way.
+    entry.sync.start(false);
+    meanwhile?.edit();
+    entry.sync.markSynced();
     await Promise.resolve();
     syncTo(entry.doc, server);
     return { asked, room: ids(roomNodes(server)) };
@@ -275,6 +299,18 @@ describe('what this browser remembers of a room', () => {
     tab.current = holding('a', 'mine');
 
     expect(await join(openWindow(), server, tab)).toEqual({ asked: [{ kind: 'session', workflowName: 'Shared' }], room: ['a', 'guest'] });
+  });
+
+  it('counts as shared once the room is seen to hold what was left unconfirmed: a later edit is applied onto it, with others there too', async () => {
+    const server = roomOf(holding('a', 'mine'));
+    const docs = openWindow();
+    const tab: TabRef = { current: holding('a', 'mine') };
+    await join(docs, server, tab);
+    docs.dropAll();
+    docs.noteMatched('wf', docs.matchedContent('wf')!, false);
+
+    const edit = () => { tab.current = holding('a', 'mine', 'typed'); };
+    expect(await join(openWindow(), server, tab, { others: 1, edit })).toEqual({ asked: [], room: ['a', 'mine', 'typed'] });
   });
 
   it('is kept by a second window that was open all the time', async () => {
@@ -331,9 +367,11 @@ describe('what this browser remembers of a room', () => {
 
   it('goes on in memory when the browser refuses to store it', () => {
     const docs = openWindow();
+    // What is stored already is older than what this page knows from then on.
+    docs.noteMatched('wf', 'agreed');
     const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
     docs.noteMatched('wf', 'left', false);
     refuse.mockRestore();
-    expect(docs.leftUnconfirmed('wf')).toBe('left');
+    expect([docs.matchedContent('wf'), docs.leftUnconfirmed('wf')]).toEqual([undefined, 'left']);
   });
 });

@@ -354,11 +354,9 @@ function CollabLayer({
     if (!room) return;
     const entry = docs.entry(room.workflowId, () => room.doc);
     if (entry.doc !== room.doc || entry.sync) return;
-    const host = hostOf(room.workflowId);
-    const { delivery } = entry;
-    // Until a connection says otherwise.
-    if (!host.canWrite()) delivery.accepted = false;
-    entry.sync = new RoomSync(room.doc, room.workflowId, { ...host, delivered: () => delivery.settled });
+    entry.sync = new RoomSync(room.doc, room.workflowId, {
+      ...hostOf(room.workflowId), delivered: () => entry.delivery.settled,
+    });
     entry.sync.start(syncedRef.current);
   }, [docs, hostOf, room]);
   useEffect(() => {
