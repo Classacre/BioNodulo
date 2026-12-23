@@ -304,8 +304,14 @@ def prepare_release(
         _git(runner, web, "fetch", "origin", "master")
         validated_master = _git(runner, web, "rev-parse", "origin/master")
         if web_sha != validated_master:
-            ancestry = runner(["git", "-C", web.as_posix(), "merge-base", "--is-ancestor", validated_master, web_sha])
-            if ancestry.returncode != 0:
+            is_ancestor = ["git", "-C", web.as_posix(), "merge-base", "--is-ancestor"]
+            if runner([*is_ancestor, web_sha, validated_master]).returncode == 0:
+                # The usual cause is a prepared ref left set after its release.
+                raise ReleaseError(
+                    "Website master already contains this prepared ref and is ahead of it (every release adds a commit"
+                    " to master); clear CLOUD_SYNC_WEBSITE_REF or set it to a newer green website commit"
+                )
+            if runner([*is_ancestor, validated_master, web_sha]).returncode != 0:
                 raise ReleaseError("Prepared website SHA must be at or ahead of current master")
 
     version = _version(app / APP_PACKAGE)

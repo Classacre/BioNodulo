@@ -6,6 +6,10 @@
 # Called by green CI on main, or manually with exact app and website commits.
 # CI may pass CLOUD_SYNC_WEBSITE_REF for a prepared website release; when set,
 # it must be green and at or ahead of master; a version match never skips work.
+# The variable serves ONE release: every release adds a commit to master, which
+# leaves the prepared ref behind it. Clear the variable after the release, or
+# set it to a newer green website commit; until then every later push to app
+# main stops in prepare-release, before anything is built.
 # Set CLOUD_SYNC_PREPARED_ONLY=true before a coordinated release to reject the
 # default website bump until the prepared ref is supplied.
 #

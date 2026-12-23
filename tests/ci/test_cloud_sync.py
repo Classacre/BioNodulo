@@ -137,7 +137,8 @@ class FakeRunner:
         if command == ["rev-parse", "origin/master"]:
             return (self.fetched_master or self.master) + "\n"
         if command[:2] == ["merge-base", "--is-ancestor"]:
-            return (0 if self.ancestor else 1), ""
+            # ancestor: master is behind the checked-out website commit; else the two diverged.
+            return (0 if self.ancestor and command[2] == (self.fetched_master or self.master) else 1), ""
         if command[0] == "config":
             return ""
         if command[0] == "add":
@@ -730,6 +731,41 @@ def test_a_release_over_a_recorded_pin_pushes_the_manifest_with_the_bump(real_re
         < fake.events.index(f"commit Release application {app_sha[:8]}")
         < fake.events.index("push")
     )
+
+
+def test_a_prepared_ref_serves_one_release(real_repos: Path, tmp_path: Path) -> None:
+    """CLOUD_SYNC_WEBSITE_REF left set after its release stops the next push to app main, and says why."""
+    workspace = real_repos
+    app, web, origin = workspace / cs.APP_DIR, workspace / cs.WEB_DIR, tmp_path / "website.git"
+    identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+    package = json.loads((web / cs.SITE_PACKAGE).read_text(encoding="utf-8"))
+    _write_json(web / cs.SITE_PACKAGE, {**package, "version": "0.3.0"})
+    _git(*identity, "commit", "-q", "-am", "prepared website release", cwd=web)
+    fake = RealGitRunner(workspace)
+    prepared = fake.head("web")
+
+    rel = _prepare(fake, website_ref=prepared)
+    assert rel["web_sha"] == prepared
+    images = _release(fake, app_sha=rel["app_sha"], website_sha=prepared)
+    cs.deploy(
+        fake,
+        workspace,
+        repository=REPO,
+        app_sha=rel["app_sha"],
+        release_sha=images["release_sha"],
+        expected_master=rel["master_sha"],
+    )
+    assert _git("rev-parse", "master", cwd=origin) == images["release_sha"] != prepared
+
+    # The next push to app main: a fresh checkout of the same prepared ref.
+    _git(*identity, "commit", "-q", "--allow-empty", "-m", "next app commit", cwd=app)
+    _git("checkout", "-q", "--detach", prepared, cwd=web)
+    fake.events.clear()
+    with pytest.raises(cs.ReleaseError, match="master already contains this prepared ref.*CLOUD_SYNC_WEBSITE_REF"):
+        _prepare(fake, website_ref=prepared)
+    assert fake.events == []
+    assert fake.head("web") == prepared
+    assert _git("rev-parse", "master", cwd=origin) == images["release_sha"]
 
 
 def test_a_release_whose_website_master_moved_pushes_nothing(real_repos: Path, tmp_path: Path) -> None:

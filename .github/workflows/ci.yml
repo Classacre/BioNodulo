@@ -385,6 +385,8 @@ jobs:
   # Cloud production follows the exact main commit only after all release
   # checks pass. A prepared website SHA can be supplied as a repository
   # variable before merging main; the cloud workflow validates its own CI.
+  # CLOUD_SYNC_WEBSITE_REF serves one release: clear it afterwards or set it to
+  # a newer green website commit, or this job fails on every later push.
   cloud-sync:
     needs: [ci-gate]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
