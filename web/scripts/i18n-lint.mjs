@@ -36,6 +36,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startedDirectly } from './started-directly.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -412,6 +413,6 @@ function main() {
   return 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (startedDirectly(import.meta.url)) {
   process.exitCode = main();
 }

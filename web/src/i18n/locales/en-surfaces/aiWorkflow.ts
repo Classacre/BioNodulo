@@ -78,6 +78,15 @@ export default addSurfaceStrings({
       previewJson: 'Preview JSON',
       applySuccess: 'Workflow applied successfully! Let me know if you need any adjustments.',
     },
+    sharedApply: {
+      overlapTitle: 'Changed since you asked',
+      overlapMessage: 'Some parts of the workflow this proposal changes were also changed in the shared session since you asked the assistant. Everything else is combined.',
+      keepTheirs: 'Keep their changes',
+      useProposal: "Use the assistant's version",
+      replaceTitle: 'Replace the shared workflow?',
+      replaceMessage: 'This proposal does not say which version of the workflow it was made from, so it cannot be combined with what the others in the session did since. Applying it replaces the whole workflow for everyone.',
+      replace: 'Replace for everyone',
+    },
     runProposal: {
       title: 'Proposed run: {{name}}',
       titleRerun: 'Proposed re-run: {{name}}',

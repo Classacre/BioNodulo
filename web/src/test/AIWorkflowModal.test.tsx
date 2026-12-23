@@ -137,6 +137,8 @@ describe('AIWorkflowModal i18n', () => {
     const { RightDock } = await import('../components/layout/EditorShell');
     const { rightDockAtom } = await import('../features/layout/dockLayout');
     const { closeRightDock, openRightDock } = await import('../features/layout/layoutActions');
+    // The dock loads the assistant when it is first opened; how long that takes is not what this is about.
+    await import('../components/modals/AIWorkflowModal');
     type DockProps = Parameters<typeof RightDock>[0];
     const store = getDefaultStore();
     onTestFinished(() => closeRightDock('ai'));
@@ -462,7 +464,8 @@ describe('AIWorkflowModal i18n', () => {
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Apply Changes' }));
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: 'MEMBER_CONVERSATION proposal' }));
+    // A proposal saved before the chat kept what it was made from says so by naming nothing.
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: 'MEMBER_CONVERSATION proposal' }), undefined);
     // The step keeps its workflow when the chat is saved again.
     await act(async () => { window.dispatchEvent(new Event('pagehide')); });
     const saved = JSON.parse(localStorage.getItem('bionodulo-ai-sessions.cloud.user-a.team-a')!);
@@ -488,7 +491,90 @@ describe('AIWorkflowModal i18n', () => {
     view.rerender(modal(workflow({ id: 'own-a', name: 'Workflow A' })));
     fireEvent.click(screen.getByRole('button', { name: 'Apply Changes' }));
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: 'own-a', nodes: [expect.objectContaining({ id: 'trim' })] }));
+    expect(apply).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'own-a', nodes: [expect.objectContaining({ id: 'trim' })] }), expect.objectContaining({ name: 'Workflow A' }),
+    );
+  });
+
+  it('hands Apply the workflow the proposal was made from, also when the open workflow has changed since', async () => {
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const nodes: Workflow['nodes'] = [
+      { id: 'a', type: 'fastqc', position: [0, 0], params: { x: 1 }, node_info: { display_name: 'FastQC' } as Workflow['nodes'][number]['node_info'] },
+      { id: 'b', type: 'multiqc', position: [0, 200], params: {} },
+    ];
+    const edges: Workflow['edges'] = [{ id: 'e1', from: { node: 'a', output: 'out' }, to: { node: 'b', input: 'in' } }];
+    const parameters = [{ name: 'threads', type: 'INT', value: 4 }];
+    vi.mocked(apiPost).mockResolvedValueOnce({
+      steps: [{ type: 'propose_changes', content: '', workflow: { name: 'Shared', nodes: [{ ...nodes[0], params: { x: 9 } }, nodes[1]], edges } }],
+    });
+    const apply = vi.fn();
+    const modal = (wf: Workflow) => <AIWorkflowModal workflow={wf} onClose={() => undefined} onApplyWorkflow={apply} />;
+    const sent = { ...workflow({ id: 'own-a', name: 'Shared', nodes, edges }), parameters };
+    const view = render(modal(sent));
+    fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'Set x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByRole('button', { name: 'Apply Changes' });
+    view.rerender(modal({ ...sent, nodes: [...nodes, { id: 'later', type: 'fastqc', position: [9, 9], params: {} }] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Changes' }));
+
+    expect(apply).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ nodes: [expect.objectContaining({ id: 'a', params: { x: 9 } }), expect.objectContaining({ id: 'b' })] }),
+      {
+        name: 'Shared', edges, parameters, comments: undefined,
+        // Without the catalogue entries: nothing compares them.
+        nodes: [{ id: 'a', type: 'fastqc', position: [0, 0], params: { x: 1 } }, nodes[1]],
+      },
+    );
+  });
+
+  it('says that a proposal was applied only once it was, and asks one thing at a time', async () => {
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    localStorage.setItem('bionodulo-ai-sessions', JSON.stringify([{
+      id: 'session-1', name: 'Earlier proposal', createdAt: Date.now(), turns: [{
+        role: 'assistant', steps: [{ type: 'propose_changes', content: '', workflow: workflow({ name: 'Earlier draft' }) }],
+      }],
+    }]));
+    const answers: Array<(applied: boolean) => void> = [];
+    const apply = vi.fn(() => new Promise<boolean>(resolve => { answers.push(resolve); }));
+    render(<AIWorkflowModal workflow={workflow()} onClose={() => undefined} onApplyWorkflow={apply} />);
+    const button = screen.getByRole('button', { name: 'Apply Changes' });
+    const applied = 'Workflow applied successfully! Let me know if you need any adjustments.';
+
+    // A shared session asked first, and the person closed the question.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(apply).toHaveBeenCalledTimes(1);
+    await act(async () => { answers[0](false); });
+    expect(screen.queryByText(applied)).not.toBeInTheDocument();
+
+    fireEvent.click(button);
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(applied)).not.toBeInTheDocument();
+    await act(async () => { answers[1](true); });
+    expect(screen.getByText(applied)).toBeInTheDocument();
+  });
+
+  it('saves what a proposal was made from with it, and drops only that when it is too large', async () => {
+    const { default: AIWorkflowModal } = await import('../components/modals/AIWorkflowModal');
+    const proposal = { type: 'propose_changes', content: '', description: 'Trims the reads', workflow: { nodes: [{ id: 'trim', type: 'fastp', position: [0, 0], params: {} }], edges: [] } };
+    const savedSteps = async (text: string) => {
+      localStorage.clear();
+      vi.mocked(apiPost).mockResolvedValueOnce({ steps: [proposal] });
+      const nodes: Workflow['nodes'] = [{ id: 'note', type: 'note', position: [0, 0], params: { text } }];
+      const view = render(<AIWorkflowModal workflow={workflow({ id: 'own-a', name: 'Shared', nodes })} onClose={() => undefined} onApplyWorkflow={() => undefined} />);
+      fireEvent.change(screen.getByPlaceholderText('Ask about workflows...'), { target: { value: 'Add trimming' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await screen.findByRole('button', { name: 'Apply Changes' });
+      await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+      view.unmount();
+      const sessions = JSON.parse(localStorage.getItem('bionodulo-ai-sessions')!) as Array<{ turns: Array<{ steps?: Array<Record<string, unknown>> }> }>;
+      return sessions[0].turns.at(-1)!.steps!.filter(step => step.type === 'propose_changes');
+    };
+    const [small] = await savedSteps('short');
+    expect(small.madeFrom).toMatchObject({ name: 'Shared', nodes: [{ id: 'note', params: { text: 'short' } }] });
+    const [large] = await savedSteps('x'.repeat(20_001));
+    expect(large.madeFrom).toBeUndefined();
+    expect(large.workflow).toMatchObject({ nodes: [{ id: 'trim' }] });
   });
 
   it('renders shell and session chrome from the active locale', async () => {
@@ -696,7 +782,7 @@ describe('AIWorkflowModal i18n', () => {
 
     fireEvent.click(applyButton);
 
-    expect(onApplyWorkflow).toHaveBeenCalledWith(expect.objectContaining({ name: 'Suggested' }));
+    expect(onApplyWorkflow).toHaveBeenCalledWith(expect.objectContaining({ name: 'Suggested' }), undefined);
     expect(await screen.findByText('Flujo de trabajo aplicado correctamente. Dime si necesitas algún ajuste.')).toBeInTheDocument();
     expect(screen.queryByText('Workflow aplicado correctamente. Dime si necesitas algun ajuste.')).not.toBeInTheDocument();
   });
@@ -748,8 +834,8 @@ describe('AIWorkflowModal i18n', () => {
       description: 'Current tab description',
       nodes: [expect.objectContaining({ id: 'new-node', type: 'multiqc' })],
       edges: [],
-    }));
-    expect(onApplyWorkflow).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'Untitled' }));
+    }), expect.anything());
+    expect(onApplyWorkflow).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'Untitled' }), expect.anything());
   });
 
   it('applies the active locale untitled fallback when no workflow name is available', async () => {
@@ -784,8 +870,8 @@ describe('AIWorkflowModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Aplicar cambios' }));
 
-    expect(onApplyWorkflow).toHaveBeenCalledWith(expect.objectContaining({ name: 'Sin título' }));
-    expect(onApplyWorkflow).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'Untitled' }));
+    expect(onApplyWorkflow).toHaveBeenCalledWith(expect.objectContaining({ name: 'Sin título' }), expect.anything());
+    expect(onApplyWorkflow).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'Untitled' }), expect.anything());
   });
 
   it('keeps explicit proposed workflow metadata from the AI response', async () => {
@@ -829,7 +915,7 @@ describe('AIWorkflowModal i18n', () => {
       app: 'External Builder',
       name: 'AI Renamed Workflow',
       description: 'AI generated metadata',
-    }));
+    }), expect.anything());
   });
 
   it('renders sending controls from the active locale', async () => {

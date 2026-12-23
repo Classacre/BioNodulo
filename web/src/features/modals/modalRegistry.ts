@@ -9,6 +9,7 @@ import { lazy } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import type { NodeMetadata } from '../../types';
 import type { MissingToolsChoice } from '../issues/MissingToolsDialog';
+import type { ImportDraft } from '../workflow/readWorkflowFile';
 
 export const MODALS = {
   export: { component: lazy(() => import('../../components/modals/ExportModal')) },
@@ -35,6 +36,8 @@ export type ModalId = keyof typeof MODALS;
 export interface ModalArgs {
   /** The nodes to edit together: the selection when the dialog opened. */
   bulkParams: { nodeIds: readonly string[] };
+  /** What a dropped file put into the dialog; the dialog is empty when left out. */
+  import: ImportDraft | undefined;
   /** The two runs the comparison opens on; the newest comparable runs when left out. */
   outputDiff: { leftRunId?: string; rightRunId?: string };
   /** How the Atlas adds a node; it shows the shell's catalogue. */
@@ -55,8 +58,13 @@ const store = getDefaultStore();
 /** The modal that is open, if any. */
 export const activeModalAtom = atom<OpenModal | null>(null);
 
+// An argument that may be undefined may also be left out.
+type OpenArgs<Id extends ModalId> = Id extends keyof ModalArgs
+  ? undefined extends ModalArgs[Id] ? [ModalArgs[Id]?] : [ModalArgs[Id]]
+  : [];
+
 /** Opens a modal; the ones listed in ModalArgs take their arguments here. */
-export function openModal<Id extends ModalId>(id: Id, ...args: Id extends keyof ModalArgs ? [ModalArgs[Id]] : []): void {
+export function openModal<Id extends ModalId>(id: Id, ...args: OpenArgs<Id>): void {
   store.set(activeModalAtom, { id, args: args[0] } as OpenModal);
 }
 

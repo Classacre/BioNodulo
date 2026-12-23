@@ -585,15 +585,6 @@ const en = {
     booleanLabelTrue: 'True',
     booleanLabelFalse: 'False',
   },
-  workspace: {
-    pastedFileAdded: 'Pasted file added',
-    fileDropped: 'File dropped',
-    missingInputFileForPaste: 'No input_file node registered; cannot wire pasted file',
-    couldNotUploadPastedFile: 'Could not upload pasted file',
-    uploadResponseMissingPath: 'Upload response missing path',
-    missingInputFileForDrop: 'No input_file node registered; cannot create node for dropped file',
-    fileTypeFallback: 'file',
-  },
   snippets: {
     savePromptTitle: 'Save selection as snippet',
     emptyLibrary: 'No snippets yet - select nodes and run "Save selection as snippet"',
@@ -946,12 +937,6 @@ const en = {
     },
     nodeLogs: {
       title: 'Node logs',
-      count_one: '{{count}} line',
-      count_other: '{{count}} lines',
-      empty: 'No logs for this node yet. Run the workflow to produce output.',
-      outputs: 'Outputs',
-      earlierRuns_one: '{{count}} earlier run',
-      earlierRuns_other: '{{count}} earlier runs',
     },
     menu: {
       run: 'Run node',
@@ -1087,19 +1072,6 @@ const en = {
     file: {
       browse: 'Browse',
       browseFor: 'Browse for {{label}}',
-      pickFileTitle: 'Choose a file',
-      pickFolderTitle: 'Choose a folder',
-      chooseFolder: 'Use this folder',
-      up: 'Up one folder',
-      cloudUploads: 'Uploaded files',
-      cloudListCut: 'Your team has more files than this list shows ({{count}} shown).',
-      filter: 'Filter',
-      listLabel: 'Files',
-      listFailed: 'Could not list the files.',
-      noMatch: 'No file matches the filter.',
-      empty: 'This folder is empty.',
-      firstShown_one: 'The first {{shown}} of {{count}} are shown. Type in the filter to narrow the list.',
-      firstShown_other: 'The first {{shown}} of {{count}} are shown. Type in the filter to narrow the list.',
     },
   },
   errors: {

@@ -1,7 +1,7 @@
 import '../../styles/ux/first-run.css';
 import { useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import { resolveBrowserStorageScope } from '../../utils/browserStorageScope';
@@ -18,6 +18,12 @@ import '../../i18n/locales/en-surfaces/gettingStarted';
 interface GettingStartedModalProps {
   onClose: () => void;
   onOpenRecent?: (entry: RecentWorkflow) => void;
+}
+
+/** A sentence whose key the locale files mark with <kbd>...</kbd>; one without the mark is shown as it is. */
+function KeySentence({ text }: { text: string }) {
+  const [before, key, after] = text.split(/<\/?kbd>/);
+  return <>{before}{key !== undefined && <kbd>{key}</kbd>}{after}</>;
 }
 
 /**
@@ -81,7 +87,7 @@ export default function GettingStartedModal({ onClose, onOpenRecent }: GettingSt
           <li>{t('gettingStarted.quickStart.connect')}</li>
           <li>
             {runShortcut
-              ? <Trans i18nKey="gettingStarted.quickStart.run" values={{ key: runShortcut }} components={{ kbd: <kbd /> }} />
+              ? <KeySentence text={t('gettingStarted.quickStart.run', { key: runShortcut })} />
               : t('gettingStarted.quickStart.runButton')}
           </li>
         </ol>

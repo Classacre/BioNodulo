@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import type { Comment } from '../../collab/types';
 import { markThreadRead, threadHasUnread } from '../../collab/commentReads';
 import { NODE_WIDTH } from '../../utils/nodeLayout';
-import { useNodeScreenBox } from './NodeLogsPopover';
+import { useNodeScreenBox } from './nodeScreenBox';
 import { popoverPosition, type PopoverAnchor, type PopoverSize } from './popoverPlacement';
 
 /** The comment popover: its width, the tallest it grows, and the smallest worth showing beside a node. */

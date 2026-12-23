@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Workflow } from '../../types';
 import { alertDialog, toast } from '../ui';
-import { extractWorkflowFromPng } from '../../utils/pngMetadata';
+import {
+  asWorkflow, importFormatOf, isPngFile, readText, workflowInPng, type ImportDraft, type ImportFormat,
+} from '../../features/workflow/readWorkflowFile';
 import { apiPost, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
@@ -11,9 +13,9 @@ import '../../i18n/locales/en-surfaces/importModal';
 interface ImportModalProps {
   onImport: (workflow: Workflow) => void;
   onClose: () => void;
+  /** The format and text the dialog opens with; empty when left out. */
+  draft?: ImportDraft;
 }
-
-type ImportFormat = 'json' | 'snakemake' | 'nextflow' | 'cwl' | 'galaxy';
 
 const FORMATS: { id: ImportFormat; labelKey: string; placeholderKey: string }[] = [
   {
@@ -43,25 +45,6 @@ const FORMATS: { id: ImportFormat; labelKey: string; placeholderKey: string }[] 
   },
 ];
 
-function asWorkflow(value: unknown): Workflow | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const candidate = value as Record<string, unknown>;
-  if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
-  if (!candidate.nodes.every(node => node && typeof node === 'object'
-    && typeof node.id === 'string' && typeof node.type === 'string')) return null;
-  const ids = new Set(candidate.nodes.map(node => node.id as string));
-  if (ids.size !== candidate.nodes.length) return null;
-  if (!candidate.edges.every(edge => {
-    if (!edge || typeof edge !== 'object') return false;
-    const from = edge.from;
-    const to = edge.to;
-    return from && typeof from === 'object' && typeof from.node === 'string'
-      && to && typeof to === 'object' && typeof to.node === 'string'
-      && ids.has(from.node) && ids.has(to.node);
-  })) return null;
-  return candidate as unknown as Workflow;
-}
-
 function parseWorkflowJson(source: string): Workflow | null {
   try { return asWorkflow(JSON.parse(source) as unknown); } catch { return null; }
 }
@@ -72,10 +55,10 @@ function converterErrorMessage(error: unknown): string | null {
   return typeof detail === 'string' && detail.trim() ? detail : null;
 }
 
-export default function ImportModal({ onImport, onClose }: ImportModalProps) {
+export default function ImportModal({ onImport, onClose, draft }: ImportModalProps) {
   const { t } = useTranslation();
-  const [format, setFormat] = useState<ImportFormat>('json');
-  const [source, setSource] = useState('');
+  const [format, setFormat] = useState<ImportFormat>(draft?.format ?? 'json');
+  const [source, setSource] = useState(draft?.source ?? '');
   const [parsing, setParsing] = useState(false);
 
   const parse = async () => {
@@ -171,10 +154,9 @@ export default function ImportModal({ onImport, onClose }: ImportModalProps) {
           onChange={async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
-            if (file.type === 'image/png' || file.name.toLowerCase().endsWith('.png')) {
+            if (isPngFile(file)) {
               try {
-                const buffer = await file.arrayBuffer();
-                const workflow = asWorkflow(extractWorkflowFromPng(new Uint8Array(buffer)));
+                const workflow = await workflowInPng(file);
                 if (workflow) {
                   onImport(workflow);
                   onClose();
@@ -193,16 +175,9 @@ export default function ImportModal({ onImport, onClose }: ImportModalProps) {
               }
               return;
             }
-            const lowerName = file.name.toLowerCase();
-            const extension = lowerName.split('.').pop();
-            const formatForExtension: Record<string, ImportFormat> = {
-              json: 'json', smk: 'snakemake', nf: 'nextflow', cwl: 'cwl', ga: 'galaxy',
-            };
-            if (lowerName.endsWith('.cwl-bundle.json')) setFormat('cwl');
-            else if (extension && formatForExtension[extension]) setFormat(formatForExtension[extension]);
-            const reader = new FileReader();
-            reader.onload = () => setSource(reader.result as string);
-            reader.readAsText(file);
+            const named = importFormatOf(file.name);
+            if (named) setFormat(named);
+            readText(file).then(setSource, err => logError('importModal.textRead', err));
           }}
         />
       </label>

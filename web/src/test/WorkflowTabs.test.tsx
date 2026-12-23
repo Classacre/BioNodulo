@@ -149,6 +149,35 @@ describe('WorkflowTabs for the keyboard', () => {
   });
 });
 
+describe('dragging over the tabs', () => {
+  const dataTransfer = () => ({ effectAllowed: 'all', dropEffect: 'none', setDragImage: vi.fn(), types: [] as string[] });
+
+  it('reorders with a tab of the strip', () => {
+    const onReorder = vi.fn();
+    render(<WorkflowTabs tabs={[tab('a', 'Alpha'), tab('b', 'Beta')]} active={0} onChange={vi.fn()} onClose={vi.fn()} onCloseMany={vi.fn()} onAdd={vi.fn()} onReorder={onReorder} />);
+    const [alpha, beta] = ['Alpha', 'Beta'].map(name => screen.getByText(name).closest('.wf-tab')!);
+    fireEvent.dragStart(alpha, { dataTransfer: dataTransfer() });
+    // false: the event was taken.
+    expect(fireEvent.dragOver(alpha, { dataTransfer: dataTransfer() })).toBe(false);
+    expect(fireEvent.dragOver(beta, { dataTransfer: dataTransfer() })).toBe(false);
+    expect(beta).toHaveClass('drag-over');
+    expect(fireEvent.drop(beta, { dataTransfer: dataTransfer() })).toBe(false);
+    expect(onReorder).toHaveBeenCalledExactlyOnceWith(0, 1);
+    expect(beta).not.toHaveClass('drag-over');
+  });
+
+  it('takes nothing else, such as a file from the desktop', () => {
+    const onReorder = vi.fn();
+    render(<WorkflowTabs tabs={[tab('a', 'Alpha'), tab('b', 'Beta')]} active={0} onChange={vi.fn()} onClose={vi.fn()} onCloseMany={vi.fn()} onAdd={vi.fn()} onReorder={onReorder} />);
+    const beta = screen.getByText('Beta').closest('.wf-tab')!;
+    const file = { ...dataTransfer(), types: ['Files'] };
+    expect(fireEvent.dragOver(beta, { dataTransfer: file })).toBe(true);
+    expect(beta).not.toHaveClass('drag-over');
+    expect(fireEvent.drop(beta, { dataTransfer: file })).toBe(true);
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+});
+
 describe('WorkflowTabs save marks', () => {
   it('marks only a tab whose work needs the person, and says why', () => {
     renderTabs([

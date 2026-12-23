@@ -1,11 +1,12 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import '../../i18n';
 import Icon from './Icon';
 import { Dialog } from './Dialog';
 import { useCommandContext, type CommandContext } from '../../commands/context';
+import { useFuzzyMatcher, useKeptEnter } from '../../features/nodeSearch/fuzzyMatcher';
 import { MATCH_STAGE, nameMatchStage } from '../../features/nodeSearch/searchNodes';
 import {
   runPaletteRow,
@@ -202,12 +203,30 @@ function CommandPaletteBody() {
     () => (scoped ? [] : buildCommandRows(commands, ctx, bindings, t)),
     [scoped, commands, ctx, bindings, t],
   );
+  const matcher = useFuzzyMatcher();
   const groups = useMemo(
     () => buildGroups(commandRows, providers, deferredQuery, ctx, t),
-    [commandRows, providers, deferredQuery, ctx, t],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- searched again once the typo matcher has arrived
+    [commandRows, providers, deferredQuery, ctx, t, matcher],
   );
   const visibleItems = useMemo(() => groups.flatMap(group => group.items), [groups]);
   const active = actionableIndex(visibleItems, activeIndex);
+
+  // The palette's rows move down when typo matches arrive; a highlight the
+  // person moved in this list goes with its row.
+  const movedIn = useRef<string | null>(null);
+  const highlighted = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (movedIn.current !== deferredQuery) return;
+    const at = visibleItems.findIndex(item => item.key === highlighted.current);
+    if (at >= 0) setActiveIndex(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the typo matcher arrives
+  }, [matcher]);
+  useLayoutEffect(() => { highlighted.current = visibleItems[active]?.key; });
+  const highlight = (index: number) => {
+    movedIn.current = deferredQuery;
+    setActiveIndex(index);
+  };
 
   useEffect(() => {
     setActiveIndex(index => Math.min(index, Math.max(0, visibleItems.length - 1)));
@@ -225,7 +244,7 @@ function CommandPaletteBody() {
       next = (next + direction + visibleItems.length) % visibleItems.length;
       if (!visibleItems[next]?.disabled) break;
     }
-    setActiveIndex(next);
+    highlight(next);
   };
 
   // Closed first, so an item may open the palette again (for one provider).
@@ -234,8 +253,10 @@ function CommandPaletteBody() {
     closeCommandPalette();
     item.run();
   };
+  const keptEnter = useKeptEnter(matcher, query.trim(), deferredQuery, () => selectItem(visibleItems[actionableIndex(visibleItems, 0)]));
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') keptEnter.drop();
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       moveActive(1);
@@ -244,7 +265,8 @@ function CommandPaletteBody() {
       moveActive(-1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      selectItem(active < 0 ? undefined : visibleItems[active]);
+      if (active < 0) keptEnter.keep();
+      else selectItem(visibleItems[active]);
     }
   };
 
@@ -287,7 +309,8 @@ function CommandPaletteBody() {
                     disabled={item.disabled}
                     key={item.key}
                     onClick={() => selectItem(item)}
-                    onMouseEnter={() => { if (!item.disabled) setActiveIndex(currentIndex); }}
+                    // Not on entering: rows that move under a resting pointer take no highlight.
+                    onMouseMove={() => { if (!item.disabled && active !== currentIndex) highlight(currentIndex); }}
                     role="option"
                     type="button"
                   >
@@ -301,7 +324,7 @@ function CommandPaletteBody() {
                 );
               })}
             </div>
-          )) : (
+          )) : deferredQuery && matcher === 'loading' ? null : (
             <div className="bn-ui-empty">{t(scoped?.emptyKey ?? 'commandPalette.empty')}</div>
           )}
         </div>

@@ -289,6 +289,72 @@ describe('marks of another window', () => {
     write.mockRestore();
   });
 
+  it('are put back on the list with a guest\'s edit that was not stored yet when Run was pressed in the other window', async () => {
+    const editor = await mountEditor(wf('wf', 'Mine', [fastqc()]));
+    editor.apply(guestVersion());
+    await tick(LOCAL_SAVE_DELAY_MS);
+    // The other window loads that version. The guest edits again here, and
+    // before this window has stored that, Run is pressed in the other one.
+    editor.apply(guestVersion(4));
+    otherWindowMarks([]);
+    expect(storedMarks()).toEqual([]);
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    await tick(LOCAL_SAVE_DELAY_MS);
+    // The mark first, so whoever loads the new version finds it.
+    expect(write.mock.calls.map(([key]) => key)).toEqual([FOREIGN_CONTENT_KEY, LOCAL_WORKFLOWS_KEY]);
+    write.mockRestore();
+    expect(storedMarks()).toEqual(['wf']);
+    expect(localStorage.getItem(LOCAL_WORKFLOWS_KEY)).toContain('"threads":4');
+  });
+
+  it('are not put back with a later save of the version the other window ran, or of one run here', async () => {
+    const editor = await mountEditor(wf('wf', 'Mine', [fastqc()]));
+    editor.apply(guestVersion());
+    await tick(LOCAL_SAVE_DELAY_MS);
+    otherWindowMarks([]);
+    editor.edit([fastqc(2), shell('echo guest-was-here')]);
+    await tick(LOCAL_SAVE_DELAY_MS);
+    expect(storedMarks()).toEqual([]);
+    // Marked anew and run here before it was stored: nothing is left to mark.
+    editor.apply(guestVersion(3));
+    expect(await editor.pressRun()).toHaveLength(1);
+    await tick(LOCAL_SAVE_DELAY_MS);
+    expect(storedMarks()).toEqual([]);
+  });
+
+  it('are put back once the tab can be stored, when this browser refused it the first time', async () => {
+    const editor = await mountEditor(wf('wf', 'Mine', [fastqc()]));
+    const setItem = Storage.prototype.setItem;
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function refuse(this: Storage, key: string, value: string) {
+      if (key === LOCAL_WORKFLOWS_KEY) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    editor.apply(guestVersion());
+    await tick(LOCAL_SAVE_DELAY_MS);
+    write.mockRestore();
+    otherWindowMarks([]);
+    editor.edit([fastqc(5), shell('echo guest-was-here')]);
+    await tick(LOCAL_SAVE_DELAY_MS);
+    expect(storedMarks()).toEqual(['wf']);
+  });
+
+  it('stay on the list for the other window\'s version when the tab here goes on under another id', () => {
+    otherWindowMarks(['wf']);
+    expect(foreignContent.has('wf')).toBe(true);
+    foreignContent.rename('wf', 'room');
+    expect(storedMarks()).toEqual(['wf']);
+    // What the tab holds is this window's own.
+    expect(foreignContent.has('room')).toBe(false);
+    expect(foreignContent.has('wf')).toBe(false);
+    foreignContent.sync();
+    expect(foreignContent.has('wf')).toBe(false);
+    // A mark of the tab's own content goes along, as before.
+    foreignContent.mark('draft');
+    foreignContent.rename('draft', 'row');
+    expect(storedMarks()).toEqual(['wf', 'row']);
+    expect(foreignContent.has('row')).toBe(true);
+  });
+
   it('a Run of this window\'s own version ends its pause, and the guest\'s version is still paused when loaded later', async () => {
     const editor = await mountEditor(wf('wf', 'Mine', [fastqc()]));
     // The other window marks at once and stores the workflow a moment later.

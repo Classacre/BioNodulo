@@ -10,9 +10,11 @@ import { foreignContent } from '../runs/foreignContent';
 
 export type DocumentViewport = { x: number; y: number; scale: number };
 
-export type WorkflowHistorySnapshot = Pick<Workflow, 'nodes' | 'edges' | 'parameters'> & {
-  viewport?: DocumentViewport;
-};
+/** What an undo step holds of a workflow. */
+export type Graph = Pick<Workflow, 'nodes' | 'edges' | 'parameters'>;
+
+/** What an undo or a redo shows: the graph, and the camera it was left at. */
+export type WorkflowHistorySnapshot = Graph & { viewport?: DocumentViewport };
 
 /** How far the open content is from being stored: in the cloud row, or in this browser for a local workflow. */
 export type SaveStatus = 'saved' | 'saving' | 'error' | 'conflict';
@@ -32,7 +34,7 @@ export interface DocumentBaseline {
 
 type ViewportReader = () => DocumentViewport | undefined;
 
-const MAX_SNAPSHOTS = 50;
+const MAX_STEPS = 49;
 const MAX_HISTORIES = 20;
 const MAX_VIEWPORTS = 200;
 const MAX_RENAMES = 200;
@@ -43,8 +45,14 @@ const VIEWPORT_STORE_KEY = 'bionodulo.viewport.byWorkflow';
 // local editor's under the key itself.
 const RENAMES_STORE_KEY = 'bionodulo.workflow.renamedDrafts';
 
-function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
+const NO_GRAPH: Graph = { nodes: [], edges: [], parameters: [] };
+
+function graphOf(workflow: Workflow): Graph {
   return { nodes: workflow.nodes, edges: workflow.edges, parameters: workflow.parameters };
+}
+
+export function sameLists(a: Graph, b: Graph): boolean {
+  return a.nodes === b.nodes && a.edges === b.edges && a.parameters === b.parameters;
 }
 
 /**
@@ -52,13 +60,13 @@ function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
  * (paramsExpanded) is a view of the node, stored with it but not an edit, so
  * opening or closing them is no step of its own.
  */
-function editedUi(ui: Workflow['nodes'][number]['ui']): unknown {
+export function editedUi(ui: Workflow['nodes'][number]['ui']): Workflow['nodes'][number]['ui'] {
   if (!ui) return undefined;
   const { paramsExpanded: _view, ...edited } = ui;
   return Object.keys(edited).length > 0 ? edited : undefined;
 }
 
-function signature(value: WorkflowHistorySnapshot): string {
+function signature(value: Graph): string {
   return JSON.stringify([
     value.nodes.map(node => [node.id, node.type, node.position, node.params, editedUi(node.ui)]),
     value.edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]),
@@ -66,7 +74,43 @@ function signature(value: WorkflowHistorySnapshot): string {
   ]);
 }
 
-/** The undo steps of one open document. */
+/**
+ * One change of the person's: the graph it was made from and the graph it
+ * made. The two are the arrays the tab held, so a step costs two references,
+ * and they differ only in what the person did.
+ */
+interface Step {
+  before: Graph;
+  after: Graph;
+}
+
+/** What a live room did to one document, for its undo history (roomSteps.ts). */
+export interface RoomChanges {
+  /** The room changed the document from `before` to `after`: what differs between the two is not this person's. */
+  note: (before: Workflow, after: Workflow) => void;
+  /** Whether the room did any of what differs between `known`, what the history knows of, and `shown`. */
+  has: (known: Graph, shown: Graph) => boolean;
+  /**
+   * `current` with what the room changed between `known` and `shown`, and
+   * whether that was `all` that differs; null when it did none of it. `shown`
+   * counts as drawn from here on.
+   */
+  follow: (known: Graph, shown: Graph, current: Graph) => { graph: Graph; all: boolean } | null;
+  /** `shown` is drawn: what the room did in it is no longer new. */
+  drawn: (shown: Graph) => void;
+  /** Takes the step between `from` and `to` in the document as it is `now`; `left` counts what stays because someone else changed it since. */
+  applyStep: (from: Graph, to: Graph, now: Graph) => { graph: Graph; left: number };
+}
+
+/** Set by the collaboration unit, which loads what follows a room; before that no document has one. */
+export const roomSteps: { track: (() => RoomChanges) | null } = { track: null };
+
+/**
+ * The undo steps of one open document. A step goes from one graph to another.
+ * In a document its room has changed a step is taken back entry by entry in
+ * the document as it is by then, and what the room put into the document is
+ * never a step: undo takes back what this person did, not what others did.
+ */
 export class DocumentHistory {
   /** False once the owner changed, the tab closed or the steps were dropped: nothing may use it any more. */
   valid = true;
@@ -74,41 +118,63 @@ export class DocumentHistory {
   workflow: Workflow;
   /** The content is being replaced from outside (a newer revision is loaded): the next render records it as a step. */
   replaced = false;
-  private snapshots: WorkflowHistorySnapshot[];
+  private steps: Step[] = [];
+  /** How many of the steps are done: the last of them is undone next, the one after them redone. */
   private index = 0;
+  /** The camera before the first step and after each one, as it was left. */
+  private cameras: Array<DocumentViewport | undefined> = [undefined];
+  /** The graph the history stands on: what the document holds without an edit that waits for its step. */
+  private current: Graph;
   private pending: Partial<Workflow> = {};
   private depth = 0;
-  // The signature of the step the history stands on, the one every new step
-  // is compared with. A signature is as long as the graph, so no other step
-  // keeps one: 50 steps in each of 20 documents would hold a thousand.
-  private tip: { step: WorkflowHistorySnapshot; signature: string } | null = null;
+  // The signature of the graph the history stands on, the one every new step
+  // is compared with. A signature is as long as the graph, so no other graph
+  // keeps one: 50 graphs in each of 20 documents would hold a thousand.
+  private tip: { graph: Graph; signature: string } | null = null;
+  /** What the document's room did to it; null while no room has changed it. */
+  private room: RoomChanges | null = null;
 
   constructor(workflow: Workflow) {
     this.workflow = workflow;
-    this.snapshots = [snapshot(workflow)];
+    this.current = graphOf(workflow);
   }
 
   get hasPending(): boolean {
     return Object.keys(this.pending).length > 0;
   }
 
-  /** Whether `next` holds the graph of `step`, the step the history stands on. `next` is that step from here on if it does not. */
-  private sameGraph(step: WorkflowHistorySnapshot, next: WorkflowHistorySnapshot): boolean {
+  /** Whether `next` holds what the history stands on; the signature kept is that of `next` from here on. */
+  private sameGraph(next: Graph): boolean {
     // A change of the camera alone hands back the same arrays.
-    if (step.nodes === next.nodes && step.edges === next.edges && step.parameters === next.parameters) return true;
-    const known = this.tip?.step === step ? this.tip.signature : signature(step);
+    if (sameLists(this.current, next)) return true;
+    const known = this.tip?.graph === this.current ? this.tip.signature : signature(this.current);
     const candidate = signature(next);
-    const same = known === candidate;
-    this.tip = same ? { step, signature: known } : { step: next, signature: candidate };
-    return same;
+    this.tip = { graph: next, signature: candidate };
+    return known === candidate;
+  }
+
+  /**
+   * The graph the history stands on, in the arrays the document holds now:
+   * they differ in what a comparison leaves out (how far a node is opened). A
+   * step that ends or begins at it takes them too, so an undo comes back to
+   * the document as it was left, not as it was when the step was made.
+   */
+  private standOn(graph: Graph): void {
+    const done = this.steps[this.index - 1];
+    const next = this.steps[this.index];
+    if (done?.after === this.current) done.after = graph;
+    if (next?.before === this.current) next.before = graph;
+    if (this.tip?.graph === this.current) this.tip.graph = graph;
+    this.current = graph;
   }
 
   /** A change handed up by the canvas; it becomes a step with the next push. */
   queue(patch: Partial<Workflow>, viewport: ViewportReader): void {
     // Seed from the loaded graph immediately before its first edit, rather
     // than an earlier same-ID bootstrap placeholder. Viewport alone adds no step.
-    if (this.snapshots.length === 1 && this.index === 0 && !this.hasPending) {
-      this.snapshots[0] = { ...snapshot(this.workflow), viewport: viewport() };
+    if (this.steps.length === 0 && !this.hasPending) {
+      this.current = graphOf(this.workflow);
+      this.cameras = [viewport()];
     }
     this.pending = { ...this.pending, ...patch };
   }
@@ -116,28 +182,27 @@ export class DocumentHistory {
   /** Makes the queued changes one step. Does nothing while a group is open. */
   push(viewport: ViewportReader): void {
     if (this.depth > 0 || !this.hasPending) return;
-    const nextWorkflow = { ...this.workflow, ...this.pending };
+    this.workflow = { ...this.workflow, ...this.pending };
     this.pending = {};
-    this.workflow = nextWorkflow;
-    const next = { ...snapshot(nextWorkflow), viewport: viewport() };
-    const tip = this.snapshots[this.index];
-    if (tip && this.sameGraph(tip, next)) {
-      // The step takes what the comparison leaves out (the camera, how far a
-      // node is opened), so a later undo comes back to the document as it was
-      // left, not as it was when the step was made.
-      const kept = { ...next, viewport: next.viewport ?? tip.viewport };
-      if (this.tip?.step === tip) this.tip.step = kept;
-      this.snapshots[this.index] = kept;
+    const next = graphOf(this.workflow);
+    const camera = viewport();
+    if (!this.sameGraph(next)) {
+      this.append(next, camera);
       return;
     }
-    this.append(next);
+    this.standOn(next);
+    this.cameras[this.index] = camera ?? this.cameras[this.index];
   }
 
-  private append(step: WorkflowHistorySnapshot): void {
-    this.snapshots = this.snapshots.slice(0, this.index + 1);
-    this.snapshots.push(step);
-    if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
-    this.index = this.snapshots.length - 1;
+  private append(after: Graph, camera?: DocumentViewport): void {
+    this.steps = [...this.steps.slice(0, this.index), { before: this.current, after }];
+    this.cameras = [...this.cameras.slice(0, this.index + 1), camera];
+    if (this.steps.length > MAX_STEPS) {
+      this.steps.shift();
+      this.cameras.shift();
+    }
+    this.index = this.steps.length;
+    this.current = after;
   }
 
   /**
@@ -161,9 +226,28 @@ export class DocumentHistory {
     this.push(viewport);
   }
 
-  /** The document as the canvas should show it: the step it stands on, with anything queued on top. */
+  /** The document as the canvas should show it: the graph it stands on, with anything queued on top. */
   latest(): WorkflowHistorySnapshot {
-    return this.hasPending ? snapshot({ ...this.workflow, ...this.pending }) : this.snapshots[this.index];
+    return this.hasPending ? graphOf({ ...this.workflow, ...this.pending }) : { ...this.current, viewport: this.cameras[this.index] };
+  }
+
+  /** The document's room changed it from `before` to `after`. */
+  noteRoomChange(before: Workflow, after: Workflow): void {
+    this.room ??= roomSteps.track?.() ?? null;
+    this.room?.note(before, after);
+  }
+
+  /**
+   * Moves the graph the history stands on along with what the room changed
+   * between `known` and `shown`, without a step. In a group that is open the
+   * step it becomes starts from there, so that step never holds an entry only
+   * the room changed. Answers whether that was all that differs.
+   */
+  private followRoom(known: Graph, shown: Graph): boolean {
+    const followed = this.room?.follow(known, shown, this.current);
+    if (!followed) return false;
+    this.current = followed.all && !this.hasPending ? shown : followed.graph;
+    return followed.all;
   }
 
   /**
@@ -172,56 +256,73 @@ export class DocumentHistory {
    * revision that replaced it. It becomes a step of its own, so the next undo
    * does not take it along with the user's own edit. Content that only grew
    * while away becomes the first step when there is nothing to go back to;
-   * content that was replaced always leaves what it replaced one undo away.
+   * content that was replaced always leaves what it replaced one undo away,
+   * also when the room brought it (a tab that takes the room it joins).
    */
   resume(workflow: Workflow): void {
     const replaced = this.replaced;
     this.replaced = false;
     this.workflow = workflow;
     if (this.hasPending) return;
-    const shown = snapshot(workflow);
-    if (this.sameGraph(this.snapshots[this.index], shown)) return;
-    if (this.snapshots.length === 1 && !replaced) {
-      this.snapshots[0] = shown;
-      return;
-    }
-    this.append(shown);
+    const shown = graphOf(workflow);
+    if (replaced) this.room?.drawn(shown);
+    else if (this.followRoom(this.current, shown)) return;
+    this.takeStep(shown, undefined, replaced);
   }
 
   /**
-   * Takes in content that reached the document on screen without this history:
-   * a collaborator's edit through the room, or any other change that was not
-   * one of the person's own steps. It becomes a step of its own, so the next
-   * undo takes back only the person's own edit. An edit still waiting for its
-   * step gets it first. A document that has no step to go back to takes it as
-   * its first step. While a group is open the change joins the group.
+   * What the document holds by now, without an edit that waits, is a step of
+   * its own when it differs; where there is no step to go back to it is what
+   * the document starts from, unless `always`.
+   */
+  private takeStep(shown: Graph, camera: DocumentViewport | undefined, always = false): void {
+    if (this.sameGraph(shown)) this.standOn(shown);
+    else if (this.steps.length > 0 || always) this.append(shown, camera);
+    else {
+      this.current = shown;
+      this.cameras = [undefined];
+    }
+  }
+
+  /**
+   * Takes in content that reached the document on screen without this
+   * history. What the room changed is no step: the history goes along with
+   * it. Any other change (a node dialog's, an MCP edit) becomes a step of its
+   * own, so the next undo does not take it along with the person's own edit.
+   * An edit still waiting for its step gets it first. A document that has no
+   * step to go back to takes the content as where it starts. While a group is
+   * open, a change that is not the room's joins the group.
    */
   takeOutside(workflow: Workflow, viewport: ViewportReader): void {
-    if (this.depth > 0) return;
-    const shown = snapshot(workflow);
+    const shown = graphOf(workflow);
     const known = this.latest();
-    if (known.nodes === shown.nodes && known.edges === shown.edges && known.parameters === shown.parameters) return;
-    const knownSignature = this.tip?.step === known ? this.tip.signature : signature(known);
-    const shownSignature = signature(shown);
-    if (knownSignature === shownSignature) {
-      // The same graph in other arrays (a node opened further, which is no
-      // step): the step it stands on takes them, so the next render compares
-      // arrays again instead of the whole graph.
-      if (!this.hasPending) {
-        const kept = { ...shown, viewport: known.viewport };
-        this.snapshots[this.index] = kept;
-        this.tip = { step: kept, signature: shownSignature };
+    if (sameLists(known, shown)) return;
+    if (this.depth > 0) {
+      this.followRoom(known, shown);
+      // What the group did so far is in the document that shows this.
+      for (const field of Object.keys(this.pending) as Array<keyof Workflow>) {
+        (this.pending as Record<string, unknown>)[field] = workflow[field];
       }
       return;
     }
-    this.push(viewport);
-    this.workflow = workflow;
-    if (this.sameGraph(this.snapshots[this.index], shown)) return;
-    if (this.snapshots.length === 1) {
-      this.snapshots[0] = shown;
-      return;
+    if (!this.room?.has(known, shown)) {
+      const knownSignature = !this.hasPending && this.tip?.graph === this.current ? this.tip.signature : signature(known);
+      const shownSignature = signature(shown);
+      if (knownSignature === shownSignature) {
+        // The same graph in other arrays (a node opened further, which is no
+        // step): the history takes them, so the next render compares arrays
+        // again instead of the whole graph.
+        if (!this.hasPending) {
+          this.standOn(shown);
+          this.tip = { graph: shown, signature: shownSignature };
+        }
+        return;
+      }
     }
-    this.append({ ...shown, viewport: viewport() });
+    this.push(viewport);
+    if (this.followRoom(this.current, shown)) return;
+    this.workflow = workflow;
+    this.takeStep(shown, viewport());
   }
 
   /**
@@ -235,8 +336,8 @@ export class DocumentHistory {
   keepBeforeReplace(viewport: ViewportReader, held?: Workflow): void {
     if (held) this.workflow = held;
     this.settle(viewport);
-    const shown = { ...snapshot(this.workflow), viewport: viewport() };
-    if (!this.sameGraph(this.snapshots[this.index], shown)) this.append(shown);
+    const shown = graphOf(this.workflow);
+    if (!this.followRoom(this.current, shown)) this.takeStep(shown, viewport(), true);
     this.replaced = true;
   }
 
@@ -247,33 +348,41 @@ export class DocumentHistory {
 
   /** A step forward exists. An edit still queued would cut it off, so it counts as none. */
   get canRedo(): boolean {
-    return !this.hasPending && this.index < this.snapshots.length - 1;
+    return !this.hasPending && this.index < this.steps.length;
   }
 
-  /** One step back or forward; null at either end. */
-  move(direction: -1 | 1, viewport: ViewportReader): WorkflowHistorySnapshot | null {
+  /**
+   * One step back or forward, taken in the document as it is now; null at
+   * either end. `left`: how much of the step stays as it is because someone
+   * else changed it since.
+   */
+  move(direction: -1 | 1, viewport: ViewportReader): (WorkflowHistorySnapshot & { left: number }) | null {
     // Undo immediately after an edit must work before the 350 ms debounce.
     this.settle(viewport);
-    const index = this.index + direction;
-    if (index < 0 || index >= this.snapshots.length) return null;
+    const step = this.steps[direction < 0 ? this.index - 1 : this.index];
+    if (!step) return null;
     // A discrete insert may fit the canvas after its graph commit. Preserve
     // that revealed view (and later manual pans) when leaving this entry.
     const view = viewport();
-    if (view) this.snapshots[this.index].viewport = { ...view };
-    this.index = index;
-    const value = this.snapshots[index];
-    this.pending = {};
-    this.workflow = { ...this.workflow, ...value };
-    return value;
+    if (view) this.cameras[this.index] = { ...view };
+    this.index += direction;
+    const [from, to] = direction < 0 ? [step.after, step.before] : [step.before, step.after];
+    const { graph, left } = this.room?.applyStep(from, to, graphOf(this.workflow)) ?? { graph: to, left: 0 };
+    this.current = graph;
+    this.workflow = { ...this.workflow, ...graph };
+    return { ...graph, viewport: this.cameras[this.index], left };
   }
 
   invalidate(): void {
     this.valid = false;
     this.pending = {};
     this.tip = null;
-    this.snapshots = [];
-    this.index = -1;
+    this.steps = [];
+    this.cameras = [];
+    this.current = NO_GRAPH;
+    this.index = 0;
     this.depth = 0;
+    this.room = null;
   }
 }
 
@@ -380,7 +489,7 @@ export class WorkflowDocuments {
    */
   markSaved(id: string, savedKey: string, updatedAt?: string): void {
     const previous = this.baselines.get(id);
-    if (previous && previous.savedKey === savedKey && previous.updatedAt === updatedAt && !previous.conflict) return;
+    if (previous && previous.savedKey === savedKey && previous.updatedAt === updatedAt && !previous.conflict && !previous.rebased) return;
     this.baselines.set(id, { savedKey, updatedAt, conflict: false });
     this.changed();
   }
@@ -402,6 +511,16 @@ export class WorkflowDocuments {
 
   shared(): string | null {
     return this.sharedId;
+  }
+
+  /**
+   * The tab's room changed it from `before` to `after`: its undo history goes
+   * along with that without a step, once it is drawn (DocumentHistory). Said
+   * from the update of the tab itself, so it is exactly what the room did,
+   * whatever else the tab took in since it was last drawn.
+   */
+  noteRoomChange(id: string, before: Workflow, after: Workflow): void {
+    this.histories.get(id)?.noteRoomChange(before, after);
   }
 
   /** The tab took content from its room: what it holds is no longer only what this editor made of its row. */
@@ -652,6 +771,21 @@ export class WorkflowDocuments {
     if (!history?.valid) return;
     const onScreen = this.active?.history === history;
     history.keepBeforeReplace(onScreen ? this.active!.viewport : () => undefined, onScreen ? undefined : held);
+  }
+
+  /**
+   * The person changes the open tab by something that is no canvas edit and
+   * no replacement either (an assistant's proposal worked into a shared
+   * workflow): one undo step that holds this change alone. What the room
+   * changes before the tab is drawn again is not part of it, as it would be
+   * of a replacement.
+   */
+  commitChange(id: string, patch: Partial<Graph>): void {
+    if (!this.active?.history.valid || this.histories.get(id) !== this.active.history) return;
+    const { history, viewport } = this.active;
+    history.begin(viewport);
+    history.queue(patch, viewport);
+    history.end(viewport);
   }
 
   /** The history that begin and end act on: the open tab's. */

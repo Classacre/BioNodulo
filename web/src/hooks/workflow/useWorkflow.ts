@@ -258,7 +258,7 @@ export function useWorkflow() {
    * form. Only content that differs from what the tab holds marks the tab as
    * fed by its room, so a tab alone in its room is checked like any other;
    * content that changes what a run does is not run by a queue mode until this
-   * person presses Run.
+   * person presses Run. None of it is an undo step of this person's.
    *
    * `change` is applied to the tab of that id as it is when the change lands:
    * two changes that arrive before the tab is drawn again both stand. What
@@ -280,7 +280,13 @@ export function useWorkflow() {
         }
       }
     }
-    setWorkflows(prev => prev.map(w => (w.id === id ? normalizeWorkflow({ ...w, ...change(w) }) : w)));
+    setWorkflows(prev => prev.map(w => {
+      if (w.id !== id) return w;
+      const next = normalizeWorkflow({ ...w, ...change(w) });
+      // Heard once more when React runs this again: the same change of the same tab.
+      workflowDocuments.noteRoomChange(id, w, next);
+      return next;
+    }));
   }, []);
 
   const appendTab = useCallback((added: OpenWorkflow) => {

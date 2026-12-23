@@ -212,14 +212,17 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
   };
 
   const handleDragOver = (e: React.DragEvent, index: number) => {
+    // The strip takes its own tabs only: a file, say, is not for it.
+    if (dragIndex === null) return;
     e.preventDefault();
-    if (dragIndex === null || dragIndex === index) return;
+    if (dragIndex === index) return;
     setDragOverIndex(index);
   };
 
   const handleDrop = (e: React.DragEvent, index: number) => {
+    if (dragIndex === null) return;
     e.preventDefault();
-    if (dragIndex !== null && dragIndex !== index) onReorder?.(dragIndex, index);
+    if (dragIndex !== index) onReorder?.(dragIndex, index);
     setDragIndex(null);
     setDragOverIndex(null);
   };

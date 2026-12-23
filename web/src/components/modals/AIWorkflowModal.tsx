@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Dialog } from '../ui/Dialog';
 import { Menu, type MenuItem } from '../ui/Menu';
+import type { RoomContent } from '../../collab/yjsDoc';
 import type { Workflow } from '../../types';
 import { apiGet, ApiError } from '../../api/client';
 import { streamAIChat, type AIChatStep } from '../../api/aiChat';
@@ -59,7 +60,11 @@ interface AIWorkflowModalProps {
   workflowTabs?: readonly WorkflowTabRef[];
   onShowWorkflow?: (id: string) => void;
   onClose: () => void;
-  onApplyWorkflow: (wf: Workflow) => void;
+  /**
+   * Applies a proposal; `madeFrom` is the workflow it was made from, when that
+   * is known. An answer of false says that it was not applied.
+   */
+  onApplyWorkflow: (wf: Workflow, madeFrom?: RoomContent) => boolean | void | Promise<boolean | void>;
   /** The Runs panel's re-run: a re-run the assistant proposed is started through it. */
   onRetryRun?: RetryRun;
 }
@@ -73,6 +78,12 @@ interface ChatStep extends Omit<AIChatStep, 'workflow'> {
    * they are shown on.
    */
   proposedFor?: WorkflowTabRef;
+  /**
+   * What the workflow held when the message was sent, the state a proposal's
+   * changes are changes of: others may have changed the workflow by the time
+   * it is applied in a shared session. Saved with the step while it is small.
+   */
+  madeFrom?: RoomContent;
   /** A run the assistant proposed: the key its card is known by in the page it arrived in. */
   runProposalKey?: string;
   /** What the person did with that proposal; the next message to the model says so. */
@@ -167,7 +178,12 @@ function jsonLength(value: unknown): number {
 function savedStep(step: ChatStep): ChatStep {
   if (step.workflow && jsonLength(step.workflow) > MAX_SAVED_PAYLOAD_CHARS) {
     // The description stays; Apply needs the live proposal.
-    const { workflow: _workflow, ...rest } = step;
+    const { workflow: _workflow, madeFrom: _madeFrom, ...rest } = step;
+    return rest;
+  }
+  if (step.madeFrom && jsonLength(step.madeFrom) > MAX_SAVED_PAYLOAD_CHARS) {
+    // The proposal can still be applied; a shared session asks before it replaces the workflow with it.
+    const { madeFrom: _madeFrom, ...rest } = step;
     return rest;
   }
   if (step.result && jsonLength(step.result) > MAX_SAVED_PAYLOAD_CHARS) {
@@ -796,6 +812,14 @@ function AIWorkflowSession({
       }));
     };
 
+    // What a proposal of this reply is made from. The catalogue entries of the nodes are no part of what is compared.
+    const madeFrom: RoomContent = {
+      name: workflow.name || t('common.untitled'),
+      nodes: workflow.nodes.map(({ node_info: _info, ...node }) => node),
+      edges: workflow.edges,
+      parameters: workflow.parameters,
+      comments: workflow.comments,
+    };
     const history = historyTurns.map(turn => ({ role: turn.role, content: historyContent(turn) }));
     try {
       if (mcpRuntime) {
@@ -837,6 +861,7 @@ function AIWorkflowSession({
           workflow: event.workflow
             ? sanitizeWorkflow(event.workflow, workflow, t('common.untitled'))
             : undefined,
+          ...(event.workflow ? { madeFrom } : {}),
           ...(madeForThisWorkflow && workflow.id ? { proposedFor: { id: workflow.id, name: workflow.name || t('common.untitled') } } : {}),
           ...(runProposalKey ? { runProposalKey } : {}),
         };
@@ -936,12 +961,21 @@ function AIWorkflowSession({
     setInput(prompt);
   }, []);
 
+  const applyingRef = useRef(false);
   const handleApply = useCallback(
-    (step: ChatStep) => {
-      if (!mountedRef.current || sending || inFlightRef.current || !step.workflow) return;
+    async (step: ChatStep) => {
+      if (!mountedRef.current || sending || inFlightRef.current || !step.workflow || applyingRef.current) return;
       // Asked again at the press: a proposal only ever goes into the workflow it was made for.
       if (proposalElsewhere(step, workflow.id, undefined)) return;
-      onApplyWorkflow(step.workflow);
+      // In a shared session the person may be asked first. One press, one question.
+      applyingRef.current = true;
+      let applied: boolean | void;
+      try {
+        applied = await onApplyWorkflow(step.workflow, step.madeFrom);
+      } finally {
+        applyingRef.current = false;
+      }
+      if (applied === false || !mountedRef.current) return;
       setSessions(prev =>
         prev.map(s =>
           s.id === activeSessionId

@@ -312,12 +312,48 @@
 .app-shell.canvas-short .react-flow__controls,
 .app-shell.canvas-short .react-flow__minimap { display: none; }
 
-/* Drag-and-drop highlight on canvas */
-.main-canvas.drag-over {
-  outline: 3px dashed var(--accent);
-  outline-offset: -3px;
-  background: rgba(59, 130, 246, 0.05);
+/* While a file from the desktop is over the canvas: a frame, and in it what a
+   drop does (features/canvasInput/fileDrop.ts sets the attribute). In the part
+   of the canvas no panel lies over, above the empty canvas's card (30) and
+   below the status island (35), which gives the answer. */
+.main-canvas[data-file-drop]::before,
+.main-canvas[data-file-drop]::after {
+  position: absolute;
+  z-index: 34;
+  pointer-events: none;
 }
+.main-canvas[data-file-drop]::before {
+  content: '';
+  top: 0;
+  bottom: 0;
+  left: var(--left-panel-inset, 0px);
+  right: var(--right-panel-inset, 0px);
+  border: 3px dashed var(--accent);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+.main-canvas[data-file-drop]::after {
+  content: attr(data-file-drop);
+  top: 50%;
+  left: calc(50% + (var(--left-panel-inset, 0px) - var(--right-panel-inset, 0px)) / 2);
+  transform: translate(-50%, -50%);
+  padding: 12px 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* No panel is on screen in focus mode, whatever the layout keeps of its width. */
+.app-shell.focus-mode > .main-canvas[data-file-drop]::before,
+.app-shell.focus-mode > .main-canvas[data-file-drop]::after {
+  --left-panel-inset: 0px;
+  --right-panel-inset: 0px;
+}
+
+/* An iframe would take the file itself, and the browser then opens it. */
+[data-file-drag] iframe { pointer-events: none; }
 
 /* Per-node log viewer, opened from the node context menu. Fixed positioning so
    it floats above the canvas and is not clipped by React Flow's transform. */

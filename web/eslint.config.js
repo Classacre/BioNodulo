@@ -58,6 +58,14 @@ export default [
       'no-empty': ['warn', { allowEmptyCatch: true }],
       'no-undef': 'off', // TS handles this; ESLint flags valid global types
 
+      'no-restricted-imports': ['error', {
+        paths: [{
+          name: 'react-i18next',
+          importNames: ['Trans'],
+          message: 'Trans brings an HTML parser into the start-up chunk; split the translated text instead.',
+        }],
+      }],
+
       // React
       'react/jsx-uses-react': 'off',
       'react/react-in-jsx-scope': 'off',

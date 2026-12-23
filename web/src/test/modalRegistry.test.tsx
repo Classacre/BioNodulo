@@ -28,7 +28,8 @@ vi.mock('../components/modals/ImportModal', async () => {
   loaded.import();
   const { createElement } = await import('react');
   return {
-    default: ({ onImport }: { onImport: (workflow: Workflow) => void }) => createElement('div', { role: 'dialog', 'aria-label': 'Import stub' },
+    default: ({ onImport, draft }: { onImport: (workflow: Workflow) => void; draft?: { format: string; source: string } }) => createElement('div', { role: 'dialog', 'aria-label': 'Import stub' },
+      createElement('span', null, draft ? `${draft.format}: ${draft.source}` : 'empty'),
       createElement('button', { type: 'button', onClick: () => onImport({ ...workflow, id: 'imported', name: 'Imported' }) }, 'Import it')),
   };
 });
@@ -136,6 +137,15 @@ describe('what a modal shows and does', () => {
     expect(await screen.findByRole('dialog', { name: 'Export stub' })).toHaveTextContent('Alignment');
     act(() => getDefaultStore().set(openWorkflowAtom, { ...workflow, name: 'Renamed' }));
     expect(screen.getByRole('dialog', { name: 'Export stub' })).toHaveTextContent('Renamed');
+  });
+
+  it('opens the Import dialog empty, or with what a dropped file put into it', async () => {
+    render(<ModalHost />);
+    act(() => openModal('import'));
+    expect(await screen.findByRole('dialog', { name: 'Import stub' })).toHaveTextContent('empty');
+    act(() => closeModal('import'));
+    act(() => openModal('import', { format: 'cwl', source: 'class: Workflow' }));
+    expect(await screen.findByRole('dialog', { name: 'Import stub' })).toHaveTextContent('cwl: class: Workflow');
   });
 
   it('acts on the editor through the services the shell offers when it acts', async () => {

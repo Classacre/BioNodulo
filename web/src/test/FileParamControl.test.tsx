@@ -12,7 +12,11 @@ vi.mock('../api/client', async importOriginal => ({ ...(await importOriginal<typ
 const website = vi.hoisted(() => ({ listCloudFiles: vi.fn() }));
 vi.mock('../api/cloudFileList', async importOriginal => ({ ...(await importOriginal<typeof import('../api/cloudFileList')>()), listCloudFiles: website.listCloudFiles }));
 
-beforeAll(() => setLanguage('en'));
+beforeAll(async () => {
+  setLanguage('en');
+  // The picker's code loads on the first Browse.
+  await import('../components/canvas/WorkspaceFilePicker');
+});
 beforeEach(() => {
   api.apiGet.mockImplementation(async (path: string) => {
     const folder = new URL(path, 'http://host').searchParams.get('path');

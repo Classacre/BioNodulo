@@ -706,6 +706,15 @@ const es = {
       previewJson: 'Previsualizar JSON',
       applySuccess: 'Flujo de trabajo aplicado correctamente. Dime si necesitas algún ajuste.',
     },
+    sharedApply: {
+      overlapTitle: 'Cambió desde que preguntaste',
+      overlapMessage: 'Algunas partes del flujo de trabajo que cambia esta propuesta también se cambiaron en la sesión compartida desde que preguntaste al asistente. Todo lo demás se combina.',
+      keepTheirs: 'Conservar sus cambios',
+      useProposal: 'Usar la versión del asistente',
+      replaceTitle: '¿Sustituir el flujo de trabajo compartido?',
+      replaceMessage: 'Esta propuesta no indica a partir de qué versión del flujo de trabajo se hizo, así que no se puede combinar con lo que los demás de la sesión hicieron desde entonces. Aplicarla sustituye el flujo de trabajo entero para todos.',
+      replace: 'Sustituir para todos',
+    },
     runProposal: {
       title: 'Ejecución propuesta: {{name}}',
       titleRerun: 'Nueva ejecución propuesta: {{name}}',
@@ -1977,6 +1986,10 @@ const es = {
       commenter: 'Comentarista',
       viewer: 'Lector',
     },
+    undoKept: {
+      title: 'Una parte de ese paso se conservó',
+      message: 'Alguien de la sesión la cambió después de ti, así que queda como la dejó.',
+    },
     firstSync: {
       title: 'Dos versiones de este flujo de trabajo',
       savedMessage: '«{{name}}» se guardó después de su última sesión compartida, y esa sesión todavía tiene cambios que nadie guardó. Ahora no hay nadie en ella. Conservar la mía mantiene la versión guardada que ves aquí y la lleva a la sesión. Usar la versión de la sesión la sustituye aquí por los cambios de la sesión. Conservar ambas mantiene la tuya aquí y abre la versión de la sesión en una pestaña propia.',
@@ -2385,6 +2398,26 @@ const es = {
       notStarted: 'No se inició ninguna ejecución. La hoja se conserva: corrige lo que dice el mensaje y vuelve a encolar las ejecuciones.',
     },
   },
+  fileDrop: {
+    hint: 'Suelta para abrir el flujo de trabajo',
+    opened_one: 'Flujo de trabajo abierto',
+    opened_other: '{{count}} flujos de trabajo abiertos',
+    notOpened_one: 'El archivo no se abrió',
+    notOpened_other: 'No se abrieron {{count}} archivos',
+    reason: {
+      noWorkflow: 'No contiene ningún flujo de trabajo de BioNodulo.',
+      broken: 'Está dañado: no es JSON válido.',
+      unreadable: 'No se pudo leer. Una carpeta no se puede abrir.',
+      tooLarge: 'Ocupa más de {{limit}} MB.',
+      converted: 'Suéltalo solo para revisarlo en el diálogo de importación.',
+      other: 'Aquí solo se abren archivos de flujo de trabajo.',
+      otherLocal: 'Aquí solo se abren archivos de flujo de trabajo. Pon los datos en la carpeta de trabajo que muestra el panel Archivos y elígelos con Examinar en un nodo.',
+      otherCloud: 'Aquí solo se abren archivos de flujo de trabajo. Sube los datos en el panel Archivos.',
+    },
+    tooMany: 'Suelta como máximo {{limit}} archivos a la vez.',
+    oneInSession: 'En una sesión compartida, suelta los archivos de uno en uno.',
+    viewer: 'Puedes ver este flujo de trabajo compartido, pero no reemplazarlo.',
+  },
   importModal: {
     title: 'Importar flujo de trabajo',
     formats: {
@@ -2409,7 +2442,7 @@ const es = {
       parseFormat: 'No se pudo analizar el flujo de trabajo. Asegúrate de que el formato sea correcto.',
       parse: 'No se pudo analizar el flujo de trabajo.',
       noPngWorkflowTitle: 'No se encontró ningún flujo de trabajo',
-      noPngWorkflowMessage: 'Este PNG no contiene un fragmento tEXt de flujo de trabajo de BioNodulo. Exporta con la opción "PNG / JSON" para generar uno.',
+      noPngWorkflowMessage: 'Esta imagen no lleva ningún flujo de trabajo de BioNodulo. Exporta el flujo como Imagen para obtener una que lo lleve; un programa que vuelva a guardar la imagen puede quitarlo.',
       pngReadFailedTitle: 'No se pudo leer el PNG',
       pngReadFailedMessage: 'No se pudo leer el PNG del flujo de trabajo. Exporta el flujo de trabajo de nuevo o importa el archivo JSON.',
     },
