@@ -859,13 +859,13 @@ function readProgramCommand(text: string, script: string, words: Word[], offset:
     if (flag) [shown, expected] = [flag.shown, flag.next];
     login ||= value === 'login';
     const typed = path || value;
-    const mayBeProgram = /[/\\]bin[/\\][^/\\]+$/.test(typed)
+    const mayBeProgram = /[/\\]bin[/\\]{1,4}[^/\\]+$/.test(typed)
       || ((path !== '' || !/[:=]/.test(value)) && !(findsFiles && /[/\\]/.test(typed)));
     if (program ? launched && mayBeProgram : !/^[A-Za-z_][A-Za-z0-9_]*=/.test(typed)) {
       const name = programName(typed);
       findsFiles ||= name === 'find';
+      if (path && !program && name !== programName(value)) inALog = true;
       program ||= name || value;
-      if (path && name !== programName(value)) inALog = true;
       // The password of curl is maskCurlPasswords' to find.
       const named = PASSWORD_FLAGS.slice(1).filter(({ programs }) => programs.test(name));
       // -passin is openssl's, not a password behind the -p of another program named in the command.
