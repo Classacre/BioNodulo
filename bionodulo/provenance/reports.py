@@ -75,7 +75,7 @@ def generate_execution_report(
                 f"<td><code>{html_mod.escape(str(art.get('node_id') or ''))}</code></td>"
                 f"<td>{html_mod.escape(str(art.get('port') or ''))}</td>"
                 f"<td><code>{html_mod.escape(str(art.get('path') or ''))}</code></td>"
-                f"<td>{art.get('size') or 0}</td>"
+                f"<td>{html_mod.escape(str(art.get('size') or 0))}</td>"
                 f"</tr>"
             )
 

@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from bionodulo.api.app_state import AppState
 from bionodulo.api.deps import State
+from bionodulo.api.routes.previews import SANDBOX_POLICY
 from bionodulo.core.config import Settings
 from bionodulo.core.paths import safe_run_dir
 from bionodulo.execution.events import NODE_START, NODE_TERMINAL_EVENTS, QUEUE_FINISH, QUEUE_START
@@ -474,7 +475,12 @@ async def get_run_report(state: State, run_id: str) -> PlainTextResponse:
     run_metadata = await _load_run_metadata(state.settings, run_id)
 
     html_text = generate_execution_report(run_metadata, include_artifacts=True)
-    return PlainTextResponse(html_text, media_type="text/html; charset=utf-8")
+    # Made from run_metadata.json, which any step of the run can write.
+    return PlainTextResponse(
+        html_text,
+        media_type="text/html; charset=utf-8",
+        headers={"Content-Security-Policy": SANDBOX_POLICY, "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/runs/{run_id}/ro-crate")
