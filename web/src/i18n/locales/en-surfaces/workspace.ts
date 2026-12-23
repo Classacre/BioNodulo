@@ -1,7 +1,6 @@
-// The workspace strings that only surfaces loaded on first use show. The
+// The workspace strings. Only surfaces that load on first use show them. The
 // modules that show them import this file, so the strings arrive in their
-// chunk, before they first render. The workspace strings of the start-up path
-// are in ../en.ts.
+// chunk, before they first render.
 import { addSurfaceStrings } from '../../surfaceStrings';
 
 export default addSurfaceStrings({
@@ -29,5 +28,12 @@ export default addSurfaceStrings({
     fileLoadError: 'Error loading file: {{status}}',
     invalidWorkflowJson: 'Invalid workflow JSON',
     loadAsWorkflow: 'Load as Workflow',
+    pastedFileAdded: 'Pasted file added',
+    fileDropped: 'File dropped',
+    missingInputFileForPaste: 'No input_file node registered; cannot wire pasted file',
+    couldNotUploadPastedFile: 'Could not upload pasted file',
+    uploadResponseMissingPath: 'Upload response missing path',
+    missingInputFileForDrop: 'No input_file node registered; cannot create node for dropped file',
+    fileTypeFallback: 'file',
   },
 });

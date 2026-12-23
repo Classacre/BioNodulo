@@ -585,15 +585,6 @@ const en = {
     booleanLabelTrue: 'True',
     booleanLabelFalse: 'False',
   },
-  workspace: {
-    pastedFileAdded: 'Pasted file added',
-    fileDropped: 'File dropped',
-    missingInputFileForPaste: 'No input_file node registered; cannot wire pasted file',
-    couldNotUploadPastedFile: 'Could not upload pasted file',
-    uploadResponseMissingPath: 'Upload response missing path',
-    missingInputFileForDrop: 'No input_file node registered; cannot create node for dropped file',
-    fileTypeFallback: 'file',
-  },
   snippets: {
     savePromptTitle: 'Save selection as snippet',
     emptyLibrary: 'No snippets yet - select nodes and run "Save selection as snippet"',
