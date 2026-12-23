@@ -11,6 +11,7 @@ function framed(previous: Workflow, next: Workflow, activeWorkflowId = 'wf') {
   const frameWorkflow = vi.fn();
   setCommandContext({ activeWorkflowId, canvas: { frameWorkflow } } as unknown as CommandContext);
   frameIfRebuilt(previous, next);
+  if (frameWorkflow.mock.calls.length > 0) expect(frameWorkflow).toHaveBeenCalledExactlyOnceWith(next.id, previous.nodes);
   return frameWorkflow.mock.calls.length > 0;
 }
 

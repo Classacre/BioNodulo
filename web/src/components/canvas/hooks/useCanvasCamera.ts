@@ -26,7 +26,7 @@ type SavedViewport = { x: number; y: number; scale: number };
 /** A request to frame a workflow once its nodes are measured; see requestFrame below. */
 interface FrameRequest {
   workflowId: string | null;
-  /** The nodes the tab showed when the request was made: a frame waits until they are replaced. */
+  /** The nodes the tab showed before the ones to frame: a frame waits until they are replaced. */
   staleNodes: WorkflowNode[] | null;
 }
 
@@ -153,8 +153,8 @@ export function useCanvasCamera({
     frameRequestRef.current = request;
     tryFrame();
   }, [tryFrame]);
-  const frameWorkflow = useCallback((id: string) => {
-    requestFrame({ workflowId: id, staleNodes: refs.root.current.nodes });
+  const frameWorkflow = useCallback((id: string, replaced = refs.root.current.nodes) => {
+    requestFrame({ workflowId: id, staleNodes: replaced });
   }, [requestFrame, refs]);
   // React Flow measures nodes in its store; a request is retried on every
   // store change and after every render until it lands.

@@ -31,6 +31,7 @@ import type { Workflow } from '../../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { createWorkflowId } from '../../utils/workflowId';
 import { distinctWorkflowName } from '../../utils/workflowNaming';
+import { queueContentOpened } from './useQueueMode';
 import { rebaseEdit } from './rebaseEdit';
 import { useWorkflowValidation } from './useWorkflowValidation';
 
@@ -336,7 +337,7 @@ export function useWorkflow() {
         const tab = tabFor(entry.workflow);
         added.push(tab);
         id = tab.id;
-        foreignContent.copy(entry.id, id);
+        foreignContent.opened(entry.id, id);
       } else if (entry.content || !await cloud.openCloudWorkflow(entry.id)) {
         toast.error(i18n.t('workflowTabs.reopenFailed', { name: entry.name }));
         continue;
@@ -415,9 +416,15 @@ export function useWorkflow() {
     return theirs;
   }, [writer]);
 
-  /** Tab `id` shows the other window's version: what it held is one Undo away, and the tab's open room gets it. */
+  /**
+   * Tab `id` shows the other window's version: what it held is one Undo away,
+   * and the tab's open room gets it. It is opened, not edited, so no queue
+   * mode runs it for that, and a mark the other window gave it comes along.
+   */
   const showOtherWindowsVersion = useCallback((id: string, theirs: OpenWorkflow) => {
     const mine = current.current.find(wf => wf.id === id);
+    foreignContent.opened(id);
+    queueContentOpened(id);
     workflowDocuments.contentReplaced(id, mine);
     workflowDocuments.markSaved(id, workflowSaveKey(theirs));
     setWorkflows(prev => prev.map(wf => (wf.id === id ? theirs : wf)));
