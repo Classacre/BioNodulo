@@ -32,7 +32,7 @@ export interface CollabSessionState {
   pending: CollabAuthAction | null;
   /** The room this participant created or joined through an invitation (local transport). */
   invite: CollabLinkTarget | null;
-  /** The room this participant joined as someone else's guest, with the role it got there (local transport). */
+  /** The room this participant joined as someone else's guest, with the role it got there. */
   joined: { workflowId: string; role: string } | null;
   /** The public address guests reach a locally hosted room through. */
   publicBaseUrl: string | null;
