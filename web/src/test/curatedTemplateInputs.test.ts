@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { isCuratedTemplateInputArtifact } from '../localTemplates';
 import { CURATED_TEMPLATE_INPUTS } from '../generated/curatedTemplateInputs';
-import { curatedInputKeys, outputFile, readTemplates, render } from '../../scripts/gen-curated-template-inputs.mjs';
+import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
+import { collectLocalInputArtifacts } from '../utils/workflowFiles';
+import { curatedInputKeys, outputFile, readCatalogue, readTemplates, render } from '../../scripts/gen-curated-template-inputs.mjs';
 
 describe('curated template worker inputs', () => {
   it.each([
@@ -39,7 +41,7 @@ describe('curated template worker inputs', () => {
   });
 
   it('is the list the shipped templates name now (run scripts/gen-curated-template-inputs.mjs after a template change)', () => {
-    const keys = curatedInputKeys(readTemplates());
+    const keys = curatedInputKeys(readTemplates(), collectLocalInputArtifacts, normalizeObjectInfo(readCatalogue()));
     expect(keys.length).toBeGreaterThan(0);
     expect([...CURATED_TEMPLATE_INPUTS]).toEqual(keys);
     expect(readFileSync(outputFile, 'utf8').replace(/\r\n/g, '\n')).toBe(render(keys));

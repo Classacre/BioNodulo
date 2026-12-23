@@ -80,7 +80,7 @@ describe('a hosted run checks its inputs by key', () => {
 
   it('still refuses a key the website does not confirm', async () => {
     website(new Set(OTHERS));
-    await expect(stage(workflowReading(MINE))).rejects.toThrow(/is not a verified upload/);
+    await expect(stage(workflowReading(MINE))).rejects.toThrow(/'reads\.fq' in input_file, field File/);
   });
 
   it('asks once for a key two nodes name', async () => {
@@ -102,7 +102,7 @@ describe('a hosted run checks its inputs by key', () => {
 
   it('refuses a value that cannot be an upload without asking', async () => {
     const { asked } = website(new Set([MINE]));
-    await expect(stage(workflowReading('data/reads.fq'))).rejects.toThrow(/is not a verified upload/);
+    await expect(stage(workflowReading('data/reads.fq'))).rejects.toThrow(/'data\/reads\.fq' in input_file, field File/);
     // A key longer than any the website stores is not sent either.
     const tooLong = `uploads/${TEAM}/${'x'.repeat(4096)}`;
     await expect(verifyCloudUploads(['data/reads.fq', tooLong, ''])).resolves.toEqual(new Set());
@@ -136,7 +136,7 @@ describe('a website without the check', () => {
       artifacts: { [OTHERS[5]]: { uploadKey: OTHERS[5], kind: 'file' } },
     });
     expect(asked.map(request => `${request.method} ${request.path}`)).toEqual(['POST /api/files/verify', 'GET /api/files']);
-    await expect(stage(workflowReading(MINE))).rejects.toThrow(/is not a verified upload/);
+    await expect(stage(workflowReading(MINE))).rejects.toThrow(/'reads\.fq' in input_file, field File/);
   });
 
   it('is answered through the listing when an MCP host does not know the route', async () => {

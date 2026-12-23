@@ -9,7 +9,7 @@
 // workflow, a run this computer's engine queued for the assistant or a due
 // trigger.
 
-import type { RunInputs } from '@bionodulo/contract';
+import type { CloudMissingFile, RunInputs } from '@bionodulo/contract';
 import { getDefaultStore } from 'jotai';
 import type { AIChatStep } from '../../api/aiChat';
 import { ApiError, apiGet } from '../../api/client';
@@ -39,7 +39,6 @@ import { parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import { maybeSuggestCloud } from '../../utils/cloudSuggestion';
 import { specToRunBody } from '../../utils/computeSpec';
 import { isDrawingOnly } from '../../utils/drawingOnly';
-import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { confirmMissingTools, passesIssueGate, RUN_GATE_TOAST_ID } from '../issues/useRunGate';
@@ -269,50 +268,65 @@ async function promptParameters(workflow: Workflow): Promise<Record<string, unkn
 /**
  * The local files a cloud run reads, as uploads the cloud runner can fetch.
  * The hosted editor's inputs are already uploads, which must be verified; a
- * desktop uploads its workspace files now, asking first for large ones.
+ * desktop uploads its workspace files now, asking first for large ones. A
+ * file the editor cannot send refuses the run here when the top level names
+ * it. One named only inside subgraphs is left out: the website, which knows
+ * whether the run would read it, refuses such a run and names the step.
  */
 export async function stageCloudRunInputs(
   workflow: Workflow,
   parameters: Record<string, unknown>,
   { editorMode, objectInfo }: Pick<RunSubmissionHost, 'editorMode' | 'objectInfo'>,
 ): Promise<RunInputs | undefined> {
-  const localArtifacts = collectLocalInputArtifacts(workflow, parameters, objectInfo, { includeCloudUploads: editorMode });
-  if (localArtifacts.length === 0) return undefined;
+  const { baseName, collectLocalInputArtifacts } = await import('../../utils/workflowFiles');
+  // The worker replaces the exact text of the workflow, so that is the key of
+  // an artifact; the file it names is the text without the blanks at its ends.
+  const localArtifacts = collectLocalInputArtifacts(workflow, parameters, objectInfo, { includeCloudUploads: editorMode })
+    .map(artifact => ({ ...artifact, file: artifact.path.trim() }));
+  const artifacts: NonNullable<RunInputs['artifacts']> = {};
+  const refuseUnsent = async (unsent: readonly { path: string; nested?: true; reason?: string }[]) => {
+    const named = unsent.filter(artifact => !artifact.nested);
+    if (named.length === 0) return;
+    const { unsentFilesText } = await import('./cloudFileRefusal');
+    const text = unsentFilesText(named.map(artifact => artifact.path), workflow, parameters, { editorMode, objectInfo });
+    throw new Error([text, ...new Set(named.flatMap(artifact => artifact.reason ?? []))].join(' '));
+  };
 
   if (editorMode) {
-    const uploads = localArtifacts.filter(artifact => !isCuratedTemplateInputArtifact(artifact));
+    const uploads = localArtifacts.filter(({ file, kind }) => !isCuratedTemplateInputArtifact({ path: file, kind }));
     if (uploads.length === 0) return undefined;
     const { verifyCloudUploads } = await import('../../api/cloudFileList');
-    const available = await verifyCloudUploads(uploads.map(artifact => artifact.path));
-    const artifacts: NonNullable<RunInputs['artifacts']> = {};
-    for (const artifact of uploads) {
-      if (!available.has(artifact.path)) {
-        throw new Error(i18n.t('console.actions.cloudInputNotVerified', { name: baseName(artifact.path) }));
-      }
-      artifacts[artifact.path] = { uploadKey: artifact.path, kind: artifact.kind };
-    }
-    return { artifacts };
+    const available = await verifyCloudUploads(uploads.map(artifact => artifact.file));
+    await refuseUnsent(uploads.filter(artifact => !available.has(artifact.file)));
+    for (const { path, file, kind } of uploads) if (available.has(file)) artifacts[path] = { uploadKey: file, kind };
+    return Object.keys(artifacts).length > 0 ? { artifacts } : undefined;
   }
 
-  const sized = await Promise.all(localArtifacts.map(async artifact => ({
-    ...artifact,
-    size: artifact.kind === 'directory' ? await localDirectorySize(artifact.path) : await localFileSize(artifact.path),
-  })));
-  if (sized.some(artifact => artifact.size >= LARGE_CLOUD_INPUT_BYTES)) {
+  const sized = await Promise.all(localArtifacts.map(async artifact => {
+    const directory = artifact.kind === 'directory';
+    try {
+      return { ...artifact, size: await (directory ? localDirectorySize(artifact.file) : localFileSize(artifact.file)) };
+    } catch (err) {
+      // The scan of a folder says what is wrong with it; of a file only that it cannot be read.
+      return { ...artifact, size: null, reason: directory && err instanceof Error ? err.message : undefined };
+    }
+  }));
+  await refuseUnsent(sized.filter(artifact => artifact.size === null));
+  if (sized.some(({ size }) => size !== null && size >= LARGE_CLOUD_INPUT_BYTES)) {
     if (!await confirmDialog(i18n.t('console.actions.cloudLargeFilesConfirm'))) {
       throw new Error(i18n.t('console.actions.cloudInputUploadCancelled'));
     }
   }
-  const artifacts: NonNullable<RunInputs['artifacts']> = {};
-  for (const { path, kind } of sized) {
+  for (const { path, file, kind, size } of sized) {
+    if (size === null) continue;
     const key = await (kind === 'directory'
-      ? uploadWorkspaceDirectoryToCloud(path, baseName(path))
-      : uploadWorkspaceFileToCloud(path, baseName(path))
+      ? uploadWorkspaceDirectoryToCloud(file, baseName(file))
+      : uploadWorkspaceFileToCloud(file, baseName(file))
     ).catch(() => null);
-    if (!key) throw new Error(i18n.t('console.actions.cloudUploadFailed', { name: baseName(path) }));
+    if (!key) throw new Error(i18n.t('console.actions.cloudUploadFailed', { name: baseName(file) }));
     artifacts[path] = { uploadKey: key, kind };
   }
-  return { artifacts };
+  return Object.keys(artifacts).length > 0 ? { artifacts } : undefined;
 }
 
 interface PlannedRun {
@@ -430,6 +444,16 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
   return result.run_id;
 }
 
+/** The website's refusal for files the cloud does not have, in words; null when their code cannot be loaded (its own sentence is then shown). */
+async function describeRefusedFiles(missing: readonly CloudMissingFile[], workflow: Workflow, host: RunSubmissionHost) {
+  try {
+    return (await import('./cloudFileRefusal')).describeMissingFiles(missing, workflow, host);
+  } catch (err) {
+    logError('run.missingFiles', err);
+    return null;
+  }
+}
+
 /**
  * Tells the person why runs did not start. A failure after a run was queued
  * is the editor's own follow-up going wrong, not a failed run, and a cloud
@@ -455,6 +479,8 @@ async function reportSubmissionError(
     host.cloudRuns.reconcileSubmission(outcomeUnknown ? err.workflowId : undefined, outcomeUnknown ? workflow.id : undefined);
   }
   const failure = FAILURE[kind];
+  const missingFiles = !submitted && err instanceof CloudRunSubmissionError ? err.missingFiles : undefined;
+  const refused = missingFiles?.length ? await describeRefusedFiles(missingFiles, workflow, host) : null;
   let level: 'warn' | 'error' = 'warn';
   let line: string;
   // A sample sheet that stops part-way reports the sheet as failed: some of its rows did not run.
@@ -465,6 +491,10 @@ async function reportSubmissionError(
     const detail = i18n.t('console.actions.submissionUnknownMessage', { message });
     toast.warning(i18n.t('console.actions.submissionUnknownTitle'), { message: detail });
     line = `${i18n.t('console.actions.submissionUnknownTitle')}. ${detail}`;
+  } else if (refused) {
+    level = 'error';
+    toast.error(refused.title, { message: refused.message });
+    line = refused.line;
   } else {
     level = 'error';
     if (failure.titleKey) toast.error(i18n.t(failure.titleKey), { message });

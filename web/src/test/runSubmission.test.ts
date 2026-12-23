@@ -394,7 +394,7 @@ describe('cloud runs', () => {
 
     expect(h.submit).not.toHaveBeenCalled();
     expect(toasts()).toEqual([['error', 'Run failed']]);
-    expect(logLines().at(-1)?.message).toContain('is not a verified upload');
+    expect(logLines().at(-1)?.message).toContain("'uploads/reads.fq' in input_file, field File. Upload the file in Files");
   });
 
   it('looks for the run of a submission whose answer was lost instead of calling it failed', async () => {
