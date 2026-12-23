@@ -79,7 +79,14 @@ Three more rules read values, not names alone:
    the value after a name that ends in ``SECRET_TEXT_KEYWORD``, a password on
    a command's own flag, a URL's user info, and the query of a URL that a
    secret-named or signature parameter (``URL_SIGNATURE_PARTS``) signs; JSON
-   text member by member, with the name rule as well. Only the copy that is
+   text member by member, with the name rule as well. An authorization header
+   counts with any scheme or none, the values of cookies count, a password
+   flag counts for the program that takes it (``mysql -px``, ``docker login
+   -p x``), a value may stand in escaped quotes (a request body inside a
+   quoted command), and the user info of a URL may hold an ``@``. In these
+   forms a variable in the credential's place stays (``-p"$DB_PASS"``). JSON
+   texts inside each other are read 100 brackets deep in all; a deeper one
+   inside another is masked as a whole. Only the copy that is
    read is masked, and a masked text written back unchanged keeps the stored
    value.
 
@@ -555,6 +562,104 @@ INLINE_SECRET_EXAMPLES: tuple[dict[str, object], ...] = (
     {"text": "unexpected token: EOF", "hidden": (), "kept": ("unexpected token: EOF",)},
     {"text": "(using password: YES)", "hidden": (), "kept": ("(using password: YES)",)},
     {"text": "/etc/passwd: Permission denied", "hidden": (), "kept": ("/etc/passwd: Permission denied",)},
+    # Each form with what must stay beside it: a variable in the credential's place, or a text that only looks like it.
+    {
+        "text": 'curl -d "{\\"password\\": \\"aaaa1111\\", \\"user\\": \\"ada\\"}" https://x',
+        "hidden": ("aaaa1111",),
+        "kept": ('\\"user\\": \\"ada\\"',),
+    },
+    {
+        "text": 'curl -d "{\\"password\\": \\"$DB_PASS\\", \\"user\\": \\"ada\\"}" https://x',
+        "hidden": (),
+        "kept": ("$DB_PASS",),
+    },
+    {
+        "text": 'bash -c "curl -H \\"A: b; c\\" -u \\"ada:aaaa1111\\" https://x"',
+        "hidden": ("aaaa1111",),
+        "kept": ('-u \\"ada:', "https://x"),
+    },
+    {
+        "text": 'bash -c "curl -H \\"A: b; c\\" -u ada:aaaa1111"',
+        "hidden": ("aaaa1111",),
+        "kept": ("-u ada:",),
+    },
+    {
+        "text": 'curl -H "Authorization: Token aaaa1111" https://x',
+        "hidden": ("aaaa1111",),
+        "kept": ("Authorization: Token", "https://x"),
+    },
+    {
+        "text": 'curl -H "Authorization: Token $TOKEN" https://x',
+        "hidden": (),
+        "kept": ("Authorization: Token $TOKEN",),
+    },
+    {
+        "text": 'Authorization: Digest username="ada", response="aaaa1111"',
+        "hidden": ("aaaa1111",),
+        "kept": ("Authorization: Digest",),
+    },
+    {
+        "text": "HTTP 401 Authorization: access denied for user ada",
+        "hidden": (),
+        "kept": ("HTTP 401 Authorization: access denied for user ada",),
+    },
+    {
+        "text": 'curl -H "Cookie: sid=aaaa1111; lang=bbbb2222" https://x',
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("Cookie: sid=", "https://x"),
+    },
+    {
+        "text": "Set-Cookie: sid=aaaa1111; Path=/; HttpOnly",
+        "hidden": ("aaaa1111",),
+        "kept": ("; Path=/; HttpOnly",),
+    },
+    {
+        "text": "Cookie: a small text the browser keeps",
+        "hidden": (),
+        "kept": ("Cookie: a small text the browser keeps",),
+    },
+    {
+        "text": "mysql -h db -u root -paaaa1111 reads",
+        "hidden": ("aaaa1111",),
+        "kept": ("mysql -h db -u root -p", "reads"),
+    },
+    {"text": 'mysql -u root -p"$DB_PASS" reads', "hidden": (), "kept": ('-p"$DB_PASS" reads',)},
+    {
+        "text": "bash -c 'mysqldump -paaaa1111 reads | gzip > r.gz'",
+        "hidden": ("aaaa1111",),
+        "kept": ("reads | gzip > r.gz",),
+    },
+    {
+        "text": "docker login -u ada -p aaaa1111 quay.io && docker run -p 8080:80 img",
+        "hidden": ("aaaa1111",),
+        "kept": ("quay.io && docker run -p 8080:80 img",),
+    },
+    {
+        "text": "find /data/mysql -print; cp -p a b; mkdir -p out; samtools view -p x.bam",
+        "hidden": (),
+        "kept": ("find /data/mysql -print; cp -p a b; mkdir -p out; samtools view -p x.bam",),
+    },
+    {
+        "text": "nextflow run main.nf -profile docker,test -params-file p.yaml",
+        "hidden": (),
+        "kept": ("nextflow run main.nf -profile docker,test -params-file p.yaml",),
+    },
+    {
+        "text": "postgresql://ada:aaaa1111@bbbb2222@db.example.org/reads",
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("@db.example.org/reads",),
+    },
+    {
+        "text": "docker://ubuntu@sha256:d41d8cd98f00b204e9800998ecf8427e",
+        "hidden": (),
+        "kept": ("docker://ubuntu@sha256:d41d8cd98f00b204e9800998ecf8427e",),
+    },
+    {
+        "text": "see https://h.org/path@v1 and write to ada@example.org",
+        "hidden": (),
+        "kept": ("see https://h.org/path@v1 and write to ada@example.org",),
+    },
+    {"text": "gene\ttoken\tcount\nTP53\tATG\t12", "hidden": (), "kept": ("gene\ttoken\tcount\nTP53\tATG\t12",)},
 )
 """Texts with what every copy of the text rule must hide in them and what it must keep readable. A plain query string
 is in no ``kept`` list: the editor's MCP context removes every query. The secrets repeat a few characters, so that no
