@@ -59,8 +59,7 @@ def _workflows_in(picture: Path) -> list[dict[str, Any]]:
 def _contents(folder: Path) -> dict[str, str]:
     """Every file and folder under *folder* by name, a file with the sha256 of its bytes."""
     return {
-        path.relative_to(folder).as_posix(): _sha256(path) if path.is_file() else "folder"
-        for path in folder.rglob("*")
+        path.relative_to(folder).as_posix(): _sha256(path) if path.is_file() else "folder" for path in folder.rglob("*")
     }
 
 
@@ -174,7 +173,7 @@ class _Registry:
         self._classes: dict[str, Any] = {"hand_on": HandOn, "plot": Plot, "read": Read, "cancel": Cancel}
 
     def get(self, node_type: str) -> Any:
-        return builtin_node_class("foreach") if node_type == "foreach" else self._classes.get(node_type)
+        return builtin_node_class(node_type) if node_type in ("foreach", "gate") else self._classes.get(node_type)
 
 
 @pytest.fixture()
@@ -483,6 +482,46 @@ async def test_a_picture_read_inside_a_subgraph_that_was_cancelled_stays_as_it_w
     assert again["status"] == "completed", again
     inner = next(scene.run_dir("r2").rglob("sg/run_metadata.json"))
     assert json.loads(inner.read_text(encoding="utf-8"))["nodes"]["b"]["status"] == "cached"
+
+
+@pytest.mark.asyncio
+async def test_a_picture_read_beside_a_loop_that_never_began_stays_as_it_was(scene: Scene) -> None:
+    # A gate sees the state of a loop, so the loop runs "gate" in every pass. "table" reads it too, so it also runs
+    # once outside the loop. There it finishes, while the loop waits for "z" and is cancelled before it begins.
+    workflow = {
+        "nodes": [
+            {"id": "a", "type": "plot", "params": {"shade": 1}},
+            {"id": "gate", "type": "gate", "params": {"condition_mode": "file_exists"}},
+            {"id": "table", "type": "read"},
+            {"id": "z", "type": "cancel", "params": {"cancel_in": "r1"}},
+            {"id": "loop", "type": "foreach", "params": {"items": ["", ""]}},
+            {"id": "step", "type": "cancel"},
+        ],
+        "edges": [
+            _edge("a", "gate", "value"),
+            _edge("gate", "table", "file", "output"),
+            _edge("table", "z", "after"),
+            _edge("gate", "step", "after", "output"),
+            _edge("loop", "step", "wait_for", "iteration"),
+            _edge("z", "step", "cancel_in"),
+            _edge("step", "loop", "body_result"),
+        ],
+    }
+    finished = ("a", "gate", "table", "z")
+
+    cancelled = await scene.run("r1", workflow)
+
+    assert cancelled["status"] == "cancelled"
+    statuses = _statuses(cancelled)
+    assert {node_id: statuses[node_id] for node_id in finished} == dict.fromkeys(finished, "completed")
+    assert statuses["loop"] == "skipped_cancelled"
+    assert (scene.run_dir("r1") / "a" / "plot.png").read_bytes() == _png(1)
+
+    again = await scene.run("r2", workflow)
+
+    assert again["status"] == "completed", again
+    statuses = _statuses(again)
+    assert {node_id: statuses[node_id] for node_id in finished} == dict.fromkeys(finished, "cached")
 
 
 # The rule by itself.

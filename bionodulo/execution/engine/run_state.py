@@ -303,6 +303,9 @@ def _files_nobody_read(state: RunState, artifacts: list[dict[str, Any]]) -> list
     step in the cache, so a picture one of them has read stays as it is. A
     subgraph, or a control node with its body, may hold finished steps
     without being finished itself: as a reader it counts once it has begun.
+    A step a control node runs is judged by that control node, unless it has
+    finished itself: a provider a loop pulled into its body may also have run
+    in the outer graph, before a loop that never began.
 
     What a control node returns was made by its body, and a subgraph's inner
     run did its own files, so neither is taken for the maker of a file; nor
@@ -314,13 +317,17 @@ def _files_nobody_read(state: RunState, artifacts: list[dict[str, Any]]) -> list
     def runs_others(node_id: str) -> bool:
         return node_id in control_nodes or plan.nodes.get(node_id, {}).get("type") == "subgraph"
 
+    def status_of(node_id: str) -> str | None:
+        return state.node_results.get(node_id, {}).get("status")
+
     def has_read(node_id: str) -> bool:
+        finished = ("completed", "cached", "bypassed")
+        if status_of(node_id) in finished:
+            return True
         while node_id in plan.owner_of:
             node_id = plan.owner_of[node_id]
-        status = state.node_results.get(node_id, {}).get("status")
-        return status in ("completed", "cached", "bypassed") or (
-            status in ("cancelled", "failed") and runs_others(node_id)
-        )
+        status = status_of(node_id)
+        return status in finished or (status in ("cancelled", "failed") and runs_others(node_id))
 
     read = {edge_source(edge) for edge in plan.edges if has_read(edge_target(edge))}
     return [
