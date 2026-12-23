@@ -17,6 +17,7 @@ from bionodulo.core.credentials import (
 )
 from bionodulo.execution.engine.scheduler import detected_vcpus
 from bionodulo.execution.errors import (
+    EnvironmentMissingError,
     NodeExitCodeError,
     NodeMemoryError,
     NodeTimeoutError,
@@ -323,7 +324,9 @@ def retry_policy_for_node(
 
 
 def retry_matches_exception(policy: dict[str, Any] | None, exc: Exception) -> bool:
-    if not policy:
+    if not policy or isinstance(exc, EnvironmentMissingError):
+        # Nothing installs the environment while the run waits: every further
+        # attempt would be refused the same way.
         return False
     retry_on = str(policy.get("retry_on", "all") or "all").lower()
     if retry_on == "all":

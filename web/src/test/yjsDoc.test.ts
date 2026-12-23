@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { createWorkflowDoc, docToWorkflow, workflowToDoc } from '../collab/yjsDoc';
-import type { Workflow } from '../types';
+import { comparedEntry, createWorkflowDoc, docContentId, docToWorkflow, roomContentId, workflowToDoc } from '../collab/yjsDoc';
+import { normalizeWorkflow } from '../features/workflow/openWorkflow';
+import type { Workflow, WorkflowNode } from '../types';
 
 describe('collaboration workflow document serialization', () => {
   it('preserves workflow parameters across Yjs round trips', () => {
@@ -80,5 +81,55 @@ describe('collaboration workflow document serialization', () => {
     };
 
     expect(docToWorkflow(workflowToDoc(unnamedWorkflow, createWorkflowDoc(Y.Doc))).name).toBe('Sin título');
+  });
+});
+
+describe('nodes without a usable position', () => {
+  const node = (id: string, more: Record<string, unknown> = {}) => ({ id, type: 'fastqc', params: {}, ...more }) as unknown as WorkflowNode;
+  const holding = (...nodes: WorkflowNode[]) => node('s', { type: 'subgraph', position: [0, 0], params: { workflow: { nodes, edges: [] } } });
+  const workflow = (nodes: WorkflowNode[], more: Partial<Workflow> = {}): Workflow => ({
+    id: 'wf', version: '2.0', app: 'bionodulo', name: 'Received', description: '', nodes, edges: [], outputs: {}, parameters: [], ...more,
+  });
+  /** A room as another editor may have written it: its nodes as they are, unchecked. */
+  function roomHolding(...nodes: WorkflowNode[]): Y.Doc {
+    const doc = workflowToDoc(workflow([]), createWorkflowDoc(Y.Doc));
+    for (const item of nodes) doc.getMap('nodes').set(item.id, item);
+    return doc;
+  }
+  const innerOf = (of: WorkflowNode) => (of.params.workflow as Workflow).nodes;
+
+  it.each([
+    ['a short list', [5], [0, 0]], ['no number', [NaN, 0], [0, 0]], ['none', undefined, [0, 0]],
+    ['x and y', { x: 5, y: 6 }, [5, 6]], ['number texts', ['5', '6'], [5, 6]],
+  ])('are read from a room with finite numbers: %s', (_what, position, read) => {
+    const doc = roomHolding(node('a', { position }), holding(node('b', { position })));
+    const [a, s] = docToWorkflow(doc).nodes;
+    expect(a.position).toEqual(read);
+    expect(innerOf(s)[0].position).toEqual(read);
+  });
+
+  it('inside a subgraph are the same in the tab made from the room as in the room', () => {
+    const doc = roomHolding(holding(node('a'), node('b', { position: [900, 40] }), node('c'), holding(node('d'))));
+    const tab = normalizeWorkflow(docToWorkflow(doc));
+    expect(innerOf(tab.nodes[0]).every(item => item.position.every(Number.isFinite))).toBe(true);
+    expect(roomContentId(tab)).toBe(docContentId(doc, tab));
+  });
+
+  it('get the places in the room that they get in the tab, at every level', () => {
+    const received = workflow([node('a'), holding(node('b'), node('c')), node('f', { type: 'group' }), node('m', { parentId: 'f' })]);
+    const doc = workflowToDoc(received, createWorkflowDoc(Y.Doc));
+    const tab = normalizeWorkflow(received);
+    const stored = doc.getMap('nodes');
+    for (const item of tab.nodes) {
+      expect((stored.get(item.id) as WorkflowNode).position).toEqual(item.position);
+      expect(comparedEntry('nodes', stored.get(item.id))).toBe(comparedEntry('nodes', item));
+    }
+    expect(docContentId(doc, tab)).toBe(roomContentId(tab));
+    // Handed over once more it changes nothing.
+    let writes = 0;
+    doc.on('update', () => { writes += 1; });
+    workflowToDoc(tab, doc);
+    workflowToDoc(received, doc);
+    expect(writes).toBe(0);
   });
 });

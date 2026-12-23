@@ -25,7 +25,7 @@ import {
 } from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { writeOpenWorkflows } from '../state/openWorkflows';
-import type { Workflow } from '../types';
+import type { Workflow, WorkflowNode } from '../types';
 import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
 import {
   arrived, node, roomAnswers, roomHost, roomNodes, roomOf, syncFrom, syncTo, tabNodes, workflow, type TabRef,
@@ -672,6 +672,43 @@ function openRoom(id: string, server: Y.Doc): Y.Doc {
 async function settle(milliseconds = 3000) {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, milliseconds)); });
 }
+
+describe('a room with a node without a usable position', () => {
+  const at = (id: string, position: unknown) => ({ ...node(id), position }) as unknown as WorkflowNode;
+  const bare = (id: string) => { const { position: _position, ...rest } = node(id); return rest as WorkflowNode; };
+
+  it.each([
+    ['a short list', at('a', [5])], ['no number', at('a', [NaN, 0])], ['x and y', at('a', { x: 5, y: 6 })],
+    ['none inside a subgraph', { ...node('a', { workflow: { nodes: [bare('i'), bare('j')], edges: [] } }), type: 'subgraph' }],
+  ])('is taken by a tab without a question and without a write: %s', (_what, stored) => {
+    const server = roomOf(workflow('wf', 'Shared', []));
+    server.getMap('nodes').set('a', stored);
+    const doc = arrived(server);
+    const tab: TabRef = { current: normalizeWorkflow(workflow('wf', 'Shared', [])) };
+    const ask = vi.fn(async (): Promise<RoomAnswer> => null);
+    const sync = new RoomSync(doc, 'wf', roomHost(tab, {
+      role: () => 'localGuest', ask, applyRemote: change => { tab.current = normalizeWorkflow({ ...tab.current!, ...change(tab.current!) }); },
+    }));
+    let writes = 0;
+    doc.on('update', () => { writes += 1; });
+    sync.start(true);
+    expect(sync.bound).toBe(true);
+    expect(tab.current!.nodes[0].position.every(Number.isFinite)).toBe(true);
+    expect(roomContentId(tab.current!)).toBe(docContentId(doc, tab.current!));
+    // Back on the tab later: nothing in it differs from the room.
+    sync.resume();
+    expect(writes).toBe(0);
+    expect(ask).not.toHaveBeenCalled();
+    sync.stop();
+
+    // A tab that holds it already meets the room the same way.
+    const again = new RoomSync(arrived(server), 'wf', roomHost(tab, { ask, matched: () => undefined }));
+    again.start(true);
+    expect(again.bound).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+    again.stop();
+  });
+});
 
 describe('a team member whose saved workflow is newer than its room', () => {
   beforeEach(() => {

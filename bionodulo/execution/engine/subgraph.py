@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.env_prefix import WorkflowEnv
+from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import RUN_COMPLETE, RUN_START
 from bionodulo.execution.subprocess_runner import CommandCancelledError
 
@@ -335,7 +336,17 @@ async def execute_subgraph_node(
             if isinstance(result, dict) and result.get("status") == "failed"
         ]
         detail = str(inner_result.get("error") or "; ".join(failures) or inner_status)
-        raise RuntimeError(f"Subgraph '{ctx.node_id}' failed: {detail[:500]}")
+        message = f"Subgraph '{ctx.node_id}' failed: {detail[:500]}"
+        # An inner step refused for a missing environment would be refused
+        # again, so running the whole subgraph again cannot help. One that
+        # lets the run go on is not why the subgraph failed.
+        if any(
+            result.get("error_code") == EnvironmentMissingError.code and not result.get("continue_on_fail")
+            for result in inner_node_results.values()
+            if isinstance(result, dict) and result.get("status") == "failed"
+        ):
+            raise EnvironmentMissingError(message)
+        raise RuntimeError(message)
 
     # Why a port is empty decides whether the run warns about it: a muted
     # or bypassed node behind it does, a branch that was not taken does

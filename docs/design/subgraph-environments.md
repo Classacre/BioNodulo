@@ -33,10 +33,14 @@ that one environment.
   A step that starts no command (one that works in the app's own Python, as
   ROBUST Designer's numpy steps do), a step that needs no package, a step
   replayed from the cache and a declarative CWL step (it brings its own
-  verified runtime) are not affected. The dry run gives the same reason
-  beforehand, as `environment_missing` on the plan entry of every step that
-  needs a package, on any level; it is worded as a condition, because the
-  preview cannot know whether a step starts a command.
+  verified runtime) are not affected. A step replayed from the cache under
+  `always` was made in an environment with the same pins: a result made with a
+  tool from the system PATH is stored under another key ("Result cache keys"
+  in `docs/architecture.md`). No retry policy repeats the refusal. The dry run
+  gives the same reason beforehand, as `environment_missing` on the plan entry
+  of every step that needs a package and has no stored result to replay, on
+  any level; it is worded as a condition, because the preview cannot know
+  whether a step starts a command.
 
 ## Named environments and pins on an inner level
 

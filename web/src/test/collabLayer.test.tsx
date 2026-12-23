@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import * as Y from 'yjs';
+import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import { attachAwareness } from '../collab/awarenessStore';
 import CollabLayer, { type CollabLayerProps } from '../collab/CollabLayer';
 import type { RoomDocs } from '../collab/roomDocs';
@@ -53,7 +54,8 @@ vi.mock('../collab/useCollab', () => ({
 }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
 // The hosted editor's rooms: who is in one is known from the room itself.
-vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+vi.mock('../collab/config', () => transport);
 vi.mock('../api/client', () => ({
   ApiError: class extends Error {},
   apiPost: vi.fn(async () => ({})), apiGet: vi.fn(async () => ({})), apiDelete: vi.fn(async () => ({})),
@@ -266,6 +268,51 @@ describe('the name of a shared cloud workflow', () => {
       expect(written).toEqual([]);
     },
   );
+});
+
+describe('whether this person may only view the session', () => {
+  /** The open room's answers with the shared tab on screen and with a tab of the person's own. */
+  function answers() {
+    const { tab, props } = shell();
+    const own: Workflow = { ...tab.current, id: 'own', name: 'Own' };
+    const tabs = () => ({ workflows: [tab.current, own], activeIndex: 0, unsaved: new Set<string>() });
+    const both = { ...props, getTabs: tabs, openWorkflowIds: 'wf\nown' };
+    const now = () => ({ canWrite: collabRoom.current?.canWrite(), viewer: collabRoom.current?.viewerOfSession() });
+    const view = render(<CollabLayer {...both} />);
+    const shared = now();
+    view.rerender(<CollabLayer {...both} workflowId="own" workflowName="Own" />);
+    const beside = now();
+    view.unmount();
+    return { shared, beside };
+  }
+  afterEach(() => {
+    transport.COLLAB_TRANSPORT = 'cloud';
+    store.set(cloudInviteSessionAtom, null);
+  });
+
+  it.each([
+    ['a viewer', { workflowId: 'wf', role: 'viewer' }, true],
+    ['somebody whose role is not known', { workflowId: 'wf', role: '' }, true],
+    ['an editor', { workflowId: 'wf', role: 'editor' }, false],
+    ['the host', null, false],
+  ])('on the app\'s backend, %s: the same on the shared tab and on their own', (_who, joined, viewer) => {
+    transport.COLLAB_TRANSPORT = 'local';
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined });
+    expect(answers()).toEqual({ shared: { canWrite: !viewer, viewer }, beside: { canWrite: true, viewer } });
+  });
+
+  it.each([
+    ['a guest viewer', { member: false, role: 'viewer' as const }, true],
+    ['a guest editor', { member: false, role: 'editor' as const }, false],
+    ['a team member whose link says viewer', { member: true, role: 'viewer' as const }, false],
+    ['nobody\'s guest', null, false],
+  ])('in a cloud room, %s', (_who, invited, viewer) => {
+    store.set(cloudInviteSessionAtom, invited && {
+      ...invited, workflowId: 'wf', identity: { name: 'Ada', kind: 'guest' as const }, room: null, roomToken: null, roomHost: null,
+      roomExpiresAt: null, renewalToken: null, name: 'Ada',
+    });
+    expect(answers()).toEqual({ shared: { canWrite: !viewer, viewer }, beside: { canWrite: true, viewer } });
+  });
 });
 
 describe('what the save queue is told about a live cloud room', () => {

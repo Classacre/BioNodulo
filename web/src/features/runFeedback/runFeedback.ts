@@ -68,6 +68,8 @@ export interface RunFeedbackHost {
 export interface DryRunSummary {
   wouldRun: number;
   fromCache: number;
+  /** What the person should know before running: the steps the run would stop at. */
+  message?: string;
 }
 
 /**
@@ -574,12 +576,13 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       refreshQueued();
     },
 
-    onDryRun({ wouldRun, fromCache }) {
+    onDryRun({ wouldRun, fromCache, message }) {
       const t = deps.t();
       deps.toasts.notify({
         id: DRY_RUN_TOAST_ID,
-        tone: 'info',
+        tone: message ? 'warning' : 'info',
         title: t('runFeedback.dryRun', { count: wouldRun, cached: fromCache }),
+        message,
         progress: null,
         actions: [{ label: t('runFeedback.showPlan'), onClick: () => host.showConsole(), dismiss: true }],
       });

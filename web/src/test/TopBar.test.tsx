@@ -289,7 +289,7 @@ describe('TopBar', () => {
 
   it('says on the button and in the menu that a queue mode is paused for the open tab, and why', async () => {
     await renderTopBar({ queueMode: 'change', pause: 'foreign' });
-    const foreign = 'Paused: this workflow holds changes that were not made here (in a shared session or by the assistant). Press Run once to run it; after that your own changes run it again.';
+    const foreign = 'Paused: this workflow holds content that was not made here (from a file, a link, a shared session or the assistant). Press Run once to run it; after that your own changes run it again.';
     expect(document.querySelector('.run-mode-chip')).toHaveTextContent('On change, paused');
     expect(document.querySelector('.run-mode-chip')).toHaveAttribute('title', foreign);
     expect(within(openMore()).getByRole('note')).toHaveTextContent(foreign);
