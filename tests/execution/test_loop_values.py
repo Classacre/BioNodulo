@@ -368,8 +368,8 @@ def readers_of_an_outer_body_that_feed_the_inner_loop(outer: dict[str, Any], por
     """``first`` and ``second`` are steps of the body of *outer*; ``second`` also feeds a step of the loop inside.
 
     The inner loop is listed before the control node around it and the edge
-    list ends with the link that starts the chain: the order in which the
-    inner loop pulls in both readers and is found first as their owner.
+    list ends with the link that starts the chain. The inner loop pulls in
+    both readers, and being listed first must not make it their owner.
     """
     return {
         "nodes": [
@@ -505,7 +505,7 @@ async def test_a_state_reader_read_one_loop_deeper_still_gives_the_outer_loop_it
     whole = "['s1', 's2']"
     assert _outputs(result, "samples")["results"] == [[f"call<c1|{whole}>"], [f"call<c1|{whole}>"]]
     assert _outputs(result, "samples")["count"] == 2
-    # The list is there before the reader runs beside the loops: reversed, the inner loop holds the list too.
+    # The list is there before the reader runs beside the loops, although the inner loop holds the list too.
     assert CALLS[:2] == [("lst", "ran"), ("pick", "outside")]
     assert _calls("call") == [("call", "c1", ["s1", "s2"]), ("call", "c1", ["s1", "s2"])]
     # In the passes it runs in the inner loop, which hands it that loop's pass.

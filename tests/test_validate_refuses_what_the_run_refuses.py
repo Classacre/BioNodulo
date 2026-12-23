@@ -377,7 +377,11 @@ def test_an_edge_without_a_source_counts_as_an_input_of_its_target_for_validatio
 ) -> None:
     """``const`` then is no source without inputs, so the loop does not pull it into its body."""
     workflow = {
-        "nodes": [_node("loop", "foreach", items=["a", "b"]), _node("const", "source", text="K"), _node("work", "step")],
+        "nodes": [
+            _node("loop", "foreach", items=["a", "b"]),
+            _node("const", "source", text="K"),
+            _node("work", "step"),
+        ],
         "edges": [
             _edge("loop", "iteration", "work"),
             _edge("const", "value", "work", "ref"),
@@ -392,6 +396,33 @@ def test_an_edge_without_a_source_counts_as_an_input_of_its_target_for_validatio
     assert plan.loop_bodies == {"loop": {"work"}}
     assert control.loop_bodies == plan.loop_bodies
     assert control.owner_of == plan.owner_of
+
+
+def test_links_that_cannot_be_read_do_not_keep_validation_or_the_plan_from_finding_the_bodies(
+    registry: Registry,
+) -> None:
+    workflow = {
+        "nodes": [
+            _node("loop", "foreach", items=["a", "b"]),
+            _node("const", "source", text="K"),
+            _node("work", "step"),
+        ],
+        "edges": [
+            _edge("loop", "iteration", "work"),
+            _edge("const", "value", "work", "ref"),
+            _edge("work", "out", "loop", "body_result"),
+            {"id": "half", "from": {"node": "work", "output": "out"}},
+            None,
+            7,
+        ],
+    }
+
+    assert not validate_says_cycle(workflow, registry)
+    control = WorkflowGraph.read(workflow, registry).control
+    plan = build_execution_plan(workflow, {}, registry)
+
+    assert control.loop_bodies == plan.loop_bodies == {"loop": {"work", "const"}}
+    assert control.outer == set(plan.nodes) == {"loop"}
 
 
 # ---------------------------------------------------------------------------

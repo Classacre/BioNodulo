@@ -373,7 +373,7 @@ class WorkflowGraph:
         return self._input_types[node_id]
 
     def reads_loop_state(self, node_id: str) -> bool:
-        """Whether the node's class declares the hidden input ``_loop_state``: a loop hands it the state of each pass."""
+        """Whether the node's class declares the hidden input ``_loop_state``, the state a loop hands on per pass."""
         hidden = (self.input_types(node_id) or {}).get("hidden") or ()
         return isinstance(hidden, Iterable) and "_loop_state" in {str(name) for name in hidden}
 
