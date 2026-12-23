@@ -32,7 +32,7 @@ export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs', 'fuse'];
 // must exist and stay out of the start-up graph.
 export const LAZY_CHUNKS = ['WorkspaceFilePicker', 'NodeLogsPopover', 'bundledTemplates'];
 
-// The measured start-up graph (1,125.3 kB on 2026-12-23, on top of commit
+// The measured start-up graph (1,125.4 kB on 2026-12-23, on top of commit
 // e162e647, once the typo matcher, the file picker, a node's log window and the
 // bundled templates had left it), rounded up to a whole kB, plus a reserve of
 // 10 kB. The reserve is for the four editor changes that were being written at
