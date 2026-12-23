@@ -30,6 +30,8 @@
   border-bottom: 1px solid var(--border);
   color: var(--muted);
 }
+/* Nothing under it while the list is on its way. */
+.quick-add-search:last-child { border-bottom-color: transparent; }
 .quick-add-input {
   flex: 1;
   min-width: 0;
