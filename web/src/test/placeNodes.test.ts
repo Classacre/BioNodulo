@@ -179,6 +179,16 @@ describe('whatever a file holds', () => {
     expect(placeNodes(workflow([node('far', { position: [1e12, 0] }), node('a')])).workflow.nodes[1].position).toEqual([0, 0]);
   });
 
+  it('reads the links with the catalogue past a node without an id and links without an end', () => {
+    const nameless = { type: 'note', params: {} };
+    const nodes = [nameless, node('a', { position: [0, 0] }), node('b')];
+    const edges = [null, { id: 'broken' }, { id: 'empty', from: {}, to: {} }];
+    const content = workflow([...nodes, subgraph('s', [], { params: { workflow: { nodes, edges } } })], { edges });
+    const { workflow: placed, placed: count } = placeNodes(content, {});
+    expect(count).toBe(5);
+    expect([...placed.nodes, ...inner(placed.nodes[3])].every(item => isFinitePlace(item.position))).toBe(true);
+  });
+
   it('lets entries pass that are no node, and a workflow without lists', () => {
     const nodes = [null, 'text', 5, node('a')];
     const placed = placeNodes(workflow(nodes, { edges: undefined })).workflow.nodes;

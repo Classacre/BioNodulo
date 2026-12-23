@@ -45,7 +45,7 @@ function placeMissing(nodes: WorkflowNode[], edges: unknown, catalog?: ObjectInf
     if (node.type === 'group') return { width: width ?? GROUP_DEFAULT_SIZE.width, height: height ?? GROUP_DEFAULT_SIZE.height };
     return newNodeSize(
       { ...node, ui: { ...node.ui, width, height } }, catalog?.[node.type],
-      links.filter(edge => edge?.to?.node === node.id).map(edge => edge.to.input),
+      links.filter(edge => edge?.to && edge.to.node === node.id).map(edge => edge.to.input),
     );
   };
   // By place in the list, not by id: two nodes may share one.
