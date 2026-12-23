@@ -309,7 +309,8 @@ function CommandPaletteBody() {
                     disabled={item.disabled}
                     key={item.key}
                     onClick={() => selectItem(item)}
-                    onMouseEnter={() => { if (!item.disabled) highlight(currentIndex); }}
+                    // Not on entering: rows that move under a resting pointer take no highlight.
+                    onMouseMove={() => { if (!item.disabled && active !== currentIndex) highlight(currentIndex); }}
                     role="option"
                     type="button"
                   >

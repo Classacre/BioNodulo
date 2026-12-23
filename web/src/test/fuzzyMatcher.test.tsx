@@ -244,6 +244,19 @@ describe.each(SEARCHES)('%s while the typo matcher loads', (_name, open, nothing
     expect(search.highlighted()).toBe(search.rows()[0] ?? null);
   });
 
+  it('keeps a highlight set with the mouse when the rows move under the resting pointer', async () => {
+    const search = await open(described);
+    type(search, 'trimomatic');
+    const rowOf = (title: string) => screen.getAllByRole('option').find(row => row.textContent?.includes(title))!;
+    fireEvent.mouseMove(rowOf('Report Viewer'));
+    expect(search.highlighted()).toBe('Report Viewer');
+
+    await release();
+    // What a browser reports for the row that is now under the pointer.
+    fireEvent.mouseEnter(rowOf('Log Viewer'));
+    expect(search.highlighted()).toBe('Report Viewer');
+  });
+
   it('puts a highlight nobody moved on the first row of the new list', async () => {
     const search = await open(described);
     type(search, 'trimomatic');

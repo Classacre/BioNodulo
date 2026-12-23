@@ -199,7 +199,9 @@ const NodeLibraryResult = memo(function NodeLibraryResult({
         if (event.dataTransfer.dropEffect !== 'none') onDropped(meta);
       }}
       onClick={() => onChoose(meta)}
-      onMouseEnter={() => { onFocus(meta.id); scheduleShow(); }}
+      onMouseEnter={scheduleShow}
+      // Not on entering: rows that move under a resting pointer take no highlight.
+      onMouseMove={() => { if (!active) onFocus(meta.id); }}
       onMouseLeave={cancelShow}
     >
       <div

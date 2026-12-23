@@ -162,7 +162,7 @@ describe('CommandPalette', () => {
     const rows = screen.getAllByRole('option');
     expect(rows.slice(0, 4).map(row => (row as HTMLButtonElement).disabled)).toEqual([true, true, true, true]);
     expect(active()).toEqual([option('Fit selection')]);
-    fireEvent.mouseEnter(option('Run selected nodes'));
+    fireEvent.mouseMove(option('Run selected nodes'));
     expect(active()).toEqual([option('Fit selection')]);
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' });
     expect(active()).toEqual([option('Inspector')]);
