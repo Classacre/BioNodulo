@@ -2,9 +2,9 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { apiGet, apiPost, apiDelete } from '../api/client';
+import { useEditorIdentity } from '../auth/identity';
 import { toast } from '../components/ui';
 import Dialog from '../components/ui/Dialog';
-import { authUserAtom } from '../state/appAtoms';
 import { logError } from '../state/logging';
 import { collabPresenceAtom, collabSessionAtom, requestCollab, useCollabShare } from '../state/collabSession';
 import { useRoster } from './awarenessStore';
@@ -91,11 +91,11 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   // a session with this person (or is this person's own).
   const presence = useAtomValue(collabPresenceAtom);
   const roster = useRoster();
-  const me = useAtomValue(authUserAtom);
+  const me = useEditorIdentity(workflowId);
   const names = useMemo(() => new Map<string, string>([
     ...presence.map((person): [string, string] => [person.user_id, person.name]),
     ...roster.map((person): [string, string] => [person.userId, person.name]),
-    ...(me ? [[me.id, me.name] as [string, string]] : []),
+    [me.id, me.name],
   ]), [presence, roster, me]);
   const nameOf = (share: ShareEntry) => share.name || names.get(share.user_id)
     || t('collab.sharePersonNotHere', { id: share.user_id.slice(0, 10) });
@@ -183,7 +183,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
           {shares.map(s => (
             <div key={s.id} className="share-entry">
               <span className="share-name" title={s.user_id}>
-                {nameOf(s)}{me?.id === s.user_id ? ` ${t('collab.userListYouSuffix')}` : ''}
+                {nameOf(s)}{me.id === s.user_id ? ` ${t('collab.userListYouSuffix')}` : ''}
               </span>
               <span className="share-role" data-role={s.role}>
                 {s.role === 'owner' ? t('collab.role.owner') : s.role === 'editor' ? t('collab.shareRoleEditor') : t('collab.shareRoleViewer')}

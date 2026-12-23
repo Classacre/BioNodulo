@@ -1,7 +1,7 @@
 import { ApiError, apiGet, apiPost } from '../api/client';
 import i18n from '../i18n';
 import { clearToken, getAuthUser, getToken, setAuthUser, tokenExpired, type AuthSession } from './authStorage';
-import { readCollabLinkTarget } from '../collab/shareLinks';
+import { readCollabLinkTarget, type CollabLinkTarget } from '../collab/shareLinks';
 import { getUserColor } from './userColor';
 import '../i18n/locales/en-surfaces/collab';
 
@@ -31,12 +31,16 @@ export function isAuthTokenError(err: unknown): err is AuthTokenError {
 // who presents a live invite.
 const landingInviteToken = readCollabLinkTarget()?.inviteToken ?? null;
 
-/** Fetch a new JWT token from the auth endpoint */
-export async function fetchToken(name: string): Promise<AuthSession> {
+/**
+ * Fetch a new JWT token from the auth endpoint. With `room`, from the host of
+ * that room, for the invitation the link to it carries.
+ */
+export async function fetchToken(name: string, room?: CollabLinkTarget): Promise<AuthSession> {
   let data: AuthTokenResponse;
   try {
-    const body = landingInviteToken ? { name, invite_token: landingInviteToken } : { name };
-    data = await apiPost<AuthTokenResponse>('/auth/token', body, { anonymous: true });
+    const inviteToken = room ? room.inviteToken : landingInviteToken;
+    const body = inviteToken ? { name, invite_token: inviteToken } : { name };
+    data = await apiPost<AuthTokenResponse>('/auth/token', body, { anonymous: true, collabHost: room?.host });
   } catch (err) {
     if (err instanceof ApiError) {
       const body = typeof err.body === 'string' ? err.body : JSON.stringify(err.body ?? null);

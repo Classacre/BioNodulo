@@ -11,9 +11,9 @@
 // no auto-toast. Add those in domain hooks if/when they actually become
 // needed.
 
-import { getToken, refreshToken } from '../auth/authStorage';
+import { refreshToken } from '../auth/authStorage';
 import { appPath } from '../utils/appBase';
-import { resolveCollabUrl } from '../api/remoteBase';
+import { collabToken, getCollabHost, type CollabHost } from '../api/remoteBase';
 import { getMcpRuntime } from '../mcp/runtime';
 
 export interface ApiRequestInit extends Omit<RequestInit, 'body' | 'headers'> {
@@ -25,6 +25,12 @@ export interface ApiRequestInit extends Omit<RequestInit, 'body' | 'headers'> {
   headers?: Record<string, string>;
   /** Skip the auth header even when a token is available. */
   anonymous?: boolean;
+  /**
+   * The host this request is for: one reached through its tunnel, or null for
+   * the app's own backend. Left out, a collaboration request goes to the host
+   * of the open room and everything else to the app's own backend.
+   */
+  collabHost?: CollabHost | null;
 }
 
 export class ApiError extends Error {
@@ -63,13 +69,13 @@ async function readErrorBody(response: Response): Promise<unknown> {
   }
 }
 
-function buildHeaders(init: ApiRequestInit): Headers {
+function buildHeaders(init: ApiRequestInit, host: CollabHost | null): Headers {
   const headers = new Headers(init.headers ?? {});
   if (init.json !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (!init.anonymous) {
-    const token = getToken();
+    const token = collabToken(host);
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
     }
@@ -77,10 +83,17 @@ function buildHeaders(init: ApiRequestInit): Headers {
   return headers;
 }
 
-function buildUrl(path: string): string {
+/** The host of another machine a request goes to, or null when it stays with the app's own backend. */
+function hostFor(path: string, init: ApiRequestInit): CollabHost | null {
+  if (init.collabHost !== undefined) return init.collabHost;
+  return !EDITOR_API_BASE && /^\/*api\/collab\//.test(path) ? getCollabHost() : null;
+}
+
+function buildUrl(path: string, host: CollabHost | null): string {
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
   const cleanPath = path.replace(/^\/+/, '');
   const cleanBase = DEFAULT_BASE;
+  if (host) return `${host.base}/${cleanPath.startsWith(`${cleanBase}/`) ? cleanPath : `${cleanBase}/${cleanPath}`}`;
 
   // Shared editor: reroute the default `/api/*` editing calls to the editing
   // backend base (absolute from origin root, NOT prefixed by appBasePath, since
@@ -95,12 +108,6 @@ function buildUrl(path: string): string {
         ? cleanPath
         : `${cleanBase}/${cleanPath}`;
     return `${EDITOR_API_BASE}/${apiPrefixed}`;
-  }
-
-  // When no shared-editor override is active, collab paths may target a remote
-  // Cloudflare tunnel host (cross-machine rooms). Non-collab paths stay local.
-  if (!EDITOR_API_BASE && cleanPath.startsWith('api/collab/')) {
-    return resolveCollabUrl(`/${cleanPath}`);
   }
 
   if (cleanPath.startsWith(`${cleanBase}/`) || cleanPath === cleanBase || cleanPath.startsWith('ws/')) {
@@ -136,22 +143,25 @@ export async function sendWithAuthRetry(send: () => Promise<Response>, anonymous
 export async function apiRequest(path: string, init: ApiRequestInit = {}): Promise<Response> {
   const mcp = getMcpRuntime();
   if (mcp) {
-    const { json, body, anonymous: _anonymous, ...rest } = init;
+    const { json, body, anonymous: _anonymous, collabHost: _collabHost, ...rest } = init;
     const response = await mcp.request('editor', path.startsWith('/') ? path : `/${path}`, {
       ...rest, body: json !== undefined ? JSON.stringify(json) : body,
     });
     if (!response.ok) throw new ApiError('Cloud editor request failed', response.status, response.statusText, await readErrorBody(response));
     return response;
   }
-  const url = buildUrl(path);
-  const { json, body, anonymous, ...rest } = init;
+  // Decided once, so the retry goes out with the token of the address it goes to.
+  const host = hostFor(path, init);
+  const url = buildUrl(path, host);
+  const { json, body, anonymous, collabHost: _collabHost, ...rest } = init;
   const send = () => fetch(url, {
     ...rest,
-    headers: buildHeaders(init),
+    headers: buildHeaders(init, host),
     body: json !== undefined ? JSON.stringify(json) : body,
   });
 
-  const response = await sendWithAuthRetry(send, anonymous);
+  // A refresh renews the stored sign-in, which another machine's host never gets.
+  const response = await sendWithAuthRetry(send, anonymous || host !== null);
 
   if (!response.ok) {
     const errorBody = await readErrorBody(response);

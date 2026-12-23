@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const effects = vi.hoisted(() => ({ setCollabRemoteBase: vi.fn(), requestCollab: vi.fn() }));
-vi.mock('../api/remoteBase', () => ({ setCollabRemoteBase: effects.setCollabRemoteBase }));
+const effects = vi.hoisted(() => ({ requestCollab: vi.fn() }));
 vi.mock('../state/collabSession', () => ({ requestCollab: effects.requestCollab }));
 
 import { deepLinkToJoin, isValidRemoteBase, joinFromDeepLink } from './deepLinkJoin';
@@ -9,7 +8,6 @@ import { deepLinkToJoin, isValidRemoteBase, joinFromDeepLink } from './deepLinkJ
 const TUNNEL = encodeURIComponent('https://x.trycloudflare.com');
 
 beforeEach(() => {
-  effects.setCollabRemoteBase.mockClear();
   effects.requestCollab.mockClear();
 });
 
@@ -52,16 +50,16 @@ describe('deepLinkToJoin', () => {
 });
 
 describe('joinFromDeepLink', () => {
-  it('joins through the tunnel host it names', () => {
-    joinFromDeepLink(`bionodulo://open?h=${TUNNEL}&w=wf1&i=tok`);
-    expect(effects.setCollabRemoteBase).toHaveBeenCalledWith('https://x.trycloudflare.com');
-    expect(effects.requestCollab).toHaveBeenCalledWith({ type: 'join', target: { workflowId: 'wf1', inviteToken: 'tok' } });
+  it('joins through the tunnel host it names, as a guest that host does not know yet', () => {
+    joinFromDeepLink(`bionodulo://open?h=${encodeURIComponent('https://x.trycloudflare.com/some/path?q=1')}&w=wf1&i=tok`);
+    expect(effects.requestCollab).toHaveBeenCalledWith({
+      type: 'join', target: { workflowId: 'wf1', inviteToken: 'tok', host: { base: 'https://x.trycloudflare.com', guest: null } },
+    });
   });
 
   it('joins on its own origin when the host is not a quick tunnel', () => {
     joinFromDeepLink(`bionodulo://open?h=${encodeURIComponent('https://evil.com')}&w=wf1`);
-    expect(effects.setCollabRemoteBase).toHaveBeenCalledWith(null);
-    expect(effects.requestCollab).toHaveBeenCalledWith({ type: 'join', target: { workflowId: 'wf1', inviteToken: null } });
+    expect(effects.requestCollab.mock.calls).toStrictEqual([[{ type: 'join', target: { workflowId: 'wf1', inviteToken: null } }]]);
   });
 
   it('does nothing for a link it cannot follow', () => {

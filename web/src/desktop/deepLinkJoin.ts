@@ -1,6 +1,5 @@
 // Joining the room of a bionodulo://open?h=<host>&w=<workflow>&i=<invite> link,
 // which the website's join page hands to the desktop app.
-import { setCollabRemoteBase } from '../api/remoteBase';
 import type { CollabLinkTarget } from '../collab/shareLinks';
 import { requestCollab } from '../state/collabSession';
 import { onDeepLink } from './host';
@@ -39,15 +38,14 @@ export function joinFromDeepLink(link: string): void {
   const result = deepLinkToJoin(link);
   if (!result) return;
   const { remoteBase, target } = result;
-  // Only adopt the tunnel host as the collab transport when it passes the
-  // https + *.trycloudflare.com allowlist; a link with any other base joins
-  // same-origin instead, also after a link that named a tunnel. Note this proves the base IS a trycloudflare quick
-  // tunnel, not that it's the *legitimate* host — trycloudflare tunnels are
-  // open to anyone, so opening an untrusted bionodulo://open link is a trust
-  // decision (matching trycloudflare's ephemeral-tunnel model). The join is asked
-  // for regardless; the workflow id is re-validated server-side against the invite.
-  setCollabRemoteBase(isValidRemoteBase(remoteBase) ? remoteBase : null);
-  requestCollab({ type: 'join', target });
+  // The room is looked for on the host the link names only when that is an
+  // https *.trycloudflare.com address; a link with any other base joins on the
+  // app's own backend. This proves the base IS a quick tunnel, not whose:
+  // anyone can have one. So the join starts as a guest without a name there:
+  // the person is asked for one before anything is sent, and nothing they are
+  // signed in with ever goes to that host (api/remoteBase).
+  const host = remoteBase && isValidRemoteBase(remoteBase) ? { base: new URL(remoteBase).origin, guest: null } : undefined;
+  requestCollab({ type: 'join', target: host ? { ...target, host } : target });
 }
 
 /** Joins the room of every bionodulo://open link the desktop app is opened with. Returns the stop. */

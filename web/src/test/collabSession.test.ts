@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getCollabRemoteBase, setCollabRemoteBase } from '../api/remoteBase';
+import { getCollabHost } from '../api/remoteBase';
 import { setAuthSession, getToken } from '../auth/authStorage';
 import { collabSessionReducer, useCollabSession, type CollabSessionEvent } from '../collab/session/useCollabSession';
 import { cloudInviteTransport, localRoomTransport, type SessionShell } from '../collab/session/transports';
@@ -80,7 +80,7 @@ describe('the session reducer', () => {
     expect(joining).toMatchObject({ status: 'joining', pending: null });
     const active = run([{ type: 'opened', invite: target, publicBaseUrl: 'https://a.trycloudflare.com' }], joining);
     expect(active).toEqual({
-      status: 'active', pending: null, invite: target, joined: null, publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null,
+      status: 'active', host: null, pending: null, invite: target, joined: null, publicBaseUrl: 'https://a.trycloudflare.com', cloudLink: null,
     });
     expect(run([{ type: 'left' }], active)).toEqual(IDLE_COLLAB_SESSION);
   });
@@ -147,12 +147,12 @@ describe('the local transport', () => {
     });
     const { t } = (await import('../i18n')).default;
     const opened = await localRoomTransport.join({ workflowId: 'wf-room', inviteToken: 'inv' }, shell, t);
-    expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/join', { workflow_id: 'wf-room', invite_token: 'inv' });
+    expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/join', { workflow_id: 'wf-room', invite_token: 'inv' }, { collabHost: null });
     expect(openRoomTab).toHaveBeenCalledWith('wf-room', { own: false });
     // The tab on screen is not turned into the room's workflow.
     expect(state.tab.id).toBe('wf-open');
     expect(opened).toEqual({
-      invite: { workflowId: 'wf-room', inviteToken: 'inv' }, joined: { workflowId: 'wf-room', role: 'viewer' },
+      host: null, invite: { workflowId: 'wf-room', inviteToken: 'inv' }, joined: { workflowId: 'wf-room', role: 'viewer' },
     });
     expect(toasts()).toContainEqual(expect.objectContaining({ title: 'Joined collaboration', message: 'Connected as Viewer.' }));
   });
@@ -181,7 +181,7 @@ describe('the end of a session on the local transport', () => {
     host.hostedRooms.mockReturnValue(['wf-a', 'wf-b']);
     api.apiPost.mockResolvedValue({ ended: ['wf-a', 'wf-b'] });
     localRoomTransport.leave(host.shell, { endedByHost: false });
-    expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/end', { workflow_ids: ['wf-a', 'wf-b'] });
+    expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/end', { workflow_ids: ['wf-a', 'wf-b'] }, { collabHost: null });
 
     api.apiPost.mockClear();
     localRoomTransport.leave(host.shell, { endedByHost: true });
@@ -305,53 +305,154 @@ describe('a session in the editor', () => {
     expect(result.current.authDialog.open).toBe(false);
   });
 
-  describe('and the tunnel a desktop link names', () => {
+  describe('and the host a desktop link names', () => {
     const TUNNEL = 'https://calm-river.trycloudflare.com';
-    const followLink = (base: string, workflowId: string) => act(() => {
-      setCollabRemoteBase(base);
-      requestCollab({ type: 'join', target: { workflowId, inviteToken: 'inv' } });
-    });
+    const linkTo = (base: string, workflowId: string) => ({ workflowId, inviteToken: 'inv', host: { base, guest: null } });
+    const followLink = (base: string, workflowId: string) => act(() => requestCollab({ type: 'join', target: linkTo(base, workflowId) }));
+    const guest = (id: string) => ({ token: `${id}-token`, user: { id, name: 'Grace', color: '#654321', kind: 'guest' as const } });
     const signIn = () => {
       store.set(authUserAtom, signedIn);
       setAuthSession({ token: 'e30.e30.sig', user: signedIn });
       api.apiGet.mockResolvedValue({ user_id: 'user-1', name: 'Ada' });
     };
-
-    it('is given up with the join, so the next room is made on the own backend', async () => {
-      signIn();
-      api.apiPost.mockRejectedValue(new Error('Invalid or expired collaboration invite'));
-      mount();
-      followLink(TUNNEL, 'wf-room');
-      expect(getCollabRemoteBase()).toBe(TUNNEL);
-      await waitFor(() => expect(toasts()).toHaveLength(1));
-      expect(getCollabRemoteBase()).toBeNull();
+    type Mounted = ReturnType<typeof mount>['result'];
+    const asked = (result: Mounted) => waitFor(() => expect(result.current.authDialog.room).toBeDefined());
+    /** The dialog got a guest token from the host. */
+    const nameGiven = (result: Mounted, id = 'guest-1') => {
+      const { target, onGuest } = result.current.authDialog.room!;
+      act(() => onGuest(target, guest(id)));
+    };
+    const hostLetsIn = () => api.apiPost.mockImplementation(async (_path: string, body: { workflow_id: string }) => {
+      if (body.workflow_id === 'wf-gone') throw new Error('gone');
+      return { workflow_id: body.workflow_id, role: 'editor' };
     });
 
-    it('is given up when the sign-in for it is closed', async () => {
+    it('is asked nothing before the person has given a name, also when they are signed in here', async () => {
+      signIn();
+      hostLetsIn();
       const { result } = mount();
       followLink(TUNNEL, 'wf-room');
-      await waitFor(() => expect(result.current.authDialog.open).toBe(true));
-      expect(getCollabRemoteBase()).toBe(TUNNEL);
-      act(() => result.current.authDialog.onClose());
-      expect(getCollabRemoteBase()).toBeNull();
+      await asked(result);
+      expect(result.current.authDialog).toMatchObject({ open: true, room: { name: 'Ada', target: linkTo(TUNNEL, 'wf-room') } });
+      expect(session().status).toBe('authPending');
+      expect(api.apiPost).not.toHaveBeenCalled();
+      // Who this person is on their own backend is no question for this room.
+      expect(api.apiGet).not.toHaveBeenCalled();
+
+      nameGiven(result);
+      await waitFor(() => expect(session().status).toBe('active'));
+      expect(result.current.authDialog.open).toBe(false);
+      const host = { base: TUNNEL, guest: guest('guest-1') };
+      expect(api.apiPost.mock.calls).toEqual([['/api/collab/rooms/join', { workflow_id: 'wf-room', invite_token: 'inv' }, { collabHost: host }]]);
+      expect(session()).toMatchObject({ host, joined: { workflowId: 'wf-room', role: 'editor' } });
+      expect(getCollabHost()).toEqual(host);
+      expect(api.apiGet).not.toHaveBeenCalled();
     });
 
-    it('stays the open room\'s while another link fails, and goes when the room is left', async () => {
+    it('signs nobody out by refusing its guest', async () => {
       signIn();
-      api.apiPost.mockImplementation(async (_path: string, body: { workflow_id: string }) => {
-        if (body.workflow_id === 'wf-gone') throw new Error('gone');
-        return { workflow_id: body.workflow_id, role: 'editor' };
-      });
-      mount();
+      api.apiPost.mockRejectedValue(new api.ApiError('HTTP 401', 401, 'Unauthorized', { detail: 'Invalid or missing authentication token' }));
+      const { result } = mount();
       followLink(TUNNEL, 'wf-room');
+      await asked(result);
+      nameGiven(result);
+      await waitFor(() => expect(toasts()).toEqual([
+        { tone: 'error', title: 'Could not join collaboration', message: 'Invalid or missing authentication token' },
+      ]));
+      expect(getToken()).toBe('e30.e30.sig');
+      expect(store.get(authUserAtom)).toEqual(signedIn);
+      // The guest token went with the join; the next room is made on the own backend.
+      expect(session()).toEqual(IDLE_COLLAB_SESSION);
+      expect(getCollabHost()).toBeNull();
+      expect(result.current.authDialog.open).toBe(false);
+    });
+
+    it('is forgotten when the dialog is closed, also when its answer comes later', async () => {
+      signIn();
+      const { result } = mount();
+      followLink(TUNNEL, 'wf-room');
+      await asked(result);
+      const { target, onGuest } = result.current.authDialog.room!;
+      act(() => result.current.authDialog.onClose());
+      expect(session()).toEqual(IDLE_COLLAB_SESSION);
+      act(() => onGuest(target, guest('late')));
+      expect(session()).toEqual(IDLE_COLLAB_SESSION);
+      expect(api.apiPost).not.toHaveBeenCalled();
+      expect(getCollabHost()).toBeNull();
+    });
+
+    it('stays the open room\'s while another link is asked for, closed or refused, and goes when the room is left', async () => {
+      hostLetsIn();
+      const { result } = mount();
+      followLink(TUNNEL, 'wf-room');
+      await asked(result);
+      nameGiven(result);
       await waitFor(() => expect(session().status).toBe('active'));
-      expect(getCollabRemoteBase()).toBe(TUNNEL);
+      const open = session();
+
       followLink('https://dry-lake.trycloudflare.com', 'wf-gone');
+      await asked(result);
+      expect(getCollabHost()).toBe(open.host);
+      act(() => result.current.authDialog.onClose());
+      expect(session()).toEqual(open);
+      expect(store.get(requestedWorkflowIdAtom)).toBe('wf-room');
+
+      followLink('https://dry-lake.trycloudflare.com', 'wf-gone');
+      await asked(result);
+      nameGiven(result, 'guest-2');
       await waitFor(() => expect(toasts()).toContainEqual(expect.objectContaining({ tone: 'error' })));
-      expect(getCollabRemoteBase()).toBe(TUNNEL);
+      expect(getCollabHost()).toBe(open.host);
+      expect(session()).toEqual(open);
 
       act(() => requestCollab({ type: 'leave' }));
-      expect(getCollabRemoteBase()).toBeNull();
+      expect(getCollabHost()).toBeNull();
+    });
+
+    it('takes the session over: the rooms this person hosts end, and nothing of them is kept', async () => {
+      signIn();
+      hostLetsIn();
+      const own = editor();
+      own.hostedRooms.mockReturnValue(['wf-open']);
+      store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', invite: { workflowId: 'wf-open', inviteToken: 'own' }, publicBaseUrl: 'https://mine.trycloudflare.com' });
+      const { result } = mount(localRoomTransport, own);
+      followLink(TUNNEL, 'wf-room');
+      await asked(result);
+      // Until the other room is open this one is.
+      expect(session().status).toBe('active');
+      nameGiven(result);
+      await waitFor(() => expect(session().host).not.toBeNull());
+      expect(api.apiPost).toHaveBeenCalledWith('/api/collab/rooms/end', { workflow_ids: ['wf-open'] }, { collabHost: null });
+      expect(session()).toMatchObject({ status: 'active', invite: { workflowId: 'wf-room' }, publicBaseUrl: null });
+    });
+
+    it('is not where a room of this person is made', async () => {
+      signIn();
+      hostLetsIn();
+      const { result } = mount();
+      followLink(TUNNEL, 'wf-room');
+      await asked(result);
+      nameGiven(result);
+      await waitFor(() => expect(session().status).toBe('active'));
+      api.apiPost.mockClear();
+      rooms(async () => room);
+      act(() => requestCollab({ type: 'create' }));
+      await waitFor(() => expect(session().host).toBeNull());
+      expect(api.apiPost.mock.calls.map(call => [call[0], call[2]])).toEqual([
+        ['/api/collab/rooms', { collabHost: null }],
+        ['/api/collab/tunnel', { collabHost: null }],
+        ['/api/collab/workflows/wf-open/snapshot', { collabHost: null }],
+      ]);
+      expect(getCollabHost()).toBeNull();
+      expect(session()).toMatchObject({ status: 'active', joined: null });
+    });
+
+    it('cannot make a tab of this person the source of its room by calling them the owner', async () => {
+      const { shell, openRoomTab } = editor();
+      api.apiPost.mockResolvedValue({ workflow_id: 'wf-open', role: 'owner' });
+      const { t } = (await import('../i18n')).default;
+      const opened = await localRoomTransport.join({ ...linkTo(TUNNEL, 'wf-open'), host: { base: TUNNEL, guest: guest('guest-1') } }, shell, t);
+      expect(openRoomTab).toHaveBeenCalledWith('wf-open', { own: false });
+      expect(opened?.joined).toEqual({ workflowId: 'wf-open', role: 'owner' });
     });
   });
 
@@ -432,5 +533,13 @@ describe('the backend switch', () => {
 
     act(() => store.set(collabSessionAtom, IDLE_COLLAB_SESSION));
     expect(settings.setSetting).toHaveBeenLastCalledWith('bionodulo.collab.enabled', false);
+  });
+
+  it('stays off for a session at another machine\'s host, which gives no sign-in for this backend', () => {
+    renderHook(() => useCollabBackendSwitch());
+    const host = { base: 'https://calm-river.trycloudflare.com', guest: null };
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'joining', host }));
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', host }));
+    expect(settings.setSetting).not.toHaveBeenCalled();
   });
 });

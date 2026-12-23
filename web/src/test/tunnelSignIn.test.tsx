@@ -1,0 +1,217 @@
+// Following a bionodulo://open link to a room on another machine: what that
+// machine is sent. The collaboration unit, its dialog, the API client and the
+// room connection are the real ones; the network and the socket provider are
+// stand-ins that write down everything that leaves this browser.
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiGet, apiPost } from '../api/client';
+import { getCollabHost } from '../api/remoteBase';
+import { getAuthUser, getToken, registerTokenRefresher, setAuthSession } from '../auth/authStorage';
+import UserList from '../collab/UserList';
+import { joinFromDeepLink } from '../desktop/deepLinkJoin';
+import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
+import { collabRequestsAtom, collabSessionAtom, dismissCollab, IDLE_COLLAB_SESSION, requestCollab } from '../state/collabSession';
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
+import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
+import { node, workflow } from './helpers/roomHost';
+import '../i18n';
+
+vi.mock('../state/logging', () => ({ logError: vi.fn() }));
+vi.mock('../settings/store', () => ({ useSettingsReady: () => true, getSetting: () => false, setSetting: () => undefined }));
+
+const sockets = vi.hoisted(() => ({ opened: [] as Array<{ url: string; room: string; params: Record<string, string> }> }));
+vi.mock('y-websocket', () => ({
+  WebsocketProvider: class {
+    shouldConnect = true;
+    wsconnected = false;
+    wsUnsuccessfulReconnects = 0;
+    ws = null;
+    params: Record<string, string>;
+    constructor(url: string, room: string, readonly doc: unknown, options: { params: Record<string, string> }) {
+      this.params = options.params;
+      sockets.opened.push({ url, room, params: options.params });
+    }
+    on() {}
+    off() {}
+    disconnect() {}
+    destroy() {}
+  },
+}));
+
+const TUNNEL = 'https://anyone.trycloudflare.com';
+const LINK = `bionodulo://open?h=${encodeURIComponent(TUNNEL)}&w=room-1&i=tok`;
+const ACCOUNT = 'ACCOUNT-ACCESS-TOKEN';
+const account = { id: 'user_acct', name: 'Ada', color: '#123456', kind: 'account' as const };
+const store = getDefaultStore();
+
+interface Sent { method: string; url: string; authorization: string | null; body: unknown; }
+let sent: Sent[] = [];
+/** What the host behind the tunnel answers; the app's own backend refuses everyone, as it does an account token it cannot check. */
+let host: (request: Sent) => [status: number, body: unknown];
+const obliging: typeof host = ({ url }) => {
+  if (url.endsWith('/api/auth/token')) return [200, { token: 'GUEST-TOKEN', user_id: 'guest-1', name: 'Grace' }];
+  if (url.endsWith('/rooms/join')) return [200, { workflow_id: 'room-1', role: 'editor' }];
+  if (url.includes('/shares/')) return [200, { shares: [{ id: 's1', workflow_id: 'room-1', user_id: 'guest-1', role: 'owner' }] }];
+  return [200, { users: [] }];
+};
+const toHost = () => sent.filter(request => request.url.startsWith(TUNNEL));
+const everythingSentOut = () => JSON.stringify([toHost(), sockets.opened]);
+
+beforeEach(() => {
+  localStorage.clear();
+  dismissAllNotifications();
+  sent = [];
+  sockets.opened = [];
+  host = obliging;
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    const request: Sent = {
+      method: init.method ?? 'GET', url: String(url), authorization: new Headers(init.headers).get('Authorization'),
+      body: typeof init.body === 'string' ? JSON.parse(init.body) : null,
+    };
+    sent.push(request);
+    const [status, body] = request.url.startsWith(TUNNEL) ? host(request) : [401, { detail: 'Invalid or missing authentication token' }];
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  }));
+  setAuthSession({ token: ACCOUNT, user: account });
+  // A refresh of the account's sign-in succeeds, so a retry would have a token to send.
+  registerTokenRefresher(async () => ACCOUNT);
+  store.set(cloudConfigAtom, { editorMode: false, user: null } as unknown as CloudConfig);
+  store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
+  store.set(collabRequestsAtom, []);
+  store.set(authUserAtom, account);
+  store.set(showAuthDialogAtom, false);
+  store.set(requestedWorkflowIdAtom, null);
+});
+afterEach(() => {
+  act(() => dismissCollab());
+  registerTokenRefresher(null);
+  store.set(cloudConfigAtom, null);
+  store.set(authUserAtom, null);
+  vi.unstubAllGlobals();
+});
+
+function followLink() {
+  localStorage.setItem('bionodulo.local.workflows', JSON.stringify({
+    workflows: [workflow('mine', 'My analysis', [node('m1')])], activeIndex: 0,
+  }));
+  const api: { current: Editor | null } = { current: null };
+  const view = render(<EditorWithRoom api={api} />);
+  act(() => joinFromDeepLink(LINK));
+  return { ...view, api: api as { current: Editor } };
+}
+async function join(name = 'Grace') {
+  fireEvent.change(await screen.findByLabelText('Your name'), { target: { value: name } });
+  fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+}
+/** The sign-in of this browser is what it was before the link. */
+function expectStillSignedIn() {
+  expect(getToken()).toBe(ACCOUNT);
+  expect(getAuthUser()).toEqual(account);
+  expect(store.get(authUserAtom)).toEqual(account);
+}
+
+describe('a link to a room behind a tunnel, followed by a person who is signed in to their account', () => {
+  it('sends that machine nothing before the person has chosen to join under a name', async () => {
+    const { unmount } = followLink();
+    expect(await screen.findByRole('dialog', { name: 'Join collaboration' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Your name')).toHaveValue('Ada');
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sent).toEqual([]);
+    expectStillSignedIn();
+    unmount();
+  });
+
+  it('joins with a token of that host, and never sends it the account token: no header, no socket, no list of people', async () => {
+    const { api, unmount } = followLink();
+    await join();
+    await waitFor(() => expect(sockets.opened).toHaveLength(1));
+
+    expect(toHost().slice(0, 2)).toEqual([
+      { method: 'POST', url: `${TUNNEL}/api/auth/token`, authorization: null, body: { name: 'Grace', invite_token: 'tok' } },
+      { method: 'POST', url: `${TUNNEL}/api/collab/rooms/join`, authorization: 'Bearer GUEST-TOKEN', body: { workflow_id: 'room-1', invite_token: 'tok' } },
+    ]);
+    expect(sockets.opened[0]).toMatchObject({ url: 'wss://anyone.trycloudflare.com/ws/collab', room: 'room-1', params: { token: 'GUEST-TOKEN' } });
+
+    const people = render(
+      <UserList
+        users={[
+          { session_id: 's-me', user_id: 'guest-1', name: 'Grace', color: '#123456', role: 'owner', workflow_id: 'room-1' },
+          { session_id: 's-lin', user_id: 'user-3', name: 'Lin', color: '#0d9488', role: 'viewer', workflow_id: 'room-1' },
+        ]}
+        currentUserId="guest-1"
+        currentWorkflowId="room-1"
+      />,
+    );
+    fireEvent.click(await people.findByTitle('Manage access'));
+    fireEvent.click(people.getByRole('menuitem', { name: 'Make editor' }));
+    await waitFor(() => expect(toHost().some(request => request.url.endsWith('/api/collab/share'))).toBe(true));
+    people.unmount();
+
+    expect(toHost().slice(1).every(request => request.authorization === 'Bearer GUEST-TOKEN')).toBe(true);
+    expect(everythingSentOut()).not.toContain(ACCOUNT);
+    // The app's own requests still carry the account's token, also while the room is open.
+    await apiGet('/queue').catch(() => undefined);
+    expect(sent.at(-1)).toMatchObject({ url: '/api/queue', authorization: `Bearer ${ACCOUNT}` });
+
+    // The person's other tab is not shown to that machine.
+    act(() => api.current.setActiveIndex(0));
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+    expect(sockets.opened.map(socket => socket.room)).toEqual(['room-1']);
+
+    // Nothing of the guest is stored, and it is gone when the room is left.
+    expect(JSON.stringify({ ...localStorage })).not.toContain('GUEST-TOKEN');
+    act(() => requestCollab({ type: 'leave' }));
+    expect(getCollabHost()).toBeNull();
+    expect(JSON.stringify(store.get(collabSessionAtom))).not.toContain('GUEST-TOKEN');
+    expectStillSignedIn();
+    unmount();
+  });
+
+  it('stays signed in, and sends no second request with the account token, when that host answers 401', async () => {
+    host = request => (request.url.endsWith('/api/auth/token') ? obliging(request) : [401, { detail: 'Not for you' }]);
+    const { unmount } = followLink();
+    await join();
+    await waitFor(() => expect(getNotificationsSnapshot().map(toast => toast.message)).toContain('Not for you'));
+    expect(toHost().map(request => [request.url.slice(TUNNEL.length), request.authorization])).toEqual([
+      ['/api/auth/token', null], ['/api/collab/rooms/join', 'Bearer GUEST-TOKEN'],
+    ]);
+    expectStillSignedIn();
+    expect(store.get(collabSessionAtom)).toEqual(IDLE_COLLAB_SESSION);
+    expect(getCollabHost()).toBeNull();
+    unmount();
+  });
+
+  it('shows in the dialog that the host gives no token, and keeps the sign-in', async () => {
+    host = () => [401, { detail: 'No' }];
+    const { unmount } = followLink();
+    await join();
+    expect(await screen.findByRole('alert')).toHaveTextContent('401');
+    expect(toHost()).toHaveLength(1);
+    expect(everythingSentOut()).not.toContain(ACCOUNT);
+    expectStillSignedIn();
+    unmount();
+  });
+});
+
+it('a request to the own backend that is retried after the room at a tunnel opened stays with the own backend', async () => {
+  const answers = [401, 200];
+  let opened = () => {};
+  const waiting = new Promise<void>(resolve => { opened = resolve; });
+  registerTokenRefresher(async () => { await waiting; return ACCOUNT; });
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    sent.push({ method: 'POST', url: String(url), authorization: new Headers(init?.headers).get('Authorization'), body: null });
+    return new Response('{}', { status: answers.shift() });
+  });
+  const request = apiPost('/api/collab/share', {});
+  const { setCollabHost } = await import('../api/remoteBase');
+  setCollabHost({ base: TUNNEL, guest: { token: 'GUEST-TOKEN', user: account } });
+  opened();
+  await request;
+  expect(sent.map(one => [one.url, one.authorization])).toEqual([
+    ['/api/collab/share', `Bearer ${ACCOUNT}`], ['/api/collab/share', `Bearer ${ACCOUNT}`],
+  ]);
+});
