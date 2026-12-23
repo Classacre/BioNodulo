@@ -167,6 +167,8 @@ describe('undo in a live room', () => {
     await room.undo();
     expectBoth([['a', {}], ['b', { theirs: 1 }]]);
     expect(room.api.current.history.canUndo()).toBe(false);
+    await room.redo();
+    expectBoth([['a', { mine: true }], ['b', { theirs: 1 }]]);
   });
 
   it('takes back an edit that still waited for its step when a collaborator changed another node', async () => {
