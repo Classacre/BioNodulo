@@ -3,12 +3,13 @@
 Under isolation ``always`` a step never takes its tool from the system PATH.
 While the workflow's environment is not installed another attempt cannot help,
 so no retry policy repeats the refusal, neither at the step itself nor at a
-subgraph around it. The dry run names such a step beforehand, unless the run
+subgraph around it, and neither do the retries of a Try / Catch step. The dry run names such a step beforehand, unless the run
 would replay its stored result.
 """
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -276,6 +277,57 @@ async def test_a_refused_handler_does_not_stop_the_retry_of_what_it_handles(tmp_
 
     assert result["status"] == "completed", result
     assert _retries(events) == ["step"]
+
+
+def _starts(events: list[tuple[str, dict[str, Any]]], node_id: str) -> int:
+    return sum(event == "node_start" and data["node_id"] == node_id for event, data in events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "catch, catch_errors, status",
+    [((_node("rescue", "works"),), "", "completed"), ((), "", "completed"), ((), "ValueError", "failed")],
+    ids=["catch branch", "no catch branch", "not caught"],
+)
+async def test_the_retries_of_a_try_catch_step_do_not_repeat_a_refusal(
+    tmp_path: Path, catch: tuple[dict[str, Any], ...], catch_errors: str, status: str
+) -> None:
+    workflow = _guarded(*catch)["params"]["workflow"]
+    workflow["nodes"][0]["inputs"].update(
+        max_retries={"value": 1}, retry_delay={"value": 300}, catch_errors={"value": catch_errors}
+    )
+
+    # A retry would first wait five minutes, so the run ends in time only without one.
+    result, events = await asyncio.wait_for(_run(tmp_path, workflow), timeout=120)
+
+    guard = result["node_results"]["guard"]
+    assert result["status"] == status, result["node_results"]
+    assert _starts(events, "sort") == 1
+    assert _starts(events, "rescue") == len(catch)
+    if status == "failed":
+        assert guard["error_code"] == "environment_missing"
+    else:
+        assert guard["outputs"]["retry_count"] == 0
+        assert _refusal(workflow) in guard["outputs"]["error_info"]
+
+
+@pytest.mark.asyncio
+async def test_a_try_branch_refused_after_a_retry_reports_the_retry_it_made(tmp_path: Path) -> None:
+    # The first attempt fails for a reason of its own and is tried again; the second is refused.
+    workflow = _guarded(_node("rescue", "works"))["params"]["workflow"]
+    workflow["nodes"][0]["inputs"].update(max_retries={"value": 5}, retry_delay={"value": 0})
+    workflow["nodes"].insert(1, _node("fetch", "flaky"))
+    workflow["edges"] = [
+        _edge("guard", "try", "fetch"),
+        _edge("fetch", "out", "sort"),
+        *(edge for edge in workflow["edges"] if edge["to"]["node"] != "sort"),
+    ]
+
+    result, events = await _run(tmp_path, workflow)
+
+    assert result["status"] == "completed", result["node_results"]
+    assert (_starts(events, "fetch"), _starts(events, "sort"), _starts(events, "rescue")) == (2, 1, 1)
+    assert result["node_results"]["guard"]["outputs"]["retry_count"] == 1
 
 
 @pytest.mark.asyncio

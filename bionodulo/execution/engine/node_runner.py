@@ -62,6 +62,7 @@ from bionodulo.execution.engine.node_policy import (
     retry_delay,
     retry_matches_exception,
     retry_policy_for_node,
+    threads_for_pass,
     upstream_node_ids,
     without_run_plumbing,
 )
@@ -548,7 +549,7 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
             input_overrides=state.input_overrides,
         )
     except Exception as exc:
-        return _fail_before_run(state, step, f"Input resolution failed for {node_id}: {exc}")
+        return _fail_before_run(state, step, f"Input resolution failed for {node_id}: {exc}", exc)
 
     if node_flag(node, "bypassed"):
         state.node_results[node_id] = bypass_node(
@@ -569,24 +570,31 @@ def gate_node(state: RunState, step: NodeStep, index: int) -> NodeOutcome | None
     return None
 
 
-def _fail_before_run(state: RunState, step: NodeStep, reason: str) -> NodeOutcome:
+def _fail_before_run(state: RunState, step: NodeStep, reason: str, exc: Exception) -> NodeOutcome:
     """Record a node that failed before its own work started.
 
     It is announced with ``node_error``, not with the run-level ``error``:
     only that turns the node red on the canvas. It is stored like any other
     failure, so the run log and the run history can still say why after the
-    live stream is gone.
+    live stream is gone. The run goes on behind a node set to continue on
+    failure, with its error outputs, as it does after a later failure.
     """
     message = redact_error_text(reason)
     state.emit(NODE_ERROR, {"run_id": state.run_id, "node_id": step.node_id, "error": message})
-    state.record_node(
-        step.node_id,
-        {"status": "failed", "error": message},
-        cache_key=None,
-        started_at=step.started_at,
-        error=message,
+    state.record_event(
+        NODE_ERROR, {"node_id": step.node_id, "error": message, "error_code": error_code(exc), "attempts": 0}
     )
+    failure: dict[str, Any] = {"status": "failed", "error": message}
+    goes_on = continues_on_fail(step.node)
+    if goes_on:
+        handed_on = error_outputs_for(node=step.node, error=exc, message=message, traceback_text="", attempts=0)
+        failure["continue_on_fail"] = True
+        failure["outputs"] = handed_on
+        state.node_outputs[step.node_id] = handed_on
+    state.record_node(step.node_id, failure, cache_key=None, started_at=step.started_at, error=message)
     state.failed_nodes.add(step.node_id)
+    if goes_on:
+        return NodeOutcome.FAILED
     return NodeOutcome.STOP if state.stop_on_error else NodeOutcome.FAILED
 
 
@@ -598,7 +606,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     if state.hidden_inputs:
         declared = declared_hidden_inputs(node_class)
         params.update({name: value for name, value in state.hidden_inputs.items() if name in declared})
-    step.params = auto_scale_threads(params)
+    step.params = threads_for_pass(params)
 
     for edge in plan.edge_map.get(node_id, []):
         source = edge_source(edge)
@@ -626,7 +634,9 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             executor,
             node_type=step.node_type,
             node_class=node_class,
-            params=step.params,
+            # Not the share of a pass: the key must not change with the
+            # number of passes.
+            params=auto_scale_threads(params),
             inputs=step.inputs,
             upstream_keys=step.upstream_keys,
         )
@@ -640,7 +650,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     try:
         node_dir = make_step_folder(state.run_root, node_id)
     except ValueError as exc:
-        return _fail_before_run(state, step, str(exc))
+        return _fail_before_run(state, step, str(exc), exc)
 
     step.ctx = ExecutionContext(
         run_id=state.run_id,
