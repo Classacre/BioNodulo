@@ -25,6 +25,7 @@ from bionodulo.contract.secret_keys import (
     URL_SIGNATURE_PARTS,
 )
 from bionodulo.core import credentials
+from tests.support.timing import assert_scales_linearly
 
 _MCP = Path(__file__).resolve().parents[2] / "mcp"
 
@@ -295,6 +296,31 @@ def test_a_node_made_anew_names_the_secret_it_lacks(mcp_masking: ModuleType) -> 
 def test_the_mcp_package_keeps_typed_asterisks_when_another_entry_changes(headers: list[Any], mcp_masking: ModuleType) -> None:
     before, after = (_nodes(("a", {"headers": value})) for value in headers)
     assert mcp_masking.restore_definition(after, before) == (after, [], [])
+
+
+def _renamed_values(count: int, read: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A node whose id and parameter names a host changed, and the stored one."""
+    stored = {f"p{i}": f"https://user:PASS{i}-0123456789@h{i}.org/x" for i in range(count)}
+    return _nodes(("b", {f"q{i}": read.format(i) for i in range(count)})), _nodes(("a", stored))
+
+
+def _nodes_of_one_id(count: int, read: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    stored = [("a", {"url": f"https://user:PASS{i}-0123456789@h{i}.org/x"}) for i in range(count)]
+    written = [("a", {"url": read.format(i)}) for i in range(count)]
+    return _nodes(*written, ("b", {"url": "https://***@other.org"})), _nodes(*stored)
+
+
+@pytest.mark.parametrize(("workflows", "large", "read", "refused", "unset"), [
+    pytest.param(_renamed_values, 8_000, "https://***@h{}.org/x", 8_000, 0, id="values moved"),
+    pytest.param(_renamed_values, 8_000, "https://***@other{}.org/x", 0, 8_000, id="values moved and changed"),
+    pytest.param(_nodes_of_one_id, 4_800, "https://***@other{}.org/x", 4_800, 1, id="nodes of one id"),
+])
+def test_finding_the_credentials_that_go_takes_no_longer_than_the_workflow_asks(
+    workflows: Any, large: int, read: str, refused: int, unset: int, mcp_masking: ModuleType,
+) -> None:
+    _, *places = assert_scales_linearly(
+        lambda pair: mcp_masking.restore_definition(*pair), lambda count: workflows(count, read), large=large)
+    assert [len(names) for names in places] == [refused, unset]
 
 
 def test_a_workflow_to_check_holds_words_for_its_masks(mcp_masking: ModuleType) -> None:

@@ -39,6 +39,17 @@ class _Unset(NamedTuple):
     value: Any
 
 
+class _Gone(NamedTuple):
+    """What the stored credentials that a save takes away read as."""
+
+    lines: set[str]
+    """The lines with a mask, except the bare ``***``, which reads alike in every secret field."""
+    bare_names: set[str]
+    """The names of the values that hold a bare ``***``."""
+    bare_nodes: set[str]
+    """The ids of the nodes those values are in."""
+
+
 def mask_definition(definition: Any) -> Any:
     """A workflow definition as a host reads it."""
     return read_view(definition, "")
@@ -122,10 +133,10 @@ def restore_definition(written: dict[str, Any], stored: Any) -> tuple[dict[str, 
         elif "params" in node:
             result["params"] = node["params"]
         restored.append(result)
-    going = _credentials_that_go(known, restored) if unset else []
+    gone = _credentials_that_go(known, restored) if unset else _Gone(set(), set(), set())
     kept: list[str] = []
     for item in unset:
-        (refused if _was_moved(item, going) else kept).append(_place(item.name, item.owner))
+        (refused if _was_moved(item, gone) else kept).append(_place(item.name, item.owner))
     return {**definition, "nodes": restored}, refused, kept
 
 
@@ -188,34 +199,65 @@ def _pair_names(mapping: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _credentials_that_go(stored: list[dict[str, Any]], saved: list[Any]) -> list[tuple[str, str, set[str]]]:
-    """The node, the name and the masked texts of each stored value with a credential that is not saved in its place.
+class _SavedValues:
+    """The values saved under each name in one place; the texts of a name are read once, and only when asked for."""
+
+    def __init__(self) -> None:
+        self._values: dict[str, list[Any]] = {}
+        self._texts: dict[str, set[str]] = {}
+
+    def add(self, members: Any) -> None:
+        for name, value in members.items() if isinstance(members, dict) else ():
+            self._values.setdefault(name, []).append(value)
+
+    def texts(self, name: str) -> set[str]:
+        if name not in self._texts:
+            self._texts[name] = {text for value in self._values.get(name, ()) for text in _texts_in(value)}
+        return self._texts[name]
+
+
+class _SavedNodes:
+    """The nodes saved under one id, which should be one."""
+
+    def __init__(self) -> None:
+        self.types: set[str] = set()
+        self.fields, self.params = _SavedValues(), _SavedValues()
+
+
+def _credentials_that_go(stored: list[dict[str, Any]], saved: list[Any]) -> _Gone:
+    """What each stored value with a credential that is not saved in its place reads as.
 
     A node kept under another type was made anew on purpose, and does not count.
     """
-    by_id: dict[str, list[dict[str, Any]]] = {}
+    by_id: dict[str, _SavedNodes] = {}
     for node in saved:
         if isinstance(node, dict):
-            by_id.setdefault(str(node.get("id")), []).append(node)
-    going = []
+            same = by_id.setdefault(str(node.get("id")), _SavedNodes())
+            same.types.add(repr(node.get("type")))
+            same.fields.add(_without(node, "params"))
+            same.params.add(node.get("params"))
+    gone = _Gone(set(), set(), set())
     for old in stored:
         node_id = str(old.get("id"))
-        same = by_id.get(node_id, [])
-        if any(node.get("type") != old.get("type") for node in same):
+        same = by_id.get(node_id) or _SavedNodes()
+        if same.types - {repr(old.get("type"))}:
             continue
         view = read_view(old, "")
         for value, shown, now in (
-            (_without(old, "params"), _without(view, "params"), [_without(node, "params") for node in same]),
-            (old.get("params"), view.get("params"), [node.get("params") for node in same]),
+            (_without(old, "params"), _without(view, "params"), same.fields),
+            (old.get("params"), view.get("params"), same.params),
         ):
             if not isinstance(value, dict) or not isinstance(shown, dict):
                 continue
             for name, item in value.items():
                 hidden = set(_hidden_texts(item, shown.get(name)))
-                saved_here = [members[name] for members in now if isinstance(members, dict) and name in members]
-                if hidden and not hidden <= set(_texts_in(saved_here)):
-                    going.append((node_id, name, _masked_texts(shown.get(name))))
-    return going
+                if hidden and not hidden <= now.texts(name):
+                    texts = _masked_texts(shown.get(name))
+                    gone.lines.update(texts - {REDACTED})
+                    if REDACTED in texts:
+                        gone.bare_names.add(name)
+                        gone.bare_nodes.add(node_id)
+    return gone
 
 
 def _hidden_texts(value: Any, view: Any) -> Iterator[str]:
@@ -247,17 +289,15 @@ def _as_text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
 
 
-def _was_moved(item: _Unset, going: list[tuple[str, str, set[str]]]) -> bool:
+def _was_moved(item: _Unset, gone: _Gone) -> bool:
     """Whether the mask of a value was read from a credential that goes.
 
-    A bare ``***`` reads alike in every secret field: it counts only under the
-    same name or in the same node.
+    A bare ``***`` counts only under the same name or in the same node.
     """
     texts = _masked_texts(item.value)
-    return any(
-        bool((texts & gone) - {REDACTED}) or (REDACTED in texts & gone and (name == item.name or node_id == item.node_id))
-        for node_id, name, gone in going
-    )
+    if not gone.lines.isdisjoint(texts):
+        return True
+    return REDACTED in texts and (item.name in gone.bare_names or item.node_id in gone.bare_nodes)
 
 
 def _masked_texts(value: Any) -> set[str]:

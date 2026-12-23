@@ -256,6 +256,7 @@ def _check_level(
             if fed_inputs is not None and not _does_not_run(node):
                 given = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
                 given |= graph.literal_input_names(node_id) | set(graph.values(node_id))
+                given |= {name for inner_id, name in fed_inputs if inner_id == node_id}
             subgraph_orders[node_id] = _validate_subgraph_node(node_id, node, registry, report, depth, given)
             continue
         node_class = graph.node_class(node_id)
@@ -659,8 +660,9 @@ def _validate_subgraph_node(
 ) -> list[str]:
     """Validate a subgraph node's ports and its embedded inner workflow.
 
-    ``given_ports`` names the inputs of the node that a link or a value of its
-    own feeds; None when the node does not run.
+    ``given_ports`` names the inputs of the node that a link, a value of its
+    own or a port of the subgraph around it feeds; None when the node does not
+    run.
 
     Returns the inner workflow's sorted node order (prefixed by the caller)
     so the outer result exposes ``<subgraph_id>/<inner_id>`` ordering.

@@ -526,6 +526,26 @@ def test_a_node_in_a_subgraph_is_judged_unless_its_port_is_fed(registry: NodeReg
     assert given.node_errors["sub"][0]["input"] == "address"
 
 
+def test_a_port_that_feeds_the_port_of_a_subgraph_inside_feeds_the_step_there(registry: NodeRegistry) -> None:
+    def two_levels(inner: dict[str, Any], **params: Any) -> dict[str, Any]:
+        port = {"name": "outer", "innerNodeId": "sub", "innerSlot": "address", "type": "STRING"}
+        return {**_subgraph(inner, input_ports=[port], **params), "id": "top"}
+
+    masked = _subgraph(_http({"url": "https://***@h.org"}))
+    assert _validated(registry, two_levels(masked, outer="https://h.org")).valid
+    source = {"id": "s", "type": "text_input", "params": {"text": "https://h.org"}}
+    link = [{"id": "e", "from": {"node": "s", "output": "text"}, "to": {"node": "top", "input": "outer"}}]
+    linked = _validated(registry, source, two_levels(masked), edges=link)
+    assert not [error for error in linked.node_errors.get("top", []) if "***" in error["message"]]
+    # A port without a value hands nothing on, and another port of the inner subgraph is not fed by this one.
+    unfed = _validated(registry, two_levels(masked)).node_errors["top"]
+    assert [error["message"].startswith("Subgraph 'top': Subgraph 'sub': Node 'n'") and "'url' holds ***" in error["message"]
+            for error in unfed] == [True]
+    other = _subgraph(_http({"bearer_token": "***"}))
+    assert "'bearer_token' holds ***" in _validated(
+        registry, two_levels(other, outer="https://h.org")).node_errors["top"][0]["message"]
+
+
 def test_a_run_with_a_mask_for_a_password_is_refused(registry: NodeRegistry) -> None:
     refusal = validate_for_run(
         {"nodes": [_http({"bearer_token": "***"})], "edges": []}, registry, check_semantics=None)
