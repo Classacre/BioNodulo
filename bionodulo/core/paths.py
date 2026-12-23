@@ -569,6 +569,30 @@ def _resolved(path: Path) -> Path:
         return path.absolute()
 
 
+def lies_in_run(path: str | Path, run_dir: str | Path) -> bool:
+    """Whether the real place of *path*, links followed, is *run_dir* or lies below it."""
+    place, folder = _resolved_or_none(Path(path)), _resolved_or_none(Path(run_dir))
+    return place is not None and folder is not None and place.is_relative_to(folder)
+
+
+def own_run_file(path: str | Path, run_dir: str | Path) -> Path | None:
+    """The real place of *path* when it is a file of the run in *run_dir*, else ``None``.
+
+    A step may hand on a file it did not make: a person's input, a result of
+    an earlier run, or a link to one. A run changes only a file this function
+    returns, and only by putting a new file in its place, never by writing
+    into it: a hard link shares its bytes with a file elsewhere, and no path
+    shows that.
+    """
+    place = _resolved_or_none(Path(path))
+    if place is None or not lies_in_run(place, run_dir):
+        return None
+    try:
+        return place if place.is_file() else None
+    except OSError:
+        return None
+
+
 def _folders_a_run_writes(output: object) -> list[Path]:
     """The workspace, and for a step whose output folder is ``output``, the run it belongs to.
 
