@@ -16,8 +16,7 @@ MEASUREMENTS = json.loads(
 
 
 @pytest.mark.parametrize(
-    "template", sorted(path for path in TEMPLATES.glob("*.json") if path.stem != "robust_designer"),
-    ids=lambda path: path.stem,
+    "template", sorted(TEMPLATES.glob("*.json")), ids=lambda path: path.stem,
 )
 def test_template_thumbnail_restores_the_current_workflow(template: Path) -> None:
     """Dragging a gallery PNG must restore the same graph as opening its JSON."""
