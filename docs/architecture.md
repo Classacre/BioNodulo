@@ -886,7 +886,8 @@ which hold for a shell string and for the text inside one argument:
   (`grep 'curl -u \"a:' f; mysql -p\"x\"`, `grep 'sshpass -p \"' f; echo
   \"{password: x}\"`) that quote pairs up with the one of the next command, whose
   password is shown (except sshpass's behind curl);
-- of two addresses joined by `|` in one word the second keeps its password.
+- of two addresses joined by `|` in one word the second keeps its password, and so
+  does a cookie behind one whose value in quotes holds a blank (`a="x y"; sid=x`).
 
 Limits in an argument list: the argument after a secret option is left alone
 when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
