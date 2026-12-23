@@ -5,6 +5,7 @@ import type * as Y from 'yjs';
 import type { WebsocketProvider } from 'y-websocket';
 import { createWorkflowDoc } from './yjsDoc';
 import { attachAwareness, setLocalUser } from './awarenessStore';
+import { onRoomArrived } from './roomArrival';
 import { confirmDelivery } from './roomDelivery';
 import type { RoomDocs } from './roomDocs';
 import { getToken } from '../auth/authStorage';
@@ -343,9 +344,9 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
         return;
       }
       if (cancelled) return;
-      const [{ Doc, encodeStateVector }, { WebsocketProvider: Provider }, { Awareness }] = modules;
+      const [yjs, { WebsocketProvider: Provider }, { Awareness }] = modules;
 
-      const { doc: ydoc, delivery } = docs.entry(workflowId, () => createWorkflowDoc(Doc));
+      const { doc: ydoc, delivery } = docs.entry(workflowId, () => createWorkflowDoc(yjs.Doc));
       const awareness = new Awareness(ydoc);
       detachAwareness = attachAwareness(awareness, awarenessUserRef.current);
       destroyAwareness = () => awareness.destroy();
@@ -357,16 +358,17 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
         // The room's state is asked for now and then. On the app's own backend
         // the editor does that itself (confirmDelivery): that backend answers
         // only the one who asked, so an answer shows which edits of this person
-        // the room holds. A cloud room sends every answer to every socket in it
-        // (y-durableobjects, WSSharedDoc.update). An answer shows nothing there,
-        // and nothing in the cloud asks what the room is known to hold: a team
-        // member's tab is judged by its saved row, a guest's by what the
+        // the room holds. A cloud room may send every answer to every socket in
+        // it: the room worker did until it answered only the one who asked, and
+        // it is deployed apart from this editor. So an answer shows nothing
+        // there, and nothing in the cloud asks what the room is known to hold: a
+        // team member's tab is judged by its saved row, a guest's by what the
         // invitation handed over.
         ...(COLLAB_TRANSPORT === 'cloud' ? { resyncInterval: 10000 } : {}),
         params: access.params,
       });
       provider = p;
-      if (COLLAB_TRANSPORT === 'local') stopConfirming = confirmDelivery(p, delivery, encodeStateVector);
+      if (COLLAB_TRANSPORT === 'local') stopConfirming = confirmDelivery(p, delivery, yjs.encodeStateVector);
       expiresAt = access.expiresAt;
       renewedAt = Date.now();
       setRoom({ doc: ydoc, workflowId });
@@ -381,14 +383,20 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
           refusedRenewals = 0;
           setError(null);
           setReconnectAttempt(0);
+          // Who is here goes out before the state request the provider sends
+          // next. Of two people who open an empty room at the same moment, at
+          // least one then sees the other before the room's answer, so they
+          // cannot both take themselves for alone and fill it. Setting the state
+          // again also gives it a newer clock: the room ignores a person it has
+          // seen leave until theirs has moved on, up to 15 seconds later.
+          awareness.setLocalState(awareness.getLocalState());
         }
       });
-      p.on('sync', (isSynced: boolean) => {
-        if (provider === p && isSynced) setSynced(true);
-      });
+      onRoomArrived(p, yjs, () => { if (provider === p) setSynced(true); });
       p.on('connection-close', (event: CloseEvent | null) => {
         if (provider !== p) return;
         setConnected(false);
+        setSynced(false);
         setConnecting(p.shouldConnect);
         setReconnectAttempt(p.wsUnsuccessfulReconnects);
         if (COLLAB_TRANSPORT === 'local' && event?.code === SESSION_ENDED_CLOSE_CODE) {

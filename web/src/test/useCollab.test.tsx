@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { getRoster } from '../collab/awarenessStore';
@@ -44,7 +45,7 @@ const sockets = vi.hoisted(() => {
     destroy = vi.fn();
     constructor(
       readonly url: string, readonly room: string, readonly doc: Y.Doc,
-      readonly options: { params: Record<string, string>; resyncInterval?: number },
+      readonly options: { params: Record<string, string>; resyncInterval?: number; awareness: Awareness },
     ) {
       this.params = options.params;
       FakeProvider.opened.push(this);
@@ -56,12 +57,13 @@ const sockets = vi.hoisted(() => {
     emit(event: string, ...args: unknown[]) {
       this.handlers.get(event)?.forEach(handler => (handler as (...a: unknown[]) => void)(...args));
     }
-    /** The socket opened. The provider sends its own state request now. */
-    open() {
+    /** The socket opened. The provider sends its own state request now, and the room says what it holds (nothing, by default). */
+    open(announcement: ArrayLike<number> = [0, 0, 1, 0]) {
       this.ws!.readyState = 1;
       this.wsconnected = true;
       this.wsUnsuccessfulReconnects = 0;
       this.emit('status', { status: 'connected' });
+      this.ws!.receive(...Array.from(announcement));
     }
     /** The room answers a state request: the first answer on a connection is what makes it synced. */
     answer() {
@@ -160,21 +162,24 @@ describe('a room on the local transport', () => {
     expect(getRoster()).toEqual([]);
   });
 
-  it('keeps the same document through a reconnect and remembers that the room has answered', async () => {
+  it('keeps the same document through a reconnect, and is in sync only while the connection that brought the content is open', async () => {
     const { result, provider } = await openRoom();
     act(() => provider.connect());
     expect(result.current).toMatchObject({ connected: true, connecting: false, synced: true, error: null });
     const room = result.current.room;
 
     act(() => provider.fail());
-    expect(result.current).toMatchObject({ connected: false, connecting: true, synced: true, reconnectAttempt: 1 });
+    // The room can no longer be seen: what it holds and who is in it may change meanwhile.
+    expect(result.current).toMatchObject({ connected: false, connecting: true, synced: false, reconnectAttempt: 1 });
     expect(result.current.error).toBe('collab.connectionError');
     // Every retry reports "connecting": the room on screen is still the one that was open.
     expect(result.current.room).toBe(room);
     expect(opened()).toHaveLength(1);
 
-    act(() => provider.connect());
-    expect(result.current).toMatchObject({ connected: true, error: null, reconnectAttempt: 0 });
+    act(() => provider.open());
+    expect(result.current).toMatchObject({ connected: true, synced: false });
+    act(() => provider.answer());
+    expect(result.current).toMatchObject({ connected: true, synced: true, error: null, reconnectAttempt: 0 });
     expect(result.current.room).toBe(room);
   });
 
@@ -241,6 +246,31 @@ describe('a room on the local transport', () => {
     await waitFor(() => expect(hook.result.current.room).not.toBeNull());
     expect(hook.result.current.room!.doc).not.toBe(first);
     expect(first.isDestroyed).toBe(true);
+  });
+});
+
+describe.each(['local', 'cloud'] as const)('who is here, on the %s transport', kind => {
+  it('is said on every connection before the provider asks for the room\'s state, with a clock the room has not seen', async () => {
+    transport.COLLAB_TRANSPORT = kind;
+    website.getCollabClientToken.mockResolvedValue({ room: 'team:workflow-1', token: 'first', host: '', expiresAt: seconds(Date.now() + 3_600_000) });
+    const { provider } = await openRoom();
+    const { awareness } = provider.options;
+    const clock = () => awareness.meta.get(awareness.clientID)!.clock;
+    const said: Array<{ who: unknown; clock: number }> = [];
+    // The provider sends what this event names over the open socket.
+    awareness.on('update', ({ updated }: { updated: number[] }) => {
+      if (updated.includes(awareness.clientID)) said.push({ who: awareness.getLocalState()?.user, clock: clock() });
+    });
+
+    for (const connection of [1, 2]) {
+      const before = clock();
+      // The provider emits this and then sends its state request.
+      act(() => provider.emit('status', { status: 'connected' }));
+      expect(said).toHaveLength(connection);
+      expect(said.at(-1)).toMatchObject({ who: { id: 'user-1', name: 'Ada', workflowId: 'workflow-1' } });
+      expect(said.at(-1)!.clock).toBeGreaterThan(before);
+      act(() => provider.fail());
+    }
   });
 });
 
@@ -413,7 +443,22 @@ describe('a room on the cloud transport', () => {
     expect(provider.params).toEqual({ token: 'first', session_id: result.current.localSessionId });
   });
 
-  it('leaves the periodic state request to the provider and draws nothing from the answers, which the cloud room sends to every socket', async () => {
+  it('is not in sync by an answer meant for somebody else, which a cloud room may send to everyone, while the content is missing', async () => {
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { result, provider } = await openRoom();
+    const room = new Y.Doc();
+    room.getMap('nodes').set('a', { id: 'a' });
+    act(() => provider.open(stateRequest(Y.encodeStateVector(room))));
+    act(() => provider.answer());
+    expect(provider.synced).toBe(true);
+    expect(result.current).toMatchObject({ connected: true, synced: false });
+
+    Y.applyUpdate(provider.doc, Y.encodeStateAsUpdate(room), provider);
+    act(() => provider.answer());
+    expect(result.current.synced).toBe(true);
+  });
+
+  it('leaves the periodic state request to the provider and draws nothing about its edits from the answers, which a cloud room may send to every socket', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
     const { provider } = await openRoom();
@@ -421,8 +466,11 @@ describe('a room on the cloud transport', () => {
     act(() => provider.connect());
     provider.doc.getMap('nodes').set('a', { id: 'a' });
     await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS + STATE_REQUEST_INTERVAL_MS);
+    act(() => provider.answer());
     expect(provider.ws!.send).not.toHaveBeenCalled();
-    expect(provider.ws!.listeners).toEqual([]);
+    expect(docs.get('workflow-1')!.delivery.settled).toBe(false);
+    // The one listener there looks for the room's content.
+    expect(provider.ws!.listeners).toHaveLength(1);
   });
 
   it('gets a new token before the old one expires, without touching the open connection', async () => {

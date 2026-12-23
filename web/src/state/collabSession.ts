@@ -57,7 +57,7 @@ export const collabRoomIdAtom = atom<string | null>(null);
 export interface CollabConnection {
   connected: boolean;
   connecting: boolean;
-  /** The room's content has arrived at least once. */
+  /** The room's content has arrived over the open connection. */
   synced: boolean;
   /** The browser reports no network. */
   offline: boolean;

@@ -113,6 +113,29 @@ describe('presence in the open room', () => {
     expect(getPeers()).toEqual([]);
   });
 
+  it('is seen again at once by those who saw this person leave, when the same room is opened again', () => {
+    const doc = new Y.Doc();
+    const first = new Awareness(doc);
+    detach = attachAwareness(first, me);
+    for (let x = 0; x < 40; x += 1) setLocalCursor({ x, y: 0, visible: true });
+    // Somebody else in the room, who saw them come, move and leave.
+    const other = new Awareness(new Y.Doc());
+    const hears = (from: Awareness) => applyAwarenessUpdate(other, encodeAwarenessUpdate(from, [doc.clientID]), 'remote');
+    hears(first);
+    expect(other.getStates().get(doc.clientID)).toMatchObject({ user: me, cursor: { x: 39 } });
+    removeAwarenessStates(other, [doc.clientID], 'remote');
+    detach();
+    first.destroy();
+
+    // The tab is back on screen: the document is the same, the presence starts anew.
+    const second = new Awareness(doc);
+    detach = attachAwareness(second, me);
+    hears(second);
+    expect(other.getStates().get(doc.clientID)).toEqual({ user: me, cursor: null, selection: { nodeIds: [] } });
+    second.destroy();
+    other.destroy();
+  });
+
   it('forgets everyone when the room closes, and ignores writes without a room', () => {
     const { awareness, people } = room();
     peer(awareness, { id: 'ada', name: 'Ada', color: '#a0a', sessionId: 's-ada' });
