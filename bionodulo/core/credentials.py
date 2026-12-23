@@ -6,7 +6,7 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, NamedTuple
@@ -581,9 +581,15 @@ def _is_copied_as_read(written: Any, stored: Any, key: Any) -> bool:
 
 
 def _stored_items_or_absent(written: list[Any], stored: Any, key: Any) -> list[Any]:
-    """:func:`_stored_items` for a list parameter, where a mask over a list that hides nothing stands for nothing."""
-    if not isinstance(stored, list) or read_view(stored, key) == stored:
+    """:func:`_stored_items` for a list parameter, also over a list that hides nothing.
+
+    The asterisks such a list holds are the person's own, so each ``***`` in
+    the new one stands for itself. Over a list without any it stands for nothing.
+    """
+    if not isinstance(stored, list):
         return [_ABSENT] * len(written)
+    if read_view(stored, key) == stored:
+        return list(written) if _holds_a_mask(stored) else [_ABSENT] * len(written)
     if len(written) == len(stored) == 1 and _item_name(written[0]) is _item_name(stored[0]) is None:
         # The only item, masked by name alone, may be changed around its mask as an object on its own may.
         if read_view(stored[0], key) == redact_tree(stored[0], parent_key=key, keep_empty=True):
@@ -725,6 +731,89 @@ def _holds_a_mask(value: Any) -> bool:
         return REDACTED in value
     items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
     return any(map(_holds_a_mask, items))
+
+
+def masked_lines(value: Any, marks: tuple[str, ...] = (REDACTED,)) -> Counter[str]:
+    """The lines of every text in a value that hold one of ``marks``: a mask, or asterisks the person typed."""
+    return Counter(_lines_with(value, marks))
+
+
+def _lines_with(value: Any, marks: tuple[str, ...]) -> Iterator[str]:
+    if isinstance(value, str):
+        if any(mark in value for mark in marks):
+            yield from (line for line in value.splitlines() if any(mark in line for mark in marks))
+        return
+    for item in value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ():
+        yield from _lines_with(item, marks)
+
+
+def has_unknown_mask(written: Any, restored: Any, stored: Any) -> bool:
+    """Whether a ``***`` of a value written back got no stored value.
+
+    ``restored`` is what :func:`restore_masked` made of ``written`` over
+    ``stored``. Such a mask was left out of it, stands there over an empty
+    value, or is still in it as text where ``stored`` has no such line (as
+    often): asterisks the person typed are known by the line they stand in.
+    """
+    return _lacks_a_masked_member(written, restored) or bool(masked_lines(restored) - masked_lines(stored))
+
+
+def _lacks_a_masked_member(written: Any, restored: Any) -> bool:
+    if not _holds_a_mask(written):
+        return False
+    if restored is None or (isinstance(restored, (str, dict, list)) and not restored):
+        return True
+    if isinstance(written, str):
+        if not isinstance(restored, str) or restored == written:
+            return False
+        before, after = parse_json_container(written), parse_json_container(restored)
+        return before is not None and after is not None and _lacks_a_masked_member(before, after)
+    if isinstance(written, dict):
+        return not isinstance(restored, dict) or any(
+            _lacks_a_masked_member(item, restored.get(name)) for name, item in written.items()
+        )
+    return not isinstance(restored, list) or len(restored) != len(written) or any(
+        map(_lacks_a_masked_member, written, restored)
+    )
+
+
+# An address as the text rule leaves it (scheme://***@host/path?***), alone or in a list of addresses.
+_ADDRESS_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{1,15}://\S+")
+_MASK_IN_ADDRESS_RE = re.compile(r"://\*\*\*@|\?\*\*\*(?![^#,;])")
+
+
+def is_only_a_mask(value: Any, key: Any) -> bool:
+    """Whether the parameter ``key`` holds ``***`` where a credential belongs, so that a run would send the asterisks.
+
+    That is ``***`` as the value of a secret's name, of all headers or query
+    parameters or of a secret one among them, or of a secret name/value pair,
+    and an address whose user info or query is ``***``. Asterisks anywhere
+    else are text: a message, or a script that prints them.
+    """
+    if value == REDACTED:
+        return is_secret_key(key) or holds_members(key)
+    if holds_members(key):
+        members = parse_json_container(value) if isinstance(value, str) else value
+        if isinstance(members, (dict, list)):
+            return _holds_a_masked_secret(members)
+    if isinstance(value, str):
+        text = value.strip()
+        return _ADDRESS_RE.fullmatch(text) is not None and _MASK_IN_ADDRESS_RE.search(text) is not None
+    return any(map(_is_a_masked_pair, value if isinstance(value, list) else (value,)))
+
+
+def _holds_a_masked_secret(members: dict[str, Any] | list[Any]) -> bool:
+    entries = members if isinstance(members, list) else [members]
+    return any(
+        _is_a_masked_pair(entry) or any(item == REDACTED and is_secret_key(name) for name, item in entry.items())
+        for entry in entries if isinstance(entry, dict)
+    )
+
+
+def _is_a_masked_pair(item: Any) -> bool:
+    return isinstance(item, dict) and _names_a_secret(item) and any(
+        str(name).lower() == _PAIR_VALUE_KEY and member == REDACTED for name, member in item.items()
+    )
 
 
 # Secrets that give themselves away by their shape, whatever name they sit
@@ -1030,10 +1119,12 @@ _PASSWORD_GROUPS = ("double", "single", "escaped", "bare", "quoted")
 # scheme is bounded so a long dotted word is not rescanned from every dot. The
 # user info ends at the last "@" in front of the path, since a password may
 # hold one; the "@" of an image digest (docker://ubuntu@sha256:...) ends none.
-# A comma in front of the next address of a list ends the host.
+# A comma or semicolon in front of the next address of a list ends the host,
+# and in front of one with user info also the query.
 _URL_SCHEME = "[A-Za-z][A-Za-z0-9+.-]{1,15}://"
 _URL_RE = re.compile(
-    rf"""\b({_URL_SCHEME})((?:[^\s/?#@'"<>]*@(?!sha256:))+)?((?:[^\s?#'"<>,]|,(?!{_URL_SCHEME}))*)(\?[^\s#'"<>]*)?"""
+    rf"""\b({_URL_SCHEME})((?:[^\s/?#@'"<>]*@(?!sha256:))+)?((?:[^\s?#'"<>,;]|[,;](?!{_URL_SCHEME}))*)"""
+    rf"""(\?(?:[^\s#'"<>,;]|[,;](?!{_URL_SCHEME}[^\s/?#@'"<>]*@))*)?"""
 )
 # Query parameters that sign or authorise a URL besides those
 # :func:`is_secret_key` knows: X-Amz-Signature, X-Goog-Signature, Azure's sig.

@@ -128,6 +128,12 @@ WHOLE = {
     f"{{'Authorization': 'Bearer {WORD}'}}": "{'Authorization': '***'}",
     f"psql postgresql://ada:{WORD}@bbbb2222@db.example.org/reads": "psql postgresql://***@db.example.org/reads",
     f"postgresql://ada:{WORD}@h1,postgresql://ada:bbbb2222@h2/reads": "postgresql://***@h1,postgresql://***@h2/reads",
+    f"postgresql://ada:{WORD}@h1;postgresql://ada:bbbb2222@h2/reads":
+        "postgresql://***@h1;postgresql://***@h2/reads",
+    f"postgresql://ada:{WORD}@h1/a?sslmode=require;postgresql://ada:bbbb2222@h2/a?x=1":
+        "postgresql://***@h1/a?sslmode=require;postgresql://***@h2/a?x=1",
+    f"postgresql://h1/a?x=1,postgresql://ada:{WORD}@h2/a":
+        "postgresql://h1/a?x=1,postgresql://***@h2/a",
     'bash -c "bash -c \\"curl -H \\\\\\"A: b; c\\\\\\" -u ada:aaaa1111 x\\""':
         'bash -c "bash -c \\"curl -H \\\\\\"A: b; c\\\\\\" -u ada:*** x\\""',
     # The other kind of quote, escaped, is part of the value.
@@ -350,7 +356,7 @@ def test_the_mcp_package_keeps_a_form_written_as_read_and_refuses_it_changed(
     stored = {"nodes": [{"id": "a", "type": "t", "params": {"script": form.replace("SECRET", secret), "n": 1}}]}
     read = mcp_masking.mask_definition(stored)
     read["nodes"][0]["params"]["n"] = 2
-    definition, refused = mcp_masking.restore_definition(read, stored)
+    definition, refused, _ = mcp_masking.restore_definition(read, stored)
     assert refused == [] and definition["nodes"][0]["params"] == {**stored["nodes"][0]["params"], "n": 2}
     read["nodes"][0]["params"]["script"] += " # changed"
     assert mcp_masking.restore_definition(read, stored)[1] == ["'script' of node 'a'"]

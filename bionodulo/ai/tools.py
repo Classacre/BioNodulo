@@ -16,7 +16,7 @@ import re
 import sys
 import tempfile
 import uuid
-from collections import Counter
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -29,8 +29,10 @@ from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import (
     REDACTED,
     UnknownMaskError,
+    has_unknown_mask,
     is_pass_name,
     is_secret_key,
+    masked_lines,
     masked_pieces,
     parse_json_container,
     redact_error_text,
@@ -73,6 +75,7 @@ class ToolContext:
         # Every secret hidden from the model this turn, also one the draft has replaced since: a value read
         # before that is written back with the masks it had then.
         self.hidden_secrets: set[str] = set()
+        self.applied_secrets_are_hidden = False
 
     def has_unapplied_changes(self) -> bool:
         """Whether this turn's graph tools drafted something the user has not applied."""
@@ -307,6 +310,9 @@ _NODE_SCHEMA_KEYS = frozenset({"node_info"})
 #: A secret this long is hidden wherever it turns up in a text; a shorter one only where it is a whole value, so a
 #: password "1" does not hide every "1" of a log.
 _SECRET_IN_TEXT_MIN_LENGTH = 8
+#: Up to this many secrets one regular expression finds them fastest. It tries them one by one at every character, so
+#: the time grows with their number; for more, a table of their first characters is looked up instead.
+_FEW_SECRETS = 32
 
 
 def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -329,7 +335,10 @@ def _as_the_model_reads(value: Any, ctx: ToolContext) -> Any:
 
 def _hide_workflow_secrets(masked: Any, ctx: ToolContext) -> Any:
     """``masked`` with the secrets the open workflow holds, or held this turn, hidden wherever it quotes them."""
-    ctx.hidden_secrets |= _secret_values(ctx.applied_workflow)
+    if not ctx.applied_secrets_are_hidden:
+        # Nothing changes the applied workflow during a turn, and reading all of it is most of the time an answer takes.
+        ctx.hidden_secrets |= _secret_values(ctx.applied_workflow)
+        ctx.applied_secrets_are_hidden = True
     if ctx.workflow != ctx.applied_workflow:
         ctx.hidden_secrets |= _secret_values(ctx.workflow)
     return _hide_values(masked, ctx.hidden_secrets) if ctx.hidden_secrets else masked
@@ -375,15 +384,13 @@ def _collect_masked_values(original: Any, masked: Any, found: set[str]) -> None:
 
 def _hide_values(value: Any, secrets: set[str]) -> Any:
     """``value`` with each text that is one of ``secrets`` masked, and each long one also inside other text."""
-    longest_first = sorted((secret for secret in secrets if len(secret) >= _SECRET_IN_TEXT_MIN_LENGTH),
-                           key=len, reverse=True)
-    inside = re.compile("|".join(map(re.escape, longest_first))) if longest_first else None
+    hide_inside = _hider_of({secret for secret in secrets if len(secret) >= _SECRET_IN_TEXT_MIN_LENGTH})
 
     def hide(item: Any) -> Any:
         if isinstance(item, str):
             if item in secrets:
                 return REDACTED
-            return inside.sub(REDACTED, item) if inside else item
+            return hide_inside(item)
         if isinstance(item, dict):
             return {key: hide(entry) for key, entry in item.items()}
         if isinstance(item, (list, tuple)):
@@ -391,6 +398,35 @@ def _hide_values(value: Any, secrets: set[str]) -> Any:
         return item
 
     return hide(value)
+
+
+def _hider_of(secrets: set[str]) -> Callable[[str], str]:
+    """What masks each of ``secrets`` (long ones) in a text: at each place the longest that starts there, from the left."""
+    if len(secrets) <= _FEW_SECRETS:
+        if not secrets:
+            return lambda text: text
+        inside = re.compile("|".join(map(re.escape, sorted(secrets, key=len, reverse=True))))
+        return lambda text: inside.sub(REDACTED, text)
+    lengths_by_start: dict[str, set[int]] = {}
+    for secret in secrets:
+        lengths_by_start.setdefault(secret[:_SECRET_IN_TEXT_MIN_LENGTH], set()).add(len(secret))
+    longest_first = {start: sorted(lengths, reverse=True) for start, lengths in lengths_by_start.items()}
+
+    def hide(text: str) -> str:
+        parts: list[str] = []
+        kept = position = 0
+        last = len(text) - _SECRET_IN_TEXT_MIN_LENGTH
+        while position <= last:
+            for length in longest_first.get(text[position:position + _SECRET_IN_TEXT_MIN_LENGTH], ()):
+                if text[position:position + length] in secrets:
+                    parts += (text[kept:position], REDACTED)
+                    kept = position = position + length
+                    break
+            else:
+                position += 1
+        return "".join((*parts, text[kept:]))
+
+    return hide
 
 
 def _get_workflow_summary(ctx: ToolContext, full: bool | None = False, **kwargs: Any) -> dict[str, Any]:
@@ -689,9 +725,12 @@ def _add_node(
     nodes = wf["nodes"]
     pos = position or [200 + len(nodes) * 30, 200 + len(nodes) * 20]
     node_params = _node_defaults(meta)
+    unset: list[str] = []
     if params:
         # The model reads secrets masked; a mask it copies is no value.
-        node_params.update(restore_masked(params, {}))
+        written = restore_masked(params, {})
+        unset = _names_with_an_unknown_mask(params, written)
+        node_params.update(written)
     new_node = {
         "id": _new_id(node_type),
         "type": node_type,
@@ -704,7 +743,7 @@ def _add_node(
     }
     nodes.append(new_node)
     ctx.workflow = wf
-    return {"workflow": wf, "added_node": new_node}
+    return {**_unset_warning(unset, f"node '{new_node['id']}'"), "workflow": wf, "added_node": new_node}
 
 
 def _update_node(
@@ -718,36 +757,67 @@ def _update_node(
     node = _find_node(wf, node_id)
     if not node:
         return {"error": f"Node '{node_id}' not found"}
+    unset: list[str] = []
     if params:
-        written, refused = _written_params(ctx, node, params)
+        written, refused, unset = _written_params(ctx, node.get("params") or {}, params, node.get("type"))
         if refused:
             return {"error": (
-                f"{' and '.join(repr(name) for name in refused)} of node '{node_id}' was not changed: this value holds a "
-                f"credential you read as {REDACTED}. Pass it back exactly as you read it, leave the parameter out to "
-                "keep it, or ask the user to change it in the editor."
+                f"{_quoted(refused)} of node '{node_id}' was not changed: the new value would lose a credential you read "
+                f"as {REDACTED}. A {REDACTED} keeps its value only at the place and under the name where you read it. "
+                "Pass the value back exactly as you read it (a text stays a text, an object an object), leave the "
+                "parameter out to keep it, or ask the user to make this change in the editor. Do not write it without "
+                f"the {REDACTED}: that deletes the credential."
             )}
         node.setdefault("params", {}).update(written)
     if position:
         node["position"] = position
     ctx.workflow = wf
-    return {"workflow": wf, "updated_node": node}
+    return {**_unset_warning(unset, f"node '{node_id}'"), "workflow": wf, "updated_node": node}
 
 
-def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """The values to store for the parameters the model wrote, and the names of those it must not change like this.
+def _quoted(names: list[str]) -> str:
+    return " and ".join(f"'{name}'" for name in names)
+
+
+def _unset_warning(unset: list[str], owner: str) -> dict[str, str]:
+    """The ``warning`` of a draft whose fields ``unset`` hold a mask nothing is stored for; no entry without one.
+
+    It goes first into an answer: a long one is cut at its end before the model reads it.
+    """
+    if not unset:
+        return {}
+    return {"warning": (
+        f"Drafted, but {_quoted(unset)} of {owner} has no value where you wrote {REDACTED}: a {REDACTED} read at another "
+        "place is not copied. Tell the user to enter it in the editor. If you meant the asterisks as text, nothing is "
+        "missing."
+    )}
+
+
+def _names_with_an_unknown_mask(written: dict[str, Any], restored: dict[str, Any]) -> list[str]:
+    """The new values that hold a mask: nothing is stored for them."""
+    return [name for name, value in written.items() if has_unknown_mask(value, restored.get(name), None)]
+
+
+def _written_params(
+    ctx: ToolContext, current: dict[str, Any], params: dict[str, Any], node_type: Any = None,
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """What to store for the values the model wrote over ``current``, the names it must not change like this, and
+    the names whose value holds a mask that nothing is stored for.
 
     The model reads secrets masked: a value it writes back exactly as it read
     it keeps the person's value. A changed value that still holds a mask is
     restored where each mask is certain to stand for one stored credential.
-    Where the model changed the text around a mask, the credential's place in
-    the new text is not known, and storing the mask would overwrite it.
+    Where it is not, the credential would be lost or overwritten: the change
+    is refused. A mask over a value that hides nothing loses nothing: it is
+    stored, and named.
     """
-    current = node.get("params") or {}
-    masked = [name for name, value in params.items() if name in current and _masked_lines(value)]
-    written = restore_masked({name: value for name, value in params.items() if name not in masked}, current)
+    masked = [name for name, value in params.items() if name in current and masked_lines(value)]
+    others = {name: value for name, value in params.items() if name not in masked}
+    written = restore_masked(others, current)
+    unset = _names_with_an_unknown_mask({name: value for name, value in others.items() if name not in current}, written)
     if not masked:
-        return written, []
-    by_the_rules = _mask_secrets({"type": node.get("type"), "params": current}, keep_empty=True)
+        return written, [], unset
+    by_the_rules = _mask_secrets({"type": node_type, "params": current}, keep_empty=True)
     read = _hide_workflow_secrets(by_the_rules, ctx)["params"]
     refused: list[str] = []
     for name in masked:
@@ -760,42 +830,16 @@ def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, An
         except UnknownMaskError:
             refused.append(name)
             continue
-        if read[name] != stored and (
-            # A secret kept elsewhere is hidden where this value quotes it. restore_masked does not know of that
-            # mask, and would take two entries for different ones that the model reads alike.
-            read[name] != by_the_rules["params"][name]
-            or _masked_lines(restored) - _masked_lines(stored)
-            or _lacks_a_member(restored, value)
-        ):
+        unknown = has_unknown_mask(value, restored, stored)
+        # A secret kept elsewhere is hidden where this value quotes it. restore_masked does not know of that mask, and
+        # would take two entries for different ones that the model reads alike.
+        if read[name] != stored and (unknown or read[name] != by_the_rules["params"][name]):
             refused.append(name)
-        else:
-            written[name] = restored
-    return written, refused
-
-
-def _lacks_a_member(restored: Any, written: Any, in_list: bool = False) -> bool:
-    """Whether a list item lost a mask the model wrote, because no stored value belongs to it (a pair renamed)."""
-    if isinstance(restored, dict) and isinstance(written, dict):
-        return any(
-            _lacks_a_member(restored[name], item, in_list) if name in restored else in_list
-            for name, item in written.items()
-        )
-    if isinstance(restored, list) and isinstance(written, list):
-        return len(restored) != len(written) or any(
-            _lacks_a_member(kept, item, True) for kept, item in zip(restored, written)
-        )
-    return False
-
-
-def _masked_lines(value: Any) -> Counter[str]:
-    """The lines of every text in ``value`` that hold a mask, or asterisks the person wrote."""
-    if isinstance(value, str):
-        return Counter(line for line in value.splitlines() if REDACTED in line)
-    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
-    lines: Counter[str] = Counter()
-    for item in items:
-        lines += _masked_lines(item)
-    return lines
+            continue
+        written[name] = restored
+        if unknown:
+            unset.append(name)
+    return written, refused, unset
 
 
 def _remove_node(ctx: ToolContext, node_id: str, **kwargs: Any) -> dict[str, Any]:
@@ -903,17 +947,25 @@ def _load_template(ctx: ToolContext, template_name: str, **kwargs: Any) -> dict[
 
 
 def _set_workflow_name(ctx: ToolContext, name: str, **kwargs: Any) -> dict[str, Any]:
-    wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
-    wf["name"] = name
-    ctx.workflow = wf
-    return {"workflow": wf}
+    return _set_workflow_text(ctx, "name", name)
 
 
 def _set_workflow_description(ctx: ToolContext, description: str, **kwargs: Any) -> dict[str, Any]:
+    return _set_workflow_text(ctx, "description", description)
+
+
+def _set_workflow_text(ctx: ToolContext, field: str, text: str) -> dict[str, Any]:
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
-    wf["description"] = description
+    current = {field: wf[field]} if field in wf else {}
+    written, refused, unset = _written_params(ctx, current, {field: text})
+    if refused:
+        return {"error": (
+            f"The {field} was not changed: it quotes a credential you read as {REDACTED}, and the new text would save "
+            "asterisks in its place. Leave it as it is, or ask the user to change it in the editor."
+        )}
+    wf.update(written)
     ctx.workflow = wf
-    return {"workflow": wf}
+    return {**_unset_warning(unset, "the workflow"), "workflow": wf}
 
 
 # ---------------------------------------------------------------------------
@@ -1107,7 +1159,8 @@ def _add_note(ctx: ToolContext, text: str, position: list[float] | None = None, 
     }
     wf["nodes"].append(node)
     ctx.workflow = wf
-    return {"workflow": wf, "added_node": node}
+    unset = ["text"] if masked_lines(str(text)) else []
+    return {**_unset_warning(unset, f"node '{node['id']}'"), "workflow": wf, "added_node": node}
 
 
 def _save_as_template(
