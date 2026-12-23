@@ -3,17 +3,18 @@ use std::path::{Component, Path, PathBuf};
 
 use tauri::Url;
 
-/// H6 — allow navigation only to a local wizard page (tauri:// or file://) or
-/// the loopback backend origin. Everything else is denied.
+/// H6 — allow navigation only to a bundled page (tauri://) or the loopback
+/// backend origin. Everything else is denied, a file of this computer too: a
+/// file dropped on a bundled page would otherwise take its place.
 pub fn is_allowed_navigation(target: &str, backend_origin: Option<&str>) -> bool {
-    // Local app pages: the custom `tauri://` scheme (macOS/Linux) or `file://`.
-    if target.starts_with("tauri://") || target.starts_with("file://") {
+    // Bundled pages on macOS and Linux: the custom `tauri://` scheme.
+    if target.starts_with("tauri://") {
         return true;
     }
     match Url::parse(target) {
         Ok(u) => {
             // Windows/Android serve the bundled app from http(s)://tauri.localhost.
-            if u.host_str() == Some("tauri.localhost") {
+            if matches!(u.scheme(), "http" | "https") && u.host_str() == Some("tauri.localhost") {
                 return true;
             }
             match backend_origin {
@@ -162,8 +163,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn nav_allows_local_and_loopback_only() {
-        assert!(is_allowed_navigation("file:///x/first-run.html", None));
+    fn nav_allows_bundled_pages_and_loopback_only() {
         assert!(is_allowed_navigation("tauri://localhost/loading.html", None));
         // Windows/Android app host must be allowed regardless of backend origin.
         assert!(is_allowed_navigation("http://tauri.localhost/error.html", None));
@@ -182,6 +182,11 @@ mod tests {
             Some("http://127.0.0.1:8188")
         ));
         assert!(!is_allowed_navigation("http://127.0.0.1:8188/", None));
+        // A file dropped on the window, or named like a bundled page.
+        for file in ["file:///x/first-run.html", "file:///C:/Users/a/x.png", "file://tauri.localhost/x.png"] {
+            assert!(!is_allowed_navigation(file, None), "{file}");
+            assert!(!is_allowed_navigation(file, Some("http://127.0.0.1:8188")), "{file}");
+        }
     }
 
     #[test]

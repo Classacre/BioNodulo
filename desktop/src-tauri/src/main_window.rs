@@ -81,6 +81,11 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
         // Shown once the first page has painted, on the pages' own colour.
         .visible(false)
         .background_color(BACKGROUND)
+        // Drags are the page's: it opens a workflow file dropped on the canvas
+        // and refuses any other place. Tauri's own handler would take every
+        // drag of the window instead, and on Windows also those inside the
+        // page: a node, a file of the Files panel, a tab.
+        .disable_drag_drop_handler()
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 reveal(&window);
