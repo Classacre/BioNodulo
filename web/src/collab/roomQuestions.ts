@@ -9,7 +9,8 @@ import '../i18n/locales/en-surfaces/collab';
 
 type Answer = Exclude<RoomAnswer, null>;
 
-export async function askRoomQuestion(question: RoomQuestion): Promise<RoomAnswer> {
+/** `moot`: once it is aborted the question no longer stands; it closes and is answered with null. */
+export async function askRoomQuestion(question: RoomQuestion, moot?: AbortSignal): Promise<RoomAnswer> {
   const t = i18n.t.bind(i18n);
   const name = question.workflowName || t('common.untitled');
   const mine: DialogChoice<Answer> = { value: 'mine', label: t('collab.firstSync.keepMine') };
@@ -35,5 +36,5 @@ export async function askRoomQuestion(question: RoomQuestion): Promise<RoomAnswe
     title,
     message: t('collab.firstSync.sessionMessage', { name }),
     choices: [mine, { ...theirs, primary: true }],
-  });
+  }, moot);
 }

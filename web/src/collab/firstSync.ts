@@ -4,6 +4,8 @@
 // write concurrent with everything the room holds.
 //
 // The outcomes:
+//   wait   the room is empty and someone who may be filling it is there: it is
+//          given a moment, and then decided anew
 //   bind   both hold the same; nothing is written either way
 //   push   the tab is newer: the room takes it (only the entries that differ)
 //   adopt  the room is newer: the tab takes it
@@ -29,7 +31,7 @@ import {
  */
 export type RoomRole = 'cloudMember' | 'cloudGuest' | 'localHost' | 'localGuest';
 
-export type FirstSyncOutcome = 'bind' | 'push' | 'adopt' | 'merge' | 'askSaved' | 'askSession';
+export type FirstSyncOutcome = 'wait' | 'bind' | 'push' | 'adopt' | 'merge' | 'askSaved' | 'askSession';
 
 export interface FirstSyncFacts {
   role: RoomRole;
@@ -38,6 +40,8 @@ export interface FirstSyncFacts {
   /** Other people in the room now. Unknown counts as someone. */
   others: number;
   roomEmpty: boolean;
+  /** This tab has given whoever is in the empty room time to fill it. */
+  waited: boolean;
   /** roomContentId of the room and of the tab. */
   roomContent: string;
   tabContent: string;
@@ -93,13 +97,15 @@ export interface FirstSyncFacts {
  * the host's own replaces a room nobody is in; otherwise the person is asked.
  *
  * An empty room is filled by the tab only when nobody else is in it. With
- * someone in it, it is being filled by them, was emptied by them, or has not
- * arrived here yet: a tab written into it would be a write concurrent with
- * theirs, entry against entry, and emptying a tab that holds work because
- * someone is there would take presence for newer the other way round. A guest
- * whose tab holds nothing of their own takes it; everyone else is asked. A
- * team member reads the stamp first, as in a room with content: a room that
- * was emptied and saved at the tab's revision or later is the newer side.
+ * someone in it, it is being filled by them or was emptied by them: a tab
+ * written into it would be a write concurrent with theirs, entry against
+ * entry, and emptying a tab that holds work because someone is there would
+ * take presence for newer the other way round. So they get a moment first, and
+ * what they put in is then judged like any room with content. When nothing
+ * comes, a guest whose tab holds nothing of their own takes the empty room and
+ * everyone else is asked. A team member reads the stamp first, as in a room
+ * with content: a room that was emptied and saved at the tab's revision or
+ * later is the newer side.
  */
 export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
   const takeRoom = (): FirstSyncOutcome => (!facts.tabChanged ? 'adopt' : facts.hasBase ? 'merge' : 'askSession');
@@ -110,6 +116,7 @@ export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
     if (facts.tabBlank || !facts.canWrite) return 'bind';
     if (roomIsNewer) return takeRoom();
     if (facts.others === 0) return 'push';
+    if (!facts.waited) return 'wait';
     const guest = facts.role === 'cloudGuest' || facts.role === 'localGuest';
     return guest && !facts.tabChanged ? 'adopt' : 'askSession';
   }

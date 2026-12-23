@@ -16,6 +16,15 @@ import {
   workflowToDoc, type RoomContent,
 } from './yjsDoc';
 
+/** How long an empty room is left to whoever else is in it before the tab goes on without content from them. */
+export const EMPTY_ROOM_WAIT_MS = 3000;
+/**
+ * How long after content was put into an empty room it is looked at. Whoever
+ * fills a room sends more than one message: the workflow, and then the stamp
+ * that says which saved revision it is.
+ */
+export const FILL_SETTLE_MS = 250;
+
 /** The tab a room is bound to, and what is known about the two. */
 export interface RoomHost {
   /** The room's tab as last rendered, or null once it is closed. */
@@ -54,11 +63,13 @@ export interface RoomHost {
   noteMatched: (content: string | null) => void;
   /** The tab's content is about to be replaced: what it holds becomes an undo step. */
   beforeReplace: () => void;
-  ask: (question: RoomQuestion) => Promise<RoomAnswer>;
+  /** `moot`: aborted when there is nothing left to ask; the question is then closed and answered with null. */
+  ask: (question: RoomQuestion, moot?: AbortSignal) => Promise<RoomAnswer>;
   /**
    * A question waits for an answer (true): from the moment it is asked, and
    * on after it was closed without one. Or none waits any more (false). While
-   * one waits the tab goes on beside the room, not in it.
+   * one waits the tab goes on beside the room, not in it. Told on every
+   * change, and never left at true by a room that was bound or left.
    */
   onUnanswered?: (waiting: boolean) => void;
   /** Opens this content as a workflow of its own, in a tab that does not come on screen. */
@@ -105,11 +116,42 @@ export function isBlank(workflow: Workflow): boolean {
  * screen, so later meetings of the document and the room are merges of edits
  * and never a new decision, and edits made while the connection is down are
  * in the room when it returns.
+ *
+ * A decision can take a while: the people in the room are asked for, an empty
+ * room is left to them for a moment, the person thinks about a question. The
+ * connection may close meanwhile, or another tab come on screen. Then neither
+ * what the room holds nor who is in it is known any more, so nothing is
+ * decided and no answer is acted on until its content has arrived again: what
+ * is written into the document while the room is away would meet whatever the
+ * others did as a concurrent write.
  */
 export class RoomSync {
   bridge: WorkflowYjsBridge | null = null;
-  private state: 'waiting' | 'deciding' | 'asking' | 'bound' | 'stopped' = 'waiting';
+  /**
+   * waiting   for the room's content
+   * deciding  the people in the room are asked for
+   * holding   the room is empty and left to whoever else is in it
+   * asking    a question is open, or was put off
+   */
+  private state: 'waiting' | 'deciding' | 'holding' | 'asking' | 'bound' | 'stopped' = 'waiting';
   private questionOpen = false;
+  /** What onUnanswered was told last. */
+  private unanswered = false;
+  /** The room's content has arrived over the connection that is open now. */
+  private here = false;
+  /** How often the room went away: tells whether it did while something was on its way. */
+  private absences = 0;
+  /** Whoever is in the empty room has had their time to fill it. */
+  private waited = false;
+  /**
+   * The room was empty when this tab met it. Content that is there later was
+   * put in by somebody in this session: it is not what an old session left
+   * behind, also when they have gone by the time it is looked at.
+   */
+  private foundEmpty = false;
+  private endHold: (() => void) | null = null;
+  /** While a question about a room that somebody is filling is open: looks whether what has come since settles it. */
+  private lookAgain: (() => void) | null = null;
   // The tab as it was when the room was opened: what it held before any edit
   // made while waiting for the room.
   private startTab: Workflow | null = null;
@@ -131,20 +173,40 @@ export class RoomSync {
     if (synced) this.markSynced();
   }
 
-  /** The room's content has arrived. */
+  /** The room's content has arrived, on the first connection or on a later one. */
   markSynced(): void {
+    this.here = true;
     if (this.state === 'waiting') this.decide();
+    else this.lookAgain?.();
   }
 
   /**
-   * The tab is back on screen. A question that was closed without an answer
-   * is asked again. A bound tab that was changed while it was away (renamed
-   * from the tab strip, a newer revision loaded into it) holds something its
-   * document does not: the document takes it like any edit made offline, so
-   * the two are the same again before the room is met.
+   * The connection closed, or another tab came on screen: until the room's
+   * content has arrived again nothing is decided. A question that is open or
+   * was put off is not asked again for that.
+   */
+  markAway(): void {
+    this.here = false;
+    this.absences += 1;
+    if (this.state === 'asking') return;
+    this.waited = false;
+    if (this.state !== 'holding') return;
+    this.endHold?.();
+    this.state = 'waiting';
+  }
+
+  /**
+   * The person asks for a question they put off, or the tab is back on screen:
+   * it is asked again, once the room can be seen. A bound tab that was changed
+   * while it was away (renamed from the tab strip, a newer revision loaded into
+   * it) holds something its document does not: the document takes it like any
+   * edit made offline, so the two are the same again before the room is met.
    */
   resume(): void {
-    if (this.state === 'asking' && !this.questionOpen) this.decide();
+    if (this.state === 'asking' && !this.questionOpen) {
+      if (!this.here) this.waited = false;
+      this.decideOnceHere();
+    }
     if (this.state !== 'bound' || !this.host.canWrite()) return;
     const tab = this.host.getWorkflow();
     if (!tab || roomContentId(tab) === docContentId(this.doc, tab)) return;
@@ -165,23 +227,54 @@ export class RoomSync {
 
   stop(): void {
     if (this.state === 'stopped') return;
-    if (this.state === 'asking') this.host.onUnanswered?.(false);
+    this.setUnanswered(false);
+    this.endHold?.();
     this.remember();
     this.state = 'stopped';
     this.bridge?.unbind();
     this.bridge = null;
   }
 
+  /** Says whether a question waits for an answer, when that has changed. */
+  private setUnanswered(waiting: boolean): void {
+    if (this.unanswered === waiting) return;
+    this.unanswered = waiting;
+    this.host.onUnanswered?.(waiting);
+  }
+
+  /** Decides now, or when the room's content has arrived again if it is away. */
+  private decideOnceHere(): void {
+    if (this.here) this.decide();
+    else this.state = 'waiting';
+  }
+
   private decide(): void {
     this.state = 'deciding';
-    // Where the room itself says who is in it the answer is there already and
-    // the decision is made at once; the app's backend has to be asked.
+    this.withOthers(others => this.settle(others), () => this.decideOnceHere());
+  }
+
+  /**
+   * Tells `counted` how many others are in the room, null when that cannot be
+   * told. Where the room itself says who is in it, that is known and handed
+   * over at once; the app's backend has to be asked. A count that comes after
+   * the room went away, also if it is back by then, is about the people of
+   * before: it is dropped, and `outdated` is called instead.
+   */
+  private withOthers(counted: (others: number | null) => void, outdated: () => void): void {
     let others: ReturnType<RoomHost['countOthers']> = null;
     try {
       others = this.host.countOthers();
     } catch { /* not known */ }
-    if (others instanceof Promise) others.then(count => this.settle(count), () => this.settle(null));
-    else this.settle(others);
+    if (!(others instanceof Promise)) {
+      counted(others);
+      return;
+    }
+    const asked = this.absences;
+    void others.catch(() => null).then(count => {
+      if (this.stopped) return;
+      if (this.absences === asked) counted(count);
+      else outdated();
+    });
   }
 
   /** Decides and acts. Something that goes wrong leaves the tab unbound, to be tried again when it is back on screen. */
@@ -201,7 +294,10 @@ export class RoomSync {
       return;
     }
     const facts = this.facts(tab, others);
+    if (facts.roomEmpty) this.foundEmpty = true;
     switch (decideFirstSync(facts)) {
+      case 'wait':
+        return this.holdForContent();
       case 'bind':
         return this.bind();
       case 'push':
@@ -213,8 +309,74 @@ export class RoomSync {
       case 'askSaved':
         return this.answer('saved', await this.ask({ kind: 'saved', workflowName: tab.name }));
       case 'askSession':
+        if (this.foundEmpty) return this.askWhileFilling(tab);
         return this.answer('session', await this.ask({ kind: 'session', workflowName: tab.name }));
     }
+  }
+
+  /** Leaves the empty room to whoever else is in it, for a moment, and decides anew. */
+  private holdForContent(): void {
+    this.state = 'holding';
+    const end = Date.now() + EMPTY_ROOM_WAIT_MS;
+    let filled = false;
+    const look = () => {
+      const left = end - Date.now();
+      // Put in and taken out again: the rest of the time is still theirs.
+      if (isRoomEmpty(this.doc) && left > 0) {
+        filled = false;
+        timer = setTimeout(look, left);
+        return;
+      }
+      this.endHold?.();
+      this.waited = true;
+      this.decide();
+    };
+    const onUpdate = () => {
+      if (filled || isRoomEmpty(this.doc)) return;
+      filled = true;
+      clearTimeout(timer);
+      timer = setTimeout(look, FILL_SETTLE_MS);
+    };
+    let timer = setTimeout(look, EMPTY_ROOM_WAIT_MS);
+    this.doc.on('update', onUpdate);
+    this.endHold = () => {
+      clearTimeout(timer);
+      this.doc.off('update', onUpdate);
+      this.endHold = null;
+    };
+  }
+
+  /**
+   * Asks about a room that was empty when this tab met it, and may be so still:
+   * what whoever is in it puts in can come while the question is open, and the
+   * stamp that says what it is later than the content. When what would be done
+   * with the room by now needs no question, that is done and the question goes
+   * away.
+   */
+  private async askWhileFilling(tab: Workflow): Promise<void> {
+    const moot = new AbortController();
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      settling = undefined;
+      // While the room is away nothing can be said; markSynced looks again.
+      if (this.stopped || !this.here || isRoomEmpty(this.doc)) return;
+      this.withOthers(others => {
+        const now = this.host.getWorkflow();
+        if (now && decideFirstSync(this.facts(now, others)) !== 'askSession') moot.abort();
+      }, () => undefined);
+    };
+    const lookSoon = () => {
+      settling ??= setTimeout(look, FILL_SETTLE_MS);
+    };
+    this.lookAgain = lookSoon;
+    this.doc.on('update', lookSoon);
+    const answer = await this.ask({ kind: 'session', workflowName: tab.name }, moot.signal);
+    this.lookAgain = null;
+    clearTimeout(settling);
+    this.doc.off('update', lookSoon);
+    // An answer that was given before the content settled the question stands.
+    if (answer || !moot.signal.aborted) this.answer('session', answer);
+    else if (!this.stopped) this.decideOnceHere();
   }
 
   private get stopped(): boolean {
@@ -240,11 +402,15 @@ export class RoomSync {
   private facts(tab: Workflow, others: number | null): FirstSyncFacts {
     const tabContent = roomContentId(tab);
     const base = this.base(tabContent);
+    const roomEmpty = isRoomEmpty(this.doc);
+    const counted = others ?? 1;
     return {
       role: this.host.role(),
       canWrite: this.host.canWrite(),
-      others: others ?? 1,
-      roomEmpty: isRoomEmpty(this.doc),
+      // Whoever filled the room since this tab met it counts, also when they have left.
+      others: this.foundEmpty && !roomEmpty ? Math.max(counted, 1) : counted,
+      roomEmpty,
+      waited: this.waited,
       roomContent: docContentId(this.doc, tab),
       tabContent,
       tabBlank: isBlank(tab),
@@ -255,26 +421,35 @@ export class RoomSync {
     };
   }
 
-  private async ask(question: RoomQuestion): Promise<RoomAnswer> {
+  private async ask(question: RoomQuestion, moot?: AbortSignal): Promise<RoomAnswer> {
     this.state = 'asking';
     this.questionOpen = true;
     // Said when the question opens, not when it is closed: from here on the
     // tab waits for an answer, and the badge and the tab strip show it.
-    this.host.onUnanswered?.(true);
+    this.setUnanswered(true);
     try {
-      const answer = await this.host.ask(question);
+      const answer = await this.host.ask(question, moot);
       // Not once this room was left: stop() said that nothing waits, and by
       // now the tab may be in the room again with a document of its own.
-      if (!this.stopped) this.host.onUnanswered?.(!answer);
+      if (!this.stopped) this.setUnanswered(!answer && !moot?.aborted);
       return answer;
     } finally {
       this.questionOpen = false;
     }
   }
 
-  /** Acts on the answer to a question of this kind, with the tab and the room as they are by now. */
+  /**
+   * Acts on the answer to a question of this kind, with the tab and the room
+   * as they are by now. An answer that is given while the room is away is not
+   * acted on: once its content has arrived again the two are compared anew,
+   * and the person is asked again if there is still something to ask.
+   */
   private answer(asked: 'saved' | 'session', answer: RoomAnswer): void {
     if (this.stopped || !answer) return;
+    if (!this.here) {
+      this.state = 'waiting';
+      return;
+    }
     const tab = this.host.getWorkflow();
     if (!tab) return;
     if (answer === 'mine') return this.push(tab);
@@ -326,6 +501,10 @@ export class RoomSync {
     if (result.overlaps > 0) {
       const answer = await this.ask({ kind: 'overlap', workflowName: tab.name });
       if (this.stopped || !answer) return;
+      if (!this.here) {
+        this.state = 'waiting';
+        return;
+      }
       // Both sides may have moved while the question was open.
       const now = this.host.getWorkflow();
       if (!now) return;
@@ -365,6 +544,8 @@ export class RoomSync {
     this.bridge = bridge;
     this.state = 'bound';
     this.startTab = null;
+    // A question that was put off can be settled without being asked again.
+    this.setUnanswered(false);
     const tab = tabOf();
     if (tab && completeRoom && host.canWrite()) {
       // A room that never held a name or parameters gets the tab's. Only then:

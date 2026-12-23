@@ -325,7 +325,11 @@ function CollabLayer({
     entry.sync.start(syncedRef.current);
   }, [docs, hostOf, room]);
   useEffect(() => {
-    if (room && synced) docs.get(room.workflowId)?.sync?.markSynced();
+    const sync = room && synced ? docs.get(room.workflowId)?.sync : null;
+    if (!sync) return;
+    sync.markSynced();
+    // The connection closes, or its tab leaves the screen: the room is out of sight.
+    return () => sync.markAway();
   }, [docs, room, synced]);
   useEffect(() => {
     docs.get(roomId)?.sync?.resume();

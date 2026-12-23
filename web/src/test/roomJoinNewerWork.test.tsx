@@ -15,7 +15,7 @@ import {
   decideFirstSync, type FirstSyncFacts, type FirstSyncOutcome, type RoomAnswer, type RoomQuestion,
 } from '../collab/firstSync';
 import type { RoomDocs } from '../collab/roomDocs';
-import { RoomSync } from '../collab/roomSync';
+import { EMPTY_ROOM_WAIT_MS, FILL_SETTLE_MS, RoomSync } from '../collab/roomSync';
 import type { CollabRoomState } from '../collab/useCollab';
 import { docContentId, readRoomStamp, roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
 import { workflowDocuments } from '../features/workflow/documents';
@@ -88,9 +88,12 @@ const R2 = '2026-11-24T09:00:00.000Z';
 const R3 = '2026-11-25T09:00:00.000Z';
 
 const facts = (over: Partial<FirstSyncFacts>): FirstSyncFacts => ({
-  role: 'cloudMember', canWrite: true, others: 0, roomEmpty: false, roomContent: 'room', tabContent: 'tab',
+  role: 'cloudMember', canWrite: true, others: 0, roomEmpty: false, waited: false, roomContent: 'room', tabContent: 'tab',
   tabBlank: false, tabChanged: false, hasBase: true, stamp: null, tabRevision: R2, ...over,
 });
+
+/** Whoever is in the empty room has had their time to fill it (fake timers). */
+const nobodyFillsIt = () => act(async () => { await vi.advanceTimersByTimeAsync(EMPTY_ROOM_WAIT_MS); });
 
 /** A node as a room stores it. */
 const stored = (id: string) => ({ id, type: 'fastqc', position: [0, 0], params: {} });
@@ -121,7 +124,8 @@ describe('the decision at first sync: presence alone does not make a room the ne
 });
 
 describe('the decision at first sync: an empty room', () => {
-  const empty = { roomEmpty: true };
+  const empty = { roomEmpty: true, waited: true };
+  const justOpened = { roomEmpty: true, waited: false };
   const rows: Array<[string, Partial<FirstSyncFacts>, FirstSyncOutcome]> = [
     ['nobody else, member, no stamp: the room takes the tab', { ...empty }, 'push'],
     ['nobody else, member, a stamp older than the row: the room takes the tab',
@@ -672,6 +676,8 @@ describe('the save stamp of a room and a revision the save queue only read from 
 });
 
 describe('two team members reach an empty room at the same moment and see each other', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
   const saved = workflow('wf', 'Team workflow', [node('a', { x: 1 }), node('b')]);
 
   /** A member at the saved row (revision R2) who sees one other person in the room and answers when the test says. */
@@ -709,6 +715,8 @@ describe('two team members reach an empty room at the same moment and see each o
       syncFrom(server, clean.doc);
       edited.sync.start(true);
       clean.sync.start(true);
+      // Each leaves the room to the other for a moment; neither puts anything into it.
+      await nobodyFillsIt();
       relay(server, edited, clean);
 
       const nothing = Y.encodeStateAsUpdate(new Y.Doc()).byteLength;
@@ -720,10 +728,15 @@ describe('two team members reach an empty room at the same moment and see each o
       expect(Y.encodeStateAsUpdate(server).byteLength).toBe(nothing);
 
       edited.answer('mine');
-      await waitFor(() => expect(edited.sync.bound).toBe(true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(edited.sync.bound).toBe(true);
       relay(server, edited, clean);
+      // What came differs from the saved row and names no revision: the other is still asked.
+      await vi.advanceTimersByTimeAsync(FILL_SETTLE_MS);
+      expect(clean.sync.bound).toBe(false);
       clean.answer('theirs');
-      await waitFor(() => expect(clean.sync.bound).toBe(true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(clean.sync.bound).toBe(true);
       relay(server, edited, clean);
 
       // b is not back and a is not set back, whichever client id is the higher.
@@ -738,6 +751,8 @@ describe('two team members reach an empty room at the same moment and see each o
 });
 
 describe('an empty room against a tab with content', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
   const row = workflow('wf', 'Team workflow', [node('a'), node('b')]);
 
   it('stays empty when it was emptied and saved after the joiner\'s row: the tab takes it as one undo step', () => {
@@ -779,7 +794,7 @@ describe('an empty room against a tab with content', () => {
     sync.stop();
   });
 
-  it('is taken by a guest whose tab holds what the invitation handed over, without a write, and filled by whoever is there', () => {
+  it('is taken by a guest whose tab holds what the invitation handed over, without a write, and filled by whoever is there', async () => {
     // The room as its server holds it: nothing yet, not even a name.
     const server = new Y.Doc();
     const tab: TabRef = { current: { ...row, parameters: [{ name: 'threads', type: 'INT', value: 8 }] } };
@@ -794,6 +809,7 @@ describe('an empty room against a tab with content', () => {
       beforeReplace,
     }));
     sync.start(true);
+    await nobodyFillsIt();
 
     expect(sync.bound).toBe(true);
     expect(tabNodes(tab.current)).toEqual([]);
@@ -821,8 +837,9 @@ describe('an empty room against a tab with content', () => {
       ask: async question => { asked.push(question); return null; },
     }));
     sync.start(true);
+    await nobodyFillsIt();
 
-    await waitFor(() => expect(asked).toEqual([{ kind: 'session', workflowName: 'Team workflow' }]));
+    expect(asked).toEqual([{ kind: 'session', workflowName: 'Team workflow' }]);
     expect(roomNodes(doc)).toEqual([]);
     expect(sync.bound).toBe(false);
     sync.stop();
