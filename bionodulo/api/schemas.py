@@ -10,6 +10,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
 
+from bionodulo.contract.preflight import CloudRunValues
+
 # Upper bound on nodes in a single submitted workflow — a sanity guard against
 # absurd payloads, well above any realistic pipeline.
 MAX_WORKFLOW_NODES = 10000
@@ -48,6 +50,10 @@ class ValidationRequest(BaseModel):
     target_nodes: list[str] = Field(
         default_factory=list,
         description="Check only what a run of these nodes executes: them and every node they read from",
+    )
+    cloud_run: CloudRunValues | None = Field(
+        None,
+        description="The parameters and uploads of the cloud run asked about, for the files it would lack",
     )
 
 

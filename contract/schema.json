@@ -206,6 +206,102 @@
       "title": "CloudFilePage",
       "type": "object"
     },
+    "CloudMissingFile": {
+      "additionalProperties": false,
+      "description": "A file or folder a step names that a cloud machine does not have.",
+      "examples": [
+        {
+          "input": "file",
+          "kind": "file",
+          "node": "validation/reads",
+          "path": "data/reads.fastq.gz",
+          "titles": [
+            "Validation",
+            "Input File"
+          ],
+          "whole_value": true
+        }
+      ],
+      "properties": {
+        "input": {
+          "title": "Input",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "directory"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "node": {
+          "description": "The step, after the subgraphs around it: '<subgraph id>/<node id>'.",
+          "title": "Node",
+          "type": "string"
+        },
+        "path": {
+          "description": "The path exactly as the workflow or the parameter holds it.",
+          "title": "Path",
+          "type": "string"
+        },
+        "titles": {
+          "description": "What the canvas calls them: the outermost subgraph first, the step last.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Titles",
+          "type": "array"
+        },
+        "whole_value": {
+          "description": "Whether the path is the whole text the step or the parameter holds; an upload can replace only such a text.",
+          "title": "Whole Value",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node",
+        "titles",
+        "input",
+        "path",
+        "kind",
+        "whole_value"
+      ],
+      "title": "CloudMissingFile",
+      "type": "object"
+    },
+    "CloudRunValues": {
+      "additionalProperties": false,
+      "description": "What the website knows of the run it asks about.",
+      "examples": [
+        {
+          "parameters": {
+            "sample": "S1"
+          },
+          "uploaded": [
+            "data/reads.fastq.gz"
+          ]
+        }
+      ],
+      "properties": {
+        "parameters": {
+          "additionalProperties": true,
+          "description": "The run's values of the workflow parameters.",
+          "title": "Parameters",
+          "type": "object"
+        },
+        "uploaded": {
+          "description": "The keys of inputs.artifacts: exact texts the worker replaces by an uploaded file.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Uploaded",
+          "type": "array"
+        }
+      },
+      "title": "CloudRunValues",
+      "type": "object"
+    },
     "CollabGuest": {
       "additionalProperties": false,
       "description": "How a guest appears to the other people in the room.",
@@ -1799,6 +1895,7 @@
       "description": "What the website needs to admit a cloud run, computed from the node catalogue.",
       "examples": [
         {
+          "cloud_missing_files": [],
           "execution_node_ids": [
             "reads",
             "fastqc"
@@ -1809,6 +1906,22 @@
         }
       ],
       "properties": {
+        "cloud_missing_files": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/CloudMissingFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The files the workflow names that a cloud machine does not have, unless they are uploaded with the run; absent from a backend that does not look for them yet.",
+          "title": "Cloud Missing Files"
+        },
         "execution_node_ids": {
           "description": "The nodes that execute, in run order (no notes or frames).",
           "items": {
@@ -1863,6 +1976,7 @@
           "graph_errors": [],
           "node_errors": {},
           "preflight": {
+            "cloud_missing_files": [],
             "execution_node_ids": [
               "reads",
               "fastqc",
@@ -2615,11 +2729,11 @@
     },
     "RunInputs": {
       "additionalProperties": false,
-      "description": "The uploads a cloud run reads, by the input they fill.",
+      "description": "The uploads a cloud run reads, by the exact text the workflow holds for them.",
       "examples": [
         {
           "artifacts": {
-            "reads.path": {
+            "data/reads.fastq.gz": {
               "kind": "file",
               "uploadKey": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz"
             }
@@ -2979,7 +3093,7 @@
           "expectedWorkflowUpdatedAt": "2026-11-20T09:14:31.512Z",
           "inputs": {
             "artifacts": {
-              "reads.path": {
+              "data/reads.fastq.gz": {
                 "kind": "file",
                 "uploadKey": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz"
               }

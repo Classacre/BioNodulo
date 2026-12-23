@@ -1,0 +1,507 @@
+"""The files a workflow names that a cloud machine does not have.
+
+A cloud run starts on an empty machine. It has the files uploaded with the
+run, the application's own templates/data, the example data the input steps
+fetch, and whatever a web address leads to. A step that names any other file
+fails there, after the machine was started and paid for, so the website asks
+for this list (``preflight.cloud_missing_files`` of POST /api/workflow/validate)
+and refuses the run when it is not empty.
+
+The rule would rather miss a file than refuse a run that works:
+
+* Only the values a run is sure to read count. A step that is muted,
+  bypassed or set to continue on failure is left out with everything inside
+  it, and so is every step behind a muted or bypassed one or behind a step
+  that decides at run time where its data goes (If, Switch, Gate, Try/Catch).
+  The steps in the body of a loop count.
+* Only inputs declared as a file or a folder are judged. A path in a plain
+  text field, a command or a script is not seen, with the exceptions of
+  ``FILES_IN_TEXT``, texts that are known to list files.
+* A text that may be something else (a name, a placeholder the step fills in,
+  a place of the machine itself) is not taken for a missing file.
+
+It can refuse a run that might work in one case: a step names a relative path
+that an earlier step writes into the workspace, without a link between the two.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass, field
+from functools import cached_property, lru_cache
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from bionodulo.contract.preflight import CLOUD_FILE_TYPES, CLOUD_FOLDER_TYPES
+from bionodulo.workflow.graph import WorkflowGraph, reachable
+from bionodulo.workflow.ui_nodes import node_flag, port_types
+from bionodulo.workflow.validation import (
+    MAX_SUBGRAPH_DEPTH,
+    SUBGRAPH_NODE_TYPE,
+    WORKFLOW_PARAMETER_REFERENCE_RE,
+    subgraph_inner_workflow,
+)
+
+# (node type, input) of the text inputs that list files, one per line, each
+# after a name: Campaign Config Builder's "target_id<TAB>cds_fasta_path".
+FILES_IN_TEXT: frozenset[tuple[str, str]] = frozenset({("campaign_config_builder", "targets")})
+
+# What a text the worker replaces by an uploaded file becomes here. It reads
+# as an address, so it is held, also at the start of a longer path.
+_UPLOADED = "uploaded://file"
+
+# An address has a scheme of two letters or more: C:// is a drive.
+_ADDRESS = re.compile(r"(?!file:)[a-z][a-z0-9+.-]+://", re.IGNORECASE)
+# {{name}}, {name}, $NAME or ${NAME}: something still to be filled in.
+_PLACEHOLDER = re.compile(r"\{\s*[A-Za-z_][\w.-]*\s*\}|\$\{?[A-Za-z_]")
+# Folders of the machine itself: what they hold there is not known here.
+_MACHINE_PLACE = re.compile(r"/(?:tmp|dev|usr|opt|etc|proc|app|var|bin|lib|lib64)(?:/|$)")
+_SEVERAL = re.compile(r"[,;\t]")
+_MAX_PATH_LENGTH = 4096
+
+_TEMPLATE_DATA = "templates/data/"
+_TEMPLATE_DATA_DIR = Path(__file__).resolve().parents[2] / "templates" / "data"
+
+# A value that only the run will know (a link, a placeholder), and no value at all.
+_UNKNOWN: Any = object()
+_NOT_SET: Any = object()
+
+
+class _Given(NamedTuple):
+    """A value as the workflow holds it, and the parameters of the level it stands in."""
+
+    raw: Any
+    parameters: dict[str, Any]
+
+    @property
+    def bound(self) -> Any:
+        from bionodulo.execution.engine.inputs import bind_workflow_parameters
+
+        return bind_workflow_parameters(self.raw, self.parameters)
+
+
+def files_the_cloud_lacks(
+    workflow: dict[str, Any],
+    registry: Any,
+    *,
+    parameters: dict[str, Any] | None = None,
+    uploaded: Collection[str] = (),
+) -> list[dict[str, Any]]:
+    """The files a cloud run of *workflow* would not find, as ``CloudMissingFile`` entries in workflow order.
+
+    *parameters* are the run's values of the workflow parameters and
+    *uploaded* the texts the worker replaces by an uploaded file: every text
+    of the workflow and of the parameters that equals one of them, whole and
+    exact, before any parameter is bound.
+    """
+    if uploaded:
+        keys = frozenset(uploaded)
+        workflow = _with_uploads(workflow, keys)
+        parameters = _with_uploads(parameters, keys)
+    found: list[dict[str, Any]] = []
+    _collect(_Level.read(workflow, registry, parameters), (), (), {}, found)
+    return found
+
+
+def _with_uploads(value: Any, keys: frozenset[str]) -> Any:
+    """*value* with every text the worker replaces replaced: whole texts at any depth, never the names of fields."""
+    if isinstance(value, dict):
+        return {key: _with_uploads(item, keys) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_with_uploads(item, keys) for item in value]
+    return _UPLOADED if isinstance(value, str) and value in keys else value
+
+
+# ---------------------------------------------------------------------------
+# The levels of a workflow, and which steps of them are sure to run
+# ---------------------------------------------------------------------------
+
+
+@dataclass(eq=False)
+class _Level:
+    """One level of the workflow, its parameter values and the levels inside its subgraphs."""
+
+    graph: WorkflowGraph
+    parameters: dict[str, Any]
+    inner: dict[str, _Level] = field(default_factory=dict)
+
+    @classmethod
+    def read(cls, workflow: dict[str, Any], registry: Any, run_values: Any, depth: int = 0) -> _Level:
+        from bionodulo.execution.engine.inputs import resolve_workflow_parameters
+
+        try:
+            parameters = resolve_workflow_parameters(workflow.get("parameters"), run_values)
+        except ValueError:
+            parameters = {}  # such a run is refused for its parameters
+        level = cls(WorkflowGraph.read(workflow, registry), parameters)
+        if depth < MAX_SUBGRAPH_DEPTH:
+            for node_id, node in level.graph.nodes.items():
+                embedded = subgraph_inner_workflow(node) if node.get("type") == SUBGRAPH_NODE_TYPE else None
+                if embedded is not None:
+                    # An inner workflow knows only the parameters it declares itself.
+                    level.inner[node_id] = cls.read(embedded, registry, None, depth + 1)
+        return level
+
+    @cached_property
+    def linked(self) -> set[tuple[str, str | None]]:
+        return {(link.ref.target, link.ref.target_port) for link in self.graph.links}
+
+    @cached_property
+    def may_not_run(self) -> set[str]:
+        """The steps a run may skip: those behind a step whose output may stay empty."""
+        feedback = {id(link) for link in self.graph.feedback_links}
+        behind: dict[str, list[str]] = {}
+        starts: set[str] = set()
+        for link in self.graph.links:
+            if id(link) in feedback:
+                continue
+            behind.setdefault(link.ref.source, []).append(link.ref.target)
+            if self.output_may_stay_empty(link.ref.source, link.ref.source_port):
+                starts.add(link.ref.target)
+        return reachable(starts, behind)
+
+    def output_may_stay_empty(self, node_id: str, port: str | None) -> bool:
+        """Whether the step itself, running, may hand nothing on through *port*."""
+        from bionodulo.execution.engine.node_policy import routes_flow
+        from bionodulo.execution.engine.subgraph import subgraph_ports
+
+        node = self.graph.nodes.get(node_id, {})
+        if _is_off(node):
+            return True
+        inner = self.inner.get(node_id)
+        if inner is not None:
+            return any(
+                exported["name"] == port
+                and (
+                    exported["inner_node_id"] in inner.may_not_run
+                    or inner.output_may_stay_empty(exported["inner_node_id"], exported["inner_slot"])
+                )
+                for exported in subgraph_ports(_mapping(node.get("params")).get("output_ports"))
+            )
+        node_class = self.graph.node_class(node_id)
+        return routes_flow(node_class) and not getattr(node_class, "EXECUTES_LOOP_BODY", False)
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _is_off(node: dict[str, Any]) -> bool:
+    return any(bool(node.get(flag)) or node_flag(node, flag) for flag in ("muted", "bypassed"))
+
+
+def _collect(
+    level: _Level,
+    path: tuple[str, ...],
+    titles: tuple[str, ...],
+    handed: Mapping[tuple[str, str], Any],
+    found: list[dict[str, Any]],
+) -> None:
+    """Add the missing files of *level* and of the levels inside it; *handed* is what the subgraph around it hands in."""
+    from bionodulo.execution.engine.node_policy import continues_on_fail
+
+    for node_id, node in level.graph.nodes.items():
+        if level.graph.is_ui_only(node_id) or _is_off(node) or continues_on_fail(node) or node_id in level.may_not_run:
+            continue
+        step = _Step(level, node_id, node, handed)
+        step_path, step_titles = (*path, node_id), (*titles, step.title)
+        inner = level.inner.get(node_id)
+        if inner is not None:
+            _collect(inner, step_path, step_titles, step.handed_to_inner(), found)
+            continue
+        named = dict.fromkeys(step.missing_files())
+        found.extend(
+            {
+                "node": "/".join(step_path),
+                "titles": list(step_titles),
+                "input": missing.input,
+                "path": missing.path,
+                "kind": missing.kind,
+                "whole_value": missing.whole_value,
+            }
+            for missing in named
+        )
+
+
+# ---------------------------------------------------------------------------
+# One step: the values its file inputs get
+# ---------------------------------------------------------------------------
+
+
+class _Missing(NamedTuple):
+    input: str
+    path: str
+    kind: str
+    whole_value: bool
+
+
+class _Input(NamedTuple):
+    """A declared input: whether it takes a "file" or a "directory" (None for anything else), and its options."""
+
+    kind: str | None
+    options: dict[str, Any]
+
+
+def _declared(spec: Any) -> _Input:
+    parts = spec if isinstance(spec, (list, tuple)) else (spec,)
+    declared = parts[0] if parts else None
+    options = parts[1] if len(parts) > 1 else None
+    return _Input(_kind(declared) if isinstance(declared, (str, tuple)) else None, _mapping(options))
+
+
+@lru_cache(maxsize=4096)
+def _kind(declared: str | tuple[Any, ...]) -> str | None:
+    """What an input of this type takes: a folder where it takes a file or a folder, None where it takes neither."""
+    names = {
+        name.strip().removesuffix("_LIST") for joined in port_types(declared) for name in re.split(r"[+/]", joined)
+    }
+    if any(name in CLOUD_FOLDER_TYPES or name.endswith("_DIR") for name in names):
+        return "directory"
+    return "file" if any(name in CLOUD_FILE_TYPES or name.endswith("_FILE") for name in names) else None
+
+
+class _Step:
+    """A step that will run, read the way the engine resolves its inputs."""
+
+    def __init__(self, level: _Level, node_id: str, node: dict[str, Any], handed: Mapping[tuple[str, str], Any]) -> None:
+        self.level = level
+        self.node_id = node_id
+        self.node = node
+        self.handed = handed
+        self.type = level.graph.node_type(node_id)
+        self.node_class = level.graph.node_class(node_id)
+
+    @property
+    def title(self) -> str:
+        given = _mapping(self.node.get("ui")).get("title")
+        title = given if isinstance(given, str) and given.strip() else getattr(self.node_class, "DISPLAY_NAME", "")
+        return str(title or self.type or self.node_id)
+
+    def given(self, name: str) -> Any:
+        """The value the input *name* gets, ``_UNKNOWN`` when a link brings it, ``_NOT_SET`` when nothing does.
+
+        The engine's order: a link, what the subgraph around the step hands
+        in, the step's ``inputs``, its widgets, its params. A subgraph node
+        reads its params only when it has no ``inputs``.
+        """
+        if (self.node_id, name) in self.level.linked:
+            return _UNKNOWN
+        if (self.node_id, name) in self.handed:
+            return self.handed[(self.node_id, name)]
+        inputs = _mapping(self.node.get("inputs"))
+        if name in inputs:
+            entry = inputs[name]
+            raw = entry["value"] if isinstance(entry, dict) and "value" in entry else entry
+            return _Given(raw, self.level.parameters)
+        is_subgraph = self.node_id in self.level.inner
+        for key in () if is_subgraph and inputs else ("params",) if is_subgraph else ("widgets", "params"):
+            values = _mapping(self.node.get(key))
+            if name in values:
+                return _Given(values[name], self.level.parameters)
+        return _NOT_SET
+
+    def handed_to_inner(self) -> dict[tuple[str, str], Any]:
+        """What this subgraph's input ports hand to the steps inside it."""
+        from bionodulo.execution.engine.subgraph import subgraph_ports
+
+        handed: dict[tuple[str, str], Any] = {}
+        for port in subgraph_ports(_mapping(self.node.get("params")).get("input_ports")):
+            if not port["inner_node_id"] or not port["inner_slot"]:
+                continue
+            value = self.given(port["name"])
+            if port["name"] == "seed" and value is _NOT_SET:
+                value = _UNKNOWN  # the engine hands in a number
+            if value is not _NOT_SET:
+                handed[(port["inner_node_id"], port["inner_slot"])] = value
+        return handed
+
+    @cached_property
+    def inputs(self) -> dict[str, _Input]:
+        declared = self.level.graph.input_types(self.node_id) or {}
+        return {
+            str(name): _declared(spec)
+            for section in ("required", "optional")
+            for name, spec in _mapping(declared.get(section)).items()
+        }
+
+    def value(self, name: str) -> Any:
+        """The value the step will see for *name*, its declared default included, or ``_UNKNOWN``."""
+        given = self.given(name)
+        if given is _UNKNOWN:
+            return _UNKNOWN
+        if given is _NOT_SET:
+            return self.level.graph.values_with_defaults(self.node_id).get(name)
+        bound = given.bound
+        return _UNKNOWN if isinstance(bound, str) and WORKFLOW_PARAMETER_REFERENCE_RE.search(bound) else bound
+
+    def is_shown(self, options: dict[str, Any]) -> bool:
+        """The editor's rule for an input that another value switches on (web/src/utils/nodeInputVisibility.ts)."""
+        for controller, expected in _mapping(_mapping(options.get("displayOptions")).get("show")).items():
+            actual = self.value(str(controller))
+            if actual is _UNKNOWN or not any(
+                _same_choice(actual, choice) for choice in (expected if isinstance(expected, (list, tuple)) else [expected])
+            ):
+                return False
+        return True
+
+    def missing_files(self) -> Iterator[_Missing]:
+        from bionodulo.execution.cache import directory_input_roles, writes_to_directory
+
+        sources = tuple(getattr(self.node_class, "SOURCE_KEYS", None) or ())
+        if sources:
+            origin = self.value("source")
+            if origin is _UNKNOWN or str(origin or "").strip().lower() == "ncbi":
+                return  # the value is an accession, or may be one
+            source = self._filled_source(sources)
+            if source is not None:
+                # An older name of the same input is not declared; it takes what the first one takes.
+                declared = self.inputs.get(source) or self.inputs.get(sources[0])
+                yield from self._missing_in(source, (declared and declared.kind) or "file", fetches=True)
+        written, read = directory_input_roles(self.type, self.node_class)
+        for name, (kind, options) in self.inputs.items():
+            lists_files = (self.type, name) in FILES_IN_TEXT
+            if name in sources or not (kind or lists_files) or not self.is_shown(options):
+                continue
+            if lists_files:
+                yield from self._missing_in_lines(name)
+            elif kind and not (kind == "directory" and writes_to_directory(name, written, read)):
+                yield from self._missing_in(name, kind, fetches=bool(sources))
+
+    def _filled_source(self, sources: tuple[str, ...]) -> str | None:
+        """The one input an input step reads: the first that is filled; None when a link fills it, or nothing does."""
+        for name in sources:
+            given = self.given(name)
+            if given is _UNKNOWN:
+                return None
+            if given is not _NOT_SET and given.bound:
+                return name
+        return None
+
+    def _missing_in(self, name: str, kind: str, *, fetches: bool) -> Iterator[_Missing]:
+        given = self.given(name)
+        if given is _UNKNOWN or given is _NOT_SET:
+            return
+        declared = self.inputs.get(name)
+        if declared is not None and "default" in declared.options and given.bound == declared.options["default"]:
+            return
+        for text, whole in _texts(given.raw, given.parameters):
+            if not _is_held(text, fetches=fetches):
+                yield _Missing(name, text, kind, whole)
+
+    def _missing_in_lines(self, name: str) -> Iterator[_Missing]:
+        given = self.given(name)
+        if given is _UNKNOWN or given is _NOT_SET:
+            return
+        bound = given.bound
+        lines = "\n".join(str(item) for item in bound if item is not None) if isinstance(bound, list) else bound
+        if not isinstance(lines, str):
+            return
+        for line in lines.replace(";", "\n").splitlines():
+            columns = line.strip().split("\t") if "\t" in line.strip() else line.split(None, 1)
+            if len(columns) == 2 and not _is_held(columns[1], fetches=False):
+                yield _Missing(name, columns[1].strip(), "file", False)
+
+
+def _same_choice(actual: Any, expected: Any) -> bool:
+    """Whether two values are the same choice for the editor, which compares them as text."""
+    if actual is None or expected is None:
+        return actual is expected
+    return _choice_text(actual) == _choice_text(expected)
+
+
+def _choice_text(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+# ---------------------------------------------------------------------------
+# One text: whether the machine can have what it names
+# ---------------------------------------------------------------------------
+
+
+def _texts(raw: Any, parameters: dict[str, Any]) -> Iterator[tuple[str, bool]]:
+    """The texts of a value with the parameters bound, each with whether an upload under that text would replace it.
+
+    The worker replaces whole texts, and before the parameters are bound: a
+    path put together from a parameter and other text is never one of them.
+    """
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            yield from _texts(item, parameters)
+        return
+    if not isinstance(raw, str):
+        return
+    bound = _Given(raw, parameters).bound
+    if WORKFLOW_PARAMETER_REFERENCE_RE.fullmatch(raw) and bound is not raw:
+        yield from _texts(bound, {})
+    elif isinstance(bound, str):
+        yield bound, bound == raw
+
+
+def _is_held(value: str, *, fetches: bool) -> bool:
+    """Whether a cloud machine has what *value* names, or it may be no file at all.
+
+    *fetches* says the step is an input step: it takes a plain name for a
+    file, where a tool step may mean a word (BLOSUM62), and fetches the
+    example data.
+    """
+    text = value.strip()
+    if not text or len(text) > _MAX_PATH_LENGTH or "\n" in text or "\r" in text:
+        return True
+    if _PLACEHOLDER.search(text) or _ADDRESS.match(text) or _MACHINE_PLACE.match(text):
+        return True
+    if text in (".", "..", "./", "../", "/") or (not fetches and "/" not in text and "\\" not in text):
+        return True
+    if _is_template_data(text) or (fetches and _is_example_data(text)) or _is_json(text):
+        return True
+    # Several paths in one text: missing only when one of them is.
+    parts = _SEVERAL.split(text)
+    return len(parts) > 1 and all(_is_held(part, fetches=fetches) for part in parts)
+
+
+def _is_json(text: str) -> bool:
+    """Whether the text is a list or an object written out: what a step takes from it is not known here."""
+    if text[0] not in "[{":
+        return False
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def _is_template_data(text: str) -> bool:
+    """Whether the worker image has the file: it copies templates/data whole, as this backend has it."""
+    relative = text.removeprefix("./")
+    if not relative.startswith(_TEMPLATE_DATA) or ".." in relative.split("/"):
+        return False
+    return not _TEMPLATE_DATA_DIR.is_dir() or (_TEMPLATE_DATA_DIR / relative.removeprefix(_TEMPLATE_DATA)).exists()
+
+
+def _is_example_data(text: str) -> bool:
+    """Whether an input step fetches the text as example data: ``examples/data/<category>[/<file or folder>]``.
+
+    Read as the input steps read it, which look for the folder anywhere in the path.
+    """
+    parts = [part for part in text.replace("\\", "/").split("/") if part]
+    start = parts.index("examples") if "examples" in parts else len(parts)
+    if parts[start + 1:start + 2] != ["data"] or len(parts) < start + 3:
+        return False
+    return "/".join(parts[start + 2:]) in _example_places()
+
+
+@lru_cache(maxsize=1)
+def _example_places() -> frozenset[str]:
+    """Every category, folder and file of the example data, relative to examples/data."""
+    from bionodulo.manager.example_data import EXAMPLE_DATA_MANIFEST
+
+    places: set[str] = set()
+    for entry in EXAMPLE_DATA_MANIFEST:
+        parts = [entry.category, *entry.filename.split("/")]
+        places.update("/".join(parts[:end]) for end in range(1, len(parts) + 1))
+    return frozenset(places)

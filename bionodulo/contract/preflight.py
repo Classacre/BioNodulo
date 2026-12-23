@@ -3,11 +3,33 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
 from bionodulo.contract._base import ContractModel, example
+
+
+CLOUD_FILE_TYPES: tuple[str, ...] = (
+    "FILE", "PATH", "FASTA", "FASTA_INDEX", "SEQUENCE_DICTIONARY",
+    "FASTQ", "SAM", "BAM", "BAI", "CRAM", "CRAI", "VCF", "VCF_GZ",
+    "BCF", "VCF_INDEX", "GFF", "GTF", "GFF_GTF", "BED", "BEDGRAPH",
+    "BIGWIG", "ASSEMBLY", "CONTIGS", "SCAFFOLDS", "HAL", "MAF", "VG",
+    "TAR", "GFA", "ODGI", "GBZ", "COUNTS", "TPM_MATRIX", "ABUNDANCE",
+    "GENE_EXPRESSION", "TX_EXPRESSION", "MULTIQC_REPORT", "HTML_REPORT",
+    "PDF_REPORT", "STATS_FILE", "KRAKEN_REPORT", "KRAKEN_OUTPUT",
+    "METAPHLAN_PROFILE", "ALIGNMENT", "PHYLOGENY_TREE", "PEAKS",
+    "NARROW_PEAK", "BROAD_PEAK", "SAMPLE_SHEET", "H5AD", "LOOM",
+    "SEURAT_OBJ", "PAML_RESULTS", "IMAGE", "CSV", "TSV", "EMBEDDING",
+    "TRANSCRIPTS", "MZML", "MZXML", "MGF", "POD5", "PDB", "MMCIF",
+)
+"""Input types whose value names a file a cloud run needs; a type ending in _FILE, and each with _LIST, counts too."""
+
+CLOUD_FOLDER_TYPES: tuple[str, ...] = (
+    "DIRECTORY", "INDEX_DIR", "BWA_MEM2_INDEX", "BOWTIE2_INDEX",
+    "QC_REPORT_DIR", "CELL_RANGER_OUT", "HUMANN_OUTPUT", "BINS",
+)
+"""Input types whose value names a folder a cloud run needs; a type ending in _DIR, and each with _LIST, counts too."""
 
 
 class EnvironmentReadiness(ContractModel):
@@ -40,6 +62,39 @@ class GpuNode(ContractModel):
     type: str
 
 
+class CloudRunValues(ContractModel):
+    """What the website knows of the run it asks about."""
+
+    model_config = example({"parameters": {"sample": "S1"}, "uploaded": ["data/reads.fastq.gz"]})
+
+    parameters: dict[str, Any] = Field(default_factory=dict, description="The run's values of the workflow parameters.")
+    uploaded: list[str] = Field(
+        default_factory=list, description="The keys of inputs.artifacts: exact texts the worker replaces by an uploaded file.",
+    )
+
+
+class CloudMissingFile(ContractModel):
+    """A file or folder a step names that a cloud machine does not have."""
+
+    model_config = example({
+        "node": "validation/reads",
+        "titles": ["Validation", "Input File"],
+        "input": "file",
+        "path": "data/reads.fastq.gz",
+        "kind": "file",
+        "whole_value": True,
+    })
+
+    node: str = Field(description="The step, after the subgraphs around it: '<subgraph id>/<node id>'.")
+    titles: list[str] = Field(description="What the canvas calls them: the outermost subgraph first, the step last.")
+    input: str
+    path: str = Field(description="The path exactly as the workflow or the parameter holds it.")
+    kind: Literal["file", "directory"]
+    whole_value: bool = Field(
+        description="Whether the path is the whole text the step or the parameter holds; an upload can replace only such a text.",
+    )
+
+
 class PreflightFacts(ContractModel):
     """What the website needs to admit a cloud run, computed from the node catalogue."""
 
@@ -48,12 +103,20 @@ class PreflightFacts(ContractModel):
         "requires_gpu": False,
         "gpu_nodes": [],
         "reserved_node_types": [],
+        "cloud_missing_files": [],
     })
 
     execution_node_ids: list[str] = Field(description="The nodes that execute, in run order (no notes or frames).")
     requires_gpu: bool
     gpu_nodes: list[GpuNode]
     reserved_node_types: list[str] = Field(description="Catalogue definitions that cannot execute.")
+    cloud_missing_files: list[CloudMissingFile] | None = Field(
+        default=None,
+        description=(
+            "The files the workflow names that a cloud machine does not have, unless they are uploaded with the run; "
+            "absent from a backend that does not look for them yet."
+        ),
+    )
 
 
 class ValidationErrorCode(StrEnum):
@@ -152,6 +215,7 @@ class PreflightReport(ContractModel):
             "requires_gpu": False,
             "gpu_nodes": [],
             "reserved_node_types": [],
+            "cloud_missing_files": [],
         },
         "node_errors": {},
         "graph_errors": [],
