@@ -1,9 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { getRoster } from '../collab/awarenessStore';
+import { CONFIRM_EDIT_AFTER_MS, STATE_REQUEST_INTERVAL_MS, stateRequest } from '../collab/roomDelivery';
 import { RoomDocs } from '../collab/roomDocs';
 import type { CollabUser } from '../collab/types';
 import { MAX_REFUSED_RENEWALS, TOKEN_RENEW_BEFORE_MS, useCollab } from '../collab/useCollab';
@@ -18,19 +19,33 @@ const website = vi.hoisted(() => {
   return { getCollabClientToken: vi.fn(), call: vi.fn(), WebsiteApiError };
 });
 
-/** The socket provider as far as useCollab drives it: what it was opened with, and the events it reports. */
+/** The socket provider as far as useCollab drives it: what it was opened with, its socket, and the events it reports. */
 const sockets = vi.hoisted(() => {
   type Handler = (...args: never[]) => void;
+  class FakeSocket {
+    /** WebSocket.CONNECTING, then OPEN. */
+    readyState = 0;
+    send = vi.fn<(message: Uint8Array) => void>();
+    listeners: Array<(event: { data: ArrayBuffer }) => void> = [];
+    addEventListener(_type: string, listener: (event: { data: ArrayBuffer }) => void) { this.listeners.push(listener); }
+    receive(...bytes: number[]) { this.listeners.forEach(listener => listener({ data: Uint8Array.from(bytes).buffer })); }
+  }
   class FakeProvider {
     static opened: FakeProvider[] = [];
     params: Record<string, string>;
     shouldConnect = true;
     wsconnected = false;
+    synced = false;
+    // Like the real one, it has a socket (and has said "connecting") before anyone can listen to it.
+    ws: FakeSocket | null = new FakeSocket();
     wsUnsuccessfulReconnects = 0;
     private handlers = new Map<string, Set<Handler>>();
-    disconnect = vi.fn(() => { this.shouldConnect = false; this.wsconnected = false; });
+    disconnect = vi.fn(() => { this.shouldConnect = false; this.wsconnected = false; this.synced = false; this.ws = null; });
     destroy = vi.fn();
-    constructor(readonly url: string, readonly room: string, readonly doc: Y.Doc, options: { params: Record<string, string> }) {
+    constructor(
+      readonly url: string, readonly room: string, readonly doc: Y.Doc,
+      readonly options: { params: Record<string, string>; resyncInterval?: number },
+    ) {
       this.params = options.params;
       FakeProvider.opened.push(this);
     }
@@ -41,19 +56,34 @@ const sockets = vi.hoisted(() => {
     emit(event: string, ...args: unknown[]) {
       this.handlers.get(event)?.forEach(handler => (handler as (...a: unknown[]) => void)(...args));
     }
-    /** The socket opened and the room sent its content. */
-    connect() {
+    /** The socket opened. The provider sends its own state request now. */
+    open() {
+      this.ws!.readyState = 1;
       this.wsconnected = true;
       this.wsUnsuccessfulReconnects = 0;
       this.emit('status', { status: 'connected' });
-      this.emit('sync', true);
+    }
+    /** The room answers a state request: the first answer on a connection is what makes it synced. */
+    answer() {
+      if (!this.synced) {
+        this.synced = true;
+        this.emit('sync', true);
+      }
+      this.ws!.receive(0, 1, 2, 0, 0);
+    }
+    /** The socket opened and the room sent its content. */
+    connect() {
+      this.open();
+      this.answer();
     }
     /** A connection attempt the server refused or that never got through. */
     fail() {
       this.wsconnected = false;
+      this.synced = false;
       this.emit('connection-error', new Event('error'));
       this.wsUnsuccessfulReconnects += 1;
       this.emit('connection-close', null);
+      this.ws = new FakeSocket();
       this.emit('status', { status: 'connecting' });
     }
   }
@@ -214,6 +244,125 @@ describe('a room on the local transport', () => {
   });
 });
 
+describe('what the app\'s own backend is known to hold of the room\'s document', () => {
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+
+  const write = (doc: Y.Doc, id: string) => { doc.getMap('nodes').set(id, { id }); };
+  const delivery = () => docs.get('workflow-1')!.delivery;
+  /** The state requests the editor itself sent over the socket that is open now. */
+  const requests = (provider: { ws: { send: { mock: { calls: Array<[Uint8Array]> } } } | null }) => (
+    provider.ws!.send.mock.calls.map(([message]) => Array.from(message))
+  );
+  const requestOf = (doc: Y.Doc) => Array.from(stateRequest(Y.encodeStateVector(doc)));
+
+  it('is asked for by the editor itself: the provider sends no periodic requests, whose answers nobody could tell apart', async () => {
+    const { provider } = await openRoom();
+    expect(provider.options.resyncInterval).toBeUndefined();
+  });
+
+  it('includes an edit once the state request that follows it within a moment is answered', async () => {
+    const { provider } = await openRoom();
+    act(() => provider.connect());
+    // One request when the room has synced, for what was written before.
+    expect(requests(provider)).toEqual([requestOf(provider.doc)]);
+    act(() => provider.answer());
+    expect(delivery().settled).toBe(true);
+
+    write(provider.doc, 'a');
+    write(provider.doc, 'b');
+    expect(requests(provider)).toHaveLength(1);
+    expect(delivery().settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS);
+    // Edits made in quick succession share one request.
+    expect(requests(provider)).toHaveLength(2);
+    expect(requests(provider)[1]).toEqual(requestOf(provider.doc));
+    expect(delivery().settled).toBe(false);
+    act(() => provider.ws!.receive(0, 2, 2, 0, 0));
+    expect(delivery().settled).toBe(false);
+    act(() => provider.answer());
+    expect(delivery().settled).toBe(true);
+
+    // The next edit gets a request of its own.
+    write(provider.doc, 'c');
+    await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS);
+    expect(requests(provider)).toHaveLength(3);
+    expect(delivery().settled).toBe(false);
+  });
+
+  it('asks for nothing while the room has not synced on this connection, and then at once', async () => {
+    const { provider } = await openRoom();
+    act(() => provider.open());
+    write(provider.doc, 'early');
+    await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS + STATE_REQUEST_INTERVAL_MS);
+    expect(requests(provider)).toEqual([]);
+
+    // The first answer is to the provider's own request, which was sent before the edit.
+    act(() => provider.answer());
+    expect(requests(provider)).toEqual([requestOf(provider.doc)]);
+    expect(delivery().settled).toBe(false);
+    act(() => provider.answer());
+    expect(delivery().settled).toBe(true);
+  });
+
+  it('asks every now and then without an edit, as the provider would', async () => {
+    const { provider } = await openRoom();
+    act(() => provider.connect());
+    const before = requests(provider).length;
+    await vi.advanceTimersByTimeAsync(3 * STATE_REQUEST_INTERVAL_MS);
+    expect(requests(provider)).toHaveLength(before + 3);
+  });
+
+  it('does not include an edit made on a line that died, also once the next connection is open, until that one has confirmed it', async () => {
+    const { provider } = await openRoom();
+    act(() => provider.connect());
+    act(() => provider.answer());
+    const dead = provider.ws!;
+    // The socket still reads connected; the request goes out and is never answered.
+    write(provider.doc, 'last-minute');
+    await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS + STATE_REQUEST_INTERVAL_MS);
+    expect(dead.send.mock.calls.length).toBeGreaterThan(1);
+    expect(delivery().settled).toBe(false);
+
+    act(() => provider.fail());
+    expect(provider.ws).not.toBe(dead);
+    act(() => provider.connect());
+    expect(delivery().settled).toBe(false);
+    // An answer that belongs to the old socket says nothing about the new one.
+    act(() => dead.receive(0, 1, 2, 0, 0));
+    expect(delivery().settled).toBe(false);
+    act(() => provider.answer());
+    expect(delivery().settled).toBe(true);
+  });
+
+  it('stays known while another workflow is on screen, and an edit made there meanwhile waits for the room\'s next answer', async () => {
+    const { rerender, provider } = await openRoom('workflow-1');
+    act(() => provider.connect());
+    write(provider.doc, 'a');
+    await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS);
+    act(() => provider.answer());
+    act(() => provider.answer());
+    expect(delivery().settled).toBe(true);
+    const left = provider.ws!;
+    const sent = left.send.mock.calls.length;
+
+    rerender({ id: 'workflow-2' });
+    await waitFor(() => expect(opened()).toHaveLength(2));
+    expect(delivery().settled).toBe(true);
+    write(provider.doc, 'away');
+    await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS + STATE_REQUEST_INTERVAL_MS);
+    // The connection that was left asks for nothing any more.
+    expect(left.send.mock.calls).toHaveLength(sent);
+    expect(delivery().settled).toBe(false);
+
+    rerender({ id: 'workflow-1' });
+    await waitFor(() => expect(opened()).toHaveLength(3));
+    act(() => opened()[2].connect());
+    expect(delivery().settled).toBe(false);
+    act(() => opened()[2].answer());
+    expect(delivery().settled).toBe(true);
+  });
+});
+
 describe("a room whose code cannot be loaded", () => {
   it('is shown as not open, with the advice to reload, when a file of the editor could not be fetched', async () => {
     roomCode.failure = new TypeError('Failed to fetch dynamically imported module: https://app.example/assets/yjs-4f2a.js');
@@ -262,6 +411,18 @@ describe('a room on the cloud transport', () => {
     expect(provider.url).toBe('wss://rooms.example/editor');
     expect(provider.room).toBe('team:workflow-1');
     expect(provider.params).toEqual({ token: 'first', session_id: result.current.localSessionId });
+  });
+
+  it('leaves the periodic state request to the provider and draws nothing from the answers, which the cloud room sends to every socket', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    website.getCollabClientToken.mockResolvedValueOnce(minted('first', 3_600_000));
+    const { provider } = await openRoom();
+    expect(provider.options.resyncInterval).toBe(10_000);
+    act(() => provider.connect());
+    provider.doc.getMap('nodes').set('a', { id: 'a' });
+    await vi.advanceTimersByTimeAsync(CONFIRM_EDIT_AFTER_MS + STATE_REQUEST_INTERVAL_MS);
+    expect(provider.ws!.send).not.toHaveBeenCalled();
+    expect(provider.ws!.listeners).toEqual([]);
   });
 
   it('gets a new token before the old one expires, without touching the open connection', async () => {

@@ -115,6 +115,76 @@ def test_room_ignores_viewer_handshake_and_update_mutations_but_applies_editor_o
     assert after_editor == {"trusted": "editor"}
 
 
+class _SocketThatStaysOpen(_FakeSocket):
+    """Someone else in the room, whose tab stays open until the test closes it."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.leaves = asyncio.Event()
+
+    async def receive_bytes(self) -> bytes:
+        await self.leaves.wait()
+        raise WebSocketDisconnect(code=1000)
+
+
+def _sync_steps(sent: list[bytes]) -> list[int]:
+    return [message[1] for message in sent if message[0] == 0]
+
+
+def _nodes_in_answer(answer: bytes) -> dict[str, Any]:
+    """What a step 2 hands someone who asked with an empty document."""
+    asker: pycrdt.Doc = pycrdt.Doc()
+    pycrdt.handle_sync_message(answer[1:], asker)
+    return asker.get("nodes", type=pycrdt.Map).to_py()
+
+
+def test_a_state_request_is_answered_once_to_the_asker_after_the_edits_sent_before_it() -> None:
+    """What the editor concludes from an answer (web/src/collab/roomDelivery.ts).
+
+    An edit counts as held by the room once a state request sent after it is
+    answered. That needs a room that asks for the newcomer's state before
+    anything else, that handles one message after the other, and that answers
+    each request once and to nobody but the one who asked.
+    """
+
+    async def scenario() -> tuple[_FakeSocket, _FakeSocket, dict[str, Any]]:
+        nothing: pycrdt.Doc = pycrdt.Doc()
+        editor = _FakeSocket([
+            _update(_doc_with("first", "edit")),
+            _step1(nothing),
+            _update(_doc_with("second", "edit")),
+            _step1(nothing),
+        ])
+        bystander = _SocketThatStaysOpen()
+        room = YRoom(ready=True)
+        async with room:
+            watching = asyncio.create_task(room.serve(_channel(bystander, read_only=False)))
+            while not bystander.sent:
+                await asyncio.sleep(0)
+            await room.serve(_channel(editor, read_only=False))
+            while _sync_steps(bystander.sent).count(2) < 2:
+                await asyncio.sleep(0)
+            held = room.ydoc.get("nodes", type=pycrdt.Map).to_py()
+            bystander.leaves.set()
+            await watching
+        return editor, bystander, held
+
+    editor, bystander, held = asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+    assert held == {"first": "edit", "second": "edit"}
+    # The room's own request comes first: the edits of a time without a
+    # connection go out as the reply to it, ahead of any answer.
+    assert editor.sent[0][:2] == b"\x00\x00"
+    assert _sync_steps(editor.sent).count(0) == 1
+    answers = [message for message in editor.sent if message[:2] == b"\x00\x01"]
+    assert [_nodes_in_answer(answer) for answer in answers] == [
+        {"first": "edit"},
+        {"first": "edit", "second": "edit"},
+    ]
+    # Someone else in the room gets the edits, and no answer to a request that was not theirs.
+    assert _sync_steps(bystander.sent) == [0, 2, 2]
+
+
 def test_update_rate_breach_closes_the_socket_instead_of_dropping_the_update() -> None:
     doc = _doc_with("a", "1")
     socket = _FakeSocket([_update(doc), _update(doc), _update(doc)])

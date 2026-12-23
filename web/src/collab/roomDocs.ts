@@ -1,10 +1,12 @@
 import type * as Y from 'yjs';
+import { RoomDelivery } from './roomDelivery';
 import type { RoomSync } from './roomSync';
 
-/** A room's document and what binds it to its tab. */
+/** A room's document, what binds it to its tab, and what the room is known to hold of it. */
 export interface RoomDoc {
   doc: Y.Doc;
   sync: RoomSync | null;
+  delivery: RoomDelivery;
 }
 
 /** How many workflows this editor remembers the last room content of. */
@@ -74,16 +76,12 @@ export class RoomDocs {
     return workflowId ? this.docs.get(workflowId) : undefined;
   }
 
-  /** The kept document of the workflow's room, or a new one. */
-  open(workflowId: string, create: () => Y.Doc): Y.Doc {
-    return this.entry(workflowId, create).doc;
-  }
-
-  /** The kept entry of the workflow's room, made with `create` when there is none. */
+  /** The kept document of the workflow's room and what goes with it, or a new one, made with `create`. */
   entry(workflowId: string, create: () => Y.Doc): RoomDoc {
     let entry = this.docs.get(workflowId);
     if (!entry) {
-      entry = { doc: create(), sync: null };
+      const doc = create();
+      entry = { doc, sync: null, delivery: new RoomDelivery(doc) };
       this.docs.set(workflowId, entry);
     }
     return entry;

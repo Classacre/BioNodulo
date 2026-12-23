@@ -70,7 +70,11 @@ export async function createCloudInvite(
   });
 }
 
-/** A guest's renewed room access, with the credential for the renewal after it (each one is good for one room-token lifetime). */
+/**
+ * A guest's renewed room access, with the credential for the renewal after it.
+ * The credential is good for one hour and fetches a new room token, which
+ * lasts 15 minutes, about every 10 minutes.
+ */
 export interface GuestRoomRenewal extends Pick<CollabToken, 'room' | 'token' | 'host' | 'expiresAt'> {
   renewalToken: string | null;
 }

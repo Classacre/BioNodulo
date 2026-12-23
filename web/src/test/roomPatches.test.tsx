@@ -468,7 +468,7 @@ describe('undo of an assistant Apply inside a room', () => {
     const api: { current: Editor | null } = { current: null };
     const view = render(<EditorWithRoom api={api} />);
     const docs = connection.docs as RoomDocs;
-    const doc = docs.open('wf', () => new Y.Doc());
+    const doc = docs.entry('wf', () => new Y.Doc()).doc;
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
     await waitFor(() => expect(docs.get('wf')?.sync?.bound).toBe(true));
     const roomIds = () => Array.from(doc.getMap('nodes').keys()).sort();
@@ -518,7 +518,7 @@ describe('a viewer of a room', () => {
     const api: { current: Editor | null } = { current: null };
     const view = render(<EditorWithRoom api={api} />);
     const docs = connection.docs as RoomDocs;
-    const doc = docs.open('wf', () => new Y.Doc());
+    const doc = docs.entry('wf', () => new Y.Doc()).doc;
     workflowToDoc(workflow('wf', 'Shared', [step('qc', 0)]), doc);
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
     await waitFor(() => expect(docs.get('wf')?.sync?.bound).toBe(true));
@@ -555,7 +555,7 @@ describe('a room tab that loads another window\'s newer version', () => {
     const api: { current: Editor | null } = { current: null };
     const view = render(<EditorWithRoom api={api} />);
     const docs = connection.docs as RoomDocs;
-    const doc = docs.open('wf', () => new Y.Doc());
+    const doc = docs.entry('wf', () => new Y.Doc()).doc;
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
     await waitFor(() => expect(docs.get('wf')?.sync?.bound).toBe(true));
     expect(roomPlaced(doc)).toEqual([['x', [0, 0]], ['y', [300, 0]]]);

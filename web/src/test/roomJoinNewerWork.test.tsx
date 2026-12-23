@@ -21,18 +21,20 @@ import { docContentId, readRoomStamp, roomContentId, workflowToDoc, writeRoomSta
 import { workflowDocuments } from '../features/workflow/documents';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
-  collabRequestsAtom, collabRoom, collabSessionAtom, dismissCollab, IDLE_COLLAB_SESSION,
+  collabRequestsAtom, collabRoom, collabSessionAtom, collabUnansweredAtom, dismissCollab, IDLE_COLLAB_SESSION,
 } from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { writeOpenWorkflows } from '../state/openWorkflows';
 import type { Workflow } from '../types';
 import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
 import {
-  arrived, node, roomHost, roomNodes, roomOf, syncFrom, syncTo, tabNodes, workflow, type TabRef,
+  arrived, node, roomAnswers, roomHost, roomNodes, roomOf, syncFrom, syncTo, tabNodes, workflow, type TabRef,
 } from './helpers/roomHost';
 import '../i18n';
 
-vi.mock('../collab/config', () => ({ COLLAB_TRANSPORT: 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+// The hosted editor's rooms, except where a case is about the app's own backend.
+const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'cloud' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
+vi.mock('../collab/config', () => transport);
 
 // The room's connection, driven by the test: what useCollab reports. Like the
 // real one it hands out the document the session keeps for a workflow.
@@ -57,10 +59,12 @@ vi.mock('../collab/useCollab', () => ({
   },
 }));
 vi.mock('../hooks/collab/useCollabPolling', () => ({ useCollabPolling: () => undefined }));
+// Who the app's own backend says is in its rooms.
+const backend = vi.hoisted(() => ({ presence: [] as Array<{ workflow_id: string; session_id: string }> }));
 vi.mock('../api/client', () => ({
   ApiError: class extends Error {},
   apiPost: vi.fn(async () => ({})),
-  apiGet: vi.fn(async (path: string) => (path === '/api/collab/presence' ? { users: [] } : {})),
+  apiGet: vi.fn(async (path: string) => (path === '/api/collab/presence' ? { users: backend.presence } : {})),
   apiDelete: vi.fn(async () => ({})),
 }));
 vi.mock('../hooks/collab/useAuth', () => ({
@@ -249,7 +253,7 @@ let leaveRoom: (() => void) | null = null;
  */
 function openRoom(id: string, server: Y.Doc, guest = false): Y.Doc {
   const docs = connection.docs as RoomDocs;
-  const doc = docs.open(id, () => new Y.Doc());
+  const doc = docs.entry(id, () => new Y.Doc()).doc;
   if (guest) {
     const awareness = new Awareness(doc);
     leaveRoom = attachAwareness(awareness, { id: 'user-a', name: 'A', color: '#123456', sessionId: 'session-me' });
@@ -384,6 +388,88 @@ describe('a team member whose saved workflow is newer joins a room only a share-
     expect(row().updatedAt).toBe(saved);
     expect(rowNodes()).toEqual(['a', 'roomwork', 'z']);
     expect(tabNodes(api.current.activeWorkflow)).toEqual([...TUESDAY, ['mine', {}]]);
+    view.unmount();
+  }, 30000);
+
+  it('replaces nothing in a row that someone saved before the person joined and put the question off: the next save is a conflict', async () => {
+    const { api, view, puts, row, rowNodes, savedElsewhere } = await openCloudEditor(tuesday, R2);
+    // The tab does not know of this save, and never holds what the room holds.
+    const saved = savedElsewhere(workflow('saved-a', 'Team workflow', [node('a', { x: 1 }), node('z'), node('elsewhere')]));
+    openRoom('saved-a', staleRoom(false), true);
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    await settle(500);
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, null); });
+    await settle(500);
+
+    act(() => {
+      api.current.updateWorkflow(api.current.activeIndex, { nodes: [...api.current.activeWorkflow.nodes, node('mine')] });
+    });
+    await waitFor(() => expect(puts).not.toHaveLength(0), { timeout: 5000 });
+    await settle(1000);
+
+    expect(puts).toEqual([{ status: 409, nodes: ['a', 'b', 'c', 'mine'] }]);
+    expect(workflowDocuments.isConflicted('saved-a')).toBe(true);
+    expect(row().updatedAt).toBe(saved);
+    expect(rowNodes()).toEqual(['a', 'elsewhere', 'z']);
+    view.unmount();
+  }, 30000);
+
+  it.each([
+    ['at the row\'s revision', false],
+    ['at a revision the session saved since', true],
+  ])('goes on in the room with unsaved edits, and saves them without a conflict (the room %s)', async (_case, savedSince) => {
+    const { api, view, puts, rowNodes, savedElsewhere } = await openCloudEditor(tuesday, R2);
+    const session = workflow('saved-a', 'Team workflow', [...tuesday.nodes, node('session')]);
+    const revision = savedSince ? savedElsewhere(session) : R2;
+    act(() => {
+      api.current.updateWorkflow(api.current.activeIndex, { nodes: [...api.current.activeWorkflow.nodes, node('mine')] });
+    });
+    const server = roomOf(savedSince ? session : tuesday, { revision });
+    if (!savedSince) server.getMap('nodes').set('session', stored('session'));
+    openRoom('saved-a', server, true);
+    const both = [...TUESDAY, ['mine', {}], ['session', {}]];
+    await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual(both));
+    await waitFor(() => expect(puts.at(-1)?.status).toBe(200), { timeout: 5000 });
+    await settle(1000);
+
+    expect(getDialogSnapshot()).toEqual([]);
+    expect(workflowDocuments.isConflicted('saved-a')).toBe(false);
+    expect(rowNodes()).toEqual(['a', 'b', 'c', 'mine', 'session']);
+    // The save of what the tab took is in the room's stream from here on.
+    expect(workflowDocuments.shared()).toBe('saved-a');
+    view.unmount();
+  }, 30000);
+
+  it('is in the room it joined again without a question, also once the question of the session before is closed', async () => {
+    const { api, view, puts, rowNodes, savedElsewhere } = await openCloudEditor(tuesday, R2);
+    openRoom('saved-a', staleRoom(false), true);
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    // The session ends while its question is on screen.
+    act(() => {
+      store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION });
+      report(connection.closed);
+    });
+    expect(store.get(collabUnansweredAtom)).toEqual([]);
+
+    // The person joins again: the room is at the row's revision by now, so the tab is bound to it.
+    act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' }));
+    openRoom('saved-a', roomOf(tuesday, { revision: R2 }), true);
+    expect((connection.docs as RoomDocs).get('saved-a')?.sync?.bound).toBe(true);
+    expect(getDialogSnapshot()).toHaveLength(1);
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, null); });
+    expect(store.get(collabUnansweredAtom)).toEqual([]);
+    expect(workflowDocuments.shared()).toBe('saved-a');
+
+    // So a save of someone in the room is not a conflict for this tab.
+    savedElsewhere(workflow('saved-a', 'Team workflow', [...tuesday.nodes, node('colleague')]));
+    const edited = [...api.current.activeWorkflow.nodes, node('mine')];
+    act(() => {
+      collabRoom.current?.onNodesChanged(edited);
+      api.current.updateWorkflow(api.current.activeIndex, { nodes: edited });
+    });
+    await waitFor(() => expect(puts.map(put => put.status)).toEqual([409, 200]), { timeout: 5000 });
+    expect(workflowDocuments.isConflicted('saved-a')).toBe(false);
+    expect(rowNodes()).toEqual(['a', 'b', 'c', 'mine']);
     view.unmount();
   }, 30000);
 
@@ -741,4 +827,105 @@ describe('an empty room against a tab with content', () => {
     expect(sync.bound).toBe(false);
     sync.stop();
   });
+});
+
+describe('an edit the room never got, on the app\'s own backend', () => {
+  const localEditor = { editorMode: false, user: null } as unknown as CloudConfig;
+  const MATCH_KEY = 'bionodulo.collab.roomMatch.v1';
+
+  beforeEach(() => {
+    cloudSetup();
+    transport.COLLAB_TRANSPORT = 'local';
+    backend.presence = [];
+    store.set(cloudConfigAtom, localEditor);
+  });
+  afterEach(() => {
+    cloudTeardown();
+    transport.COLLAB_TRANSPORT = 'cloud';
+    backend.presence = [];
+  });
+
+  /** The editor as it starts from what this browser stored. */
+  function startEditor() {
+    const api: { current: Editor | null } = { current: null };
+    const view = render(<EditorWithRoom api={api} />);
+    return { api: api as { current: Editor }, view };
+  }
+  /** An edit on the canvas, as the editor makes one: into the tab and, through the bridge, into the room's document. */
+  function canvasEdit(api: { current: Editor }, nodes: Workflow['nodes']) {
+    act(() => {
+      if (!api.current.history.queuePatch({ nodes })) return;
+      collabRoom.current?.onNodesChanged(nodes);
+      api.current.editWorkflow(api.current.activeIndex, { nodes });
+    });
+    act(() => api.current.history.pushHistory());
+  }
+  /** The workflows this browser remembers a match of, as stored. */
+  const remembered = () => (JSON.parse(localStorage.getItem(MATCH_KEY) ?? '{"matched":[]}') as { matched: Array<[string, string]> })
+    .matched.map(([id]) => id);
+  const storedTab = () => tabNodes((JSON.parse(localStorage.getItem('bionodulo.local.workflows')!) as { workflows: Workflow[] }).workflows[0]);
+
+  /** One tab with node a in a room that holds a; the person then adds a node. */
+  async function editInTheRoom(server: Y.Doc) {
+    localStorage.setItem('bionodulo.local.workflows', JSON.stringify({ workflows: [workflow('wf', 'Shared', [node('a')])], activeIndex: 0 }));
+    const editor = startEditor();
+    const doc = openRoom('wf', server);
+    await waitFor(() => expect((connection.docs as RoomDocs).get('wf')?.sync?.bound).toBe(true));
+    canvasEdit(editor.api, [...editor.api.current.activeWorkflow.nodes, node('last-minute')]);
+    return { ...editor, doc };
+  }
+  /** The page goes away, and with it everything but what the browser stored. */
+  async function closePage(view: { unmount: () => void }) {
+    await waitFor(() => expect(storedTab()).toEqual([['a', {}], ['last-minute', {}]]), { timeout: 5000 });
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    const matches = remembered();
+    view.unmount();
+    act(() => dismissCollab());
+    workflowDocuments.reset();
+    connection.state = connection.closed;
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' });
+    return matches;
+  }
+
+  it('is not remembered as agreed when the page closes, and the next session asks instead of dropping it', async () => {
+    const server = roomOf(workflow('wf', 'Shared', [node('a')]));
+    const { view } = await editInTheRoom(server);
+    // The connection has died and nobody has noticed yet: it still reads
+    // connected, the edit never reaches the server and nothing is answered.
+    expect(await closePage(view)).toEqual([]);
+    expect(roomNodes(server)).toEqual([['a', {}]]);
+
+    // The next start: the same browser and the same room, with a guest in it.
+    backend.presence = [{ workflow_id: 'wf', session_id: 'session-guest' }];
+    const next = startEditor();
+    const again = openRoom('wf', server);
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    expect(getDialogSnapshot()[0].title).toBe('Two versions of this workflow');
+    expect(getDialogSnapshot()[0].choices?.map(choice => choice.label)).toEqual(['Keep mine', 'Use the session\'s version']);
+    expect(tabNodes(next.api.current.activeWorkflow)).toEqual([['a', {}], ['last-minute', {}]]);
+    syncTo(again, server);
+    expect(roomNodes(server)).toEqual([['a', {}]]);
+    next.view.unmount();
+  }, 20000);
+
+  it('is remembered as agreed once the room has confirmed it: the next session takes what a guest added since, without a question', async () => {
+    const server = roomOf(workflow('wf', 'Shared', [node('a')]));
+    const { view, doc } = await editInTheRoom(server);
+    syncTo(doc, server);
+    roomAnswers(connection.docs as RoomDocs, 'wf');
+    expect(await closePage(view)).toEqual(['wf']);
+    // The guest goes on after the host's page has closed.
+    server.getMap('nodes').set('guest-added', stored('guest-added'));
+
+    backend.presence = [{ workflow_id: 'wf', session_id: 'session-guest' }];
+    const next = startEditor();
+    expect(tabNodes(next.api.current.activeWorkflow)).toEqual([['a', {}], ['last-minute', {}]]);
+    openRoom('wf', server);
+    const all = [['a', {}], ['guest-added', {}], ['last-minute', {}]];
+    await waitFor(() => expect(tabNodes(next.api.current.activeWorkflow)).toEqual(all));
+    await settle(300);
+    expect(getDialogSnapshot()).toEqual([]);
+    expect(roomNodes(server)).toEqual(all);
+    next.view.unmount();
+  }, 20000);
 });

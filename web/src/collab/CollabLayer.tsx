@@ -4,7 +4,7 @@
 // state/collabSession: it queues requests there, reads the session and the
 // connection from there, and hands the open tab's edits to `collabRoom`.
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import type * as Y from 'yjs';
 import { apiGet } from '../api/client';
@@ -179,8 +179,10 @@ function CollabLayer({
   }, [connected, connecting, synced, offline, error, reconnectAttempt, localSessionId, setConnection]);
   useEffect(() => () => setConnection(NO_COLLAB_CONNECTION), [setConnection]);
 
+  // Drawn again once a tab is bound to its room: a document's sync is not state of this component.
+  const [, noteBound] = useReducer((count: number) => count + 1, 0);
   // What a room's first sync is decided from, and what it may do to its tab.
-  const [hostOf] = useState(() => (id: string): RoomHost => {
+  const [hostOf] = useState(() => (id: string): Omit<RoomHost, 'delivered'> => {
     const guestOf = () => {
       const now = who.current.invite;
       return now && !now.member && now.workflowId === id ? now : null;
@@ -239,7 +241,10 @@ function CollabLayer({
         else noteForeignContent(null, copy);
         openCopyTab(shellRef.current, copy);
       },
-      onBound: () => stampRef.current(id, 'bound'),
+      onBound: () => {
+        stampRef.current(id, 'bound');
+        noteBound();
+      },
     };
   });
   roleOf.current = id => hostOf(id).role();
@@ -307,7 +312,15 @@ function CollabLayer({
     if (!room) return;
     const entry = docs.entry(room.workflowId, () => room.doc);
     if (entry.doc !== room.doc || entry.sync) return;
-    entry.sync = new RoomSync(room.doc, room.workflowId, hostOf(room.workflowId));
+    const host = hostOf(room.workflowId);
+    // The room's server refuses what a viewer writes and answers their state
+    // requests all the same. Read now: once the session has ended, canWrite no
+    // longer knows who was a viewer.
+    const mayWrite = host.canWrite();
+    const { delivery } = entry;
+    entry.sync = new RoomSync(room.doc, room.workflowId, {
+      ...host, delivered: () => (mayWrite ? delivery.settled : delivery.untouched),
+    });
     entry.sync.start(syncedRef.current);
   }, [docs, hostOf, room]);
   useEffect(() => {
@@ -316,15 +329,6 @@ function CollabLayer({
   useEffect(() => {
     docs.get(roomId)?.sync?.resume();
   }, [docs, roomId]);
-  // Only the room on screen has a connection: a room whose tab leaves the
-  // screen is not connected from then on, so an edit written into its
-  // document on return, before its connection is back, counts as unsent.
-  useEffect(() => {
-    const sync = room && room.workflowId === roomId ? docs.get(roomId)?.sync : null;
-    if (!sync) return;
-    sync.noteConnection(connected);
-    return () => sync.noteConnection(false);
-  }, [docs, roomId, room, connected]);
   // A rename reaches the room like any other edit. Only a rename: the name a
   // tab shows when its room binds is not one (the room has it already, or the
   // tab has just taken the room's and does not show it yet), and a tab renamed
@@ -349,9 +353,7 @@ function CollabLayer({
     };
     const edit = <T,>(write: (bridge: WorkflowYjsBridge, value: T) => void) => (value: T) => {
       const target = bound();
-      if (!target) return;
-      write(target.bridge, value);
-      target.sync.noteLocalEdit();
+      if (target) write(target.bridge, value);
     };
     const handle: CollabRoomSync = {
       onNodesChanged: edit((bridge, nodes) => bridge.onNodesChanged(nodes)),
@@ -364,7 +366,6 @@ function CollabLayer({
         // would leave this document apart from the room until it is reopened.
         if (!target || !hostOf(roomId).canWrite()) return;
         workflowToDoc(workflow, target.sync.doc);
-        target.sync.noteLocalEdit();
       },
       canWrite: () => hostOf(roomId).canWrite(),
       othersPresent: () => getRoster().length > 0,
@@ -379,18 +380,18 @@ function CollabLayer({
   // Everyone in a live cloud room saves the same merged workflow to one row,
   // so a save of theirs is not a conflict for the others. That holds only
   // while the room is connected and someone else is in it: a tab alone in its
-  // room is checked like any other. So is a tab whose first sync waits for an
-  // answer: until then it goes on beside the room, not in it, and a save from
-  // the room is a change from elsewhere for it. That starts when the question
-  // is asked, not when it is closed. The save queue settles a room that stops
-  // being named against the row as it is at that moment (leaveRoom), and
-  // counts what it finds there as the room's last save, which the tab's next
-  // save may replace. So that moment has to come while the row is still the
-  // one the tab was opened from, before anyone in the room can save while the
-  // question is up.
+  // room is checked like any other. And it holds only for a tab that is bound
+  // to its room. Until the first sync has decided, and while its question
+  // waits for an answer, the tab is beside the room, not in it: the row may
+  // hold a save the tab knows nothing of, and that is a change from elsewhere
+  // for it. The save queue counts what the row holds when a room stops being
+  // named as the room's last save (leaveRoom), which the tab's next save may
+  // replace. So a room is not named before the tab holds what the room held,
+  // nor in the render in which its tab comes back on screen, where the
+  // connection and the people are still those of the room before (`room` is null).
   const others = useRoster().length;
-  const unanswered = useAtomValue(collabUnansweredAtom).includes(workflowId);
-  const liveRoomId = editorMode && connected && others > 0 && !unanswered ? roomId : null;
+  const inRoom = room !== null && Boolean(docs.get(roomId)?.sync?.bound);
+  const liveRoomId = editorMode && connected && others > 0 && inRoom ? roomId : null;
   useEffect(() => {
     setSharedWorkflow(liveRoomId);
   }, [setSharedWorkflow, liveRoomId]);
