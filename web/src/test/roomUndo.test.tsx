@@ -297,11 +297,11 @@ describe('undo in a live room', () => {
     room = await openLiveRoom(workflow('wf', 'Shared', [node('a'), node('b')]));
     room.edit(withParams('a', { x: 1 }));
     room.collaborator(set('theirs'));
-    room.edit(tab => ({ nodes: tab.nodes.map(item => ({ ...item, ui: { paramsExpanded: true } })) }));
+    room.edit(tab => ({ nodes: tab.nodes.map(item => ({ ...item, ui: { paramsExpanded: 'more' as const } })) }));
 
     await room.undo();
     expectBoth([['a', {}], ['b', {}], ['theirs', {}]]);
-    expect(room.tab().nodes.map(item => item.ui?.paramsExpanded)).toEqual([true, true, true]);
+    expect(room.tab().nodes.map(item => item.ui?.paramsExpanded)).toEqual(['more', 'more', 'more']);
     expect(room.api.current.history.canUndo()).toBe(false);
   });
 

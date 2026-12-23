@@ -200,12 +200,12 @@ describe('the assistant\'s proposal, applied in a live room', () => {
     await openRoomWith(start());
     const madeFrom = asSent();
     const draft = draftOf(setParams('a', { x: 9 }));
-    room.edit(tab => ({ nodes: tab.nodes.map(item => ({ ...item, ui: { paramsExpanded: true } })) }));
+    room.edit(tab => ({ nodes: tab.nodes.map(item => ({ ...item, ui: { paramsExpanded: 'more' as const } })) }));
 
     const applied = await apply(draft, madeFrom);
     expect(applied.answer()).toBe(true);
     expectBoth([['a', { x: 9 }], ['b', { y: 1 }]]);
-    expect(room.tab().nodes.map(item => item.ui?.paramsExpanded)).toEqual([true, true]);
+    expect(room.tab().nodes.map(item => item.ui?.paramsExpanded)).toEqual(['more', 'more']);
   });
 
   it('keeps the workflow\'s comments and parameters, which a proposal does not carry', async () => {

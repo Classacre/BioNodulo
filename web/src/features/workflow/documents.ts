@@ -356,7 +356,7 @@ export class DocumentHistory {
    * either end. `left`: how much of the step stays as it is because someone
    * else changed it since.
    */
-  move(direction: -1 | 1, viewport: ViewportReader): { state: WorkflowHistorySnapshot; left: number } | null {
+  move(direction: -1 | 1, viewport: ViewportReader): (WorkflowHistorySnapshot & { left: number }) | null {
     // Undo immediately after an edit must work before the 350 ms debounce.
     this.settle(viewport);
     const step = this.steps[direction < 0 ? this.index - 1 : this.index];
@@ -370,7 +370,7 @@ export class DocumentHistory {
     const { graph, left } = this.room?.applyStep(from, to, graphOf(this.workflow)) ?? { graph: to, left: 0 };
     this.current = graph;
     this.workflow = { ...this.workflow, ...graph };
-    return { state: { ...graph, viewport: this.cameras[this.index] }, left };
+    return { ...graph, viewport: this.cameras[this.index], left };
   }
 
   invalidate(): void {
