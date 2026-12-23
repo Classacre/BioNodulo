@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
-import type { MeTeam } from '@bionodulo/contract';
+import type { ComputeRates, MeTeam } from '@bionodulo/contract';
 import type { AuthUser } from '../auth/authStorage';
-import type { ComputeSpec } from '../utils/computeSpec';
+import { OFFLINE_RATES, storedComputeSpec, type ComputeSpec } from '../utils/computeSpec';
 
 export const authReadyAtom = atom(false);
 export const authUserAtom = atom<AuthUser | null>(null);
@@ -61,13 +61,8 @@ const COMPUTE_SPEC_KEY = 'bionodulo.cloud.computeSpec';
 
 function loadComputeSpec(): ComputeSpec {
   try {
-    const raw = localStorage.getItem(COMPUTE_SPEC_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ComputeSpec;
-      if (parsed && (parsed.kind === 'profile' || parsed.kind === 'custom' || parsed.kind === 'gpu')) {
-        return parsed;
-      }
-    }
+    const stored = storedComputeSpec(JSON.parse(localStorage.getItem(COMPUTE_SPEC_KEY) ?? 'null'));
+    if (stored) return stored;
   } catch { /* ignore */ }
   return { kind: 'custom', vcpu: 2, ramGb: 16 };
 }
@@ -82,6 +77,9 @@ export const computeSpecAtom = atom(
     try { localStorage.setItem(COMPUTE_SPEC_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   },
 );
+
+/** The website's prices and GPU limits, once the Compute panel has asked for them (features/cloudRuns/computeRates.ts). */
+export const computeRatesAtom = atom<ComputeRates>(OFFLINE_RATES);
 
 // Workflow auto-sizing: while true, the Compute panel keeps the spec matched to
 // the active workflow (threads demand + GPU need). Any manual slider edit turns
