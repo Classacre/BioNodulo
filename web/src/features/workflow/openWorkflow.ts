@@ -4,6 +4,7 @@ import i18n from '../../i18n';
 import { usableEdges, withEdgeIds } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
 import { framesFromLegacyGroups } from './legacyGroups';
+import { placeNodes } from './placeNodes';
 import { normalizeWorkflowPortAliases } from '../../utils/workflowPortCompatibility';
 
 /** A workflow held open in a tab. Every entry path assigns it an id. */
@@ -14,16 +15,19 @@ function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boole
 }
 
 /**
- * Bring a workflow into the shape every tab holds, the frames an older build
- * listed as groups included (legacyGroups.ts). A workflow that already has
+ * Bring a workflow into the shape every tab holds: every node with a place
+ * (placeNodes.ts), the frames an older build listed as groups among them
+ * (legacyGroups.ts). A workflow that already has
  * that shape comes back as the same object, and unchanged nodes and edges keep
  * their arrays, so an edit elsewhere does not invalidate every memo keyed on
  * them.
  */
 export function normalizeWorkflow(wf: Workflow): OpenWorkflow {
   const id = wf.id || createWorkflowId();
-  const nodes = !Array.isArray(wf.nodes) ? []
+  const usable = !Array.isArray(wf.nodes) ? []
     : wf.nodes.every(isUsableNode) ? wf.nodes : wf.nodes.filter(isUsableNode);
+  // Before the groups become frames: which nodes lie in one is read from their places.
+  const { nodes } = placeNodes({ nodes: usable }).workflow;
   const edges = withEdgeIds(usableEdges(wf));
   const parameters = Array.isArray(wf.parameters) ? wf.parameters : [];
   const unchanged = id === wf.id && nodes === wf.nodes && edges === wf.edges && parameters === wf.parameters;
