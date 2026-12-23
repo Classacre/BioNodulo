@@ -2611,6 +2611,7 @@ async def test_executor_runs_parallel_for_body_subgraph_and_gathers_results(tmp_
 @pytest.mark.asyncio
 async def test_executor_parallel_for_honors_max_concurrency_and_preserves_result_order(tmp_path: Path) -> None:
     parallel_for_node = builtin_node_class("parallel_for")
+    two_active = asyncio.Event()
 
     class SlowBodyNode:
         NODE_ID = "slow_body"
@@ -2627,6 +2628,15 @@ async def test_executor_parallel_for_honors_max_concurrency_and_preserves_result
             type(self).active += 1
             type(self).max_active = max(type(self).max_active, type(self).active)
             try:
+                if type(self).active == 2:
+                    two_active.set()
+                try:
+                    await asyncio.wait_for(two_active.wait(), timeout=30)
+                finally:
+                    # When no second step came, the later ones need not wait as long.
+                    two_active.set()
+                # Time for a wrong third step to show up. A slow machine can
+                # only miss it here, never report one that is not there.
                 await asyncio.sleep(0.02)
                 return {"outputs": {"out": f"done:{value}"}}
             finally:

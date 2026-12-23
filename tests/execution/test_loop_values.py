@@ -1,11 +1,12 @@
 """What a loop computes: the values its steps were called with and the results it hands back.
 
-Three things a person draws on the canvas and expects to work:
+What a person draws on the canvas and expects to work:
 
 * a list (or a file, or a constant) wired into a loop node and also into a
   step inside that loop still gives the loop its items;
 * a Counter in a Try/Catch in a loop keeps counting from pass to pass;
-* a step of a loop inside a loop may read a value the loop around it made.
+* a step of a loop inside a loop may read a value the loop around it made;
+* a While loop whose steps return no value hands on a list of such values.
 
 Every test runs the real engine with the real loop, try/catch and counter
 nodes and looks at values, never only at the status of the run.
@@ -101,10 +102,25 @@ class Flaky:
         return {"outputs": {"out": f"{context.node_id}<{value}>"}}
 
 
+class Scripted:
+    """Returns the next value of ``returns`` on each call."""
+
+    RETURN_NAMES = ("out",)
+    returns: list[Any] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"value": ("ANY", {})}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, value: Any = None, **_: Any) -> dict[str, Any]:
+        CALLS.append((context.node_id, value))
+        return {"outputs": {"out": Scripted.returns.pop(0)}}
+
+
 class Registry:
     """The stubs above and the real loop, try/catch and counter nodes."""
 
-    STUBS: dict[str, type] = {"step": Step, "source": Source, "reader": Reader, "flaky": Flaky}
+    STUBS: dict[str, type] = {"step": Step, "source": Source, "reader": Reader, "flaky": Flaky, "scripted": Scripted}
 
     def __init__(self) -> None:
         self._real = NodeRegistry.create_isolated()
@@ -1275,3 +1291,79 @@ async def test_three_loops_as_the_canvas_draws_them_hand_back_the_nested_results
     plan = await _dry(tmp_path / "dry", workflow)
 
     assert _planned(plan).count("call") == 1
+
+
+# ---------------------------------------------------------------------------
+# A While loop whose passes return None
+# ---------------------------------------------------------------------------
+
+
+def two_passes_of(work: str, *more: dict[str, Any], edges: tuple[dict[str, Any], ...] = ()) -> dict[str, Any]:
+    """A While loop of two passes over a *work* step whose output is the result; ``after`` reads the results."""
+    return {
+        "nodes": [
+            _node("loop", "while_loop", condition_mode="boolean_is_true", condition=True, value="v", max_iterations=2),
+            _node("work", work),
+            *more,
+            _node("after", "step"),
+        ],
+        "edges": [
+            _edge("loop", "iteration", "work"),
+            _edge("work", "out", "loop", "body_result"),
+            _edge("loop", "results", "after"),
+            *edges,
+        ],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("returned", [[None, None], ["x", None], [None, "x"]], ids=str)
+async def test_a_while_loop_keeps_a_pass_that_returned_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returned: list[Any]
+) -> None:
+    monkeypatch.setattr(Scripted, "returns", list(returned))
+
+    result, _events = await _run(tmp_path, two_passes_of("scripted"))
+
+    loop = result["node_results"]["loop"]
+    assert loop["outputs"]["results"] == returned
+    assert loop["outputs"]["iterations"] == 2
+    assert "results" not in loop.get("inactive_outputs", [])
+    assert _calls("after") == [("after", returned, "-")]
+
+
+@pytest.mark.asyncio
+async def test_a_while_loop_that_breaks_keeps_the_none_of_the_pass_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Scripted, "returns", [None, "stop"])
+    leave = _node("leave", "break_continue", action="break")
+    workflow = two_passes_of("scripted", leave, edges=(_edge("work", "out", "leave", "condition"),))
+
+    result, _events = await _run(tmp_path, workflow)
+
+    assert _outputs(result, "loop")["results"] == [None]
+    assert _calls("after") == [("after", [None], "-")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["continue", "empty link"])
+async def test_a_while_loop_whose_passes_have_no_result_leaves_its_results_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    monkeypatch.setattr(Scripted, "returns", ["x", "y"])
+    workflow = two_passes_of("scripted")
+    if why == "continue":
+        workflow["nodes"].append(_node("next", "break_continue", action="continue"))
+        workflow["edges"].append(_edge("work", "out", "next", "value"))
+    else:
+        # The result comes from the side of a condition that is not taken.
+        workflow["nodes"].append(_node("branch", "if_condition", condition_mode="boolean", compare_to=""))
+        workflow["edges"][1:2] = [_edge("work", "out", "branch"), _edge("branch", "false", "loop", "body_result")]
+
+    result, _events = await _run(tmp_path, workflow)
+
+    loop = result["node_results"]["loop"]
+    assert loop["outputs"]["results"] == []
+    assert "results" in loop["inactive_outputs"]
+    assert _statuses(result)["after"] == "skipped"
