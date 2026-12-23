@@ -1594,7 +1594,6 @@ const es = {
       cloudStatusUnavailable: 'Las actualizaciones de estado de la nube no están disponibles tras varios intentos. El estado de la ejecución no está confirmado; seguiremos comprobando. Evita iniciar una ejecución duplicada.',
       currentWorkflowOpened: 'Se abrió el flujo de trabajo guardado actual',
       reviewCurrentWorkflow: 'El grafo puede haber cambiado desde esta ejecución. Revisa sus entradas y ajustes de cómputo antes de pulsar Ejecutar.',
-      cloudInputNotVerified: 'La entrada en la nube {{name}} no es una subida verificada. Súbela en Archivos y arrástrala al lienzo antes de ejecutar.',
       cloudInputUploadCancelled: 'Se canceló la subida de entradas a la nube.',
       cloudUploadFailed: 'Falló la subida a la nube de {{name}}',
       submissionUnknownTitle: 'Resultado del envío de la ejecución desconocido',

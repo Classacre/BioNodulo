@@ -866,7 +866,6 @@ const en = {
       cloudStatusUnavailable: 'Cloud status updates are unavailable after repeated checks. The run status is unconfirmed; we will keep checking. Avoid starting a duplicate run.',
       currentWorkflowOpened: 'Current saved workflow opened',
       reviewCurrentWorkflow: 'The graph may have changed since this run. Review its inputs and compute settings before selecting Run.',
-      cloudInputNotVerified: 'Cloud input {{name}} is not a verified upload. Upload it in Files and drag it onto the canvas before running.',
       cloudInputUploadCancelled: 'Cloud input upload was cancelled.',
       cloudUploadFailed: 'Cloud upload failed for {{name}}',
       submissionUnknownTitle: 'Run submission outcome unknown',
