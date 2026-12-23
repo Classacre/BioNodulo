@@ -7,6 +7,8 @@
 // entry loads, and every chunk either of them imports statically: the browser
 // fetches all of it before the editor can draw. The check fails when
 //   (a) a library that only some sessions need (FORBIDDEN_CHUNKS) is in that graph,
+//       or a part of the editor that loads on first use (LAZY_CHUNKS) has no
+//       chunk of its own or is in that graph,
 //   (b) the graph's JavaScript is larger than BUDGET_BYTES, or
 //   (c) index.html or a stylesheet it links asks another origin for something,
 //       other than a connection hint (preconnect, dns-prefetch) to ALLOWED_ORIGINS.
@@ -20,15 +22,25 @@ import { gzipSync } from 'node:zlib';
 // Chunks named in vite.config.ts manualChunks (or after the package a dynamic
 // import loads) that must stay out of the start-up graph: zod comes only with
 // the MCP Apps SDK of an MCP-app page, clerk only with a cloud sign-in, yjs
-// only with a collaboration session.
-export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs'];
+// only with a collaboration session, fuse (typo matching) only with the first
+// node search.
+export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs', 'fuse'];
 
-// The measured start-up graph after the English strings of surfaces loaded on
-// first use left it (1,151.1 kB), rounded up to the next 10 kB, plus 10 kB.
-// Raise it only for code the first paint really needs. A new surface keeps its
-// code (dynamic import) and its English strings (i18n/locales/en-surfaces/, see
-// docs/development.md) off this graph.
-export const BUDGET_BYTES = 1_170 * 1024;
+// Parts of the editor that load on first use, by the module their dynamic
+// import names. One that start-up code imports statically again moves into the
+// App chunk and leaves no chunk for FORBIDDEN_CHUNKS to find, so its own chunk
+// must exist and stay out of the start-up graph.
+export const LAZY_CHUNKS = ['WorkspaceFilePicker', 'NodeLogsPopover', 'bundledTemplates'];
+
+// The measured start-up graph (1,125.3 kB on 2026-12-23, on top of commit
+// e162e647, once the typo matcher, the file picker, a node's log window and the
+// bundled templates had left it), rounded up to a whole kB, plus a reserve of
+// 10 kB. The reserve is for the four editor changes that were being written at
+// that time, about 2.5 kB each; a change reports how much of it it used. Do not
+// raise the number. A new surface keeps its code (dynamic import) and its
+// English strings (i18n/locales/en-surfaces/, see docs/development.md) off this
+// graph.
+export const BUDGET_BYTES = 1_136 * 1024;
 
 // The web fonts' origins: index.html may hint a connection to them.
 export const ALLOWED_ORIGINS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
@@ -59,6 +71,20 @@ export function staticClosure(roots, importsOf) {
 /** The name Vite gave a chunk file: "zod" for "zod-B46s62SX.js". */
 export function chunkName(file) {
   return file.replace(/-[\w-]{8}\.js$/, '');
+}
+
+/** One problem per name in `names` that has no chunk of its own among `files`, or whose chunk is in the start-up graph. */
+export function lazyChunkProblems(files, graphFiles, names = LAZY_CHUNKS) {
+  const chunks = [...files].filter(file => file.endsWith('.js'));
+  const graph = new Set(graphFiles);
+  const problems = [];
+  for (const name of names) {
+    const own = chunks.filter(file => chunkName(file) === name);
+    const loaded = own.find(file => graph.has(file));
+    if (!own.length) problems.push(`${name} has no chunk of its own: something on the start-up path imports it statically`);
+    else if (loaded) problems.push(`${loaded} is loaded at start-up; it must be loaded on first use`);
+  }
+  return problems;
 }
 
 function attributes(tag) {
@@ -138,10 +164,11 @@ function kB(bytes) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
   const { problems, graph, total } = checkBundle(distDir);
+  problems.push(...lazyChunkProblems(readdirSync(join(distDir, 'assets')), graph.map(item => item.file)));
   for (const { file, bytes, gzip } of [...graph].sort((a, b) => b.bytes - a.bytes)) {
     console.log(`${kB(bytes).padStart(10)} ${kB(gzip).padStart(10)} gzip  ${file}`);
   }
-  console.log(`Start-up JavaScript: ${kB(total)} of ${kB(BUDGET_BYTES)}`);
+  console.log(`Start-up JavaScript: ${kB(total)} of ${kB(BUDGET_BYTES)}, ${kB(BUDGET_BYTES - total)} left`);
   for (const problem of problems) console.error(`FAIL ${problem}`);
   process.exitCode = problems.length ? 1 : 0;
 }

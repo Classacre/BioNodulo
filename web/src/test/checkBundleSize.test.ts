@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BUDGET_BYTES, checkBundle, chunkName, externalRequestProblems, staticImports,
+  BUDGET_BYTES, checkBundle, chunkName, externalRequestProblems, LAZY_CHUNKS, lazyChunkProblems, staticImports,
 } from '../../scripts/check-bundle-size.mjs';
 
 const dirs: string[] = [];
@@ -74,6 +74,30 @@ describe('check-bundle-size', () => {
     expect(problems).toHaveLength(2);
     expect(problems.join('\n')).toContain('zod-GGGGGGGG.js is loaded at start-up');
     expect(problems.join('\n')).toContain('clerk-FFFFFFFF.js is loaded at start-up');
+  });
+
+  it('fails when the typo matcher is in the App graph, and passes when the first node search loads it', () => {
+    const files = (appImport: string) => ({
+      'index-AAAAAAAA.js': 'const a=()=>import("./App-DDDDDDDD.js");',
+      'App-DDDDDDDD.js': `${appImport};export const app=1;`,
+      'fuse-FFFFFFFF.js': 'export default class{};',
+    });
+    expect(checkBundle(dist(files('import F from"./fuse-FFFFFFFF.js"'))).problems)
+      .toEqual(['fuse-FFFFFFFF.js is loaded at start-up; it must be imported only where it is needed']);
+    expect(checkBundle(dist(files('const f=()=>import("./fuse-FFFFFFFF.js")'))).problems).toEqual([]);
+  });
+
+  it('wants a chunk outside the start-up graph for every part that loads on first use', () => {
+    const graph = ['App-DDDDDDDD.js', 'index-AAAAAAAA.js'];
+    const chunks = LAZY_CHUNKS.map(name => `${name}-BBBBBBBB.js`);
+    expect(lazyChunkProblems([...graph, ...chunks], graph)).toEqual([]);
+
+    // A stylesheet of that name is no chunk of its code.
+    expect(lazyChunkProblems([...graph, ...chunks.slice(1), 'WorkspaceFilePicker-BBBBBBBB.css'], graph))
+      .toEqual(['WorkspaceFilePicker has no chunk of its own: something on the start-up path imports it statically']);
+    expect(lazyChunkProblems([...graph, ...chunks], [...graph, 'NodeLogsPopover-BBBBBBBB.js']))
+      .toEqual(['NodeLogsPopover-BBBBBBBB.js is loaded at start-up; it must be loaded on first use']);
+    expect(lazyChunkProblems(graph, graph)).toHaveLength(LAZY_CHUNKS.length);
   });
 
   it('fails over the budget', () => {
