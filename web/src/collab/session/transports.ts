@@ -5,7 +5,6 @@
 import type { TFunction } from 'i18next';
 import { getDefaultStore } from 'jotai';
 import { apiPost } from '../../api/client';
-import { setCollabRemoteBase } from '../../api/remoteBase';
 import { toast } from '../../components/ui';
 import { activeModalAtom, openModal } from '../../features/modals/modalRegistry';
 import type { CollabSessionState } from '../../state/collabSession';
@@ -127,9 +126,6 @@ export const localRoomTransport: SessionTransport = {
     if (hosted.length > 0) {
       apiPost('/api/collab/rooms/end', { workflow_ids: hosted }).catch((err: unknown) => logError('collab.room.end', err));
     }
-    // A tunnel address adopted from a link is dead once the room is left: the
-    // next room on this machine talks to its own backend again.
-    setCollabRemoteBase(null);
   },
 };
 

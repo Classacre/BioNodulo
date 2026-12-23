@@ -5,6 +5,7 @@
 
 import { lazy, useCallback, useEffect, useMemo, useState, type LazyExoticComponent } from 'react';
 import { atom, getDefaultStore, useAtom, useAtomValue } from 'jotai';
+import { setCollabRemoteBase } from '../api/remoteBase';
 import type CollabLayer from '../collab/CollabLayer';
 import { buildCollabRoomUrl, readCollabLinkTarget, type CollabLinkTarget } from '../collab/shareLinks';
 import { getMcpRuntime } from '../mcp/runtime';
@@ -122,6 +123,7 @@ export function dismissCollab(): void {
   const store = getDefaultStore();
   store.set(collabRequestsAtom, []);
   store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
+  setCollabRemoteBase(null);
   store.set(showAuthDialogAtom, false);
   store.set(collabLinkDroppedAtom, true);
   store.set(collabLoadedAtom, false);

@@ -60,7 +60,7 @@ describe('joinFromDeepLink', () => {
 
   it('joins on its own origin when the host is not a quick tunnel', () => {
     joinFromDeepLink(`bionodulo://open?h=${encodeURIComponent('https://evil.com')}&w=wf1`);
-    expect(effects.setCollabRemoteBase).not.toHaveBeenCalled();
+    expect(effects.setCollabRemoteBase).toHaveBeenCalledWith(null);
     expect(effects.requestCollab).toHaveBeenCalledWith({ type: 'join', target: { workflowId: 'wf1', inviteToken: null } });
   });
 

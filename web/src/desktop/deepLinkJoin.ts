@@ -41,14 +41,12 @@ export function joinFromDeepLink(link: string): void {
   const { remoteBase, target } = result;
   // Only adopt the tunnel host as the collab transport when it passes the
   // https + *.trycloudflare.com allowlist; a link with any other base joins
-  // same-origin instead. Note this proves the base IS a trycloudflare quick
+  // same-origin instead, also after a link that named a tunnel. Note this proves the base IS a trycloudflare quick
   // tunnel, not that it's the *legitimate* host — trycloudflare tunnels are
   // open to anyone, so opening an untrusted bionodulo://open link is a trust
   // decision (matching trycloudflare's ephemeral-tunnel model). The join is asked
   // for regardless; the workflow id is re-validated server-side against the invite.
-  if (isValidRemoteBase(remoteBase)) {
-    setCollabRemoteBase(remoteBase);
-  }
+  setCollabRemoteBase(isValidRemoteBase(remoteBase) ? remoteBase : null);
   requestCollab({ type: 'join', target });
 }
 

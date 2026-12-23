@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getCollabRemoteBase, setCollabRemoteBase } from '../api/remoteBase';
 import { setAuthSession, getToken } from '../auth/authStorage';
 import { collabSessionReducer, useCollabSession, type CollabSessionEvent } from '../collab/session/useCollabSession';
 import { cloudInviteTransport, localRoomTransport, type SessionShell } from '../collab/session/transports';
@@ -302,6 +303,56 @@ describe('a session in the editor', () => {
     expect(session()).toEqual(IDLE_COLLAB_SESSION);
     expect(getToken()).toBe('e30.e30.sig');
     expect(result.current.authDialog.open).toBe(false);
+  });
+
+  describe('and the tunnel a desktop link names', () => {
+    const TUNNEL = 'https://calm-river.trycloudflare.com';
+    const followLink = (base: string, workflowId: string) => act(() => {
+      setCollabRemoteBase(base);
+      requestCollab({ type: 'join', target: { workflowId, inviteToken: 'inv' } });
+    });
+    const signIn = () => {
+      store.set(authUserAtom, signedIn);
+      setAuthSession({ token: 'e30.e30.sig', user: signedIn });
+      api.apiGet.mockResolvedValue({ user_id: 'user-1', name: 'Ada' });
+    };
+
+    it('is given up with the join, so the next room is made on the own backend', async () => {
+      signIn();
+      api.apiPost.mockRejectedValue(new Error('Invalid or expired collaboration invite'));
+      mount();
+      followLink(TUNNEL, 'wf-room');
+      expect(getCollabRemoteBase()).toBe(TUNNEL);
+      await waitFor(() => expect(toasts()).toHaveLength(1));
+      expect(getCollabRemoteBase()).toBeNull();
+    });
+
+    it('is given up when the sign-in for it is closed', async () => {
+      const { result } = mount();
+      followLink(TUNNEL, 'wf-room');
+      await waitFor(() => expect(result.current.authDialog.open).toBe(true));
+      expect(getCollabRemoteBase()).toBe(TUNNEL);
+      act(() => result.current.authDialog.onClose());
+      expect(getCollabRemoteBase()).toBeNull();
+    });
+
+    it('stays the open room\'s while another link fails, and goes when the room is left', async () => {
+      signIn();
+      api.apiPost.mockImplementation(async (_path: string, body: { workflow_id: string }) => {
+        if (body.workflow_id === 'wf-gone') throw new Error('gone');
+        return { workflow_id: body.workflow_id, role: 'editor' };
+      });
+      mount();
+      followLink(TUNNEL, 'wf-room');
+      await waitFor(() => expect(session().status).toBe('active'));
+      expect(getCollabRemoteBase()).toBe(TUNNEL);
+      followLink('https://dry-lake.trycloudflare.com', 'wf-gone');
+      await waitFor(() => expect(toasts()).toContainEqual(expect.objectContaining({ tone: 'error' })));
+      expect(getCollabRemoteBase()).toBe(TUNNEL);
+
+      act(() => requestCollab({ type: 'leave' }));
+      expect(getCollabRemoteBase()).toBeNull();
+    });
   });
 
   it('joins a team workflow from a link, and leaves the session on request', async () => {

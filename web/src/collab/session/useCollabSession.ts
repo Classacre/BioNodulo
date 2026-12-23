@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { getCollabRemoteBase, setCollabRemoteBase } from '../../api/remoteBase';
 import { clearToken } from '../../auth/authStorage';
 import { cloudInviteSessionAtom, storedGuestName } from '../../auth/inviteSession';
 import { promptDialog, toast } from '../../components/ui';
@@ -69,9 +70,20 @@ export function collabSessionReducer(state: CollabSessionState, event: CollabSes
   }
 }
 
+// The address the open room is reached at: a host's tunnel, or null for the
+// app's own backend.
+let openRoomBase: string | null = null;
+
 function dispatch(event: CollabSessionEvent): void {
   const store = getDefaultStore();
-  store.set(collabSessionAtom, collabSessionReducer(store.get(collabSessionAtom), event));
+  const next = collabSessionReducer(store.get(collabSessionAtom), event);
+  store.set(collabSessionAtom, next);
+  // A desktop link names a tunnel before its join is asked for. A join that
+  // comes to nothing gives that address up again: kept, it would be where the
+  // next room is made, on somebody else's machine.
+  if (event.type === 'opened') openRoomBase = getCollabRemoteBase();
+  else if (next.status === 'idle') openRoomBase = null;
+  if (next.status === 'idle' || event.type === 'failed' || event.type === 'cancelled') setCollabRemoteBase(openRoomBase);
 }
 
 export interface CollabSessionApi {
