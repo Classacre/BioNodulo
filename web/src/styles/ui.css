@@ -231,6 +231,11 @@
   color: var(--muted);
   font-size: 11px;
 }
+/* A palette whose code is on its way: unseen at first, but its search box has
+   the keys and its backdrop the clicks. */
+.modal-overlay:has(> .is-pending) { opacity: 0; }
+/* It takes the place of a waiting palette that was seen. */
+.modal-content.is-carried-on { animation: none; }
 .bn-ui-empty {
   padding: 24px 16px;
   color: var(--muted);

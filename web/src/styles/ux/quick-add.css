@@ -16,6 +16,11 @@
   overflow: hidden;
   animation: bioCtxIn 90ms ease;
 }
+/* Its code is on its way: unseen at first, but its search box has the keys. The
+   entry animation would show it, whatever its opacity. */
+.quick-add.is-pending { opacity: 0; animation: none; }
+/* It takes the place of a waiting box that was seen. */
+.quick-add.is-carried-on { animation: none; }
 .quick-add-search {
   flex: 0 0 auto;
   display: flex;

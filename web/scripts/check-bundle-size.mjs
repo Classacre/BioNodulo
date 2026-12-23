@@ -31,7 +31,7 @@ export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs', 'fuse'];
 // import names. One that start-up code imports statically again moves into the
 // App chunk and leaves no chunk for FORBIDDEN_CHUNKS to find, so its own chunk
 // must exist and stay out of the start-up graph.
-export const LAZY_CHUNKS = ['WorkspaceFilePicker', 'NodeLogsPopover', 'bundledTemplates'];
+export const LAZY_CHUNKS = ['WorkspaceFilePicker', 'NodeLogsPopover', 'bundledTemplates', 'nodeSearches'];
 
 // The measured start-up graph (1,125.4 kB on 2026-12-23, on top of commit
 // e162e647, once the typo matcher, the file picker, a node's log window and the
