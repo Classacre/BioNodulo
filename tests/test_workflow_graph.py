@@ -205,7 +205,7 @@ def _loop_workflow() -> dict[str, Any]:
     }
 
 
-def test_control_bodies_finds_loop_and_try_catch_bodies_and_stops_at_a_nested_control_node() -> None:
+def test_control_bodies_finds_loop_and_try_catch_bodies_and_leaves_a_nested_body_to_its_control_node() -> None:
     registry = _registry()
     workflow = {
         "nodes": [
@@ -225,7 +225,7 @@ def test_control_bodies_finds_loop_and_try_catch_bodies_and_stops_at_a_nested_co
     }
     graph = WorkflowGraph.read(workflow, registry)
 
-    bodies = control_bodies(graph.nodes, (link.ref for link in graph.links), graph.node_class)
+    bodies = control_bodies(graph.nodes, (link.ref for link in graph.links), graph.node_class, graph.reads_loop_state)
 
     assert bodies.loop_bodies == {"loop": {"a", "inner"}}
     assert bodies.try_catch_regions == {"inner": {"b", "c"}}

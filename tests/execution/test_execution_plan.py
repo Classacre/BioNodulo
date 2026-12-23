@@ -17,8 +17,7 @@ from bionodulo.execution.engine.plan import (
     nodes_for_semantic_check,
 )
 from bionodulo.execution.executor import WorkflowExecutor
-from bionodulo.workflow.control_flow import control_bodies
-from bionodulo.workflow.graph import edge_ref
+from bionodulo.workflow.graph import WorkflowGraph, edge_ref
 from bionodulo.workflow.semantic_checks import check_workflow_semantics
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -411,7 +410,7 @@ def test_the_run_gives_the_semantic_verdict_the_editor_s_validation_gives(tmp_pa
 
 
 def test_a_loop_runs_what_validation_calls_its_body_and_the_providers_it_pulls_in() -> None:
-    """The engine's body is validation's body plus the state readers and constants that must run per round."""
+    """The engine's body is validation's body: the loop's steps plus the state readers and constants run per round."""
     registry = shared_builtin_registry()
     template = json.loads((TEMPLATES / "robust_designer.json").read_text(encoding="utf-8"))
     pulled_in = 0
@@ -419,15 +418,16 @@ def test_a_loop_runs_what_validation_calls_its_body_and_the_providers_it_pulls_i
         nodes = {str(node["id"]): node for node in level["nodes"] if node.get("type") not in ("note", "group")}
         edges = level.get("edges", [])
         refs = [ref for ref in map(edge_ref, edges) if ref is not None]
-        shared = control_bodies(nodes, refs, lambda node_id: registry.get(str(nodes[node_id].get("type")))).loop_bodies
+        control = WorkflowGraph.read(level, registry).control
         engine = find_loop_bodies(registry, nodes, edges)
-        assert set(engine) == set(shared), name
+        assert control.loop_bodies == engine, name
         for loop_id, body in engine.items():
-            assert body >= shared[loop_id], (name, loop_id)
-            for provider in body - shared[loop_id]:
+            steps = control.steps[loop_id]
+            assert body >= steps, (name, loop_id)
+            for provider in body - steps:
                 pulled_in += 1
-                # Outside the walk from the loop, and feeding a node inside it.
-                assert any(ref.source == provider and ref.target in shared[loop_id] for ref in refs), (name, provider)
+                # Outside the walk from the loop, and feeding a node the loop runs.
+                assert any(ref.source == provider and ref.target in body for ref in refs), (name, provider)
     assert pulled_in
 
 
