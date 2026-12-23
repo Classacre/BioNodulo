@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertReleaseSource, assetFingerprint, buildManifest, checkSignature, payloads } from './publish-updater.mjs';
 
 const repository = 'Classacre/BioNodulo';
@@ -122,4 +127,18 @@ test('rejects draft URLs outside the exact repository or signed asset identity',
     release.assets[0].browser_download_url = wrongUrl;
     assert.throws(() => buildManifest(release, repository, version, verified), /Unexpected payload URL/);
   }
+});
+
+test('runs, and says why it stops, when it is started through a linked folder', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'bionodulo-linked-'));
+  const link = join(folder, 'scripts');
+  // A junction needs no special right on Windows; elsewhere the type is ignored.
+  symlinkSync(dirname(fileURLToPath(import.meta.url)), link, 'junction');
+  try {
+    // An invalid tag stops the script before its first request.
+    const { status, stderr } = spawnSync(process.execPath,
+      [join(link, 'publish-updater.mjs'), '--check-source', '--tag', 'not-a-release', '--source', 'a'.repeat(40)], { encoding: 'utf8' });
+    assert.equal(stderr.trim(), 'Invalid release inputs');
+    assert.equal(status, 1);
+  } finally { unlinkSync(link); rmdirSync(folder); }
 });
