@@ -25,6 +25,7 @@ from bionodulo.contract.secret_keys import (
     URL_SIGNATURE_PARTS,
 )
 from bionodulo.core import credentials
+from tests.support.timing import assert_scales_linearly
 
 _MCP = Path(__file__).resolve().parents[2] / "mcp"
 
@@ -120,7 +121,7 @@ def test_the_mcp_package_restores_a_definition_written_back_as_read(mcp_masking:
     read["nodes"][0]["params"]["method"] = "PUT"
     read["nodes"].reverse()
     read["parameters"].reverse()
-    definition, refused = mcp_masking.restore_definition(read, stored)
+    definition, refused, _ = mcp_masking.restore_definition(read, stored)
     assert refused == []
     fetch, tell = stored["nodes"]
     assert definition == {
@@ -154,7 +155,7 @@ def test_the_mcp_package_saves_asterisks_that_stand_for_nothing(mcp_masking: Mod
     after = mcp_masking.mask_definition(before)
     after["nodes"][0]["params"]["note"] = "*** begin ***"
     after["nodes"].append({"id": "new", "type": "note", "params": {"text": "***", "api_key": "***"}})
-    definition, refused = mcp_masking.restore_definition(after, before)
+    definition, refused, _ = mcp_masking.restore_definition(after, before)
     assert refused == []
     assert definition["nodes"][0]["params"] == {"url": URL, "body": BODY, "note": "*** begin ***"}
     assert definition["nodes"][2]["params"] == {"text": "***"}
@@ -167,7 +168,7 @@ def test_the_mcp_package_saves_a_number_changed_to_a_boolean_beside_a_mask(
     before = _definition(api_key="x1", n=stored)
     after = mcp_masking.mask_definition(before)
     after["nodes"][0]["params"]["n"] = written
-    definition, refused = mcp_masking.restore_definition(after, before)
+    definition, refused, _ = mcp_masking.restore_definition(after, before)
     assert refused == []
     params = definition["nodes"][0]["params"]
     assert params["n"] is written
@@ -187,7 +188,7 @@ def test_the_mcp_package_saves_such_a_change_inside_a_masked_value(
     after = mcp_masking.mask_definition(before)
     assert after["nodes"][0]["params"][name] == value("***", stored)
     after["nodes"][0]["params"][name] = value("***", written)
-    definition, refused = mcp_masking.restore_definition(after, before)
+    definition, refused, _ = mcp_masking.restore_definition(after, before)
     assert refused == []
     assert repr(definition["nodes"][0]["params"][name]) == repr(value("x1", written))
 
@@ -197,7 +198,7 @@ def test_the_mcp_package_takes_1_for_a_stored_1_0_as_written_as_read(mcp_masking
     before = _definition(hosts=[{"password": "x1", "n": 1.0}, {"password": "x2", "n": 1.0}])
     after = mcp_masking.mask_definition(before)
     after["nodes"][0]["params"]["hosts"] = [{"password": "***", "n": 1}, {"password": "***", "n": 1}]
-    assert mcp_masking.restore_definition(after, before) == (before, [])
+    assert mcp_masking.restore_definition(after, before) == (before, [], [])
 
 
 def test_the_mcp_package_restores_no_mask_in_a_node_made_anew(mcp_masking: ModuleType) -> None:
@@ -206,5 +207,122 @@ def test_the_mcp_package_restores_no_mask_in_a_node_made_anew(mcp_masking: Modul
     after["nodes"][0]["type"] = "download"
     assert mcp_masking.restore_definition(after, before)[1] == ["'url' of node 'fetch'", "'body' of node 'fetch'"]
     after["nodes"][0]["params"] = {"api_key": "***", "method": "GET"}
-    definition, refused = mcp_masking.restore_definition(after, before)
+    definition, refused, _ = mcp_masking.restore_definition(after, before)
     assert refused == [] and definition["nodes"][0]["params"] == {"method": "GET"}
+
+
+# A mask that stands for no stored value: refused where the stored one would be lost, saved and named elsewhere
+
+
+def _nodes(*nodes: tuple[str, dict[str, Any]], node_type: str = "http_request") -> dict[str, Any]:
+    return {"nodes": [{"id": node_id, "type": node_type, "params": params} for node_id, params in nodes], "edges": []}
+
+
+LOGIN = {"url": "https://user:URLPASS-0123456789@h.org/x", "api_key": "NAMED-0123456789",
+         "servers": [{"host": "a", "password": "LISTED-0123456789"}]}
+LOGIN_READ = {"url": "https://***@h.org/x", "api_key": "***", "servers": [{"host": "a", "password": "***"}]}
+KEY = {"api_key": "OTHER-0123456789"}
+KEY_READ = {"api_key": "***"}
+JSON_READ = '{"password": "***", "user": "bob"}'
+
+
+@pytest.mark.parametrize(("nodes", "refused", "unset"), [
+    pytest.param([("a", LOGIN_READ), ("b", KEY_READ), ("c", LOGIN_READ)], [], ["'url' of node 'c'", "'api_key' of node 'c'",
+                 "'servers' of node 'c'"], id="a node copied under another id"),
+    pytest.param([("c", LOGIN_READ), ("b", KEY_READ)], ["'url' of node 'c'", "'api_key' of node 'c'", "'servers' of node 'c'"],
+                 [], id="a node's id changed"),
+    pytest.param([("a", {"link": LOGIN_READ["url"], "password": "***", "servers": LOGIN_READ["servers"]}), ("b", KEY_READ)],
+                 ["'link' of node 'a'", "'password' of node 'a'"], [], id="values moved to other parameters"),
+    pytest.param([("a", {**LOGIN_READ, "link": LOGIN_READ["url"]}), ("b", KEY_READ)], [], ["'link' of node 'a'"],
+                 id="an address copied to another parameter"),
+    pytest.param([("a", {**LOGIN_READ, "text": "*** hello ***"})], [], ["'text' of node 'a'"],
+                 id="a node deleted while another gets asterisks as text"),
+    pytest.param([("a", LOGIN_READ)], [], [], id="a node deleted on its own"),
+    pytest.param([("a", {**LOGIN_READ, "password": "***"})], [], ["'password' of node 'a'"],
+                 id="a bare mask under another name in another node"),
+    pytest.param([("a", {**LOGIN_READ, "url": "https://h.org", "link": "https://***@other.org"}), ("b", KEY_READ)], [],
+                 ["'link' of node 'a'"], id="an address moved and changed at once"),
+    pytest.param([("a", {**LOGIN_READ, "servers": [*LOGIN_READ["servers"], {"host": "b", "password": "***"}]}), ("b", KEY_READ)],
+                 ["'servers' of node 'a'"], [], id="an entry with a mask added to a list that hides one"),
+    pytest.param([("a", LOGIN_READ), ("b", {"api_key": "typed-by-the-host"}), ("c", KEY_READ)], ["'api_key' of node 'c'"], [],
+                 id="a new key typed while a copy gets the mask (a known limit)"),
+    pytest.param([("a", {**LOGIN_READ, "headers": '{"X-API-Key": "***"}'}), ("b", KEY_READ)], [], ["'headers' of node 'a'"],
+                 id="a mask where nothing was stored"),
+])
+def test_the_mcp_package_refuses_a_credential_that_goes_and_names_a_mask_without_a_value(
+    nodes: list[tuple[str, dict[str, Any]]], refused: list[str], unset: list[str], mcp_masking: ModuleType,
+) -> None:
+    before = _nodes(("a", LOGIN), ("b", KEY))
+    definition, *places = mcp_masking.restore_definition(_nodes(*nodes), before)
+    assert places == [refused, unset]
+    if not refused and nodes[0][0] == "a" and nodes[0][1].get("url") == LOGIN_READ["url"]:
+        kept = definition["nodes"][0]["params"]
+        assert {name: kept[name] for name in LOGIN} == LOGIN
+
+
+def test_a_body_edited_in_a_node_whose_id_changed_is_refused(mcp_masking: ModuleType) -> None:
+    before = _nodes(("a", {"body": '{"password": "BODY-0123456789", "user": "ada"}'}))
+    assert mcp_masking.restore_definition(_nodes(("b", {"body": JSON_READ})), before)[1:] == (["'body' of node 'b'"], [])
+
+
+def test_a_copy_of_a_body_whose_original_is_changed_beside_the_credential_is_saved_and_named(mcp_masking: ModuleType) -> None:
+    before = _nodes(("a", {"body": '{"password": "BODY-0123456789", "user": "ada"}'}))
+    read = mcp_masking.mask_definition(before)["nodes"][0]["params"]
+    definition, refused, unset = mcp_masking.restore_definition(_nodes(("a", {"body": JSON_READ}), ("b", read)), before)
+    assert (refused, unset) == ([], ["'body' of node 'b'"])
+    assert json.loads(definition["nodes"][0]["params"]["body"]) == {"password": "BODY-0123456789", "user": "bob"}
+
+
+def test_over_an_empty_workflow_everything_is_saved_and_named(mcp_masking: ModuleType) -> None:
+    omitted = f"https://h.org/x {OMITTED_URL_MARKS[0]}"
+    written = _nodes(("a", LOGIN_READ), ("b", {"url": omitted, "method": "GET"}), ("c", {"name": "dbPassword", "value": "***"}))
+    definition, refused, unset = mcp_masking.restore_definition(written, {})
+    assert refused == []
+    assert unset == [*(f"'{name}' of node 'a'" for name in LOGIN), "'url' of node 'b'", "'value' of node 'c'"]
+    assert [node["params"] for node in definition["nodes"]] == [
+        {"url": LOGIN_READ["url"], "servers": [{"host": "a"}]}, {"url": omitted, "method": "GET"}, {"name": "dbPassword"}]
+
+
+def test_a_node_made_anew_names_the_secret_it_lacks(mcp_masking: ModuleType) -> None:
+    after = _nodes(("b", KEY_READ), node_type="download")
+    assert mcp_masking.restore_definition(after, _nodes(("b", KEY)))[1:] == ([], ["'api_key' of node 'b'"])
+
+
+@pytest.mark.parametrize("headers", [
+    [[{"name": "X-API-Key", "value": "***"}, {"name": "b", "value": "1"}],
+     [{"name": "X-API-Key", "value": "***"}, {"name": "b", "value": "2"}]],
+    [["***", "a: b"], ["***", "a: c"]],
+])
+def test_the_mcp_package_keeps_typed_asterisks_when_another_entry_changes(headers: list[Any], mcp_masking: ModuleType) -> None:
+    before, after = (_nodes(("a", {"headers": value})) for value in headers)
+    assert mcp_masking.restore_definition(after, before) == (after, [], [])
+
+
+def _renamed_values(count: int, read: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A node whose id and parameter names a host changed, and the stored one."""
+    stored = {f"p{i}": f"https://user:PASS{i}-0123456789@h{i}.org/x" for i in range(count)}
+    return _nodes(("b", {f"q{i}": read.format(i) for i in range(count)})), _nodes(("a", stored))
+
+
+def _nodes_of_one_id(count: int, read: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    stored = [("a", {"url": f"https://user:PASS{i}-0123456789@h{i}.org/x"}) for i in range(count)]
+    written = [("a", {"url": read.format(i)}) for i in range(count)]
+    return _nodes(*written, ("b", {"url": "https://***@other.org"})), _nodes(*stored)
+
+
+@pytest.mark.parametrize(("workflows", "large", "read", "refused", "unset"), [
+    pytest.param(_renamed_values, 8_000, "https://***@h{}.org/x", 8_000, 0, id="values moved"),
+    pytest.param(_renamed_values, 8_000, "https://***@other{}.org/x", 0, 8_000, id="values moved and changed"),
+    pytest.param(_nodes_of_one_id, 4_800, "https://***@other{}.org/x", 4_800, 1, id="nodes of one id"),
+])
+def test_finding_the_credentials_that_go_takes_no_longer_than_the_workflow_asks(
+    workflows: Any, large: int, read: str, refused: int, unset: int, mcp_masking: ModuleType,
+) -> None:
+    _, *places = assert_scales_linearly(
+        lambda pair: mcp_masking.restore_definition(*pair), lambda count: workflows(count, read), large=large)
+    assert [len(names) for names in places] == [refused, unset]
+
+
+def test_a_workflow_to_check_holds_words_for_its_masks(mcp_masking: ModuleType) -> None:
+    assert mcp_masking.with_words_for_masks({"a": ["***", 1, None], "url": "https://***@h.org/x?***"}) == {
+        "a": ["masked", 1, None], "url": "https://masked@h.org/x?masked"}

@@ -124,10 +124,12 @@ const COMMAND_PART = new RegExp(
   String.raw`\\"(?:(?!\\")[^\n])*\\"|\\(?:\r?\n|[^\n])|'[^'\n]*'|"${DOUBLE_QUOTED}*"|([\n|;&])`, 'g');
 
 // The user info ends at the last "@" in front of the path (a password may hold one), but not at that of an image digest;
-// a comma in front of the next address of a list ends the host.
+// a comma or semicolon in front of the next address of a list ends the host, and in front of one with user info also the
+// query.
 const URL_SCHEME = '[A-Za-z][A-Za-z0-9+.-]{1,15}://';
 const URL_TEXT = new RegExp(String.raw`\b(${URL_SCHEME})((?:[^\s/?#@'"<>]*@(?!sha256:))+)?`
-  + String.raw`((?:[^\s?#'"<>,]|,(?!${URL_SCHEME}))*)(\?[^\s#'"<>]*)?`, 'g');
+  + String.raw`((?:[^\s?#'"<>,;]|[,;](?!${URL_SCHEME}))*)`
+  + String.raw`(\?(?:[^\s#'"<>,;]|[,;](?!${URL_SCHEME}[^\s/?#@'"<>]*@))*)?`, 'g');
 const SIGNATURE_PARTS: ReadonlySet<string> = new Set(URL_SIGNATURE_PARTS);
 
 // The brackets of a JSON text and of the JSON texts inside it count together (parseContainer allows a text as many).

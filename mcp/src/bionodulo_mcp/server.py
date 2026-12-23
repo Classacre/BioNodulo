@@ -23,7 +23,7 @@ from fastmcp.exceptions import ToolError
 from .auth import AuthError, build_token_provider
 from .client import ApiError, CloudClient, DesktopClient
 from .config import DesktopLocator, env_flag, load_settings
-from .masking import drop_masks, mask_definition, may_hold_a_mask, restore_definition
+from .masking import mask_definition, may_hold_a_mask, restore_definition, with_words_for_masks
 
 
 def _http_auth():
@@ -416,6 +416,28 @@ async def get_workflow(workflow_id: str) -> Any:
     return workflow
 
 
+def _some_of(places: list[str]) -> str:
+    return ", ".join(places[:3]) + (f" and {len(places) - 3} more" if len(places) > 3 else "")
+
+
+def _credential_lost(refused: list[str]) -> dict[str, Any]:
+    return {"ok": False, "error": (
+        f"Nothing was saved: {_some_of(refused)} would lose a credential you read as *** (or as omitted). A *** keeps "
+        "its value only at the node id and parameter where you read it: write it back there unchanged, or ask the user "
+        "to change it in the editor."
+    )}
+
+
+def _with_unset_warning(result: Any, unset: list[str]) -> Any:
+    """The answer of a save, with the places that hold a mask nothing is stored for named in front."""
+    if not unset or not isinstance(result, dict):
+        return result
+    return {"warning": (
+        f"Saved, but {_some_of(unset)} has no value where you wrote ***: a *** read at another place is not copied. Ask "
+        "the user to enter it in the editor. If you meant the asterisks as text, nothing is missing."
+    ), **result}
+
+
 @_cloud_registration(mcp.tool(annotations={"openWorldHint": True, "idempotentHint": False}))
 @_guard
 async def create_workflow(
@@ -425,8 +447,8 @@ async def create_workflow(
 ) -> Any:
     """Create a new workflow in the team's workspace.
 
-    A secret copied as *** from get_workflow is not copied: the user enters it
-    in the editor.
+    A secret copied as *** from get_workflow has no value here: the answer's
+    warning names each such field, and the user enters it in the editor.
 
     Args:
         name: Workflow name.
@@ -436,9 +458,12 @@ async def create_workflow(
     body: dict[str, Any] = {"name": name}
     if description is not None:
         body["description"] = description
+    unset: list[str] = []
     if definition is not None:
-        body["definition"] = drop_masks(definition)
-    return await _cloud_client().post("/api/workflows", json=body)
+        body["definition"], refused, unset = restore_definition(definition, {})
+        if refused:
+            return _credential_lost(refused)
+    return _with_unset_warning(await _cloud_client().post("/api/workflows", json=body), unset)
 
 
 @_cloud_registration(mcp.tool(annotations={"openWorldHint": True, "idempotentHint": True}))
@@ -452,7 +477,9 @@ async def update_workflow(
     """Update a workflow's name, description and/or node-graph definition.
 
     A value written back as get_workflow returned it keeps the stored secret.
-    A value changed around a *** is refused and nothing is saved.
+    A value changed around a ***, or moved to another node id or parameter, is
+    refused and nothing is saved. A *** at a new place (a copied node) has no
+    value: the answer's warning names it, and the user enters it in the editor.
 
     Args:
         workflow_id: The workflow id.
@@ -470,18 +497,14 @@ async def update_workflow(
     if not body:
         return {"ok": False, "error": "Provide at least one of name, description, definition"}
     client = _cloud_client()
+    unset: list[str] = []
     if may_hold_a_mask(definition):
         stored = await client.get(f"/api/workflows/{workflow_id}")
-        body["definition"], refused = restore_definition(
+        body["definition"], refused, unset = restore_definition(
             definition, stored.get("definition") if isinstance(stored, dict) else None)
         if refused:
-            more = f" and {len(refused) - 3} more" if len(refused) > 3 else ""
-            return {"ok": False, "error": (
-                f"Nothing was saved: {', '.join(refused[:3])}{more} would lose a credential you read as *** (or as "
-                "omitted). Write the value back exactly as get_workflow returns it, or ask the user to change it in "
-                "the editor."
-            )}
-    return await client.put(f"/api/workflows/{workflow_id}", json=body)
+            return _credential_lost(refused)
+    return _with_unset_warning(await client.put(f"/api/workflows/{workflow_id}", json=body), unset)
 
 
 @_cloud_registration(mcp.tool(annotations={"openWorldHint": True, "destructiveHint": True}))
@@ -790,10 +813,13 @@ async def desktop_list_templates() -> Any:
 async def desktop_validate_workflow(workflow: dict[str, Any]) -> Any:
     """Validate a workflow definition locally (structure + environment readiness).
 
+    A field that reads *** in a workflow from get_workflow counts as filled in.
+
     Args:
         workflow: Workflow JSON document ({nodes: [...], edges: [...], ...}).
     """
-    return await (await _desktop_client()).post("/api/workflow/validate", json={"workflow": workflow})
+    return await (await _desktop_client()).post(
+        "/api/workflow/validate", json={"workflow": with_words_for_masks(workflow)})
 
 
 @mcp.tool(annotations={"openWorldHint": False, "idempotentHint": False})
@@ -807,7 +833,8 @@ async def desktop_submit_run(
 ) -> Any:
     """Submit a workflow to the local desktop execution engine.
 
-    Returns {run_id, status: "queued"} — poll with desktop_get_run.
+    Returns {run_id, status: "queued"} — poll with desktop_get_run. A workflow
+    with *** where a password, key or address belongs is refused, except in a dry run.
 
     Args:
         workflow: Workflow JSON document ({nodes: [...], edges: [...], ...}).
@@ -817,7 +844,7 @@ async def desktop_submit_run(
         parameters: Workflow parameter overrides.
     """
     body: dict[str, Any] = {
-        "workflow": workflow,
+        "workflow": with_words_for_masks(workflow) if dry_run else workflow,
         "name": name,
         "dry_run": dry_run,
         "no_cache": no_cache,
