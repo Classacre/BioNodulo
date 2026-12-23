@@ -185,11 +185,11 @@ describe('a link to a room behind a tunnel, followed by a person who is signed i
     unmount();
   });
 
-  it('shows in the dialog that the host gives no token, and keeps the sign-in', async () => {
-    host = () => [401, { detail: 'No' }];
+  it("shows in the dialog the host's reason for giving no token, and keeps the sign-in", async () => {
+    host = () => [401, { detail: 'A valid collaboration invite is required' }];
     const { unmount } = followLink();
     await join();
-    expect(await screen.findByRole('alert')).toHaveTextContent('401');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Auth failed (401): A valid collaboration invite is required');
     expect(toHost()).toHaveLength(1);
     expect(everythingSentOut()).not.toContain(ACCOUNT);
     expectStillSignedIn();

@@ -43,7 +43,10 @@ export async function fetchToken(name: string, room?: CollabLinkTarget): Promise
     data = await apiPost<AuthTokenResponse>('/auth/token', body, { anonymous: true, collabHost: room?.host });
   } catch (err) {
     if (err instanceof ApiError) {
-      const body = typeof err.body === 'string' ? err.body : JSON.stringify(err.body ?? null);
+      // The backend's own reason, in words: an invitation that no longer works is the usual one.
+      const detail = (err.body as { detail?: unknown } | null)?.detail;
+      const reason = typeof detail === 'string' ? detail : err.body;
+      const body = typeof reason === 'string' ? reason : JSON.stringify(reason ?? null);
       throw { code: 'api_failed', status: err.status, statusText: err.statusText, body } satisfies AuthTokenError;
     }
     throw err;
