@@ -270,14 +270,16 @@ while the environment is not installed fails there
 (`ExecutionContext.run_command`), instead of taking the tool from the system
 PATH. The failure is an error of its own (`EnvironmentMissingError`, stored
 with the step as `error_code: environment_missing`), and no retry policy
-repeats it, neither for the step nor for a subgraph that failed because of
-it: nothing installs the tools while the run waits. The dry run says so
-beforehand: the plan entry of such a step, at any
-level, carries `environment_missing`, worded as a condition because a step
-that starts no tool is not stopped. A step whose stored result the run would
-replay does not carry it. The editor names these steps in the message of the
-dry run and in the console (`web/src/features/runs/dryRunStops.ts`). Named environments, pins, existing installs and committed locks are
-covered in `docs/design/subgraph-environments.md`. Pixi itself starts with the
+repeats it, neither for the step nor for a subgraph that failed because of it:
+nothing installs the tools while the run waits. Only the retries set on a Try /
+Catch step itself still repeat its try branch. The dry run says so beforehand:
+the plan entry of such a step, at any level, carries `environment_missing`,
+worded as a condition because a step that starts no tool is not stopped. A step
+whose stored result the run would replay does not carry it. The editor names
+these steps in the message of the dry run and in the console
+(`web/src/features/runs/dryRunStops.ts`). Named environments, pins, existing
+installs and committed locks are covered in
+`docs/design/subgraph-environments.md`. Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build
 scripts, and a cloud worker provisions with its run token and storage keys in
