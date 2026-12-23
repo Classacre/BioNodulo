@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,7 +27,12 @@ from bionodulo.execution.engine import node_runner
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.inputs import NO_VALUE, edge_value
 from bionodulo.execution.engine.mute_bypass import emptied_by_mute_or_bypass, unfed_body_result
-from bionodulo.execution.engine.node_policy import attached_node_class, continues_on_fail, node_class_for
+from bionodulo.execution.engine.node_policy import (
+    attached_node_class,
+    continues_on_fail,
+    node_class_for,
+    sharing_cores,
+)
 from bionodulo.execution.engine.plan import (
     ExecutionPlan,
     body_nodes_in_workflow_order,
@@ -37,7 +43,9 @@ from bionodulo.execution.engine.plan import (
 )
 from bionodulo.execution.engine.run_state import with_scope
 from bionodulo.execution.errors import (
+    EnvironmentMissingError,
     NodeCancelledError,
+    NodeError,
 )
 from bionodulo.execution.events import NODE_ERROR, SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
 from bionodulo.workflow.control_flow import is_parallel_for
@@ -243,21 +251,21 @@ class BodyRunner:
         """Take one body node through the stages every node goes through.
 
         Returns the result of a node that ran, and ``None`` for one that
-        did not (muted, skipped or bypassed) or that failed and lets the
-        run go on. Any other failure is raised: what it means for the pass
-        is for the construct to say.
+        did not (muted, skipped or bypassed) or that failed, before or in
+        its own work, and lets the run go on. Any other failure is raised:
+        what it means for the pass is for the construct to say.
         """
         self.check_cancelled()
         node = region.plan.nodes[node_id]
         step = node_runner.NodeStep(node_id=node_id, node=node, node_type=str(node.get("type", "unknown")))
         outcome = node_runner.gate_node(region, step, index)
         if outcome is None:
-            outcome = await node_runner.prepare_node(region, step)
-        if outcome is None:
             try:
-                result = await node_runner.run_node(region, step)
-                await node_runner.finish_node(region, step, result)
-                return result
+                outcome = await node_runner.prepare_node(region, step)
+                if outcome is None:
+                    result = await node_runner.run_node(region, step)
+                    await node_runner.finish_node(region, step, result)
+                    return result
             except NodeCancelledError:
                 raise
             except Exception as exc:
@@ -265,7 +273,7 @@ class BodyRunner:
                 if not continues_on_fail(node):
                     raise
                 return None
-        if node_id in region.failed_nodes:
+        if node_id in region.failed_nodes and not continues_on_fail(node):
             # It failed before its own work started (an input, its folder).
             raise RuntimeError(str(region.node_results[node_id].get("error") or f"Node '{node_id}' could not start"))
         return None
@@ -351,6 +359,7 @@ class BodyRunner:
                 frozenset({self.body.control_id}),
                 frozenset(),
                 region.node_withheld_outputs,
+                plan.owner_of,
             ):
                 continue
             node = plan.all_nodes.get(source, {})
@@ -528,11 +537,13 @@ async def run_while(runner: BodyRunner, node: dict[str, Any], inputs: dict[str, 
         # A pass without a result leaves the loop's value as it was.
         current_value = runner.fed_back(region, "value", current_value if body_value is NO_RESULT else body_value)
         body_result = (
-            None
-            if loop_signal == "continue"
-            else runner.fed_back(region, "_body_result", None if body_value is NO_RESULT else body_value)
+            NO_RESULT if loop_signal == "continue" else runner.fed_back(region, "_body_result", body_value)
         )
-        contributed = contributed or body_result is not None
+        contributed = contributed or body_result is not NO_RESULT
+        if body_result is None:
+            # The node takes None for a pass without a result and leaves it
+            # out of its list, so a None the pass did return is added here.
+            loop_state = {**loop_state, "processed": [*(loop_state.get("processed") or ()), None]}
         loop_inputs = {
             **inputs,
             "value": current_value,
@@ -542,7 +553,7 @@ async def run_while(runner: BodyRunner, node: dict[str, Any], inputs: dict[str, 
             "condition": runner.fed_back(region, "condition", inputs.get("condition")),
             "_loop_state": loop_state,
             "_is_loop_iteration": True,
-            "_body_result": body_result,
+            "_body_result": None if body_result is NO_RESULT else body_result,
         }
         loop_ctx = replace(ctx, params={**ctx.params, **loop_inputs})
         loop_result = await node_runner.execute_node(executor, loop_ctx, node, loop_inputs)
@@ -608,10 +619,11 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
 
     # Wait for every chunk before acting on a cancellation, so no chunk is
     # left running unobserved; each one stops at its next body node.
-    outcomes = await asyncio.gather(
-        *(run_chunk(chunk_index, chunk) for chunk_index, chunk in enumerate(chunks)),
-        return_exceptions=True,
-    )
+    with sharing_cores(min(max_concurrency, len(chunks))):
+        outcomes = await asyncio.gather(
+            *(run_chunk(chunk_index, chunk) for chunk_index, chunk in enumerate(chunks)),
+            return_exceptions=True,
+        )
     chunk_results: list[tuple[Any, bool]] = []
     for outcome in outcomes:
         if isinstance(outcome, BaseException):
@@ -629,6 +641,28 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
     if regions and not parallel_results:
         return without_result(gathered, "results", runner.kept_back_by(regions[-1], PARALLEL_RESULT_PORTS))
     return gathered
+
+
+def planned_passes(params: dict[str, Any], *, items_linked: bool) -> int:
+    """How many passes a Parallel For node with *params* would run side by side, as far as a dry run can tell.
+
+    Items that come in through a link and are not known before the run count
+    as enough for ``max_concurrency`` passes. A ``max_concurrency`` that is
+    not known counts as the node's default. It may read a file the items
+    name, so callers run it in a worker thread, and it never raises.
+    """
+    try:
+        side_by_side = max(1, int(params.get("max_concurrency", 4)))
+    except (TypeError, ValueError, OverflowError):
+        side_by_side = 4
+    items = params.get("items")
+    if items_linked and not isinstance(items, (list, tuple, set)):
+        return side_by_side
+    try:
+        chunks = math.ceil(len(coerce_loop_items(items)) / max(1, int(params.get("chunk_size", 1))))
+    except Exception:  # noqa: BLE001 - the run refuses this node; a preview must not fail over it
+        return 1
+    return max(1, min(side_by_side, chunks))
 
 
 def loop_control_signal(result: dict[str, Any]) -> str:
@@ -697,6 +731,14 @@ async def execute_try_catch_node(
     """Execute a Try/Catch node: its try branch, again while it retries, and its catch branch after a failure."""
     executor, plan = state.executor, state.plan
     branch_node_ids = plan.try_catch_regions.get(ctx.node_id, {"try": set(), "catch": set()})
+    # A branch whose steps form a circle cannot run at all. Found here, that
+    # is this node's failure, as it is for a loop: found in the try below it
+    # would count as a failed attempt, and the catch branch would hide it.
+    bodies = {
+        branch: body_of(state, ctx.node_id, node_ids, branch)
+        for branch, node_ids in branch_node_ids.items()
+        if node_ids
+    }
     initial = await node_runner.execute_node(executor, ctx, node, inputs)
     try_value = initial.get("outputs", {}).get("try")
     retry_count = 0
@@ -704,7 +746,7 @@ async def execute_try_catch_node(
     while True:
         try:
             try_result, because = await run_try_catch_branch(
-                state, ctx, "try", try_value, branch_node_ids.get("try", set()), f"try-{retry_count + 1}"
+                state, ctx, "try", try_value, bodies.get("try"), f"try-{retry_count + 1}"
             )
             phase = await execute_try_catch_phase(
                 executor,
@@ -738,9 +780,15 @@ async def execute_try_catch_node(
                 try_result=None,
                 try_error=try_error,
                 retry_count=retry_count,
+                # Nothing installs the tools while the run waits, so another
+                # attempt would be refused the same way.
+                may_retry=not isinstance(exc, EnvironmentMissingError),
             )
             flow_phase = phase.get("flow_control", {}).get("phase")
             outputs = phase.get("outputs", {})
+            # A refused tool stays recognisable, so that a retry policy around
+            # this node does not repeat it.
+            failure = EnvironmentMissingError if isinstance(exc, EnvironmentMissingError) else RuntimeError
 
             if flow_phase == "retrying":
                 retry_count = int(outputs.get("retry_count", retry_count + 1) or 0)
@@ -758,17 +806,25 @@ async def execute_try_catch_node(
                     plan.edges,
                     branch="catch",
                     withheld=state.node_withheld_outputs,
+                    owner_of=plan.owner_of,
                 )
                 if unfed is not None:
                     # The handler cannot produce a result, so the failure
                     # stands; an empty catch result would hide it.
-                    raise RuntimeError(
+                    raise failure(
                         f"{try_error} (the catch branch cannot run: its node"
                         f" '{unfed['source_node']}' is muted or gets no input)"
                     ) from exc
-                catch_result, because = await run_try_catch_branch(
-                    state, ctx, "catch", outputs.get("catch"), branch_node_ids.get("catch", set()), "catch"
-                )
+                try:
+                    catch_result, because = await run_try_catch_branch(
+                        state, ctx, "catch", outputs.get("catch"), bodies.get("catch"), "catch"
+                    )
+                except EnvironmentMissingError as refused:
+                    if failure is EnvironmentMissingError:
+                        raise
+                    # The try branch failed for a reason of its own. Another
+                    # attempt may get past it, and then needs no handler.
+                    raise NodeError(str(refused)) from refused
                 caught = await execute_try_catch_phase(
                     executor,
                     ctx,
@@ -784,7 +840,7 @@ async def execute_try_catch_node(
                 # reports it, and has no output when the handler made none.
                 return without_result(caught, "output", because) if catch_result is NO_RESULT else caught
 
-            raise RuntimeError(str(outputs.get("error_info", try_error) or try_error))
+            raise failure(str(outputs.get("error_info", try_error) or try_error))
 
 
 async def execute_try_catch_phase(
@@ -798,6 +854,7 @@ async def execute_try_catch_phase(
     try_error: str = "",
     catch_result: Any = None,
     retry_count: int = 0,
+    may_retry: bool = True,
 ) -> dict[str, Any]:
     params = {
         **ctx.params,
@@ -807,6 +864,8 @@ async def execute_try_catch_phase(
         "_catch_result": catch_result,
         "_retry_count": retry_count,
     }
+    if not may_retry:
+        params["max_retries"] = 0
     return await node_runner.execute_node(executor, replace(ctx, params=params), node, inputs)
 
 
@@ -815,21 +874,19 @@ async def run_try_catch_branch(
     ctx: ExecutionContext,
     branch_name: str,
     branch_value: Any,
-    body_node_ids: set[str],
+    body: Body | None,
     branch_run_id: str,
 ) -> tuple[Any, str]:
-    """Run one branch of a try/catch node once. A failure in it is raised.
+    """Run *body*, one branch of a try/catch node, once. A failure in it is raised.
 
     Returns what the branch handed back, and, when that is ``NO_RESULT``,
     the mute or bypass that is the reason ("" when none is). A branch
-    without nodes hands *branch_value* back.
+    without nodes (no *body*) hands *branch_value* back.
     """
-    if not body_node_ids:
+    if body is None:
         return branch_value, ""
     return_ports = ((f"_{branch_name}_result",),)
-    runner = BodyRunner(
-        state, ctx, body_of(state, ctx.node_id, body_node_ids, branch_name), scope=SCOPE_TRY_CATCH, kind="Try/catch"
-    )
+    runner = BodyRunner(state, ctx, body, scope=SCOPE_TRY_CATCH, kind="Try/catch")
     runner.note_result_step(return_ports, f"{branch_name} branch")
     region = runner.open_region(
         branch_run_id,

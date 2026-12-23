@@ -2,17 +2,30 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.environments.lockfiles import is_env_ready
-from bionodulo.environments.plan import get_environment_plan_id, node_packages, workflow_to_environment_plan
+from bionodulo.environments.plan import (
+    get_environment_plan_id,
+    node_environment_identity,
+    node_packages,
+    workflow_to_environment_plan,
+)
 from bionodulo.environments.store import get_env_dir
 from bionodulo.execution.engine.node_policy import node_class_for
 
 if TYPE_CHECKING:
     from bionodulo.execution.executor import WorkflowExecutor
+
+# litellm is a library of the app itself. The steps that declare it ask a
+# model from the app's own Python and start no tool, so the workflow's
+# environment does not change their result, and running them once more could
+# cost money and give another answer.
+APP_LIBRARY_PACKAGE = "litellm"
 
 
 @dataclass(frozen=True)
@@ -124,3 +137,45 @@ def env_prefix_for_node(registry: Any, node: dict[str, Any], workflow_env: Workf
             command.extend(["-e", named_environment])
     command.append("--")
     return command
+
+
+def result_cache_key(
+    executor: WorkflowExecutor,
+    node: dict[str, Any],
+    key: str | None,
+    workflow_env: WorkflowEnv | None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """The key *node*'s result is stored under in this run, and the usable result already stored there.
+
+    *key* is what :func:`~bionodulo.execution.engine.node_policy.node_cache_key`
+    returned; it says nothing about where the step's tool comes from. A
+    result made in the run's environment is stored under a key that also
+    holds the step's own packages, their pins and the named environment. It
+    leaves out ``workflow_env.env_id``: that id covers every tool of the
+    workflow, so one added step would run all the others again.
+
+    A result made with a tool from the system PATH keeps the plain *key*, so
+    it is not found once the environment is installed, and never under
+    isolation ``always``. The other way round, isolation ``auto`` with
+    nothing installed looks for a result of the environment first: a result
+    of the right tool stays good while another tool of the workflow waits to
+    be installed, which is the state after every added tool.
+
+    The stored result comes back with the key because a second lookup may
+    miss (its files were cleaned up in between): the step would then run from
+    the system PATH and be stored as a result of the environment.
+    """
+    if key is None:
+        return None, None
+    cache = executor.cache
+    if workflow_env is None or workflow_env.isolation not in ("auto", "always"):
+        return key, cache.lookup(key)
+    identity = node_environment_identity(node, executor.registry)
+    env_spec = getattr(node_class_for(executor.registry, node), "ENVIRONMENT", {})
+    if identity is None or APP_LIBRARY_PACKAGE in identity["packages"] or _runs_its_own_runtime(env_spec):
+        return key, cache.lookup(key)
+    environment_key = hashlib.sha256(json.dumps([key, identity], sort_keys=True).encode("utf-8")).hexdigest()
+    stored = cache.lookup(environment_key)
+    if stored is not None or workflow_env.ready or workflow_env.isolation == "always":
+        return environment_key, stored
+    return key, cache.lookup(key)

@@ -246,6 +246,7 @@ def skip_decision(
     edges: list[dict[str, Any]],
     _within: frozenset[str] = frozenset(),
     withheld: dict[str, list[str]] | None = None,
+    owner_of: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Return why a node does not run, or ``None`` when it does.
 
@@ -263,7 +264,8 @@ def skip_decision(
     the reason. Of several connections that carry nothing, the one named
     is one a mute or a bypass emptied, when there is one: *withheld* holds
     the outputs a subgraph, a loop or a try/catch node left empty for that
-    reason, which the node itself does not show.
+    reason, which the node itself does not show. *owner_of* is the plan's:
+    with it a body is judged in the order the run gives it.
     """
     if node_flag(node, "muted"):
         return {"status": "muted"}
@@ -282,13 +284,15 @@ def skip_decision(
             _within,
             frozenset({node_id}),
             withheld,
+            owner_of,
         )
 
     upstream = inactive_upstream(node_id, edge_map, skipped_nodes, node_inactive_outputs, node_class, emptied)
     if upstream is None:
         upstream, body = unfed_body_result(
             registry,
-            node_id, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, _within, withheld=withheld
+            node_id, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, _within, withheld=withheld,
+            owner_of=owner_of,
         )
     if upstream is None:
         return None
@@ -309,6 +313,7 @@ def unfed_body_result(
     within: frozenset[str] = frozenset(),
     branch: str = "try",
     withheld: dict[str, list[str]] | None = None,
+    owner_of: dict[str, str] | None = None,
 ) -> tuple[dict[str, str] | None, dict[str, dict[str, Any]]]:
     """Find the connection that shows a control node's body has nothing to run.
 
@@ -325,7 +330,11 @@ def unfed_body_result(
     ``(None, {})``. A try/catch node is judged by its try *branch* before it
     starts; its catch branch runs only after a failure and is judged then.
     *within* holds the control nodes already being judged, so two loops
-    wired into each other's bodies cannot recurse forever.
+    wired into each other's bodies cannot recurse forever. With *owner_of*,
+    the plan's, the body is ordered as the run orders it: a control node in
+    it stands behind every body node that a step nested in it reads, so a
+    muted step is judged before the loop whose steps read it, wherever the
+    two stand in the node list.
     """
     if control_node_id in within:
         return None, {}
@@ -341,14 +350,15 @@ def unfed_body_result(
         return None, {}
     body_nodes = body_nodes_in_workflow_order(body_node_ids, all_nodes)
     try:
-        order = body_order(body_nodes, edges)
+        order = body_order(body_nodes, edges, owner_of)
     except ValueError:
         return None, {}
 
     within = within | {control_node_id}
     judged = judge_body(
         registry,
-        body_nodes, body_edge_map, order, skipped_nodes, node_inactive_outputs, all_nodes, edges, within, withheld
+        body_nodes, body_edge_map, order, skipped_nodes, node_inactive_outputs, all_nodes, edges, within, withheld,
+        owner_of,
     )
     if not judged.records or any(
         node_id not in judged.not_running and node_id not in judged.fills_nothing for node_id in order
@@ -358,7 +368,7 @@ def unfed_body_result(
     for edge in edges:
         if edge_target(edge) == control_node_id and edge_source(edge) in body_nodes:
             return {"source_node": edge_source(edge), "source_output": edge_source_port(edge)}, judged.records
-    sinks = body_sinks(order, edges)
+    sinks = body_sinks(order, edges, owner_of)
     cause = next(
         (
             sink
@@ -375,6 +385,7 @@ def unfed_body_result(
                 within,
                 frozenset(),
                 withheld,
+                owner_of,
             )
         ),
         sinks[-1],
@@ -393,6 +404,7 @@ def judge_body(
     edges: list[dict[str, Any]],
     within: frozenset[str],
     withheld: dict[str, list[str]] | None = None,
+    owner_of: dict[str, str] | None = None,
 ) -> BodyJudgement:
     """Decide for a body, before it starts, what is the same in every iteration.
 
@@ -423,6 +435,7 @@ def judge_body(
             edges,
             within,
             withheld,
+            owner_of,
         )
         if decision is not None:
             judged.records[body_node_id] = decision
@@ -460,6 +473,7 @@ def emptied_by_mute_or_bypass(
     within: frozenset[str],
     seen: frozenset[str],
     withheld: dict[str, list[str]] | None = None,
+    owner_of: dict[str, str] | None = None,
 ) -> bool:
     """Whether *port* of *source* carries nothing because of a mute or a bypass.
 
@@ -500,12 +514,14 @@ def emptied_by_mute_or_bypass(
             within=within,
             seen=frozenset(on_the_way),
             withheld=withheld,
+            owner_of=owner_of,
         )
         reason = inactive_upstream(source, edge_map, skipped_nodes, node_inactive_outputs, node_class, emptied)
         if reason is None:
             reason, body = unfed_body_result(
                 registry,
-                source, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, within, withheld=withheld
+                source, node_class, skipped_nodes, node_inactive_outputs, all_nodes, edges, within, withheld=withheld,
+                owner_of=owner_of,
             )
             while reason is not None and reason["source_node"] in body:
                 record = body[reason["source_node"]]

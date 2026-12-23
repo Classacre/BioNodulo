@@ -10,6 +10,8 @@ import math
 import os
 import re
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar, cast
 
 from bionodulo.core.credentials import (
@@ -17,6 +19,7 @@ from bionodulo.core.credentials import (
 )
 from bionodulo.execution.engine.scheduler import detected_vcpus
 from bionodulo.execution.errors import (
+    EnvironmentMissingError,
     NodeExitCodeError,
     NodeMemoryError,
     NodeTimeoutError,
@@ -323,7 +326,9 @@ def retry_policy_for_node(
 
 
 def retry_matches_exception(policy: dict[str, Any] | None, exc: Exception) -> bool:
-    if not policy:
+    if not policy or isinstance(exc, EnvironmentMissingError):
+        # Nothing installs the environment while the run waits: every further
+        # attempt would be refused the same way.
         return False
     retry_on = str(policy.get("retry_on", "all") or "all").lower()
     if retry_on == "all":
@@ -361,7 +366,30 @@ def retry_delay(policy: dict[str, Any] | None, completed_attempts: int) -> float
     return min(delay, max_delay) if max_delay > 0 else delay
 
 
-def auto_scale_threads(params: dict[str, Any]) -> dict[str, Any]:
+# How many passes of Parallel For nodes run side by side where this is read.
+# The tasks, the worker threads and the inner run of a subgraph that a pass
+# starts see it too, because each copies the context it is started from.
+_PASSES_SIDE_BY_SIDE: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "bionodulo_passes_side_by_side", default=1
+)
+
+
+@contextmanager
+def sharing_cores(passes: int) -> Iterator[None]:
+    """Let *passes* passes started in this block share the cores; inside another such block they share its share."""
+    token = _PASSES_SIDE_BY_SIDE.set(_PASSES_SIDE_BY_SIDE.get() * max(1, passes))
+    try:
+        yield
+    finally:
+        _PASSES_SIDE_BY_SIDE.reset(token)
+
+
+def threads_for_pass(params: dict[str, Any]) -> dict[str, Any]:
+    """A copy of *params* with ``threads`` raised to the cores the pass it runs in may use."""
+    return auto_scale_threads(dict(params), _PASSES_SIDE_BY_SIDE.get())
+
+
+def auto_scale_threads(params: dict[str, Any], passes: int = 1) -> dict[str, Any]:
     """Universal thread auto-scaling: raise a node's ``threads`` param to
     the cores this machine can use.
 
@@ -375,7 +403,11 @@ def auto_scale_threads(params: dict[str, Any]) -> dict[str, Any]:
         included; there is no per-node opt-out.
       - The cap is ``BIONODULO_MAX_THREADS`` when set (the dispatch sets
         it to the provisioned VM's vCPU count), else the detected vCPUs.
-      - The scaled value is part of the node's cache key.
+      - *passes* passes side by side in a Parallel For share the cap
+        evenly, each getting at least 1 (:func:`threads_for_pass`).
+      - A node's cache key holds the value scaled to the whole cap, never
+        the share, so a result is found again when the number of passes
+        changes.
       - Works on any node with a ``threads`` param; no workflow-specific
         knowledge is required.
     """
@@ -391,6 +423,7 @@ def auto_scale_threads(params: dict[str, Any]) -> dict[str, Any]:
             cap = detected_vcpus()
     else:
         cap = detected_vcpus()
+    cap = max(1, cap // max(1, passes))
 
     try:
         current = int(params.get("threads", 1))

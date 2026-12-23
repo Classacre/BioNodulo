@@ -22,16 +22,25 @@ from bionodulo.execution.engine.env_prefix import (
     env_prefix_for_node,
     missing_environment_reason,
     resolve_workflow_env,
+    result_cache_key,
 )
-from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
+from bionodulo.execution.engine.inputs import NO_VALUE, edge_value, resolve_inputs, with_defaults
 from bionodulo.execution.engine.control_flow import (
     LOOP_RESULT_PORTS,
     PARALLEL_RESULT_PORTS,
     first_pass_folder,
     is_parallel_for_node,
+    planned_passes,
 )
 from bionodulo.execution.engine.mute_bypass import bypass_outputs, skip_decision
-from bionodulo.execution.engine.node_policy import auto_scale_threads, cache_policy, node_cache_key, node_class_for
+from bionodulo.execution.engine.node_policy import (
+    auto_scale_threads,
+    cache_policy,
+    node_cache_key,
+    node_class_for,
+    sharing_cores,
+    threads_for_pass,
+)
 from bionodulo.execution.engine.plan import (
     PlanError,
     body_nodes_in_workflow_order,
@@ -318,7 +327,8 @@ async def preview_run(
 
     Under isolation ``always`` a step whose packages belong in an
     environment that is not installed carries ``environment_missing``: the
-    run stops it when it starts a tool, at any level.
+    run stops it when it starts a tool, at any level. A step whose result the
+    run would replay from the cache does not carry it.
     """
     options = options or {}
     force_nodes = force_nodes or set()
@@ -382,6 +392,7 @@ async def preview_run(
                     node_inactive_outputs,
                     plan.all_nodes,
                     plan.edges,
+                    owner_of=plan.owner_of,
                 )
                 if skip is not None:
                     skipped_nodes.add(node_id)
@@ -452,19 +463,9 @@ async def preview_run(
                     )
                 )
                 continue
-            # The run refuses the step only at the moment it starts a command
-            # (ExecutionContext.run_command, which asks by node type): a step
-            # that works in the app's own Python is not stopped, so this is a
-            # condition, not a verdict.
-            refusal = (
-                None
-                if requirements["env_prefix"]
-                else missing_environment_reason(registry, {"type": node_type}, plan.workflow_env)
-            )
-            if refusal is not None:
-                requirements["environment_missing"] = f"The run stops this step if it starts a tool. {refusal}"
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
-            resolved_params = auto_scale_threads(with_defaults(node, resolved_inputs, node_class, workflow_parameters))
+            given_params = with_defaults(node, resolved_inputs, node_class, workflow_parameters)
+            resolved_params = threads_for_pass(given_params)
             upstream_keys: dict[str, str | None] = {}
             for edge in edge_map.get(node_id, []):
                 source = edge_source(edge)
@@ -483,19 +484,32 @@ async def preview_run(
                 or cache_policy(node_class) == "always_run"
             )
             cache_key = None
-            cache_hit = False
+            stored = None
             if not forced_node:
-                cache_key = await asyncio.to_thread(
+                key = await asyncio.to_thread(
                     node_cache_key,
                     executor,
                     node_type=node_type,
                     node_class=node_class,
-                    params=resolved_params,
+                    params=auto_scale_threads(given_params),
                     inputs=resolved_inputs,
                     upstream_keys=upstream_keys,
                 )
-                cache_hit = cache_key is not None and executor.cache.is_hit(cache_key)
+                cache_key, stored = result_cache_key(executor, node, key, plan.workflow_env)
+            cache_hit = stored is not None
             node_cache_keys[node_id] = cache_key
+
+            # The run refuses the step only at the moment it starts a command
+            # (ExecutionContext.run_command, which asks by node type): a step
+            # that is replayed from the cache or works in the app's own Python
+            # is not stopped, so this is a condition, not a verdict.
+            refusal = (
+                None
+                if cache_hit or requirements["env_prefix"]
+                else missing_environment_reason(registry, {"type": node_type}, plan.workflow_env)
+            )
+            if refusal is not None:
+                requirements["environment_missing"] = f"The run stops this step if it starts a tool. {refusal}"
 
             node_dir = level_dir / node_id
             planned_outputs = planned_output_map(node_class, planned_output_paths(node_class, resolved_params, node_dir))
@@ -518,9 +532,26 @@ async def preview_run(
             plan_nodes.append(plan_entry)
 
             if runs_a_body:
-                empty = await plan_bodies(
-                    node_id, node, node_class, node_dir, node_outputs, skipped_nodes, node_inactive_outputs
-                )
+                passes = 1
+                if is_parallel_for_node(node):
+                    # A subgraph port that feeds an input has no edge here, and
+                    # its value, like that of a link whose source plans no
+                    # output, is not known: what the node holds itself says
+                    # nothing about it.
+                    links = edge_map.get(node_id, [])
+                    fed = fed_slots.get(node_id, set())
+                    unknown = fed | {
+                        edge_target_port(edge) for edge in links if edge_value(edge, node_outputs) is NO_VALUE
+                    }
+                    passes = await asyncio.to_thread(
+                        planned_passes,
+                        {name: value for name, value in resolved_params.items() if name not in unknown},
+                        items_linked="items" in fed or any(edge_target_port(edge) == "items" for edge in links),
+                    )
+                with sharing_cores(passes):
+                    empty = await plan_bodies(
+                        node_id, node, node_class, node_dir, node_outputs, skipped_nodes, node_inactive_outputs
+                    )
                 if empty:
                     node_inactive_outputs[node_id] = node_inactive_outputs.get(node_id, set()) | {empty}
                     plan_entry["inactive_outputs"] = sorted(node_inactive_outputs[node_id])

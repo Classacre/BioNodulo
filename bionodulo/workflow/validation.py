@@ -13,7 +13,8 @@ or ``graph_errors``. The codes are stable; the editor marks nodes by them:
 
 ========================== =====================================================
 missing_required_input     a required port nothing feeds (``input`` names it)
-missing_required_value     a required parameter without a value (``input``)
+missing_required_value     a required parameter without a value, or any input that holds
+                           only ``***`` where a credential belongs (``input``)
 unregistered_type          a node type the catalogue does not have
 unknown_port               a link from or into a port the node does not have
 invalid_node_id            a node id that cannot be the name of a folder
@@ -50,8 +51,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from bionodulo.core.credentials import is_only_a_mask
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import control_result_inputs, nested_in_themselves, runner_in
+from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
@@ -164,8 +166,9 @@ def validate_workflow(
     3. Links join nodes and ports that exist; two links into an input that
        takes one value are a warning.
     4. No cycles (DAG); a loop or try/catch node's body is ordered on its own.
-    5. Required inputs are connected, set or have defaults (muted and
-       bypassed nodes do not run and are not checked).
+    5. Required inputs are connected, set or have defaults, and no input holds
+       only ``***`` where a credential belongs (muted and bypassed nodes do
+       not run and are not checked).
     6. ``{{name}}`` references name a workflow parameter or one of
        *extra_parameters* (the values a run supplies).
     7. The declared data contracts of the links hold.
@@ -197,8 +200,13 @@ def _check_level(
     implicit_parameters: frozenset[str],
     *,
     depth: int,
+    fed_inputs: frozenset[tuple[str, str]] | None = frozenset(),
 ) -> tuple[_Report, WorkflowGraph | None, list[str]]:
-    """The structural checks of one workflow level; the graph is None when its nodes cannot be read."""
+    """The structural checks of one workflow level; the graph is None when its nodes cannot be read.
+
+    ``fed_inputs`` are the inputs, as (node id, input), whose value a run takes from the level around a subgraph;
+    None for the inside of a subgraph that does not run, whose values no run uses.
+    """
     report = _Report()
     if depth > MAX_SUBGRAPH_DEPTH:
         report.graph("subgraph_too_deep", f"Subgraph nesting exceeds the maximum depth of {MAX_SUBGRAPH_DEPTH}")
@@ -244,7 +252,12 @@ def _check_level(
         if is_ui_only(node_type):
             continue
         if node_type == SUBGRAPH_NODE_TYPE:
-            subgraph_orders[node_id] = _validate_subgraph_node(node_id, node, registry, report, depth)
+            given: set[str] | None = None
+            if fed_inputs is not None and not _does_not_run(node):
+                given = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
+                given |= graph.literal_input_names(node_id) | set(graph.values(node_id))
+                given |= {name for inner_id, name in fed_inputs if inner_id == node_id}
+            subgraph_orders[node_id] = _validate_subgraph_node(node_id, node, registry, report, depth, given)
             continue
         node_class = graph.node_class(node_id)
         if registry is not None and node_class is None:
@@ -333,44 +346,49 @@ def _check_level(
     # Loop and try/catch control nodes own their bodies: the executor
     # re-runs body nodes inside the control node and rewires a feedback edge
     # (body -> control node) into loop state, so those nodes and edges never
-    # form part of the outer DAG. Validate the outer graph and each control
-    # body as separate DAGs.
-    body_nodes = control.body_nodes
-    outer_ids = [nid for nid in nodes if nid not in body_nodes and not graph.is_ui_only(nid)]
+    # form part of the outer DAG. The outer graph and each body are checked
+    # as the run orders them: the same nodes, by the same links.
     refs = [link.ref for link in graph.links]
-    sorted_order = topological_order(outer_ids, refs)
-    held_back = cycle_nodes(outer_ids, refs)
+    position = {nid: index for index, nid in enumerate(nodes)}
+
+    def in_order(node_ids: set[str]) -> tuple[list[str], list[EdgeRef]]:
+        """The nodes of a body in the order of the node list, and the links the engine orders that body by."""
+        listed = sorted(node_ids, key=position.__getitem__)
+        out_of_the_body = (link.ref for nid in listed for link in graph.outgoing.get(nid, ()))
+        pairs = body_ordering_links(node_ids, out_of_the_body, control.owner_of)
+        return listed, [EdgeRef(source, None, reader, None) for source, reader in pairs]
+
+    # The outer graph: a control node also waits for what the steps inside it read.
+    outer_ids = [nid for nid in nodes if nid in control.outer]
+    waits = [EdgeRef(provider, None, control_id, None) for provider, control_id in control.waits]
+    held_back = cycle_nodes(outer_ids, [*refs, *waits])
     if held_back:
         report.graph("cycle", f"Cycle detected: {cycle_message(held_back)}")
-        sorted_order = sorted_order[: len(sorted_order) - len(held_back)]
 
-    owner_of = control.owner_of
-    circled = nested_in_themselves(owner_of)
-    if circled:
+    if control.circled:
         # Control nodes that each sit in the other's body: nothing starts them.
-        report.graph("cycle", f"Cycle detected: {cycle_message(circled)}")
+        report.graph("cycle", f"Cycle detected: {cycle_message(control.circled)}")
 
-    for control_id, body in sorted(control.bodies.items()):
-        body_ids = [nid for nid in nodes if nid in body]
-        # A control node in the body waits for every body node that a step
-        # of its own body reads, at any depth, as the engine orders them.
-        nested_waits = [
-            EdgeRef(ref.source, None, runner, None)
-            for ref in refs
-            if ref.source in body
-            and ref.target not in body
-            and (runner := runner_in(body, ref.target, owner_of)) is not None
-            and runner != ref.source
-        ]
-        body_held_back = cycle_nodes(body_ids, [*refs, *nested_waits])
-        if body_held_back:
-            report.node(
-                control_id,
-                "cycle",
-                f"Cycle detected inside control body of '{control_id}': {cycle_message(body_held_back)}",
-            )
+    # The list of steps starts with the nodes no control node reaches by
+    # itself. A provider a loop pulled into its body is one of them: it is
+    # listed where it stands on the canvas, not among that loop's steps.
+    in_a_body = set().union(*control.steps.values())
+    sorted_order = topological_order([nid for nid in nodes if nid not in in_a_body and not graph.is_ui_only(nid)], refs)
+    for control_id in sorted(control.steps):
+        if control_id in control.loop_bodies:
+            run_together = [control.loop_bodies[control_id]]
         else:
-            sorted_order.extend(topological_order(body_ids, [*refs, *nested_waits]))
+            run_together = [branch for branch in control.branches[control_id].values() if branch]
+        for body in run_together:
+            body_held_back = cycle_nodes(*in_order(body))
+            if body_held_back:
+                report.node(
+                    control_id,
+                    "cycle",
+                    f"Cycle detected inside control body of '{control_id}': {cycle_message(body_held_back)}",
+                )
+                break
+        sorted_order.extend(topological_order(*in_order(control.steps[control_id])))
 
     for subgraph_id, inner_order in sorted(subgraph_orders.items()):
         sorted_order.extend(f"{subgraph_id}/{inner_id}" for inner_id in inner_order)
@@ -379,6 +397,8 @@ def _check_level(
     for node_id in nodes:
         if node_id in unreadable or not nodes[node_id] or _does_not_run(nodes[node_id]):
             continue
+        if fed_inputs is not None:
+            _report_masks(graph, node_id, fed_inputs, report)
         required = (graph.input_types(node_id) or {}).get("required", {})
         if not isinstance(required, dict) or not required:
             continue
@@ -407,6 +427,40 @@ def _check_level(
 def _does_not_run(node: dict[str, Any]) -> bool:
     """Whether the engine skips the node: a muted node does not run and a bypassed one hands its inputs on."""
     return any(bool(node.get(flag)) or node_flag(node, flag) for flag in ("muted", "bypassed"))
+
+
+def _report_masks(
+    graph: WorkflowGraph, node_id: str, fed_inputs: frozenset[tuple[str, str]], report: _Report,
+) -> None:
+    """An error for each input whose own value a run would use and that holds only ``***`` where a credential belongs.
+
+    The asterisks come from a masked copy of the workflow: one an AI program
+    wrote back, or one opened from an export or an output file.
+    """
+    if graph.is_ui_only(node_id):
+        return
+    node = graph.nodes[node_id]
+    # What the node is handed: a value under a name it does not declare is dropped, and a subgraph takes its ports only.
+    # None where the class does not say.
+    read = _subgraph_port_names(node, "input_ports") if _node_is_subgraph(node) else graph.declared_input_names(node_id) or None
+    linked = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
+    literals = graph.literal_input_names(node_id)
+    own = {str(name): entry for name, entry in node["inputs"].items()} if literals else {}
+    values = graph.values(node_id) | {
+        name: own[name]["value"] if isinstance(own[name], dict) else own[name] for name in literals
+    }
+    for name, value in values.items():
+        if name in linked or (node_id, name) in fed_inputs or not is_only_a_mask(value, name):
+            continue
+        if read is not None and name not in read and name not in literals:
+            continue
+        report.node(
+            node_id,
+            "missing_required_value",
+            f"Node '{node_id}' ({graph.node_type(node_id)}): '{name}' holds *** where a credential belongs. "
+            "Enter the real value: a run would send the asterisks.",
+            str(name),
+        )
 
 
 def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
@@ -607,8 +661,13 @@ def _validate_subgraph_node(
     registry: Any,
     report: _Report,
     depth: int,
+    given_ports: set[str] | None,
 ) -> list[str]:
     """Validate a subgraph node's ports and its embedded inner workflow.
+
+    ``given_ports`` names the inputs of the node that a link, a value of its
+    own or a port of the subgraph around it feeds; None when the node does not
+    run.
 
     Returns the inner workflow's sorted node order (prefixed by the caller)
     so the outer result exposes ``<subgraph_id>/<inner_id>`` ordering.
@@ -621,7 +680,8 @@ def _validate_subgraph_node(
         return []
 
     inner_report, inner_graph, inner_order = _check_level(
-        inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS, depth=depth + 1
+        inner_workflow, registry, SUBGRAPH_IMPLICIT_PARAMETERS, depth=depth + 1,
+        fed_inputs=None if given_ports is None else _inputs_fed_through_ports(params.get("input_ports"), given_ports),
     )
     inner = _with_semantics(inner_report, inner_graph, inner_order, inner_workflow, registry)
     for issue in inner_report.issues:
@@ -632,6 +692,16 @@ def _validate_subgraph_node(
     inner_ids = set(inner_graph.nodes) if inner_graph is not None else set()
     _validate_subgraph_port_lists(node_id, params, inner_ids, report)
     return inner.sorted_node_order
+
+
+def _inputs_fed_through_ports(input_ports: Any, given_ports: set[str]) -> frozenset[tuple[str, str]]:
+    """The inner inputs, as (node id, input), that the engine fills from the subgraph's ports."""
+    return frozenset(
+        (str(entry.get("innerNodeId", entry.get("inner_node_id", "")) or ""),
+         str(entry.get("innerSlot", entry.get("inner_slot", "")) or ""))
+        for entry in (input_ports if isinstance(input_ports, (list, tuple)) else ())
+        if isinstance(entry, dict) and str(entry.get("name", "") or "") in given_ports
+    )
 
 
 def _validate_subgraph_port_lists(

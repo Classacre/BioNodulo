@@ -2,7 +2,7 @@
 import os
 from unittest.mock import patch
 
-from bionodulo.execution.engine.node_policy import auto_scale_threads
+from bionodulo.execution.engine.node_policy import auto_scale_threads, sharing_cores, threads_for_pass
 from bionodulo.execution.engine.scheduler import detected_vcpus, max_parallel_nodes
 
 
@@ -61,3 +61,24 @@ class TestAutoScaleThreads:
         with patch.dict(os.environ, {"BIONODULO_MAX_THREADS": "4"}):
             result = auto_scale_threads({"threads": 4})
             assert result["threads"] == 4
+
+    def test_passes_side_by_side_divide_the_cap(self):
+        with patch.dict(os.environ, {"BIONODULO_MAX_THREADS": "8"}):
+            assert auto_scale_threads({"threads": 1}, passes=4)["threads"] == 2
+            assert auto_scale_threads({"threads": 1}, passes=3)["threads"] == 2
+            assert auto_scale_threads({"threads": 3}, passes=4)["threads"] == 3  # not reduced
+            assert auto_scale_threads({"threads": 1}, passes=0)["threads"] == 8
+
+    def test_the_share_is_never_below_one(self):
+        with patch.dict(os.environ, {"BIONODULO_MAX_THREADS": "8"}):
+            assert auto_scale_threads({"threads": 0}, passes=100)["threads"] == 1
+
+    def test_a_pass_gets_its_share_without_changing_what_it_was_given(self):
+        given = {"threads": 1}
+        with patch.dict(os.environ, {"BIONODULO_MAX_THREADS": "8"}):
+            with sharing_cores(2):
+                with sharing_cores(2):
+                    assert threads_for_pass(given) == {"threads": 2}
+                assert threads_for_pass(given) == {"threads": 4}
+            assert threads_for_pass(given) == {"threads": 8}
+        assert given == {"threads": 1}

@@ -17,10 +17,12 @@ from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from bionodulo.workflow.control_flow import ControlBodies, control_bodies
 from bionodulo.workflow.ui_nodes import is_ui_only
+
+if TYPE_CHECKING:
+    from bionodulo.workflow.control_flow import ControlBodies
 
 
 class EdgeRef(NamedTuple):
@@ -370,6 +372,11 @@ class WorkflowGraph:
             self._input_types[node_id] = declared if isinstance(declared, dict) else None
         return self._input_types[node_id]
 
+    def reads_loop_state(self, node_id: str) -> bool:
+        """Whether the node's class declares the hidden input ``_loop_state``, the state a loop hands on per pass."""
+        hidden = (self.input_types(node_id) or {}).get("hidden") or ()
+        return isinstance(hidden, Iterable) and "_loop_state" in {str(name) for name in hidden}
+
     def declared_input_names(self, node_id: str) -> set[str] | None:
         """The inputs the node class declares (required, optional and hidden), or None when it cannot say."""
         declared = self.input_types(node_id)
@@ -447,18 +454,29 @@ class WorkflowGraph:
 
     @cached_property
     def control(self) -> ControlBodies:
-        """The loop bodies and try/catch regions of the control nodes at this level."""
-        return control_bodies(self.nodes, (link.ref for link in self.links), self.node_class)
+        """What the loop and try/catch nodes of this level run themselves, as the engine plans it.
+
+        Read from the nodes that run and from every link, also one that
+        names only one of its ends: the engine reads those too.
+        """
+        # control_flow reads links with this module's helpers, so it is imported here and not at the top.
+        from bionodulo.workflow.control_flow import control_bodies
+
+        running = {node_id: node for node_id, node in self.nodes.items() if not self.is_ui_only(node_id)}
+        links = [*(link.ref for link in self.links), *self.unreadable_edges]
+        return control_bodies(running, links, self.node_class, self.reads_loop_state)
 
     @cached_property
     def feedback_links(self) -> list[Link]:
-        """Links from a body back into its own loop or try/catch node.
+        """Links from a step back into the loop or try/catch node that runs it.
 
         The engine turns such a link into the control node's state for the
-        next round, so it is not an edge of the graph's order.
+        next round, so it is not an edge of the graph's order. A link from a
+        provider a loop pulled into its body is none: the loop node reads it
+        as an input, and waits for it.
         """
-        owners = self.control.bodies
-        return [link for link in self.links if link.ref.source in owners.get(link.ref.target, ())]
+        steps = self.control.steps
+        return [link for link in self.links if link.ref.source in steps.get(link.ref.target, ())]
 
     @cached_property
     def _ordering(self) -> tuple[list[str], list[str]]:

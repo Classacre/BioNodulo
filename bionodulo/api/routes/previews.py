@@ -18,6 +18,18 @@ from bionodulo.core.paths import is_sensitive_workspace_path
 
 router = APIRouter()
 
+# A page a step wrote must not run with the engine's rights: on the engine's
+# own origin its scripts could read files, start runs and change settings.
+# "sandbox" without allow-same-origin gives it an origin of its own, "null",
+# which CORS shows no answer and OriginGuard refuses; never add that token, it
+# hands the rights back. The rest is what a report in its own window needs:
+# its scripts, its search and filter forms, alert and print, links that open a
+# web site (which leaves the sandbox, or it would lose its own cookies and
+# storage) and saving a table or a picture.
+SANDBOX_POLICY = (
+    "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"
+)
+
 
 def _preview_root(state: AppState) -> Path | None:
     """The directory a preview file MUST live under (audit M3).
@@ -89,4 +101,10 @@ async def get_preview(state: State, run_id: str, node_id: str, path: str = "") -
         raise HTTPException(status_code=404, detail="Preview file not found")
 
     media_type, _ = mimetypes.guess_type(str(file_path))
-    return FileResponse(str(file_path), media_type=media_type or "application/octet-stream")
+    # nosniff keeps a browser from showing another type as a web page.
+    headers = {"X-Content-Type-Options": "nosniff"}
+    # A PDF is not a web page of this origin, and the PDF viewer of some
+    # browsers has refused sandboxed documents.
+    if media_type != "application/pdf":
+        headers["Content-Security-Policy"] = SANDBOX_POLICY
+    return FileResponse(str(file_path), media_type=media_type or "application/octet-stream", headers=headers)

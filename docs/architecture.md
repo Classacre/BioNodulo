@@ -160,14 +160,25 @@ continue-on-fail and the run's events. A loop or try/catch node among the
 body nodes runs its own body from there, at any depth, and its body nodes
 belong to it alone. A step that two nested control nodes reach (a step of an
 inner loop that also reads a value the outer loop's body made) belongs to the
-innermost one and reads the values of the bodies around it. A control node
+innermost one and reads the values of the bodies around it. A node that a
+control node reaches by itself belongs to that control node, never to a loop
+that only pulled it into its body; a source that loops only pulled in belongs
+to the outermost of those loops, and of loops side by side to the one whose
+id sorts first. Only a step that two control nodes side by side both reach by
+themselves still goes to the one listed first. A control node
 waits for every step its body reads, at any depth, in the outer graph and
 inside a body. A try or catch branch inside a loop pass sees that pass's loop
 state and pass number. Control nodes that each sit in the other's body are
 refused as a cycle, by validation and by the plan, and a dry run fails for a
-body that cannot be ordered, naming its control node. A body node always
-runs: a result cached for one pass is not replayed for another. What a failed
-pass means is the construct's own
+body that cannot be ordered, naming its control node. Validation and the plan
+read the bodies from one function (`control_bodies` in
+`bionodulo/workflow/control_flow.py`) and order the outer graph and every
+body by the same links, so they refuse the same workflows, whatever the order
+of the node list and the edge list. A try/catch node fails, before any of its
+steps runs, when one of its branches cannot be ordered: that is a fault of
+the wiring, not a failed attempt for the catch branch to handle. A body node
+always runs: a result cached for one pass is not replayed for another. What a
+failed pass means is the construct's own
 rule: a foreach ends, or with `stop_on_error` off collects an error entry; a
 parallel_for counts a failed chunk; a while loop fails; a try/catch retries
 or runs its catch branch.
@@ -208,10 +219,12 @@ reader): it depends on nothing the loop hands out, so it also runs once in
 the outer graph for the nodes that read it there. A source that the loop node
 reads itself is an input of the loop and is not pulled into its body, and a
 state reader that feeds its own loop node also runs once beside it, so the
-loop has its items or starting value. A source that runs in the outer graph
-this way takes along the sources it reads that a loop pulled into its body as
-well, whichever loop that is, so it has its own input there whatever the
-order of the edge list.
+loop has its items or starting value. A loop also pulls in what a pulled-in
+source reads, and what that one reads, until nothing joins, whatever the
+order of the edge list; a source that reads the loop node or one of its steps
+stays outside. A source that runs in the outer graph takes along the
+pulled-in sources it reads, whichever loop holds them, so it has its own
+input there.
 
 Every event about a node says where the node runs: `scope` is `outer` for a
 step of the run's own graph, `loop_body` or `try_catch` for a body node and
@@ -268,10 +281,17 @@ and try/catch bodies and subgraphs at any depth use that decision. With
 isolation `always`, a step that needs a package and would start its tool
 while the environment is not installed fails there
 (`ExecutionContext.run_command`), instead of taking the tool from the system
-PATH. The dry run says so beforehand: the plan entry of such a step, at any
-level, carries `environment_missing`, worded as a condition because a step
-that starts no tool is not stopped. Named environments, pins, existing installs and committed locks are
-covered in `docs/design/subgraph-environments.md`. Pixi itself starts with the
+PATH. The failure is an error of its own (`EnvironmentMissingError`, stored
+with the step as `error_code: environment_missing`), and no retry policy
+repeats it, neither for the step nor for a subgraph that failed because of it:
+nothing installs the tools while the run waits. The dry run says so beforehand:
+the plan entry of such a step, at any level, carries `environment_missing`,
+worded as a condition because a step that starts no tool is not stopped. A step
+whose stored result the run would replay does not carry it. The editor names
+these steps in the message of the dry run and in the console
+(`web/src/features/runs/dryRunStops.ts`). Named environments, pins, existing
+installs and committed locks are covered in
+`docs/design/subgraph-environments.md`. Pixi itself starts with the
 process's environment without its credentials, as a tool step does
 (`bionodulo/environments/pixi.py`): an install may run a package's build
 scripts, and a cloud worker provisions with its run token and storage keys in
@@ -311,6 +331,27 @@ changes with every run. A node class corrects the name rule with
 names); a small table in `cache.py` does it for builtin nodes whose name
 misleads (the VEP `cache_dir` and the BUSCO `download_path` are databases the
 node reads).
+
+A step that needs packages is also keyed by where its tool comes from
+(`result_cache_key` in `bionodulo/execution/engine/env_prefix.py`). When it
+runs in the workflow's environment, and always under isolation `always`, its
+key also holds its own packages, their pins and the named environment
+(`node_environment_identity`), but not the environment id, which covers every
+tool of the workflow: adding another tool keeps the finished steps. A result
+made with a tool from the system PATH keeps the key without them, so it is not
+replayed once the workflow's tools are installed. The other way round, a
+result of the environment is still replayed under `auto` while the workflow's
+environment is not installed, which is the state after every added tool.
+Steps that declare `litellm` are left out: they ask a model from the app's own
+Python, so the environment does not change their answer, and asking again may
+cost money. A declarative CWL step brings its own runtime and is left out too.
+
+The key does not say everything about a tool. A package without a pin counts
+as "any version", so another solve of the same environment is not seen. A
+result from the system PATH does not record which version was there. A step
+that names no package (Generic Command, and tools a person installs, such as
+Cell Ranger) keeps its key when the environment is installed: force it, or
+clear the cache, to run it again.
 
 ### Tool commands and the shell
 
@@ -1172,19 +1213,43 @@ skills or this computer are read as they are (`TOOL_RESULTS_READ_AS_IS`). The
 chat's own steps and the draft the person applies keep the real values, and a
 mask the model writes back is no value: `add_node` and `update_node` go through
 `restore_masked` (`bionodulo/core/credentials.py`), which keeps the stored
-value where the model wrote `***` (and leaves the parameter out where there is
-none), where a text comes back exactly as it was read (`read_view`), and for
-each masked member of a JSON text. `update_node` refuses a text changed around
-a `***`, since the credential's place in it is not known, and changes nothing.
-It also refuses a JSON text with a masked member that was renamed or moved. In a
-list, written as a list or as JSON text, an entry that holds a `***` is known by
-an id or name no other entry has. Without one it must stand unchanged at its
-place and read like no other entry; an edit that leaves a `***` in any other
-entry is refused, so an entry never gets the credential of another one. A
-parameter that quotes a secret kept elsewhere is refused with any `***` left in
-it: the model can read two entries alike there that differ for the rules. A
-value written back exactly as it was read is always accepted.
+value where the model wrote `***`, where a text comes back exactly as it was
+read (`read_view`), and for each masked member of a JSON text. In a list,
+written as a list or as JSON text, an entry that holds a `***` is known by an id
+or name no other entry has. Without one it must stand unchanged at its place and
+read like no other entry, so an entry never gets the credential of another one.
+
+One rule says what happens to a `***` that stands for no stored value
+(`has_unknown_mask`), for the assistant and for both MCP servers (below). An
+edit is refused, and nothing changes, when a stored credential would be lost:
+the value it replaces hides one and a `***` in the new value has no certain
+stored value (the text around it changed, a member or pair was renamed or
+moved, an object became a list or a text), or, in `update_workflow`, the node or
+parameter a `***` was read from is gone and the same masked text stands at
+another place. Every other edit is saved, and when a `***` in it got no stored
+value the answer begins with a `warning` that names the node and the parameter,
+so that the person can enter the value. In two cases a stored credential still
+goes, with that warning: a node written again under the same id with another
+type is a node made anew, and an `update_node` that clears one parameter and
+writes its `***` into another changes only the draft. `set_workflow_name` and
+`set_workflow_description` follow the rule too. A parameter that quotes a secret
+kept elsewhere is refused with any `***` left in it: the model can read two
+entries alike there that differ for the rules. A value written back exactly as
+it was read is always accepted.
+
+Asterisks a person typed are known by standing in the same line of the stored
+value. In a text that also holds a credential, and where `***` was typed as a
+password, they cannot be told from a mask. Writing a value without its `***`
+deletes the credential, since that is how a person asks for it.
 A new value the model writes is written; the model has it only from the person.
+
+A workflow that holds only `***` where a credential belongs does not run.
+Validation (`_report_masks` in `bionodulo/workflow/validation.py`) reports
+`missing_required_value` with the input's name for `***` under a secret's name,
+as all headers or query parameters or a secret one among them, as the value of a
+secret name/value pair, and for an address whose user info or query is `***`
+(`is_only_a_mask`). It judges the value a run would hand to a node that runs;
+`***` in any other text, a workflow parameter and a run parameter is not judged.
 
 An MCP host reads a workflow by the same rules. The website's MCP server
 (`apps/web/lib/mcp/` there: `secret-masking.ts` for names, `secret-text.ts` for
@@ -1196,13 +1261,22 @@ editor masks the context it hands an MCP host itself (`web/src/mcp/context.ts`,
 `web/src/utils/secretText.ts`), which also drops every query of an http
 address. The two TypeScript copies read a command more simply than the backend
 and mask more in it. `INLINE_SECRET_EXAMPLES` in the contract lists what every
-copy hides and keeps. In both servers `update_workflow` keeps the stored value
-where a value comes back as it was read, restores a masked member where it is
-certain which value it stands for, and otherwise refuses the whole update,
-naming the node and the parameter. It also refuses the marks the editor's
-context writes instead of a part of a URL (`OMITTED_URL_MARKS`), and, stricter
-than `update_node`, any masked member that was renamed. `create_workflow`
-leaves a copied mask out.
+copy hides and keeps. In both servers `update_workflow` and
+`create_workflow` follow the rule above (`restore_definition` in the MCP
+package, `restoreDefinition` on the website): the whole save is refused, naming
+up to three places, or it is done and the answer carries the warning. They also
+refuse the marks the editor's context writes instead of a part of a URL
+(`OMITTED_URL_MARKS`), which a new workflow keeps as written, with the warning.
+A `***` that moved is known by its line of text; a bare `***` reads alike in
+every secret field and counts only under the same parameter name or in the same
+node. So a bare `***` moved to another parameter of another node, and an address
+moved and changed in one call, are saved with the warning, and a call that
+deletes a node with an `api_key` (or gives it a new one) while a copy of another
+node gets `***` there is refused: two calls work. An entry added with `***` to a
+list, or a node copied inside a subgraph, is refused when the parameter it
+stands in hides a credential. A host checks the copy it reads: `validate_workflow`,
+`desktop_validate_workflow` and a dry run of `desktop_submit_run` send the word
+`masked` for each `***`, so the check above does not refuse it.
 
 ## Collaboration transports
 

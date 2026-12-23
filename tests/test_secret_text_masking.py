@@ -288,6 +288,7 @@ ADVERSARIAL_COMMANDS = {
     "set-cookie headers": "Set-Cookie:",
     "a cookie header without a break": "Cookie: a=b;",
     "addresses in a list": "https://a,",
+    "addresses behind a query": ";https://a?b=",
     "commands with a password": "mysql -pa; ",
     "words of one command": "mysql 'a'",
     "scripts in scripts": "bash -c 'mysql \"mysql -pa\"' ",

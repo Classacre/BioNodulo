@@ -30,14 +30,17 @@ function engineIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
   const kind = VALUE_CODES.has(error.code) ? 'value' : 'connection';
   const input = 'input' in error && error.input ? error.input : undefined;
   const spec = input === undefined ? undefined : meta?.input_types?.required?.[input];
+  // The engine also refuses a value that is only the *** of a masked copy: "Set {input}" would not say what is wrong.
+  const written = input === undefined ? undefined : node?.params?.[input];
+  const isWrong = error.code === 'missing_required_value' && written !== undefined && written !== null && written !== '';
   const issue: Issue = {
     id: input === undefined ? `engine:${nodeId ?? ''}:${error.message}` : issueId(kind, [], nodeId ?? '', input),
     kind,
     severity: 'blocker',
     ...(node ? { nodeId: node.id } : {}),
     title: node ? nodeTitleOf(node, meta) : nodeId ?? '',
-    // A known input reads as the editor's own check words it.
-    ...(input !== undefined && spec
+    // A known input without a value reads as the editor's own check words it.
+    ...(input !== undefined && spec && !isWrong
       ? { input, message: { key: kind === 'value' ? 'issues.set' : 'issues.connect', values: { input: paramLabel(input, spec) } } }
       : { ...(input === undefined ? {} : { input }), message: { key: 'issues.engine', values: { text: error.message.replace(NODE_PREFIX, '') } } }),
   };
