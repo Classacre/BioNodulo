@@ -4,6 +4,7 @@ import type { Comment } from './types';
 import { digest } from '../features/workflow/cloudSaveQueue';
 import { stableJson } from '../features/workflow/openWorkflow';
 import { framesFromLegacyGroups, listsLegacyGroups } from '../features/workflow/legacyGroups';
+import { placeNodes } from '../features/workflow/placeNodes';
 import i18n from '../i18n';
 
 /**
@@ -69,12 +70,14 @@ function deserializeNode(data: unknown): WorkflowNode {
     ...d,
     id: String(d.id || ''),
     type: String(d.type || ''),
-    position: Array.isArray(d.position) ? [Number(d.position[0]), Number(d.position[1])] as [number, number] : [0, 0],
     params: (typeof d.params === 'object' && d.params !== null ? d.params : {}) as Record<string, unknown>,
   } as WorkflowNode;
   if (typeof d.ui !== 'object' || d.ui === null) delete node.ui;
   if (typeof d.parentId !== 'string' || !d.parentId) delete node.parentId;
-  return node;
+  // By the rule the tab's own nodes get their places by, inside a subgraph
+  // too, or the tab and the room would differ. The node is read alone: without
+  // a place it goes to 0, 0.
+  return placeNodes({ nodes: [node] }).workflow.nodes[0];
 }
 
 function serializeEdge(edge: WorkflowEdge): Record<string, unknown> {
@@ -270,10 +273,12 @@ function contentId(name: string, stored: Record<EntryMap, StoredEntries>, parame
 
 /**
  * A workflow's entries in the form a room stores them, by the key it stores
- * them under. Groups an older editor listed are stored as the frames they are.
+ * them under. Groups an older editor listed are stored as the frames they are,
+ * and a node without a place at the one it has in the tab: a restored version
+ * or an assistant's result comes here without passing through a tab.
  */
 export function storedEntries(content: Pick<Workflow, 'nodes' | 'edges' | 'comments'>): Record<EntryMap, StoredEntries> {
-  const workflow = Array.isArray(content.nodes) ? framesFromLegacyGroups(content) : content;
+  const workflow = Array.isArray(content.nodes) ? framesFromLegacyGroups(placeNodes(content).workflow) : content;
   const stored: Record<EntryMap, StoredEntries> = { nodes: [], edges: [], comments: [] };
   for (const node of workflow.nodes ?? []) {
     // An undefined or empty key throws deep inside the Yjs encoder.

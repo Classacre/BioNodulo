@@ -15,6 +15,7 @@ export default addSurfaceStrings({
       broken: 'It is damaged: this is not valid JSON.',
       unreadable: 'It could not be read. A folder cannot be opened.',
       tooLarge: 'It is larger than {{limit}} MB.',
+      accountChanged: 'The account changed while it was being opened. Drop it again.',
       converted: 'Drop it alone to review it in the Import dialog.',
       other: 'Only workflow files open here.',
       otherLocal: 'Only workflow files open here. Put data files into the workspace folder shown in the Files panel, then choose them with Browse in a node.',
@@ -22,6 +23,5 @@ export default addSurfaceStrings({
     },
     tooMany: 'Drop at most {{limit}} files at a time.',
     oneInSession: 'In a shared session, drop one file at a time.',
-    viewer: 'You can view this shared workflow but not replace it.',
   },
 });

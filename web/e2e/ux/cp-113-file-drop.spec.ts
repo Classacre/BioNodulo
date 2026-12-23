@@ -143,7 +143,7 @@ test('a data file gets a message that says where data files go', async ({ editor
   await editorHost.open('/');
   await (await dragger(page)).drop(await onCanvas(page), fileWith(info, 'samples.csv', 'a,b\n1,2\n'));
   await expect(message(page)).toContainText('The file was not opened');
-  await expect(message(page)).toContainText('samples.csv: Only workflow files open here. Put data files into the workspace folder');
+  await expect(message(page)).toContainText('"samples.csv": Only workflow files open here. Put data files into the workspace folder');
   await expect(tabs(page)).toHaveCount(1);
   expect(page.context().pages()).toHaveLength(1);
 });
