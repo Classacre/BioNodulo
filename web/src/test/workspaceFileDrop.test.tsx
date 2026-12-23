@@ -1,17 +1,23 @@
 import { act, renderHook } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { apiGetText } from '../api/client';
 import type { ObjectInfo, Workflow } from '../types';
 import { createWorkspaceFileDrop } from '../features/canvasInput/workspaceFileDrop';
 import { toast } from '../state/notifications';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
+
+vi.mock('../api/client', async importOriginal => ({ ...(await importOriginal<typeof import('../api/client')>()), apiGetText: vi.fn() }));
+
+// What a dropped file becomes loads with the first one.
+beforeAll(async () => { await import('../features/canvasInput/workspaceFileNodes'); });
 
 function graph(): Workflow {
   return { id: 'owned', name: 'Synthetic drop audit', app: 'bionodulo', version: '2.0',
     nodes: ['A', 'C', 'note'].map((text, index) => ({ id: `n${index}`, type: 'string_format',
       position: [index * 400, 0], params: { template: text }, ui: { title: text } })),
     edges: [{ id: 'e1', from: { node: 'n0', output: 'text' }, to: { node: 'n1', input: 'template' } }],
-    groups: [], parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
+    parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
 }
 
 const objectInfo = {
@@ -75,5 +81,35 @@ describe('Workspace file-drop history transaction', () => {
     await act(async () => { await oldDrop(event); });
     expect(result.current.workflow.nodes).toHaveLength(3);
     expect(success).not.toHaveBeenCalled();
+  });
+});
+
+describe('a workflow file of the Files panel', () => {
+  function dropped(path: string) {
+    const handleImport = vi.fn();
+    const preventDefault = vi.fn();
+    const drop = createWorkspaceFileDrop({ objectInfo, canvasRef: { current: null }, activeWorkflowRef: { current: graph() }, commitHistoryPatch: vi.fn(() => true), handleImport });
+    const done = drop({ preventDefault, clientX: 0, clientY: 0, dataTransfer: { getData: type => (type === 'application/bionodulo-workflow-path' ? path : '') } });
+    return { handleImport, preventDefault, done };
+  }
+
+  it('is taken at once and imported when it has been read', async () => {
+    vi.mocked(apiGetText).mockResolvedValue(JSON.stringify(graph()));
+    const { handleImport, preventDefault, done } = dropped('flows/my pipeline.json');
+    expect(preventDefault).toHaveBeenCalledOnce();
+    await done;
+    expect(apiGetText).toHaveBeenCalledWith('/api/workspace/file?path=flows%2Fmy%20pipeline.json');
+    expect(handleImport).toHaveBeenCalledExactlyOnceWith(graph());
+  });
+
+  it('imports nothing from a file that holds no workflow or cannot be read', async () => {
+    vi.mocked(apiGetText).mockResolvedValue('{"a":1}');
+    const other = dropped('a.json');
+    await other.done;
+    vi.mocked(apiGetText).mockRejectedValue(new Error('gone'));
+    const gone = dropped('b.json');
+    await gone.done;
+    expect(other.handleImport).not.toHaveBeenCalled();
+    expect(gone.handleImport).not.toHaveBeenCalled();
   });
 });

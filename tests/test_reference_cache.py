@@ -1,12 +1,7 @@
 """Reference-data cache (perf §15 #3) — id determinism, opt-in, graceful fallback."""
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from bionodulo.execution import reference_cache as rc  # noqa: E402
-from bionodulo.nodes.base import BaseNode  # noqa: E402
-from bionodulo.nodes.builtin.alignment_family.star_index import STARIndexNode  # noqa: E402
+from bionodulo.execution import reference_cache as rc
+from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.builtin.alignment_family.star_index import STARIndexNode
 
 
 def _clear(monkeypatch):

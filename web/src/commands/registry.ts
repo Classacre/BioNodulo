@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { TFunction } from 'i18next';
 import type { CommandGroup } from '../state/commandPalette';
 import { logError } from '../state/logging';
+import { notifyCodeLoadFailure } from '../utils/codeLoadNotice';
 import { getCommandContext, type CommandContext } from './context';
 
 /**
@@ -160,6 +161,7 @@ export async function executeCommandForResult(id: string, args?: unknown): Promi
     return { ran: true, result: await command.run(ctx, args) };
   } catch (err) {
     logError(`command.${id}`, err);
+    notifyCodeLoadFailure(err);
     return { ran: false };
   }
 }

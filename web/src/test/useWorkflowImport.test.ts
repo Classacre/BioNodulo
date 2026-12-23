@@ -47,7 +47,6 @@ describe('useWorkflow normalization', () => {
         description: '',
         nodes: [],
         edges: [],
-        groups: [],
         outputs: {},
       }],
       activeIndex: 0,
@@ -73,7 +72,6 @@ describe('useWorkflow resolve', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
     } as Workflow;
     const resolveError = new Error('resolve unavailable');
@@ -106,7 +104,6 @@ describe('useWorkflow submitRun', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
       parameters: [
         { name: 'sample_id', type: 'STRING', required: true },
@@ -151,7 +148,6 @@ describe('useWorkflow submitRun', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
       parameters: [
         { name: 'sample_id', type: 'STRING', required: true },
@@ -217,7 +213,6 @@ describe('useWorkflow submitRun', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
     } as Workflow;
     vi.mocked(apiRequest).mockResolvedValueOnce(new Response(JSON.stringify({

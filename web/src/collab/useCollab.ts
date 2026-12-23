@@ -5,6 +5,7 @@ import type * as Y from 'yjs';
 import type { WebsocketProvider } from 'y-websocket';
 import { createWorkflowDoc } from './yjsDoc';
 import { attachAwareness, setLocalUser } from './awarenessStore';
+import { confirmDelivery } from './roomDelivery';
 import type { RoomDocs } from './roomDocs';
 import { getToken } from '../auth/authStorage';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
@@ -223,6 +224,7 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     let provider: WebsocketProvider | null = null;
     let detachAwareness: (() => void) | null = null;
     let destroyAwareness: (() => void) | null = null;
+    let stopConfirming: (() => void) | null = null;
     let renewTimer: ReturnType<typeof setTimeout> | undefined;
     let renewing = false;
     let renewedAt = 0;
@@ -341,9 +343,9 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
         return;
       }
       if (cancelled) return;
-      const [{ Doc }, { WebsocketProvider: Provider }, { Awareness }] = modules;
+      const [{ Doc, encodeStateVector }, { WebsocketProvider: Provider }, { Awareness }] = modules;
 
-      const ydoc = docs.open(workflowId, () => createWorkflowDoc(Doc));
+      const { doc: ydoc, delivery } = docs.entry(workflowId, () => createWorkflowDoc(Doc));
       const awareness = new Awareness(ydoc);
       detachAwareness = attachAwareness(awareness, awarenessUserRef.current);
       destroyAwareness = () => awareness.destroy();
@@ -352,10 +354,19 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
         awareness,
         disableBc: true,
         maxBackoffTime: 30000,
-        resyncInterval: 10000,
+        // The room's state is asked for now and then. On the app's own backend
+        // the editor does that itself (confirmDelivery): that backend answers
+        // only the one who asked, so an answer shows which edits of this person
+        // the room holds. A cloud room sends every answer to every socket in it
+        // (y-durableobjects, WSSharedDoc.update). An answer shows nothing there,
+        // and nothing in the cloud asks what the room is known to hold: a team
+        // member's tab is judged by its saved row, a guest's by what the
+        // invitation handed over.
+        ...(COLLAB_TRANSPORT === 'cloud' ? { resyncInterval: 10000 } : {}),
         params: access.params,
       });
       provider = p;
+      if (COLLAB_TRANSPORT === 'local') stopConfirming = confirmDelivery(p, delivery, encodeStateVector);
       expiresAt = access.expiresAt;
       renewedAt = Date.now();
       setRoom({ doc: ydoc, workflowId });
@@ -410,6 +421,7 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
       if (renewTimer !== undefined) clearTimeout(renewTimer);
       if (retryTimer !== undefined) clearTimeout(retryTimer);
       if (retryWhenOnline) window.removeEventListener('online', retryWhenOnline);
+      stopConfirming?.();
       const closing = provider;
       provider = null;
       if (closing) {

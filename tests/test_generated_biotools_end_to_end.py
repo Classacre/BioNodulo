@@ -27,7 +27,9 @@ from bionodulo.nodes.registry import NodeRegistry
 
 GENERATED = os.environ.get("BIONODULO_GENERATED_E2E_ROOT")
 CASES = os.environ.get("BIONODULO_GENERATED_E2E_CASES")
-pytestmark = pytest.mark.skipif(not (GENERATED and CASES), reason="real generated catalog and independent fixture manifest required")
+pytestmark = [pytest.mark.optin, pytest.mark.skipif(
+    not (GENERATED and CASES), reason="real generated catalog and independent fixture manifest required"
+)]
 
 
 def _cases():

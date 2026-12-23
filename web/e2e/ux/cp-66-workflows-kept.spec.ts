@@ -31,6 +31,7 @@ async function openWith(editorHost: EditorHost, workflows: ReturnType<typeof wor
 const tabs = (page: Page) => page.getByRole('tablist', { name: 'Open workflows' }).getByRole('tab');
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true });
 const tabItem = (page: Page, name: string) => page.locator('.workflow-tabs .wf-tab').filter({ has: tab(page, name) });
+const peek = (page: Page) => page.locator('.island > .island-peek');
 
 async function fileMenu(page: Page, item: string) {
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -132,6 +133,10 @@ test.describe('two windows of the editor', () => {
     await page.bringToFront();
     await expect(tabItem(page, 'Shared').locator('.wf-tab-dirty')).toHaveCount(1);
     await expect(tabItem(page, 'Shared')).toHaveAttribute('title', /^Shared\nAnother window of the editor saved a newer version/);
+    // It says so in words too, and its mark is a ring: nothing of this window's is lost.
+    await expect(peek(page).locator('.island-peek-title')).toContainText('“Shared” shows an older version');
+    await expect(peek(page).getByRole('button', { name: 'Load the other window’s version' })).toBeVisible();
+    await expect(tabItem(page, 'Shared').locator('.wf-tab-dirty')).toHaveClass(/\bis-behind\b/);
     await look(page, PKG, '4-two-windows-older-tab');
 
     // An edit in the other workflow is stored, and the newer version of Shared stays.
@@ -148,6 +153,34 @@ test.describe('two windows of the editor', () => {
     await menu.getByRole('menuitem', { name: 'Load the other window’s version' }).click();
     await expect(tabs(page)).toHaveText(['Shared, edited in the second window', 'Other, edited in the first window']);
     await expect(tabItem(page, 'Shared, edited in the second window').locator('.wf-tab-dirty')).toHaveCount(0);
+    await other.close();
+  });
+
+  test('a change made in the older window is not stored, and says so with both ways out', async ({ editorHost, page }) => {
+    await openWith(editorHost, [workflow('w', 'Shared'), workflow('x', 'Other')]);
+    const other = await secondWindow(page);
+    await expect(tabs(other)).toHaveText(['Shared', 'Other']);
+    await renameOpenTab(other, 'Shared, edited in the second window');
+    await expect.poll(() => other.evaluate(() => (JSON.parse(localStorage.getItem('bionodulo.local.workflows') ?? '{}') as {
+      workflows?: Array<{ name: string }>;
+    }).workflows?.map(wf => wf.name))).toEqual(['Shared, edited in the second window', 'Other']);
+
+    await page.bringToFront();
+    await renameOpenTab(page, 'Shared, edited in the first window');
+    const title = '“Shared, edited in the first window” is no longer being saved';
+    await expect(peek(page).locator('.island-peek-title')).toContainText(title);
+    await expect(peek(page).getByRole('button', { name: 'Load the other window’s version' })).toBeVisible();
+    await expect(peek(page).getByRole('button', { name: 'Keep mine as a copy' })).toBeVisible();
+    const mark = tabItem(page, 'Shared, edited in the first window').locator('.wf-tab-dirty');
+    await expect(mark).toHaveCount(1);
+    await expect(mark).not.toHaveClass(/\bis-behind\b/);
+    await look(page, PKG, '6-two-windows-not-stored');
+
+    await peek(page).getByRole('button', { name: 'Keep mine as a copy' }).click();
+    await expect(tabs(page)).toHaveText([
+      'Shared, edited in the second window', 'Other', 'Shared, edited in the first window (my copy)',
+    ]);
+    await expect(page.getByText(title)).toHaveCount(0);
     await other.close();
   });
 });

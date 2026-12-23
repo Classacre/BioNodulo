@@ -6,15 +6,16 @@
 // has no local workspace, it lists the uploaded files instead and hands back
 // their key.
 import '../../styles/ux/node-body.css';
+import '../../i18n/locales/en-surfaces/canvas';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { apiGet } from '../../api/client';
-import { listCloudFiles } from '../../api/website';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { useSetting } from '../../settings/store';
 import { cloudConfigAtom } from '../../state/appAtoms';
 import { logError } from '../../state/logging';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
 import Dialog from '../ui/Dialog';
 import Icon from '../ui/Icon';
@@ -56,6 +57,8 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  // The website listed fewer of the team's files than it holds.
+  const [cut, setCut] = useState(false);
   const [filter, setFilter] = useState('');
   const filterRef = useRef<HTMLInputElement>(null);
   const request = useRef(0);
@@ -67,12 +70,16 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
     try {
       let next: Entry[];
       let shownFolder = path;
+      let listCut = false;
       if (cloud) {
         // Only verified uploads can be a run's input; the Workspace panel lets
-        // only those be dragged.
-        next = (await listCloudFiles())
+        // only those be dragged. The listing loads with the first cloud list.
+        const { listCloudFiles } = await import('../../api/cloudFileList');
+        const listing = await listCloudFiles();
+        next = listing.files
           .filter(isUsableCloudUpload)
           .map(file => ({ name: file.name, path: file.key, type: 'file' as const }));
+        listCut = listing.truncated;
       } else {
         const data = await apiGet<{ entries?: Entry[]; path?: string }>(`/workspace/files?path=${encodeURIComponent(path)}`);
         next = (data.entries ?? []).map(entry => ({ ...entry, path: workspaceRelativePath(entry.path) }));
@@ -81,10 +88,13 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
       if (id !== request.current) return;
       setEntries(sortEntries(next));
       setFolder(shownFolder);
+      setCut(listCut);
     } catch (error) {
       if (id !== request.current) return;
       logError('workspace.picker.list', error);
+      notifyCodeLoadFailure(error);
       setEntries([]);
+      setCut(false);
       setFailed(true);
     }
     if (id === request.current) setLoading(false);
@@ -183,6 +193,7 @@ export default function WorkspaceFilePicker({ directory = false, onPick, onClose
           )}
         </>
       )}
+      {!loading && cut && <div className="file-picker-state" role="status">{t('canvas.file.cloudListCut', { count: entries.length })}</div>}
     </Dialog>
   );
 }

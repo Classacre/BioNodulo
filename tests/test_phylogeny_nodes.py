@@ -12,14 +12,8 @@ import pytest
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -28,10 +22,8 @@ def _context(tmp_path: Path, name: str) -> SimpleNamespace:
     return SimpleNamespace(node_dir=node_dir)
 
 
-def test_muscle_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_muscle_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["muscle"]
     assert node_info["display_name"] == "MUSCLE"
@@ -49,7 +41,7 @@ def test_muscle_is_registered_for_frontend_discovery() -> None:
 
 
 def test_muscle_renders_alignment_command_with_optional_flags() -> None:
-    node_class = _node_class("muscle")
+    node_class = builtin_node_class("muscle")
 
     cmd = node_class.render_command({
         "sequences": "proteins.faa",
@@ -73,7 +65,7 @@ def test_muscle_renders_alignment_command_with_optional_flags() -> None:
 
 
 def test_muscle_omits_disabled_optional_flags_and_plans_outputs() -> None:
-    node_class = _node_class("muscle")
+    node_class = builtin_node_class("muscle")
 
     cmd = node_class.render_command({
         "sequences": "dna.fa",
@@ -91,13 +83,11 @@ def test_muscle_omits_disabled_optional_flags_and_plans_outputs() -> None:
         "-output",
         "/tmp/run/muscle/alignment.aln.fasta",
     ]
-    assert [str(path) for path in outputs] == ["/tmp/run/muscle/alignment.aln.fasta"]
+    assert [path.as_posix() for path in outputs] == ["/tmp/run/muscle/alignment.aln.fasta"]
 
 
-def test_trimal_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_trimal_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["trimal"]
     assert node_info["display_name"] == "trimAl"
@@ -115,7 +105,7 @@ def test_trimal_is_registered_for_frontend_discovery() -> None:
 
 
 def test_trimal_renders_automated_command_with_optional_reports() -> None:
-    node_class = _node_class("trimal")
+    node_class = builtin_node_class("trimal")
 
     cmd = node_class.render_command({
         "alignment": "alignment.fasta",
@@ -139,7 +129,7 @@ def test_trimal_renders_automated_command_with_optional_reports() -> None:
 
 
 def test_trimal_supports_strict_mode_and_plans_outputs() -> None:
-    node_class = _node_class("trimal")
+    node_class = builtin_node_class("trimal")
 
     cmd = node_class.render_command({
         "alignment": "alignment.aln.fasta",
@@ -158,16 +148,14 @@ def test_trimal_supports_strict_mode_and_plans_outputs() -> None:
         "/tmp/run/trimal/trimmed.fasta",
         "-strict",
     ]
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/trimal/trimmed.fasta",
         "/tmp/run/trimal/stats.stats.txt",
     ]
 
 
-def test_raxml_ng_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_raxml_ng_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["raxml_ng"]
     assert node_info["display_name"] == "RAxML-NG"
@@ -187,7 +175,7 @@ def test_raxml_ng_is_registered_for_frontend_discovery() -> None:
 
 
 def test_raxml_ng_renders_tree_search_with_bootstrap_command() -> None:
-    node_class = _node_class("raxml_ng")
+    node_class = builtin_node_class("raxml_ng")
 
     cmd = node_class.render_command({
         "alignment": "trimmed.fasta",
@@ -221,7 +209,7 @@ def test_raxml_ng_renders_tree_search_with_bootstrap_command() -> None:
 
 
 def test_raxml_ng_uses_search_without_bootstraps_and_plans_outputs() -> None:
-    node_class = _node_class("raxml_ng")
+    node_class = builtin_node_class("raxml_ng")
 
     cmd = node_class.render_command({
         "alignment": "alignment.phy",
@@ -250,7 +238,7 @@ def test_raxml_ng_uses_search_without_bootstraps_and_plans_outputs() -> None:
         "--search",
     ]
     outputs = node_class.PLAN_OUTPUTS({"bootstrap_replicates": 0}, "/tmp/run")
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/raxml_ng/raxml_ng.raxml.bestTree",
     ]
 
@@ -260,10 +248,8 @@ def test_raxml_ng_environment_metadata_is_declared() -> None:
     assert PACKAGE_MIN_VERSIONS["raxml-ng"] == ">=1.2.2"
 
 
-def test_modeltest_ng_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_modeltest_ng_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["modeltest_ng"]
     assert node_info["display_name"] == "ModelTest-NG"
@@ -283,7 +269,7 @@ def test_modeltest_ng_is_registered_for_frontend_discovery() -> None:
 
 
 def test_modeltest_ng_renders_model_selection_command() -> None:
-    node_class = _node_class("modeltest_ng")
+    node_class = builtin_node_class("modeltest_ng")
 
     cmd = node_class.render_command({
         "alignment": "alignment.fasta",
@@ -296,7 +282,7 @@ def test_modeltest_ng_renders_model_selection_command() -> None:
         "output": "/tmp/run/modeltest_ng",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "modeltest-ng",
         "-i",
         "alignment.fasta",
@@ -312,7 +298,7 @@ def test_modeltest_ng_renders_model_selection_command() -> None:
 
 
 def test_modeltest_ng_omits_empty_optional_flags_and_plans_outputs() -> None:
-    node_class = _node_class("modeltest_ng")
+    node_class = builtin_node_class("modeltest_ng")
 
     cmd = node_class.render_command({
         "alignment": "proteins.phy",
@@ -330,7 +316,7 @@ def test_modeltest_ng_omits_empty_optional_flags_and_plans_outputs() -> None:
     assert "-m" not in cmd
     assert "-s" not in cmd
     assert "--asc-bias" not in cmd
-    assert cmd[:9] == [
+    assert posix(cmd[:9]) == [
         "modeltest-ng",
         "-i",
         "proteins.phy",
@@ -341,7 +327,7 @@ def test_modeltest_ng_omits_empty_optional_flags_and_plans_outputs() -> None:
         "-o",
         "/tmp/run/modeltest_ng/modeltest",
     ]
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/modeltest_ng/modeltest.out",
         "/tmp/run/modeltest_ng/modeltest.log",
     ]
@@ -352,10 +338,8 @@ def test_modeltest_ng_environment_metadata_is_declared() -> None:
     assert PACKAGE_MIN_VERSIONS["modeltest-ng"] == ">=0.1.7"
 
 
-def test_astral_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_astral_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["astral"]
     assert node_info["display_name"] == "ASTRAL-III"
@@ -385,15 +369,12 @@ def test_astral_is_registered_for_frontend_discovery() -> None:
     assert inputs["optional"]["lambda"][1]["max"] == 10
 
 
-def test_phylogeny_tree_input_type_is_preserved_for_frontend_sockets() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    assert registry.object_info("astral")["input"]["required"]["input"][0] == "PHYLOGENY_TREE"
+def test_phylogeny_tree_input_type_is_preserved_for_frontend_sockets(builtin_registry: NodeRegistry) -> None:
+    assert builtin_registry.object_info("astral")["input"]["required"]["input"][0] == "PHYLOGENY_TREE"
 
 
 def test_astral_renders_galaxy_command_with_branch_annotations() -> None:
-    node_class = _node_class("astral")
+    node_class = builtin_node_class("astral")
 
     cmd = node_class.render_command({
         "input": "song mammals.gene.tre",
@@ -411,7 +392,7 @@ def test_astral_renders_galaxy_command_with_branch_annotations() -> None:
 
 
 def test_astral_omits_branch_annotations_unless_requested_and_plans_outputs() -> None:
-    node_class = _node_class("astral")
+    node_class = builtin_node_class("astral")
 
     cmd = node_class.render_command({
         "input": "gene_trees.nwk",
@@ -428,11 +409,11 @@ def test_astral_omits_branch_annotations_unless_requested_and_plans_outputs() ->
         "--branch-annotate 0 --output ./output.tre --lambda 0.5 2>&1 | tee /tmp/run/astral/log_output.txt && "
         "mv ./output.tre /tmp/run/astral/output.tre"
     )
-    assert [str(path) for path in outputs_without_annotations] == [
+    assert [path.as_posix() for path in outputs_without_annotations] == [
         "/tmp/run/astral/output.tre",
         "/tmp/run/astral/log_output.txt",
     ]
-    assert [str(path) for path in outputs_with_annotations] == [
+    assert [path.as_posix() for path in outputs_with_annotations] == [
         "/tmp/run/astral/output.tre",
         "/tmp/run/astral/log_output.txt",
         "/tmp/run/astral/branch_annotations.tsv",
@@ -440,7 +421,7 @@ def test_astral_omits_branch_annotations_unless_requested_and_plans_outputs() ->
 
 
 def test_astral_validates_required_input_branch_annotation_and_lambda() -> None:
-    node_class = _node_class("astral")
+    node_class = builtin_node_class("astral")
 
     assert node_class.VALIDATE_INPUTS({}) == "input tree file is required"
     assert node_class.VALIDATE_INPUTS({"input": "trees.tre", "branch_annotate": "99"}) == (
@@ -453,19 +434,14 @@ def test_astral_validates_required_input_branch_annotation_and_lambda() -> None:
     assert node_class.VALIDATE_INPUTS({"input": "trees.tre"}) is True
 
 
-def test_astral_environment_metadata_is_declared() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
+def test_astral_environment_metadata_is_declared(builtin_registry: NodeRegistry) -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["astral"] == "astral-tree"
     assert PACKAGE_MIN_VERSIONS["astral-tree"] == ">=5.7.8"
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "species", "type": "astral"}]}, registry).all_packages) == ["astral-tree"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "species", "type": "astral"}]}, builtin_registry).all_packages) == ["astral-tree"]
 
 
-def test_ebi_clustal_omega_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_ebi_clustal_omega_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["ebi_clustal_omega"]
     assert node_info["display_name"] == "EBI Clustal Omega"
@@ -497,7 +473,7 @@ def test_ebi_clustal_omega_is_registered_for_frontend_discovery() -> None:
 
 @pytest.mark.asyncio
 async def test_ebi_clustalo_requests_use_shared_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    node_class = _node_class("ebi_clustal_omega")
+    node_class = builtin_node_class("ebi_clustal_omega")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -570,7 +546,7 @@ async def test_ebi_clustal_omega_submits_polls_and_writes_outputs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ebi_clustal_omega")
+    node_class = builtin_node_class("ebi_clustal_omega")
     module = importlib.import_module(node_class.__module__)
     posts: list[tuple[str, dict[str, Any]]] = []
     get_calls: list[str] = []
@@ -679,7 +655,7 @@ async def test_ebi_clustal_omega_submits_polls_and_writes_outputs(
 
 
 def test_ebi_clustal_omega_plans_format_specific_outputs() -> None:
-    node_class = _node_class("ebi_clustal_omega")
+    node_class = builtin_node_class("ebi_clustal_omega")
 
     default_outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
     clustal_outputs = node_class.PLAN_OUTPUTS(
@@ -687,12 +663,12 @@ def test_ebi_clustal_omega_plans_format_specific_outputs() -> None:
         "/tmp/run",
     )
 
-    assert [str(path) for path in default_outputs] == [
+    assert [path.as_posix() for path in default_outputs] == [
         "/tmp/run/ebi_clustal_omega/clustal_omega_alignment.fasta",
         "/tmp/run/ebi_clustal_omega/clustal_omega_tree.nwk",
         "/tmp/run/ebi_clustal_omega/job_metadata.json",
     ]
-    assert [str(path) for path in clustal_outputs] == [
+    assert [path.as_posix() for path in clustal_outputs] == [
         "/tmp/run/ebi_clustal_omega/tp53_family_alignment.aln",
         "/tmp/run/ebi_clustal_omega/tp53_family_tree.nwk",
         "/tmp/run/ebi_clustal_omega/job_metadata.json",
@@ -702,7 +678,7 @@ def test_ebi_clustal_omega_plans_format_specific_outputs() -> None:
 @pytest.mark.asyncio
 async def test_ebi_clustal_omega_rejects_fewer_than_three_fasta_records() -> None:
     with pytest.raises(ValueError, match="at least three FASTA records"):
-        await _node_class("ebi_clustal_omega")().run(
+        await builtin_node_class("ebi_clustal_omega")().run(
             sequences=">seq1\nMEEPQSDPSV\n>seq2\nMEEPRSDPSV\n",
             email="analyst@example.org",
         )
@@ -710,7 +686,7 @@ async def test_ebi_clustal_omega_rejects_fewer_than_three_fasta_records() -> Non
 
 @pytest.mark.asyncio
 async def test_ebi_clustal_omega_rejects_unsupported_iterations(monkeypatch: pytest.MonkeyPatch) -> None:
-    node_class = _node_class("ebi_clustal_omega")
+    node_class = builtin_node_class("ebi_clustal_omega")
     module = importlib.import_module(node_class.__module__)
 
     async def fail_submit(endpoint: str, data: dict[str, Any], **_: Any) -> str:
@@ -731,7 +707,7 @@ async def test_ebi_clustal_omega_reports_failed_job_without_writing_outputs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ebi_clustal_omega")
+    node_class = builtin_node_class("ebi_clustal_omega")
     module = importlib.import_module(node_class.__module__)
 
     async def fake_post_text(endpoint: str, data: dict[str, Any], **_: Any) -> str:
@@ -760,7 +736,7 @@ async def test_ebi_clustal_omega_requires_tree_result_when_job_finishes(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("ebi_clustal_omega")
+    node_class = builtin_node_class("ebi_clustal_omega")
     module = importlib.import_module(node_class.__module__)
 
     async def fake_post_text(endpoint: str, data: dict[str, Any], **_: Any) -> str:
@@ -796,10 +772,8 @@ async def test_ebi_clustal_omega_requires_tree_result_when_job_finishes(
     assert not (context.node_dir / "ebi_clustal_omega").exists()
 
 
-def test_phylot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_phylot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["phylot"]
     assert node_info["display_name"] == "PhyloT"
@@ -834,7 +808,7 @@ def test_phylot_is_registered_for_frontend_discovery() -> None:
 
 @pytest.mark.asyncio
 async def test_phylot_requests_use_shared_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    node_class = _node_class("phylot")
+    node_class = builtin_node_class("phylot")
     module = importlib.import_module(node_class.__module__)
     calls: list[dict[str, Any]] = []
 
@@ -891,7 +865,7 @@ async def test_phylot_posts_ncbi_form_and_writes_tree_and_manifest(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("phylot")
+    node_class = builtin_node_class("phylot")
     module = importlib.import_module(node_class.__module__)
     calls: list[tuple[str, dict[str, str]]] = []
 
@@ -947,7 +921,7 @@ async def test_phylot_posts_gtdb_form_and_uses_format_extension(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("phylot")
+    node_class = builtin_node_class("phylot")
     module = importlib.import_module(node_class.__module__)
     calls: list[tuple[str, dict[str, str]]] = []
 
@@ -999,7 +973,7 @@ async def test_phylot_posts_gtdb_form_and_uses_format_extension(
 
 
 def test_phylot_plans_outputs_from_output_name_and_format() -> None:
-    node_class = _node_class("phylot")
+    node_class = builtin_node_class("phylot")
 
     default_outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
     nexus_outputs = node_class.PLAN_OUTPUTS(
@@ -1007,11 +981,11 @@ def test_phylot_plans_outputs_from_output_name_and_format() -> None:
         "/tmp/run",
     )
 
-    assert [str(path) for path in default_outputs] == [
+    assert [path.as_posix() for path in default_outputs] == [
         "/tmp/run/phylot/phylot_tree.nwk",
         "/tmp/run/phylot/request_metadata.json",
     ]
-    assert [str(path) for path in nexus_outputs] == [
+    assert [path.as_posix() for path in nexus_outputs] == [
         "/tmp/run/phylot/gtdb_pair.nex",
         "/tmp/run/phylot/request_metadata.json",
     ]
@@ -1022,7 +996,7 @@ async def test_phylot_rejects_html_error_response_without_writing_outputs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("phylot")
+    node_class = builtin_node_class("phylot")
     module = importlib.import_module(node_class.__module__)
 
     async def fake_request_text(endpoint: str, data: dict[str, str], **_: Any) -> str:
@@ -1049,16 +1023,14 @@ async def test_phylot_rejects_html_error_response_without_writing_outputs(
 @pytest.mark.asyncio
 async def test_phylot_rejects_empty_taxa(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="at least two taxa or one subtree"):
-        await _node_class("phylot")().run(
+        await builtin_node_class("phylot")().run(
             taxa="Homo sapiens",
             context=_context(tmp_path, "phylot_empty"),
         )
 
 
-def test_phylogenetic_tree_builder_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_phylogenetic_tree_builder_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["phylogenetic_tree_builder"]
     assert node_info["display_name"] == "Phylo Tree Builder"
@@ -1085,7 +1057,7 @@ async def test_phylogenetic_tree_builder_writes_consensus_and_manifest(tmp_path:
     raxml.write_text("((A:0.1,B:0.2):0.3,C:0.4);\n", encoding="utf-8")
     fasttree.write_text("(A:0.1,(B:0.2,C:0.4):0.3);\n", encoding="utf-8")
 
-    consensus_path, manifest_path = await _node_class("phylogenetic_tree_builder")().run(
+    consensus_path, manifest_path = await builtin_node_class("phylogenetic_tree_builder")().run(
         tree_files="\n".join([str(iqtree), str(raxml), str(fasttree)]),
         methods="iqtree,raxml_ng,fasttree",
         consensus_method="majority",
@@ -1123,7 +1095,7 @@ async def test_phylogenetic_tree_builder_writes_consensus_and_manifest(tmp_path:
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_builder_rejects_missing_tree_files(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="At least one tree file is required"):
-        await _node_class("phylogenetic_tree_builder")().run(
+        await builtin_node_class("phylogenetic_tree_builder")().run(
             tree_files="",
             methods="",
             consensus_method="first",

@@ -3,7 +3,7 @@ import { collectLocalInputArtifacts, baseName } from '../utils/workflowFiles';
 import type { NodeMetadata, ObjectInfo, Workflow } from '../types';
 
 function wf(nodes: Workflow['nodes']): Workflow {
-  return { version: '2.0', app: 'bionodulo', name: 't', description: '', nodes, edges: [], groups: [], outputs: {} };
+  return { version: '2.0', app: 'bionodulo', name: 't', description: '', nodes, edges: [], outputs: {} };
 }
 
 function meta(

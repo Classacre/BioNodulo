@@ -72,7 +72,7 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
     return true;
   }, [isCurrent, session, viewport]);
 
-  const commitPatch = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges' | 'groups' | 'parameters'>>): boolean => {
+  const commitPatch = useCallback((patch: Partial<Pick<Workflow, 'nodes' | 'edges' | 'parameters'>>): boolean => {
     if (!isCurrent()) return false;
     // A discrete action must not merge into an earlier, still-debounced edit.
     session.begin(viewport);
@@ -84,8 +84,12 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
 
   const move = useCallback((direction: -1 | 1) => {
     if (!isCurrent()) return;
-    const value = session.move(direction, viewport);
-    if (value && isCurrent()) latest.current.apply(value);
+    const moved = session.move(direction, viewport);
+    if (!moved || !isCurrent()) return;
+    const { left, ...state } = moved;
+    latest.current.apply(state);
+    // Only in a shared session, so what says it is loaded when it is first needed.
+    if (left > 0) void import('../../features/workflow/undoNotice').then(({ sayPartKept }) => sayPartKept()).catch(() => {});
   }, [isCurrent, session, viewport]);
   const undo = useCallback(() => move(-1), [move]);
   const redo = useCallback(() => move(1), [move]);
@@ -96,7 +100,7 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
     if (!session.hasPending) return;
     const timer = setTimeout(pushHistory, 350);
     return () => clearTimeout(timer);
-  }, [workflow.nodes, workflow.edges, workflow.groups, workflow.parameters, session, pushHistory]);
+  }, [workflow.nodes, workflow.edges, workflow.parameters, session, pushHistory]);
 
   useEffect(() => {
     window.addEventListener('mouseup', pushHistory);

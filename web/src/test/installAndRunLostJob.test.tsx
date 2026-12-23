@@ -38,7 +38,7 @@ const MISSING: ResolveReport = {
 };
 const READY: ResolveReport = { ...MISSING, missing_executables: [], env_ready: true, execution_ready: true, has_issues: false };
 const wf = (id: string): Workflow => ({
-  id, version: '2.0', app: 'bionodulo', name: id, description: '', groups: [], outputs: {},
+  id, version: '2.0', app: 'bionodulo', name: id, description: '', outputs: {},
   nodes: [{ id: 'src', type: 'reader', position: [0, 0], params: {} }], edges: [],
 });
 const status = (state: string, percent = 40): InstallJobStatus => ({

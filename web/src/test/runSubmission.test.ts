@@ -23,7 +23,7 @@ import type { RunRecord, Workflow } from '../types';
 
 const mocks = vi.hoisted(() => ({
   apiPost: vi.fn(), promptDialog: vi.fn(), confirmDialog: vi.fn(),
-  localFileSize: vi.fn(), uploadWorkspaceFileToCloud: vi.fn(), listCloudFiles: vi.fn(),
+  localFileSize: vi.fn(), uploadWorkspaceFileToCloud: vi.fn(), verifyCloudUploads: vi.fn(),
 }));
 vi.mock('../api/client', async importOriginal => ({
   ...await importOriginal<typeof import('../api/client')>(),
@@ -34,9 +34,9 @@ vi.mock('../api/cloudFiles', async importOriginal => ({
   localFileSize: mocks.localFileSize,
   uploadWorkspaceFileToCloud: mocks.uploadWorkspaceFileToCloud,
 }));
-vi.mock('../api/website', async importOriginal => ({
-  ...await importOriginal<typeof import('../api/website')>(),
-  listCloudFiles: mocks.listCloudFiles,
+vi.mock('../api/cloudFileList', async importOriginal => ({
+  ...await importOriginal<typeof import('../api/cloudFileList')>(),
+  verifyCloudUploads: mocks.verifyCloudUploads,
 }));
 vi.mock('../state/dialogs', async importOriginal => ({
   ...await importOriginal<typeof import('../state/dialogs')>(),
@@ -47,7 +47,7 @@ vi.mock('../state/dialogs', async importOriginal => ({
 const store = getDefaultStore();
 
 const workflow: Workflow = {
-  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', groups: [], edges: [], outputs: {},
+  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', edges: [], outputs: {},
   nodes: [
     { id: 'reads_00000001', type: 'input_file', position: [0, 0], params: { file: 'reads.fq' } },
     { id: 'qc_00000002', type: 'fastqc', position: [200, 0], params: {} },
@@ -85,7 +85,7 @@ beforeEach(async () => {
   mocks.confirmDialog.mockReset().mockResolvedValue(true);
   mocks.localFileSize.mockReset().mockResolvedValue(1024);
   mocks.uploadWorkspaceFileToCloud.mockReset().mockResolvedValue('uploads/reads.fq');
-  mocks.listCloudFiles.mockReset().mockResolvedValue([]);
+  mocks.verifyCloudUploads.mockReset().mockResolvedValue(new Set());
   setSetting('bionodulo.cacheEnabled', true);
 });
 
@@ -318,13 +318,14 @@ describe('cloud runs', () => {
 
   it('runs the hosted editor\'s Run in the cloud on verified uploads, without the cache switch or a dependency check', async () => {
     const h = host({ editorMode: true, submit: vi.fn(async () => cloudResult('hosted-1')) });
-    mocks.listCloudFiles.mockResolvedValue([{ key: 'uploads/reads.fq' }]);
+    mocks.verifyCloudUploads.mockResolvedValue(new Set(['uploads/reads.fq']));
     setSetting('bionodulo.cacheEnabled', false);
 
     await submitWorkflowRun({ workflow: uploaded, mode: 'cloud', dryRun: false, batch: 1 }, h);
 
     expect(h.resolve).not.toHaveBeenCalled();
     expect(mocks.uploadWorkspaceFileToCloud).not.toHaveBeenCalled();
+    expect(mocks.verifyCloudUploads).toHaveBeenCalledExactlyOnceWith(['uploads/reads.fq']);
     const options = vi.mocked(h.submit).mock.calls[0][1];
     expect(options).not.toHaveProperty('no_cache');
     expect(options.inputs).toEqual({ artifacts: { 'uploads/reads.fq': { uploadKey: 'uploads/reads.fq', kind: 'file' } } });

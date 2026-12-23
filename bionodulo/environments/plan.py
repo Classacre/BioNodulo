@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,8 @@ from bionodulo.environments.constants import (
     normalize_conda_package,
 )
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
+from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.validation import MAX_SUBGRAPH_DEPTH, SUBGRAPH_NODE_TYPE, subgraph_inner_workflow
 
 logger = logging.getLogger(__name__)
 
@@ -163,11 +166,38 @@ def _workflow_nodes(workflow: dict[str, Any]) -> list[Any]:
     return list(nodes) if isinstance(nodes, list) else []
 
 
-def _node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any | None]:
-    if isinstance(node, dict):
-        node_type = node.get("type", "")
-    else:
-        node_type = getattr(node, "type", "")
+def _node_type(node: Any) -> Any:
+    return node.get("type", "") if isinstance(node, dict) else getattr(node, "type", "")
+
+
+def nodes_at_every_level(workflow: dict[str, Any]) -> Iterator[Any]:
+    """Every node of *workflow* that may run, with the nodes inside its subgraphs in place of each subgraph.
+
+    A run executes the inner workflow of a subgraph node as part of itself,
+    so what that workflow needs is what the workflow around it needs. Notes
+    and frames are drawn by the editor and never run. A subgraph without an
+    embedded workflow, or nested deeper than validation allows, adds nothing:
+    validation refuses both before a run starts.
+    """
+    yield from _nodes_from_level(workflow, 0)
+
+
+def _nodes_from_level(workflow: dict[str, Any], depth: int) -> Iterator[Any]:
+    for node in _workflow_nodes(workflow):
+        node_type = _node_type(node)
+        if is_ui_only(node_type):
+            continue
+        if node_type != SUBGRAPH_NODE_TYPE:
+            yield node
+            continue
+        inner_workflow = subgraph_inner_workflow(node)
+        if inner_workflow is not None and depth < MAX_SUBGRAPH_DEPTH:
+            yield from _nodes_from_level(inner_workflow, depth + 1)
+
+
+def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any | None]:
+    """The conda packages *node* needs, and its node class when the registry knows its type."""
+    node_type = _node_type(node)
     if not node_type:
         return set(), None
 
@@ -218,11 +248,17 @@ def workflow_to_environment_plan(
     workflow: dict[str, Any],
     registry: Any | None = None,
 ) -> WorkflowEnvironmentPlan:
-    """Partition workflow packages into one default and optional named envs."""
+    """Partition workflow packages into one default and optional named envs.
+
+    The plan covers the nodes at every level of the workflow: a run executes
+    its subgraphs in the environment of the workflow that was started. A
+    package has one pin whatever level asks for it, and a named environment
+    is the same environment on every level.
+    """
     default_packages: set[str] = set()
     named_packages: dict[str, set[str]] = {}
-    for node in _workflow_nodes(workflow):
-        packages, node_class = _node_packages(node, registry)
+    for node in nodes_at_every_level(workflow):
+        packages, node_class = node_packages(node, registry)
         environment_name = _named_pixi_environment(node_class)
         if environment_name is None:
             default_packages.update(packages)

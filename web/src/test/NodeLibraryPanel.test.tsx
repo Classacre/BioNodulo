@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadFuzzyMatcher } from '../features/nodeSearch/fuzzyMatcher';
 import type { ObjectInfo } from '../types';
 
 const objectInfo: ObjectInfo = {
@@ -35,6 +36,9 @@ const objectInfoWithFallbackCategory: ObjectInfo = {
     return_types: ['FILE'],
   },
 };
+
+// The typo matcher loads on first use.
+beforeAll(() => loadFuzzyMatcher());
 
 describe('NodeLibraryPanel i18n', () => {
   let originalLocalStorage: Storage;

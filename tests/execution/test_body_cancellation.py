@@ -15,17 +15,7 @@ import pytest
 
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.subprocess_runner import CommandCancelledError
-from bionodulo.nodes.registry import NodeRegistry
-
-_REGISTRY = NodeRegistry()
-_REGISTRY.load_builtin_nodes()
-
-
-def _flow_class(node_id: str) -> type:
-    node_class = _REGISTRY.get(node_id)
-    assert node_class is not None, node_id
-    return node_class
-
+from tests.support.builtin_registry import builtin_node_class
 
 class _Recorder:
     """Body node base: records each call and cancels on a chosen value."""
@@ -101,7 +91,7 @@ async def test_cancel_inside_a_foreach_body_stops_the_loop(tmp_path: Path, raise
         {"items": ["S1", "S2", "S3"], "stop_on_error": False, "max_iterations": 10},
         "body_result",
     )
-    executor = _executor(tmp_path, {"foreach": _flow_class("foreach"), "body": Body})
+    executor = _executor(tmp_path, {"foreach": builtin_node_class("foreach"), "body": Body})
 
     result = await executor.execute("foreach-cancel", workflow, force=True)
 
@@ -122,7 +112,7 @@ async def test_cancel_inside_a_parallel_for_body_stops_every_chunk(tmp_path: Pat
         {"items": ["S1", "S2", "S3", "S4"], "chunk_size": 1, "max_concurrency": 1, "gather": "all"},
         "_parallel_results",
     )
-    executor = _executor(tmp_path, {"parallel_for": _flow_class("parallel_for"), "body": Body})
+    executor = _executor(tmp_path, {"parallel_for": builtin_node_class("parallel_for"), "body": Body})
 
     result = await executor.execute("parallel-cancel", workflow, force=True)
 
@@ -165,7 +155,7 @@ async def test_cancel_inside_a_try_branch_is_neither_retried_nor_caught(tmp_path
     }
     executor = _executor(
         tmp_path,
-        {"try_catch": _flow_class("try_catch"), "risky": Risky, "recovery": Recovery},
+        {"try_catch": builtin_node_class("try_catch"), "risky": Risky, "recovery": Recovery},
     )
 
     result = await executor.execute("try-cancel", workflow, force=True)
@@ -222,7 +212,7 @@ async def test_parallel_for_inside_a_foreach_body_writes_one_directory_per_outer
     }
     executor = _executor(
         tmp_path,
-        {"foreach": _flow_class("foreach"), "parallel_for": _flow_class("parallel_for"), "work": Work},
+        {"foreach": builtin_node_class("foreach"), "parallel_for": builtin_node_class("parallel_for"), "work": Work},
     )
 
     result = await executor.execute("nested-dirs", workflow, force=True)
@@ -268,7 +258,7 @@ async def test_try_catch_inside_a_subgraph_writes_inside_the_subgraph_directory(
         ],
         "edges": [],
     }
-    executor = _executor(tmp_path, {"try_catch": _flow_class("try_catch"), "work": Work})
+    executor = _executor(tmp_path, {"try_catch": builtin_node_class("try_catch"), "work": Work})
 
     result = await executor.execute("sub-dirs", workflow, force=True)
 

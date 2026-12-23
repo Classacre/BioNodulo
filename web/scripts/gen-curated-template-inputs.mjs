@@ -13,8 +13,9 @@
 // collectLocalInputArtifacts.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { collectLocalInputArtifacts } from '../src/utils/workflowFiles.ts';
+import { startedDirectly } from './started-directly.mjs';
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const templateDir = join(webRoot, '..', 'templates');
@@ -59,7 +60,7 @@ export function render(keys) {
   ].join('\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta.url)) {
   const keys = curatedInputKeys(readTemplates());
   writeFileSync(outputFile, render(keys));
   console.log(`Wrote ${keys.length} curated template inputs to ${outputFile}`);

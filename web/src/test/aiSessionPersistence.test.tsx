@@ -24,7 +24,7 @@ const PLACEHOLDER = 'Ask about workflows...';
 
 const workflow: Workflow = {
   id: 'wf-1', version: '2.0', app: 'bionodulo', name: 'Chat workflow', description: '',
-  nodes: [], edges: [], groups: [], outputs: {},
+  nodes: [], edges: [], outputs: {},
 };
 
 type StreamHandle = { emit: (step: AIChatStep) => void; finish: () => void; request: Record<string, unknown> };

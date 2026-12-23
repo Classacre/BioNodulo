@@ -65,6 +65,7 @@ export function useShellLayout({ canvasEmpty }: { canvasEmpty: boolean }): Shell
     '--right-panel-inset': `${insets.right}px`,
     '--canvas-chrome-center': `${chrome.islandCentre}px`,
     '--canvas-chrome-width': `${chrome.islandWidth}px`,
+    '--island-shift': `${overlays.islandShift}px`,
   } as CSSProperties;
 
   return { layout, className, style, canvasRef, aiDrawerRef: measured.aiDrawerRef };

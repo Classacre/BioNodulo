@@ -1,16 +1,21 @@
 // Putting a whole workflow into a tab: a template (from the gallery, a
 // ?template= link or the recent list), an import (the import dialog, a file
-// dropped from the Files panel, a #share link) and what the assistant applies.
-// Each opens fitted on the canvas; content that replaces a tab's own is one
-// undo step and goes to the tab's room as a whole.
+// dropped on the canvas or from the Files panel, a #share link) and what the
+// assistant applies. Each opens fitted on the canvas; content that replaces a
+// tab's own is one undo step and goes to the tab's room as a whole. Only what
+// the assistant applies is worked into a room, where others may have gone on
+// meanwhile (applyInRoom.ts). Who may only view a session gets everything they
+// open in a tab of its own: the shared one is not theirs to replace.
 import { useCallback, useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
+import { getDefaultStore } from 'jotai';
 import { apiGet } from '../../api/client';
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
+import type { RoomContent } from '../../collab/yjsDoc';
 import { templateLinkFillsOpenTab, useConfirmTemplateReplace } from '../../components/panels/templateReplace';
 import { queueContentOpened } from '../../hooks/workflow/useQueueMode';
 import { getLocalTemplateWorkflow } from '../../localTemplates';
-import { collabRoom } from '../../state/collabSession';
+import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { rememberRecentWorkflow, type RecentWorkflow } from '../../state/recentWorkflows';
@@ -19,10 +24,12 @@ import type { ObjectInfo, TemplateInfo, Workflow } from '../../types';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
 import { withWorkflowId } from '../../utils/workflowId';
 import { clearShareHash, readWorkflowFromHash } from '../../utils/workflowShare';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { renderRecentThumbnail } from '../../utils/workflowThumbnail';
-import { noteForeignContent } from '../runs/foreignContent';
+import { foreignContent, noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import type { OpenWorkflow } from '../workflow/openWorkflow';
+import { placeNodes } from '../workflow/placeNodes';
 import { remapTemplateWorkflow } from './templateIds';
 import { useTemplateDeepLink } from './templateDeepLink';
 
@@ -37,6 +44,23 @@ async function fetchTemplateWorkflow(template: TemplateInfo): Promise<Workflow |
     });
     return data ? remapTemplateWorkflow(data) : null;
   }
+}
+
+/**
+ * Whether this person may only view the session they are in, whichever tab is
+ * on screen. A room that is not there yet counts as writable.
+ */
+const viewsSession = () => Boolean(collabRoom.current?.viewerOfSession());
+
+/** The name of the workflow on screen when it is a shared one this person may only view, else null. */
+const viewedOnly = (open: OpenWorkflow, t: TFunction) => (
+  collabRoom.current?.canWrite() === false ? open.name || t('common.untitled') : null
+);
+
+/** Says what the person could not know about what just opened: how many nodes were given a place, and beside which shared workflow it opened. */
+function noteOpened(placed: number, beside: string | null): void {
+  if (placed === 0 && beside === null) return;
+  import('./openedNotices').then(unit => unit.showOpenedNotices(placed, beside), notifyCodeLoadFailure);
 }
 
 export interface TemplateActionsHost {
@@ -67,8 +91,14 @@ export interface TemplateActionsHost {
 export interface TemplateActions {
   /** Resolves false when the person keeps the open workflow, so the gallery stays open. */
   loadTemplate: (template: TemplateInfo, source?: 'gallery' | 'link') => Promise<boolean>;
-  importWorkflow: (workflow: Workflow) => void;
-  applyWorkflow: (workflow: Workflow) => void;
+  /** Opens a workflow the person brought. False when it was not: the page just went to another account. */
+  importWorkflow: (workflow: Workflow) => boolean;
+  /**
+   * Applies the assistant's proposal; `madeFrom` is what it was made from,
+   * when that is known. Resolves false when the person was asked and it was
+   * not applied, or it could not be.
+   */
+  applyWorkflow: (workflow: Workflow, madeFrom?: RoomContent) => Promise<boolean>;
   /** An entry of the recent list: a template is loaded again, an open workflow is shown. */
   openRecent: (entry: RecentWorkflow) => Promise<void>;
 }
@@ -96,16 +126,18 @@ export function useTemplateActions({
   // that tab only when the tab is blank and untouched, and otherwise opens a
   // new tab (in the hosted editor a new cloud workflow), so it never overwrites
   // anything and needs no question. A blank tab whose room someone else is in
-  // is not filled either.
+  // is not filled either. Who may only view the session is asked nothing and
+  // gets a new tab.
   const loadTemplate = useCallback(async (template: TemplateInfo, source: 'gallery' | 'link' = 'gallery'): Promise<boolean> => {
-    const intoOpenTab = source === 'link'
+    const viewer = viewsSession();
+    const intoOpenTab = !viewer && (source === 'link'
       ? templateLinkFillsOpenTab(
         activeWorkflowRef.current,
         dirtyIdsRef.current.has(activeWorkflowRef.current.id),
         collabSessionActive && Boolean(collabRoom.current?.othersPresent()),
       )
-      : collabSessionActive || editorMode;
-    if (source === 'gallery' && !await confirmTemplateReplace(template)) return false;
+      : collabSessionActive || editorMode);
+    if (source === 'gallery' && !viewer && !await confirmTemplateReplace(template)) return false;
     logTelemetry('template.load', { id: template.id, name: template.name, category: template.category });
     const wf = await fetchTemplateWorkflow(template);
     if (!wf || storageOwnerRef.current !== storageOwner) {
@@ -113,14 +145,16 @@ export function useTemplateActions({
     }
     // A link is followed once the template has arrived: the blank tab it was
     // to fill may have been typed into, or left, meanwhile, and then the
-    // template opens in a tab of its own instead.
+    // template opens in a tab of its own instead. So it does for somebody who
+    // was made a viewer meanwhile; a viewer who no longer is one was not asked.
     const targetId = activeWorkflowId;
-    const fillsTab = intoOpenTab && (source !== 'link' || (activeWorkflowRef.current.id === targetId && templateLinkFillsOpenTab(
+    const fillsTab = intoOpenTab && !viewsSession() && (source !== 'link' || (activeWorkflowRef.current.id === targetId && templateLinkFillsOpenTab(
       activeWorkflowRef.current,
       dirtyIdsRef.current.has(targetId),
       collabSessionActive && Boolean(collabRoom.current?.othersPresent()),
     )));
     let openedId = targetId;
+    const beside = viewedOnly(activeWorkflowRef.current, t);
     const targetIndex = workflowsRef.current.findIndex(open => open.id === targetId);
     if (fillsTab && targetIndex >= 0) {
       // Keep the SAME workflow id and replace its content. Collab needs this so
@@ -144,6 +178,7 @@ export function useTemplateActions({
     }, storageScope);
     // Whole, in the part of the canvas no panel or overlay covers.
     canvasRef.current?.frameWorkflow(openedId);
+    noteOpened(0, beside);
     return true;
   }, [
     activeWorkflowId, addWorkflow, collabSessionActive, confirmTemplateReplace, editorMode, replaceDocument, t, storageScope,
@@ -172,14 +207,21 @@ export function useTemplateActions({
     if (index >= 0) setActiveIndex(index);
   }, [loadTemplate, setActiveIndex, storageOwner, storageOwnerRef, workflowsRef]);
 
-  const importWorkflow = useCallback((wf: Workflow) => {
-    if (storageOwnerRef.current !== storageOwner) return;
+  const importWorkflow = useCallback((received: Workflow): boolean => {
+    if (storageOwnerRef.current !== storageOwner) return false;
+    // Here and not only in the tab: the catalogue tells how tall a node is, and
+    // the room and the picture get the same places.
+    const { workflow: wf, placed } = placeNodes(received, objectInfo);
     logTelemetry('workflow.import', { name: wf.name, nodes: wf.nodes?.length ?? 0 });
     // A collaboration session replaces the shared tab's content; otherwise the
     // import opens in a tab of its own, with an id addWorkflow keeps distinct.
     let openedId = activeWorkflowId;
-    if (collabSessionActive) replaceDocument(activeIndex, activeWorkflowId, withWorkflowId(wf, activeWorkflowId));
+    const beside = viewedOnly(activeWorkflowRef.current, t);
+    if (collabSessionActive && !viewsSession()) replaceDocument(activeIndex, activeWorkflowId, withWorkflowId(wf, activeWorkflowId));
     else openedId = addWorkflow(wf, { distinctName: true });
+    // Somebody else may have made it: a queue mode does not run it before the
+    // person presses Run. Before anything that could fail and leave it unmarked.
+    if (wf.nodes?.length) foreignContent.mark(openedId);
     rememberRecentWorkflow({
       id: openedId,
       name: wf.name || t('workflowImport.importedFallbackName'),
@@ -188,7 +230,12 @@ export function useTemplateActions({
       nodeCount: wf.nodes?.length ?? 0,
     }, storageScope);
     canvasRef.current?.frameWorkflow(openedId);
-  }, [activeIndex, activeWorkflowId, addWorkflow, collabSessionActive, replaceDocument, t, storageScope, storageOwner, storageOwnerRef, objectInfo, canvasRef]);
+    noteOpened(placed, beside);
+    return true;
+  }, [
+    activeIndex, activeWorkflowId, addWorkflow, collabSessionActive, replaceDocument, t, storageScope, storageOwner, storageOwnerRef,
+    objectInfo, canvasRef, activeWorkflowRef,
+  ]);
 
   // A #share link's workflow is taken out of the address at start, so a
   // reload does not import it again, also when the import fails midway.
@@ -207,12 +254,33 @@ export function useTemplateActions({
     toast.success(t('workflowImport.loadedFromUrl'), { message: pending.name || t('workflowImport.untitledLower') });
   }, [importWorkflow, t]);
 
-  const applyWorkflow = useCallback((wf: Workflow) => {
+  const applyWorkflow = useCallback(async (wf: Workflow, madeFrom?: RoomContent): Promise<boolean> => {
     const shared = withWorkflowId(wf, activeWorkflowId);
-    // The assistant made it: a queue mode does not run it before the person presses Run.
-    noteForeignContent(workflowsRef.current[activeIndex], shared);
-    replaceDocument(activeIndex, activeWorkflowId, shared);
-  }, [activeIndex, activeWorkflowId, replaceDocument, workflowsRef]);
+    const placeOf = () => workflowsRef.current.findIndex(open => open.id === activeWorkflowId);
+    const replace = () => {
+      const held: OpenWorkflow | undefined = workflowsRef.current[placeOf()];
+      // A proposal that brings no parameters or comments leaves the tab's alone.
+      const whole = { ...shared, parameters: shared.parameters ?? held?.parameters, comments: shared.comments ?? held?.comments };
+      // The assistant made it: a queue mode does not run it before the person presses Run.
+      noteForeignContent(held, whole);
+      replaceDocument(placeOf(), activeWorkflowId, whole);
+    };
+    if (!collabSessionActive) {
+      replace();
+      return true;
+    }
+    const unit = await import('./applyInRoom').catch((error: unknown) => {
+      logError('assistant.apply', error);
+      toast.error(t('errorBoundary.loadFailedTitle'), { message: t('errorBoundary.loadFailedHint') });
+    });
+    if (!unit) return false;
+    const inRoom = () => activeWorkflowRef.current.id === activeWorkflowId && getDefaultStore().get(collabRoomIdAtom) === activeWorkflowId;
+    return unit.applyInRoom({
+      current: () => (inRoom() ? workflowsRef.current[placeOf()] ?? null : null),
+      update: updater => setWorkflow(placeOf(), updater),
+      replace,
+    }, shared, madeFrom);
+  }, [activeWorkflowId, activeWorkflowRef, collabSessionActive, replaceDocument, setWorkflow, t, workflowsRef]);
 
   return { loadTemplate, importWorkflow, applyWorkflow, openRecent };
 }

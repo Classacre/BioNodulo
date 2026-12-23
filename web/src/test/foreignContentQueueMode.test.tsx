@@ -38,7 +38,7 @@ import { useWorkflow } from '../hooks/workflow/useWorkflow';
 const store = getDefaultStore();
 
 function wf(id: string, name: string, nodes: WorkflowNode[]): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], outputs: {}, parameters: [] };
 }
 const fastqc = (threads = 1): WorkflowNode => ({ id: 'qc', type: 'fastqc', position: [0, 0], params: { threads } });
 const shell = (command: string): WorkflowNode => ({ id: 'cmd', type: 'generic_command', position: [0, 200], params: { command } });
@@ -429,7 +429,7 @@ describe('instant mode', () => {
 describe('the content key a queue mode follows', () => {
   const sub = (innerNodes: WorkflowNode[]): WorkflowNode => ({
     id: 'sub', type: 'subgraph', position: [0, 400],
-    params: { workflow: { nodes: innerNodes, edges: [], groups: [] }, input_ports: [], output_ports: [] },
+    params: { workflow: { nodes: innerNodes, edges: [] }, input_ports: [], output_ports: [] },
   });
 
   it('changes with what a run does, not with values written in another order, notes, frames or places', () => {

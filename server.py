@@ -25,6 +25,7 @@ from starlette.types import Scope
 from bionodulo import __version__
 from bionodulo.api.rate_limits import RateLimitExceeded, SlowAPIMiddleware, limiter
 from bionodulo.api.routes import router
+from bionodulo.api.routes.system_stats import prime_cpu_percent
 from bionodulo.api.ai_routes import ai_router
 from bionodulo.api.gates import (
     EditorLockdownMiddleware,
@@ -37,7 +38,6 @@ from bionodulo.api.gates import (
 )
 from bionodulo.api.log_masking import install_request_log_masking
 from bionodulo.api.settings_routes import settings_router
-from bionodulo.api.system_stats import prime_cpu_percent
 from bionodulo.core.config import (
     CloudSettings,
     Settings,
@@ -47,7 +47,7 @@ from bionodulo.core.config import (
     env_flag,
 )
 from bionodulo.core.events import EventHub
-from bionodulo.core.workspace import ensure_examples_link, resolve_workspace_root
+from bionodulo.core.workspace import resolve_workspace_root
 from bionodulo.execution.headless import build_executor
 from bionodulo.execution.queue import RunQueue
 from bionodulo.execution.run_store import RunStore
@@ -87,6 +87,13 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         if run_queue is not None:
             await run_queue.shutdown()
 
+        cloud_transfers = getattr(app.state, "cloud_transfers", None)
+        if cloud_transfers is not None:
+            try:
+                cloud_transfers.shutdown()
+            except Exception as exc:
+                logger.warning("Error removing prepared archives: %s", exc)
+
         dependency_installer = getattr(app.state, "dependency_installer", None)
         if dependency_installer is not None:
             try:
@@ -94,6 +101,9 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception as exc:
                 logger.warning("Error shutting down dependency installer: %s", exc)
 
+        tunnel_output = getattr(app.state, "collab_tunnel_output", None)
+        if tunnel_output is not None:
+            tunnel_output.cancel()
         tunnel_process = getattr(app.state, "collab_tunnel_process", None)
         if tunnel_process is not None and tunnel_process.returncode is None:
             tunnel_process.terminate()
@@ -229,13 +239,11 @@ def create_app() -> FastAPI:
 
     # In shared-editor mode the process is stateless and may run on a read-only
     # filesystem (AWS Lambda): its workspace is writable scratch under
-    # BIONODULO_ROOT (point it at /tmp), and the examples are not linked in.
+    # BIONODULO_ROOT (point it at /tmp).
     project_dir = Path(__file__).resolve().parent
     workspace_root = resolve_workspace_root(project_dir)
     settings = Settings.from_env(workspace_root)
     settings.ensure_directories()
-    if not editor_mode:
-        ensure_examples_link(workspace_root, project_dir)
 
     # Node registry. In shared-editor mode we load BUILTINS ONLY — never load
     # arbitrary custom node code into the shared multi-tenant process.

@@ -2,9 +2,10 @@
 // Nodes panel, the command palette, Quick Add, a drop on the canvas, a pasted
 // file. It is as wide as its labels need to be read whole (within a limit;
 // the width is stored, so it stays as made until resized), lands at the point
-// asked for (the centre of the visible canvas when none is), moved aside to
-// the nearest free spot so it never covers another node, and it can ask to
-// become the selected node once the canvas shows it.
+// asked for (the centre of the visible canvas when none is) or as near to it
+// as it lies whole in view, clear of the minimap and the zoom buttons, moved
+// aside to the nearest free spot so it never covers another node, and it can
+// ask to become the selected node once the canvas shows it.
 import { useLayoutEffect, type Dispatch, type SetStateAction } from 'react';
 import { atom, getDefaultStore, useAtomValue } from 'jotai';
 import type { Node as RFNode } from '@xyflow/react';
@@ -64,11 +65,8 @@ export function createNodeFromMeta(meta: NodeMetadata, options: CreateNodeOption
     desired = { x: x - size.width / 2, y: y - Math.min(size.height / 2, CENTRE_LIFT) };
   }
   const reader = getCanvasPlacementReader();
-  // A node put where there is room keeps clear of the minimap and the zoom buttons. One asked for at a point (a
-  // drop, Quick Add) only steps aside from other nodes, as a paste does: the person chose the point.
-  const overlays = options.position ? [] : reader?.overlayRects?.();
   const placed = reader
-    ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays })
+    ? findFreePosition(desired, size, reader.occupiedRects(), reader.visibleRect(), { grid: reader.snapGrid(), overlays: reader.overlayRects?.() })
     : { x: Math.round(desired.x), y: Math.round(desired.y) };
   node.position = [placed.x, placed.y];
   if (options.select) requestNodeSelection([node.id]);

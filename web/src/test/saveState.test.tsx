@@ -21,7 +21,7 @@ function node(id: string): WorkflowNode {
 }
 
 function workflow(id: string, nodes: WorkflowNode[]): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name: id, description: '', nodes, edges: [], outputs: {}, parameters: [] };
 }
 
 function seed(ids: string[]) {

@@ -28,7 +28,7 @@ export default addSurfaceStrings({
       parseFormat: 'Could not parse the workflow. Ensure the format is correct.',
       parse: 'Could not parse the workflow.',
       noPngWorkflowTitle: 'No workflow found',
-      noPngWorkflowMessage: 'This PNG does not contain a BioNodulo workflow tEXt chunk. Export with the "PNG / JSON" option to produce one.',
+      noPngWorkflowMessage: 'This picture carries no BioNodulo workflow. Export the workflow as Image to get one that does; a program that saves the picture again can remove it.',
       pngReadFailedTitle: 'PNG read failed',
       pngReadFailedMessage: 'Could not read the workflow PNG. Export the workflow again or import the JSON file instead.',
     },

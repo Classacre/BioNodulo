@@ -63,7 +63,7 @@ export interface EditorShellProps {
   /** What the rail panels show and act on: the open workflow and the catalogue, too, for the assistant and the inspector. */
   panelHost: PanelHostContext;
   /** What the AI assistant does with a workflow it built. */
-  applyWorkflow: (workflow: Workflow) => void;
+  applyWorkflow: ComponentProps<typeof AIWorkflowModal>['onApplyWorkflow'];
   comments: CommentsHost;
   /**
    * What features outside the chrome put beside it: the collaboration unit, the

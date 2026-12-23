@@ -10,7 +10,9 @@
 //   - the query inside the name;
 //   - (several words) every word found in the node's text, at least one of
 //     them in its name or aliases;
-//   - a fuzzy match on the name, id or aliases, for typos;
+//   - a fuzzy match on the name or id, for typos (an alias is forgiven only a
+//     swap of two neighbouring letters); a typo other than such a swap is found
+//     once the matching library has arrived (fuzzyMatcher.ts);
 //   - the description, category or a tool name holding the whole query, and
 //     last holding each of its words.
 // In a query of several words, "load", "open", "import", "read" and "input"
@@ -43,7 +45,7 @@ export const MATCH_STAGE = {
   substring: 9,
   /** Every word of a multi-word query is in the node's text, and at least one is in its name, id or aliases. */
   allWordsSpread: 10,
-  /** A fuzzy match on the display name, id or aliases, or one of them with two neighbouring letters of the query swapped. */
+  /** A fuzzy match on the display name or id, or the name, id or an alias with two neighbouring letters of the query swapped. */
   fuzzy: 11,
   /** The query is inside the description, the category or a required tool's name. */
   details: 12,
@@ -286,7 +288,7 @@ export function searchNodes(index: NodeIndex, query: string, options: SearchNode
         candidates.push({ entry, stage: MATCH_STAGE.fuzzy, fuzzyScore: inName ? 0 : Number.EPSILON });
       }
     }
-    for (const result of index.fuzzy().search(parsed.text)) {
+    for (const result of index.fuzzy()?.search(parsed.text) ?? []) {
       if (!unmatched.delete(result.item)) continue;
       const fuzzyName = result.matches?.find(match => match.key === 'name')?.indices;
       candidates.push({ entry: result.item, stage: MATCH_STAGE.fuzzy, fuzzyScore: result.score ?? 1, fuzzyName });

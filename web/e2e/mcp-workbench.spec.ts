@@ -95,6 +95,7 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
       if (method === 'GET' && path === '/api/billing/credits') return json({ remaining: 194, monthlyCredits: 200, usedCredits: 6, plan: 'free' });
       if (method === 'POST' && path === '/api/billing/estimate') return json({ allowed: true, vcpu: 1, ramGb: 4, creditPerSecond: 0.00127, creditsPerHour: 4.572, caps: { maxVcpu: 4, maxRamGb: 16, allowsCustom: true } });
       if (method === 'GET' && path === '/api/files') return envelope(cloudFiles);
+      if (method === 'POST' && path === '/api/files/verify') return envelope({ keys: (body.keys as string[]).filter(key => cloudFiles.some(file => file.key === key)) });
       if (method === 'POST' && path === '/api/files/presign') return envelope({ url: 'https://upload.example.org/staged.tsv', key: 'uploads/team-fixture/id__staged.tsv', method: 'PUT' });
       if (method === 'POST' && path === '/api/files/complete') {
         cloudFiles.push({ key: String(body.key), name: 'staged.tsv', size: 13, updatedAt: '2026-10-01T00:00:03Z', url: 'https://outputs.example.org/staged.tsv' });
@@ -172,7 +173,8 @@ test('MCP loads the full App shell through the host bridge without direct APIs o
   await expect(f.app.locator('.bottom-console')).toBeVisible();
   await expect(f.app.locator('.mcp-workbench')).toHaveCount(0);
   expect(f.calls[0]?.name).toBe('get_account_info');
-  expect(f.requests).toContainEqual(expect.objectContaining({ surface: 'website', path: '/api/me', method: 'GET' }));
+  // The person comes from get_account_info: the host's verified account is not read again through /api/me.
+  expect(f.requests.filter(r => r.path === '/api/me')).toEqual([]);
   expect(f.requests).toContainEqual(expect.objectContaining({ surface: 'editor', path: '/api/object_info', method: 'GET' }));
   expect(f.requests).toContainEqual(expect.objectContaining({ surface: 'website', path: '/api/workflows', method: 'GET' }));
   expect(f.browserApi).toEqual([]);
@@ -368,6 +370,9 @@ test('run review requires explicit paid confirmation before submitting through M
     workflowId, confirmCreditUse: true, expectedWorkflowUpdatedAt: f.row().updatedAt,
     inputs: { artifacts: { 'uploads/team-fixture/id__counts.tsv': { uploadKey: 'uploads/team-fixture/id__counts.tsv', kind: 'file' } } },
   });
+  // The run's input is checked by key through the host, not looked for in the file listing.
+  expect(f.requests.filter(r => r.path === '/api/files/verify')).toEqual([expect.objectContaining({ surface: 'website', method: 'POST', body: { keys: ['uploads/team-fixture/id__counts.tsv'] } })]);
+  expect(f.requests.filter(r => r.path === '/api/files' && r.method === 'GET')).toEqual([]);
   await expect.poll(() => f.requests.filter(r => r.path.startsWith('/api/runs/55555555-5555-4555-8555-555555555555?logsFrom=')).length, { timeout: 16_000 }).toBeGreaterThanOrEqual(2);
   // Neither the Runs panel nor the console opens by itself on a run.
   await expect(f.app.locator('.bottom-console')).toHaveCount(0);

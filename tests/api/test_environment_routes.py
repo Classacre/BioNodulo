@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from bionodulo.api import routes
+from bionodulo.api.routes import workflow
 from bionodulo.environments import store
 from bionodulo.environments.lockfiles import materialize_committed_environment, set_lock_cache
 from bionodulo.environments.plan import WorkflowEnvironmentPlan, get_environment_plan_id
@@ -99,12 +99,12 @@ def test_readiness_finds_the_lock_without_a_temporary_copy(monkeypatch: pytest.M
     monkeypatch.delenv("ENV_LOCK_CACHE_BUCKET", raising=False)
     set_lock_cache(None)
 
-    readiness = routes._environment_readiness({"nodes": [{"id": "n", "type": "tool"}], "edges": []}, Registry())
+    readiness = workflow._environment_readiness({"nodes": [{"id": "n", "type": "tool"}], "edges": []}, Registry())
 
     assert readiness == {"id": get_environment_plan_id(SAMTOOLS), "packages": ["samtools"], "lock_available": True}
 
     Node.REQUIRED_CONDA_PACKAGES = ["definitely-not-a-real-package-xyz"]
-    missing = routes._environment_readiness({"nodes": [{"id": "n", "type": "tool"}], "edges": []}, Registry())
+    missing = workflow._environment_readiness({"nodes": [{"id": "n", "type": "tool"}], "edges": []}, Registry())
 
     assert missing["lock_available"] is False
     assert missing["manifest"].startswith("[workspace]")

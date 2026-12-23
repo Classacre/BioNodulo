@@ -298,3 +298,22 @@ def test_workflow_snapshot_publish_contract_replaces_flat_crdt_maps() -> None:
     assert "n1" not in snapshot["nodes"]
     assert snapshot["nodes"]["n2"]["type"] == "input_vcf"
     assert snapshot["edges"] == {}
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(" true ", True), ("ON", True), ("0", False), ("", False)])
+def test_collaboration_switches_read_their_environment_like_every_flag(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: bool,
+) -> None:
+    from starlette.requests import Request
+
+    from bionodulo.api.auth_routes import _anonymous_token_allowed
+    from bionodulo.api.collab_dependencies import open_collab_rooms_enabled
+
+    monkeypatch.setenv("BIONODULO_COLLAB_OPEN_ROOMS", raw)
+    monkeypatch.setenv("BIONODULO_ALLOW_ANONYMOUS_COLLAB", raw)
+    # Editor mode, where only the opt-in lets anyone mint an anonymous token.
+    app = SimpleNamespace(state=SimpleNamespace(cloud_settings=SimpleNamespace(editor_mode=True)))
+    request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b"", "app": app})
+
+    assert open_collab_rooms_enabled(request) is expected
+    assert _anonymous_token_allowed(request) is expected

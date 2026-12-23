@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
-use tauri::{App, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_window_state::{StateFlags, WindowExt};
 
 pub const LABEL: &str = "main";
@@ -66,6 +66,12 @@ pub fn close_needs_flush(already_flushed: bool, page_url: Option<&str>, backend_
     }
 }
 
+/// Whether the page has anything to save before the backend goes away: only
+/// the editor, served by the backend, has.
+pub fn page_needs_save(page_url: Option<&str>, backend_origin: Option<&str>) -> bool {
+    close_needs_flush(false, page_url, backend_origin)
+}
+
 pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
     let browser = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(page.into()))
@@ -75,6 +81,11 @@ pub fn build(app: &App, page: &str) -> tauri::Result<WebviewWindow> {
         // Shown once the first page has painted, on the pages' own colour.
         .visible(false)
         .background_color(BACKGROUND)
+        // Drags are the page's: it opens a workflow file dropped on the canvas
+        // and refuses any other place. Tauri's own handler would take every
+        // drag of the window instead, and on Windows also those inside the
+        // page: a node, a file of the Files panel, a tab.
+        .disable_drag_drop_handler()
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 reveal(&window);
@@ -128,9 +139,30 @@ pub fn reveal(window: &WebviewWindow) {
     let _ = window.show();
 }
 
-/// Let the editor send what it has not saved yet, then close for real. The
-/// wait is bounded: a hung page must not keep the window open.
+/// Let the editor send what it has not saved yet, then close for real.
 fn flush_then_close(window: WebviewWindow) {
+    tauri::async_runtime::spawn(async move {
+        let_page_save(&window).await;
+        let _ = window.close();
+    });
+}
+
+/// Give the editor in the main window the same save as closing it, while its
+/// backend still runs: an update stops the backend and ends the app without
+/// the page ever going away on its own. Returns at once for any other page.
+pub async fn let_editor_save(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let page = window.url().ok().map(|u| u.to_string());
+    if page_needs_save(page.as_deref(), crate::backend_origin_opt().as_deref()) {
+        let_page_save(&window).await;
+    }
+}
+
+/// Raise the page-exit handlers and give their requests time to leave. The
+/// wait is bounded: a hung page must not hold up a close or an update.
+async fn let_page_save(window: &WebviewWindow) {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let tx = Mutex::new(Some(tx));
     let evaluated = window.eval_with_callback(FLUSH_PAGE_SCRIPT, move |_| {
@@ -138,13 +170,10 @@ fn flush_then_close(window: WebviewWindow) {
             let _ = tx.send(());
         }
     });
-    tauri::async_runtime::spawn(async move {
-        if evaluated.is_ok() {
-            let _ = tokio::time::timeout(FLUSH_EVAL_WAIT, rx).await;
-            tokio::time::sleep(FLUSH_SEND_WAIT).await;
-        }
-        let _ = window.close();
-    });
+    if evaluated.is_ok() {
+        let _ = tokio::time::timeout(FLUSH_EVAL_WAIT, rx).await;
+        tokio::time::sleep(FLUSH_SEND_WAIT).await;
+    }
 }
 
 /// What the window-state plugin saves for every window. Hide-until-loaded
@@ -188,6 +217,18 @@ mod tests {
         assert!(!close_needs_flush(false, Some("http://127.0.0.1:9999/"), origin));
         assert!(!close_needs_flush(false, Some("http://127.0.0.1:8188/"), None));
         assert!(!close_needs_flush(false, None, origin));
+    }
+
+    #[test]
+    fn only_the_editor_is_asked_to_save_before_an_update() {
+        let origin = Some("http://127.0.0.1:8188");
+        assert!(page_needs_save(Some("http://127.0.0.1:8188/?tab=1"), origin));
+        assert!(page_needs_save(Some("http://127.0.0.1:8188/"), origin));
+        assert!(!page_needs_save(Some("http://tauri.localhost/loading.html"), origin));
+        assert!(!page_needs_save(Some("tauri://localhost/error.html"), origin));
+        assert!(!page_needs_save(Some("http://127.0.0.1:9999/"), origin));
+        assert!(!page_needs_save(Some("http://127.0.0.1:8188/"), None));
+        assert!(!page_needs_save(None, origin));
     }
 
     #[test]

@@ -88,6 +88,18 @@ def test_the_release_is_a_draft_until_one_publisher_promotes_it() -> None:
     assert RELEASE["jobs"]["publish-updater"]["needs"] == "build"
 
 
+def test_the_release_is_named_by_its_version_and_carries_its_notes() -> None:
+    # The tag already says "desktop"; naming the release by it said so twice.
+    tauri = _step(RELEASE["jobs"]["build"], uses="tauri-apps/tauri-action")
+    assert tauri["with"]["releaseName"] == "BioNodulo Desktop __VERSION__"
+    assert tauri["with"]["releaseBody"] == "${{ needs.build-web.outputs.release_notes }}"
+    web = RELEASE["jobs"]["build-web"]
+    assert web["outputs"]["release_notes"] == "${{ steps.notes.outputs.notes }}"
+    notes = _step(web, step_id="notes")
+    assert notes["run"] == 'node desktop/scripts/release-notes.mjs --tag "$RELEASE_TAG"'
+    assert notes["env"]["RELEASE_TAG"] == tauri["with"]["tagName"]
+
+
 def test_it_ships_the_editor_build_the_tests_checked() -> None:
     """One editor build per run, and no two artifacts of the same name in it."""
     upload = _step(CI["jobs"]["frontend"], uses="actions/upload-artifact")

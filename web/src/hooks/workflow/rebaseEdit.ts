@@ -7,7 +7,7 @@
 import type { Workflow, WorkflowEdge } from '../../types';
 
 /** How the entries of a tab's list are told apart: by id, a link without one by its endpoints. */
-function keyOfEntry(item: unknown): string {
+export function keyOfEntry(item: unknown): string {
   const entry = item as Partial<WorkflowEdge> | null;
   if (typeof entry?.id === 'string' && entry.id) return entry.id;
   const from = entry?.from;
@@ -57,7 +57,7 @@ export function rebaseList<T>(edited: readonly T[], base: readonly T[], now: rea
   return out;
 }
 
-const LIST_FIELDS = ['nodes', 'edges', 'groups', 'comments'] as const;
+const LIST_FIELDS = ['nodes', 'edges', 'comments'] as const;
 
 /**
  * The part of `edit` (made from `base`) that changes `now`: its lists are

@@ -33,7 +33,7 @@ const objectInfo: ObjectInfo = {
 
 const inner = { nodes: [{ id: 'qc', type: 'fastp', position: [0, 0] as [number, number], params: { adapter: 'A' } }], edges: [] };
 const workflow: Workflow = {
-  id: 'wf-test', version: '2.0', app: 'bionodulo', name: 'QC', description: '', groups: [], outputs: {},
+  id: 'wf-test', version: '2.0', app: 'bionodulo', name: 'QC', description: '', outputs: {},
   nodes: [
     { id: 'src', type: 'reader', position: [0, 0], params: {} },
     { id: 'trim', type: 'fastp', position: [300, 0], params: {}, ui: { title: 'Trim reads with a long title that has to wrap inside the panel' } },

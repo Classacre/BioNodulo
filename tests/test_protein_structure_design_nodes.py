@@ -5,17 +5,12 @@ from pathlib import Path
 import pytest
 
 from bionodulo.environments.plan import workflow_to_environment_plan
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _registry() -> NodeRegistry:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    return registry
+from tests.support.builtin_registry import shared_builtin_registry
+from tests.support.paths import posix
 
 
 def _node_class(node_id: str) -> type:
-    node_class = _registry().get(node_id)
+    node_class = shared_builtin_registry().get(node_id)
     assert node_class is not None, f"{node_id} is not registered"
     return node_class
 
@@ -49,7 +44,7 @@ def _attested_bundle_digest(node_class: type, *, mode: str = "vanilla"):
 
 
 def test_structure_design_wave_resolves_to_focused_modules() -> None:
-    registry = _registry()
+    registry = shared_builtin_registry()
     expected_modules = {
         "colabfold_batch": "bionodulo.nodes.builtin.protein_structure_design_family.colabfold_batch",
         "esmfold_predict": "bionodulo.nodes.builtin.protein_structure_design_family.esmfold_predict",
@@ -99,7 +94,7 @@ def test_colabfold_renders_acknowledged_prediction_command() -> None:
             "output": "/tmp/run/colabfold_batch",
         }
     )
-    assert command == [
+    assert posix(command) == [
         "colabfold_batch",
         "proteins.fasta",
         "/tmp/run/colabfold_batch/predictions",
@@ -197,7 +192,7 @@ def test_esmfold_uses_python_api_and_records_exact_external_environment() -> Non
     assert node_class.ENVIRONMENT["python"] == "<=3.9"
     assert node_class.ENVIRONMENT["openfold_commit"] == "4b41059694619831a7db195b7e0988fc4ff3a307"
     assert "implicitly" in node_class.ENVIRONMENT["model_weights"]
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "fold", "type": "esmfold_predict"}]}, _registry()).all_packages) == ["python"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "fold", "type": "esmfold_predict"}]}, shared_builtin_registry()).all_packages) == ["python"]
 
 
 def test_esmfold_wrapper_validates_headers_and_exact_pdb_set(tmp_path: Path) -> None:
@@ -378,6 +373,6 @@ def test_proteinmpnn_outputs_and_weight_attestations_are_exact(tmp_path: Path) -
 
 
 def test_proteinmpnn_environment_package_names_remain_canonical() -> None:
-    registry = _registry()
+    registry = shared_builtin_registry()
     workflow = {"nodes": [{"id": "design", "type": "proteinmpnn_design"}]}
     assert list(workflow_to_environment_plan(workflow, registry).all_packages) == ["numpy", "python", "pytorch"]

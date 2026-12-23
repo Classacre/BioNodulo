@@ -18,12 +18,14 @@ import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { deepLinkToJoin, joinFromDeepLink } from '../desktop/deepLinkJoin';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
-import { collabRequestsAtom, collabSessionAtom, dismissCollab, IDLE_COLLAB_SESSION, requestCollab } from '../state/collabSession';
+import {
+  collabRequestsAtom, collabRoom, collabSessionAtom, dismissCollab, IDLE_COLLAB_SESSION, requestCollab,
+} from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import type { Workflow } from '../types';
 import { EditorWithRoom, type Editor } from './helpers/editorWithRoom';
-import { node, syncFrom, tabNodes, workflow } from './helpers/roomHost';
+import { node, roomAnswers, syncFrom, tabNodes, workflow } from './helpers/roomHost';
 import '../i18n';
 
 const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
@@ -131,7 +133,7 @@ function editorWith(open: Workflow[], activeIndex = 0) {
 function roomArrives(content: Workflow) {
   const server = new Y.Doc();
   workflowToDoc(content, server);
-  const doc = (connection.docs as RoomDocs).open(content.id!, () => new Y.Doc());
+  const doc = (connection.docs as RoomDocs).entry(content.id!, () => new Y.Doc()).doc;
   act(() => report({ room: { doc, workflowId: content.id! }, connected: true }));
   syncFrom(server, doc);
   act(() => report({ synced: true }));
@@ -349,6 +351,33 @@ describe('joining a room on the app\'s own backend', () => {
     act(() => { connection.state = connection.closed; requestCollab({ type: 'join', target: ROOM }); });
     await joined();
     expect(tabs(api.current)).toEqual([['mine', 'My analysis', ['m1', 'm2', 'm3']], ['room-1', 'Host workflow', ['h1']]]);
+    view.unmount();
+  });
+
+  it.each([
+    ['an editor, whose edit the room confirmed, goes on in that tab', 'editor', [['room-1', ['h1', 'mine']]]],
+    ['a viewer, whose edit the room refused, keeps it in a tab of their own', 'viewer', [[null, ['h1', 'mine']], ['room-1', []]]],
+  ])('after an edit in the room\'s tab and a second join: %s', async (_case, role, expected) => {
+    backend.join = async () => ({ role });
+    const { api, view } = editorWith([mine()]);
+    act(() => requestCollab({ type: 'join', target: ROOM }));
+    await joined();
+    roomArrives(hostWorkflow());
+    await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual([['h1', {}]]));
+    const edited = [...api.current.activeWorkflow.nodes, node('mine')];
+    act(() => {
+      collabRoom.current?.onNodesChanged(edited);
+      api.current.updateWorkflow(api.current.activeIndex, { nodes: edited });
+    });
+    // The room's server answers a viewer's state requests as well.
+    roomAnswers(connection.docs as RoomDocs, 'room-1');
+    act(() => requestCollab({ type: 'leave' }));
+    await waitFor(() => expect(store.get(collabSessionAtom).status).toBe('idle'));
+
+    act(() => { connection.state = connection.closed; requestCollab({ type: 'join', target: ROOM }); });
+    await joined();
+    const [, ...roomTabs] = api.current.workflows;
+    expect(roomTabs.map(open => [open.id === 'room-1' ? open.id : null, open.nodes.map(item => item.id)])).toEqual(expected);
     view.unmount();
   });
 

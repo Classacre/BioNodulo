@@ -52,14 +52,6 @@ def _chat_error(exc: Exception, api_base: str | None) -> str:
     return f"AI error: {exc}"
 
 
-def _get_registry(request: Request) -> Any:
-    return request.app.state.node_registry
-
-
-def _get_run_queue(request: Request) -> Any:
-    return getattr(request.app.state, "run_queue", None)
-
-
 def _llm_runtime_settings(request: Request, body: AIChatRequest) -> tuple[str, str | None, str | None, str | None, float, int]:
     if app_state(request).cloud_settings.editor_mode:
         # The website supplies the authenticated caller's token separately from
@@ -139,11 +131,11 @@ def _chat_kwargs(request: Request, body: AIChatRequest) -> dict[str, Any]:
         "api_base": api_base,
         "temperature": temperature,
         "max_tokens": max_tokens,
-        "registry": _get_registry(request),
+        "registry": state.registry,
         "settings": state.settings,
         "settings_manager": state.settings_manager,
         "files": [{"name": f.name, "mime_type": f.mime_type, "content": f.content} for f in body.files],
-        "run_queue": _get_run_queue(request),
+        "run_queue": state.run_queue,
     }
 
 

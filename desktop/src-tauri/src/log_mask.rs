@@ -15,8 +15,10 @@ use std::borrow::Cow;
 
 pub const MASK: &str = "***";
 
-/// Query parameters whose value authorises a request.
-const SECRET_QUERY_NAMES: [&str; 8] = [
+/// Query parameters whose value authorises a request: tokens, the parts of a
+/// presigned S3 or Cloud Storage URL that sign it, API keys (`?key=AIza...`)
+/// and the invite token of a `bionodulo://open` link (`i`).
+const SECRET_QUERY_NAMES: [&str; 16] = [
     "token",
     "access_token",
     "refresh_token",
@@ -25,6 +27,14 @@ const SECRET_QUERY_NAMES: [&str; 8] = [
     "password",
     "sig",
     "signature",
+    "x-amz-signature",
+    "x-amz-credential",
+    "x-amz-security-token",
+    "x-goog-signature",
+    "x-goog-credential",
+    "key",
+    "invite",
+    "i",
 ];
 
 /// Words whose value follows them: `password=...`, `"api_key": "..."`,
@@ -63,9 +73,12 @@ pub fn mask_secrets(line: &str) -> Cow<'_, str> {
         return Cow::Borrowed(line);
     }
     let masked = mask_query_values(line);
+    let masked = mask_authorization_values(&masked);
     let masked = mask_bearer_values(&masked);
     let masked = mask_url_user_info(&masked);
+    let masked = mask_conda_token_paths(&masked);
     let masked = mask_curl_passwords(&masked);
+    let masked = mask_netrc_passwords(&masked);
     let masked = mask_keyword_values(&masked);
     if masked == line {
         Cow::Borrowed(line)
@@ -77,8 +90,11 @@ pub fn mask_secrets(line: &str) -> Cow<'_, str> {
 /// Cheap test so the common line is not copied once per rule.
 fn might_hold_a_secret(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    ["token", "code", "sig", "pass", "secret", "bearer", "api", "key", "curl"]
-        .iter()
+    [
+        "token", "code", "sig", "pass", "secret", "bearer", "api", "key", "curl", "authorization", "/t/",
+        "credential", "invite", "?i=", "&i=",
+    ]
+    .iter()
         .any(|word| lower.contains(word))
         || (line.contains("://") && line.contains('@'))
 }
@@ -142,6 +158,58 @@ fn mask_query_values(text: &str) -> String {
 
 fn is_bearer_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
+}
+
+/// `Authorization: Basic dXNlcjpw` -> `Authorization: Basic ***`, for any
+/// scheme (`token ghp_...`, `Digest ...`) or none, also as `Proxy-Authorization`
+/// and in the quoted JSON and Python forms (`"authorization": "Basic ..."`).
+/// The scheme stays readable; a value shorter than [`MIN_BEARER_CHARS`] is
+/// taken for ordinary text, as for a bearer value.
+fn mask_authorization_values(text: &str) -> String {
+    const WORD: &[u8] = b"authorization";
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i + WORD.len() < bytes.len() {
+        let starts_word = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if !starts_word || !bytes[i..i + WORD.len()].eq_ignore_ascii_case(WORD) {
+            i += 1;
+            continue;
+        }
+        let mut p = i + WORD.len();
+        if matches!(bytes.get(p), Some(b'"' | b'\'')) {
+            p += 1;
+        }
+        p = skip_blanks(bytes, p);
+        if !matches!(bytes.get(p), Some(b':' | b'=')) {
+            i += WORD.len();
+            continue;
+        }
+        p = skip_blanks(bytes, p + 1);
+        if matches!(bytes.get(p), Some(b'"' | b'\'')) {
+            p += 1;
+        }
+        // A scheme is a word of letters with the value after a blank;
+        // anything else is the value itself.
+        let mut scheme_end = p;
+        while scheme_end < bytes.len() && bytes[scheme_end].is_ascii_alphabetic() {
+            scheme_end += 1;
+        }
+        let value_start = if scheme_end > p && matches!(bytes.get(scheme_end), Some(b' ' | b'\t')) {
+            skip_blanks(bytes, scheme_end)
+        } else {
+            p
+        };
+        let mut end = value_start;
+        while end < bytes.len() && is_bearer_byte(bytes[end]) {
+            end += 1;
+        }
+        if end - value_start >= MIN_BEARER_CHARS {
+            ranges.push((value_start, end));
+        }
+        i = end.max(i + WORD.len());
+    }
+    replace_ranges(text, &ranges)
 }
 
 /// `Authorization: Bearer abc.def` -> `Authorization: Bearer ***`.
@@ -210,6 +278,94 @@ fn skip_blanks(bytes: &[u8], mut p: usize) -> usize {
         p += 1;
     }
     p
+}
+
+/// A segment that holds a token rather than a name is at least this long.
+const MIN_PATH_TOKEN_CHARS: usize = 8;
+
+/// `https://conda.anaconda.org/t/<token>/private/...` ->
+/// `https://conda.anaconda.org/t/***/private/...`: anaconda.org and its
+/// mirrors put the token of a private channel in the path, after `/t/`.
+/// Only inside a URL, and only for a segment that a `/` ends.
+fn mask_conda_token_paths(text: &str) -> String {
+    const MARK: &[u8] = b"://";
+    const TOKEN_DIR: &[u8] = b"/t/";
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i + MARK.len() <= bytes.len() {
+        if &bytes[i..i + MARK.len()] != MARK {
+            i += 1;
+            continue;
+        }
+        let mut p = i + MARK.len();
+        while p < bytes.len() && !bytes[p].is_ascii_whitespace() {
+            if bytes[p..].starts_with(TOKEN_DIR) {
+                let start = p + TOKEN_DIR.len();
+                let mut end = start;
+                while end < bytes.len() && is_name_byte(bytes[end]) {
+                    end += 1;
+                }
+                if end - start >= MIN_PATH_TOKEN_CHARS && bytes.get(end) == Some(&b'/') {
+                    ranges.push((start, end));
+                }
+                p = end.max(p + 1);
+            } else {
+                p += 1;
+            }
+        }
+        i = p.max(i + 1);
+    }
+    replace_ranges(text, &ranges)
+}
+
+/// `machine host login u password hunter2` -> `... password ***`: the netrc
+/// form, where the value follows the word after a blank. Only on a line that
+/// reads as netrc (`machine` or `default` before the word, or `login <user>`
+/// right before it), so prose such as "wrong password for user" stays.
+fn mask_netrc_passwords(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        netrc_password_ranges(bytes, line_start, line_start + line.len(), &mut ranges);
+        line_start += line.len();
+    }
+    replace_ranges(text, &ranges)
+}
+
+/// The netrc passwords between `from` and `to`, added to `ranges`.
+fn netrc_password_ranges(bytes: &[u8], from: usize, to: usize, ranges: &mut Vec<(usize, usize)>) {
+    let word = |(start, end): (usize, usize), name: &str| bytes[start..end].eq_ignore_ascii_case(name.as_bytes());
+    let mut netrc = false;
+    let mut before: [Option<(usize, usize)>; 2] = [None, None];
+    let mut expects_password = false;
+    let mut p = from;
+    while p < to {
+        while p < to && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        let start = p;
+        while p < to && !bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if start == p {
+            break;
+        }
+        let token = (start, p);
+        if expects_password {
+            expects_password = false;
+            if bytes[start..p].iter().any(u8::is_ascii_alphanumeric) {
+                ranges.push(token);
+            }
+        } else if word(token, "machine") || word(token, "default") {
+            netrc = true;
+        } else if word(token, "password") || word(token, "passwd") {
+            let after_login = before[0].is_some_and(|t| word(t, "login")) && before[1].is_some();
+            expects_password = netrc || after_login;
+        }
+        before = [before[1], Some(token)];
+    }
 }
 
 /// Where the value of curl's user flag starting at `i` begins: `-u`, a group
@@ -538,9 +694,132 @@ mod tests {
             "DB_PASSWORD=tiger123 and api_key=\"x1\"",
             "pip install --index-url https://deploy:hunter2@pypi.example.org/simple x",
             "curl -u alice:s3cret https://host/x",
+            "> Authorization: Basic dXNlcjpwYXNzd29yZA==",
+            "curl -H \"Authorization: token ghp_abcdefghijklmnopqrstuvwxyz0123\" https://api.github.com",
+            "{\"authorization\": \"Basic dXNlcjpwYXNzd29yZA==\"}",
+            "GET https://b.s3.amazonaws.com/k?X-Amz-Credential=AKIA%2F1&X-Amz-Signature=deadbeef&key=AIza1",
+            "https://conda.anaconda.org/t/ab-12345678-abcd-efgh/private/linux-64/repodata.json",
+            "machine example.org login u password hunter2",
+            "bionodulo://open?invite=tok123456&i=tok123456",
         ] {
             let once = masked(line);
             assert_eq!(masked(&once), once);
+        }
+    }
+
+    #[test]
+    fn every_authorization_value_is_masked_and_its_scheme_stays() {
+        for (line, expected) in [
+            ("> Authorization: Basic dXNlcjpwYXNzd29yZA==", "> Authorization: Basic ***"),
+            (
+                "curl -H \"Authorization: token ghp_abcdefghijklmnopqrstuvwxyz0123\" https://api.github.com",
+                "curl -H \"Authorization: token ***\" https://api.github.com",
+            ),
+            ("Authorization: abcdefghijklmnop", "Authorization: ***"),
+            ("Proxy-Authorization: Basic dXNlcjpwYXNzd29yZA==", "Proxy-Authorization: Basic ***"),
+            (
+                "{\"authorization\": \"Basic dXNlcjpwYXNzd29yZA==\", \"n\": 1}",
+                "{\"authorization\": \"Basic ***\", \"n\": 1}",
+            ),
+            ("{'Authorization': 'Bearer abcdefghijkl'}", "{'Authorization': 'Bearer ***'}"),
+            ("authorization=Digest abcdefgh12345678", "authorization=Digest ***"),
+        ] {
+            assert_eq!(masked(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn signed_url_and_key_parameters_are_masked() {
+        for (line, expected) in [
+            (
+                "GET https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLE%2F20261218&X-Amz-Signature=deadbeefcafe0123456789",
+                "GET https://b.s3.amazonaws.com/k?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=***&X-Amz-Signature=***",
+            ),
+            (
+                "GET https://b.s3.amazonaws.com/k?X-Amz-Security-Token=FQoGZXIvYXdzEXAMPLE&X-Amz-Signature=deadbeef",
+                "GET https://b.s3.amazonaws.com/k?X-Amz-Security-Token=***&X-Amz-Signature=***",
+            ),
+            (
+                "GET https://storage.googleapis.com/b/o?X-Goog-Signature=0123456789abcdef",
+                "GET https://storage.googleapis.com/b/o?X-Goog-Signature=***",
+            ),
+            (
+                "GET https://maps.googleapis.com/x?key=AIzaSyEXAMPLEEXAMPLE",
+                "GET https://maps.googleapis.com/x?key=***",
+            ),
+            ("bionodulo://open?h=x&w=wf1&i=invite-secret-token", "bionodulo://open?h=x&w=wf1&i=***"),
+        ] {
+            assert_eq!(masked(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_secret_alone_on_its_line_is_still_found() {
+        // Each of these holds none of the words the cheap first test knew
+        // before; it must still let the line through to the rules.
+        for (line, expected) in [
+            ("Proxy-Authorization: abcdefghijklmnop", "Proxy-Authorization: ***"),
+            (
+                "GET https://storage.googleapis.com/b/o?X-Goog-Credential=svc%40p.iam.gserviceaccount.com%2F20261218",
+                "GET https://storage.googleapis.com/b/o?X-Goog-Credential=***",
+            ),
+            ("GET /join?invite=tok123456", "GET /join?invite=***"),
+            ("GET /join?i=tok123456", "GET /join?i=***"),
+            ("GET /join?w=1&i=tok123456", "GET /join?w=1&i=***"),
+            (
+                "Fetching https://conda.anaconda.org/t/ab-12345678-abcd-efgh/private/linux-64/repodata.json",
+                "Fetching https://conda.anaconda.org/t/***/private/linux-64/repodata.json",
+            ),
+        ] {
+            assert_eq!(masked(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_token_in_a_conda_channel_path_is_masked() {
+        for (line, expected) in [
+            (
+                "https://conda.anaconda.org/t/ab-12345678-abcd-efgh/private/linux-64/repodata.json",
+                "https://conda.anaconda.org/t/***/private/linux-64/repodata.json",
+            ),
+            (
+                "channels: https://repo.example.org/t/tk-0123456789/bio https://x.org/t/tk-abcdefgh/c",
+                "channels: https://repo.example.org/t/***/bio https://x.org/t/***/c",
+            ),
+        ] {
+            assert_eq!(masked(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_netrc_password_is_masked() {
+        for (line, expected) in [
+            ("machine example.org login u password hunter2", "machine example.org login u password ***"),
+            ("default login anonymous password me@example.org", "default login anonymous password ***"),
+            ("login u passwd hunter2", "login u passwd ***"),
+            ("machine h password p4ss login u", "machine h password *** login u"),
+        ] {
+            assert_eq!(masked(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn words_near_a_credential_form_are_not_masked() {
+        for line in [
+            "Authorization required",
+            "Authorization: Bearer abc",
+            "Authorization: Bearer",
+            "Wrong password for user alice",
+            "password prompt",
+            "login failed: wrong password for user alice",
+            "keyboard=1",
+            "GET /api/files?keys=3&page=2",
+            "see docs/t/x",
+            "see docs/t/abcdefghijk/x",
+            "https://example.org/t/short/x",
+            "https://example.org/t/abcdefghijk",
+        ] {
+            assert!(matches!(mask_secrets(line), Cow::Borrowed(_)), "{line} -> {}", masked(line));
         }
     }
 

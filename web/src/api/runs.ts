@@ -41,6 +41,8 @@ export interface CloudRunHost {
   ensureOwner(): void;
   /** Stores the definition, unless its row already holds it, and resolves to the cloud workflow to run. */
   persist(wf: Workflow): Promise<CloudRunTarget>;
+  /** The key of what to say when the stored workflow was deleted; by default that the tab lost its cloud copy. */
+  deletedMessageKey?: string;
   /**
    * The run was refused because the row is no longer at the revision named.
    * Resolves to a revision at which the row holds this definition (the row's
@@ -116,7 +118,7 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
   const request = (revision?: string) => requestCloudRun(
     target.id, options?.compute, options?.inputs, options?.parameters, revision).catch((err: unknown) => {
     if (err instanceof CloudRunSubmissionError && err.status === 404 && !err.outcomeUnknown) {
-      throw new CloudRunSubmissionError(i18n.t('cloudSave.runDeletedMessage'), false, err.workflowId, 404);
+      throw new CloudRunSubmissionError(i18n.t(host.deletedMessageKey ?? 'cloudSave.runDeletedMessage'), false, err.workflowId, 404);
     }
     throw err;
   });

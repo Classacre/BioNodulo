@@ -10,8 +10,10 @@ The resource sets `<html data-mcp-app="true">` (development also accepts
 `?mcp_app=1`). Only this page loads the MCP Apps SDK: `host.ts` is imported by
 `index.tsx` alone, and the editor imports the plain helpers from `hostUtils.ts`.
 `index.tsx` connects the MCP Apps SDK 1.7.5 host, verifies the
-account and team, seeds editor mode, then imports the full App. This skips
-local backend sockets, Clerk browser authentication and local room bootstrap.
+account and team, seeds editor mode, then imports the full App. The editor
+takes the person from that verified account (by its Clerk id) and does not read
+`/api/me` again. This skips local backend sockets, Clerk browser authentication
+and local room bootstrap.
 
 The existing typed editor and website API clients use `cloud_editor_request`:
 `{surface, path, method, body?, team_id?}` returns `{status, body, content_type}`.
@@ -28,8 +30,10 @@ presigned URL whose exact origin is enabled by the resource. The presign and the
 confirmation go through `cloud_editor_request` like every other website call
 (`POST /api/files/presign`, `POST /api/files/complete`); the confirmation must
 verify the bytes before a key becomes ready. Dragging a verified upload to
-the canvas creates the usual input-file node. Cloud runs bind uploaded keys from
-the selected team's file listing; local filesystem staging is desktop-only.
+the canvas creates the usual input-file node. Cloud runs check the uploaded keys
+they name with the website (`POST /api/files/verify`), not against the file
+listing, which holds at most 2,000 files; local filesystem staging is
+desktop-only.
 
 Tabs live in the workflow hook (`hooks/workflow/useWorkflow.ts`); undo, unsaved
 state and save status in `features/workflow/documents.ts`; cloud saves and

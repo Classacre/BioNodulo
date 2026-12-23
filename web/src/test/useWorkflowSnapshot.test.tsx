@@ -14,7 +14,7 @@ import { resolveBrowserStorageScope } from '../utils/browserStorageScope';
 function workflow(id: string, name: string, nodeCount = 1): Workflow {
   return { id, version: '2.0', app: 'bionodulo', name, description: '',
     nodes: Array.from({ length: nodeCount }, (_, index) => ({ id: `n${index}`, type: 'string', position: [0, 0] as [number, number], params: {} })),
-    edges: [], groups: [], outputs: {}, parameters: [] };
+    edges: [], outputs: {}, parameters: [] };
 }
 
 const scopeA = resolveBrowserStorageScope({ editorMode: true, user: { id: 'a' }, team: { id: 'a' } });

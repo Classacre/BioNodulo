@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord } from '../types';
 import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../state/notifications';
 import { getDefaultStore } from 'jotai';
+import { ApiError } from '../api/client';
 import { CANCELLED_RUNS_TOAST_ID, runFeedback, runToastId } from '../features/runFeedback/runFeedback';
 import { isOwnRunId, ownRunIdsAtom } from '../features/runs/runOwnership';
 import { getRuns, setRuns } from '../state/runs';
@@ -99,6 +100,39 @@ describe('startup queue and history', () => {
     // Retried here, so Stop and the run messages treat it as own, whoever ran the first one.
     expect(isOwnRunId('again')).toBe(true);
     expect(runFeedback.phaseOf('again')).toBe('queued');
+  });
+
+  it('says why the engine refused a retry: its message and the first three errors', async () => {
+    const errors = ['Edge from a', 'Edge into b', 'Node c missing', 'Node d missing'];
+    mocks.apiPost.mockRejectedValue(new ApiError('HTTP 422 Unprocessable Entity', 422, 'Unprocessable Entity', {
+      detail: { message: 'The workflow is not valid: fix these before running it', errors, node_errors: {}, graph_errors: [] },
+    }));
+    const retry = createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() });
+
+    expect(await retry(run({ run_id: 'stored', status: 'error' }))).toBeUndefined();
+
+    expect(toastSpies.error).toHaveBeenCalledExactlyOnceWith('Could not retry run', {
+      message: 'The workflow is not valid: fix these before running it: Edge from a; Edge into b; Node c missing',
+    });
+    expect(getRuns()).toEqual([]);
+  });
+
+  it('shows any other failed retry as its own text', async () => {
+    mocks.apiPost.mockRejectedValue(new ApiError('HTTP 404 Not Found', 404, 'Not Found', { detail: "Run 'gone' not found" }));
+    await createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() })(run({ run_id: 'gone' }));
+    expect(toastSpies.error).toHaveBeenCalledExactlyOnceWith('Could not retry run', { message: 'HTTP 404 Not Found' });
+  });
+
+  it('says that a retry failed when the engine does not answer, without the file that reads refusals', async () => {
+    // That file comes from the same engine, so it cannot be loaded either.
+    vi.doMock('../features/runs/runRefusal', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+    try {
+      mocks.apiPost.mockRejectedValue(new TypeError('Failed to fetch'));
+      expect(await createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() })(run())).toBeUndefined();
+      expect(toastSpies.error).toHaveBeenCalledExactlyOnceWith('Could not retry run', { message: 'Failed to fetch' });
+    } finally {
+      vi.doUnmock('../features/runs/runRefusal');
+    }
   });
 
   it('drops a payload that fails validation instead of mapping it', () => {
@@ -200,10 +234,14 @@ describe('cancelling several runs at once', () => {
 
 describe('queue and history actions', () => {
   it('use the /api paths of the engine', async () => {
-    const runs = [run({ run_id: 'first' }), run({ run_id: 'second' })];
+    // The list is newest first, so the last one starts first.
+    const runs = [run({ run_id: 'third' }), run({ run_id: 'second' }), run({ run_id: 'first' })];
+    let listed = runs;
     mocks.apiPost.mockResolvedValue({});
     mocks.apiDelete.mockResolvedValue({});
-    await createMoveRunHandler({ getRuns: () => runs, setRuns: vi.fn() })(runs[1], 'up');
+    await createMoveRunHandler({ getRuns: () => runs, setRuns: update => { listed = update(listed); } })(runs[1], 'up');
+    expect(listed.map(item => item.run_id)).toEqual(['third', 'first', 'second']);
+    await createMoveRunHandler({ getRuns: () => runs, setRuns: vi.fn() })(runs[0], 'down');
     await createClearHistoryHandler({ setRuns: vi.fn() })();
     await createDeleteHistoryEntryHandler({ setRuns: vi.fn() })(run({ run_id: 'a/b' }));
     expect(mocks.apiPost.mock.calls).toEqual([
@@ -259,7 +297,7 @@ describe('queue and history action failures', () => {
       pollCloudRun: vi.fn(), addWorkflow: vi.fn(), editorMode: false, canvasRef: { current: null } })(run())],
     ['app.run.retry', () => createRetryRunHandler({ openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn() })(run())],
     ['app.queue.reorder', () => createMoveRunHandler({ setRuns: vi.fn(),
-      getRuns: () => [run({ run_id: 'first' }), run({ run_id: 'run' })] })(run(), 'up')],
+      getRuns: () => [run({ run_id: 'run' }), run({ run_id: 'first' })] })(run(), 'up')],
     ['app.queue.clear', () => createClearQueueHandler({ getRuns: () => [run()], setRuns: vi.fn() })()],
     ['app.history.clear', () => createClearHistoryHandler({ setRuns: vi.fn() })()],
     ['app.history.delete', () => createDeleteHistoryEntryHandler({ setRuns: vi.fn() })(run())],

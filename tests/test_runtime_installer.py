@@ -249,3 +249,26 @@ def test_the_version_is_read_from_pixi_itself(monkeypatch: pytest.MonkeyPatch, t
     monkeypatch.setattr(ri.subprocess, "run", run)
 
     assert ri._ask_version(tmp_path / "pixi") == "0.75.0"
+
+
+def test_pixi_is_asked_its_version_without_the_credentials_of_the_process(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    import subprocess
+
+    environments: list[dict[str, str]] = []
+
+    def run(command, **kwargs):  # noqa: ANN001 - subprocess signature
+        environments.append(kwargs["env"])
+        return subprocess.CompletedProcess(command, 0, stdout="pixi 0.75.0\n", stderr="")
+
+    monkeypatch.setenv("BIONODULO_RUN_TOKEN", "stand-in")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "stand-in")
+    monkeypatch.setenv("BIONODULO_PROBE_SETTING", "kept")
+    monkeypatch.setattr(ri.subprocess, "run", run)
+
+    assert ri._ask_version(tmp_path / "pixi") == "0.75.0"
+    [environment] = environments
+    assert environment["BIONODULO_PROBE_SETTING"] == "kept"
+    assert "BIONODULO_RUN_TOKEN" not in environment
+    assert "AWS_SECRET_ACCESS_KEY" not in environment

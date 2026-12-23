@@ -15,7 +15,7 @@ import json
 import shlex
 import subprocess
 import sys
-import time
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -24,8 +24,10 @@ import pytest
 from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_secret_text
 from bionodulo.execution.errors import looks_like_oom
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
+from bionodulo.execution.posix_shell import posix_shell_program
 from bionodulo.execution.subprocess_runner import CommandExecutionError, display_command
 from bionodulo.nodes.command_node import _shown_shell_command
+from tests.support.timing import assert_scales_linearly
 
 SECRET = "Kq8Wj5x"
 URL = "https://x.org/data.tsv"
@@ -200,7 +202,7 @@ async def test_a_script_run_inside_an_environment_is_shown_whole_where_it_leaves
     starting = next(event["message"] for event in events if event["message"].startswith("[subprocess] Starting:"))
     reason = redact_error_text(f"Execution failed for setup: {raised.value}")
     for text in (starting, str(raised.value), reason):
-        assert f"bash -c {shlex.quote(WRAPPED_SCRIPTS[0])}" in text
+        assert f"{shlex.quote(posix_shell_program())} -c {shlex.quote(WRAPPED_SCRIPTS[0])}" in text
 
 
 def test_a_value_in_a_list_of_pairs_ends_at_the_comma_before_the_next_pair() -> None:
@@ -443,32 +445,41 @@ def test_the_kill_reports_of_bash_and_zsh_are_still_read(stderr: str) -> None:
     assert looks_like_oom(1, stderr)
 
 
-def _best_process_time(mask: Any, value: Any) -> float:
-    def once() -> float:
-        started = time.process_time()
-        mask(value)
-        return time.process_time() - started
-
-    return min(once() for _ in range(3))
+def _repeats(unit: str) -> Callable[[int], str]:
+    return lambda count: unit * count
 
 
-LONG_INPUTS = {
-    "quoted scripts with curl": (redact_error_text, "bash -c 'curl x && pip install -U g:h; curl -u a:b y' " * 3_700),
-    "nested quoted scripts": (redact_error_text, "ssh h \"bash -c 'curl x | y -u a:b'\" " * 6_000),
-    "one quoted word of curls": (redact_error_text, "'" + "curl -u a:b x; " * 13_000 + "'"),
-    "quoted curls with blanks": (redact_error_text, "'curl ' 'a b' " * 14_000),
-    "printed argument lists": (redact_error_text, str(["curl", "-u", "alice:pw", "--token", "t"] * 5_000)),
-    "unclosed printed lists": (redact_error_text, "['a', " * 33_000),
-    "brackets inside printed strings": (redact_error_text, "['[', '[', " * 18_000),
-    "printed strings full of brackets": (redact_error_text, "[\"['a', 'b'\", " * 13_000),
-    "camelCase options": (redact_error_text, "--accessTokenValue x " * 10_000),
-    "pairs with commas": (redact_error_text, "password=a,b,c,d,e,f,g " * 9_000),
-    "launchers": (display_command, ["sudo", "-u", "x", "env", "A=1", "timeout", "5"] * 6_000 + ["mysql", "-px"]),
-    "program arguments": (display_command, ["mysql", *["-pX", "--password", "x"] * 9_000]),
+# Each long input as (mask, builder, count): the builder makes the same input with any number of
+# repeats, so that its cost at the full count can be compared with its cost at an eighth of it.
+LONG_INPUTS: dict[str, tuple[Callable[[Any], object], Callable[[int], Any], int]] = {
+    "quoted scripts with curl": (redact_error_text, _repeats("bash -c 'curl x && pip install -U g:h; curl -u a:b y' "), 3_700),
+    "nested quoted scripts": (redact_error_text, _repeats("ssh h \"bash -c 'curl x | y -u a:b'\" "), 6_000),
+    "one quoted word of curls": (redact_error_text, lambda n: "'" + "curl -u a:b x; " * n + "'", 13_000),
+    "quoted curls with blanks": (redact_error_text, _repeats("'curl ' 'a b' "), 14_000),
+    "printed argument lists": (redact_error_text, lambda n: str(["curl", "-u", "alice:pw", "--token", "t"] * n), 5_000),
+    "unclosed printed lists": (redact_error_text, _repeats("['a', "), 33_000),
+    "brackets inside printed strings": (redact_error_text, _repeats("['[', '[', "), 18_000),
+    "printed strings full of brackets": (redact_error_text, _repeats("[\"['a', 'b'\", "), 13_000),
+    "camelCase options": (redact_error_text, _repeats("--accessTokenValue x "), 10_000),
+    "pairs with commas": (redact_error_text, _repeats("password=a,b,c,d,e,f,g "), 9_000),
+    "flags of curl inside each other": (redact_error_text, lambda n: "curl x; -u a:\\" + "\\ -ua:" * n, 27_000),
+    "quoted users without a colon": (redact_error_text, lambda n: "curl x" + " -u '\\'\\''" * n, 17_000),
+    "users in escaped quotes without a colon": (redact_error_text, lambda n: "curl x" + ' -u \\"a' * n, 22_000),
+    "blanks behind a printed list": (redact_error_text, lambda n: '["a"' + " " * n + ";", 150_000),
+    "backslashes behind a name": (redact_error_text, lambda n: "password" + "\\" * n, 150_000),
+    "parameters of a header": (redact_error_text, lambda n: "Authorization: Digest " + 'a="b", ' * n, 22_000),
+    "parts of a header's name": (redact_error_text, lambda n: "a-" * n + "Authorization", 75_000),
+    "at signs": (redact_error_text, lambda n: "https://" + "a@" * n, 75_000),
+    "one long quoted script": (redact_error_text, lambda n: "'" + "mysql -pa; " * n + "'", 14_000),
+    "launchers": (display_command, lambda n: ["sudo", "-u", "x", "env", "A=1", "timeout", "5"] * n + ["mysql", "-px"], 6_000),
+    "program arguments": (display_command, lambda n: ["mysql", *["-pX", "--password", "x"] * n], 9_000),
 }
 
 
-@pytest.mark.parametrize(("mask", "value"), LONG_INPUTS.values(), ids=LONG_INPUTS.keys())
-def test_masking_the_new_forms_stays_fast(mask: Any, value: Any) -> None:
+@pytest.mark.parametrize(("mask", "input_of", "count"), LONG_INPUTS.values(), ids=LONG_INPUTS.keys())
+def test_masking_the_new_forms_stays_fast(
+    mask: Callable[[Any], object], input_of: Callable[[int], Any], count: int
+) -> None:
+    value = input_of(count)
     assert len(value if isinstance(value, str) else " ".join(value)) >= 150_000
-    assert _best_process_time(mask, value) < 0.5
+    assert_scales_linearly(mask, input_of, large=count)

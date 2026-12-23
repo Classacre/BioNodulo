@@ -16,15 +16,12 @@ declared constraint can never be silently ignored.
 from __future__ import annotations
 
 from bionodulo.environments.constants import PACKAGE_MIN_VERSIONS
-from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import shared_builtin_registry
 
 
 def test_every_node_constrained_package_is_pinned_for_the_solver() -> None:
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-
     unpinned: dict[str, list[str]] = {}
-    for node_id, node_class in registry._nodes.items():
+    for node_id, node_class in shared_builtin_registry().all().items():
         constraints = getattr(node_class, "CONDA_PACKAGE_CONSTRAINTS", None)
         if not isinstance(constraints, dict):
             continue

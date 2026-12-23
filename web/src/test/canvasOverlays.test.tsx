@@ -7,9 +7,8 @@ import { getDefaultStore } from 'jotai';
 import { createRef, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { useCanvasOverlays } from '../components/canvas/hooks/useCanvasOverlays';
-import {
-  canvasChrome, canvasOverlaysAtom, islandYields, MINIMAP_MARGIN, minimapBox, minimapPlace,
-} from '../features/layout/canvasOverlays';
+import { canvasChrome, canvasOverlaysAtom } from '../features/layout/canvasOverlays';
+import { MINIMAP_MARGIN, minimapBox, minimapPlace } from '../features/layout/canvasOverlayRule';
 import { openRightDock } from '../features/layout/layoutActions';
 import { useShellLayout } from '../features/layout/useShellLayout';
 import type { Box } from '../utils/cameraPolicy';
@@ -19,7 +18,7 @@ const box = (x: number, y: number, width = 220, height = 120): Box => ({ x, y, w
 
 afterEach(() => {
   cleanup();
-  store.set(canvasOverlaysAtom, { minimap: 'bottom', islandYields: false });
+  store.set(canvasOverlaysAtom, { minimap: 'bottom', islandYields: false, islandShift: 0 });
 });
 
 describe('the chrome a canvas of a size shows', () => {
@@ -60,27 +59,15 @@ describe('where the minimap goes', () => {
 
   it('keeps off every node after the canvas changed under it, and only then', () => {
     const under = box(bottom.x + 20, bottom.y - 40);
-    expect(minimapPlace({ ...canvas, focus: [], nodes: [under], keepOffNodes: false }), 'a node the person moved there').toBe('bottom');
+    // At rest a free corner wins: a node the person moved under the bottom corner sends it to the free top one.
+    // The person's pan keeps nodes under the minimap only when no corner is free.
+    expect(minimapPlace({ ...canvas, focus: [], nodes: [under], keepOffNodes: false }), 'a node the person moved there').toBe('top');
     expect(minimapPlace({ ...canvas, focus: [], nodes: [under], keepOffNodes: true })).toBe('top');
     expect(minimapPlace({ ...canvas, focus: [], nodes: [under, box(bottom.x, 40)], keepOffNodes: true })).toBe('folded');
   });
 
   it('moves with a panel lying over the right side', () => {
     expect(minimapBox({ ...canvas, insetRight: 380 }, 'top').x).toBe(1016 - 380 - MINIMAP_MARGIN - 200);
-  });
-});
-
-describe('the island and a field being typed in', () => {
-  const pill = box(440, 780, 136, 30);
-
-  it('steps aside for a field it covers, or where a message would open it', () => {
-    expect(islandYields(box(420, 790, 180, 24), pill)).toBe(true);
-    // 150 px up from its bottom, 360 px across its middle: where the peek card of a message goes.
-    expect(islandYields(box(340, 700, 120, 24), pill)).toBe(true);
-    expect(islandYields(box(340, 600, 120, 24), pill)).toBe(false);
-    expect(islandYields(box(40, 790, 120, 24), pill)).toBe(false);
-    expect(islandYields(null, pill)).toBe(false);
-    expect(islandYields(box(420, 790, 180, 24), null)).toBe(false);
   });
 });
 
@@ -128,12 +115,14 @@ describe('the canvas tells the rule what the person works on', () => {
     return hook;
   };
 
-  it('sends the minimap to the top corner while the selected node lies under it, and back when it is no longer selected', async () => {
+  it('sends the minimap to the top corner while the selected node lies under it, and keeps it there while that corner is free', async () => {
     const host = canvasWith({ low: box(760, 650), high: box(100, 100) });
     const hook = await mount(host, ['low']);
     await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('top'));
     hook.rerender({ ids: ['high'] });
-    await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('bottom'));
+    // 'low' still lies under the bottom corner and the top corner is free: it stays there, so it does not jump back and forth.
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await waitFor(() => expect(store.get(canvasOverlaysAtom).minimap).toBe('top'));
   });
 
   it('folds the minimap when a panel opening would put it on a node, and unfolds once the person moves the view', async () => {
@@ -181,9 +170,9 @@ describe('the shell carries the outcome out', () => {
     render(<Shell />);
     const shell = screen.getByTestId('shell');
     expect(shell).not.toHaveClass('minimap-top', 'minimap-folded', 'island-yields');
-    act(() => store.set(canvasOverlaysAtom, { minimap: 'top', islandYields: true }));
+    act(() => store.set(canvasOverlaysAtom, { minimap: 'top', islandYields: true, islandShift: 0 }));
     expect(shell).toHaveClass('minimap-top', 'island-yields');
-    act(() => store.set(canvasOverlaysAtom, { minimap: 'folded', islandYields: false }));
+    act(() => store.set(canvasOverlaysAtom, { minimap: 'folded', islandYields: false, islandShift: 0 }));
     expect(shell).toHaveClass('minimap-folded');
     expect(shell).not.toHaveClass('island-yields');
   });

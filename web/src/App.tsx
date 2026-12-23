@@ -1,7 +1,7 @@
 // The editor: the open workflow tabs and the node catalogue, the feature slices
 // that act on them, and the shell that draws them. Each slice reads and writes
 // its own state; this component only hands one slice's results to the next.
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useBootSequence } from './app/useBootSequence';
@@ -19,6 +19,7 @@ import ErrorBoundary from './components/layout/ErrorBoundary';
 import { DoiUploadOverlay } from './doi/DoiUploadOverlay';
 import { addNodesToActiveWorkflow, createNodeFromMeta } from './features/canvasInput/createNode';
 import { createAddNodeFromPalette } from './features/canvasInput/addNodeFromPalette';
+import { guardFileDrops } from './features/canvasInput/fileDropGuard';
 import { canvasDragOver, createWorkspaceFileDrop } from './features/canvasInput/workspaceFileDrop';
 import { useCloudCredits } from './features/cloudRuns/useCloudCredits';
 import { useCloudRunMonitor } from './features/cloudRuns/useCloudRunMonitor';
@@ -44,7 +45,7 @@ import { useWorkflow } from './hooks/workflow/useWorkflow';
 import { useSettingsReady } from './settings/store';
 import { authUserAtom } from './state/appAtoms';
 import { collabRoom, collabRoomIdAtom, useCollabBackendSwitch } from './state/collabSession';
-import { setLogs } from './state/logs';
+import { setLogs, storedLogRunsAtom } from './state/logs';
 import { usePublishOpenTab } from './state/openTab';
 import { resumeCheckpointAtom } from './state/runAtoms';
 import type { Workflow } from './types';
@@ -57,6 +58,7 @@ export default function App() {
   const { workflows, activeIndex, activeWorkflow: workflow, editWorkflow, updateWorkflow, addWorkflow, openCloudWorkflow } = tabs;
   // The palette system applies the active palette and its light or dark class on load and on change.
   usePaletteTheme();
+  useEffect(guardFileDrops, []);
   const { objectInfo, loading: objectInfoLoading, error: objectInfoError, refresh: refreshObjectInfo, registerNode } = useObjectInfo();
   const registry = useRegistryNodeHydration(workflows, objectInfo, registerNode);
 
@@ -105,6 +107,7 @@ export default function App() {
   const cloudLogsKey = editorMode && member ? cloudLogStorageKey(member.userId, member.teamId) : null;
   const clearLogs = useCallback(() => {
     setLogs([]);
+    getDefaultStore().set(storedLogRunsAtom, []);
     if (cloudLogsKey) { try { localStorage.removeItem(cloudLogsKey); } catch { /* storage blocked */ } }
   }, [cloudLogsKey]);
   useCloudCredits({ eligible: editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl)), teamId: cloudConfig?.team?.id ?? null });

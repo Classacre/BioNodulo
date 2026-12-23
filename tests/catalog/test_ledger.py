@@ -699,6 +699,7 @@ def test_cli_ast_self_test_is_portable_across_available_runtimes(python_executab
     assert process.stderr == ""
 
 
+@pytest.mark.slow
 def test_full_cli_ledger_check_uses_the_active_runtime() -> None:
     output = REPO_ROOT / "bionodulo" / "nodes" / "generated" / "baseline-ledger.json"
 
@@ -715,6 +716,7 @@ def test_full_cli_ledger_check_uses_the_active_runtime() -> None:
     assert process.stderr == ""
 
 
+@pytest.mark.slow
 def test_real_cli_check_rejects_missing_and_stale_outputs(tmp_path: Path) -> None:
     missing = tmp_path / "missing.json"
     missing_process = subprocess.run(
@@ -882,6 +884,7 @@ class Outer:
     assert aliases["nested_alias"].alias_of != "global_parent"
 
 
+@pytest.mark.slow
 def test_repository_baseline_contains_exactly_943_ids(
     repository_reconciliation: Reconciliation,
 ) -> None:

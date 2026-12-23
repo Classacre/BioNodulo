@@ -24,6 +24,9 @@ from bionodulo.nodes.registry_catalog import (
     registry_execution_blockers,
 )
 
+# The catalogs packed here are test data: keep their expansions out of the shared cache.
+pytestmark = pytest.mark.usefixtures("private_catalog_cache")
+
 
 def _snapshot(tmp_path: Path, records: list[dict]) -> tuple[Path, Path]:
     content = b"".join(json.dumps(item, ensure_ascii=False).encode() + b"\n" for item in records)
@@ -208,13 +211,14 @@ def test_server_admission_blocks_unknown_forged_and_nested_definitions(tmp_path)
 
 def test_real_api_search_lazy_metadata_reload_and_admission(catalog, monkeypatch):
     from bionodulo.api import routes
+    from bionodulo.api.routes import runs
 
     reader, records, _, _ = catalog
     app = FastAPI()
     app.include_router(routes.router, prefix="/api")
     registry = NodeRegistry.create_isolated()
     app.state.node_registry = registry
-    monkeypatch.setattr(routes, "_require_execute_permission", lambda *args: None)
+    monkeypatch.setattr(runs, "require_execute_permission", lambda *args: None)
     # Queue and settings are intentionally absent: refusal must happen before submission/provisioning.
     with TestClient(app) as client:
         response = client.get("/api/registry/nodes", params={"q": "NoExecutable", "limit": 1})

@@ -25,7 +25,7 @@ function workflow(nodeCount: number): Workflow {
   return {
     id: 'wf-open', version: '2.0', app: 'BioNodulo', name: 'My alignment', description: '',
     nodes: Array.from({ length: nodeCount }, (_, i) => ({ id: `n${i}`, type: 'string_primitive', position: [0, 0] as [number, number], params: {} })),
-    edges: [], groups: [], outputs: {},
+    edges: [], outputs: {},
   };
 }
 

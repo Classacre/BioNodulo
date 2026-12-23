@@ -11,7 +11,7 @@ const closeFlow = vi.hoisted(() => ({ closeWorkflowTabs: vi.fn(async () => undef
 vi.mock('../features/workflow/closeTabs', () => closeFlow);
 
 const t = ((key: string) => key) as unknown as TFunction;
-const tab = (id: string, name = id): OpenWorkflow => ({ id, name, app: 'bionodulo', version: '2.0', nodes: [], edges: [], groups: [], outputs: {} });
+const tab = (id: string, name = id): OpenWorkflow => ({ id, name, app: 'bionodulo', version: '2.0', nodes: [], edges: [], outputs: {} });
 
 function host(patch: Partial<TabActionsHost> = {}): TabActionsHost {
   return {

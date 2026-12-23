@@ -18,6 +18,7 @@ import {
 import { isHostedEditorBuild } from '../../hostedBuild';
 import { cloudSaveState, isStored, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
 import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices';
+import { useLocalSaveNotices } from '../../features/workflow/useLocalSaveNotices';
 import { useCloudWorkflows } from '../../features/workflow/useCloudWorkflows';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
@@ -30,8 +31,11 @@ import type { Workflow } from '../../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
 import { createWorkflowId } from '../../utils/workflowId';
 import { distinctWorkflowName } from '../../utils/workflowNaming';
+import { queueContentOpened } from './useQueueMode';
 import { rebaseEdit } from './rebaseEdit';
 import { useWorkflowValidation } from './useWorkflowValidation';
+
+const NO_SAVES: ReadonlyMap<string, TabSave> = new Map();
 
 /**
  * The open workflow tabs: which are open, which one is on screen, and the
@@ -98,7 +102,7 @@ export function useWorkflow() {
   });
   const { queue } = cloud;
   const isCurrentOwner = useCallback(() => !editorMode || queue.alive(), [editorMode, queue]);
-  const { validation, resolveReport, validate, resolve, clearResolveReport, reset } = useWorkflowValidation(isCurrentOwner);
+  const { resolveReport, validate, resolve, clearResolveReport, reset } = useWorkflowValidation(isCurrentOwner);
   resetValidation.current = reset;
   useCloudSaveNotices(cloud.saveStates, cloud.masked ? undefined : workflows[activeIndex]?.id, {
     retry: cloud.retryCloudSave, loadLatest: cloud.loadLatest, saveAsCopy: cloud.saveAsCopy,
@@ -254,7 +258,7 @@ export function useWorkflow() {
    * form. Only content that differs from what the tab holds marks the tab as
    * fed by its room, so a tab alone in its room is checked like any other;
    * content that changes what a run does is not run by a queue mode until this
-   * person presses Run.
+   * person presses Run. None of it is an undo step of this person's.
    *
    * `change` is applied to the tab of that id as it is when the change lands:
    * two changes that arrive before the tab is drawn again both stand. What
@@ -276,7 +280,13 @@ export function useWorkflow() {
         }
       }
     }
-    setWorkflows(prev => prev.map(w => (w.id === id ? normalizeWorkflow({ ...w, ...change(w) }) : w)));
+    setWorkflows(prev => prev.map(w => {
+      if (w.id !== id) return w;
+      const next = normalizeWorkflow({ ...w, ...change(w) });
+      // Heard once more when React runs this again: the same change of the same tab.
+      workflowDocuments.noteRoomChange(id, w, next);
+      return next;
+    }));
   }, []);
 
   const appendTab = useCallback((added: OpenWorkflow) => {
@@ -333,7 +343,7 @@ export function useWorkflow() {
         const tab = tabFor(entry.workflow);
         added.push(tab);
         id = tab.id;
-        foreignContent.copy(entry.id, id);
+        foreignContent.opened(entry.id, id);
       } else if (entry.content || !await cloud.openCloudWorkflow(entry.id)) {
         toast.error(i18n.t('workflowTabs.reopenFailed', { name: entry.name }));
         continue;
@@ -412,12 +422,20 @@ export function useWorkflow() {
     return theirs;
   }, [writer]);
 
-  /** Tab `id` shows the other window's version: what it held is one Undo away, and the tab's open room gets it. */
+  /**
+   * Tab `id` shows the other window's version: what it held is one Undo away,
+   * and the tab's open room gets it. It is opened, not edited, so no queue
+   * mode runs it for that, and a mark the other window gave it comes along.
+   */
   const showOtherWindowsVersion = useCallback((id: string, theirs: OpenWorkflow) => {
-    workflowDocuments.contentReplaced(id, current.current.find(wf => wf.id === id));
+    const mine = current.current.find(wf => wf.id === id);
+    foreignContent.opened(id);
+    queueContentOpened(id);
+    workflowDocuments.contentReplaced(id, mine);
     workflowDocuments.markSaved(id, workflowSaveKey(theirs));
     setWorkflows(prev => prev.map(wf => (wf.id === id ? theirs : wf)));
     if (getDefaultStore().get(collabRoomIdAtom) === id) collabRoom.current?.replaceWorkflow(theirs);
+    if (mine) void import('../../features/workflow/frameReplaced').then(({ frameIfRebuilt }) => frameIfRebuilt(mine, theirs)).catch(() => {});
   }, []);
 
   /** A local tab whose workflow another window stored a newer version of takes that version; false when there is none to take. */
@@ -489,6 +507,9 @@ export function useWorkflow() {
       persist: editorMode ? persistForRun : async target => ({ id: await persistRunOnCloudTarget(
         target, cloudWriteContext(accountId, teamId), runTargetsKey) }),
       currentRevision: editorMode ? revisionForRun : undefined,
+      // On the desktop the tab is not the row: the next run finds the row
+      // gone, forgets it and stores a new one (persistRunOnCloudTarget).
+      deletedMessageKey: editorMode ? undefined : 'cloudSave.runTargetDeletedMessage',
     }).catch(noteGone);
   }, [editorMode, queue, persistForRun, revisionForRun, accountId, teamId, runTargetsKey]);
 
@@ -504,6 +525,12 @@ export function useWorkflow() {
     offerLocalDraftImport(wf => { importDraft.current(wf); });
   }, [hosted, signedIn]);
 
+  // The same ways out as the tab menu's, for the words a local tab gets once another window overtook it.
+  useLocalSaveNotices({
+    saves: editorMode ? NO_SAVES : tabSaves, workflows, activeId: workflows[activeIndex]?.id,
+    loadLatest: loadFromOtherWindow, saveAsCopy: keepMineAsCopy,
+  });
+
   const { masked } = cloud;
   const activeWorkflow = masked ? cloud.hiddenWorkflow : workflows[activeIndex] || emptyWorkflow();
   return {
@@ -511,7 +538,6 @@ export function useWorkflow() {
     activeIndex: masked ? 0 : activeIndex,
     activeWorkflow,
     dirtyIds, markSaved, tabSaves, saveStateOf,
-    validation: masked ? { valid: true, errors: [] } : validation,
     setWorkflow, updateWorkflow, editWorkflow, updateWorkflowFromRoom, addTab, addWorkflow, closeTab, closeTabs, reopenTabs,
     reorderWorkflows, setActiveIndex,
     isCloudRow: queue.isServerBacked.bind(queue),

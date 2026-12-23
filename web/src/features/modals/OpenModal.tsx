@@ -5,10 +5,12 @@
 
 import { useAtomValue } from 'jotai';
 import { getCommandContext, type CommandServices } from '../../commands/context';
+import { logError } from '../../state/logging';
 import { useRuns } from '../../state/runs';
 import { nodeCatalogAtom, openWorkflowAtom } from '../../state/openTab';
 import { browserStorageScopeAtom } from '../../state/ownership';
 import type { ObjectInfo, Workflow } from '../../types';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { locateNode } from '../issues/locateNode';
 import { closeModal, MODALS, type ModalArgs, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
@@ -51,7 +53,7 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
     }
     case 'import': {
       const Modal = MODALS.import.component;
-      return <Modal onImport={wf => editor('importWorkflow')(wf)} onClose={close} />;
+      return <Modal draft={open.args as ModalArgs['import']} onImport={wf => editor('importWorkflow')(wf)} onClose={close} />;
     }
     case 'outputDiff':
       return <OutputDiff args={open.args as ModalArgs['outputDiff'] | undefined} onClose={close} />;
@@ -118,7 +120,20 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
     }
     case 'recentlyClosed': {
       const Modal = MODALS.recentlyClosed.component;
-      return <Modal scope={scope} onReopen={key => { void editor('reopenClosedTab')(key); }} onClose={close} />;
+      // Reopening loads code on first use: a reopen whose code cannot be fetched says so.
+      const reopen = async (key: string) => { await editor('reopenClosedTab')(key); };
+      return (
+        <Modal
+          scope={scope}
+          onReopen={key => {
+            reopen(key).catch(err => {
+              logError('openModal.reopen', err);
+              notifyCodeLoadFailure(err);
+            });
+          }}
+          onClose={close}
+        />
+      );
     }
   }
 }

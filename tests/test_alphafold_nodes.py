@@ -10,14 +10,7 @@ import httpx
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _adapter_module() -> Any:
@@ -26,11 +19,8 @@ def _adapter_module() -> Any:
     )
 
 
-def test_alphafold_db_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-
-    info = registry.object_info()
+def test_alphafold_db_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["alphafold_db"]["display_name"] == "AlphaFold DB"
     assert info["alphafold_db"]["category"] == "databases"
@@ -45,12 +35,12 @@ def test_alphafold_db_is_registered_for_frontend_discovery() -> None:
     assert info["alphafold"]["display_name"] == "AlphaFold"
     assert info["alphafold"]["category"] == "databases"
     assert info["alphafold"]["output_name"] == expected_outputs
-    assert issubclass(registry.get("alphafold"), registry.get("alphafold_db"))
+    assert issubclass(builtin_registry.get("alphafold"), builtin_registry.get("alphafold_db"))
 
 
 @pytest.mark.asyncio
 async def test_alphafold_requests_use_shared_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    _node_class("alphafold_db")
+    builtin_node_class("alphafold_db")
     module = _adapter_module()
     calls: list[dict[str, Any]] = []
 
@@ -102,7 +92,7 @@ async def test_alphafold_downloads_use_shared_http_client(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _node_class("alphafold_db")
+    builtin_node_class("alphafold_db")
     module = _adapter_module()
     calls: list[dict[str, Any]] = []
 
@@ -151,7 +141,7 @@ async def test_alphafold_db_downloads_structure_and_writes_metadata(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("alphafold_db")
+    node_class = builtin_node_class("alphafold_db")
     module = _adapter_module()
     json_calls: list[str] = []
     download_calls: list[tuple[str, Path]] = []
@@ -235,7 +225,7 @@ async def test_alphafold_db_downloads_structure_and_writes_metadata(
 
 @pytest.mark.asyncio
 async def test_alphafold_db_rejects_undocumented_format_alias() -> None:
-    node_class = _node_class("alphafold_db")
+    node_class = builtin_node_class("alphafold_db")
     assert "format" not in node_class.INPUT_TYPES()["optional"]
     with pytest.raises(ValueError, match="unsupported; use 'structure_format'"):
         await node_class().run(uniprot_ids="P04637", format="pdb")
@@ -246,7 +236,7 @@ async def test_alphafold_db_pdb_uses_generic_structure_output(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node_class = _node_class("alphafold_db")
+    node_class = builtin_node_class("alphafold_db")
     module = _adapter_module()
     download_calls: list[tuple[str, Path]] = []
 

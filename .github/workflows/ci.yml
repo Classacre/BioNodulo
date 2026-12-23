@@ -292,7 +292,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -312,12 +312,65 @@ jobs:
           mkdir -p desktop/assets/{bionodulo-backend,python-embedded/linux,uv/linux,cloudflared/linux}
           cargo test --lib --manifest-path desktop/src-tauri/Cargo.toml
 
+  # The Windows-only engine tests (cmd.exe, taskkill, Windows program lookup)
+  # and the Tauri shell's Rust unit tests on the system most desktop users
+  # run. The Linux jobs skip these cases.
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" "$PYDANTIC_PIN"
+
+      # Every test that skips itself off Windows; the rest of the suite runs on
+      # Linux in the python job.
+      - name: Windows-only engine tests
+        run: >-
+          python -m pytest -q --tb=short
+          tests/test_windows_program_lookup.py
+          tests/test_engine_leftovers_wave5.py
+          tests/execution/test_posix_shell.py
+          tests/test_path_containment.py
+          tests/test_workspace.py
+          tests/ai/test_tool_gating.py
+          tests/test_app_state_files.py::test_windows_spellings_of_an_existing_store_are_sensitive
+          tests/execution/test_app_state_inputs.py::test_a_drive_letter_followed_by_two_slashes_is_a_path_not_an_address
+          tests/execution/test_app_state_inputs.py::test_a_path_the_system_opens_as_written_is_checked_as_written
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop/src-tauri -> target"
+
+      # tauri-build requires every bundled resource folder to exist; the unit
+      # tests use none of their contents.
+      - name: Rust unit tests
+        run: |
+          mkdir -p desktop/assets/{bionodulo-backend,python-embedded/windows,uv/windows,cloudflared/windows}
+          cargo test --lib --manifest-path desktop/src-tauri/Cargo.toml
+
   # The one required check: the cloud sync (here and in its manual path) and
   # the desktop release wait on this job alone, so a check added above needs
   # no second list updated.
   ci-gate:
     name: CI gate
-    needs: [mcp-integrations, python, python-quality, frontend, e2e, desktop-rust]
+    needs: [mcp-integrations, python, python-quality, frontend, e2e, desktop-rust, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -332,6 +385,8 @@ jobs:
   # Cloud production follows the exact main commit only after all release
   # checks pass. A prepared website SHA can be supplied as a repository
   # variable before merging main; the cloud workflow validates its own CI.
+  # CLOUD_SYNC_WEBSITE_REF serves one release: clear it afterwards or set it to
+  # a newer green website commit, or this job fails on every later push.
   cloud-sync:
     needs: [ci-gate]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'

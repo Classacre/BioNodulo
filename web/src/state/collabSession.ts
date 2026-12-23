@@ -11,7 +11,7 @@ import { getMcpRuntime } from '../mcp/runtime';
 import { getSetting, setSetting, useSettingsReady } from '../settings/store';
 import { cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom } from './appAtoms';
 import type { LivePresenceUser } from '../collab/types';
-import type { Workflow, WorkflowEdge, WorkflowGroup, WorkflowNode, WorkflowParameter } from '../types';
+import type { Workflow, WorkflowEdge, WorkflowNode, WorkflowParameter } from '../types';
 
 /** Something the person asked collaboration to do. */
 export type CollabRequest =
@@ -73,7 +73,7 @@ export const NO_COLLAB_CONNECTION: CollabConnection = {
 
 export const collabConnectionAtom = atom<CollabConnection>(NO_COLLAB_CONNECTION);
 
-/** The workflows whose room asked a question that was closed without an answer. */
+/** The workflows whose room asked a question that waits for an answer: open, or closed without one. */
 export const collabUnansweredAtom = atom<readonly string[]>([]);
 
 /** Who the backend says is in a room (local transport only; elsewhere the room's own presence is used). */
@@ -212,11 +212,22 @@ export function useCollabShare(workflowId: string): CollabShare {
 export interface CollabRoomSync {
   onNodesChanged: (nodes: WorkflowNode[]) => void;
   onEdgesChanged: (edges: WorkflowEdge[]) => void;
-  onGroupsChanged: (groups: WorkflowGroup[]) => void;
   onCommentsChanged: (comments: NonNullable<Workflow['comments']>) => void;
   onParametersChanged: (parameters: WorkflowParameter[] | undefined) => void;
-  /** The whole workflow was replaced (a template, an import, the assistant, a restored version). */
+  /**
+   * The whole workflow was replaced (a template, an import, the assistant, a
+   * restored version). Nothing is written for a viewer, who may not change
+   * the room.
+   */
   replaceWorkflow: (workflow: Workflow) => void;
+  /** Whether this person may change the room: a viewer may not. */
+  canWrite: () => boolean;
+  /**
+   * Whether this person may only view the session they joined, whichever tab
+   * is on screen: a tab of their own has a room in the session too, which
+   * they may write.
+   */
+  viewerOfSession: () => boolean;
   /** Someone else is in the room right now. */
   othersPresent: () => boolean;
   /** Asks again a question about the room's tab that was closed without an answer. */

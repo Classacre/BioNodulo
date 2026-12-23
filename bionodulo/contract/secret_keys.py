@@ -1,4 +1,4 @@
-"""Which names of settings, parameters and fields hold a secret, for masking on both sides.
+"""Which names hold a secret, and what a credential inside a text looks like, for masking on both sides.
 
 The backend (``bionodulo.core.credentials.is_secret_key``) and the editor
 (``web/src/utils/redaction.ts``) apply one rule to these lists:
@@ -57,7 +57,7 @@ The backend (``bionodulo.core.credentials.is_secret_key``) and the editor
    unless another word of the name ends like a secret in rule 6. The name is
    then judged by its other words (``auth_token_type`` stays a secret).
 
-Two more rules read values, not names alone:
+Three more rules read values, not names alone:
 
 9. A name whose words end with the words of an entry of
    ``MEMBER_LIST_NAMES`` (``headers``, ``query_params``) holds name-value
@@ -72,6 +72,23 @@ Two more rules read values, not names alone:
    a secret is stored under (the Notification node's ``secret_key``) and is
    shown when its value is such a name (``STORED_SECRET_NAME_PATTERN``); any
    other value there (a pasted address or token) is masked.
+11. A text value that a model or an MCP host reads is also masked by its
+   content (the text rule: ``redact_value_text`` in the backend and in the
+   ``mcp/`` package, ``redactSecretText`` in the editor and on the website):
+   a token by its shape (``SECRET_SHAPE_PATTERN``), an authorization header,
+   the value after a name that ends in ``SECRET_TEXT_KEYWORD``, a password on
+   a command's own flag, a URL's user info, and the query of a URL that a
+   secret-named or signature parameter (``URL_SIGNATURE_PARTS``) signs; JSON
+   text member by member, with the name rule as well. An authorization header
+   counts with any scheme or none, the values of cookies count, a password
+   flag counts for the program that takes it (``mysql -px``, ``docker login
+   -p x``), a value may stand in escaped quotes (a request body inside a
+   quoted command), and the user info of a URL may hold an ``@``. In these
+   forms a variable in the credential's place stays (``-p"$DB_PASS"``). JSON
+   texts inside each other are read 100 brackets deep in all; a deeper one
+   inside another is masked as a whole. Only the copy that is
+   read is masked, and a masked text written back unchanged keeps the stored
+   value.
 
 A true or false under a secret name is shown by both sides: it says whether
 there is a secret (``inherit_secrets``, a tool's ``pass`` switch) and is none
@@ -79,8 +96,9 @@ itself. A value written back over a masked read is read the other way round:
 ``***`` under a secret name (or as a secret member of rule 9) means
 "unchanged", and the value it stands for is kept.
 
-``SECRET_KEY_EXAMPLES`` is the shared test list: both sides must classify it
-the same way.
+``SECRET_KEY_EXAMPLES`` is the shared test list of the name rule: both sides
+must classify it the same way. ``INLINE_SECRET_EXAMPLES`` is that of the text
+rule: every copy of the rule must hide and keep what it says.
 """
 
 from __future__ import annotations
@@ -435,3 +453,214 @@ SECRET_KEY_EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
 }
 """Names both implementations must classify as listed."""
+
+SECRET_TEXT_KEYWORD: str = (
+    r"(?:[A-Za-z0-9]*(?:password|passwd)|passphrase|secret|token|api[ _-]?key|access[_-]?key|secret[_-]?key"
+    r"|private[_-]?key|account[_-]?key)"
+)
+"""How a name ends whose value inside a text is a secret (``DB_PASSWORD=x``, ``"api_key": "x"``, ``--token x``), read
+in any case. A regular expression in the syntax Python and JavaScript share, as the next one."""
+
+SECRET_SHAPE_PATTERN: str = (
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|(?![\s\S]))"
+    r"|\b(?:Bearer\s+[A-Za-z0-9._~+/=-]{8,}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}"
+    r"|[sr]k[-_][A-Za-z0-9_-]{16,}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|glpat-[A-Za-z0-9_-]{16,}"
+    r"|xox[abeprs]-[A-Za-z0-9-]{10,}"
+    r"|A[KS]IA[0-9A-Z]{16}\b"
+    r"|AIza[0-9A-Za-z_-]{30,}"
+    r"|hf_[A-Za-z0-9]{20,})"
+)
+"""Secrets that give themselves away by their shape, whatever stands around them: private keys, bearer tokens, JSON
+web tokens and the prefixed keys of common providers. Read case by case (no flags)."""
+
+URL_SIGNATURE_PARTS: tuple[str, ...] = ("sig", "signature")
+"""Parts of a query parameter's name (split at ``-``, ``_`` and ``.``) that sign a URL, besides the names of secrets
+(``X-Amz-Signature``, Azure's ``sig``)."""
+
+OMITTED_URL_MARKS: tuple[str, ...] = ("[URL credentials/query omitted]", "[invalid URL omitted]")
+"""What the editor's MCP context writes behind a URL whose user info, query or fragment it left out, and in place of a
+URL it cannot read. A host may copy such a value into a workflow it saves: it is no value, and the write is refused."""
+
+INLINE_SECRET_EXAMPLES: tuple[dict[str, object], ...] = (
+    {
+        "text": "https://user:aaaa1111@api.example.org/v1/x?api_key=bbbb2222&q=1",
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("api.example.org/v1/x",),
+    },
+    {
+        "text": '{"password": "aaaa1111", "user": "ada"}',
+        "hidden": ("aaaa1111",),
+        "kept": ("ada",),
+    },
+    {
+        "text": "curl -H 'Authorization: Bearer aaaa1111' https://x && export API_KEY=bbbb2222",
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("curl -H", "export API_KEY="),
+    },
+    {
+        "text": "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+        "hidden": ("dXNlcjpwYXNzd29yZA",),
+        "kept": ("Authorization: Basic",),
+    },
+    {"text": "authorization=bearer aa11", "hidden": ("aa11",), "kept": ("authorization",)},
+    {"text": "X-Custom: Bearer aaaa1111", "hidden": ("aaaa1111",), "kept": ("X-Custom:",)},
+    {"text": "--db-password=aaaa1111 --threads 4", "hidden": ("aaaa1111",), "kept": ("--threads 4",)},
+    {"text": "tool --accessToken aaaa1111 --sortKey name", "hidden": ("aaaa1111",), "kept": ("--sortKey name",)},
+    {"text": "token: aaaa1111", "hidden": ("aaaa1111",), "kept": ("token:",)},
+    {"text": "user=alice,password=aaaa1111,host=db", "hidden": ("aaaa1111",), "kept": ("user=alice", "host=db")},
+    {"text": "DB_PASSWORD='two words'; ls", "hidden": ("two", "words"), "kept": ("DB_PASSWORD=", "ls")},
+    {
+        "text": "clone with ghp_abababababababababababababababababab please",
+        "hidden": ("ghp_abababababababababababababababababab",),
+        "kept": ("clone with", "please"),
+    },
+    {
+        "text": "postgresql://ada:aaaa1111@db.example.org:5432/reads",
+        "hidden": ("aaaa1111",),
+        "kept": ("db.example.org:5432/reads",),
+    },
+    {
+        "text": "https://store.example.org/a.bam?sv=2024&sig=aaaa1111",
+        "hidden": ("aaaa1111",),
+        "kept": ("store.example.org/a.bam",),
+    },
+    {
+        "text": 'curl -sS -H "Accept: a; q=1" -u aa:aaaa1111 https://x | wc -l',
+        "hidden": ("aaaa1111",),
+        "kept": ("-u aa:", "Accept: a; q=1", "wc -l"),
+    },
+    {"text": "curl https://x | docker run -u 1000:1000 img", "hidden": (), "kept": ("-u 1000:1000",)},
+    {"text": "sshpass -p aaaa1111 ssh -p 22 host", "hidden": ("aaaa1111",), "kept": ("ssh -p 22 host",)},
+    {
+        "text": '["curl", "-u", "aa:aaaa1111", "--token", "bbbb2222", "https://x"]',
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("curl", "aa:", "https://x"),
+    },
+    {
+        "text": "Command '['curl', '-u', 'aa:aaaa1111', 'https://x']' returned 22",
+        "hidden": ("aaaa1111",),
+        "kept": ("aa:", "returned 22"),
+    },
+    {
+        "text": '{"request": "{\\"api_key\\": \\"aaaa1111\\", \\"page\\": 2}", "env": [{"name": "DB_PASSWORD", "value": "bbbb2222"}]}',
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("page", "DB_PASSWORD"),
+    },
+    {"text": "max_tokens=512", "hidden": (), "kept": ("max_tokens=512",)},
+    {"text": "passage 12", "hidden": (), "kept": ("passage 12",)},
+    {
+        "text": "md5 d41d8cd98f00b204e9800998ecf8427e",
+        "hidden": (),
+        "kept": ("md5 d41d8cd98f00b204e9800998ecf8427e",),
+    },
+    {"text": "sort_key=gene_id", "hidden": (), "kept": ("sort_key=gene_id",)},
+    {"text": "invalid bearer credentials", "hidden": (), "kept": ("invalid bearer credentials",)},
+    {"text": "unexpected token: EOF", "hidden": (), "kept": ("unexpected token: EOF",)},
+    {"text": "(using password: YES)", "hidden": (), "kept": ("(using password: YES)",)},
+    {"text": "/etc/passwd: Permission denied", "hidden": (), "kept": ("/etc/passwd: Permission denied",)},
+    # Each form with what must stay beside it: a variable in the credential's place, or a text that only looks like it.
+    {
+        "text": 'curl -d "{\\"password\\": \\"aaaa1111\\", \\"user\\": \\"ada\\"}" https://x',
+        "hidden": ("aaaa1111",),
+        "kept": ('\\"user\\": \\"ada\\"',),
+    },
+    {
+        "text": 'curl -d "{\\"password\\": \\"$DB_PASS\\", \\"user\\": \\"ada\\"}" https://x',
+        "hidden": (),
+        "kept": ("$DB_PASS",),
+    },
+    {
+        "text": 'bash -c "curl -H \\"A: b; c\\" -u \\"ada:aaaa1111\\" https://x"',
+        "hidden": ("aaaa1111",),
+        "kept": ('-u \\"ada:', "https://x"),
+    },
+    {
+        "text": 'bash -c "curl -H \\"A: b; c\\" -u ada:aaaa1111"',
+        "hidden": ("aaaa1111",),
+        "kept": ("-u ada:",),
+    },
+    {
+        "text": 'curl -H "Authorization: Token aaaa1111" https://x',
+        "hidden": ("aaaa1111",),
+        "kept": ("Authorization: Token", "https://x"),
+    },
+    {
+        "text": 'curl -H "Authorization: Token $TOKEN" https://x',
+        "hidden": (),
+        "kept": ("Authorization: Token $TOKEN",),
+    },
+    {
+        "text": 'Authorization: Digest username="ada", response="aaaa1111"',
+        "hidden": ("aaaa1111",),
+        "kept": ("Authorization: Digest",),
+    },
+    {
+        "text": "HTTP 401 Authorization: access denied for user ada",
+        "hidden": (),
+        "kept": ("HTTP 401 Authorization: access denied for user ada",),
+    },
+    {
+        "text": 'curl -H "Cookie: sid=aaaa1111; lang=bbbb2222" https://x',
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("Cookie: sid=", "https://x"),
+    },
+    {
+        "text": "Set-Cookie: sid=aaaa1111; Path=/; HttpOnly",
+        "hidden": ("aaaa1111",),
+        "kept": ("; Path=/; HttpOnly",),
+    },
+    {
+        "text": "Cookie: a small text the browser keeps",
+        "hidden": (),
+        "kept": ("Cookie: a small text the browser keeps",),
+    },
+    {
+        "text": "mysql -h db -u root -paaaa1111 reads",
+        "hidden": ("aaaa1111",),
+        "kept": ("mysql -h db -u root -p", "reads"),
+    },
+    {"text": 'mysql -u root -p"$DB_PASS" reads', "hidden": (), "kept": ('-p"$DB_PASS" reads',)},
+    {
+        "text": "bash -c 'mysqldump -paaaa1111 reads | gzip > r.gz'",
+        "hidden": ("aaaa1111",),
+        "kept": ("reads | gzip > r.gz",),
+    },
+    {
+        "text": "docker login -u ada -p aaaa1111 quay.io && docker run -p 8080:80 img",
+        "hidden": ("aaaa1111",),
+        "kept": ("quay.io && docker run -p 8080:80 img",),
+    },
+    {
+        "text": "find /data/mysql -print; cp -p a b; mkdir -p out; samtools view -p x.bam",
+        "hidden": (),
+        "kept": ("find /data/mysql -print; cp -p a b; mkdir -p out; samtools view -p x.bam",),
+    },
+    {
+        "text": "nextflow run main.nf -profile docker,test -params-file p.yaml",
+        "hidden": (),
+        "kept": ("nextflow run main.nf -profile docker,test -params-file p.yaml",),
+    },
+    {
+        "text": "postgresql://ada:aaaa1111@bbbb2222@db.example.org/reads",
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("@db.example.org/reads",),
+    },
+    {
+        "text": "docker://ubuntu@sha256:d41d8cd98f00b204e9800998ecf8427e",
+        "hidden": (),
+        "kept": ("docker://ubuntu@sha256:d41d8cd98f00b204e9800998ecf8427e",),
+    },
+    {
+        "text": "see https://h.org/path@v1 and write to ada@example.org",
+        "hidden": (),
+        "kept": ("see https://h.org/path@v1 and write to ada@example.org",),
+    },
+    {"text": "gene\ttoken\tcount\nTP53\tATG\t12", "hidden": (), "kept": ("gene\ttoken\tcount\nTP53\tATG\t12",)},
+)
+"""Texts with what every copy of the text rule must hide in them and what it must keep readable. A plain query string
+is in no ``kept`` list: the editor's MCP context removes every query. The secrets repeat a few characters, so that no
+scanner of this repository takes one for real."""

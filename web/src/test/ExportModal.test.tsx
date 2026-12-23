@@ -32,7 +32,7 @@ const utilsMocks = vi.hoisted(() => ({
 }));
 
 const thumbnailMocks = vi.hoisted(() => ({
-  renderWorkflowThumbnailPng: vi.fn(async () => 'data:image/png;base64,dGh1bWI='),
+  renderExportPicturePng: vi.fn(async () => 'data:image/png;base64,dGh1bWI='),
   appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
 }));
 
@@ -48,7 +48,7 @@ vi.mock('../utils', async importOriginal => {
   };
 });
 
-vi.mock('../utils/workflowThumbnail', () => thumbnailMocks);
+vi.mock('../utils/workflowPicture', () => thumbnailMocks);
 vi.mock('../utils/pngMetadata', () => pngMetadataMocks);
 
 function workflow(partial: Partial<Workflow> = {}): Workflow {
@@ -59,7 +59,6 @@ function workflow(partial: Partial<Workflow> = {}): Workflow {
     description: partial.description ?? '',
     nodes: partial.nodes ?? [],
     edges: partial.edges ?? [],
-    groups: partial.groups ?? [],
     outputs: partial.outputs ?? {},
     environment: partial.environment,
     dependencies: partial.dependencies,
@@ -71,7 +70,7 @@ describe('ExportModal', () => {
     apiMocks.apiPost.mockReset();
     loggingMock.logError.mockReset();
     utilsMocks.saveToFile.mockReset();
-    thumbnailMocks.renderWorkflowThumbnailPng.mockClear();
+    thumbnailMocks.renderExportPicturePng.mockClear();
     pngMetadataMocks.embedWorkflowInPngDataUrl.mockReset();
     pngMetadataMocks.embedWorkflowInPngDataUrl.mockReturnValue(new Blob(['png'], { type: 'image/png' }));
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export');
@@ -179,7 +178,7 @@ describe('ExportModal', () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     const { setLanguage } = await import('../i18n');
     const error = new Error('Canvas 2D context unavailable');
-    thumbnailMocks.renderWorkflowThumbnailPng.mockRejectedValueOnce(error);
+    thumbnailMocks.renderExportPicturePng.mockRejectedValueOnce(error);
     await setLanguage('es');
 
     render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
@@ -231,11 +230,61 @@ describe('ExportModal', () => {
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     const objectInfo = { string_primitive: { id: 'string_primitive', display_name: 'String', category: 'utility' } };
     render(<ExportModal workflow={workflow()} objectInfo={objectInfo as never} onClose={() => undefined} />);
-    await waitFor(() => expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalled());
-    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    await waitFor(() => expect(thumbnailMocks.renderExportPicturePng).toHaveBeenCalled());
+    expect(thumbnailMocks.renderExportPicturePng).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       objectInfo,
       theme: { canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' },
     }));
+  });
+
+  it('says next to Resolution how many pixels the picture has, once it has loaded', async () => {
+    const { default: ExportModal } = await import('../components/modals/ExportModal');
+    const { setLanguage } = await import('../i18n');
+    render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
+    // There before it has text, and it stays the same element: a live region is announced when its text changes.
+    const size = screen.getByRole('status', { name: '' });
+    expect(size.tagName).toBe('OUTPUT');
+    expect(size).toBeEmptyDOMElement();
+    const picture = await screen.findByRole('img');
+    expect(size).toBeEmptyDOMElement();
+
+    Object.defineProperties(picture, { naturalWidth: { value: 1987 }, naturalHeight: { value: 1242 } });
+    fireEvent.load(picture);
+    expect(size).toHaveTextContent(/^1987 × 1242 pixels$/);
+    expect(document.querySelector('.export-options output')).toBe(size);
+    // Its text is not part of the slider's name.
+    const slider = screen.getByRole('slider', { name: 'Resolution 92%' });
+    expect(size).toHaveAttribute('for', slider.id);
+    await act(async () => { await setLanguage('es'); });
+    expect(size).toHaveTextContent(/^1987 × 1242 píxeles$/);
+  });
+
+  it('shows the size of no picture but the one on screen', async () => {
+    const { default: ExportModal } = await import('../components/modals/ExportModal');
+    render(<ExportModal workflow={workflow()} onClose={() => undefined} />);
+    const output = () => document.querySelector('.export-options output');
+    const load = async () => {
+      const picture = await screen.findByRole('img');
+      Object.defineProperties(picture, { naturalWidth: { value: 589 }, naturalHeight: { value: 368 } });
+      fireEvent.load(picture);
+    };
+    await load();
+    expect(output()).toHaveTextContent('589 × 368 pixels');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON' }));
+    await screen.findByRole('textbox');
+    expect(output()).toBeNull();
+    // Back on the tab it is empty until the picture has loaded again.
+    fireEvent.click(screen.getByRole('tab', { name: 'Image' }));
+    await screen.findByRole('img');
+    expect(output()).toBeEmptyDOMElement();
+    await load();
+    expect(output()).toHaveTextContent('589 × 368 pixels');
+
+    thumbnailMocks.renderExportPicturePng.mockRejectedValueOnce(new Error('no canvas'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Transparent background' }));
+    await screen.findByRole('alert');
+    expect(output()).toBeEmptyDOMElement();
   });
 
   it('downloads CWL as the JSON file bundle returned by the converter', async () => {

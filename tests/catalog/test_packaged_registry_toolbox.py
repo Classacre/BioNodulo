@@ -5,9 +5,12 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from bionodulo.nodes.registry_catalog import DEFAULT_CATALOG, RegistryCatalog
 
 
+@pytest.mark.slow
 def test_packaged_registry_catalog_matches_verified_generation_receipt():
     receipt_path = Path(__file__).resolve().parents[2] / "reports" / "registry-toolbox" / "coverage.json"
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))

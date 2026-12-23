@@ -12,7 +12,7 @@ vi.mock('../api/client', () => ({ apiGet: vi.fn(), apiGetText: vi.fn() }));
 
 const workflow: Workflow = { id: 'synthetic', name: 'Island audit', app: 'bionodulo', version: '2.0',
   nodes: [{ id: 'source', type: 'string_format', position: [0, 0], params: { template: 'A' } }],
-  edges: [], groups: [], outputs: {} };
+  edges: [], outputs: {} };
 
 // The shell: the canvas holds the island; the console, while open, is the
 // shell's next row.

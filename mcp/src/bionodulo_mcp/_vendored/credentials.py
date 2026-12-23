@@ -1,0 +1,2287 @@
+# Copied from bionodulo/core/credentials.py by mcp/scripts/vendor_masking.py. Do not edit: change the source and copy again.
+"""Credential resolution and response redaction helpers."""
+
+from __future__ import annotations
+
+import json
+import re
+from bisect import bisect_left, bisect_right
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Any, Iterable, Mapping, NamedTuple
+from urllib.parse import unquote
+
+from .secret_keys import (
+    COUNT_NAME_ENDINGS,
+    KEY_DATA_FOLLOWERS,
+    KEY_DATA_WORDS,
+    KEY_OWNER_WORDS,
+    MEMBER_LIST_NAMES,
+    ORDINARY_PLURALS,
+    PASS_COUNT_WORDS,
+    SECRET_KEY_ENDINGS,
+    SECRET_KEY_PLURAL_WORDS,
+    SECRET_KEY_WORDS,
+    SECRET_KIND_FOLLOWERS,
+    SECRET_TEXT_KEYWORD,
+    STORED_SECRET_NAME_PARAMETERS,
+    STORED_SECRET_NAME_PATTERN,
+    TOKEN_COUNT_WORDS,
+    TOKEN_CREDENTIAL_WORDS,
+    TOKENS_COUNT_WORDS,
+    URL_SIGNATURE_PARTS,
+)
+
+REDACTED = "***"
+CREDENTIAL_REFERENCE_PREFIX = "credential://"
+
+# The rule is published through the contract, which the editor's copy
+# (web/src/utils/redaction.ts) is tested against.
+_SECRET_KEY_WORDS = frozenset(SECRET_KEY_WORDS)
+_SECRET_WORDS = _SECRET_KEY_WORDS | frozenset(SECRET_KEY_PLURAL_WORDS)
+_COUNT_NAME_ENDINGS = frozenset(COUNT_NAME_ENDINGS)
+_ORDINARY_PLURALS = frozenset(ORDINARY_PLURALS)
+_PASS_COUNT_WORDS = frozenset(PASS_COUNT_WORDS)
+_TOKEN_COUNT_WORDS = frozenset(TOKEN_COUNT_WORDS)
+_TOKENS_COUNT_WORDS = _TOKEN_COUNT_WORDS | frozenset(TOKENS_COUNT_WORDS)
+_CREDENTIAL_KEY_WORDS = _SECRET_KEY_WORDS - {"token"}
+_TOKEN_CREDENTIAL_WORDS = (
+    _CREDENTIAL_KEY_WORDS | {word + "s" for word in _CREDENTIAL_KEY_WORDS} | frozenset(TOKEN_CREDENTIAL_WORDS)
+)
+_KEY_OWNER_WORDS = frozenset(KEY_OWNER_WORDS)
+_KEY_DATA_WORDS = frozenset(KEY_DATA_WORDS)
+_KEY_DATA_FOLLOWERS = frozenset(KEY_DATA_FOLLOWERS)
+_SECRET_KIND_FOLLOWERS = frozenset(SECRET_KIND_FOLLOWERS)
+_MEMBER_LIST_WORDS = tuple(tuple(name.split("_")) for name in MEMBER_LIST_NAMES)
+_STORED_SECRET_NAME_PARAMETERS = {
+    node_type: frozenset(names) for node_type, names in STORED_SECRET_NAME_PARAMETERS.items()
+}
+_STORED_SECRET_NAME_RE = re.compile(STORED_SECRET_NAME_PATTERN)
+_SECRET_ENDINGS = tuple(
+    ending + plural
+    for ending in (*SECRET_KEY_ENDINGS, *(owner + "key" for owner in KEY_OWNER_WORDS))
+    for plural in ("", "s")
+)
+_TOKEN_WORDS = frozenset({"token", "tokens"})
+_NON_TOKEN_ENDINGS = tuple(ending for ending in _SECRET_ENDINGS if ending not in _TOKEN_WORDS)
+_RUN_TOGETHER_TOKEN_COUNTS = frozenset(
+    spelling
+    for token, counts in (("token", _TOKEN_COUNT_WORDS), ("tokens", _TOKENS_COUNT_WORDS))
+    for count in counts
+    for spelling in (count + token, token + count)
+)
+
+_ACRONYM_BOUNDARY = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
+_WORD_BREAK = re.compile(r"[^a-z0-9]+")
+
+# Entries of a {"name": "OPENAI_API_KEY", "value": "..."} list (container env,
+# CI variables) carry the secret under a neutral key.
+_PAIR_NAME_KEYS = frozenset({"name", "key"})
+_PAIR_VALUE_KEY = "value"
+
+
+def _name_words(name: Any) -> list[str]:
+    """The lower-case words of a name written in snake, kebab, dotted, spaced or camel case."""
+    text = _CAMEL_BOUNDARY.sub(r"\1_\2", _ACRONYM_BOUNDARY.sub(r"\1_\2", str(name).strip()))
+    return [word for word in _WORD_BREAK.split(text.lower()) if word]
+
+
+def is_pass_name(name: Any, *, bare: bool = True) -> bool:
+    """Whether a name ends in the word "pass" the way a password's name does.
+
+    ``bare`` says whether the name "pass" alone counts: it does as a key of a
+    JSON or YAML file, not in free text, where "tests pass: 12" and a VCF's
+    "PASS" are not passwords.
+    """
+    return _ends_in_pass(_name_words(name), bare)
+
+
+def _ends_in_pass(words: list[str], bare: bool) -> bool:
+    if not words or words[-1] != "pass":
+        return False
+    return bare if len(words) == 1 else words[-2] not in _PASS_COUNT_WORDS
+
+
+def is_secret_key(key: Any) -> bool:
+    """Return whether a mapping key is likely to contain a secret value.
+
+    The rule is spelt out in :mod:`bionodulo.contract.secret_keys`. A count
+    (``max_tokens``, ``key_count``) is not a secret; an access, refresh or API
+    token is, and so are plural names (``api_keys``, ``credentials``), a
+    provider's keys (``aws_keys``) and a password called ``pass``. A key that
+    selects a column (``sort_key``, ``key_col``) is not.
+    """
+    words = _name_words(key)
+    if not words:
+        return False
+    if len(words) > 1 and words[-1] in _COUNT_NAME_ENDINGS:
+        return False
+    if len(words) == 1 and words[0] in _ORDINARY_PLURALS:
+        return False
+    if _ends_in_pass(words, True):
+        return True
+    compact = "".join(words)
+    if _is_token_count(words, compact):
+        return False
+    if "_".join(words) in _SECRET_KEY_WORDS or compact in _SECRET_KEY_WORDS:
+        return True
+    if compact.endswith(_SECRET_ENDINGS) or any(
+        word in _SECRET_WORDS
+        and not (_is_data_key(words, index) if word == "key" else _is_secret_kind(words, index))
+        for index, word in enumerate(words)
+    ):
+        return True
+    # An owner word before "keys" or "tokens" inside the name: access_keys_file, refresh_tokens_used.
+    return any(
+        "".join(words[: index + 1]).endswith(_SECRET_ENDINGS)
+        for index, word in enumerate(words[:-1])
+        if index and word in _ORDINARY_PLURALS
+    )
+
+
+def _is_data_key(words: list[str], index: int) -> bool:
+    """Whether the word ``key`` at ``index`` names a column, a field or a name (``sort_key``, ``key_col``)."""
+    before = words[index - 1] if index else ""
+    after = words[index + 1] if index + 1 < len(words) else ""
+    if before not in _KEY_DATA_WORDS and after not in _KEY_DATA_FOLLOWERS:
+        return False
+    return not any(word in _KEY_OWNER_WORDS or word.endswith(_SECRET_ENDINGS) for word in words)
+
+
+def _is_secret_kind(words: list[str], index: int) -> bool:
+    """Whether the secret word at ``index`` names a kind of secret or a stored secret's name (``auth_mode``).
+
+    A key (``apikey_name``, ``passkey_type``) is read by rule 7 alone, as ``key`` is.
+    """
+    if words[index].endswith(("key", "keys")) or index + 1 >= len(words) or words[index + 1] not in _SECRET_KIND_FOLLOWERS:
+        return False
+    return not any(_ends_like_a_secret(word) for other, word in enumerate(words) if other != index)
+
+
+def _is_token_count(words: list[str], compact: str) -> bool:
+    """Whether the words name a count of tokens (``max_tokens``), not a token (``refresh_token_used``)."""
+    if len(words) == 1:
+        return compact in _RUN_TOGETHER_TOKEN_COUNTS
+    present = frozenset(words)
+    if present & _TOKEN_CREDENTIAL_WORDS or any(_ends_like_a_secret(word) for word in present):
+        return False
+    if compact.endswith(_NON_TOKEN_ENDINGS):
+        return False
+    if any(_ends_in_pass(words[: index + 1], True) for index, word in enumerate(words) if word == "pass"):
+        return False
+    if "token" in present:
+        return bool(present & _TOKEN_COUNT_WORDS)
+    return "tokens" in present and bool(present & _TOKENS_COUNT_WORDS)
+
+
+def _ends_like_a_secret(word: str) -> bool:
+    """Whether one word is a run-together secret (``privatekey``, ``accesstokens``), not ``token`` or ``maxtokens``."""
+    return word not in _TOKEN_WORDS and word not in _RUN_TOGETHER_TOKEN_COUNTS and word.endswith(_SECRET_ENDINGS)
+
+
+def _names_a_secret(mapping: dict[Any, Any]) -> bool:
+    return any(
+        str(key).lower() in _PAIR_NAME_KEYS and isinstance(item, str) and is_secret_key(item)
+        for key, item in mapping.items()
+    )
+
+
+def holds_members(key: Any) -> bool:
+    """Whether a name holds name-value members (``headers``, ``query_params``): contract rule 9."""
+    words = tuple(_name_words(key))
+    return any(words[-len(ending):] == ending for ending in _MEMBER_LIST_WORDS)
+
+
+# The name of a member in text that is not JSON: "Authorization: Bearer x",
+# "api_key=x&q=1", "?key=x". A name starts the text or follows a separator.
+_MEMBER_NAME_RE = re.compile(r"""(?:^|[\s,;&?{\[(])["']?([A-Za-z0-9_.\-]+)["']?[ \t]*[:=]""")
+_JSON_CONTAINER_RE = re.compile(r"\s*[\[{]")
+# JSON nested deeper than this is read as plain text: the walks over a parsed
+# value are recursive, and a log may hold any number of brackets. The brackets
+# of a JSON text and of the JSON texts inside it count together.
+_JSON_MAX_DEPTH = 100
+_TOO_DEEP = object()
+
+
+def parse_json_container(text: str) -> dict[str, Any] | list[Any] | None:
+    """The object or array a text is the JSON of, or None for any other text and for JSON nested too deep to walk."""
+    parsed = _read_json_container(text, None)
+    return None if parsed is _TOO_DEEP else parsed
+
+
+def _read_json_container(text: str, levels: int | None) -> Any:
+    """:func:`parse_json_container`, but ``_TOO_DEEP`` for JSON that needs more than ``levels`` (see :func:`redact_tree`)."""
+    if not _JSON_CONTAINER_RE.match(text):
+        return None
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    except RecursionError:
+        return _TOO_DEEP
+    depth = _JSON_MAX_DEPTH if levels is None else levels
+    may_be_deep = text.count("[") + text.count("{") > depth
+    return _TOO_DEEP if may_be_deep and _is_nested_deeper(parsed, depth) else parsed
+
+
+def _is_nested_deeper(value: Any, depth: int) -> bool:
+    level = [value]
+    for _ in range(depth):
+        level = [
+            item for container in level
+            for item in (container.values() if isinstance(container, dict) else container)
+            if isinstance(item, (dict, list))
+        ]
+        if not level:
+            return False
+    return True
+
+
+def _redact_member_text(text: str, keep_empty: bool, levels: int | None) -> str:
+    """Headers or query parameters written as text, with their secret members masked (contract rule 9)."""
+    parsed = _read_json_container(text, levels)
+    if parsed is _TOO_DEEP and levels is not None:
+        return REDACTED
+    if parsed is None or parsed is _TOO_DEEP:
+        names_a_secret = any(is_secret_key(match.group(1)) for match in _MEMBER_NAME_RE.finditer(text))
+        return REDACTED if names_a_secret else text
+    masked = redact_tree(parsed, keep_empty=keep_empty, levels=_JSON_MAX_DEPTH if levels is None else levels)
+    return text if masked == parsed else json.dumps(masked, ensure_ascii=False)
+
+
+def _below(levels: int | None) -> int | None:
+    """The levels left for what stands inside a bracket."""
+    return None if levels is None else levels - 1
+
+
+def _stored_secret_names(node: dict[Any, Any]) -> frozenset[str]:
+    """The parameters of a workflow node that hold a stored secret's name (contract rule 10)."""
+    node_type = node.get("type")
+    if not isinstance(node_type, str) or not isinstance(node.get("params"), dict):
+        return frozenset()
+    return _STORED_SECRET_NAME_PARAMETERS.get(node_type, frozenset())
+
+
+def _is_stored_secret_name(value: Any) -> bool:
+    return value == "" or (isinstance(value, str) and _STORED_SECRET_NAME_RE.fullmatch(value) is not None)
+
+
+def redact_tree(
+    value: Any, *, parent_key: Any = "", keep_empty: bool = False, schema_keys: frozenset[str] = frozenset(),
+    levels: int | None = None,
+) -> Any:
+    """Recursively mask values under secret-like keys.
+
+    The ``value`` of a name/value pair whose name is secret-like is masked too.
+    A true or false stays: it says whether there is a secret, as a switch named
+    ``inherit_secrets`` or ``pass`` does, and is none itself. The secret
+    members of headers and query parameters are masked one by one, and a
+    node's parameter that names a stored secret shows that name (contract
+    rules 9 and 10).
+
+    ``keep_empty`` shows an empty string or None under a secret name, so a
+    reader can tell a secret that is set from one that is not. A value under a
+    key of ``schema_keys`` (the catalogue schema a workflow node carries as
+    ``node_info``) is a description of parameters, not their values, and is
+    left as it is.
+
+    ``levels`` is given by a walk below a JSON text only: how many brackets
+    deep a JSON text found there may still be. One that needs more reads
+    ``***`` as a whole, so the walks end however texts are put inside texts.
+    Without it a text may use all of ``_JSON_MAX_DEPTH``, and a deeper one is
+    ordinary data (a clustering tree) and read as plain text.
+    """
+    if is_secret_key(parent_key) and not isinstance(value, bool):
+        return value if keep_empty and value in ("", None) else REDACTED
+    if isinstance(value, str):
+        return _redact_member_text(value, keep_empty, levels) if value and holds_members(parent_key) else value
+    left = _below(levels)
+    if isinstance(value, dict):
+        names_secret = _names_a_secret(value)
+        stored_names = _stored_secret_names(value)
+        masked: dict[Any, Any] = {}
+        for key, item in value.items():
+            if names_secret and str(key).lower() == _PAIR_VALUE_KEY:
+                masked[key] = REDACTED
+            elif key in schema_keys:
+                masked[key] = item
+            elif stored_names and key == "params":
+                masked[key] = {
+                    name: param if name in stored_names and _is_stored_secret_name(param)
+                    else redact_tree(
+                        param, parent_key=name, keep_empty=keep_empty, schema_keys=schema_keys, levels=_below(left)
+                    )
+                    for name, param in item.items()
+                }
+            else:
+                masked[key] = redact_tree(
+                    item, parent_key=key, keep_empty=keep_empty, schema_keys=schema_keys, levels=left
+                )
+        return masked
+    if isinstance(value, (list, tuple)):
+        return [
+            redact_tree(item, parent_key=parent_key, keep_empty=keep_empty, schema_keys=schema_keys, levels=left)
+            for item in value
+        ]
+    return value
+
+
+def redact_value_text(text: str, *, levels: int | None = None) -> str:
+    """A text value as a reader without the right to its credentials sees it.
+
+    The name rule (:func:`redact_tree`) knows a secret by the name of its
+    parameter. A credential inside an ordinary value (a URL's user info or
+    signed query, a request body, a shell command) is masked here by the text
+    itself: JSON of an object or array member by member, any other text by
+    :func:`redact_error_text`, so a checksum and a plain query stay readable.
+    A text without a credential is returned as it is, its formatting included,
+    and masking a masked text changes nothing. ``levels`` is that of
+    :func:`redact_tree`.
+    """
+    parsed = _read_json_container(text, levels)
+    if parsed is _TOO_DEEP and levels is not None:
+        return REDACTED
+    if parsed is None or parsed is _TOO_DEEP:
+        return redact_error_text(text)
+    depth = _JSON_MAX_DEPTH if levels is None else levels
+    masked = redact_value_tree(redact_tree(parsed, keep_empty=True, levels=depth), levels=depth)
+    return text if masked == parsed else json.dumps(masked, ensure_ascii=False)
+
+
+def redact_value_tree(
+    value: Any, *, schema_keys: frozenset[str] = frozenset(), levels: int | None = None,
+) -> Any:
+    """The same tree with :func:`redact_value_text` applied to every text in it.
+
+    Keys and other values stay, and so does what stands under a key of
+    ``schema_keys`` (see :func:`redact_tree`, for ``levels`` too). A list of
+    texts may be the arguments of a command, where an option and its password
+    are two items: it gets the rules of an argument list first.
+    """
+    if isinstance(value, str):
+        return redact_value_text(value, levels=levels)
+    left = _below(levels)
+    if isinstance(value, dict):
+        return {
+            key: item if key in schema_keys else redact_value_tree(item, schema_keys=schema_keys, levels=left)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        items = redact_argument_list(value, text_rules=False) if _is_text_list(value) else value
+        return [redact_value_tree(item, schema_keys=schema_keys, levels=left) for item in items]
+    return value
+
+
+def _is_text_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) > 1 and all(isinstance(item, str) for item in value)
+
+
+def read_view(value: Any, key: Any) -> Any:
+    """What a reader sees of the value of the parameter ``key``: the name rule, then the text rule."""
+    return redact_value_tree(redact_tree(value, parent_key=key, keep_empty=True))
+
+
+# A bearer or basic credential masked together with its scheme.
+_SCHEME_AND_CREDENTIAL_RE = re.compile(r"(?:bearer|basic)\s+(\S+)", re.IGNORECASE)
+# The secret part of an authorization header that is a list of parameters.
+_HEADER_SIGNATURE_RE = re.compile(r"""\b(?:response|signature)=\\*["']?([^\s"',\\]+)""", re.IGNORECASE)
+# A cookie's value counts from this length on: cookies also hold lang=en, and
+# a short secret is hidden wherever it is a whole value.
+_COOKIE_PIECE_MIN_LENGTH = 8
+# What the text rule masks after a secret's name although it is no secret: a
+# braced shell variable, or a call up to its first argument (os.environ.get().
+_CODE_REFERENCE_RE = re.compile(r"\$\{\w+\}|\w+(?:\.\w+)+\(\)?")
+_MASK_RUN_RE = re.compile(r"(?:\*\*\*)+")
+_BETWEEN_PUNCTUATION_RE = re.compile(r"""[^\s"'\\,;&=:@()\[\]{}]+""")
+
+
+def masked_pieces(original: str, masked: str) -> set[str]:
+    """What the text rule hid in ``original`` to make ``masked``: each hidden span, and the credentials inside it.
+
+    A span can hold more than the secret (``user:password`` of a URL, a whole
+    signed query, ``Bearer`` with its token), and a log may quote the secret
+    alone. The plain members of a signed query are not secrets, and neither is
+    a short value of a cookie.
+    """
+    if original == masked:
+        return set()
+    pieces: set[str] = set()
+    short_cookies = _short_cookie_values(original)
+    for start, end in _masked_spans(original, masked):
+        if (start, end) in short_cookies:
+            continue
+        span = original[start:end]
+        found = {span}
+        if original.startswith("@", end) and original.endswith("://", 0, start):
+            password = span.partition(":")[2]
+            found |= {password, unquote(password)}
+        for member in re.split("[&;]", span):
+            name, _, value = member.partition("=")
+            if value and _signs_a_url(name):
+                found |= {value, unquote(value)}
+        found |= set(_HEADER_SIGNATURE_RE.findall(span))
+        if scheme := _SCHEME_AND_CREDENTIAL_RE.fullmatch(span):
+            found.add(scheme.group(1))
+        elif (scheme := _SCHEME_AND_BLANK_RE.match(span)) and _is_header_credential(span[scheme.end() :]):
+            found.add(span[scheme.end() :])
+        # Behind a value in escaped quotes the quoting may have been taken along.
+        pieces |= found | {piece.rstrip("\\\"'") for piece in found}
+    return {piece for piece in pieces if piece.strip("*") and not _CODE_REFERENCE_RE.fullmatch(piece)}
+
+
+def _short_cookie_values(text: str) -> set[tuple[int, int]]:
+    """Where the values of cookies stand in *text* that are too short to look for elsewhere."""
+    spans: set[tuple[int, int]] = set()
+    if "cookie" not in text.lower():
+        return spans
+    for header in _COOKIE_RE.finditer(text):
+        for pair in _COOKIE_PAIR_RE.finditer(text, *header.span("pairs")):
+            start = pair.start(2) + (2 if pair.group(2).startswith('="') else 1)
+            if pair.end() - start < _COOKIE_PIECE_MIN_LENGTH:
+                spans.add((start, pair.end()))
+    return spans
+
+
+def _masked_spans(original: str, masked: str) -> set[tuple[int, int]]:
+    """Where the spans of ``original`` are that read ``***`` in ``masked``.
+
+    The text between two masks is unchanged, so its places in the original
+    bound the spans. Where that text also stands inside a credential, it can
+    be placed in more than one way: the first and the last way are both taken.
+    """
+    kept = _MASK_RUN_RE.split(masked)
+    first = _spans_between(original, kept)
+    if first is None:
+        # A printed argument list is quoted anew around a masked argument, so
+        # its text is not all there: take the words that are gone.
+        left = set(_BETWEEN_PUNCTUATION_RE.findall(masked))
+        return {word.span() for word in _BETWEEN_PUNCTUATION_RE.finditer(original) if word.group() not in left}
+    last = _spans_between(original[::-1], [text[::-1] for text in reversed(kept)]) or []
+    size = len(original)
+    return {*first, *((size - end, size - start) for start, end in last)}
+
+
+def _spans_between(text: str, kept: list[str]) -> list[tuple[int, int]] | None:
+    """The spans of ``text`` between the ``kept`` parts, each part placed as early as it can be; None if one is missing."""
+    end = len(text) - len(kept[-1])
+    if not text.startswith(kept[0]) or not text.endswith(kept[-1]):
+        return None
+    spans = []
+    position = len(kept[0])
+    for part in kept[1:-1]:
+        start = text.find(part, position + 1, end)
+        if start < 0:
+            return None
+        spans.append((position, start))
+        position = start + len(part)
+    if position >= end:
+        return None
+    return [*spans, (position, end)]
+
+
+def same_value(one: Any, other: Any) -> bool:
+    """Whether two JSON values are the same.
+
+    Python's ``==`` also takes true for 1 and false for 0. Compared as JSON
+    text instead, 1 and 1.0 would differ, and a host written in JavaScript
+    sends a stored 1.0 back as 1.
+    """
+    if isinstance(one, bool) or isinstance(other, bool):
+        return one is other
+    if isinstance(one, dict) and isinstance(other, dict):
+        return one.keys() == other.keys() and all(same_value(item, other[name]) for name, item in one.items())
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(map(same_value, one, other))
+    return bool(one == other) or (one != one and other != other)
+
+
+_ABSENT = object()
+# A list item with a mask that may stand for more than one stored item, or for none that is known.
+_UNCERTAIN = object()
+
+
+class UnknownMaskError(Exception):
+    """A mask written back whose stored value is not known for certain."""
+
+
+def restore_masked(written: Any, stored: Any) -> Any:
+    """A value written back after a masked read, with each mask replaced by what it stands for.
+
+    The inverse of :func:`redact_tree` for an editor of the masked view (the
+    assistant's model, an MCP host): ``***`` where the rule masks (under a
+    secret name, as the value of a secret name/value pair, as a secret member
+    of headers or query parameters) means "unchanged", and the value at the
+    same place in ``stored`` is kept. With nothing stored there, the entry is
+    left out, so a node falls back to its default rather than to the text
+    ``***``. A value equal to its :func:`read_view` was copied as read and
+    stands for the stored one. The masked members of a JSON text are
+    restored one by one, all of them or none: where one has no stored value at
+    its place, or stands in a list whose entries moved, the text is returned as
+    written, and so is any other text changed around a ``***``, for the caller
+    to refuse. In a list that was changed, nodes and other items with an ``id``
+    are matched by id, and name/value pairs by their name (any case): a masked
+    pair value comes only from the stored pair of the same name. An item whose
+    ``type`` differs from the stored item's is new: no mask in it is restored.
+    An item without an id or name of its own is restored only where it stands
+    unchanged at its place and no other item reads the same; a mask in any
+    other one raises :class:`UnknownMaskError`, since it could stand for
+    another item's credential. Any other value, a new secret or an empty one
+    included, is written as given. A value nested too deep to walk is refused
+    too.
+    """
+    try:
+        return _restore(written, stored, "")
+    except RecursionError:
+        raise UnknownMaskError from None
+
+
+def _restore(written: Any, stored: Any, key: Any) -> Any:
+    # First of all: the branches below take a value apart, and what a mask in a part stands for can be less certain.
+    if _is_copied_as_read(written, stored, key):
+        return stored
+    if written == REDACTED and (is_secret_key(key) or holds_members(key)):
+        return stored
+    if isinstance(written, str) and holds_members(key) and written:
+        return _restore_member_text(written, stored)
+    if isinstance(written, dict):
+        old = stored if isinstance(stored, dict) else {}
+        names_secret = _names_a_secret(written)
+        result: dict[Any, Any] = {}
+        for name, item in written.items():
+            if names_secret and str(name).lower() == _PAIR_VALUE_KEY and item == REDACTED:
+                same_pair = _names_a_secret(old) and _pair_name(old) == _pair_name(written)
+                value = old.get(name, _ABSENT) if same_pair else _ABSENT
+            else:
+                value = _restore(item, old.get(name, _ABSENT), name)
+            if value is not _ABSENT:
+                result[name] = value
+        return result
+    if isinstance(written, list):
+        items = []
+        for item, match in zip(written, _stored_items_or_absent(written, stored, key)):
+            if not _holds_a_mask(item):
+                items.append(item)
+            elif match is _UNCERTAIN:
+                raise UnknownMaskError
+            elif (value := _restore(item, match, key)) is not _ABSENT:
+                items.append(value)
+        return items
+    if isinstance(written, str) and REDACTED in written and isinstance(stored, str):
+        try:
+            return _restore_json_text(written, stored)
+        except UnknownMaskError:
+            return written
+    return written
+
+
+def _is_copied_as_read(written: Any, stored: Any, key: Any) -> bool:
+    return _holds_a_mask(written) and same_value(written, read_view(stored, key))
+
+
+def _stored_items_or_absent(written: list[Any], stored: Any, key: Any) -> list[Any]:
+    """:func:`_stored_items` for a list parameter, where a mask over a list that hides nothing stands for nothing."""
+    if not isinstance(stored, list) or read_view(stored, key) == stored:
+        return [_ABSENT] * len(written)
+    if len(written) == len(stored) == 1 and _item_name(written[0]) is _item_name(stored[0]) is None:
+        # The only item, masked by name alone, may be changed around its mask as an object on its own may.
+        if read_view(stored[0], key) == redact_tree(stored[0], parent_key=key, keep_empty=True):
+            return [_ABSENT if _retyped(written[0], stored[0]) else stored[0]]
+    return _stored_items(written, stored, key)
+
+
+def _stored_items(written: list[Any], stored: list[Any], key: Any) -> list[Any]:
+    """For each item of a changed list the stored item that a mask in it stands for.
+
+    An item with an id or a pair name of its own stands for the stored item of
+    that id or name: ``_ABSENT`` when there is none, or one of another type.
+    Any other item stands for the stored item at its place, and only when it
+    was not changed: after an entry is added, removed or moved, another item
+    stands there. Two items that read the same cannot be told apart, so
+    neither is certain.
+    """
+    read = [read_view(item, key) for item in stored]
+    names, stored_names = [_item_name(item) for item in written], [_item_name(item) for item in stored]
+    texts, stored_texts = [_item_text(item) for item in written], [_item_text(item) for item in read]
+    name_times, stored_name_times = Counter(names), Counter(stored_names)
+    text_times, stored_text_times = Counter(texts), Counter(stored_texts)
+    by_name = dict(zip(stored_names, stored))
+    matches: list[Any] = []
+    for index, (item, name, text) in enumerate(zip(written, names, texts)):
+        if name is not None and name_times[name] == 1 and stored_name_times[name] <= 1:
+            match = by_name.get(name, _ABSENT)
+            matches.append(_ABSENT if _retyped(item, match) else match)
+        # What a text that is nothing but a mask stands for depends on the item before it, as in ["--token", "***"].
+        elif (item != REDACTED and index < len(stored) and text == stored_texts[index]
+              and text_times[text] == stored_text_times[text] == 1):
+            matches.append(stored[index])
+        else:
+            matches.append(_UNCERTAIN)
+    return matches
+
+
+def _item_name(item: Any) -> tuple[str, str] | None:
+    """What a list item goes by: its id, else its pair name. None where that is masked, as in {"key": "***"}."""
+    kind, name = ("id", item_id) if (item_id := _item_id(item)) is not None else ("name", _pair_name(item))
+    return None if name is None or REDACTED in name else (kind, name)
+
+
+def _item_text(item: Any) -> str:
+    return json.dumps(item, sort_keys=True, default=str)
+
+
+def _item_id(item: Any) -> str | None:
+    """The ``id`` a list item (a node, an edge) is matched by, or None."""
+    return item["id"] if isinstance(item, dict) and isinstance(item.get("id"), str) else None
+
+
+def _pair_name(item: Any) -> str | None:
+    """The name a name/value pair goes by, in lower case: its ``name`` member, else its ``key`` member.
+
+    None for an item with neither.
+    """
+    if not isinstance(item, dict):
+        return None
+    names = {
+        str(key).lower(): value for key, value in item.items()
+        if str(key).lower() in _PAIR_NAME_KEYS and isinstance(value, str)
+    }
+    name = names.get("name", names.get("key"))
+    return name.lower() if name is not None else None
+
+
+def _retyped(written: Any, stored: Any) -> bool:
+    """Whether a list item was written with another ``type`` than its stored match: a node made anew."""
+    return (
+        isinstance(written, dict) and isinstance(stored, dict)
+        and isinstance(written.get("type"), str) and isinstance(stored.get("type"), str)
+        and written["type"] != stored["type"]
+    )
+
+
+def _restore_member_text(written: str, stored: Any) -> Any:
+    parsed = parse_json_container(written)
+    if parsed is None:
+        return written
+    old = parse_json_container(stored) if isinstance(stored, str) else None
+    restored = _restore(parsed, {} if old is None else old, "")
+    return written if same_value(restored, parsed) else json.dumps(restored, ensure_ascii=False)
+
+
+def _restore_json_text(written: str, stored: str) -> str:
+    """A JSON text (a request body) written back, with every mask in it replaced by the value it stands for.
+
+    Raises :class:`UnknownMaskError` where that value is not certain. A body
+    without its masked member, or with the password of another host, would be
+    stored and sent without anyone noticing, so nothing is left out or guessed.
+    """
+    parsed, old = parse_json_container(written), parse_json_container(stored)
+    if parsed is None or old is None:
+        raise UnknownMaskError
+    return json.dumps(_restore_certain(parsed, old, ""), ensure_ascii=False)
+
+
+def _restore_certain(written: Any, stored: Any, key: Any) -> Any:
+    if not _holds_a_mask(written):
+        return written
+    if same_value(written, read_view(stored, key)):
+        return stored
+    if isinstance(written, dict) and isinstance(stored, dict):
+        return {name: _restore_certain_member(written, stored, name) for name in written}
+    if isinstance(written, list) and isinstance(stored, list):
+        return _restore_certain_items(written, stored, key)
+    if isinstance(written, str) and isinstance(stored, str):
+        return _restore_json_text(written, stored)
+    raise UnknownMaskError
+
+
+def _restore_certain_member(written: dict[str, Any], stored: dict[str, Any], name: str) -> Any:
+    item = written[name]
+    if not _holds_a_mask(item):
+        return item
+    if name not in stored:
+        raise UnknownMaskError
+    if name.lower() == _PAIR_VALUE_KEY:
+        if _pair_name(written) != _pair_name(stored):
+            raise UnknownMaskError
+        if item == REDACTED and _names_a_secret(stored):
+            return stored[name]
+    return _restore_certain(item, stored[name], name)
+
+
+def _restore_certain_items(written: list[Any], stored: list[Any], key: Any) -> list[Any]:
+    """The items of a changed list inside a JSON text, where a mask without one certain value raises."""
+    items = []
+    for item, match in zip(written, _stored_items(written, stored, key)):
+        if _holds_a_mask(item) and (match is _UNCERTAIN or match is _ABSENT):
+            raise UnknownMaskError
+        items.append(_restore_certain(item, match, key))
+    return items
+
+
+def _holds_a_mask(value: Any) -> bool:
+    if isinstance(value, str):
+        return REDACTED in value
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return any(map(_holds_a_mask, items))
+
+
+# Secrets that give themselves away by their shape, whatever name they sit
+# under: PEM private keys, bearer headers, JSON web tokens and the prefixed
+# keys of common providers (OpenAI, Anthropic, Stripe, GitHub, GitLab, Slack,
+# AWS access key ids, Google, Hugging Face). The word boundary stands once in
+# front of the prefixes, not in each of them: the match is the same and takes
+# a sixth of the time, since a branch that starts with a letter is given up at
+# once where the text has another one.
+_SECRET_SHAPE_RE = re.compile(
+    r"""
+      -----BEGIN[ ][A-Z ]*PRIVATE[ ]KEY-----.*?(?:-----END[ ][A-Z ]*PRIVATE[ ]KEY-----|\Z)
+    | \b(?:
+          Bearer\s+[A-Za-z0-9._~+/=-]{8,}
+        | eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}
+        | [sr]k[-_][A-Za-z0-9_-]{16,}
+        | gh[pousr]_[A-Za-z0-9]{20,}
+        | github_pat_[A-Za-z0-9_]{20,}
+        | glpat-[A-Za-z0-9_-]{16,}
+        | xox[abeprs]-[A-Za-z0-9-]{10,}
+        | A[KS]IA[0-9A-Z]{16}\b
+        | AIza[0-9A-Za-z_-]{30,}
+        | hf_[A-Za-z0-9]{20,}
+      )
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+# A value written right after a secret keyword: "--password hunter2",
+# "--db-password=tiger", "DB_PASSWORD=tiger123", "Password=tiger123;",
+# "spring.datasource.password=tiger", '"api_key": "..."'. The keyword is the
+# last part of the name, so "token_count=5" and "tokens: 12" are not one. A
+# value after a plain space counts only behind a command-line flag, and not
+# when it is the next flag, so "token count 5" and "--no-password --verbose"
+# stay as they are; a value without a letter or digit is no secret
+# ("Unexpected token: '}'").
+#
+# Ordinary failure text stays readable. A keyword inside a path is a file name
+# ("/etc/passwd: Permission denied"). "pwd" alone is the shell's working
+# directory ("pwd: /home/user", "PWD=/data"); it names a password as a flag
+# (--pwd), as the end of a longer name (DB_PWD, MYSQL_PWD) and as "Pwd=" with a
+# value that is not a path (an ODBC connection string's "Uid=sa;Pwd=x;", R's
+# PWD = "x"). A name may end in "password" or "passwd" without a separator
+# (PGPASSWORD=x, DBPASSWD=x, userPassword: x); "pwd" may not, so OLDPWD=/home
+# stays. "pass" is read the same way as "pwd": a flag (--pass, openssl's
+# -pass, --ftp-pass) or the end of a longer name after a separator (DB_PASS,
+# ASPERA_SCP_PASS), and SSHPASS; so "bypass", "--pass-through", "PASS" in a
+# VCF and "tests pass: 12" stay. "bearer" names a secret as a flag only
+# (curl's --oauth2-bearer). An option written in camelCase names a secret
+# when it ends in Token, Secret or Passphrase, or in Key after api, access,
+# secret, private or account (--accessToken, --clientSecret, --accountKey);
+# --sortKey stays, as --sort-key does.
+#
+# A quoted value is read to its closing quote: a double-quoted one past an
+# escaped quote ("it\"s"), a single-quoted one to the end of its shell word
+# (_SINGLE_QUOTED), and so is a bare value that stands inside a quoted word
+# ('--password=it'"'"'s'). A bare value ends at a comma that begins the next
+# pair of a list ("user=alice,password=x,host=db": host stays). A look-ahead
+# for a letter or digit is lazy: a greedy one reads to the end of the text and
+# back from every name.
+_SECRET_KEYWORD = SECRET_TEXT_KEYWORD
+_CAMEL_CASE_SECRET = (
+    r"[A-Za-z0-9]+(?-i:Token|Secret|Passphrase)"
+    r"|[A-Za-z0-9]*(?-i:[Aa]pi|[Aa]ccess|[Ss]ecret|[Pp]rivate|[Aa]ccount)(?-i:Key)"
+)
+# The inside of a double-quoted span, where a backslash escapes the next
+# character; a single-quoted span has no escapes.
+_DOUBLE_QUOTED = r'(?:[^"\\\n]|\\.)'
+# An apostrophe inside a single-quoted shell word, as shlex.quote writes it
+# ('"'"') or as written by hand ('\''): the quotes close, the apostrophe
+# stands in double quotes or behind a backslash, and the quotes open again.
+_QUOTE_BREAK = rf"""'(?:\\.|"{_DOUBLE_QUOTED}*")+'"""
+# One character of a single-quoted shell word, up to the quote that ends the
+# word. A password is read with it, so one holding an apostrophe is masked
+# whole and not up to its first quote.
+_SINGLE_QUOTED = rf"(?:[^'\n]|{_QUOTE_BREAK})"
+# Quotes written behind backslashes, as inside a double-quoted script
+# (bash -c "tool --password \"two words\"") or a request body in one
+# (curl -d "{\"password\": \"x\"}"), with more backslashes for each quoting
+# around it. The value ends at the same run of backslashes with the same quote:
+# a longer run is a quote inside it, a shorter one ends the text around it, and
+# the other kind of quote is part of it ("it\'s"). A value that ends in neither
+# its closing quote nor the end of the line is none: the quote belongs to a
+# search pattern (grep 'password=\"' conf), and what follows is another text.
+# Five quotings inside each other are 31 backslashes; without a limit a text of
+# ever longer runs, none with a partner, would be read again from each of them.
+_ESCAPED_QUOTE = r"""(?P<esc>\\{1,31})(?P<quote>["'])"""
+_IN_QUOTES = r"""(?:[^\\"'\n]|\\+(?!["'\\])|(?P=esc)\\+(?P=quote)|\\*(?!(?P=quote))["'])"""
+_QUOTES_END = r"(?=(?P=esc)(?P=quote)|\n|\Z)"
+# What stands where a credential would and is none as a whole: a shell or
+# batch variable, a command substitution, a template's placeholder (Python,
+# Jinja, printf) or a word in angle brackets. It is no password and says how
+# the script gets one. The forms that hid a variable before go on hiding it.
+_REFERENCE = (
+    r"(?:\$[A-Za-z0-9_]+|\$\{[^{}\n]*\}|\$\([^()\n]*\)|\{\{?[^{}\n]*\}?\}|<[^<>\n]*>|%[A-Za-z0-9_]+%|%[-0-9.]*[A-Za-z])"
+)
+_REFERENCE_RE = re.compile(_REFERENCE)
+# Punctuation behind a bare word that is not part of it.
+_WORD_END = r"[.,:;!?)\]}]*"
+_BARE_REFERENCE_RE = re.compile(rf"{_REFERENCE}[\\.,:;!?)\]}}]*")
+# The two ways a secret is named: as an option, and as the name in front of
+# "=" or ":". redact_argument_list reads single arguments with the same names.
+_OPTION_NAME = rf"--?(?:[A-Za-z0-9]+[._-])*(?:{_SECRET_KEYWORD}|pwd|pass|bearer|{_CAMEL_CASE_SECRET})"
+_SECRET_NAME = rf"(?:(?:[A-Za-z0-9]+[._-])*{_SECRET_KEYWORD}|(?:[A-Za-z0-9]+[._-])+(?:pwd|pass)|sshpass)"
+# A name in escaped quotes belongs to a value in escaped quotes, or to the bare
+# value of a JSON member (_BARE_MEMBER_RE).
+_NAME_QUOTE = r"""(?:["']?|\\+["'](?=[ \t]*[=:][ \t]*\\+["']))"""
+_ASSIGNED_NAME = (
+    rf"""(?:{_SECRET_NAME}{_NAME_QUOTE}[ \t]*[=:][ \t]*"""
+    rf"""|pwd{_NAME_QUOTE}[ \t]*=[ \t]*(?!(?:\\*["'])?(?:[/~]|\\(?!\\*["'])|\.\.?[/\\]|[A-Za-z]:[/\\])))"""
+)
+# The name of a pair in a list of NAME=value pairs.
+_PAIR_NAME = r"[A-Za-z_][A-Za-z0-9_.-]*"
+_KEYWORD_VALUE_RE = re.compile(
+    rf"""
+    (?<![A-Za-z0-9_./\\-])
+    (?P<name>
+        {_OPTION_NAME}(?:=|\s+(?!-))
+      | {_ASSIGNED_NAME}
+    )
+    (?:
+        {_ESCAPED_QUOTE}(?P<escaped>{_IN_QUOTES}+){_QUOTES_END}
+      | (?P<value>
+            "(?={_DOUBLE_QUOTED}*?[A-Za-z0-9]){_DOUBLE_QUOTED}+
+          | '(?:(?=[^'\n]*?[A-Za-z0-9])|(?=[^'\n]*{_QUOTE_BREAK})){_SINGLE_QUOTED}+
+          | (?=[^\s;&'"]*?[A-Za-z0-9])(?:[^\s;&'",]|,(?!{_PAIR_NAME}=))+(?:{_QUOTE_BREAK}{_SINGLE_QUOTED}*)?
+        )
+    )
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+# {\"pin_password\": 1234}: such a value ends where its member does.
+_BARE_MEMBER_RE = re.compile(
+    rf"""(?P<name>(?<![A-Za-z0-9_./\\-]){_SECRET_NAME}\\+["'][ \t]*[=:][ \t]*)"""
+    rf"""(?P<value>{_REFERENCE}(?=[\s;&"',}}\]\\]|\Z)|[^\s;&"',}}\]\\]+)""",
+    re.IGNORECASE,
+)
+# An option quoted together with its value as one word, as shlex.quote and
+# the repr of an argument list write one whose value holds a blank:
+# '--password=two words', "--token=it's". The value ends where the quoted word
+# ends. A quoted word that begins NAME=value is not read this way: it may be a
+# whole command ('PGPASSWORD=x psql -h db').
+_QUOTED_OPTION_RE = re.compile(
+    rf"""(?<![A-Za-z0-9_./\\-])(?:"""
+    rf"""'(?P<single>{_OPTION_NAME}=)(?P<single_value>{_SINGLE_QUOTED}+)"""
+    rf"""|"(?P<double>{_OPTION_NAME}=)(?P<double_value>{_DOUBLE_QUOTED}+))""",
+    re.IGNORECASE,
+)
+# A parser names what it did not expect: "unexpected token: ATG", "invalid
+# token: 'EOF'". After the bare word "token" and a colon, a plain word (lower
+# case, upper case or capitalised, quoted or not) is that word, not a token's
+# value; a real token mixes cases or carries digits. A longer name
+# (GITHUB_TOKEN: ..., access_token: ...) is always an assignment.
+_TOKEN_COLON_RE = re.compile(r"""token(?:\\*["'])?[ \t]*:[ \t]+""", re.IGNORECASE)
+_PLAIN_WORD_RE = re.compile(r"""["']?(?:[A-Z]?[a-z]+|[A-Z]+)[.,:!?)\]]*""")
+# A yes or no after any keyword says whether there is one: MySQL's "Access
+# denied for user 'admin'@'host' (using password: YES)".
+_NO_VALUE_RE = re.compile(r"""["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*""", re.IGNORECASE)
+# The payload of HTTP basic authentication is the user name and password,
+# base64 encoded: short, so no other rule recognises it.
+_BASIC_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+""", re.IGNORECASE)
+# HTTP reads the scheme name in any case: "authorization: bearer x" and
+# "Authorization: BEARER x" carry a token as "Authorization: Bearer x" does,
+# whatever its length. Without the header name only "Bearer" (as written by
+# HTTP clients) is read as one, so "invalid bearer credentials" stays.
+_BEARER_AUTH_RE = re.compile(r"""(\bAuthorization\s*[:=]\s*["']?)bearer\s+[A-Za-z0-9._~+/=-]+""", re.IGNORECASE)
+# An authorization header with any other scheme (Token, ApiKey, Digest,
+# AWS4-HMAC-SHA256) or none, also as Proxy-Authorization and
+# HTTP_AUTHORIZATION. The scheme's name stays: letters, with hyphens, or one
+# of the few that hold a digit. In quotes ("Authorization: Token x") or as a
+# quoted member ('Authorization': 'Token x') the credential is all of the rest
+# up to the closing quote.
+_AUTHORIZATION_NAME = r"(?<![A-Za-z0-9_-])(?:[A-Za-z0-9]+[_-])*Authorization"
+_SCHEME = r"(?:(?:AWS4|SCRAM)-[A-Za-z0-9-]+|OAuth2|[A-Za-z]+(?:-[A-Za-z]+)*)"
+_SCHEME_AND_BLANK_RE = re.compile(rf"({_SCHEME})[ \t]+", re.IGNORECASE)
+_QUOTED_AUTHORIZATION_RES = tuple(
+    re.compile(rf"(?P<head>{head})(?P<value>{_IN_QUOTES}+)", re.IGNORECASE)
+    for head in (
+        rf"""(?<!\\)(?P<esc>\\*)(?P<quote>["']){_AUTHORIZATION_NAME}[ \t]*[:=][ \t]*""",
+        rf"""{_AUTHORIZATION_NAME}(?:\\*["'])?\]?[ \t]*[:=][ \t]*(?P<esc>\\*)(?P<quote>["'])(?![ \t])""",
+    )
+)
+_SCHEME_ALONE_RE = re.compile("Basic|Bearer|Digest|Token|ApiKey", re.IGNORECASE)
+# Without quotes it is the word after the scheme, or the scheme's list of
+# parameters (Digest username="ada", response="x"). Such a line may as well be
+# a sentence, so a plain word or a status code there is none: "Authorization:
+# required", "Authorization: 401 Unauthorized", "Authorization: Token expired".
+_HEADER_PARAMETER = r"""[A-Za-z0-9_-]+=(?:"(?:[^"\\\n]|\\.)*"|\\+"[^"\n]*"|[^\s"',\\&]+)"""
+_HEADER_WORD = r"""[^\s"'`\\&;]+"""
+_HEADER_VALUE = (
+    rf"""(?:{_REFERENCE}(?=[\s"'\\&;,.)\]}}]|\Z)"""
+    rf"""|{_HEADER_PARAMETER}(?:[ \t]*,[ \t]*{_HEADER_PARAMETER})*(?:{_HEADER_WORD})?|{_HEADER_WORD})"""
+)
+_BARE_AUTHORIZATION_RE = re.compile(
+    rf"""(?P<head>{_AUTHORIZATION_NAME}(?:\\*["'])?\]?[ \t]*[:=][ \t]*)"""
+    rf"""(?P<first>{_HEADER_VALUE})(?:(?P<gap>[ \t]+)(?:(?P<second>{_HEADER_VALUE})|(?=\\*["'])))?""",
+    re.IGNORECASE,
+)
+_PLAIN_HEADER_WORD_RE = re.compile(rf"(?:[A-Z]?[a-z]+|[A-Z]+|[0-9]{{1,3}}){_WORD_END}")
+# What code writes there: "authorization": request.headers.get("x").
+_CODE_IN_HEADER_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)+\[?|.*(?:\(|://).*")
+_LETTERS_RE = re.compile("[A-Za-z]+")
+# A cookie holds a login as often as a language, so every value of a Cookie
+# header and the first one of Set-Cookie go. The names stay, and so do the
+# attributes of Set-Cookie (Path=/, HttpOnly) and a sentence after "Cookie:".
+_COOKIE_NAME = r"""[^\s=;,:"'\\]+"""
+_COOKIE_VALUE = rf"""="?(?:{_REFERENCE}(?=[\s;"'\\]|\Z)|[^\s;"'\\]*)"""
+_COOKIE_RE = re.compile(
+    rf"""(?P<head>(?<![A-Za-z0-9_-])(?P<set>Set-)?Cookie(?:\\*["'])?[ \t]*:[ \t]*(?:\\*["'])?)"""
+    rf"""(?P<pairs>{_COOKIE_NAME}{_COOKIE_VALUE}(?:;[ \t]*{_COOKIE_NAME}(?:{_COOKIE_VALUE}|(?![^\s=;,"'\\])))*)""",
+    re.IGNORECASE,
+)
+_COOKIE_PAIR_RE = re.compile(rf"({_COOKIE_NAME})({_COOKIE_VALUE})")
+# A password handed to a command on its own flag, which no keyword names:
+# "curl -u user:password" (also --user, --user=, the proxy's -U and
+# --proxy-user, short flags run together such as -su, and a quoted value) and
+# "sshpass -p password". Only these two commands are read, and only within
+# one command of a pipeline, because -u and -p mean something else to most
+# tools (samtools -u, bwa -p, mkdir -p, ssh -p 22). The user name stays; a
+# quoted password is masked up to the quote that ends its word.
+#
+# The command line is read the way a shell reads it: a backslash before a line
+# break continues the command on the next line (the usual way to write a long
+# curl call), and a separator inside quotes ("?db=n&id=1", "Accept: a; q=1")
+# does not end the command. A quoted span ends on its own line, so a lone
+# apostrophe in an error message ("can't") does not join the lines after it.
+#
+# A quoted word that holds "curl" may be a whole script, given to a shell
+# (bash -c '...', ssh host "...", and the engine's own wrapping of a shell
+# command for an environment): inside it "&&", ";" and "|" end commands of
+# the script, which the quotes hide from the reading above. Such a word is
+# read again as the script it quotes (_script_view), nested up to
+# _SCRIPT_DEPTH times, so "curl x && pip install -U git+https://h/p" quoted
+# as one word ends curl's command at "&&" as it does unquoted.
+#
+# In a script whose own quotes are missing (a line cut off before its closing
+# quote) the quotes behind backslashes pair up: \"A: b; c\" ends no command.
+#
+# Masking stays linear in the length of the text: no part of it is read again
+# from each "curl" or "sshpass" in front of it, nor from each user flag.
+_CURL_WORD_RE = re.compile(r"\bcurl\b")
+_ESCAPED_SPAN = r"""\\"(?:(?!\\")[^\n])*\\\""""
+_COMMAND_TOKEN_RE = re.compile(
+    rf"""{_ESCAPED_SPAN}|\\(?:\r?\n|.)|'[^'\n]*'|"{_DOUBLE_QUOTED}*"|(?P<end>[\n|;&])"""
+)
+_SCRIPT_DEPTH = 3
+_SEPARATOR_RE = re.compile(r"[\n|;&]")
+# The rest of a shell word after one of its quoted parts.
+_WORD_TAIL_RE = re.compile(rf"""(?:[^\s"'\\]|\\(?:\r?\n|.)|'[^'\n]*'|"{_DOUBLE_QUOTED}*")*""")
+_BLANKS = " \t\n\r\f\v"
+# The quoting of a shell word: its single- and double-quoted parts and the
+# characters a backslash escapes; inside double quotes a backslash escapes
+# only these five.
+_WORD_QUOTING_RE = re.compile(rf"""'([^'\n]*)'|"({_DOUBLE_QUOTED}*)"|((?:\\(?:\r?\n|.))+)""")
+_ESCAPED_CHARACTER_RE = re.compile(r"\\(\r?\n|.)")
+_DOUBLE_QUOTED_ESCAPE_RE = re.compile(r"""\\([$`"\\\n])""")
+_DOUBLE_QUOTED_ESCAPES_RE = re.compile(rf"(?:{_DOUBLE_QUOTED_ESCAPE_RE.pattern})+")
+# Blanks between words, a backslash line continuation included.
+_GAP = r"(?:[ \t]|\\\r?\n)"
+# An unquoted shell word, which may hold quoted parts (alice:"pass word").
+_SHELL_WORD = rf"""(?:[^\s"'\\]|\\.|"{_DOUBLE_QUOTED}*"|'[^'\n]*')+"""
+# The user flag, the user name and its colon, then the password. Letters in
+# front of the "u" (or the proxy's "U") are other short options run together
+# with it; they exclude both, so the first one is the flag and nothing is
+# tried twice. A quoted value opens its quote before the user name and its
+# password ends where that quoted word ends, whatever other quote it holds;
+# inside double quotes the user name may hold an escaped character
+# ("al\"ice:pw"). The long flag is followed by "=" or a blank, so
+# --user-agent=x:y is not one.
+_CURL_SHORT_USER = r"-[A-TV-Za-tv-z]*[uU]"
+_CURL_LONG_USER = r"--(?:proxy-)?user"
+# The flag alone, which is looked for first: whose it is, is known before what
+# follows is read.
+_CURL_FLAG_RE = re.compile(
+    rf"""\s(?:{_CURL_SHORT_USER}|{_CURL_LONG_USER}(?=[=\s\\])|'(?:{_CURL_SHORT_USER}|{_CURL_LONG_USER}=))"""
+)
+# A quoted user name is read up to this length: one without a colon would be
+# read to the end of its line again from every flag inside it.
+_USER_NAME = "{0,1000}:"
+_CURL_USER_RE = re.compile(
+    rf"""\s(?:(?:{_CURL_SHORT_USER}(?:=|{_GAP}*)|{_CURL_LONG_USER}(?:=|{_GAP}+))"""
+    rf"""(?:"(?:[^:"\\\n]|\\.){_USER_NAME}(?P<double>{_DOUBLE_QUOTED}+)"""
+    rf"""|'(?:[^:'\n]|{_QUOTE_BREAK}){_USER_NAME}(?P<single>{_SINGLE_QUOTED}+)"""
+    rf"""|{_ESCAPED_QUOTE}(?:(?!:){_IN_QUOTES}){_USER_NAME}(?P<escaped>{_IN_QUOTES}+){_QUOTES_END}"""
+    rf"""|[^\s:"']*:(?P<bare>{_SHELL_WORD}))"""
+    # The flag quoted together with its value as one word ('-ualice:two words').
+    rf"""|'(?:{_CURL_SHORT_USER}|{_CURL_LONG_USER}=)(?:[^:'\n]|{_QUOTE_BREAK}){_USER_NAME}(?P<quoted>{_SINGLE_QUOTED}+))"""
+)
+# sshpass and the options it takes before -p, each read once, then -p and the
+# password. Without a -p the match still takes the options, so a long run of
+# them is not read again from the next "sshpass" among them.
+_SSHPASS_RE = re.compile(
+    rf"""\bsshpass(?:(?:\s|\\\r?\n)+-(?:[fdP]{_GAP}*\S+|[ehvV]\S*))*"""
+    rf"""(?:(?:\s|\\\r?\n)+(?:-p{_GAP}*"""
+    rf"""(?:"(?P<double>{_DOUBLE_QUOTED}+)|'(?P<single>{_SINGLE_QUOTED}+)"""
+    # Where quotes without a backslash follow in the word, they pair up as the shell pairs them.
+    rf"""|(?!(?:[^\s"'\\]|\\.)*(?:"{_DOUBLE_QUOTED}*"|'[^'\n]*')){_ESCAPED_QUOTE}"""
+    # A quote without one behind the closing quote ends the text around the word.
+    rf"""(?P<escaped>{_IN_QUOTES}++(?:(?P<tail>(?P=esc)(?P=quote)(?:[^\s"'\\]|\\.)+)|{_QUOTES_END}))"""
+    rf"""|(?P<bare>{_SHELL_WORD}))|'-p(?P<quoted>{_SINGLE_QUOTED}+)))?"""
+)
+_PASSWORD_GROUPS = ("double", "single", "escaped", "bare", "quoted")
+# scheme://, optional user info, host and path, optional query string. The
+# scheme is bounded so a long dotted word is not rescanned from every dot. The
+# user info ends at the last "@" in front of the path, since a password may
+# hold one; the "@" of an image digest (docker://ubuntu@sha256:...) ends none.
+# A comma in front of the next address of a list ends the host.
+_URL_SCHEME = "[A-Za-z][A-Za-z0-9+.-]{1,15}://"
+_URL_RE = re.compile(
+    rf"""\b({_URL_SCHEME})((?:[^\s/?#@'"<>]*@(?!sha256:))+)?((?:[^\s?#'"<>,]|,(?!{_URL_SCHEME}))*)(\?[^\s#'"<>]*)?"""
+)
+# Query parameters that sign or authorise a URL besides those
+# :func:`is_secret_key` knows: X-Amz-Signature, X-Goog-Signature, Azure's sig.
+_SIGNATURE_PARTS = frozenset(URL_SIGNATURE_PARTS)
+# A long unbroken run of key-like characters is taken apart into its pieces
+# (a UUID, or letters and digits between separators). A piece that reads as
+# ordinary text is a word (camelCase included), an acronym or a number, each
+# optionally numbered (chr12, R1); every camelCase hump must start with a
+# capital, which keeps that match linear. What is left is mixed letters and
+# digits, and enough of it side by side is taken for a key or a digest.
+_OPAQUE_RUN_RE = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
+_OPAQUE_PIECE_RE = re.compile(
+    r"(?<![A-Za-z0-9])[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?![A-Za-z0-9])|[A-Za-z0-9]+"
+)
+_PLAIN_PIECE_RE = re.compile(r"[A-Z]?[a-z]+(?:[A-Z][a-z]+)*[0-9]*|[A-Z]+[0-9]*|[0-9]+")
+_OPAQUE_MIN_CHARS = 20
+
+
+def _mask_url(match: re.Match[str]) -> str:
+    scheme, user_info, location, query = match.groups()
+    return f"{scheme}{f'{REDACTED}@' if user_info else ''}{location}{f'?{REDACTED}' if query else ''}"
+
+
+# The same few parameter names come back in every URL of a long command.
+@lru_cache(maxsize=256)
+def _signs_a_url(name: str) -> bool:
+    return is_secret_key(name) or not _SIGNATURE_PARTS.isdisjoint(re.split(r"[-_.]", name.lower()))
+
+
+def _mask_url_password(match: re.Match[str]) -> str:
+    """Mask the password of a URL's user info, or all of it where it is one word (a token), and each signature in its query."""
+    scheme, user_info, location, query = match.groups()
+    if user_info:
+        name, colon, _ = user_info[:-1].partition(":")
+        user_info = f"{name + colon if colon else ''}{REDACTED}@"
+    return f"{scheme}{user_info or ''}{location}{_QUERY_PARAMETER_RE.sub(_mask_signature, query or '')}"
+
+
+_QUERY_PARAMETER_RE = re.compile("([^?&;=]+)=([^&;]+)")
+
+
+def _mask_signature(match: re.Match[str]) -> str:
+    name, value = match.groups()
+    return f"{name}={REDACTED}" if _signs_a_url(name) and _is_credential(value) else match.group(0)
+
+
+def _mask_signed_url(match: re.Match[str]) -> str:
+    """Mask the user info of a URL, and its whole query when a parameter signs or authorises it.
+
+    A signed URL carries its credential in several parameters (signature,
+    credential, security token), so the query goes as a whole; a plain query
+    such as ``?db=nuccore&id=1`` is what a failing request is debugged with.
+    """
+    scheme, user_info, location, query = match.groups()
+    signed = bool(query) and any(
+        _signs_a_url(parameter.split("=", 1)[0]) for parameter in re.split(r"[&;]", query[1:]) if parameter
+    )
+    return f"{scheme}{f'{REDACTED}@' if user_info else ''}{location}{f'?{REDACTED}' if signed else query or ''}"
+
+
+def _mask_certain_secrets(text: str, mask_url: Callable[[re.Match[str]], str]) -> str:
+    """The rules that every reader of a text applies; only a URL is read in more than one way."""
+    text = _mask_printed_argument_lists(text)
+    text = _SECRET_SHAPE_RE.sub(REDACTED, text)
+    text = _BASIC_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
+    text = _BEARER_AUTH_RE.sub(rf"\g<1>{REDACTED}", text)
+    text = _mask_curl_passwords(text)
+    text = _SSHPASS_RE.sub(_mask_sshpass_password, text)
+    text = _QUOTED_OPTION_RE.sub(_mask_quoted_option, text)
+    text = _KEYWORD_VALUE_RE.sub(_mask_keyword_value, text)
+    if "\\" in text:
+        text = _BARE_MEMBER_RE.sub(_mask_bare_member, text)
+    text = _URL_RE.sub(mask_url, text)
+    # Last, because these mask a whole word or header, and with it what the rules above go by.
+    names = text.lower()
+    if "authorization" in names:
+        for quoted in _QUOTED_AUTHORIZATION_RES:
+            text = quoted.sub(_mask_quoted_authorization, text)
+        text = _BARE_AUTHORIZATION_RE.sub(_mask_bare_authorization, text)
+    if "cookie" in names:
+        text = _COOKIE_RE.sub(_mask_cookies, text)
+    return _mask_program_passwords(text) if _PASSWORD_PROGRAM_RE.search(names) else text
+
+
+def _is_credential(value: str) -> bool:
+    """Whether what stands in a credential's place can be one: it holds a letter or a digit and is no reference to one."""
+    return any(map(str.isalnum, value)) and _REFERENCE_RE.fullmatch(value) is None
+
+
+def _is_header_credential(word: str) -> bool:
+    """Whether a word behind the name of an authorization header is a credential, not one of a sentence, code or an address."""
+    others = (_BARE_REFERENCE_RE, _PLAIN_HEADER_WORD_RE, _CODE_IN_HEADER_RE)
+    return any(map(str.isalnum, word)) and not any(other.fullmatch(word) for other in others)
+
+
+def _mask_quoted_authorization(match: re.Match[str]) -> str:
+    head, value = match.group("head", "value")
+    scheme = _SCHEME_AND_BLANK_RE.match(value)
+    start = scheme.end() if scheme else 0
+    if not _is_credential(value[start:].strip()) or _SCHEME_ALONE_RE.fullmatch(value):
+        return match.group(0)
+    # A bearer token is masked together with its scheme, as _BEARER_AUTH_RE does.
+    return head + (REDACTED if scheme and scheme.group(1).lower() == "bearer" else value[:start] + REDACTED)
+
+
+def _mask_bare_authorization(match: re.Match[str]) -> str:
+    head, first, gap, second = match.group("head", "first", "gap", "second")
+    scheme = _SCHEME_AND_BLANK_RE.fullmatch(first + " ")
+    hides_second = second is not None and _is_header_credential(second)
+    if scheme and second and not _PLAIN_HEADER_WORD_RE.fullmatch(second):
+        if not hides_second:
+            return match.group(0)
+        return head + _mask_word(second) if first.lower() == "bearer" else head + first + gap + _mask_word(second)
+    # Letters in front of a plain word are a sentence, and in front of a quote a scheme (f"Authorization: Token {x}").
+    if (gap and _LETTERS_RE.fullmatch(first)) or not _is_header_credential(first):
+        return match.group(0)
+    return f"{head}{_mask_word(first)}{gap or ''}{_mask_word(second) if hides_second else second or ''}"
+
+
+def _mask_word(word: str) -> str:
+    """The mask of a bare word, with the punctuation behind it."""
+    return REDACTED + word[len(word.rstrip(".,:;!?)]}")) :]
+
+
+def _mask_cookies(match: re.Match[str]) -> str:
+    return match.group("head") + _COOKIE_PAIR_RE.sub(_mask_cookie, match.group("pairs"), count=1 if match.group("set") else 0)
+
+
+def _mask_cookie(match: re.Match[str]) -> str:
+    name, value = match.groups()
+    quote = '="' if value.startswith('="') else "="
+    return f"{name}{quote}{REDACTED}" if _is_credential(value[len(quote) :]) else match.group(0)
+
+
+@dataclass
+class _Script:
+    """A quoted word read as the script it quotes: where it is, and where its commands end."""
+
+    start: int
+    end: int
+    ends: list[int]
+
+
+def _read_commands(text: str, offset: int, curls: list[int], depth: int, scripts: list[list[_Script]]) -> list[int]:
+    """Where the commands of *text* end, as positions in the whole text (*text* starts at *offset*).
+
+    Each quoted word of *text* that holds a curl is read as a script and
+    added to ``scripts[depth]``, its own scripts to the next level.
+    """
+    ends: list[int] = []
+    quoted_starts: list[int] = []
+    quoted_ends: list[int] = []
+    for token in _COMMAND_TOKEN_RE.finditer(text):
+        if token.lastgroup == "end":
+            ends.append(offset + token.start())
+        elif text[token.start()] != "\\":
+            quoted_starts.append(token.start())
+            quoted_ends.append(token.end())
+    if depth == _SCRIPT_DEPTH or not quoted_starts:
+        return ends
+    read_up_to = 0
+    for curl in curls[bisect_left(curls, offset) : bisect_left(curls, offset + len(text))]:
+        local = curl - offset
+        quoted = bisect_right(quoted_starts, local) - 1
+        if local < read_up_to or quoted < 0 or local >= quoted_ends[quoted]:
+            continue
+        word_start = _word_start(text, quoted_starts, quoted_ends, quoted, read_up_to)
+        match = _WORD_TAIL_RE.match(text, quoted_ends[quoted])
+        word_end = match.end() if match else quoted_ends[quoted]
+        read_up_to = word_end
+        # Without a separator in it no command of the script ends inside it.
+        if _SEPARATOR_RE.search(text, word_start, word_end):
+            view = _script_view(text[word_start:word_end])
+            inner = _read_commands(view, offset + word_start, curls, depth + 1, scripts)
+            scripts[depth].append(_Script(offset + word_start, offset + word_end, inner))
+    return ends
+
+
+def _word_start(text: str, quoted_starts: list[int], quoted_ends: list[int], quoted: int, bound: int) -> int:
+    """Where the shell word that holds quoted part *quoted* begins, not before *bound*.
+
+    A blank ends the word unless it stands inside a quoted part; each gap
+    between two quoted parts is searched once.
+    """
+    while True:
+        previous = quoted - 1
+        gap_start = quoted_ends[previous] if previous >= 0 and quoted_ends[previous] > bound else bound
+        blank = max(text.rfind(character, gap_start, quoted_starts[quoted]) for character in _BLANKS)
+        if blank >= 0:
+            return blank + 1
+        if gap_start == bound:
+            return bound
+        quoted = previous
+
+
+def _script_view(word: str) -> str:
+    """The script a shell word quotes, its own quoting characters replaced by NUL.
+
+    The view is as long as the word, so a position in it is a position in
+    the word. What the word's quotes held is kept: the script's own quotes
+    (an apostrophe written '"'"'), separators and escapes. A run of escapes is
+    as many NUL and then the characters it stands for.
+    """
+
+    def unquote(part: re.Match[str]) -> str:
+        single, double, escaped = part.groups()
+        if single is not None:
+            return f"\0{single}\0"
+        if double is not None:
+            return f"\0{_DOUBLE_QUOTED_ESCAPES_RE.sub(unescape_quoted, double)}\0"
+        return unescape(escaped, _ESCAPED_CHARACTER_RE)
+
+    def unescape_quoted(run: re.Match[str]) -> str:
+        return unescape(run.group(), _DOUBLE_QUOTED_ESCAPE_RE)
+
+    # The characters of a run stay side by side: what stands for a backslash
+    # and a quote (\\\") is an escaped quote of the script.
+    def unescape(run: str, escape: re.Pattern[str]) -> str:
+        characters = escape.sub(r"\1", run)
+        return "\0" * (len(run) - len(characters)) + characters
+
+    return _WORD_QUOTING_RE.sub(unquote, word)
+
+
+def _command_start(position: int, ends: list[int], scripts: list[list[_Script]]) -> int:
+    """Where the innermost command that holds *position* starts."""
+    separators_before = bisect_left(ends, position)
+    start = ends[separators_before - 1] + 1 if separators_before else 0
+    for level in scripts:
+        index = bisect_right(level, position, key=lambda script: script.start) - 1
+        if index < 0 or position >= level[index].end:
+            break
+        script = level[index]
+        separators_before = bisect_left(script.ends, position)
+        if separators_before:
+            start = max(start, script.ends[separators_before - 1] + 1)
+    return start
+
+
+# An argument list as Python prints it, which an error text may quote:
+# "Command '['curl', '-u', 'alice:x', URL]' returned non-zero exit status 22."
+# (CalledProcessError, TimeoutExpired, f"{argv}"); also a tuple, bytes and
+# Path items, and the same list written as JSON. Printed, an argument and its
+# option no longer stand side by side ("'--password', 'x'") and the quotes
+# Python adds pair up wrongly for a shell's reading, so the text rules cannot
+# read them: the arguments are masked as an argument list first, each with
+# the text rules on its own text (a script after "sh -c" included). Each
+# bracket is read once: what follows a bracket that does not open a whole
+# printed list is not read again from a bracket inside it.
+_PRINTED_STRING = r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*\""""
+_PRINTED_ITEM = rf"""(?:[A-Za-z]*Path\((?:{_PRINTED_STRING})\)|b?(?:{_PRINTED_STRING}))"""
+_PRINTED_LIST_START_RE = re.compile(r"""[\[(][ \t]*(?:[A-Za-z]*Path\(|b)?['"]""")
+_PRINTED_ITEMS_RE = re.compile(rf"""[\[(][ \t]*{_PRINTED_ITEM}(?:[ \t]*,[ \t]*{_PRINTED_ITEM})*+""")
+_PRINTED_LIST_END_RE = re.compile(r"""[ \t]*(?:,[ \t]*)?([\])])""")
+_PRINTED_ITEM_RE = re.compile(_PRINTED_STRING)
+_PRINTED_ESCAPE_RE = re.compile(r"""\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)""")
+_PRINTED_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "v": "\v", "a": "\a"}
+_CLOSING_BRACKET = {"[": "]", "(": ")"}
+
+
+def _mask_printed_argument_lists(text: str) -> str:
+    """Mask the arguments of every argument list printed in *text*, each by the rules of an argument list."""
+    pieces: list[str] = []
+    copied = position = 0
+    while opening := _PRINTED_LIST_START_RE.search(text, position):
+        items = _PRINTED_ITEMS_RE.match(text, opening.start())
+        if items is None:
+            position = opening.start() + 1
+            continue
+        closing = _PRINTED_LIST_END_RE.match(text, items.end())
+        position = items.end()
+        if closing is None or closing.group(1) != _CLOSING_BRACKET[text[opening.start()]]:
+            continue
+        literals = list(_PRINTED_ITEM_RE.finditer(text, opening.start() + 1, items.end()))
+        values = [_printed_value(literal.group()) for literal in literals]
+        # Python prints a string in double quotes only when it holds an
+        # apostrophe; a list of double-quoted strings alone is JSON's.
+        printed_by_python = any(literal.group()[0] == "'" for literal in literals)
+        for literal, value, shown in zip(literals, values, redact_argument_list(values)):
+            if shown != value:
+                printed = repr(shown) if printed_by_python else json.dumps(shown, ensure_ascii=False)
+                pieces += (text[copied : literal.start()], printed)
+                copied = literal.end()
+        position = closing.end()
+    if not pieces:
+        return text
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def _printed_value(literal: str) -> str:
+    """The text of a string literal as Python's repr or JSON prints it."""
+    body = literal[1:-1]
+    return _PRINTED_ESCAPE_RE.sub(_printed_character, body) if "\\" in body else body
+
+
+def _printed_character(escape: re.Match[str]) -> str:
+    code = escape.group(1)
+    if len(code) > 1:
+        number = int(code[1:], 16)
+        return chr(number) if number <= 0x10FFFF else escape.group()
+    if code in _PRINTED_ESCAPES:
+        return _PRINTED_ESCAPES[code]
+    return code if code in "\\'\"/" else escape.group()
+
+
+def _mask_curl_passwords(text: str) -> str:
+    """Mask the password of each user flag that follows "curl" in the same command."""
+    curls = [match.start() for match in _CURL_WORD_RE.finditer(text)]
+    if not curls:
+        return text
+    scripts: list[list[_Script]] = [[] for _ in range(_SCRIPT_DEPTH)]
+    ends = _read_commands(text, 0, curls, 0, scripts)
+    pieces: list[str] = []
+    copied = position = 0
+    while flag := _CURL_FLAG_RE.search(text, position):
+        position = flag.end()
+        # The command holding the flag starts after the last separator in
+        # front of the blank before the flag, in the script that holds it.
+        command_start = _command_start(flag.start(), ends, scripts)
+        first_curl = bisect_left(curls, command_start)
+        if first_curl == len(curls) or curls[first_curl] >= flag.start():
+            continue
+        user = _CURL_USER_RE.match(text, flag.start())
+        if user and (user.group("escaped") is None or _is_credential(user.group("escaped"))):
+            start, end = _password_span(user)
+            pieces += (text[copied:start], REDACTED)
+            copied = position = end
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def _password_span(match: re.Match[str]) -> tuple[int, int]:
+    """Where the password of a curl or sshpass match is, or an empty span at its end."""
+    for group in _PASSWORD_GROUPS:
+        if match.group(group) is not None:
+            return match.span(group)
+    return match.end(), match.end()
+
+
+def _mask_sshpass_password(match: re.Match[str]) -> str:
+    start, end = _password_span(match)
+    if start == end:
+        return match.group(0)
+    if match.group("tail"):
+        # The word goes on behind the closing quote, which is masked with it.
+        start = match.start("esc")
+    return f"{match.string[match.start():start]}{REDACTED}"
+
+
+def _is_no_secret(name: str, value: str) -> bool:
+    """Whether the word after a secret's name says something else: a yes or no, or what a parser met after "token:"."""
+    return bool(
+        _NO_VALUE_RE.fullmatch(value) or (_TOKEN_COLON_RE.fullmatch(name) and _PLAIN_WORD_RE.fullmatch(value))
+    )
+
+
+def _mask_quoted_option(match: re.Match[str]) -> str:
+    quote = "'" if match.group("single") else '"'
+    name = match.group("single") or match.group("double")
+    value = match.group("single_value") or match.group("double_value")
+    return f"{quote}{name}{REDACTED}" if _is_secret_value(value, name) else match.group(0)
+
+
+def _mask_keyword_value(match: re.Match[str]) -> str:
+    name, value, escaped, backslashes, quote = match.group("name", "value", "escaped", "esc", "quote")
+    if _is_no_secret(name, value or escaped):
+        return match.group(0)
+    # A command substitution may hold a credential itself: $(get --token x).
+    if escaped and not _is_credential(escaped) and _KEYWORD_VALUE_RE.sub(_mask_keyword_value, escaped) == escaped:
+        return match.group(0)
+    # A quoted value is masked up to its closing quote, which stays.
+    opening = backslashes + quote if escaped else value[0] if value[0] in "\"'" else ""
+    return f"{name}{opening}{REDACTED}"
+
+
+def _mask_bare_member(match: re.Match[str]) -> str:
+    name, value = match.groups()
+    return match.group(0) if _is_no_secret(name, value) or not _is_credential(value) else name + REDACTED
+
+
+def _mask_opaque_run(match: re.Match[str]) -> str:
+    run = match.group(0)
+    masked: list[str] = []
+    copied = 0
+    start = end = size = 0
+
+    def mask_group() -> None:
+        nonlocal copied
+        if size >= _OPAQUE_MIN_CHARS:
+            masked.append(run[copied:start] + REDACTED)
+            copied = end
+
+    for piece in _OPAQUE_PIECE_RE.finditer(run):
+        text = piece.group(0)
+        # A UUID names a run or a file; masking it would blank most paths.
+        if "-" in text or _PLAIN_PIECE_RE.fullmatch(text):
+            mask_group()
+            size = 0
+            continue
+        if size == 0:
+            start = piece.start()
+        end = piece.end()
+        size += len(text)
+    mask_group()
+    masked.append(run[copied:])
+    return "".join(masked)
+
+
+def redact_secret_text(text: str) -> str:
+    """Mask what looks like a secret inside free text, by the value alone.
+
+    :func:`redact_tree` only knows a secret by the name of its key. Text that
+    is stored or shown without one (an error message quoting a command line, a
+    node output on a port called ``text``) is masked here instead: an
+    argument list printed in it (``['curl', '-u', 'alice:x']``) with the
+    rules of an argument list, known token shapes, the credential of an
+    authorization header and the values of cookies, a value written after a
+    secret keyword (``--password hunter2``, ``DB_PASSWORD=tiger123``), the
+    password a command takes on its own flag (``curl -u user:password``,
+    ``mysql -px``), the user info and the query string of a URL
+    (where a signed URL keeps its signature), and long random-looking runs
+    such as hex digests and base64 keys. File paths, sample names, sequences
+    and UUIDs are left alone; a random-looking part of a path is masked on
+    its own.
+    """
+    return _OPAQUE_RUN_RE.sub(_mask_opaque_run, _mask_certain_secrets(text, _mask_url))
+
+
+def redact_error_text(text: str) -> str:
+    """Mask the secrets in a failure reason, and keep what the user acts on.
+
+    A failure reason often quotes the command or the request that failed, so
+    it gets the rules of :func:`redact_secret_text` that recognise a secret
+    for certain: a printed argument list, token shapes, authorization and
+    cookie headers, a value after a secret keyword, the password given to a
+    command on its own flag, the user info of a URL and the query of a URL
+    that a parameter signs or authorises. It does not get the guesses: a
+    checksum in "expected <md5>, got <md5>", a plain query string, a hashed
+    directory in a path or an image digest is what the user needs to act on
+    the failure.
+    """
+    return _mask_certain_secrets(text, _mask_signed_url)
+
+
+def redact_shell_text(text: str) -> str:
+    """Mask the secrets in a command written as shell text, for the preview of a run.
+
+    The rules of :func:`redact_error_text`, except that a URL keeps its user
+    name and its query: in the query only the value after a secret's name and
+    a signature are masked.
+    """
+    return _mask_certain_secrets(text, _mask_url_password)
+
+
+# A command given as an argument list is masked argument by argument, before
+# anything quotes it: where a value ends is then known, whatever characters a
+# password holds. The names and flags are those of the text rules above.
+# The curl rule knows its command by the word "curl" (_CURL_WORD_RE), as in a
+# text; sshpass is the argument that names the program.
+_SSHPASS_PROGRAM_RE = re.compile(r"(?:\A|[/\\])sshpass(?:\.exe)?\Z", re.IGNORECASE)
+_CURL_USER_ARGUMENT_RE = re.compile(rf"({_CURL_LONG_USER}(?:=|\Z)|{_CURL_SHORT_USER})(.*)", re.DOTALL)
+_SECRET_OPTION_RE = re.compile(_OPTION_NAME, re.IGNORECASE)
+# NAME=value and "Name: value", also as the value of another option
+# (--env=PGPASSWORD=x).
+_SECRET_ASSIGNMENT_RE = re.compile(
+    rf"((?:--?[A-Za-z][A-Za-z0-9_.-]*=)?(?:{_OPTION_NAME}=|{_ASSIGNED_NAME}))(.+)", re.IGNORECASE | re.DOTALL
+)
+# An authorization header given as one argument carries its credentials to
+# the end of the argument, whatever the scheme (curl -H "Authorization: ...").
+# The scheme stays, except Bearer, which is masked with its token as the text
+# rule masks it.
+_AUTHORIZATION_ARGUMENT_RE = re.compile(
+    r"((?:--?[A-Za-z][A-Za-z0-9_.-]*=)?(?:Proxy-)?Authorization[ \t]*:[ \t]*(?:(?!bearer\b)[A-Za-z][A-Za-z0-9._-]*[ \t]+)?)"
+    r"(\S.*)",
+    re.IGNORECASE | re.DOTALL,
+)
+# The separators of a list of NAME=value pairs given as one argument, each in
+# a group so that splitting keeps them (mount -o user=a,password=x,uid=1000).
+_PAIR_SEPARATORS = (re.compile("(&)"), re.compile("(;)"), re.compile(r"(\s+)"), re.compile("(,)"))
+# What stands after a secret option is its value unless it reads as the next
+# option ("--no-password --verbose", "--use-token -v").
+_OPTION_SHAPED_RE = re.compile(r"--[A-Za-z][A-Za-z0-9_.-]*(?:=.*)?|-[A-Za-z]", re.DOTALL)
+# Programs that take a password on a flag no keyword names. Such a rule
+# applies only to the arguments of its program, the program being the
+# command (_CommandReader): "find /data/mysql -print" and "docker run img
+# tool login -p 4" keep their -p. The MySQL and MariaDB clients take the
+# password attached to -p (a bare -p prompts for it, -P is the port); the
+# login commands of container and cloud tools take it after -p or attached;
+# unzip and zip after -P; 7-Zip attached to -p; openssl after -k (-K is a raw
+# key) and as pass:<password> after -passin or -passout; lftp after the comma
+# of -u user,password; synapse after -p; redis-cli after -a; the Samba tools
+# after the percent sign of -U user%password (also --user and --username);
+# sqlcmd and bcp after -P, separate or attached; the MongoDB tools after -p,
+# separate or attached (mongosh and mongo prompt for a bare -p, so what stands
+# after it is its value only when it does not read as the next option);
+# htpasswd as the last argument when -b gives it on the command line.
+_MYSQL_CLIENTS = frozenset({
+    "mysql", "mysqldump", "mysqladmin", "mysqlimport", "mysqlcheck", "mysqlshow", "mysqlslap", "mysqlpump",
+    "mysqlbinlog", "mariadb", "mariadb-dump", "mariadb-admin", "mariadb-import", "mariadb-check", "mariadb-show",
+    "mariadb-slap", "mariadb-binlog",
+})
+_LOGIN_PROGRAMS = frozenset({
+    "docker", "podman", "nerdctl", "buildah", "skopeo", "oras", "helm", "crane", "az", "apptainer", "singularity",
+})
+_SEVEN_ZIP = frozenset({"7z", "7za", "7zr", "7zz"})
+_SAMBA_CLIENTS = frozenset({"smbclient", "smbget", "net", "rpcclient", "smbcacls", "smbcquotas", "smbtree"})
+_SQL_SERVER_CLIENTS = frozenset({"sqlcmd", "bcp"})
+_MONGODB_TOOLS = frozenset({
+    "mongo", "mongosh", "mongodump", "mongorestore", "mongoexport", "mongoimport", "mongostat", "mongotop",
+    "mongofiles",
+})
+_ATTACHED_P_RE = re.compile(r"-p(?=.)", re.DOTALL)
+# NAME=value in front of a command, as a shell or env reads it.
+_ENVIRONMENT_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _options(names: str) -> frozenset[str]:
+    return frozenset(names.split())
+
+
+@dataclass(frozen=True)
+class _Launcher:
+    """A program that runs a command written after its own arguments.
+
+    ``values``: its options that take the next argument as their value;
+    ``long_values``: every other long option does too, except ``flags``;
+    ``words``: the words (an image, a container, a host, a time limit) that
+    stand between its options and the command; ``assignments``: NAME=value
+    may stand before the command; ``command_options``: an option followed by
+    the command; ``after_double_dash``: the command is only what follows
+    "--"; ``subcommands``: the program runs a command only through these.
+    """
+
+    values: frozenset[str] = frozenset()
+    long_values: bool = False
+    flags: frozenset[str] = frozenset()
+    words: int = 0
+    assignments: bool = False
+    command_options: frozenset[str] = frozenset()
+    after_double_dash: bool = False
+    subcommands: Mapping[str, _Launcher] = field(default_factory=dict)
+
+    def takes_value(self, option: str) -> bool:
+        if option.startswith("--"):
+            return "=" not in option and (option in self.values or (self.long_values and option not in self.flags))
+        # Short options run together (-it, -euo); a value-taking one takes
+        # the rest of the argument, or the next argument when it is last.
+        for position in range(1, len(option)):
+            if f"-{option[position]}" in self.values:
+                return position == len(option) - 1
+        return False
+
+
+_CONTAINER_FLAGS = _options(
+    "--rm --init --privileged --read-only --interactive --tty --detach --publish-all --no-healthcheck"
+    " --oom-kill-disable --disable-content-trust --quiet --help --sig-proxy --replace --rmi --no-hosts"
+    " --read-only-tmpfs --use-api-socket --latest --no-deps --service-ports --use-aliases --build"
+    " --remove-orphans --quiet-pull --no-TTY --dry-run --env-host --passwd --rootfs --tls-verify --http-proxy"
+    " --unsetenv-all --no-hostname"
+)
+_CONTAINER_RUN = _Launcher(_options("-a -c -e -h -l -m -p -u -v -w"), True, _CONTAINER_FLAGS, words=1)
+_CONTAINER_EXEC = _Launcher(_options("-e -u -w"), True, _CONTAINER_FLAGS, words=1)
+_CONTAINER_TOOL = {
+    "run": _CONTAINER_RUN,
+    "exec": _CONTAINER_EXEC,
+    "container": _Launcher(subcommands={"run": _CONTAINER_RUN, "exec": _CONTAINER_EXEC}),
+    "compose": _Launcher(
+        _options("-f -p --file --project-name --env-file --profile --project-directory --ansi --progress --parallel"),
+        subcommands={"run": _CONTAINER_RUN, "exec": _CONTAINER_EXEC},
+    ),
+}
+_CONTAINER_GLOBAL_VALUES = _options(
+    "-c -H -l --config --context --host --log-level --tlscacert --tlscert --tlskey --connection --url --identity"
+    " --root --runroot --storage-driver --storage-opt --cgroup-manager --runtime --tmpdir --namespace -n --address -a"
+)
+_IMAGE_EXEC = _Launcher(
+    _options(
+        "-B -H -W -o -S --bind --home --workdir --overlay --scratch --env --env-file --pwd --mount --security --app"
+        " --network --network-args --dns --hostname --fusemount --drop-caps --add-caps --apply-cgroups --memory --cpus"
+    ),
+    words=1,
+)
+_ENVIRONMENT_RUN = _Launcher(
+    _options(
+        "-n -p -a -e -w --name --prefix --cwd --attach --env --label --environment --manifest-path --color"
+        " --executable --auth-file --concurrent-solves --concurrent-downloads --workspace"
+    )
+)
+_KUBERNETES = _Launcher(
+    _options("-n -s --namespace --context --kubeconfig --server --cluster --user --token --as --as-group"),
+    subcommands={"exec": _Launcher(after_double_dash=True)},
+)
+_LAUNCHERS: dict[str, _Launcher] = {
+    "env": _Launcher(_options("-u -C -S --unset --chdir --split-string"), assignments=True),
+    "sudo": _Launcher(
+        _options(
+            "-u -g -h -p -C -D -R -T -U -r -t --user --group --host --prompt --close-from --chdir --chroot"
+            " --command-timeout --other-user --role --type"
+        ),
+        assignments=True,
+    ),
+    "doas": _Launcher(_options("-u -C")),
+    "time": _Launcher(_options("-f -o --format --output")),
+    "nice": _Launcher(_options("-n --adjustment")),
+    "nohup": _Launcher(),
+    "setsid": _Launcher(),
+    "timeout": _Launcher(_options("-s -k --signal --kill-after"), words=1),
+    "stdbuf": _Launcher(_options("-i -o -e --input --output --error")),
+    "xargs": _Launcher(
+        _options(
+            "-a -d -E -I -L -n -P -s --arg-file --delimiter --eof --replace --max-lines --max-args --max-procs"
+            " --max-chars --process-slot-var"
+        )
+    ),
+    "ssh": _Launcher(_options("-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w"), words=1),
+    "sshpass": _Launcher(_options("-p -f -d -P")),
+    "wsl": _Launcher(
+        _options("-d -u --distribution --user --cd --shell-type --distribution-id"),
+        command_options=_options("-e --exec"),
+    ),
+    "docker": _Launcher(_CONTAINER_GLOBAL_VALUES, subcommands=_CONTAINER_TOOL),
+    "podman": _Launcher(_CONTAINER_GLOBAL_VALUES, subcommands=_CONTAINER_TOOL),
+    "nerdctl": _Launcher(_CONTAINER_GLOBAL_VALUES, subcommands=_CONTAINER_TOOL),
+    "kubectl": _KUBERNETES,
+    "oc": _KUBERNETES,
+    "apptainer": _Launcher(subcommands={"exec": _IMAGE_EXEC, "run": _IMAGE_EXEC}),
+    "singularity": _Launcher(subcommands={"exec": _IMAGE_EXEC, "run": _IMAGE_EXEC}),
+    "conda": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+    "mamba": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+    "micromamba": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+    "pixi": _Launcher(subcommands={"run": _ENVIRONMENT_RUN}),
+}
+
+
+def _program_name(argument: str) -> str:
+    """A program's base name in lower case, without .exe, .cmd or .bat."""
+    name = argument[max(argument.rfind("/"), argument.rfind("\\")) + 1 :].lower()
+    stem, dot, suffix = name.rpartition(".")
+    return stem if dot and suffix in ("exe", "cmd", "bat") else name
+
+
+class _CommandReader:
+    """Follows an argument list to tell which program each argument is given to.
+
+    The program is the first word that is not NAME=value. Behind a launcher
+    (env, sudo, time, nice, timeout, xargs, ssh HOST, sshpass, docker or
+    podman run IMAGE and exec CONTAINER, kubectl exec ... --, wsl, apptainer
+    or singularity exec or run IMAGE, conda, mamba, micromamba or pixi run) it is the command the launcher
+    runs; a container started with --entrypoint runs that program with the
+    words after its image. An argument that only contains a program's name
+    (a path such as /data/mysql, a word after another program) is not that
+    program.
+    """
+
+    def __init__(self) -> None:
+        self.program = ""
+        # Whether the program's own arguments named its login command.
+        self.login = False
+        self._launcher: _Launcher | None = None
+        self._command_next = True
+        self._value_next = False
+        self._option = ""
+        self._entrypoint = ""
+        self._words = 0
+        self._options_ended = False
+
+    def runs_a_known_program(self) -> bool:
+        """Whether the program read so far runs another one or takes a password on a flag of its own."""
+        return self._launcher is not None or _PASSWORD_PROGRAM_RE.fullmatch(self.program) is not None
+
+    def read(self, argument: str) -> bool:
+        """Take the next argument; whether it is one of the program's own arguments."""
+        if self._command_next:
+            if not _ENVIRONMENT_ASSIGNMENT_RE.match(argument):
+                self._start(argument)
+            return False
+        launcher = self._launcher
+        if launcher is None:
+            if argument == "login" and self.program in _LOGIN_PROGRAMS:
+                self.login = True
+            return True
+        if self._value_next:
+            self._value_next = False
+            if self._option == "--entrypoint":
+                self._entrypoint = argument
+        elif argument == "--" and not self._options_ended:
+            self._options_ended = True
+            self._command_next = launcher.after_double_dash or (not self._words and not launcher.subcommands)
+        elif argument.startswith("-") and len(argument) > 1 and not self._options_ended:
+            self._command_next = argument in launcher.command_options
+            self._value_next = not self._command_next and launcher.takes_value(argument)
+            self._option = argument
+            if argument.startswith("--entrypoint="):
+                self._entrypoint = argument.partition("=")[2]
+        elif launcher.after_double_dash:
+            pass
+        elif launcher.subcommands:
+            subcommand = launcher.subcommands.get(argument)
+            if subcommand is None:
+                # The program runs no command: this is its own argument.
+                self._launcher = None
+                return self.read(argument)
+            self._launcher, self._words, self._options_ended = subcommand, subcommand.words, False
+        elif self._words:
+            # What follows the image, the container or the host is the
+            # command, or the arguments of the container's entrypoint.
+            self._words -= 1
+            if not self._words and self._entrypoint:
+                self._start(self._entrypoint)
+            else:
+                self._command_next = not self._words
+        elif not (launcher.assignments and _ENVIRONMENT_ASSIGNMENT_RE.match(argument)):
+            self._start(argument)
+        return False
+
+    def _start(self, argument: str) -> None:
+        self.program = _program_name(argument)
+        self.login = False
+        self._launcher = _LAUNCHERS.get(self.program)
+        self._command_next = self._value_next = self._options_ended = False
+        self._option = self._entrypoint = ""
+        self._words = self._launcher.words if self._launcher else 0
+
+
+def _mask_program_option(program: str, login: bool, argument: str) -> tuple[str | None, str]:
+    """An argument of *program* masked by a rule of that program, and what the next argument is.
+
+    ``None`` when no rule of the program reads the argument.
+    """
+    if program in _MYSQL_CLIENTS:
+        return (f"-p{REDACTED}", "") if _ATTACHED_P_RE.match(argument) else (None, "")
+    if login or program == "synapse":
+        if argument == "-p":
+            return argument, "password"
+        return (f"-p{REDACTED}", "") if _ATTACHED_P_RE.match(argument) else (None, "")
+    if program in ("unzip", "zip"):
+        if argument == "-P":
+            return argument, "password"
+        return (f"-P{REDACTED}", "") if argument.startswith("-P") else (None, "")
+    if program in _SEVEN_ZIP:
+        return (f"{argument[:2]}{REDACTED}", "") if len(argument) > 2 and argument[:2] in ("-p", "-P") else (None, "")
+    if program == "openssl":
+        if argument in ("-k", "-K"):
+            return argument, "password"
+        return (argument, "pass phrase") if argument in ("-passin", "-passout") else (None, "")
+    if program == "lftp":
+        if argument == "-u":
+            return argument, "lftp user"
+        return ("-u" + _mask_after(argument[2:], ","), "") if argument.startswith("-u") else (None, "")
+    if program == "redis-cli" and argument == "-a":
+        return argument, "password"
+    if program in _SAMBA_CLIENTS:
+        if argument in ("-U", "--user", "--username"):
+            return argument, "samba user"
+        if argument.startswith("-U"):
+            return "-U" + _mask_after(argument[2:], "%"), ""
+        name, equals, user = argument.partition("=")
+        return (f"{name}={_mask_after(user, '%')}", "") if equals and name in ("--user", "--username") else (None, "")
+    if program in _SQL_SERVER_CLIENTS:
+        if argument == "-P":
+            return argument, "password"
+        return (f"-P{REDACTED}", "") if argument.startswith("-P") else (None, "")
+    if program in _MONGODB_TOOLS:
+        if argument == "-p":
+            return argument, "optional password"
+        return (f"-p{REDACTED}", "") if _ATTACHED_P_RE.match(argument) else (None, "")
+    return None, ""
+
+
+class _HtpasswdArguments:
+    """The arguments of ``htpasswd``, to find the password that ``-b`` puts on its command line.
+
+    The options come first (htpasswd stops reading them at the first other
+    argument, so a password that begins with "-" is still one); ``-C`` and
+    ``-r`` take a value. With ``-b`` the arguments are the password file, the
+    user and the password, and with ``-n`` (the result goes to the screen)
+    the file is left out; ``-D`` deletes a user and takes no password. The
+    command takes no more than that, so what follows the password (an extra
+    argument, a redirection written as an argument) is not the password.
+    """
+
+    def __init__(self) -> None:
+        self._flags = ""
+        self._positions: list[int] = []
+        self._value_next = False
+        self._options_ended = False
+
+    def read(self, argument: str, position: int) -> None:
+        """Take the next argument, which will stand at *position* of the shown list."""
+        if self._value_next:
+            self._value_next = False
+        elif not self._options_ended and argument == "--":
+            self._options_ended = True
+        elif not self._options_ended and argument.startswith("-") and len(argument) > 1:
+            for index, letter in enumerate(argument[1:], start=1):
+                if letter in "Cr":
+                    self._value_next = index == len(argument) - 1
+                    break
+                self._flags += letter
+        else:
+            self._options_ended = True
+            if len(self._positions) < self._needed():
+                self._positions.append(position)
+
+    def password_position(self) -> int | None:
+        """Where the password is in the shown list, when the command gives one."""
+        if "b" not in self._flags or "D" in self._flags:
+            return None
+        needed = self._needed()
+        return self._positions[needed - 1] if len(self._positions) >= needed else None
+
+    def _needed(self) -> int:
+        """How many arguments the command takes once its options are read."""
+        return 2 if "n" in self._flags else 3
+
+
+def _mask_after(value: str, separator: str) -> str:
+    """Mask what follows the first *separator* of ``user<separator>password``."""
+    name, found, password = value.partition(separator)
+    return f"{name}{separator}{REDACTED}" if found and password else value
+
+
+def _mask_expected_value(argument: str, expected: str) -> str | None:
+    """The argument that a program's own flag asked for (``expected`` of :func:`_mask_program_option`), masked.
+
+    ``None`` when the argument is not what the flag asked for.
+    """
+    if expected == "password" and argument:
+        return REDACTED
+    if expected == "pass phrase" and argument.startswith("pass:"):
+        return f"pass:{REDACTED}"
+    if expected == "lftp user":
+        return _mask_after(argument, ",")
+    if expected == "samba user":
+        return _mask_after(argument, "%")
+    if expected == "optional password" and argument and not _OPTION_SHAPED_RE.fullmatch(argument):
+        return REDACTED
+    return None
+
+
+# The same flags in a command written as text ("mysql -px reads | gzip > r.gz").
+# The text is read once, from left to right, into commands and their words, and
+# the words of a command that names such a program go through the same readers
+# as an argument list. A quoted word that names one is also read as the script
+# it quotes, as for curl. "<" and ">" end a word, except around a placeholder
+# (-p<password>).
+_PASSWORD_PROGRAMS = sorted(
+    _MYSQL_CLIENTS | _LOGIN_PROGRAMS | _SEVEN_ZIP | _SAMBA_CLIENTS | _SQL_SERVER_CLIENTS | _MONGODB_TOOLS
+    | _options("synapse unzip zip openssl lftp redis-cli htpasswd")
+)
+# Read in lower case: that is several times as fast as a pattern for any case.
+_PASSWORD_PROGRAM_RE = re.compile(rf"\b(?:{'|'.join(_PASSWORD_PROGRAMS)})\b")
+# Lines joined by a backslash count as one: no command goes on behind its end.
+_JOINED_LINES_RE = re.compile(r"(?:[^\n\\]+|\\\r?\n|\\)+")
+_COMMAND_PART_RE = re.compile(
+    rf"""(?P<end>[\n|;&(`])|(?P<quoted>{_ESCAPED_SPAN}|'[^'\n]*'|"{_DOUBLE_QUOTED}*")"""
+    rf"""|<[^\s<>|;&(`'"\\]*>|(?P<blank>(?:[ \t\r\f\v]|\\\r?\n)+|[<>])|\\.|[^\s<>|;&(`'"\\]+|."""
+)
+# The parts of a word that say less than they show: quoted parts, a character
+# behind a backslash, and the NUL that stands for the quoting around a script.
+_WORD_PART_RE = re.compile(
+    rf"""\\"(?P<escaped>(?:(?!\\")[^\n])*)\\"|'(?P<single>[^'\n]*)'|"(?P<double>{_DOUBLE_QUOTED}*)"|\\(?P<character>.)|\0"""
+)
+# What may stand in front of a command: a prompt, a trace mark (set -x), the
+# mark of a list, a comment sign, a word of the shell or of a Dockerfile.
+_BEFORE_A_COMMAND = _options("$ # % ! { - + ++ +++ then do else elif if while until exec command eval RUN")
+
+
+class _Word(NamedTuple):
+    """A word of a command written as text: where it is, and where the first quoted part in it begins and the last ends."""
+
+    start: int
+    end: int
+    quoted_start: int
+    quoted_end: int
+
+
+# A password found in a text: where it begins, where its word ends, and the closing quote that has to stay.
+_FoundPassword = tuple[int, int, str]
+
+
+def _mask_program_passwords(text: str) -> str:
+    """Mask the passwords that a program takes on a flag of its own, in every command of *text*."""
+    found: list[_FoundPassword] = []
+    for lines in _JOINED_LINES_RE.finditer(text):
+        if _PASSWORD_PROGRAM_RE.search(lines.group().lower()):
+            _find_program_passwords(text, lines.group(), lines.start(), 0, found)
+    pieces: list[str] = []
+    copied = 0
+    # A word masked as a whole may quote a script with a password of its own.
+    for start, end, closing in sorted(found, key=lambda password: (password[0], -password[1])):
+        if start >= copied:
+            pieces += (text[copied:start], REDACTED, closing)
+            copied = end
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def _find_program_passwords(text: str, script: str, offset: int, depth: int, found: list[_FoundPassword]) -> None:
+    """Add the passwords in *script* to *found*: lines of *text* from *offset* on, or the view of a script quoted there."""
+    words: list[_Word] = []
+    command_start = word_start = 0
+    quoted_start = quoted_end = -1
+
+    def end_word(end: int) -> None:
+        nonlocal quoted_start, quoted_end
+        if end > word_start:
+            words.append(_Word(word_start, end, quoted_start, quoted_end))
+        quoted_start = quoted_end = -1
+
+    def end_command(end: int) -> None:
+        if words and _PASSWORD_PROGRAM_RE.search(script[command_start:end].lower()):
+            _read_program_command(text, script, words, offset, depth, found)
+        words.clear()
+
+    for part in _COMMAND_PART_RE.finditer(script):
+        if part.lastgroup == "quoted":
+            quoted_start = part.start() if quoted_start < 0 else quoted_start
+            quoted_end = part.end()
+        elif part.lastgroup:
+            end_word(part.start())
+            word_start = part.end()
+            if part.lastgroup == "end":
+                end_command(part.start())
+                command_start = word_start
+    end_word(len(script))
+    end_command(len(script))
+
+
+def _read_program_command(
+    text: str, script: str, words: list[_Word], offset: int, depth: int, found: list[_FoundPassword],
+) -> None:
+    """Follow one command as :func:`redact_argument_list` does an argument list."""
+    reader, htpasswd, expected = _CommandReader(), _HtpasswdArguments(), ""
+    starts = True
+    for position, word in enumerate(words):
+        value = _word_value(script[word.start : word.end])
+        # A log line names what follows: "Command failed: mysql -px".
+        if (starts and value in _BEFORE_A_COMMAND) or (value.endswith(":") and not reader.runs_a_known_program()):
+            reader, starts = _CommandReader(), True
+            continue
+        starts = False
+        value_of, expected = expected, ""
+        own = reader.read(value)
+        if own and reader.program == "htpasswd":
+            htpasswd.read(value, position)
+        shown = _mask_expected_value(value, value_of)
+        if own and not value_of:
+            shown, expected = _mask_program_option(reader.program, reader.login, value)
+        if shown is not None and shown != value:
+            _add_password(text, script, word, len(shown) - len(REDACTED), offset, found)
+        elif (
+            depth < _SCRIPT_DEPTH and word.quoted_start >= 0
+            and _PASSWORD_PROGRAM_RE.search(script[word.quoted_start : word.quoted_end].lower())
+        ):
+            # What a line of code writes behind the quotes is no part of the script: run("mysql -px").
+            goes_on = script[word.quoted_end : word.quoted_end + 1] not in ")]},.;:="
+            view = _script_view(script[word.quoted_start : word.end if goes_on else word.quoted_end])
+            _find_program_passwords(text, view, offset + word.quoted_start, depth + 1, found)
+    if (password := htpasswd.password_position()) is not None:
+        _add_password(text, script, words[password], 0, offset, found)
+
+
+def _word_value(word: str) -> str:
+    """What the program gets of a word, its quoting removed."""
+    if not any(mark in word for mark in "\\'\"\0"):
+        return word
+    return _WORD_PART_RE.sub(_part_value, word).replace("\0", "")
+
+
+def _part_value(part: re.Match[str]) -> str:
+    if part.lastgroup == "double":
+        return _DOUBLE_QUOTED_ESCAPE_RE.sub(r"\1", part.group("double"))
+    return part.group(part.lastgroup) if part.lastgroup else ""
+
+
+def _add_password(
+    text: str, script: str, word: _Word, kept: int, offset: int, found: list[_FoundPassword],
+) -> None:
+    """Add what the program gets of *word* behind its first *kept* characters, unless it is no credential."""
+    written = script[word.start : word.end]
+    if not _is_credential(_word_value(written)[kept:]):
+        return
+    end = word.start + len(written.rstrip("\0"))
+    seen, read = 0, word.start
+    for part in _WORD_PART_RE.finditer(script, word.start, word.end):
+        before = part.start() - read
+        if seen + before > kept:
+            break
+        seen += before
+        value = _part_value(part).replace("\0", "")
+        if seen + len(value) > kept and part.lastgroup != "character":
+            # The password begins inside a quoted part, whose closing quote stays.
+            start, inside = part.span(part.lastgroup or 0)
+            while seen < kept or script[start] == "\0":
+                seen += script[start] != "\0"
+                start += 2 if part.lastgroup == "double" and _DOUBLE_QUOTED_ESCAPE_RE.match(script, start) else 1
+            closing = script[start:inside].rstrip("\0")
+            found.append((offset + start, offset + end, text[offset + start + len(closing) : offset + part.end()]))
+            return
+        if seen + len(value) > kept:
+            found.append((offset + part.start(), offset + end, ""))
+            return
+        seen, read = seen + len(value), part.end()
+    found.append((offset + read + kept - seen, offset + end, ""))
+
+
+# What stands after -c is a script, not one value, when a shell or Python
+# runs it (bash -c, sh -lc, python -c): one that begins "PGPASSWORD=x psql
+# ..." keeps the rest of its text. That holds while every argument since the
+# program has been one of its options (a shell's -o takes a value:
+# bash -o pipefail -c). To other programs -c is an ordinary flag (wget -c,
+# pg_dump -c, git -c name=value), and the next argument is read like any other.
+_SCRIPT_PROGRAM_RE = re.compile(
+    r"(?:\A|[/\\])(?:(?P<shell>(?:ba|da|z|k|a)?sh)|python[0-9.]*)(?:\.exe)?\Z", re.IGNORECASE
+)
+_SCRIPT_OPTION_RE = re.compile(r"-[A-Za-z]*c")
+_SHELL_VALUE_OPTION_RE = re.compile(r"-[A-Za-z]*[oO]")
+# A URL that is an argument, or the value attached to an option or a name
+# (--index-url=URL, DATABASE_URL=URL, --env=DATABASE_URL=URL, -xURL).
+_URL_ARGUMENT_RE = re.compile(r"((?:(?:[^=\s]*=){1,2}|-[A-Za-z])?[A-Za-z][A-Za-z0-9+.-]{1,15}://)(.*)", re.DOTALL)
+_AUTHORITY_END_RE = re.compile(r"[/?#]")
+
+
+def redact_argument_list(arguments: Iterable[object], *, text_rules: bool = True) -> list[str]:
+    """Mask the secrets in a command given as an argument list; one masked argument for each one given.
+
+    Each argument is read as the program gets it, so a value is masked up to
+    the end of its argument whatever it holds (a quote, a blank, a line
+    break): the password of ``user:password`` after curl's ``-u``, ``--user``,
+    ``-U`` and ``--proxy-user``, separate or attached (``-uuser:password``,
+    ``--user=user:password``); the argument after sshpass's ``-p`` and what
+    is attached to it; the argument after an option that names a secret
+    (``--password``, ``--db-password``, ``--token``, ``--api-key``) and what
+    follows its ``=``; the value of an argument that is ``NAME=value`` or
+    ``Name: value`` with a secret's name (``PGPASSWORD=x``, ``X-Api-Key: x``);
+    the password a program takes on a flag no keyword names (``mysql -px``,
+    ``docker login -p x``, ``unzip -P x``, ``7z x -px``, ``openssl -k x``
+    and ``-passin pass:x``, ``lftp -u user,x``, ``synapse -p x``,
+    ``redis-cli -a x``), read only among the arguments of that program, the
+    command itself or the command a launcher runs (``sudo``, ``env``,
+    ``docker run IMAGE``, ``ssh HOST``); and the user info of a URL argument.
+    Everything :func:`redact_error_text` recognises inside one argument (an
+    authorization header, a token, a signed URL) is masked as well. The
+    argument after ``-c`` of a shell or Python (``bash -c``, ``python -c``)
+    is a script, read with those text rules and the URL rule only. Quote the
+    result for display afterwards, never before. A caller that reads the
+    arguments with the text rules itself (``display_command``) turns them off
+    here.
+    """
+    shown: list[str] = []
+    reader = _CommandReader()
+    after_curl = False
+    sshpass_options = False
+    # "shell" or "python" while every argument since such a program has been one of its options.
+    script_options = ""
+    expected = ""
+    htpasswd = _HtpasswdArguments()
+    for argument in map(str, arguments):
+        value_of, expected = expected, ""
+        program_argument = reader.read(argument)
+        if program_argument and reader.program == "htpasswd":
+            htpasswd.read(argument, len(shown))
+        curl_flags, after_curl = after_curl, after_curl or bool(_CURL_WORD_RE.search(argument))
+        opens_script = bool(script_options) and not value_of and bool(_SCRIPT_OPTION_RE.fullmatch(argument))
+        if script_program := _SCRIPT_PROGRAM_RE.search(argument):
+            script_options = "shell" if script_program.group("shell") else "python"
+        elif value_of != "shell option" and (value_of or not argument.startswith("-")):
+            script_options = ""
+        elif script_options == "shell" and not value_of and _SHELL_VALUE_OPTION_RE.fullmatch(argument):
+            expected = "shell option"
+        if value_of == "user":
+            shown.append(_mask_user_password(argument))
+            continue
+        if value_of == "secret" and _is_secret_value(argument):
+            shown.append(REDACTED)
+            continue
+        if (expected_value := _mask_expected_value(argument, value_of)) is not None:
+            shown.append(expected_value)
+            continue
+        if sshpass_options and not value_of:
+            # sshpass's own options; the first other word is the command it runs.
+            if argument.startswith("-"):
+                argument, expected = _mask_sshpass_option(argument)
+                shown.append(argument)
+                continue
+            sshpass_options = False
+        if _SSHPASS_PROGRAM_RE.search(argument):
+            sshpass_options = True
+        if program_argument and not value_of:
+            masked_option, next_value = _mask_program_option(reader.program, reader.login, argument)
+            if masked_option is not None:
+                shown.append(masked_option)
+                expected = next_value
+                continue
+        if curl_flags and (user_flag := _CURL_USER_ARGUMENT_RE.fullmatch(argument)):
+            flag, user = user_flag.groups()
+            expected = "" if user else "user"
+            shown.append(flag + _mask_user_password(user))
+            continue
+        if _SECRET_OPTION_RE.fullmatch(argument):
+            expected = "secret"
+        elif opens_script:
+            expected = "script"
+        elif value_of == "script":
+            # A URL is one whole argument, so this cannot cut a script.
+            argument = _mask_url_user_info(argument)
+        else:
+            masked = _mask_secret_pair(argument)
+            if masked != argument:
+                shown.append(masked)
+                continue
+            argument = _mask_url_user_info(_mask_secret_pairs(argument))
+        shown.append(redact_error_text(argument) if text_rules else argument)
+    if (password := htpasswd.password_position()) is not None:
+        shown[password] = REDACTED
+    return shown
+
+
+def _mask_user_password(user: str) -> str:
+    """Mask what follows the first colon of curl's ``user:password``."""
+    name, colon, password = user.partition(":")
+    return f"{name}:{REDACTED}" if password else user
+
+
+def _mask_sshpass_option(option: str) -> tuple[str, str]:
+    """One option argument of sshpass with its password masked, and what the next argument is.
+
+    Options may run together (``-vp``); ``-p``, ``-f``, ``-d`` and ``-P`` take
+    what follows them in the argument, or else the next argument.
+    """
+    for position, letter in enumerate(option[1:], start=2):
+        if letter == "p":
+            return (f"{option[:position]}{REDACTED}", "") if option[position:] else (option, "password")
+        if letter in "fdP":
+            return option, "" if option[position:] else "value"
+    return option, ""
+
+
+def _is_secret_value(value: str, name: str = "") -> bool:
+    """Whether an argument, or the rest of one, is the value of the secret named in front of it.
+
+    The whole value is read for a yes or no (``--use-token=true``), so a
+    passphrase that begins with one (``no Kq8Wj5``) is a secret; only a
+    parser's ``token: word`` is read by its first word.
+    """
+    words = value.split(None, 1)
+    if not words or _NO_VALUE_RE.fullmatch(value.strip()):
+        return False
+    if _TOKEN_COLON_RE.fullmatch(name) and _PLAIN_WORD_RE.fullmatch(words[0]):
+        return False
+    return bool(name) or not _OPTION_SHAPED_RE.fullmatch(value)
+
+
+def _mask_secret_pairs(argument: str) -> str:
+    """Mask the secret values of an argument that is a list of NAME=value pairs.
+
+    Form data (``user=a&password=x``), a connection string
+    (``Server=db;Pwd=x;``) and ``host=db password=x``: a value ends at the
+    separator of the list, whatever else it holds.
+    """
+    if "=" not in argument:
+        return argument
+    for separator in _PAIR_SEPARATORS:
+        parts = separator.split(argument)
+        if len(parts) > 1 and all("=" in pair for pair in parts[::2] if pair):
+            return "".join(_mask_secret_pair(part) for part in parts)
+    return argument
+
+
+def _mask_secret_pair(pair: str) -> str:
+    """Mask the value of ``NAME=value`` or ``Name: value`` when the name is a secret's, and of an authorization header."""
+    assignment = _SECRET_ASSIGNMENT_RE.fullmatch(pair) or _AUTHORIZATION_ARGUMENT_RE.fullmatch(pair)
+    if assignment and _is_secret_value(assignment.group(2), assignment.group(1)):
+        return assignment.group(1) + REDACTED
+    return pair
+
+
+def _mask_url_user_info(argument: str) -> str:
+    """Mask the user info of an argument that is a URL, found the way a URL is parsed.
+
+    The text rule stops at a quote, a blank or a bracket. Here the user info
+    ends at the last "@" of the authority, whatever stands before it. A "/",
+    "?" or "#" ends the authority unless what it leaves is ``name:word`` with
+    a word that is no port number: then the password holds that character,
+    and the user info ends at the last "@" of the argument.
+    """
+    match = _URL_ARGUMENT_RE.fullmatch(argument)
+    if match is None:
+        return argument
+    scheme, rest = match.groups()
+    end = _AUTHORITY_END_RE.search(rest)
+    authority = rest[: end.start()] if end else rest
+    at = authority.rfind("@")
+    if at < 0:
+        _, colon, port = authority.partition(":")
+        if not colon or not port or port.isdigit() or authority.startswith("["):
+            return argument
+        at = rest.rfind("@")
+        if at < 0:
+            return argument
+    return f"{scheme}{REDACTED}@{rest[at + 1:]}"
+
+
+def merge_api_secrets(
+    configured: Mapping[str, Any] | None,
+    overrides: Mapping[str, Any] | None,
+) -> dict[str, str]:
+    """Merge configured and per-run secrets; per-run values take precedence."""
+    merged: dict[str, str] = {}
+    for source in (configured or {}, overrides or {}):
+        for key, value in source.items():
+            if value is None:
+                continue
+            merged[str(key)] = str(value)
+    return merged
+
+
+def credential_reference_key(value: Any) -> str:
+    """Return the secret key from a credential:// reference, or an empty string."""
+    text = str(value or "").strip()
+    if not text.lower().startswith(CREDENTIAL_REFERENCE_PREFIX):
+        return ""
+    return text[len(CREDENTIAL_REFERENCE_PREFIX):].strip()
+
+
+def resolve_secret_value(
+    explicit: Any,
+    context: Any,
+    *fallback_keys: str,
+    default: str = "",
+) -> str:
+    """Resolve a direct value, credential:// reference, or fallback context secret."""
+    text = str(explicit or "").strip()
+    reference_key = credential_reference_key(text)
+    if reference_key:
+        if context is not None and hasattr(context, "resolve_secret"):
+            resolved = context.resolve_secret(reference_key)
+            if resolved not in (None, ""):
+                return str(resolved).strip()
+        return default
+    if text:
+        return text
+    if context is not None and hasattr(context, "resolve_secret"):
+        for key in fallback_keys:
+            resolved = context.resolve_secret(key)
+            if resolved not in (None, ""):
+                return str(resolved).strip()
+    return default

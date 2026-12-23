@@ -43,10 +43,10 @@ describe('the Runs status filters', () => {
   beforeEach(async () => { await setLanguage('es'); });
   afterEach(async () => { await setLanguage('en'); });
 
-  it('wrap onto a second row and never cut a chip with an ellipsis', () => {
-    expect(rule(runsCss, '.run-filters')).toMatch(/flex-wrap:\s*wrap/);
+  it('form rows of three and never cut a chip with an ellipsis', () => {
+    expect(rule(runsCss, '.run-filters')).toMatch(/display:\s*grid/);
+    expect(rule(runsCss, '.run-filters')).toMatch(/grid-template-columns:\s*repeat\(3, minmax\(max-content, 1fr\)\)/);
     const chip = rule(runsCss, '.run-filter');
-    expect(chip).toMatch(/flex:\s*0 0 auto/);
     expect(chip).toMatch(/white-space:\s*nowrap/);
     expect(chip).not.toMatch(/overflow|text-overflow/);
     expect(runsCss).not.toMatch(/\.run-filter-label/);

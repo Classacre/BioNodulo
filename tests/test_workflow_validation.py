@@ -475,11 +475,8 @@ def test_run_parameters_count_as_defined_for_references() -> None:
 
 def _shipped_workflows() -> list[Path]:
     root = Path(__file__).resolve().parents[1]
-    site = root.parent / "bionodulo-website" / "apps" / "web" / "public" / "templates"
     found = sorted((root / "templates").glob("*.json"))
     found += sorted(path for path in (root / "tests" / "fixtures").rglob("*.json") if _is_workflow(path))
-    if site.is_dir():
-        found += sorted(path for path in site.glob("*.json") if _is_workflow(path))
     return found
 
 

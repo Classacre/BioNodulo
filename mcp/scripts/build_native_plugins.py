@@ -61,7 +61,9 @@ def check() -> tuple[str, str]:
     assert desktop["server"]["type"] == "uv"
     assert desktop["server"]["entry_point"] == "server.py"
     assert desktop["server"]["mcp_config"]["env"]["BIONODULO_CLOUD"] == "0"
-    assert desktop["server"]["mcp_config"]["env"]["BIONODULO_DESKTOP_URL"] == "http://127.0.0.1:8765"
+    # The server finds the running desktop app itself; a fixed address would override that.
+    assert "BIONODULO_DESKTOP_URL" not in desktop["server"]["mcp_config"]["env"]
+    assert 'os.environ["BIONODULO_DESKTOP_URL"]' not in (DESKTOP / "server.py").read_text(encoding="utf-8")
     assert (DESKTOP / "server.py").is_file()
     assert (MCP / "src" / "bionodulo_mcp" / "server.py").is_file()
     assert (MCP / "pyproject.toml").is_file()
@@ -90,7 +92,7 @@ def package_files() -> list[tuple[str, bytes]]:
 
 
 def desktop_files() -> list[tuple[str, bytes]]:
-    files = [(file.name, file.read_bytes()) for file in [DESKTOP / "manifest.json", DESKTOP / "server.py", DESKTOP / "LICENSE", MCP / "pyproject.toml", MCP / "uv.lock"]]
+    files = [(file.name, file.read_bytes()) for file in [DESKTOP / "manifest.json", DESKTOP / "server.py", ROOT / "LICENSE", MCP / "pyproject.toml", MCP / "uv.lock"]]
     # pyproject.toml declares README.md; avoid shipping the legacy installer guide.
     files.append(("README.md", b"# BioNodulo Desktop MCPB\n\nLocal desktop tools only. Start BioNodulo Desktop before using this extension.\n"))
     for file in (MCP / "src" / "bionodulo_mcp").rglob("*.py"):

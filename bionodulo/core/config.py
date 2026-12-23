@@ -38,7 +38,9 @@ class ExecutionSettings:
     env_isolation: str = "auto"
     timeout_seconds: int = 3600
     # How node input files are fingerprinted for the result cache:
-    # "fast" (size+mtime), "strong" (sha256 of contents), or "off" (path-only).
+    # "fast" (the size and three samples of 1 MB of the contents: first, middle
+    # and last; not the modification time), "strong" (sha256 of contents), or
+    # "off" (path-only).
     content_hashing: str = "fast"
     # Recovery behaviour for runs interrupted by a restart:
     # "manual" (default) keeps today's behaviour — orphans are marked
@@ -109,18 +111,14 @@ class CloudSettings:
     def public_config(self) -> dict[str, Any]:
         """Frontend boot config. Everything except the proxy secret.
 
-        The key set is a contract with the web client and the website's editor
-        proxy. ``cloudMode`` and the identity, plan and credit keys belong to
-        the website-hosted editor, which fills them itself; this backend never
-        has them.
+        The identity keys (``user``, ``team``, ``accountUrl``) belong to the
+        website-hosted editor, which fills them itself; this backend never has
+        them.
         """
         return {
-            "cloudMode": False,
             "editorMode": self.editor_mode,
             "user": None,
             "team": None,
-            "plan": None,
-            "credits": None,
             "accountUrl": None,
             "clerkPublishableKey": self.clerk_publishable_key or None,
             "oauth": (

@@ -1,13 +1,14 @@
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { logIndexAtom, logSeqAtom } from '../../state/logs';
+import { logIndexAtom, logSeqAtom, storedLogRunsAtom } from '../../state/logs';
 import { useRuns } from '../../state/runs';
 import { consoleFocusAtom, useRunDetail } from '../../features/runs/runDetail';
+import { ensureRunLog, loadRunLog, storedLogStatesAtom } from '../../features/runs/runLogs';
 import type { ObjectInfo } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
 import ConsoleHeader, { type ConsoleTab } from './console/ConsoleHeader';
-import ConsoleLogTree, { newestRunGroupId, useLogTreeState } from './console/ConsoleLogTree';
+import ConsoleLogTree, { newestRunGroupId, useLogTreeState, withStoredLogs } from './console/ConsoleLogTree';
 import ConsolePreviewGrid, { derivePreviews } from './console/ConsolePreviewGrid';
 import ConsoleReportPanel from './console/ConsoleReportPanel';
 import '../../i18n/locales/en-surfaces/console';
@@ -80,6 +81,7 @@ export default function BottomConsole({
   const [chosenRunId, setChosenRunId] = useState<string | null>(null);
   const logsBodyRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
+  const lastScrollTop = useRef(0);
   const focusRequest = useAtomValue(consoleFocusAtom);
   const [revealKey, setRevealKey] = useState<string | null>(null);
 
@@ -126,7 +128,10 @@ export default function BottomConsole({
     try { localStorage.setItem(CONSOLE_HEIGHT_KEY, String(consoleHeight)); } catch { /* ignore */ }
   }, [consoleHeight]);
 
-  const newestRunId = useMemo(() => newestRunGroupId(logIndex, runs), [logIndex, runs]);
+  const storedRunIds = useAtomValue(storedLogRunsAtom);
+  const storedLogs = useAtomValue(storedLogStatesAtom);
+  const groups = useMemo(() => withStoredLogs(logIndex.runs, storedRunIds), [logIndex, storedRunIds]);
+  const newestRunId = useMemo(() => newestRunGroupId(groups, runs), [groups, runs]);
   const follow = useCallback(() => {
     const body = logsBodyRef.current;
     if (body && tab === 'logs') body.scrollTop = followPosition(body);
@@ -168,12 +173,14 @@ export default function BottomConsole({
     setTab('logs');
     setChosenRunId(focusRequest.runId);
     setRunOpen(focusRequest.runId, true);
+    ensureRunLog(focusRequest.runId);
     if (focusRequest.nodeId) setNodeOpen(`${focusRequest.runId}:${focusRequest.nodeId}`, true);
     setRevealKey(focusRequest.nodeId ? `${focusRequest.runId}:${focusRequest.nodeId}` : focusRequest.runId);
   }, [focusRequest, setRunOpen, setNodeOpen]);
 
   useLayoutEffect(() => {
-    if (!revealKey) return;
+    // The lines of a run from before the page was loaded are on their way.
+    if (!revealKey || (focusRequest && storedLogs.get(focusRequest.runId) === 'loading')) return;
     const body = logsBodyRef.current;
     const target = body?.querySelector<HTMLElement>(`[data-log-node="${CSS.escape(revealKey)}"]`)
       ?? body?.querySelector<HTMLElement>(`[data-run-id="${CSS.escape(revealKey)}"]`);
@@ -182,11 +189,15 @@ export default function BottomConsole({
       target.scrollIntoView?.({ block: 'start' });
     }
     setRevealKey(null);
-  }, [revealKey]);
+  }, [revealKey, focusRequest, storedLogs]);
 
   const handleScroll = () => {
     const body = logsBodyRef.current;
     if (!body) return;
+    // Scrolled back to the start of the newest run: the lines before it are read.
+    if (body.scrollTop < lastScrollTop.current && body.scrollTop < FOLLOW_SLACK && newestRunId !== undefined
+      && storedLogs.get(newestRunId) === 'part') void loadRunLog(newestRunId);
+    lastScrollTop.current = body.scrollTop;
     const resting = Math.min(followPosition(body), body.scrollHeight - body.clientHeight);
     followingRef.current = Math.abs(body.scrollTop - resting) < FOLLOW_SLACK;
     // Scrolled, the line at the top fades out under the header instead of being cut through.
@@ -202,8 +213,8 @@ export default function BottomConsole({
 
   const previews = useMemo(() => derivePreviews(runs, t), [runs, t]);
   const previewCount = previews.images.length + previews.html.length;
-  const allRunIds = logIndex.runs.map(run => run.runId);
-  const hasLogs = logIndex.hostCount + logIndex.solverCount > 0;
+  const allRunIds = groups.map(run => run.runId);
+  const hasLogs = groups.length > 0 || logIndex.solverCount > 0;
 
   const tools = tab === 'logs' && (
     <>
@@ -267,7 +278,9 @@ export default function BottomConsole({
       <div className="console-body" ref={logsBodyRef} onScroll={handleScroll}>
         {tab === 'logs' && (
           <ConsoleLogTree
-            index={logIndex}
+            groups={groups}
+            solverCount={logIndex.solverCount}
+            storedLogs={storedLogs}
             runs={runs}
             state={tree}
             showVerbose={showVerbose}

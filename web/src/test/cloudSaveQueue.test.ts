@@ -22,7 +22,7 @@ const REV_2 = '2026-11-19T10:05:00.000Z';
 const REV_3 = '2026-11-19T10:09:00.000Z';
 
 function workflow(id: string, name = id): OpenWorkflow {
-  return normalizeWorkflow({ id, version: '2.0', app: 'bionodulo', name, description: '', nodes: [], edges: [], groups: [], outputs: {}, parameters: [] });
+  return normalizeWorkflow({ id, version: '2.0', app: 'bionodulo', name, description: '', nodes: [], edges: [], outputs: {}, parameters: [] });
 }
 
 /** The row as the website returns it: read through the real mapping, so it carries its revision. */

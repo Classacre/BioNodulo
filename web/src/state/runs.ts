@@ -185,13 +185,18 @@ export interface NodeRunDetails {
   passed?: Record<string, string>;
   inactive_outputs?: string[];
   why_nothing_passed?: string;
+  failed_inside?: NodeStatus['failed_inside'];
 }
 
-/** Record one node's status (and its times, reason and outputs) on a run the editor already knows. */
+/**
+ * Record one node's status (and its times, reason and outputs) on a run the
+ * editor already knows. A null status leaves the one the node has: the event
+ * is older than what the run shows, and only completes it.
+ */
 export function setNodeRunStatus(
   runId: string,
   nodeId: string,
-  status: NodeStatus['status'],
+  status: NodeStatus['status'] | null,
   error?: string,
   details: Omit<NodeRunDetails, 'error'> = {},
 ): void {
@@ -199,7 +204,9 @@ export function setNodeRunStatus(
   setRuns(previous => previous.map(run => {
     if (run.run_id !== runId) return run;
     const existing = run.node_statuses.find(node => node.node_id === nodeId);
-    const nodeStatus: NodeStatus = { ...existing, node_id: nodeId, status, ...(error ? { error } : {}) };
+    const shown = status ?? existing?.status;
+    if (!shown) return run;
+    const nodeStatus: NodeStatus = { ...existing, node_id: nodeId, status: shown, ...(error ? { error } : {}) };
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined) (nodeStatus as unknown as Record<string, unknown>)[key] = value;
     }
@@ -251,7 +258,8 @@ export const canvasRunScopeAtom = atom<CanvasRunScope>({ workflow: null, editorM
 
 /**
  * The run whose node statuses the canvas paints: the newest run of the open
- * workflow. A cloud run counts when it was submitted from the unchanged open
+ * workflow, or the one at work while newer ones wait (a batch, a run queued
+ * behind another): a waiting run has nothing to paint. A cloud run counts when it was submitted from the unchanged open
  * graph; a local run when it was submitted from the open workflow (never in the
  * hosted editor, which has no local runs). A run whose workflow is unknown, or
  * another workflow's run, never replaces the open workflow's results, however
@@ -261,9 +269,12 @@ export const canvasRunScopeAtom = atom<CanvasRunScope>({ workflow: null, editorM
 export const canvasRunAtom = atom<RunRecord | null>(get => {
   const { workflow, editorMode, cloudSources } = get(canvasRunScopeAtom);
   if (!workflow) return null;
-  return get(runsAtom).find(run => run.options?.cloud === true
+  const runs = get(runsAtom);
+  const ofWorkflow = (run: RunRecord) => (run.options?.cloud === true
     ? canProjectCloudRunOntoWorkflow(run, workflow, cloudSources.get(run.run_id))
-    : !editorMode && Boolean(workflow.id) && run.workflow_id === workflow.id) ?? null;
+    : !editorMode && Boolean(workflow.id) && run.workflow_id === workflow.id);
+  const newest = runs.find(ofWorkflow) ?? null;
+  return newest?.status === 'pending' ? runs.find(run => run.status === 'running' && ofWorkflow(run)) ?? newest : newest;
 });
 
 function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {

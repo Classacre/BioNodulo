@@ -12,7 +12,7 @@ import { useCommandHost, type CommandHost } from './useCommandHost';
 
 const store = getDefaultStore();
 const node = (id: string, type = 'fastqc'): WorkflowNode => ({ id, type, position: [0, 0], params: {} });
-const flow = (nodes: WorkflowNode[]): Workflow => ({ id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes, edges: [], groups: [] });
+const flow = (nodes: WorkflowNode[]): Workflow => ({ id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '', nodes, edges: [] });
 
 function host(workflow: Workflow, services = stubCommandServices()): CommandHost {
   return {

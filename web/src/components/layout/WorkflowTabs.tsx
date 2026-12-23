@@ -1,10 +1,11 @@
 import '../../styles/ux/shell.css';
 import '../../styles/ux/tabs.css';
-import { memo, useState, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import '../../styles/ux/close-tabs.css';
+import { lazy, memo, useState, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
-import { Menu, type MenuItem } from '../ui/Menu';
+import { LazySurface } from './ErrorBoundary';
 import {
   marksTab, saveStateText, useSavingMark, type TabSave,
 } from '../../features/workflow/saveState';
@@ -45,24 +46,8 @@ function transparentDragImage(): HTMLImageElement {
   return dragImage;
 }
 
-/** The actions a tab's save state offers, by command, for that tab. */
-function saveActions(tab: WorkflowTab): MenuItem[] {
-  const args = { id: tab.id };
-  switch (tab.save.state) {
-    case 'conflict':
-    case 'stale':
-      return [
-        { key: 'load-latest', commandId: 'workflow.loadLatest', args },
-        { key: 'save-mine', commandId: 'workflow.saveMineAsCopy', args },
-      ];
-    case 'gone':
-      return [{ key: 'save-mine', commandId: 'workflow.saveMineAsCopy', args }];
-    case 'error':
-      return tab.save.where === 'local' ? [{ key: 'save-copy', commandId: 'workflow.saveCopy', args }] : [];
-    default:
-      return [];
-  }
-}
+// A tab's menu loads the first time one opens.
+const WorkflowTabMenu = lazy(() => import('./WorkflowTabMenu'));
 
 function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onRename, onDuplicate, onReorder }: WorkflowTabsProps) {
   const { t } = useTranslation();
@@ -176,9 +161,6 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
   };
 
   const menuIndex = menu ? tabs.findIndex(tab => tab.id === menu) : -1;
-  const closeMany = (ids: string[]) => {
-    if (ids.length) onCloseMany(ids);
-  };
   const openMenu = (index: number) => {
     menuAnchor.current = itemRefs.current[index];
     setMenu(tabs[index].id);
@@ -230,14 +212,17 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
   };
 
   const handleDragOver = (e: React.DragEvent, index: number) => {
+    // The strip takes its own tabs only: a file, say, is not for it.
+    if (dragIndex === null) return;
     e.preventDefault();
-    if (dragIndex === null || dragIndex === index) return;
+    if (dragIndex === index) return;
     setDragOverIndex(index);
   };
 
   const handleDrop = (e: React.DragEvent, index: number) => {
+    if (dragIndex === null) return;
     e.preventDefault();
-    if (dragIndex !== null && dragIndex !== index) onReorder?.(dragIndex, index);
+    if (dragIndex !== index) onReorder?.(dragIndex, index);
     setDragIndex(null);
     setDragOverIndex(null);
   };
@@ -248,7 +233,6 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
   };
 
   const menuTab = menuIndex >= 0 ? tabs[menuIndex] : null;
-  const actions = menuTab ? saveActions(menuTab) : [];
 
   // The scroll buttons and "+" sit beside the scrolling strip, not in it:
   // they never cover a tab's name, and "+" is on screen however many tabs
@@ -321,24 +305,19 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
       </button>
 
       {menuTab && (
-        <Menu
-          anchorRef={menuAnchor}
-          label={t('workflowTabs.menuLabel', { name: displayName(menuTab.name) })}
-          onClose={() => setMenu(null)}
-          items={[
-            ...(actions.length ? [...actions, { key: 'sep-save', kind: 'separator' as const }] : []),
-            ...(onRename ? [{ key: 'rename', label: t('workflowTabs.rename'), hint: 'F2', onClick: () => setRenaming({ id: menuTab.id, name: displayName(menuTab.name) }) }] : []),
-            ...(onDuplicate ? [{ key: 'duplicate', label: t('common.duplicate'), onClick: () => onDuplicate(menuIndex) }] : []),
-            { key: 'sep', kind: 'separator' },
-            { key: 'close', label: t('topbar.closeTab'), disabled: tabs.length < 2, onClick: () => onClose(menuIndex) },
-            { key: 'close-left', label: t('workflowTabs.closeTabsLeft'), disabled: menuIndex === 0, onClick: () => closeMany(tabs.slice(0, menuIndex).map(tab => tab.id)) },
-            { key: 'close-right', label: t('workflowTabs.closeTabsRight'), disabled: menuIndex === tabs.length - 1, onClick: () => closeMany(tabs.slice(menuIndex + 1).map(tab => tab.id)) },
-            { key: 'close-others', label: t('topbar.closeOtherTabs'), disabled: tabs.length < 2, onClick: () => closeMany(tabs.filter(tab => tab.id !== menuTab.id).map(tab => tab.id)) },
-            { key: 'sep-reopen', kind: 'separator' },
-            { key: 'reopen', commandId: 'tabs.reopenClosed' },
-            { key: 'recently-closed', commandId: 'tabs.recentlyClosed' },
-          ]}
-        />
+        <LazySurface name="workflow-tab-menu" onClose={() => setMenu(null)}>
+          <WorkflowTabMenu
+            tabs={tabs}
+            index={menuIndex}
+            name={displayName(menuTab.name)}
+            anchorRef={menuAnchor}
+            onClose={() => setMenu(null)}
+            onRename={onRename ? () => setRenaming({ id: menuTab.id, name: displayName(menuTab.name) }) : undefined}
+            onDuplicate={onDuplicate ? () => onDuplicate(menuIndex) : undefined}
+            onCloseTab={() => onClose(menuIndex)}
+            onCloseMany={onCloseMany}
+          />
+        </LazySurface>
       )}
     </div>
   );
@@ -440,7 +419,7 @@ function WorkflowTabItem({
           onKeyDown={onKeyDown}
         >
           {question && <span className="wf-tab-question" aria-hidden="true"><Icon name="info" size={11} /></span>}
-          {attention && <span className="wf-tab-dirty" aria-hidden="true" />}
+          {attention && <span className={`wf-tab-dirty${tab.save.state === 'stale' ? ' is-behind' : ''}`} aria-hidden="true" />}
           {!attention && savingMark && <span className="wf-tab-saving" aria-hidden="true" />}
           <span>{name}</span>
         </div>

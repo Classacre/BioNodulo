@@ -164,9 +164,15 @@ for (const [label, extension, format] of [
     const original = format === 'cwl' ? cwlWorkflow : qcWorkflow;
     // The original is still open in its tab, so the import is told apart by its name.
     expect(restored.name).toBe(`${original.name} (2)`);
-    expect(restored.nodes).toEqual(original.nodes);
+    // The group the fixture lists, as an older build saved frames, was a frame
+    // from the moment the workflow was opened, holding the nodes in it: the
+    // round trip keeps that frame. The JSON file still carries a list of
+    // groups, empty, for desktop builds that cannot open a file without one.
+    const [frame, ...steps] = restored.nodes;
+    expect(frame).toMatchObject({ id: 'qc-group', type: 'group', position: [100, 100], ui: { title: 'QC', color: '#abcdef' } });
+    expect(steps).toEqual(original.nodes.map(item => ({ ...item, parentId: 'qc-group' })));
+    expect(restored.groups).toEqual([]);
     expect(restored.edges).toEqual(original.edges);
-    expect(restored.groups).toEqual(original.groups);
     expect(restored.parameters).toEqual(original.parameters);
     expect(restored.provenance).toEqual(original.provenance);
     expect(restored.references).toEqual(original.references);

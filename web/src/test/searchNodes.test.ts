@@ -1,13 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import { getNodeIndex, wordStartOffsets } from '../features/nodeSearch/nodeIndex';
+import { loadFuzzyMatcher } from '../features/nodeSearch/fuzzyMatcher';
 import { MATCH_STAGE, nameMatchStage, searchNodes } from '../features/nodeSearch/searchNodes';
 import type { NodeMetadata, ObjectInfo } from '../types';
 
 // The shipped catalogue, read the way the editor reads /object_info.
 const catalogue = normalizeObjectInfo(rawMetadata);
 const shipped = getNodeIndex(catalogue);
+
+// The typo matcher loads on first use.
+beforeAll(() => loadFuzzyMatcher());
 
 function node(id: string, display_name: string, extra: Partial<NodeMetadata> = {}): NodeMetadata {
   return { id, display_name, category: 'utils', description: '', ...extra };

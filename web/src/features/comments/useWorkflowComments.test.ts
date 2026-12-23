@@ -10,7 +10,7 @@ const comment = (id: string, patch: Partial<WorkflowComment> = {}): WorkflowComm
 });
 const flow = (comments: WorkflowComment[]): Workflow => ({
   id: 'wf', version: '1', app: 'bionodulo', name: 'Flow', description: '',
-  nodes: [{ id: 'align', type: 'bwa', position: [0, 0], params: {}, ui: { title: 'Align reads' } }], edges: [], groups: [], comments,
+  nodes: [{ id: 'align', type: 'bwa', position: [0, 0], params: {}, ui: { title: 'Align reads' } }], edges: [], comments,
 });
 const me = { id: 'me', name: 'Ada', color: '#abcdef' };
 

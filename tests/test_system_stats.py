@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 def test_gpu_info_is_cached_and_copied(monkeypatch):
-    from bionodulo.api import system_stats as stats
+    from bionodulo.api.routes import system_stats as stats
 
     calls = 0
 
@@ -27,7 +27,7 @@ def test_gpu_info_is_cached_and_copied(monkeypatch):
 
 
 def test_gpu_info_cache_expires(monkeypatch):
-    from bionodulo.api import system_stats as stats
+    from bionodulo.api.routes import system_stats as stats
 
     calls = 0
     now = 1000.0
@@ -50,7 +50,7 @@ def test_gpu_info_cache_expires(monkeypatch):
 
 
 def test_gpu_info_can_be_disabled(monkeypatch):
-    from bionodulo.api import system_stats as stats
+    from bionodulo.api.routes import system_stats as stats
 
     def fail_detect_gpu_info():
         raise AssertionError("GPU detection should not run when disabled")
@@ -66,7 +66,7 @@ def test_gpu_detection_runs_off_the_event_loop_and_a_cache_hit_on_it(monkeypatch
     import asyncio
     import threading
 
-    from bionodulo.api import system_stats as stats
+    from bionodulo.api.routes import system_stats as stats
 
     detected_on: list[int] = []
 

@@ -1,7 +1,7 @@
 /** Publish one complete updater manifest after every platform build finishes. */
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -189,4 +189,16 @@ async function main() {
   } finally { if (existsSync(path)) unlinkSync(path); rmdirSync(staging); }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === scriptPath) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+// Whether Node was started with this file. Both paths are resolved because a
+// checkout reached through a link gives argv[1] through the link, and a script
+// that then did nothing would pass for a release that was checked or published.
+function startedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync.native(process.argv[1]) === realpathSync.native(scriptPath);
+  } catch {
+    return resolve(process.argv[1]) === scriptPath;
+  }
+}
+
+if (startedDirectly()) main().catch((error) => { console.error(error.message); process.exitCode = 1; });

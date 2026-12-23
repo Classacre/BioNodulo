@@ -46,9 +46,7 @@ def test_executor_resolves_pangenome_graph_paths(tmp_path: Path) -> None:
     }
 
 
-def test_all_nineteen_pangenomics_ids_remain_discoverable() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
+def test_all_nineteen_pangenomics_ids_remain_discoverable(builtin_registry: NodeRegistry) -> None:
     expected = {
         "cactus_cactus",
         "cactus_export",
@@ -70,7 +68,7 @@ def test_all_nineteen_pangenomics_ids_remain_discoverable() -> None:
         "vg_index",
         "vg_map",
     }
-    assert all(registry.get(node_id) is not None for node_id in expected)
+    assert all(builtin_registry.get(node_id) is not None for node_id in expected)
 
 
 def test_pangenome_stats_summary_remains_deterministic() -> None:

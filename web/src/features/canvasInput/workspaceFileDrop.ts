@@ -1,8 +1,6 @@
-import { apiGetText } from '../../api/client';
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
-import i18n from '../../i18n';
-import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow } from '../../types';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { addNodesToActiveWorkflow, createNodeFromMeta, type ActiveWorkflowTarget } from './createNode';
 import { NODE_DRAG_TYPE, readNodeDrag } from './nodeDrag';
 
@@ -50,36 +48,17 @@ export function createWorkspaceFileDrop({
       if (meta) addNodesToActiveWorkflow(target, [createNodeFromMeta(meta, { position: dropPoint(), select: true })]);
       return;
     }
-    // Workflow JSON drop: import the workflow into the active tab.
+    // A file from the Files panel: what a drag carries and where it was
+    // dropped is read now, while the event lasts; the rest loads on first use.
     const workflowPath = e.dataTransfer.getData('application/bionodulo-workflow-path');
-    if (workflowPath) {
-      e.preventDefault();
-      try {
-        const text = await apiGetText(`/api/workspace/file?path=${encodeURIComponent(workflowPath)}`);
-        const wf = JSON.parse(text);
-        if (wf && (wf.nodes || Array.isArray(wf))) {
-          handleImport(wf);
-        }
-      } catch { /* ignore */ }
-      return;
-    }
-    // Workspace file drop: spawn an input_file node wired to the path so
-    // the user can drop e.g. a FASTQ and have it ready to feed into the
-    // first downstream node. Lands at the drop location in world coords.
     const filePath = e.dataTransfer.getData('application/bionodulo-workspace-file');
-    if (filePath) {
-      e.preventDefault();
-      const inputMeta = objectInfo['input_file'];
-      if (!inputMeta) {
-        toast.warning(i18n.t('workspace.missingInputFileForDrop'));
-        return;
-      }
-      const fileName = filePath.split(/[\\/]/).pop() || i18n.t('workspace.fileTypeFallback');
-      const newNode = createNodeFromMeta(inputMeta, {
-        position: dropPoint(), select: true, title: fileName, params: { file: filePath },
-      });
-      if (!addNodesToActiveWorkflow(target, [newNode])) return;
-      toast.success(i18n.t('workspace.fileDropped'), { message: fileName });
-    }
+    if (!workflowPath && !filePath) return;
+    e.preventDefault();
+    const position = dropPoint();
+    await import('./workspaceFileNodes').then(
+      unit => (workflowPath ? unit.openWorkspaceWorkflow(workflowPath, handleImport)
+        : unit.addWorkspaceFile(filePath, position, objectInfo, target)),
+      notifyCodeLoadFailure,
+    );
   };
 }

@@ -17,6 +17,7 @@ import { typeColor } from '../../utils/typeColors';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
 import { useNodeUsageStats, useRecentNodes } from '../../utils/nodeSearch';
 import { bookmarkedNodeIds, subscribeNodeBookmarks } from '../../state/nodeBookmarks';
+import { useFuzzyMatcher, useKeptEnter } from '../../features/nodeSearch/fuzzyMatcher';
 import { getNodeIndex } from '../../features/nodeSearch/nodeIndex';
 import { searchNodes, type MatchRange, type SearchNodesOptions } from '../../features/nodeSearch/searchNodes';
 import HighlightedText from '../../features/nodeSearch/HighlightedText';
@@ -111,6 +112,7 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
   useEffect(() => subscribeNodeBookmarks(() => setBookmarks(bookmarkedNodeIds())), []);
 
   const index = useMemo(() => getNodeIndex(objectInfo), [objectInfo]);
+  const matcher = useFuzzyMatcher();
   const trimmed = query.trim();
   const rows = useMemo<Row[]>(() => {
     if (trimmed) {
@@ -135,13 +137,15 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
       .forEach(meta => add(meta, 'favourites'));
     fits.forEach(meta => add(meta, 'fits'));
     return out;
-  }, [trimmed, index, typeFilter, usageCounts, recentNodes, bookmarks, objectInfo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- searched again once the typo matcher has arrived
+  }, [trimmed, index, typeFilter, usageCounts, recentNodes, bookmarks, objectInfo, matcher]);
 
-  // A new list starts at its first row, which is what Enter adds.
+  // A new list starts at its first row, which is what Enter adds. A chosen row
+  // is known by its node: typo matches that arrive later move the rows.
   const listKey = `${trimmed}\n${filtered}`;
-  const [active, setActive] = useState({ list: listKey, row: 0 });
-  const activeRow = active.list === listKey && active.row < rows.length ? active.row : 0;
-  const choose = (row: number) => setActive({ list: listKey, row });
+  const [active, setActive] = useState<{ list: string; id: string } | null>(null);
+  const activeRow = active?.list === listKey ? Math.max(0, rows.findIndex(row => row.meta.id === active.id)) : 0;
+  const choose = (row: number) => setActive({ list: listKey, id: rows[row].meta.id });
 
   useEffect(() => {
     const option = listRef.current?.querySelector<HTMLElement>(`[data-row="${activeRow}"]`);
@@ -159,6 +163,7 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
     onAdd(meta, request);
   };
   useLayoutEffect(() => { if (closing) closeQuickAdd(); }, [closing]);
+  const keptEnter = useKeptEnter(matcher, trimmed, trimmed, () => { if (rows.length) add(rows[0].meta); });
 
   // The caret is in the search box from the start.
   useLayoutEffect(() => { inputRef.current?.focus({ preventScroll: true }); }, []);
@@ -208,11 +213,13 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
       closeQuickAdd();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
+      keptEnter.drop();
       if (rows.length) choose((activeRow + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length);
     } else if (event.key === 'Enter' && event.target === inputRef.current) {
       event.preventDefault();
       const row = rows[activeRow];
       if (row) add(row.meta);
+      else keptEnter.keep();
     }
   };
 
@@ -323,7 +330,7 @@ function QuickAddPopover({ request, objectInfo, hostRef, onAdd }: QuickAddProps 
             </div>
           );
         })}
-        {rows.length === 0 && <div className="quick-add-empty" role="presentation">{empty}</div>}
+        {rows.length === 0 && !(trimmed && matcher === 'loading') && <div className="quick-add-empty" role="presentation">{empty}</div>}
       </div>
       <div className="quick-add-footer">{t('quickAdd.hint')}</div>
     </div>

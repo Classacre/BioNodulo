@@ -88,6 +88,12 @@ async def drive_node_scheduler(
     ``run_node`` returns ``"stop"`` (a blocking failure or cancellation) no
     further nodes are dispatched; already in-flight nodes are awaited to
     completion rather than abandoned.
+
+    An error in ``run_node`` stops the dispatching in the same way and
+    reaches the caller after the nodes already running have finished: none of
+    them writes into the folder of a run that has ended. When the task that
+    awaits this function is itself cancelled, ``cancel_event`` is set and the
+    nodes' tasks are cancelled and awaited before the cancellation goes on.
     """
     idx_of = {node_id: i for i, node_id in enumerate(execution_order)}
     indegree = {
@@ -103,6 +109,7 @@ async def drive_node_scheduler(
     )
     sem = asyncio.Semaphore(max(1, max_parallel))
     stop = False
+    error: BaseException | None = None
 
     async def _guarded(node_id: str) -> tuple[str, str]:
         async with sem:
@@ -112,24 +119,41 @@ async def drive_node_scheduler(
             return (outcome, node_id)
 
     pending: set[asyncio.Task[tuple[str, str]]] = set()
-    while True:
-        while ready and not stop:
-            pending.add(asyncio.create_task(_guarded(ready.popleft())))
-        if not pending:
-            break
-        finished, pending = await asyncio.wait(
-            pending, return_when=asyncio.FIRST_COMPLETED
-        )
-        for task in finished:
-            outcome, node_id = task.result()
-            if outcome == "stop":
-                stop = True
-                continue
-            for succ in successors.get(node_id, ()):  # newly satisfiable nodes
-                indegree[succ] -= 1
-                if indegree[succ] == 0:
-                    ready.append(succ)
-        if stop:
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-            break
+    try:
+        while True:
+            while ready and not stop:
+                pending.add(asyncio.create_task(_guarded(ready.popleft())))
+            if not pending:
+                break
+            finished, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in finished:
+                try:
+                    outcome, node_id = task.result()
+                except BaseException as exc:
+                    if error is None:
+                        error = exc
+                    stop = True
+                    continue
+                if outcome == "stop":
+                    stop = True
+                    continue
+                for succ in successors.get(node_id, ()):  # newly satisfiable nodes
+                    indegree[succ] -= 1
+                    if indegree[succ] == 0:
+                        ready.append(succ)
+            if stop:
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                break
+    except asyncio.CancelledError:
+        # asyncio.wait leaves the tasks it waits for running. The event also
+        # reaches a node body in a worker thread, which no task cancel stops.
+        cancel_event.set()
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        raise
+    if error is not None:
+        raise error

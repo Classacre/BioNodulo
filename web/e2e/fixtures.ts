@@ -30,7 +30,7 @@ export const defaultApi: ApiRoutes = {
   '/object_info': catalog,
   '/workflow/validate': { valid: true, errors: [], warnings: [] },
   '/registry/nodes': { schema_version: 1, total: 34248 },
-  '/queue': { pending: [], running: null },
+  '/queue': { pending: [], running: [] },
   '/history': { history: [] },
 };
 
@@ -43,13 +43,19 @@ export interface EditorHost {
    * this one call it during their own setup, ahead of the spec's open().
    */
   beforeLoad(setup: (page: Page) => unknown): void;
+  /**
+   * The frame the engine sends first on /ws: the snapshot of its queue, here
+   * the '/queue' stub. The fixture's own socket sends it; a spec that routes
+   * /ws itself sends it when it stubs a queue.
+   */
+  snapshot(): string;
   /** Runs the pending beforeLoad setup, loads the editor and waits until it has booted. */
   open(path?: string): Promise<void>;
 }
 
 /**
  * A browser-only editor host: English UI, every /api request answered from a
- * route table, and /ws accepted but silent, so a spec needs neither the Python
+ * route table, and /ws accepted and silent after the queue's snapshot, so a spec needs neither the Python
  * backend nor network access.
  */
 export const test = base.extend<{ editorHost: EditorHost }>({
@@ -67,12 +73,16 @@ export const test = base.extend<{ editorHost: EditorHost }>({
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
     // Registered first, so a later page.routeWebSocket for the same URL wins.
-    await page.routeWebSocket(url => url.pathname.startsWith('/ws'), () => {});
+    const snapshot = () => JSON.stringify({ type: 'snapshot', v: 1, data: { timestamp: new Date().toISOString(), queue: routes['/queue'] } });
+    await page.routeWebSocket(url => url.pathname.startsWith('/ws'), ws => {
+      if (new URL(ws.url()).pathname === '/ws') ws.send(snapshot());
+    });
 
     const pending: Array<(page: Page) => unknown> = [];
     await use({
       api: overrides => { Object.assign(routes, overrides); },
       beforeLoad: setup => { pending.push(setup); },
+      snapshot,
       open: async (path = '/') => {
         for (const setup of pending.splice(0)) await setup(page);
         await page.goto(path, { waitUntil: 'domcontentloaded' });

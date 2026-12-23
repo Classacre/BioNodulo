@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BUDGET_BYTES, checkBundle, chunkName, externalRequestProblems, staticImports,
+  BUDGET_BYTES, checkBundle, chunkName, externalRequestProblems, LAZY_CHUNKS, lazyChunkProblems, staticImports,
 } from '../../scripts/check-bundle-size.mjs';
 
 const dirs: string[] = [];
@@ -76,6 +77,30 @@ describe('check-bundle-size', () => {
     expect(problems.join('\n')).toContain('clerk-FFFFFFFF.js is loaded at start-up');
   });
 
+  it('fails when the typo matcher is in the App graph, and passes when the first node search loads it', () => {
+    const files = (appImport: string) => ({
+      'index-AAAAAAAA.js': 'const a=()=>import("./App-DDDDDDDD.js");',
+      'App-DDDDDDDD.js': `${appImport};export const app=1;`,
+      'fuse-FFFFFFFF.js': 'export default class{};',
+    });
+    expect(checkBundle(dist(files('import F from"./fuse-FFFFFFFF.js"'))).problems)
+      .toEqual(['fuse-FFFFFFFF.js is loaded at start-up; it must be imported only where it is needed']);
+    expect(checkBundle(dist(files('const f=()=>import("./fuse-FFFFFFFF.js")'))).problems).toEqual([]);
+  });
+
+  it('wants a chunk outside the start-up graph for every part that loads on first use', () => {
+    const graph = ['App-DDDDDDDD.js', 'index-AAAAAAAA.js'];
+    const chunks = LAZY_CHUNKS.map(name => `${name}-BBBBBBBB.js`);
+    expect(lazyChunkProblems([...graph, ...chunks], graph)).toEqual([]);
+
+    // A stylesheet of that name is no chunk of its code.
+    expect(lazyChunkProblems([...graph, ...chunks.slice(1), 'WorkspaceFilePicker-BBBBBBBB.css'], graph))
+      .toEqual(['WorkspaceFilePicker has no chunk of its own: something on the start-up path imports it statically']);
+    expect(lazyChunkProblems([...graph, ...chunks], [...graph, 'NodeLogsPopover-BBBBBBBB.js']))
+      .toEqual(['NodeLogsPopover-BBBBBBBB.js is loaded at start-up; it must be loaded on first use']);
+    expect(lazyChunkProblems(graph, graph)).toHaveLength(LAZY_CHUNKS.length);
+  });
+
   it('fails over the budget', () => {
     const dir = dist({
       'index-AAAAAAAA.js': 'm(()=>import("./App-DDDDDDDD.js"));',
@@ -97,5 +122,27 @@ describe('check-bundle-size', () => {
     expect(externalRequestProblems('<script type="module" src="./assets/index-AAAAAAAA.js"></script>', [])).toEqual([]);
     expect(externalRequestProblems('', [['index.css', "@import url('https://fonts.googleapis.com/css2?family=Inter');body{}"]]))
       .toEqual(['index.css imports https://fonts.googleapis.com/css2?family=Inter']);
+  });
+
+  it('checks the build, and fails on it, when it is started through a linked folder', () => {
+    const web = mkdtempSync(join(tmpdir(), 'bundle-check-'));
+    dirs.push(web);
+    cpSync(resolve(__dirname, '../../scripts'), join(web, 'scripts'), { recursive: true });
+    cpSync(dist({
+      'index-AAAAAAAA.js': 'm(()=>import("./App-DDDDDDDD.js"));',
+      'App-DDDDDDDD.js': 'import"./zod-EEEEEEEE.js";',
+      'zod-EEEEEEEE.js': 'export const z=1;',
+    }), join(web, 'dist'), { recursive: true });
+    const link = join(web, 'linked');
+    // A junction needs no special right on Windows; elsewhere the type is ignored.
+    symlinkSync(join(web, 'scripts'), link, 'junction');
+    try {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [join(link, 'check-bundle-size.mjs')], { encoding: 'utf8' });
+      expect(stdout).toContain('Start-up JavaScript:');
+      expect(stderr).toContain('FAIL zod-EEEEEEEE.js is loaded at start-up');
+      expect(status).toBe(1);
+    } finally {
+      unlinkSync(link);
+    }
   });
 });

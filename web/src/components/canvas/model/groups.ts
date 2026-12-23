@@ -5,6 +5,7 @@ import type { WorkflowNode } from '../../../types';
 import { isIOPanelNode } from '../../../utils/subgraphView';
 import type { SizeOf } from './layout';
 import { GROUP_HEADER, GROUP_PAD } from './layout';
+import { GROUP_DEFAULT_SIZE } from '../../../utils/nodeColor';
 
 export interface DeletionPlan {
   /** Nodes to remove. */
@@ -67,7 +68,7 @@ export function withoutParent(node: WorkflowNode): WorkflowNode {
 }
 
 const frameRect = (frame: WorkflowNode) => ({
-  x: frame.position[0], y: frame.position[1], width: frame.ui?.width ?? 320, height: frame.ui?.height ?? 200,
+  x: frame.position[0], y: frame.position[1], width: frame.ui?.width ?? GROUP_DEFAULT_SIZE.width, height: frame.ui?.height ?? GROUP_DEFAULT_SIZE.height,
 });
 
 /**

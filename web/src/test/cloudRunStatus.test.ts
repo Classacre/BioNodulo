@@ -185,7 +185,7 @@ describe('cloud canvas submission isolation', () => {
   const workflow: Workflow = {
     id: 'workflow-a', version: '2.0', app: 'bionodulo', name: 'Submitted', description: '',
     nodes: [{ id: 'shared-node', type: 'input_file', position: [0, 0], params: { file: 'original.tsv' } }],
-    edges: [], groups: [], outputs: {},
+    edges: [], outputs: {},
   };
   const run = { workflow_id: workflow.id } as RunRecord;
 

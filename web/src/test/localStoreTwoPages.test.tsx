@@ -24,7 +24,7 @@ function node(id: string, params: Record<string, unknown> = {}): WorkflowNode {
 }
 
 function wf(id: string, name: string, nodes: WorkflowNode[]): OpenWorkflow {
-  return normalizeWorkflow({ id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [] });
+  return normalizeWorkflow({ id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], outputs: {}, parameters: [] });
 }
 
 /** A record as the editor before revisions wrote it. */

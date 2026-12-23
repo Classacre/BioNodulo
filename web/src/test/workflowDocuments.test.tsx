@@ -2,15 +2,17 @@ import { act, renderHook } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocumentHistory, WorkflowDocuments, useSaveStatus } from '../features/workflow/documents';
+import '../features/workflow/roomSteps';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import type { Workflow, WorkflowNode } from '../types';
+import { LOCAL_BROWSER_STORAGE_SCOPE, resolveBrowserStorageScope } from '../utils/browserStorageScope';
 
 function node(id: string, x = 0): WorkflowNode {
   return { id, type: 'string', position: [x, 0], params: {} };
 }
 
 function workflow(id: string, nodes: WorkflowNode[] = [node(`${id}-first`)]): Workflow {
-  return { id, name: id, version: '2.0', app: 'bionodulo', description: '', nodes, edges: [], groups: [], parameters: [], outputs: {} };
+  return { id, name: id, version: '2.0', app: 'bionodulo', description: '', nodes, edges: [], parameters: [], outputs: {} };
 }
 
 const VIEW = { x: 1, y: 2, scale: 1 };
@@ -103,12 +105,12 @@ describe('undo history per open document', () => {
     expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-second']);
   });
 
-  it('makes a change that reached the tab on screen from outside a step of its own: undo takes back only the person\'s edit', () => {
+  it('makes a change that reached the tab on screen from outside, but not from its room, a step of its own: undo takes back only the person\'s edit', () => {
     const { result } = editor(new WorkflowDocuments(), ['a']);
-    const fromRoom = (id: string) => act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [...tab.nodes, node(id)] }))));
+    const fromOutside = (id: string) => act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [...tab.nodes, node(id)] }))));
     act(() => { result.current.add('mine-1'); });
     act(() => { result.current.history.pushHistory(); });
-    fromRoom('theirs');
+    fromOutside('theirs');
     act(() => { result.current.add('mine-2'); });
     act(() => { result.current.history.pushHistory(); });
     act(() => result.current.history.undo());
@@ -117,17 +119,107 @@ describe('undo history per open document', () => {
     expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'mine-1']);
   });
 
-  it('gives an edit still waiting for its step that step before an outside change, and takes a first outside change as the first step', () => {
+  it('gives an edit still waiting for its step that step before an outside change that is not the room\'s, and takes a first outside change as the first step', () => {
     const { result } = editor(new WorkflowDocuments(), ['a']);
-    const fromRoom = (id: string) => act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [...tab.nodes, node(id)] }))));
+    const fromOutside = (id: string) => act(() => result.current.setTabs(all => all.map(tab => ({ ...tab, nodes: [...tab.nodes, node(id)] }))));
+    fromOutside('theirs-first');
+    expect(result.current.history.canUndo()).toBe(false);
+    act(() => { result.current.add('mine'); });
+    fromOutside('theirs');
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs-first', 'mine']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs-first']);
+    expect(result.current.history.canUndo()).toBe(false);
+  });
+
+  /** Tabs of a store whose room changes them, as useWorkflow.updateWorkflowFromRoom does. */
+  function editorInRoom() {
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a']);
+    const room = (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => act(() => result.current.setTabs(all => all.map(tab => {
+      const next = { ...tab, nodes: change(tab.nodes) };
+      documents.noteRoomChange('a', tab, next);
+      return next;
+    })));
+    return { documents, result, room, fromRoom: (id: string) => room(nodes => [...nodes, node(id)]) };
+  }
+
+  it('makes a change of the tab\'s room no step: undo takes back the person\'s edits, one after the other, and leaves it', () => {
+    const { result, fromRoom } = editorInRoom();
+    act(() => { result.current.add('mine-1'); });
+    act(() => { result.current.history.pushHistory(); });
+    fromRoom('theirs');
+    act(() => { result.current.add('mine-2'); });
+    act(() => { result.current.history.pushHistory(); });
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'mine-1', 'theirs']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs']);
+    expect(result.current.history.canUndo()).toBe(false);
+    act(() => { result.current.history.redo(); });
+    act(() => { result.current.history.redo(); });
+    expect(nodeIds(result.current.tabs[0]).sort()).toEqual(['a-first', 'mine-1', 'mine-2', 'theirs']);
+    expect(result.current.history.canRedo()).toBe(false);
+  });
+
+  it('gives an edit still waiting for its step that step before a change of the room, which gets none, first or later', () => {
+    const { result, fromRoom } = editorInRoom();
     fromRoom('theirs-first');
     expect(result.current.history.canUndo()).toBe(false);
     act(() => { result.current.add('mine'); });
     fromRoom('theirs');
     act(() => result.current.history.undo());
-    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs-first', 'mine']);
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs-first', 'theirs']);
+    expect(result.current.history.canUndo()).toBe(false);
+  });
+
+  it('keeps 49 steps of the person\'s, whatever the room does in between', () => {
+    const { result, fromRoom } = editorInRoom();
+    for (let step = 1; step <= 55; step += 1) {
+      act(() => { result.current.add(`mine-${step}`); });
+      act(() => { result.current.history.pushHistory(); });
+      fromRoom(`theirs-${step}`);
+    }
+    let undos = 0;
+    for (; undos < 80 && result.current.history.canUndo(); undos += 1) act(() => result.current.history.undo());
+    expect(undos).toBe(49);
+    const ids = nodeIds(result.current.tabs[0]);
+    expect(ids.filter(id => id.startsWith('mine'))).toEqual(['mine-1', 'mine-2', 'mine-3', 'mine-4', 'mine-5', 'mine-6']);
+    expect(ids.filter(id => id.startsWith('theirs'))).toHaveLength(55);
+  });
+
+  it('keeps content that replaces the tab one step, also when the room brought it, and nothing the room does after that', () => {
+    const { documents, result, room, fromRoom } = editorInRoom();
+    act(() => { result.current.add('mine'); });
+    act(() => { result.current.history.pushHistory(); });
+    // The tab takes the room it joins.
+    act(() => documents.contentReplaced('a'));
+    room(() => [node('theirs')]);
+    fromRoom('later');
     act(() => result.current.history.undo());
-    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'theirs-first']);
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'mine', 'later']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'later']);
+  });
+
+  it('makes no step of what the room did to a tab while another one was on screen, and one of what else filled it', () => {
+    const documents = new WorkflowDocuments();
+    const { result } = editor(documents, ['a', 'b']);
+    act(() => { result.current.add('a-mine'); });
+    act(() => { result.current.history.pushHistory(); });
+    act(() => result.current.show(1));
+    act(() => result.current.setTabs(all => all.map(tab => {
+      if (tab.id !== 'a') return tab;
+      const next = { ...tab, nodes: [...tab.nodes, node('a-theirs')] };
+      documents.noteRoomChange('a', tab, next);
+      return { ...next, nodes: [...next.nodes, node('a-built')] };
+    })));
+    act(() => result.current.show(0));
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-mine', 'a-theirs']);
+    act(() => result.current.history.undo());
+    expect(nodeIds(result.current.tabs[0])).toEqual(['a-first', 'a-theirs']);
     expect(result.current.history.canUndo()).toBe(false);
   });
 
@@ -277,6 +369,50 @@ describe('undo history per open document', () => {
     expect(documents.baseline('draft')).toBeUndefined();
   });
 
+  it('keeps the ids drafts had before they got rows for each account apart, and for no one outside any account', () => {
+    localStorage.clear();
+    const ada = resolveBrowserStorageScope({ editorMode: true, user: { id: 'ada' }, team: { id: 'lab' } });
+    const bob = resolveBrowserStorageScope({ editorMode: true, user: { id: 'bob' }, team: { id: 'lab' } });
+    const documents = new WorkflowDocuments();
+    documents.setStorageScope(ada);
+    documents.rename('draft-a', 'row-a');
+    expect(documents.currentId('draft-a')).toBe('row-a');
+    expect(localStorage.getItem('bionodulo.workflow.renamedDrafts.cloud.ada.lab')).toBe(JSON.stringify([['draft-a', 'row-a']]));
+
+    // Another account of this browser does not follow Ada's drafts, also after a reload.
+    documents.setStorageScope(bob);
+    expect(documents.currentId('draft-a')).toBe('draft-a');
+    const reloaded = new WorkflowDocuments();
+    reloaded.setStorageScope(ada);
+    expect(reloaded.currentId('draft-a')).toBe('row-a');
+
+    // Signed out, nothing is stored.
+    const signedOut = new WorkflowDocuments();
+    signedOut.setStorageScope(resolveBrowserStorageScope(null));
+    signedOut.rename('draft-x', 'row-x');
+    expect(signedOut.currentId('draft-x')).toBe('row-x');
+    expect(Object.keys(localStorage).filter(key => key.startsWith('bionodulo.workflow.renamedDrafts')).sort())
+      .toEqual(['bionodulo.workflow.renamedDrafts.cloud.ada.lab']);
+    localStorage.clear();
+  });
+
+  it('hands the record kept before accounts were told apart to the first account that reads it', () => {
+    localStorage.clear();
+    localStorage.setItem('bionodulo.workflow.renamedDrafts', JSON.stringify([['draft-old', 'row-old']]));
+    const local = new WorkflowDocuments();
+    local.setStorageScope(LOCAL_BROWSER_STORAGE_SCOPE);
+    expect(local.currentId('draft-old')).toBe('row-old');
+
+    const documents = new WorkflowDocuments();
+    documents.setStorageScope(resolveBrowserStorageScope({ editorMode: true, user: { id: 'ada' }, team: { id: 'lab' } }));
+    expect(documents.currentId('draft-old')).toBe('row-old');
+    expect(localStorage.getItem('bionodulo.workflow.renamedDrafts')).toBeNull();
+    const other = new WorkflowDocuments();
+    other.setStorageScope(resolveBrowserStorageScope({ editorMode: true, user: { id: 'bob' }, team: { id: 'lab' } }));
+    expect(other.currentId('draft-old')).toBe('draft-old');
+    localStorage.clear();
+  });
+
   it('forgets a document when its tab closes', () => {
     const documents = new WorkflowDocuments();
     const closed = documents.historyFor('owner', 'closed', workflow('closed'));
@@ -400,14 +536,37 @@ describe('saved state of a document', () => {
     documents.subscribe(changed);
     documents.rebase('a', 'rev-2');
     documents.rebase('a', 'rev-2');
-    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: false });
+    // The revision was read from the row, not confirmed by a save of this tab.
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: false, rebased: true });
     expect(changed).toHaveBeenCalledTimes(1);
     documents.setConflicted('a');
     documents.rebase('a', 'rev-3');
-    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: true });
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-2', conflict: true, rebased: true });
     // A document that is not open has no revision to move.
     documents.rebase('gone', 'rev-1');
     expect(documents.baseline('gone')).toBeUndefined();
+  });
+
+  it('says that a saved state was read from the row, until a save or a load of the tab is confirmed', () => {
+    const documents = new WorkflowDocuments();
+    documents.markSaved('a', 'key', 'rev-1');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'key', updatedAt: 'rev-1', conflict: false });
+    // The row holds something else at a newer revision: the saved state the tab's next save may replace.
+    documents.rebase('a', 'rev-2', 'row-key');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'row-key', updatedAt: 'rev-2', conflict: false, rebased: true });
+    // A queue that is parked and taken up again goes on from the same state.
+    documents.restoreBaseline('b', documents.baseline('a')!);
+    expect(documents.baseline('b')?.rebased).toBe(true);
+    // The tab's own save is confirmed: this state is its own.
+    documents.markSaved('a', 'mine', 'rev-3');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'mine', updatedAt: 'rev-3', conflict: false });
+    // Also when it saved exactly what was read, at the same revision.
+    documents.rebase('a', 'rev-4');
+    const changed = vi.fn();
+    documents.subscribe(changed);
+    documents.markSaved('a', 'mine', 'rev-4');
+    expect(documents.baseline('a')).toEqual({ savedKey: 'mine', updatedAt: 'rev-4', conflict: false });
+    expect(changed).toHaveBeenCalledTimes(1);
   });
 
   it('reports a save status per tab that readers can subscribe to', () => {

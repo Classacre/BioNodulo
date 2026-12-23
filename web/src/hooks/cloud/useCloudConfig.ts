@@ -1,8 +1,8 @@
 // Takes the runtime configuration once on boot (the request the start-up
 // sent, or the configuration the hosted build carries; see boot.ts) and keeps
-// the signed-in account in it. Wherever the editor is a cloud editor (the
-// hosted editor, or inside an MCP host) the account is read from the
-// website's /api/me. A desktop or self-hosted app only records the
+// the signed-in account in it. The hosted editor reads the account from the
+// website's /api/me; inside an MCP host the configuration already is the
+// account the host verified. A desktop or self-hosted app only records the
 // configuration; its sign-in is useClerkAuth's and desktopOAuth's.
 
 import { useCallback, useEffect, useRef } from 'react';
@@ -11,6 +11,7 @@ import { takeCloudConfigRequest } from '../../boot';
 import { getUserColor } from '../../auth/userColor';
 import { setAuthUser } from '../../auth/authStorage';
 import { getCurrentUser } from '../../api/website';
+import { getMcpRuntime } from '../../mcp/runtime';
 import { configureWebsiteApi } from '../../api/session';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
 import { setSettingsEditorMode } from '../../settings/store';
@@ -48,6 +49,13 @@ export function useCloudConfig(): UseCloudConfigResult {
   const identityRequest = useRef(0);
   const identityAbort = useRef<AbortController | null>(null);
 
+  const adoptAccount = useCallback((id: string, name: string) => {
+    const user = { id, name, color: getUserColor(id), kind: 'account' as const };
+    setAuthUser(user);
+    setAuthUserAtom(previous => previous?.id === user.id && previous.name === user.name
+      && previous.kind === user.kind ? previous : user);
+  }, [setAuthUserAtom]);
+
   const readIdentity = useCallback(async (expected?: ClerkIdentitySync): Promise<boolean> => {
     const config = configRef.current;
     if (!mounted.current || !config?.editorMode) return false;
@@ -79,11 +87,7 @@ export function useCloudConfig(): UseCloudConfigResult {
         return next;
       });
       if (!applied || !current()) return false;
-      const user = { id: clerkUserId, name: u.name || u.email || u.id,
-        color: getUserColor(clerkUserId), kind: 'account' as const };
-      setAuthUser(user);
-      setAuthUserAtom(previous => previous?.id === user.id && previous.name === user.name
-        && previous.kind === user.kind ? previous : user);
+      adoptAccount(clerkUserId, u.name || u.email || u.id);
       return true;
     } catch (err) {
       if (current()) logError('cloud.config.me', err);
@@ -91,7 +95,7 @@ export function useCloudConfig(): UseCloudConfigResult {
     } finally {
       if (current()) identityAbort.current = null;
     }
-  }, [setCloudConfig, setAuthUserAtom]);
+  }, [setCloudConfig, adoptAccount]);
 
   const syncClerkIdentity = useCallback(async (event: ClerkIdentitySync): Promise<boolean> => {
     const cfg = configRef.current;
@@ -140,10 +144,18 @@ export function useCloudConfig(): UseCloudConfigResult {
         if (!cfg.editorMode && cfg.accountUrl) {
           configureWebsiteApi(`${cfg.accountUrl.replace(/\/+$/, '')}/api`);
         }
-        // The configuration of a cloud editor carries no signed-in account to
-        // rely on: it is read from the website, which knows the session.
-        // Without it collaboration can't start.
-        if (cfg.editorMode) void readIdentity();
+        // Inside an MCP host the configuration is the account the host
+        // verified, the website's /api/me answer (mcp/runtime.ts selectTeam):
+        // the person is that account at once, in the same render as the
+        // configuration, and /api/me is not asked again. Elsewhere a cloud
+        // editor's configuration carries no account to rely on: it is read
+        // from the website, which knows the session. Without it collaboration
+        // can't start.
+        if (cfg.editorMode && getMcpRuntime() && cfg.user?.id) {
+          adoptAccount(cfg.user.clerkUserId || cfg.user.id, cfg.user.name);
+        } else if (cfg.editorMode) {
+          void readIdentity();
+        }
       })
       .catch(err => {
         // /api/config is optional in older backends — degrade to local mode.

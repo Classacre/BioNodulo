@@ -4,17 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _registry() -> NodeRegistry:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    return registry
+from tests.support.builtin_registry import shared_builtin_registry
+from tests.support.paths import posix
 
 
 def _node_class(node_id: str) -> type:
-    node_class = _registry().get(node_id)
+    node_class = shared_builtin_registry().get(node_id)
     assert node_class is not None, f"{node_id} is not registered"
     return node_class
 
@@ -22,7 +17,7 @@ def _node_class(node_id: str) -> type:
 def test_spatial_wave_resolves_to_focused_modules() -> None:
     from bionodulo.nodes.builtin.single_cell_spatial_family.cell2location import Cell2LocationNode
 
-    registry = _registry()
+    registry = shared_builtin_registry()
     expected_modules = {
         "baysor": "bionodulo.nodes.builtin.single_cell_spatial_family.baysor",
         "cell2location": "bionodulo.nodes.builtin.single_cell_spatial_family.cell2location",
@@ -290,7 +285,7 @@ def test_baysor_renders_supported_config_and_prior_column_flags() -> None:
     count_index = command.index("--count-matrix-format")
     output_index = command.index("-o")
     assert ["--count-matrix-format", "tsv"] == command[count_index : count_index + 2]
-    assert ["-o", "/tmp/run/baysor/segmentation.csv"] == command[output_index : output_index + 2]
+    assert ["-o", "/tmp/run/baysor/segmentation.csv"] == posix(command[output_index : output_index + 2])
     assert command[-2:] == ["transcripts.csv", ":cell_id"]
 
 

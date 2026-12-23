@@ -4,7 +4,7 @@
 // Locate, the reveal after a refused run, where a new node or Quick Add lands,
 // and the view kept when a panel opens all ask this one question.
 
-import type { Box, Camera, FrameCover } from './cameraPolicy';
+import type { Box, Camera, CornerBox, FrameCover } from './cameraPolicy';
 
 /** The free part of the canvas, in canvas pixels (or flow units, see freeAreaInFlow). */
 export interface FreeArea {
@@ -22,8 +22,9 @@ function inset(style: CSSStyleDeclaration | null, name: string): number {
 /**
  * What lies over the canvas element `host`, measured on the page: the panels
  * lying over its sides (--left-panel-inset, --right-panel-inset), the status
- * island at the bottom, and the zoom buttons and the minimap in its corners.
- * A canvas that is not laid out yet counts as the window.
+ * island at the bottom, and the zoom buttons and the minimap in its corners;
+ * the minimap's box is marked `yields`. A canvas that is not laid out yet
+ * counts as the window.
  */
 export function measureCanvasCover(host: HTMLElement | null): FrameCover {
   const box = host?.getBoundingClientRect();
@@ -36,7 +37,9 @@ export function measureCanvasCover(host: HTMLElement | null): FrameCover {
   const corners = host && box
     ? Array.from(host.querySelectorAll('.react-flow__controls, .react-flow__minimap'), element => {
       const rect = element.getBoundingClientRect();
-      return { x: rect.left - box.left, y: rect.top - box.top, width: rect.width, height: rect.height };
+      const corner: CornerBox = { x: rect.left - box.left, y: rect.top - box.top, width: rect.width, height: rect.height };
+      if (element.classList.contains('react-flow__minimap')) corner.yields = true;
+      return corner;
     })
     : [];
   return {
