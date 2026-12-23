@@ -1608,6 +1608,10 @@ const es = {
     openSavedWorkflow: 'Abrir flujo de trabajo',
     resizeTitle: 'Arrastra para cambiar el tamaño',
   },
+  dryRunStops: {
+    message_one: 'Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre. La ejecución se detiene en este paso si inicia una herramienta: {{names}}',
+    message_other: 'Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre. La ejecución se detiene en estos {{count}} pasos si inician una herramienta: {{names}}',
+  },
   runRefusal: {
     contract: "'{{to}}' necesita {{what}} {{needs}} y '{{from}}' da {{gets}}",
   },

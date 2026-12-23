@@ -182,6 +182,61 @@ describe('Run', () => {
     expect(toasts()).toEqual([['info', 'Dry run: 1 node would run, 1 from cache']]);
   });
 
+  describe('of a workflow whose tools are not installed', () => {
+    const refused = (nodeId: string, displayName: string) => ({
+      node_id: nodeId, display_name: displayName, cache: { hit: false }, environment_missing: `${nodeId} is stopped`,
+    });
+    const dryRun = (nodes: unknown[]) => host({
+      submit: vi.fn(async () => ({
+        run_id: 'plan', status: 'dry_run', execution_order: ['reads_00000001', 'qc_00000002'], nodes,
+      } as unknown as RunRecord)),
+    });
+    const moduleLoads = vi.fn();
+
+    beforeEach(() => { moduleLoads.mockReset(); });
+    afterEach(() => { vi.doUnmock('../features/runs/dryRunStops'); });
+
+    it('names the steps a dry run says the run would stop at, in the message and in the console', async () => {
+      await run({ dryRun: true }, dryRun([
+        refused('a', 'BWA'), refused('b', 'Sort'), refused('c', 'Index'), refused('d', 'Call'),
+      ]));
+
+      const [message, ...others] = getNotificationsSnapshot();
+      expect(others).toEqual([]);
+      expect(message).toMatchObject({ tone: 'warning', title: 'Dry run: 4 nodes would run, 0 from cache' });
+      expect(message.message).toMatch(/stops at these 4 steps if they start a tool: BWA, Sort, Index, \+1 more$/);
+      const lines = logLines();
+      expect(lines.map(line => line.level)).toEqual(['info', 'warn']);
+      expect(lines[1]).toMatchObject({ run_id: 'plan', node_id: 'engine' });
+      expect(lines[1].message).toMatch(/: BWA, Sort, Index, Call$/);
+      expect(JSON.parse(lines[1].detail ?? '')).toMatchObject({ a: 'a is stopped', d: 'd is stopped' });
+    });
+
+    it('does not load the part that names them when there are none', async () => {
+      vi.doMock('../features/runs/dryRunStops', () => { moduleLoads(); return { reportDryRunStops: () => 'loaded' }; });
+
+      await run({ dryRun: true }, dryRun([{ node_id: 'a', cache: { hit: false } }]));
+
+      expect(moduleLoads).not.toHaveBeenCalled();
+      expect(toasts()).toEqual([['info', 'Dry run: 1 node would run, 0 from cache']]);
+      expect(getNotificationsSnapshot()[0].message).toBeUndefined();
+    });
+
+    it('still reports the dry run when that part cannot be loaded', async () => {
+      vi.doMock('../features/runs/dryRunStops', () => {
+        moduleLoads();
+        throw new TypeError('Failed to fetch dynamically imported module');
+      });
+
+      await run({ dryRun: true }, dryRun([refused('a', 'BWA'), refused('b', 'Sort')]));
+
+      expect(moduleLoads).toHaveBeenCalled();
+      expect(toasts()).toEqual([['info', 'Dry run: 2 nodes would run, 0 from cache']]);
+      expect(getNotificationsSnapshot()[0].message).toBeUndefined();
+      expect(logLines().map(line => line.level)).toEqual(['info']);
+    });
+  });
+
   it('says a run was queued when a call after its submission fails', async () => {
     const h = host();
     h.submit.mockImplementationOnce(async () => ({ run_id: 'first', status: 'pending' } as RunRecord))
