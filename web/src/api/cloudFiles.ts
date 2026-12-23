@@ -258,7 +258,7 @@ export async function startCloudDownload(file: CloudFile): Promise<void> {
   const id = newTransferId();
   addTransfer({ id, name: file.name, direction: 'download', status: 'active', loaded: 0, total: file.size, speedBps: 0 });
   try {
-    if (!file.url) throw new Error('A download link is unavailable for this file.');
+    if (!file.url) throw new Error(i18n.t('transfers.noDownloadLink'));
     const start = await apiPost<{ transfer_id: string; save_path: string }>('/workspace/cloud-download', {
       url: file.url, name: file.name,
     });
