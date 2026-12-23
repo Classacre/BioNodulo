@@ -977,7 +977,7 @@ _KEYWORD_VALUE_RE = re.compile(
       | (?P<value>
             "(?={_DOUBLE_QUOTED}*?[A-Za-z0-9]){_DOUBLE_QUOTED}+
           | '(?:(?=[^'\n]*?[A-Za-z0-9])|(?=[^'\n]*{_QUOTE_BREAK})){_SINGLE_QUOTED}+
-          | (?![|>][-+0-9]{{1,2}}[ \t]*(?:\#[^\n]*)?\r?\n)  # the header of a YAML block (_NamedLines)
+          | (?![|>][-+0-9]{{1,2}}(?:[ \t]+\#|[ \t]*\r?\n))  # the header of a YAML block (_mask_named_lines)
             (?=[^\s;&'"]*?[A-Za-z0-9])(?:[^\s;&'",]|,(?!{_PAIR_NAME}=))+(?:{_QUOTE_BREAK}{_SINGLE_QUOTED}*)?
         )
     )
@@ -992,7 +992,7 @@ _BARE_MEMBER_RE = re.compile(
 )
 # "pass" and "pwd" on their own name a password as a quoted member
 # ({'pass': 'x'}, $login['pass'] = "x"), in a form body (user=a&pass=x) and
-# beside a user name (_NamedLines), and never with such a value: a yes, a
+# beside a user name (_mask_named_lines), and never with such a value: a yes, a
 # result or a count of a quality report, or the working directory.
 _NO_PASSWORD_RE = re.compile(
     r"yes|no|true|false|none|null|ok|passed|fail|failed|[0-9][0-9.,:/%+-]*"
@@ -1018,6 +1018,8 @@ _NAMED_LINE_RE = re.compile(
     r"""(?P<block>[ \t]*[|>][-+0-9]{0,2})?(?:[ \t]+#[^\n]*)?[ \t]*\r?""",
     re.IGNORECASE,
 )
+# Whether a text has such a line at all; most logs have none.
+_NAME_ABOVE_RE = re.compile(r":[ \t]*(?:[|>][-+0-9]{0,2}[ \t]*)?(?:#|\r?\n)")
 # One word or one string in quotes, with a comma or semicolon and a comment behind it.
 _LONE_VALUE_RE = re.compile(
     rf"""(?:"(?P<double>{_DOUBLE_QUOTED}+)"|'(?P<single>(?:[^'\n]|'')+)'|(?P<word>[^ \t\r\f\v]+?))"""
@@ -1205,8 +1207,6 @@ _SSHPASS_RE = re.compile(
     rf"""|(?P<bare>{_SHELL_WORD}))|'-p(?P<quoted>{_SINGLE_QUOTED}+)))?"""
 )
 _PASSWORD_GROUPS = ("double", "single", "escaped", "bare", "quoted")
-# grep 'curl -u \"a:' f; sshpass -p \"x\" ssh h: the quote that seems to close curl's password opens that of sshpass.
-_ENDS_AT_SSHPASS_RE = re.compile(r"\bsshpass\b.*-p[ \t]*\Z", re.DOTALL)
 # scheme://, optional user info, host and path, optional query string. The
 # scheme is bounded so a long dotted word is not rescanned from every dot. The
 # user info ends at the last "@" in front of the path, since a password may
@@ -1303,7 +1303,7 @@ def _mask_certain_secrets(text: str, mask_url: Callable[[re.Match[str]], str]) -
         text = _mask_program_passwords(text)
     if "pass" in names or "pwd" in names:
         text = _FORM_PASS_RE.sub(_mask_form_pass, _QUOTED_PASS_RE.sub(_mask_quoted_pass, text))
-    return _NamedLines(text).masked() if "\n" in text else text
+    return _mask_named_lines(text) if "\n" in text else text
 
 
 def _is_credential(value: str) -> bool:
@@ -1332,6 +1332,14 @@ def _mask_form_pass(match: re.Match[str]) -> str:
     return match.group("name") + REDACTED if in_a_form and _is_password(match.group("value")) else match.group(0)
 
 
+def _mask_named_lines(text: str) -> str:
+    names = text.lower()
+    may_name_a_user = ("pass" in names or "pwd" in names) and ("user" in names or "login" in names)
+    if not may_name_a_user and not _NAME_ABOVE_RE.search(text):
+        return text
+    return _NamedLines(text, may_name_a_user).masked()
+
+
 @dataclass
 class _Run:
     """The lines "name: value" or "name = value" below each other in one column, and those of them that may hold a password."""
@@ -1348,12 +1356,11 @@ class _NamedLines:
     name, and "pass" beside a user name.
     """
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, may_name_a_user: bool) -> None:
         self._lines = text.split("\n")
         # None where a line belongs to a block that is masked as a whole.
         self._shown: list[str | None] = [*self._lines]
-        names = text.lower()
-        self._may_name_a_user = ("pass" in names or "pwd" in names) and ("user" in names or "login" in names)
+        self._may_name_a_user = may_name_a_user
         # The runs that go on, each deeper than the one before it.
         self._runs: list[_Run] = []
 
@@ -1706,12 +1713,17 @@ def _mask_curl_passwords(text: str) -> str:
 
 
 def _is_quoted_password(user: re.Match[str]) -> bool:
-    """Whether curl's value in escaped quotes is a password, not a text up to the quote that opens another one."""
+    r"""Whether curl's value in escaped quotes is a password.
+
+    It is none where the quote that seems to close it opens the password of
+    sshpass: grep 'curl -u \"a:' f; sshpass -p \"x\" ssh h.
+    """
+    value = user.group("escaped")
     behind = user.end() + len(user.group("esc") + user.group("quote"))
     opens_a_word = user.string[behind : behind + 1].strip("\"' \t\r\n);&|") != ""
-    if opens_a_word and _ENDS_AT_SSHPASS_RE.search(user.group("escaped")):
+    if opens_a_word and value.rstrip(" \t").endswith("-p") and re.search(r"\bsshpass\b", value):
         return False
-    return _is_credential(user.group("escaped"))
+    return _is_credential(value)
 
 
 def _password_span(match: re.Match[str]) -> tuple[int, int]:
@@ -2255,12 +2267,12 @@ _BEFORE_A_COMMAND = _options("$ # % ! { - + ++ +++ then do else elif if while un
 # its ">"). A name of a person or a logger is none of them.
 _BEFORE_A_LOGGED_COMMAND_RE = re.compile(
     r"debug|info|notice|warn|warning|error|critical|fatal|trace|running|executing|launching|starting|calling|invoking|ps"
-    r"|[0-9][0-9:.,/tz+-]*|\[\S*|\S*[\])]|[^$\s]\S*[$#%>]",
+    r"|[0-9][0-9:.,/tz+-]*|\[[^\n]*|[^\n]*[\])]|[^$\n][^\n]*[$#%>]",
     re.IGNORECASE,
 )
-_PROMPT_FOLDER_RE = re.compile(r"[A-Za-z]:\\\S*")
+_PROMPT_FOLDER_RE = re.compile(r"[A-Za-z]:\\[^\n]*")
 # A program by its Windows path, whose backslashes are no escapes.
-_WINDOWS_PATH_RE = re.compile(r"""(?:[A-Za-z]:|\.{1,2})(?:\\{1,2}[^\s\\"']+)+""")
+_WINDOWS_PATH_RE = re.compile(r"""(?:[A-Za-z]:|\.{1,2})(?:\\{1,2}[^\n\\"']+)+""")
 
 
 class _Word(NamedTuple):
@@ -2344,17 +2356,26 @@ def _read_program_command(
     """Follow one command as :func:`redact_argument_list` does an argument list."""
     reader, htpasswd, expected = _CommandReader(), _HtpasswdArguments(), ""
     starts = True
+    # Whether a log word or a Windows path stands in front, which leaves open what a colon ends:
+    # "INFO mysql started: docker login -p x".
+    in_a_log = False
     for position, word in enumerate(words):
-        value = _word_value(script[word.start : word.end])
+        written = script[word.start : word.end]
+        value = _word_value(written)
+        path = _windows_path(written)
         # A log line names what follows: "Command failed: mysql -px".
-        if (starts and _stands_before_a_command(script, word, value)) or (
-            value.endswith(":") and not reader.runs_a_known_program()
-        ):
-            reader, starts = _CommandReader(), True
+        names_what_follows = value.endswith(":")
+        if names_what_follows and not reader.runs_a_known_program():
+            reader, starts, in_a_log = _CommandReader(), True, False
+            continue
+        if starts and (value in _BEFORE_A_COMMAND or _stands_before_a_logged_command(script, word, value)):
+            reader, in_a_log = _CommandReader(), in_a_log or value not in _BEFORE_A_COMMAND
             continue
         starts = False
         value_of, expected = expected, ""
-        own = reader.read(_windows_path(script[word.start : word.end]) or value)
+        own = reader.read(path or value)
+        if path and not own and reader.program == _program_name(path) != _program_name(value):
+            in_a_log = True
         if own and reader.program == "htpasswd":
             htpasswd.read(value, position)
         shown = _mask_expected_value(value, value_of)
@@ -2370,13 +2391,13 @@ def _read_program_command(
             goes_on = script[word.quoted_end : word.quoted_end + 1] not in ")]},.;:="
             view = _script_view(script[word.quoted_start : word.end if goes_on else word.quoted_end])
             _find_program_passwords(text, view, offset + word.quoted_start, depth + 1, found)
+        if names_what_follows and in_a_log:
+            reader, expected, starts, in_a_log = _CommandReader(), "", True, False
     if (password := htpasswd.password_position()) is not None:
         _add_password(text, script, words[password], 0, offset, found)
 
 
-def _stands_before_a_command(script: str, word: _Word, value: str) -> bool:
-    if value in _BEFORE_A_COMMAND:
-        return True
+def _stands_before_a_logged_command(script: str, word: _Word, value: str) -> bool:
     # A word in quotes is a script to read, and 7z is no time.
     if word.quoted_start >= 0 or _PASSWORD_PROGRAM_RE.fullmatch(_program_name(value)):
         return False

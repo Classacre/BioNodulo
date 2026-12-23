@@ -304,6 +304,17 @@ def test_a_line_changed_beside_a_masked_one_is_refused(mcp_masking: ModuleType) 
     assert mcp_masking.restore_definition(written, stored)[1] == ["'script' of node 'a'"]
 
 
+def test_a_masked_block_that_moves_with_its_node_is_refused_and_copied_alone_is_named(mcp_masking: ModuleType) -> None:  # noqa: F811
+    def nodes(**params: str) -> dict[str, Any]:
+        return {"nodes": [{"id": name, "type": "t", "params": {"config": text}} for name, text in params.items()]}
+
+    stored, shown = f"password: |\n  {WORD}\nuser: ada", "password: |\n  ***\nuser: ada"
+    before = nodes(a=stored)
+    assert mcp_masking.restore_definition(nodes(b=shown), before)[1:] == (["'config' of node 'b'"], [])
+    definition, *places = mcp_masking.restore_definition(nodes(a=shown, b=shown), before)
+    assert places == [[], ["'config' of node 'b'"]] and definition == nodes(a=stored, b=shown)
+
+
 _WRITTEN_TWICE = '{"Authorization": "***", "Authorization": ""}'
 
 

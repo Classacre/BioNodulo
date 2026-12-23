@@ -140,6 +140,8 @@ BARE = (
     "PS C:\\> mysql -pSECRET",
     "C:\\Users\\ada> mysql -pSECRET",
     "  501  mysql -pSECRET",
+    "INFO mysql started: docker login -p SECRET quay.io",
+    "Running .\\mysql.exe, then: docker login -p SECRET quay.io",
     # A program by its Windows path.
     "C:\\mysql\\bin\\mysql.exe -pSECRET reads",
     "C:\\\\mysql\\\\bin\\\\mysql.exe -pSECRET reads",

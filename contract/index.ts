@@ -1173,6 +1173,21 @@ export const INLINE_SECRET_EXAMPLES = [
   { "text": "docker://ubuntu@sha256:d41d8cd98f00b204e9800998ecf8427e", "hidden": [], "kept": ["docker://ubuntu@sha256:d41d8cd98f00b204e9800998ecf8427e"] },
   { "text": "see https://h.org/path@v1 and write to ada@example.org", "hidden": [], "kept": ["see https://h.org/path@v1 and write to ada@example.org"] },
   { "text": "gene\ttoken\tcount\nTP53\tATG\t12", "hidden": [], "kept": ["gene\ttoken\tcount\nTP53\tATG\t12"] },
+  { "text": "{\"password\": \"aaaa1111\", \"password\": \"\"}", "hidden": ["aaaa1111"], "kept": [] },
+  { "text": "{\"filter\": \"a\", \"filter\": \"b\"}", "hidden": [], "kept": ["{\"filter\": \"a\", \"filter\": \"b\"}"] },
+  { "text": "password: |\n  aaaa1111\n  bbbb2222\nuser: ada", "hidden": ["aaaa1111", "bbbb2222"], "kept": ["password: |", "user: ada"] },
+  { "text": "api_key:\n  aaaa1111\nuser: ada", "hidden": ["aaaa1111"], "kept": ["api_key:", "user: ada"] },
+  { "text": "secret:\n  secretName: team", "hidden": [], "kept": ["secret:\n  secretName: team"] },
+  { "text": "Unexpected token:\n    process x {", "hidden": [], "kept": ["Unexpected token:\n    process x {"] },
+  { "text": "db:\n  user: ada\n  pass: aaaa1111", "hidden": ["aaaa1111"], "kept": ["user: ada", "pass:"] },
+  { "text": "{'user': 'ada', 'pass': 'aaaa1111'}", "hidden": ["aaaa1111"], "kept": ["'user': 'ada'"] },
+  { "text": "reads: 1200\npass: 1188\nfail: 12", "hidden": [], "kept": ["reads: 1200\npass: 1188\nfail: 12"] },
+  { "text": "{'pass': 1200, 'fail': 3}", "hidden": [], "kept": ["{'pass': 1200, 'fail': 3}"] },
+  { "text": "ada@host:~$ mysql -paaaa1111 reads", "hidden": ["aaaa1111"], "kept": ["ada@host:~$ mysql -p", "reads"] },
+  { "text": "INFO unzip -p a.zip x", "hidden": [], "kept": ["INFO unzip -p a.zip x"] },
+  { "text": "C:\\mysql\\bin\\mysql.exe -paaaa1111 reads", "hidden": ["aaaa1111"], "kept": ["C:\\mysql\\bin\\mysql.exe -p", "reads"] },
+  { "text": "Authorization: Token \"aaaa1111\"", "hidden": ["aaaa1111"], "kept": ["Authorization: Token"] },
+  { "text": "Cookie: flag; sid=aaaa1111", "hidden": ["aaaa1111"], "kept": ["Cookie: flag; sid="] },
 ] as const;
 
 // ---- cloud_api: The website's API as the editor, the desktop app and the MCP clients use it.

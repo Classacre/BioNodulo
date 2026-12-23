@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import shlex
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_secret_text
+from bionodulo.core.credentials import redact_argument_list, redact_error_text, redact_secret_text, redact_value_text
 from bionodulo.execution.errors import looks_like_oom
 from bionodulo.execution.executor import ExecutionContext, WorkflowExecutor
 from bionodulo.execution.posix_shell import posix_shell_program
@@ -471,6 +472,35 @@ LONG_INPUTS: dict[str, tuple[Callable[[Any], object], Callable[[int], Any], int]
     "parts of a header's name": (redact_error_text, lambda n: "a-" * n + "Authorization", 75_000),
     "at signs": (redact_error_text, lambda n: "https://" + "a@" * n, 75_000),
     "one long quoted script": (redact_error_text, lambda n: "'" + "mysql -pa; " * n + "'", 14_000),
+    "names without a value below": (redact_error_text, _repeats("password:\n"), 15_100),
+    "names with a blank line below": (redact_error_text, _repeats("password:\n\n"), 13_700),
+    "block headers without a block": (redact_error_text, _repeats("password: |\n"), 12_600),
+    "blocks with a variable": (redact_error_text, _repeats("password: |\n $X\n"), 9_400),
+    "comments behind block headers": (redact_error_text, _repeats("password: |2- #"), 10_100),
+    "marks of a list": (redact_error_text, _repeats("- "), 75_100),
+    "users with a password": (redact_error_text, _repeats("user: a\npass: b\n"), 9_400),
+    "deeper lines below a user": (redact_error_text, _repeats("user: a\n  x\n"), 12_600),
+    "comments below a user": (redact_error_text, _repeats("user: a\n# c\n"), 12_600),
+    "quoted names without a value": (redact_error_text, _repeats("'pass': "), 18_800),
+    "quoted names in escaped quotes": (redact_error_text, _repeats("\\'pass\\': '"), 13_700),
+    "members of a form without a value": (redact_error_text, _repeats("pass="), 30_100),
+    "members of a form with a comma": (redact_error_text, _repeats("pass=,"), 25_100),
+    "members of a form": (redact_error_text, _repeats("&pass="), 25_100),
+    "cookies without a pair": (redact_error_text, _repeats("Cookie: a;"), 15_100),
+    "cookie headers": (redact_error_text, _repeats("Cookie: "), 18_800),
+    "set-cookie headers with a name": (redact_error_text, _repeats("Set-Cookie:a"), 12_600),
+    "log words with a bracket": (redact_error_text, lambda n: "INFO [" * n + "mysql -pa", 25_100),
+    "times in front of a command": (redact_error_text, lambda n: "1 " * n + "mysql -pa", 75_100),
+    "a long word with backslashes": (redact_error_text, lambda n: "mysql " + "\\a" * n, 75_100),
+    "commands in brackets": (redact_error_text, _repeats("(mysql -pX1)"), 12_600),
+    "brackets behind a command": (redact_error_text, lambda n: "(mysql -pa" + ")" * n, 150_100),
+    "parts of a password": (redact_error_text, lambda n: "mysql -p" + '$A"x"' * n, 30_100),
+    "curl quotes that end at sshpass": (redact_error_text, lambda n: "curl x" + ' -u \\"a: sshpass -p' * n, 7_900),
+    "words of sshpass in quotes of curl": (redact_error_text, lambda n: 'curl -u \\"a:' + "sshpass " * n + '\\"x', 18_800),
+    # The length grows with the square of the number of lines.
+    "blocks one blank deeper each": (
+        redact_error_text, lambda n: "".join(f"{' ' * i}password: |\n" for i in range(math.isqrt(2 * n))), 150_000),
+    "objects that name a member twice": (redact_value_text, lambda n: json.dumps([0] * n).replace("0", '{"a": 1, "a": 2}'), 9_000),
     "launchers": (display_command, lambda n: ["sudo", "-u", "x", "env", "A=1", "timeout", "5"] * n + ["mysql", "-px"], 6_000),
     "program arguments": (display_command, lambda n: ["mysql", *["-pX", "--password", "x"] * n], 9_000),
 }
