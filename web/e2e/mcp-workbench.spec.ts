@@ -109,6 +109,8 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
         runReads += 1;
         return json({ id: '55555555-5555-4555-8555-555555555555', status: runReads < 2 ? 'running' : 'completed', logs: 'INFO: Input completed\nINFO: Normalize completed', errorMessage: null, outputLocation: null, durationMs: 1000, creditsUsed: 0.01, createdAt: '2026-10-01T00:00:00Z', completedAt: runReads < 2 ? null : '2026-10-01T00:00:01Z' });
       }
+      // A worker older than step events: the run is followed by its log text.
+      if (method === 'GET' && path === '/api/runs/55555555-5555-4555-8555-555555555555/events') return envelope({ events: [], nextAfterSeq: 0, truncated: false });
       if (method === 'GET' && path === '/api/runs/55555555-5555-4555-8555-555555555555/outputs') return envelope({ outputs: [{ key: 'outputs/55555555-5555-4555-8555-555555555555/result.tsv', name: 'result.tsv', size: 23, url: 'https://outputs.example.org/result.tsv' }] });
     }
     unknown.push(`${surface} ${method} ${path}`);
@@ -385,7 +387,7 @@ test('run review requires explicit paid confirmation before submitting through M
   await f.app.locator('.runs-drawer-header button').click();
   await f.app.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
   await f.app.locator('.bottom-console').getByRole('button', { name: 'Expand All' }).click();
-  await expect(f.app.locator('.bottom-console')).toContainText(/Cloud run completed/i);
+  await expect(f.app.locator('.bottom-console')).toContainText('Run finished (completed)');
   expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);
 });

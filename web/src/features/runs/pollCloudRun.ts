@@ -168,6 +168,8 @@ export function createCloudRunPoller({
     let planRecorded = false;
     let observedStatuses = deriveCloudNodeStatuses('');
     const log = createCloudLogFollower();
+    // The log text was asked for before, so what follows its offset is new since then.
+    let logRead = false;
     // Lines shown from the log text that the event log repeats.
     let stepLines = new Set<LogEntry>();
     let stepsBegun = false;
@@ -285,8 +287,9 @@ export function createCloudRunPoller({
             stepLines.clear();
           }
         }
-        // Once more after the first step event: the end of what preceded the steps, when its beginning was shown.
-        if (source === 'events' && (stepsBegun || log.offset === 0)) logs = 'none';
+        // Once more after the first step event, for the end of what preceded the
+        // steps; never for a run that was past them when it was first followed.
+        if (source === 'events' && (stepsBegun || !logRead)) logs = 'none';
         snap = await getCloudRunForPolling(runId, pollingController.signal, logs);
       } catch (error) {
         if (retired() || waitsOutRateLimit(error)) return;
@@ -321,6 +324,7 @@ export function createCloudRunPoller({
       // Cloud runs a cloud copy of the open tab, whose row id is not the tab's.
       workflowId = workflowId || snap.workflowId || undefined;
       const fresh = logs === 'none' ? '' : log.take(snap);
+      logRead ||= logs !== 'none';
       // Only new text and events arrive, so whether any worker progress was
       // received is remembered rather than read off this answer.
       sawProgress ||= source === 'events' || fresh.trim().length > 0;

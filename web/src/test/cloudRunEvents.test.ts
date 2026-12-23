@@ -244,9 +244,12 @@ describe('a run whose event log has its steps', () => {
     ]);
   });
 
-  it('shows the end of the installation that came with the first step event', async () => {
+  it.each([
+    ['the end of the installation', ['INFO: Installing 1 dependencies: fastqc'], /^\?logsFrom=[1-9]\d*$/],
+    ['a whole installation', [], /^\?logsFrom=0$/],
+  ])('shows %s that came with the first step event', async (_what, before, asked) => {
     const website = new Website('cloud');
-    website.log('INFO: Installing 1 dependencies: fastqc');
+    if (before.length > 0) website.log(...before);
     setRuns([run('cloud', { cloud: true })]);
     follow(website);
     await settle();
@@ -254,8 +257,8 @@ describe('a run whose event log has its steps', () => {
     website.post('node_start', { node_id: 'reads', node_type: 'input_file', progress: '1/2' });
     website.asked();
     await nextPoll();
-    // Only the text after what was shown, never the whole log.
-    expect(website.asked()[1]).toMatch(/^\?logsFrom=[1-9]\d*$/);
+    // Only the text since the poll before, never the whole log.
+    expect(website.asked()[1]).toMatch(asked);
     const messages = lines().map(([, , message]) => message);
     expect(messages).toContain('Dependencies installed');
     expect(messages).not.toContain('node Reads started');
