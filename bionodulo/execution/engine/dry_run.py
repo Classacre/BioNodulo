@@ -24,15 +24,23 @@ from bionodulo.execution.engine.env_prefix import (
     resolve_workflow_env,
     result_cache_key,
 )
-from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
+from bionodulo.execution.engine.inputs import NO_VALUE, edge_value, resolve_inputs, with_defaults
 from bionodulo.execution.engine.control_flow import (
     LOOP_RESULT_PORTS,
     PARALLEL_RESULT_PORTS,
     first_pass_folder,
     is_parallel_for_node,
+    planned_passes,
 )
 from bionodulo.execution.engine.mute_bypass import bypass_outputs, skip_decision
-from bionodulo.execution.engine.node_policy import auto_scale_threads, cache_policy, node_cache_key, node_class_for
+from bionodulo.execution.engine.node_policy import (
+    auto_scale_threads,
+    cache_policy,
+    node_cache_key,
+    node_class_for,
+    sharing_cores,
+    threads_for_pass,
+)
 from bionodulo.execution.engine.plan import (
     PlanError,
     body_nodes_in_workflow_order,
@@ -455,7 +463,8 @@ async def preview_run(
                 )
                 continue
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
-            resolved_params = auto_scale_threads(with_defaults(node, resolved_inputs, node_class, workflow_parameters))
+            given_params = with_defaults(node, resolved_inputs, node_class, workflow_parameters)
+            resolved_params = threads_for_pass(given_params)
             upstream_keys: dict[str, str | None] = {}
             for edge in edge_map.get(node_id, []):
                 source = edge_source(edge)
@@ -481,7 +490,7 @@ async def preview_run(
                     executor,
                     node_type=node_type,
                     node_class=node_class,
-                    params=resolved_params,
+                    params=auto_scale_threads(given_params),
                     inputs=resolved_inputs,
                     upstream_keys=upstream_keys,
                 )
@@ -522,9 +531,26 @@ async def preview_run(
             plan_nodes.append(plan_entry)
 
             if runs_a_body:
-                empty = await plan_bodies(
-                    node_id, node, node_class, node_dir, node_outputs, skipped_nodes, node_inactive_outputs
-                )
+                passes = 1
+                if is_parallel_for_node(node):
+                    # A subgraph port that feeds an input has no edge here, and
+                    # its value, like that of a link whose source plans no
+                    # output, is not known: what the node holds itself says
+                    # nothing about it.
+                    links = edge_map.get(node_id, [])
+                    fed = fed_slots.get(node_id, set())
+                    unknown = fed | {
+                        edge_target_port(edge) for edge in links if edge_value(edge, node_outputs) is NO_VALUE
+                    }
+                    passes = await asyncio.to_thread(
+                        planned_passes,
+                        {name: value for name, value in resolved_params.items() if name not in unknown},
+                        items_linked="items" in fed or any(edge_target_port(edge) == "items" for edge in links),
+                    )
+                with sharing_cores(passes):
+                    empty = await plan_bodies(
+                        node_id, node, node_class, node_dir, node_outputs, skipped_nodes, node_inactive_outputs
+                    )
                 if empty:
                     node_inactive_outputs[node_id] = node_inactive_outputs.get(node_id, set()) | {empty}
                     plan_entry["inactive_outputs"] = sorted(node_inactive_outputs[node_id])
