@@ -9,6 +9,7 @@ import pytest
 
 from bionodulo.execution.engine.node_policy import error_code, retry_matches_exception
 from bionodulo.execution.errors import (
+    EnvironmentMissingError,
     NodeCancelledError,
     NodeError,
     NodeExitCodeError,
@@ -206,6 +207,7 @@ def test_taxonomy_codes_are_stable() -> None:
     assert NodeMemoryError("evidence").code == "node_memory"
     assert NodeExitCodeError(exit_code=2).code == "node_exit_code"
     assert NodeCancelledError().code == "node_cancelled"
+    assert EnvironmentMissingError("not installed").code == "environment_missing"
 
 
 def test_retry_policy_dispatches_on_exception_type_first() -> None:
@@ -228,6 +230,15 @@ def test_retry_policy_dispatches_on_exception_type_first() -> None:
     assert retry_matches_exception({"retry_on": "all"}, cancelled)
     assert not retry_matches_exception({"retry_on": "timeout"}, cancelled)
     assert not retry_matches_exception(None, oom)
+
+
+@pytest.mark.parametrize("retry_on", ["all", "timeout", "memory", "exit_code"])
+def test_no_retry_policy_repeats_a_refusal_for_a_missing_environment(retry_on: str) -> None:
+    # The words of the message do not count either.
+    refused = EnvironmentMissingError("timed out, out of memory, exit code 1")
+
+    assert isinstance(refused, NodeError)
+    assert not retry_matches_exception({"retry_on": retry_on}, refused)
 
 
 def test_retry_policy_text_matching_still_covers_generic_exceptions() -> None:

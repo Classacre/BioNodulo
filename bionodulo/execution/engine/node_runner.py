@@ -34,7 +34,7 @@ from bionodulo.execution.engine.artifacts import (
     tag_subgraph_path,
 )
 from bionodulo.execution.engine.context import ExecutionContext, api_secrets_for_options
-from bionodulo.execution.engine.env_prefix import env_prefix_for_node
+from bionodulo.execution.engine.env_prefix import env_prefix_for_node, result_cache_key
 from bionodulo.execution.engine.inputs import (
     note_ignored_run_plumbing,
     refuse_app_files,
@@ -621,7 +621,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
         # rerun in a fresh run directory still hits entries from an earlier
         # run whose inputs are byte-identical. Hashing reads the input
         # files, so it runs off the event loop.
-        step.cache_key = await asyncio.to_thread(
+        key = await asyncio.to_thread(
             node_cache_key,
             executor,
             node_type=step.node_type,
@@ -630,6 +630,11 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             inputs=step.inputs,
             upstream_keys=step.upstream_keys,
         )
+        # A key that does not depend on paths lets a rerun hit entries written
+        # by an earlier run, whose outputs point at that run's directory. The
+        # lookup treats an entry whose files were cleaned up as a miss, so the
+        # node then runs again under this run.
+        step.cache_key, step.marker = result_cache_key(executor, node, key, plan.workflow_env)
     state.node_cache_keys[node_id] = step.cache_key
 
     try:
@@ -637,11 +642,6 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     except ValueError as exc:
         return _fail_before_run(state, step, str(exc))
 
-    # A key that does not depend on paths lets a rerun hit entries written
-    # by an earlier run, whose outputs point at that run's directory. The
-    # lookup treats an entry whose files were cleaned up as a miss, so the
-    # node then runs again under this run.
-    step.marker = executor.cache.lookup(step.cache_key) if step.cache_key is not None else None
     step.ctx = ExecutionContext(
         run_id=state.run_id,
         node_id=node_id,
@@ -801,6 +801,11 @@ def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
         NODE_ERROR, {"node_id": node_id, "error": message, "error_code": error_code(exc), "attempts": attempts}
     )
     failure: dict[str, Any] = {"status": "failed", "error": message, "traceback": trace, "attempts": attempts}
+    code = error_code(exc)
+    if isinstance(code, str) and code:
+        # A library's exception may carry anything as its ``code`` (an HTTP
+        # status, a method); the stored result keeps names only.
+        failure["error_code"] = code
     goes_on = continues_on_fail(node)
     handed_on = error_outputs_for(node=node, error=exc, message=message, traceback_text=trace, attempts=attempts)
     if goes_on:

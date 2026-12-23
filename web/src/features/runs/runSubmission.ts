@@ -382,7 +382,16 @@ async function reportDryRun(result: RunRecord): Promise<DryRunSummary> {
     }), null, 2),
     timestamp: new Date().toISOString(),
   });
-  return dryRunSummary(preview.nodes, executionOrder.length);
+  const summary = dryRunSummary(preview.nodes, executionOrder.length);
+  if (Array.isArray(preview.nodes) && preview.nodes.some(node => node?.environment_missing)) {
+    try {
+      summary.message = (await import('./dryRunStops')).reportDryRunStops(result.run_id, preview.nodes);
+    } catch (err) {
+      // The dry run worked: its counts are told without the names.
+      logError('run.dryRunStops', err);
+    }
+  }
+  return summary;
 }
 
 /**

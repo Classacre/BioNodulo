@@ -11,7 +11,7 @@ from bionodulo.core.credentials import (
     merge_api_secrets,
 )
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, missing_environment_reason
-from bionodulo.execution.errors import NodeError
+from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import LOG, PREVIEW
 from bionodulo.execution.posix_shell import posix_shell_program, posix_shell_script
 from bionodulo.execution.subprocess_runner import display_command, run_subprocess
@@ -148,7 +148,7 @@ class ExecutionContext:
         if not self.env_prefix:
             refused = missing_environment_reason(self.registry, {"type": self.node_type}, self.workflow_env)
             if refused is not None:
-                raise NodeError(refused)
+                raise EnvironmentMissingError(refused)
         if stdout_path is None:
             stdout_path = self.node_dir / "stdout.log"
         if stderr_path is None:

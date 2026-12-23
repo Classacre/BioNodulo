@@ -491,6 +491,19 @@ describe('a dry run', () => {
     expect(feedback.unfinishedRunIds()).toEqual([]);
   });
 
+  it('warns when it has something to tell about the run, until a dry run without it', () => {
+    feedback.onDryRun({ wouldRun: 2, fromCache: 0, message: 'The run stops at this step: Sort' });
+    expect([...box.shown.values()]).toEqual([expect.objectContaining({
+      tone: 'warning', title: 'Dry run: 2 nodes would run, 0 from cache', message: 'The run stops at this step: Sort',
+    })]);
+
+    feedback.onDryRun({ wouldRun: 2, fromCache: 0 });
+    const toasts = [...box.shown.values()];
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({ tone: 'info', title: 'Dry run: 2 nodes would run, 0 from cache' });
+    expect(toasts[0].message).toBeUndefined();
+  });
+
   it('counts the planned nodes that would execute and those that come from the cache', () => {
     expect(dryRunSummary([
       { node_id: 'a', cache: { hit: true } },

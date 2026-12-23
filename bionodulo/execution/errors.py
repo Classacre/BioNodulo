@@ -76,6 +76,12 @@ class NodeCancelledError(NodeError):
     code = "node_cancelled"
 
 
+class EnvironmentMissingError(NodeError):
+    """The step's tool was not started because the run's environment is not installed; trying again cannot help."""
+
+    code = "environment_missing"
+
+
 class NodeTimeoutError(NodeError, TimeoutError):
     """A node exceeded its execution time budget.
 

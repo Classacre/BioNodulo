@@ -37,7 +37,9 @@ from bionodulo.execution.engine.plan import (
 )
 from bionodulo.execution.engine.run_state import with_scope
 from bionodulo.execution.errors import (
+    EnvironmentMissingError,
     NodeCancelledError,
+    NodeError,
 )
 from bionodulo.execution.events import NODE_ERROR, SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
 from bionodulo.workflow.control_flow import is_parallel_for
@@ -741,6 +743,9 @@ async def execute_try_catch_node(
             )
             flow_phase = phase.get("flow_control", {}).get("phase")
             outputs = phase.get("outputs", {})
+            # A refused tool stays recognisable, so that a retry policy around
+            # this node does not repeat it.
+            failure = EnvironmentMissingError if isinstance(exc, EnvironmentMissingError) else RuntimeError
 
             if flow_phase == "retrying":
                 retry_count = int(outputs.get("retry_count", retry_count + 1) or 0)
@@ -762,13 +767,20 @@ async def execute_try_catch_node(
                 if unfed is not None:
                     # The handler cannot produce a result, so the failure
                     # stands; an empty catch result would hide it.
-                    raise RuntimeError(
+                    raise failure(
                         f"{try_error} (the catch branch cannot run: its node"
                         f" '{unfed['source_node']}' is muted or gets no input)"
                     ) from exc
-                catch_result, because = await run_try_catch_branch(
-                    state, ctx, "catch", outputs.get("catch"), branch_node_ids.get("catch", set()), "catch"
-                )
+                try:
+                    catch_result, because = await run_try_catch_branch(
+                        state, ctx, "catch", outputs.get("catch"), branch_node_ids.get("catch", set()), "catch"
+                    )
+                except EnvironmentMissingError as refused:
+                    if failure is EnvironmentMissingError:
+                        raise
+                    # The try branch failed for a reason of its own. Another
+                    # attempt may get past it, and then needs no handler.
+                    raise NodeError(str(refused)) from refused
                 caught = await execute_try_catch_phase(
                     executor,
                     ctx,
@@ -784,7 +796,7 @@ async def execute_try_catch_node(
                 # reports it, and has no output when the handler made none.
                 return without_result(caught, "output", because) if catch_result is NO_RESULT else caught
 
-            raise RuntimeError(str(outputs.get("error_info", try_error) or try_error))
+            raise failure(str(outputs.get("error_info", try_error) or try_error))
 
 
 async def execute_try_catch_phase(
