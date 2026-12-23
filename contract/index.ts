@@ -267,6 +267,86 @@ export interface ProgressUpdate {
 
 // ---- preflight: The answer of POST /api/workflow/validate, which the website also calls before a cloud run.
 
+/** Input types whose value names a file a cloud run needs; a type ending in _FILE, and each with _LIST, counts too. */
+export const CLOUD_FILE_TYPES = [
+  "FILE",
+  "PATH",
+  "FASTA",
+  "FASTA_INDEX",
+  "SEQUENCE_DICTIONARY",
+  "FASTQ",
+  "SAM",
+  "BAM",
+  "BAI",
+  "CRAM",
+  "CRAI",
+  "VCF",
+  "VCF_GZ",
+  "BCF",
+  "VCF_INDEX",
+  "GFF",
+  "GTF",
+  "GFF_GTF",
+  "BED",
+  "BEDGRAPH",
+  "BIGWIG",
+  "ASSEMBLY",
+  "CONTIGS",
+  "SCAFFOLDS",
+  "HAL",
+  "MAF",
+  "VG",
+  "TAR",
+  "GFA",
+  "ODGI",
+  "GBZ",
+  "COUNTS",
+  "TPM_MATRIX",
+  "ABUNDANCE",
+  "GENE_EXPRESSION",
+  "TX_EXPRESSION",
+  "MULTIQC_REPORT",
+  "HTML_REPORT",
+  "PDF_REPORT",
+  "STATS_FILE",
+  "KRAKEN_REPORT",
+  "KRAKEN_OUTPUT",
+  "METAPHLAN_PROFILE",
+  "ALIGNMENT",
+  "PHYLOGENY_TREE",
+  "PEAKS",
+  "NARROW_PEAK",
+  "BROAD_PEAK",
+  "SAMPLE_SHEET",
+  "H5AD",
+  "LOOM",
+  "SEURAT_OBJ",
+  "PAML_RESULTS",
+  "IMAGE",
+  "CSV",
+  "TSV",
+  "EMBEDDING",
+  "TRANSCRIPTS",
+  "MZML",
+  "MZXML",
+  "MGF",
+  "POD5",
+  "PDB",
+  "MMCIF",
+] as const;
+
+/** Input types whose value names a folder a cloud run needs; a type ending in _DIR, and each with _LIST, counts too. */
+export const CLOUD_FOLDER_TYPES = [
+  "DIRECTORY",
+  "INDEX_DIR",
+  "BWA_MEM2_INDEX",
+  "BOWTIE2_INDEX",
+  "QC_REPORT_DIR",
+  "CELL_RANGER_OUT",
+  "HUMANN_OUTPUT",
+  "BINS",
+] as const;
+
 /**
  * Whether the workflow's tool environment can be installed without solving it again.
  *
@@ -291,6 +371,28 @@ export interface GpuNode {
   type: string;
 }
 
+/** What the website knows of the run it asks about. */
+export interface CloudRunValues {
+  /** The run's values of the workflow parameters. */
+  parameters?: Record<string, unknown>;
+  /** The keys of inputs.artifacts: exact texts the worker replaces by an uploaded file. */
+  uploaded?: string[];
+}
+
+/** A file or folder a step names that a cloud machine does not have. */
+export interface CloudMissingFile {
+  /** The step, after the subgraphs around it: '<subgraph id>/<node id>'. */
+  node: string;
+  /** What the canvas calls them: the outermost subgraph first, the step last. */
+  titles: string[];
+  input: string;
+  /** The path exactly as the workflow or the parameter holds it. */
+  path: string;
+  kind: "file" | "directory";
+  /** Whether the path is the whole text the step or the parameter holds; an upload can replace only such a text. */
+  whole_value: boolean;
+}
+
 /** What the website needs to admit a cloud run, computed from the node catalogue. */
 export interface PreflightFacts {
   /** The nodes that execute, in run order (no notes or frames). */
@@ -299,6 +401,8 @@ export interface PreflightFacts {
   gpu_nodes: GpuNode[];
   /** Catalogue definitions that cannot execute. */
   reserved_node_types: string[];
+  /** The files the workflow names that a cloud machine does not have, unless they are uploaded with the run; absent from a backend that does not look for them yet. */
+  cloud_missing_files?: CloudMissingFile[] | null;
 }
 
 /** What kind of error validation found; the editor marks nodes by it. */
@@ -1190,7 +1294,7 @@ export interface RunInputArtifact {
   kind: "file" | "directory";
 }
 
-/** The uploads a cloud run reads, by the input they fill. */
+/** The uploads a cloud run reads, by the exact text the workflow holds for them. */
 export interface RunInputs {
   artifacts?: Record<string, RunInputArtifact> | null;
 }

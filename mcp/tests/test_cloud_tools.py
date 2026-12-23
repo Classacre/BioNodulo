@@ -163,6 +163,9 @@ class RunSizingTests(unittest.IsolatedAsyncioTestCase):
         doc = server.submit_run.__doc__
         self.assertIn("extreme 64/1024", doc)
         self.assertIn('"uploadKey"', doc)
+        # The key is the text the workflow holds, which the worker replaces; never an address of the input.
+        self.assertIn("the exact text the step or", doc)
+        self.assertNotRegex(doc, r"<node id>\.<")
 
 
 if __name__ == "__main__":

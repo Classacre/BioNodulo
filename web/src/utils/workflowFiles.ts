@@ -1,32 +1,29 @@
-// Collect local workspace artifacts so Run-on-Cloud can upload them before
-// submission. Prefer declared node input types over parameter-name guessing;
-// the small input-node fallback preserves legacy template aliases.
-import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
+// The local files and folders a cloud run needs, so that Run on Cloud can
+// upload them before it submits. The backend decides which files a run would
+// lack (bionodulo/workflow/cloud_files.py) and the website refuses such a run;
+// this collection may name more than that rule, never less, or a person would
+// be told to upload a file the editor does not send. Both read the same cases
+// (tests/fixtures/cloud_file_cases.json) and the same lists of types. Prefer
+// declared node input types over parameter-name guessing; the small input-node
+// fallback preserves legacy template aliases.
+import { CLOUD_FILE_TYPES, CLOUD_FOLDER_TYPES } from '@bionodulo/contract';
+import { isFlagOn } from '../components/canvas/model/nodeFlags';
+import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode, WorkflowParameter } from '../types';
+import { isDrawingOnly } from './drawingOnly';
+import { isNodeInputVisible } from './nodeInputVisibility';
+import { getInnerWorkflow, getSubgraphPorts } from './subgraphView';
 
-const DIRECTORY_TYPES = new Set([
-  'DIRECTORY', 'INDEX_DIR', 'BWA_MEM2_INDEX', 'BOWTIE2_INDEX',
-  'QC_REPORT_DIR', 'CELL_RANGER_OUT', 'HUMANN_OUTPUT', 'BINS',
-]);
-
-const FILE_TYPES = new Set([
-  'FILE', 'PATH', 'FASTA', 'FASTA_INDEX', 'SEQUENCE_DICTIONARY',
-  'FASTQ', 'SAM', 'BAM', 'BAI', 'CRAM', 'CRAI', 'VCF', 'VCF_GZ',
-  'BCF', 'VCF_INDEX', 'GFF', 'GTF', 'GFF_GTF', 'BED', 'BEDGRAPH',
-  'BIGWIG', 'ASSEMBLY', 'CONTIGS', 'SCAFFOLDS', 'HAL', 'MAF', 'VG',
-  'TAR', 'GFA', 'ODGI', 'GBZ', 'COUNTS', 'TPM_MATRIX', 'ABUNDANCE',
-  'GENE_EXPRESSION', 'TX_EXPRESSION', 'MULTIQC_REPORT', 'HTML_REPORT',
-  'PDF_REPORT', 'STATS_FILE', 'KRAKEN_REPORT', 'KRAKEN_OUTPUT',
-  'METAPHLAN_PROFILE', 'ALIGNMENT', 'PHYLOGENY_TREE', 'PEAKS',
-  'NARROW_PEAK', 'BROAD_PEAK', 'SAMPLE_SHEET', 'H5AD', 'LOOM',
-  'SEURAT_OBJ', 'PAML_RESULTS', 'IMAGE', 'CSV', 'TSV', 'EMBEDDING',
-  'TRANSCRIPTS', 'MZML', 'MZXML', 'MGF', 'POD5', 'PDB', 'MMCIF',
-]);
+const DIRECTORY_TYPES: ReadonlySet<string> = new Set(CLOUD_FOLDER_TYPES);
+const FILE_TYPES: ReadonlySet<string> = new Set(CLOUD_FILE_TYPES);
 
 const INPUT_SOURCE_KEYS = new Set([
   'path', 'file', 'filepath', 'file_path', 'input', 'input_file',
   'reference', 'reads', 'fastq', 'fasta', 'sam', 'bam', 'vcf',
   'annotation', 'sample_sheet', 'directory', 'dir_path',
 ]);
+
+/** Older names of an input step's one source: read only while the name that replaced them is empty. */
+const OLDER_SOURCE_KEYS = new Set(['file_path', 'dir_path']);
 
 function normalizedTypes(value: string | undefined): string[] {
   return String(value || '')
@@ -51,63 +48,204 @@ function isFileType(value: string | undefined): boolean {
   });
 }
 
-function localPath(value: unknown, allowBare = false, includeCloudUploads = false): string | null {
-  if (typeof value !== 'string') return null;
+const PARAMETER_REFERENCE = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/;
+const PARAMETER_ONLY = /^\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}$/;
+
+/** Whether a text may name a local file. The text itself is kept as it stands: the worker replaces exact texts. */
+function isLocalPath(value: string, includeCloudUploads: boolean): boolean {
   const path = value.trim();
-  if (!path || path.length > 4096 || /\r|\n/.test(path)) return null;
-  if (/\{\{\s*[A-Za-z_][A-Za-z0-9_.-]*\s*\}\}/.test(path)) return null;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return null;
-  if (/^uploads\//i.test(path) && !includeCloudUploads) return null;
-  if (!allowBare && !/[./\\]/.test(path)) return null;
-  return path;
+  if (!path || path.length > 4096 || /\r|\n/.test(path)) return false;
+  if (PARAMETER_REFERENCE.test(path)) return false;
+  // A scheme has two letters or more (C:// is a drive), and file:// names a file of this computer.
+  if (/^(?!file:)[a-z][a-z0-9+.-]+:\/\//i.test(path)) return false;
+  return includeCloudUploads || !/^uploads\//i.test(path);
 }
 
 export type LocalInputArtifactKind = 'file' | 'directory';
 
 export interface LocalInputArtifact {
+  /** The path as the workflow holds it, blanks at its ends included. */
   path: string;
+  kind: LocalInputArtifactKind;
+  /** Named only inside subgraphs. */
+  nested?: true;
+}
+
+type Values = Record<string, unknown>;
+
+const record = (value: unknown): Values => (value && typeof value === 'object' && !Array.isArray(value) ? value as Values : {});
+
+/** A file or folder input that has a value, wherever in the workflow it is. */
+export interface FileInput {
+  /** The ids of the subgraphs around the node, the outermost first. */
+  path: readonly string[];
+  node: WorkflowNode;
+  input: string;
+  /** The value, with a parameter that stands alone replaced by its own. */
+  value: unknown;
+  /** A parameter of the workflow brings the value. */
+  fromParameter: boolean;
   kind: LocalInputArtifactKind;
 }
 
-function collectArtifactValues(
-  value: unknown,
-  out: Map<string, LocalInputArtifactKind>,
-  kind: LocalInputArtifactKind,
-  allowBare = false,
-  includeCloudUploads = false,
-): void {
-  const path = localPath(value, allowBare, includeCloudUploads);
-  if (path) {
-    const existing = out.get(path);
-    if (existing && existing !== kind) {
-      throw new Error(`Cloud input '${path}' is declared as both a file and a directory.`);
-    }
-    out.set(path, kind);
-    return;
+interface Level {
+  nodes: readonly WorkflowNode[];
+  edges: readonly WorkflowEdge[];
+  /** The values of the workflow parameters this level knows. */
+  parameters: Values;
+}
+
+/** A value and the parameters of the level it was written in; 'link' when only the run will know it. */
+type Given = { value: unknown; parameters: Values } | 'link' | undefined;
+
+function parameterValues(declared: readonly WorkflowParameter[] | undefined, given: Values): Values {
+  const values: Values = { ...given };
+  for (const parameter of Array.isArray(declared) ? declared : []) {
+    if (parameter?.name && !(parameter.name in given)) values[parameter.name] = parameter.value ?? parameter.default;
   }
+  return values;
+}
+
+/** The engine's binding, for a parameter that is the whole text; one inside other text is left as it stands. A value without one is handed back itself. */
+function bound(value: unknown, parameters: Values): unknown {
   if (Array.isArray(value)) {
-    for (const item of value) collectArtifactValues(item, out, kind, allowBare, includeCloudUploads);
+    const items = value.map(item => bound(item, parameters));
+    return items.some((item, index) => item !== value[index]) ? items : value;
   }
+  const name = typeof value === 'string' ? PARAMETER_ONLY.exec(value)?.[1] : undefined;
+  return name === undefined ? value : parameters[name] ?? value;
+}
+
+/** Whether a failure of the step does not stop the run (the engine's continues_on_fail). */
+function continuesOnFail(node: WorkflowNode | undefined): boolean {
+  return [record(node), record(record(node).meta)].some(from => Boolean(from.continueOnFail || from.continue_on_fail));
 }
 
 function metadataForNode(node: WorkflowNode, objectInfo: ObjectInfo): NodeMetadata | undefined {
   return node.node_info?.input_types ? node.node_info : (objectInfo[node.type] ?? node.node_info);
 }
 
-function inputTypes(meta: NodeMetadata | undefined): { types: Map<string, string>; hidden: Set<string> } {
-  const types = new Map<string, string>();
-  const hidden = new Set<string>(Object.keys(meta?.input_types?.hidden ?? {}));
-  for (const section of ['required', 'optional'] as const) {
-    for (const [name, spec] of Object.entries(meta?.input_types?.[section] ?? {})) {
-      types.set(name, String(spec.type || 'STRING'));
-    }
-  }
-  return { types, hidden };
-}
-
 function isInputNode(node: WorkflowNode, meta: NodeMetadata | undefined): boolean {
   return node.type.startsWith('input_') || String(meta?.category || '').toLowerCase() === 'input';
 }
+
+/** Whether the input is shown for the step's other values. One that is not known yet may show it. */
+function mayBeShown(name: string, spec: InputSpec | undefined, meta: NodeMetadata | undefined, given: (name: string) => Given): boolean {
+  const show = spec?.displayOptions?.show;
+  if (!spec || !show) return true;
+  const known: Values = {};
+  const decided = Object.entries(show).filter(([controller]) => {
+    const source = given(controller);
+    if (source === 'link') return false;
+    if (source) known[controller] = bound(source.value, source.parameters);
+    return !(typeof known[controller] === 'string' && PARAMETER_REFERENCE.test(known[controller]));
+  });
+  return isNodeInputVisible(name, { ...spec, displayOptions: { show: Object.fromEntries(decided) } }, meta, known);
+}
+
+/**
+ * Every file or folder input that has a value a run may read, at every depth
+ * of subgraphs. A value is what the engine would resolve: what a subgraph's
+ * port hands in, then the node's inputs, widgets and params (params before
+ * widgets in a node without inputs). Left out is what no run reads: muted and
+ * bypassed steps with everything inside them, a value behind a link (unless the
+ * link's source may fail and the run goes on, when the step falls back on it),
+ * a hidden input, a default and an accession.
+ */
+export function* fileInputs(
+  level: Level, objectInfo: ObjectInfo, path: readonly string[] = [], handed: ReadonlyMap<string, Given> = new Map(),
+): Generator<FileInput> {
+  const byId = new Map(level.nodes.map(node => [node.id, node]));
+  const linked = new Set(level.edges
+    .filter(edge => edge?.to && !continuesOnFail(byId.get(edge.from?.node)))
+    .map(edge => `${edge.to.node}:${edge.to.input}`));
+
+  for (const node of level.nodes) {
+    if (isDrawingOnly(node) || isFlagOn(node, 'muted') || isFlagOn(node, 'bypassed')) continue;
+    // An importer may write a node's values under inputs or widgets, which the editor itself does not use.
+    const params = record(node.params);
+    const widgets = record(record(node).widgets);
+    const inputs = record(record(node).inputs);
+    const inner = node.type === 'subgraph' ? getInnerWorkflow(node) : null;
+    // Without inputs the engine takes the params for them, so they go before the
+    // widgets. A subgraph node's params are read only while it has no inputs.
+    const hasInputs = Object.keys(inputs).length > 0;
+    const sources = inner ? (hasInputs ? [] : [params]) : hasInputs ? [widgets, params] : [params, widgets];
+    const given = (name: string): Given => {
+      const key = `${node.id}:${name}`;
+      if (linked.has(key)) return 'link';
+      if (handed.has(key)) return handed.get(key);
+      if (name in inputs) {
+        const entry = inputs[name];
+        return { value: 'value' in record(entry) ? record(entry).value : entry, parameters: level.parameters };
+      }
+      const source = sources.find(values => name in values);
+      return source && { value: source[name], parameters: level.parameters };
+    };
+
+    if (inner) {
+      const toInner = new Map<string, Given>();
+      for (const port of getSubgraphPorts(node, 'input_ports')) {
+        const value = given(port.name);
+        if (value) toInner.set(`${port.innerNodeId}:${port.innerSlot}`, value);
+      }
+      const declared = (params.workflow as Partial<Workflow>).parameters;
+      yield* fileInputs({ ...inner, parameters: parameterValues(declared, {}) }, objectInfo, [...path, node.id], toInner);
+      continue;
+    }
+
+    const meta = metadataForNode(node, objectInfo);
+    const specs: Record<string, InputSpec> = { ...meta?.input_types?.required, ...meta?.input_types?.optional };
+    const hidden = meta?.input_types?.hidden ?? {};
+    const canonicalInputNode = isInputNode(node, meta);
+    const valueOf = (name: string): unknown => {
+      const value = given(name);
+      return value && value !== 'link' ? bound(value.value, value.parameters) : undefined;
+    };
+    if (canonicalInputNode && String(valueOf('source') ?? '').trim().toLowerCase() === 'ncbi') continue;
+    const isFilled = (name: string) => given(name) === 'link' || Boolean(valueOf(name));
+    const names = new Set([params, widgets, inputs].flatMap(Object.keys));
+    for (const key of handed.keys()) if (key.startsWith(`${node.id}:`)) names.add(key.slice(node.id.length + 1));
+
+    for (const name of names) {
+      const spec = specs[name];
+      const older = canonicalInputNode && !spec && OLDER_SOURCE_KEYS.has(name);
+      const directory = isDirectoryType(spec?.type) || (canonicalInputNode && (name === 'directory' || name === 'dir_path'));
+      // Input-node source values and declared artifact ports are paths even
+      // when an extension is absent.
+      if (!directory && !isFileType(spec?.type)
+        && !(canonicalInputNode && INPUT_SOURCE_KEYS.has(name) && (older || !(name in hidden)))) continue;
+      if (older && [...INPUT_SOURCE_KEYS].some(other => !OLDER_SOURCE_KEYS.has(other)
+        && (!meta?.input_types || other in specs) && isFilled(other))) continue;
+      const source = given(name);
+      if (!source || source === 'link' || !mayBeShown(name, spec, meta, given)) continue;
+      const value = bound(source.value, source.parameters);
+      if (value === undefined || value === null || value === spec?.default) continue;
+      yield { path, node, input: name, value, fromParameter: value !== source.value, kind: directory ? 'directory' : 'file' };
+    }
+  }
+}
+
+/** The texts of a value: itself, or those of a list. */
+export function textsOf(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return Array.isArray(value) ? value.flatMap(textsOf) : [];
+}
+
+/** The top level of a workflow as {@link fileInputs} reads it, for a run with these parameter values. */
+export function topLevel(workflow: Workflow, runtimeParameters: Record<string, unknown>): Level {
+  return {
+    nodes: workflow.nodes || [],
+    edges: workflow.edges || [],
+    parameters: parameterValues(workflow.parameters, runtimeParameters),
+  };
+}
+
+// How sure the kind of an artifact is: what the top level says of a path goes
+// before what a parameter brings to it, and that before the subgraphs.
+const NESTED = 0;
+const BY_PARAMETER = 1;
+const STATED = 2;
 
 /** Distinct input artifacts. Cloud editor callers also collect uploaded keys
  * so every selected file is bound to server-verified upload provenance. */
@@ -115,44 +253,31 @@ export function collectLocalInputArtifacts(
   workflow: Workflow,
   runtimeParameters: Record<string, unknown> = {},
   objectInfo: ObjectInfo = {},
-  options: { includeCloudUploads?: boolean } = {},
+  { includeCloudUploads = false }: { includeCloudUploads?: boolean } = {},
 ): LocalInputArtifact[] {
-  const out = new Map<string, LocalInputArtifactKind>();
-  for (const node of workflow.nodes || []) {
-    const meta = metadataForNode(node, objectInfo);
-    const { types: declaredTypes, hidden } = inputTypes(meta);
-    const canonicalInputNode = isInputNode(node, meta);
-    for (const [key, value] of Object.entries(node.params || {})) {
-      const type = declaredTypes.get(key);
-      const directory = isDirectoryType(type)
-        || (canonicalInputNode && (key === 'directory' || key === 'dir_path'));
-      if (directory) {
-        collectArtifactValues(value, out, 'directory', true, options.includeCloudUploads);
-        continue;
+  const out = new Map<string, { kind: LocalInputArtifactKind; rank: number }>();
+  const add = (value: unknown, kind: LocalInputArtifactKind, rank: number) => {
+    for (const path of textsOf(value)) {
+      if (!isLocalPath(path, includeCloudUploads)) continue;
+      const known = out.get(path);
+      if (known && known.rank === STATED && rank === STATED && known.kind !== kind) {
+        throw new Error(`Cloud input '${path}' is declared as both a file and a directory.`);
       }
-      if (!isFileType(type) && !(canonicalInputNode && INPUT_SOURCE_KEYS.has(key) && !hidden.has(key))) continue;
-      // Input-node source values and declared artifact ports are paths even when
-      // an extension is absent; URLs and existing cloud keys remain untouched.
-      collectArtifactValues(value, out, 'file', true, options.includeCloudUploads);
+      // One path that subgraphs use both ways is the file it can only be.
+      if (!known || rank > known.rank || (rank === known.rank && kind === 'file')) out.set(path, { kind, rank });
     }
+  };
+  for (const { path, value, kind, fromParameter } of fileInputs(topLevel(workflow, runtimeParameters), objectInfo)) {
+    add(value, kind, path.length ? NESTED : fromParameter ? BY_PARAMETER : STATED);
   }
 
-  const definitions = new Map(
-    (workflow.parameters || []).map(parameter => [
-      parameter.name,
-      String(parameter.type || '').trim().toUpperCase(),
-    ]),
-  );
+  const definitions = new Map((workflow.parameters || []).map(parameter => [parameter.name, String(parameter.type || '')]));
   for (const [name, value] of Object.entries(runtimeParameters)) {
     const type = definitions.get(name);
-    if (!type) continue;
-    if (isDirectoryType(type)) {
-      collectArtifactValues(value, out, 'directory', true, options.includeCloudUploads);
-      continue;
-    }
-    if (isFileType(type)) collectArtifactValues(value, out, 'file', true, options.includeCloudUploads);
+    if (isDirectoryType(type)) add(value, 'directory', STATED);
+    else if (isFileType(type)) add(value, 'file', STATED);
   }
-  return [...out].map(([path, kind]) => ({ path, kind }));
+  return [...out].map(([path, { kind, rank }]) => ({ path, kind, ...(rank === NESTED ? { nested: true as const } : {}) }));
 }
 
 /** Basename for a workspace path (handles both `/` and `\`). */

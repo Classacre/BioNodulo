@@ -11,6 +11,7 @@
   "graph_errors": [],
   "node_errors": {},
   "preflight": {
+    "cloud_missing_files": [],
     "execution_node_ids": [
       "reads",
       "fastqc",

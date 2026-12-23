@@ -4,6 +4,7 @@
 // sends it is decided by api/session.ts.
 import type {
   ApiEnvelope,
+  CloudMissingFile,
   CollabToken,
   Credits,
   Me,
@@ -34,8 +35,12 @@ export class CloudRunSubmissionError extends Error {
   /**
    * `workflowId`: the cloud workflow the request submitted, where a run it started would be listed.
    * `status`: the HTTP status of a refusal (409 when the workflow is not at the revision the run named).
+   * `missingFiles`: the files the cloud machine does not have, when the run was refused for them.
    */
-  constructor(message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string, readonly status?: number) {
+  constructor(
+    message: string, readonly outcomeUnknown: boolean, readonly workflowId?: string, readonly status?: number,
+    readonly missingFiles?: readonly CloudMissingFile[],
+  ) {
     super(message);
     this.name = 'CloudRunSubmissionError';
   }
@@ -49,9 +54,10 @@ async function submitRunRequest(workflowId: string, body: RunSubmit): Promise<Ru
     const response = await websiteRequest('/runs', { method: 'POST', body: JSON.stringify(body), signal: controller.signal });
     const answer = await response.json().catch(() => null) as ApiEnvelope<RunSubmitted> | null;
     if (!response.ok || !answer?.success) {
+      const missing = (answer?.details as { missing_files?: CloudMissingFile[] } | null | undefined)?.missing_files;
       throw new CloudRunSubmissionError(
         answer?.error || `Cloud run submission failed (${response.status})`, response.status >= 500 || response.ok, workflowId,
-        response.status,
+        response.status, Array.isArray(missing) ? missing : undefined,
       );
     }
     if (!answer.data || typeof answer.data.runId !== 'string' || !answer.data.runId) {

@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException
 from bionodulo.api.deps import State
 from bionodulo.api.routes.workspace import reject_sensitive_workspace_path, safe_workspace_path
 from bionodulo.api.schemas import ImportWorkflowRequest, ValidationRequest, WorkflowExportRequest
-from bionodulo.contract.preflight import PreflightReport
+from bionodulo.contract.preflight import CloudRunValues, PreflightReport
 from bionodulo.workflow.export import export_workflow
 from bionodulo.workflow.validation import preflight_facts, validate_selection
 
@@ -74,18 +74,26 @@ def _environment_readiness(workflow: dict[str, Any], registry: Any) -> dict[str,
 
 @router.post("/workflow/validate")
 async def workflow_validate(state: State, body: ValidationRequest) -> dict[str, Any]:
-    """Validate a workflow for structural correctness; with target nodes, the part a run of them executes."""
+    """Validate a workflow for structural correctness; with target nodes, the part a run of them executes.
+
+    The website sends the parameters and uploads of a cloud run with it, for
+    the list of files that run would lack.
+    """
     # Readiness may fetch a lock bundle from object storage, and validation may
     # import node modules: both stay off the event loop.
     return await asyncio.to_thread(
-        _validate_with_readiness, body.workflow, state.registry, body.target_nodes
+        _validate_with_readiness, body.workflow, state.registry, body.target_nodes, body.cloud_run
     )
 
 
 def _validate_with_readiness(
-    workflow: dict[str, Any], registry: Any, target_nodes: list[str] | None = None
+    workflow: dict[str, Any],
+    registry: Any,
+    target_nodes: list[str] | None = None,
+    cloud_run: CloudRunValues | None = None,
 ) -> dict[str, Any]:
     result, scope = validate_selection(workflow, registry, target_nodes or ())
+    run = cloud_run or CloudRunValues()
     report = PreflightReport.model_validate({
         "valid": result.valid,
         "errors": result.errors,
@@ -95,7 +103,13 @@ def _validate_with_readiness(
         "node_errors": result.node_errors,
         "graph_errors": result.graph_errors,
         "environment": _environment_readiness(workflow, registry),
-        "preflight": preflight_facts(scope if scope is not None else workflow, registry, result.sorted_node_order),
+        "preflight": preflight_facts(
+            scope if scope is not None else workflow,
+            registry,
+            result.sorted_node_order,
+            parameters=run.parameters,
+            uploaded=run.uploaded,
+        ),
     })
     return report.model_dump(mode="json", exclude_unset=True)
 
