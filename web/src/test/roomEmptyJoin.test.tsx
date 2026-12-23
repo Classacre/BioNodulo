@@ -98,12 +98,26 @@ describe('an empty room with somebody in it', () => {
     await pass(EMPTY_ROOM_WAIT_MS - 500);
     expect(ids(tabNodes(tab.current))).toEqual(['older']);
 
-    // The end of the time finds the content a moment old: it is looked at when that moment is over.
     await pass(400);
     fill(row, R2);
     await pass(FILL_SETTLE_MS);
     expect(sync.bound).toBe(true);
     expect(shown).toEqual([['a', 'b']]);
+    sync.stop();
+  });
+
+  it('gives content that comes at the very end of the time the moment its stamp needs', async () => {
+    const { sync, fill, stamp } = joiner(row);
+    const theirs = workflow('wf', 'Team workflow', [node('a'), node('b'), node('theirs')]);
+    sync.start(true);
+    await pass(EMPTY_ROOM_WAIT_MS - 50);
+    fill(theirs);
+    await pass(100);
+    expect(dialogs()).toEqual([]);
+    stamp(theirs, R2);
+    await pass(FILL_SETTLE_MS - 100);
+    expect(dialogs()).toEqual([]);
+    expect(sync.bound).toBe(true);
     sync.stop();
   });
 
@@ -228,11 +242,24 @@ describe('content that comes while the question about an empty room is open', ()
     sync.stop();
   });
 
-  it('closes it where the people in the room have to be asked for', async () => {
-    const { sync, fill } = await asked(row, { countOthers: async () => 1 });
+  it('closes it where the people in the room have to be asked for, and then nothing waits for an answer', async () => {
+    let slow = false;
+    let tell: (count: number) => void = () => undefined;
+    const { sync, unanswered, fill } = await asked(row, {
+      countOthers: () => (slow ? new Promise(resolve => { tell = resolve; }) : Promise.resolve(1)),
+    });
+    slow = true;
     fill(row, R2);
     await pass(FILL_SETTLE_MS);
+    expect(dialogs()).toHaveLength(1);
+    // The count that shows the question to be moot, and the one the decision is made with.
+    tell(1);
+    await pass(0);
     expect(dialogs()).toEqual([]);
+    expect(unanswered).toEqual([true, false]);
+    expect(sync.bound).toBe(false);
+    tell(1);
+    await pass(0);
     expect(sync.bound).toBe(true);
     sync.stop();
   });
@@ -261,6 +288,24 @@ describe('content that comes while the question about an empty room is open', ()
     await pass(FILL_SETTLE_MS - 1);
     await answer('mine');
     await pass(FILL_SETTLE_MS);
+    expect(sync.bound).toBe(true);
+    expect(ids(roomNodes(doc))).toEqual(['a', 'b']);
+    sync.stop();
+  });
+
+  it('does not take it back either when the count that makes the question moot comes in the same moment', async () => {
+    let slow = false;
+    let tell: (count: number) => void = () => undefined;
+    const { sync, doc, fill } = await asked(row, {
+      countOthers: () => (slow ? new Promise(resolve => { tell = resolve; }) : Promise.resolve(1)),
+    });
+    slow = true;
+    fill(workflow('wf', 'Team workflow', [node('session')]), R2);
+    await pass(FILL_SETTLE_MS);
+    await act(async () => {
+      resolveDialog(getDialogSnapshot()[0].id, 'mine');
+      tell(1);
+    });
     expect(sync.bound).toBe(true);
     expect(ids(roomNodes(doc))).toEqual(['a', 'b']);
     sync.stop();
@@ -320,6 +365,18 @@ describe('a room that is away', () => {
     expect(counts).toHaveBeenCalledTimes(2);
     tell(1);
     await pass(EMPTY_ROOM_WAIT_MS);
+    // The time is over and the people are counted once more, but the room goes away and comes back: their time begins anew.
+    expect(counts).toHaveBeenCalledTimes(3);
+    const late = tell;
+    sync.markAway();
+    sync.markSynced();
+    late(1);
+    await pass(0);
+    expect(counts).toHaveBeenCalledTimes(4);
+    tell(1);
+    await pass(EMPTY_ROOM_WAIT_MS - 1);
+    expect(dialogs()).toEqual([]);
+    await pass(1);
     tell(1);
     await pass(0);
     expect(dialogs()).toHaveLength(1);

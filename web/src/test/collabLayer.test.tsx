@@ -421,6 +421,7 @@ describe('whether this person may only view the session', () => {
     const view = render(<CollabLayer {...both} />);
     await waitFor(() => expect(store.get(collabSessionAtom).status).toBe('active'));
     expect(now()).toEqual({ canWrite: false, viewer: true });
+    expect(store.get(collabSessionAtom).joined).toEqual({ workflowId: 'wf', role: 'viewer' });
 
     act(() => requestCollab({ type: 'leave' }));
     await waitFor(() => expect(store.get(collabSessionAtom).status).toBe('idle'));
