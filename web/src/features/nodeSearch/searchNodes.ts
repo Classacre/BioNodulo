@@ -11,7 +11,8 @@
 //   - (several words) every word found in the node's text, at least one of
 //     them in its name or aliases;
 //   - a fuzzy match on the name or id, for typos (an alias is forgiven only a
-//     swap of two neighbouring letters);
+//     swap of two neighbouring letters); a typo other than such a swap is found
+//     once the matching library has arrived (fuzzyMatcher.ts);
 //   - the description, category or a tool name holding the whole query, and
 //     last holding each of its words.
 // In a query of several words, "load", "open", "import", "read" and "input"
@@ -287,7 +288,7 @@ export function searchNodes(index: NodeIndex, query: string, options: SearchNode
         candidates.push({ entry, stage: MATCH_STAGE.fuzzy, fuzzyScore: inName ? 0 : Number.EPSILON });
       }
     }
-    for (const result of index.fuzzy().search(parsed.text)) {
+    for (const result of index.fuzzy()?.search(parsed.text) ?? []) {
       if (!unmatched.delete(result.item)) continue;
       const fuzzyName = result.matches?.find(match => match.key === 'name')?.indices;
       candidates.push({ entry: result.item, stage: MATCH_STAGE.fuzzy, fuzzyScore: result.score ?? 1, fuzzyName });

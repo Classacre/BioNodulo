@@ -1,10 +1,11 @@
 // The search index over a node catalogue: one entry per node with the text
 // node search compares, prepared once per catalogue object. The Nodes panel,
 // the command palette and the Tool Atlas all search through it.
-import Fuse from 'fuse.js';
+import type Fuse from 'fuse.js';
 import type { NodeMetadata, ObjectInfo } from '../../types';
 import { isDeprecated } from '../../utils/toolKnowledgeGraph';
 import { findNodeCategory } from '../../utils/nodeCategories';
+import { fuzzyMatcher } from './fuzzyMatcher';
 
 // Every builtin node carries this alias (BIONODULO_BUILTIN_ALIAS in
 // bionodulo/nodes/builtin/_wrapped_tool_utils.py). It tells one node from
@@ -41,8 +42,8 @@ export interface IndexedNode {
 export interface NodeIndex {
   /** In catalogue order: by category, then by display name. */
   nodes: IndexedNode[];
-  /** Fuzzy matcher over display name and id, built on first use. */
-  fuzzy(): Fuse<IndexedNode>;
+  /** Fuzzy matcher over display name and id, built on first use; null while its library is not there (fuzzyMatcher.ts). */
+  fuzzy(): Fuse<IndexedNode> | null;
 }
 
 const isWordChar = (char: string) => /[\p{L}\p{N}]/u.test(char);
@@ -138,12 +139,14 @@ export function getNodeIndex(objectInfo: ObjectInfo): NodeIndex {
   const index: NodeIndex = {
     nodes,
     fuzzy: () => {
+      const Matcher = fuzzyMatcher();
+      if (!Matcher) return null;
       // Names and ids only: a fuzzy hit in a long description is noise, and an
       // alias is found by its start or one of its words, not by a typo (the
       // alias 'prepend' is one edit from 'repen').
       // Without ignoreLocation, a match must sit near the start of the field.
       // Two swapped letters cost two edits here; search handles them itself.
-      fuse ??= new Fuse(nodes, {
+      fuse ??= new Matcher(nodes, {
         includeScore: true,
         includeMatches: true,
         minMatchCharLength: 2,

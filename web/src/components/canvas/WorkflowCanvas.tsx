@@ -34,8 +34,7 @@ import CollabCursors from './CollabCursors';
 import NodeComments from './NodeComments';
 import SelectionToolbar from './SelectionToolbar';
 import ContextMenu from '../ui/ContextMenu';
-import ErrorBoundary from '../layout/ErrorBoundary';
-import { AnchoredNodeLogsPopover } from './NodeLogsPopover';
+import ErrorBoundary, { LazySurface } from '../layout/ErrorBoundary';
 import HelperLines from './HelperLines';
 import QuickAdd from './QuickAdd';
 import PendingLink from './PendingLink';
@@ -60,6 +59,8 @@ export type { WorkflowCanvasRef };
 
 // Loaded when the Debug overlay setting is first switched on.
 const Devtools = lazy(() => import('./Devtools'));
+// Loaded with the first look at a node's log.
+const AnchoredNodeLogsPopover = lazy(() => import('./NodeLogsPopover').then(module => ({ default: module.AnchoredNodeLogsPopover })));
 
 const NODE_TYPES = { bio: BioNode, group: GroupNode, subgraphIO: SubgraphIONode };
 const EDGE_TYPES = { bio: BioEdge };
@@ -322,14 +323,14 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
         })} />
       )}
       {logsNodeId && (
-        <AnchoredNodeLogsPopover
-          nodeId={logsNodeId}
-          title={
-            (rf.getNode(logsNodeId)?.data as { g?: GraphNode } | undefined)?.g?.title
-            ?? refs.nodes.current.find(n => n.id === logsNodeId)?.type
-          }
-          onClose={closeLogs}
-        />
+        <LazySurface name={t('canvas.nodeLogs.title')} onClose={closeLogs}>
+          <AnchoredNodeLogsPopover nodeId={logsNodeId} onClose={closeLogs}
+            title={
+              (rf.getNode(logsNodeId)?.data as { g?: GraphNode } | undefined)?.g?.title
+              ?? refs.nodes.current.find(n => n.id === logsNodeId)?.type
+            }
+          />
+        </LazySurface>
       )}
       </div>
     </BioNodeActionsContext.Provider>

@@ -2,10 +2,11 @@
 // is found by its start or by one of its words. Typing "reopen" in the command
 // palette once listed Add List Operations, whose alias "prepend" is one edit
 // from "repen".
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import rawMetadata from '../../../bionodulo/nodes/node_metadata.json';
 import { normalizeObjectInfo } from '../hooks/data/useObjectInfo';
 import { getNodeIndex } from '../features/nodeSearch/nodeIndex';
+import { loadFuzzyMatcher } from '../features/nodeSearch/fuzzyMatcher';
 import { MATCH_STAGE, searchNodes } from '../features/nodeSearch/searchNodes';
 import en from '../i18n/locales/en';
 import es from '../i18n/locales/es';
@@ -14,6 +15,9 @@ import type { NodeMetadata, ObjectInfo } from '../types';
 const shipped = getNodeIndex(normalizeObjectInfo(rawMetadata));
 const find = (query: string) => searchNodes(shipped, query);
 const stageOf = (query: string, name: string) => find(query).find(match => match.meta.display_name === name)?.stage;
+
+// The typo matcher loads on first use.
+beforeAll(() => loadFuzzyMatcher());
 
 function node(id: string, display_name: string, extra: Partial<NodeMetadata> = {}): NodeMetadata {
   return { id, display_name, category: 'utils', description: '', ...extra };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NodeMetadata, ObjectInfo } from '../types';
+import { useFuzzyMatcher } from '../features/nodeSearch/fuzzyMatcher';
 import { getNodeIndex } from '../features/nodeSearch/nodeIndex';
 import { searchNodes, type NodeMatch, type SearchNodesOptions } from '../features/nodeSearch/searchNodes';
 
@@ -33,12 +34,15 @@ function persistRecentNodeIds(storageKey: string, ids: string[]): void {
   }
 }
 
-/** Ranked matches for `query` (every node, in catalogue order, when it is empty). */
+/** Ranked matches for `query` (every node, in catalogue order, when it is empty); typo matches join them when the matcher arrives. */
 export function useNodeSearch(objectInfo: ObjectInfo, query: string, options: SearchNodesOptions = {}): NodeMatch[] {
   const { accepts, produces, limit, usage } = options;
+  const hasQuery = query.trim() !== '';
+  const typos = useFuzzyMatcher(hasQuery) === 'ready' && hasQuery;
   return useMemo(
     () => searchNodes(getNodeIndex(objectInfo), query, { accepts, produces, limit, usage }),
-    [objectInfo, query, accepts, produces, limit, usage],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- searched again once the typo matcher has arrived
+    [objectInfo, query, accepts, produces, limit, usage, typos],
   );
 }
 

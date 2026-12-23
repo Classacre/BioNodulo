@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import type { NodeMetadata, ObjectInfo } from '../../types';
 import { useNodeSearch } from '../../utils/nodeSearch';
+import { useFuzzyMatcher } from '../../features/nodeSearch/fuzzyMatcher';
 import { nodeCategoryDisplayLabel } from '../../utils/nodeCategories';
 import { safeKnowledgeUrl } from '../../utils/nodeKnowledge';
 import { buildToolGraphIndex, graphCoverage, isDeprecated, neighborId, relatedTools, toolCitationUrls, type RelationKind, type ToolRelation } from '../../utils/toolKnowledgeGraph';
@@ -50,6 +51,9 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
   }])), [index]);
   const searchResults = useNodeSearch(searchableNodes, query);
   const results = useMemo(() => searchResults.map(r => r.meta).filter(m => !category || (m.category || 'Other') === category), [searchResults, category]);
+  // Typo matches may still join the list: it does not say yet that nothing matches.
+  const hasQuery = query.trim() !== '';
+  const matching = useFuzzyMatcher(hasQuery) === 'loading' && hasQuery && results.length === 0;
   const categories = useMemo(() => [...index.categories.entries()].sort(([a], [b]) => a.localeCompare(b)), [index]);
   const focus = focusId ? index.nodes[focusId] : undefined;
   const relations = useMemo(() => focusId ? relatedTools(index, focusId) : [], [index, focusId]);
@@ -146,13 +150,13 @@ export default function ToolAtlas({ objectInfo, onAddNode, onClose }: {
           <option value="">{t('toolAtlas.allCategories')}</option>
           {categories.map(([name, ids]) => <option key={name} value={name}>{labelCategory(name)} ({ids.length})</option>)}
         </select></label>
-        <div className="atlas-list-count" role="status">{t('toolAtlas.results', { count: results.length })}</div>
+        <div className="atlas-list-count" role="status">{matching ? null : t('toolAtlas.results', { count: results.length })}</div>
         <div className="atlas-results">
           {results.slice(page * 40, (page + 1) * 40).map(meta => <button type="button" key={meta.id} className={`atlas-result ${focusId === meta.id ? 'is-active' : ''}`} onClick={() => focusNode(meta.id)} aria-pressed={focusId === meta.id}>
             <strong>{meta.display_name}</strong><span>{labelCategory(meta.category)} · {meta.id}</span>
             {isDeprecated(meta) && <span>{t('toolAtlas.deprecated')}</span>}
           </button>)}
-          {results.length === 0 && <p>{t('toolAtlas.noResults')}</p>}
+          {results.length === 0 && !matching && <p>{t('toolAtlas.noResults')}</p>}
         </div>
         <div className="atlas-pagination">
           <button className="btn btn-sm" disabled={!page} onClick={() => setPage(p => p - 1)}>{t('common.previous')}</button>

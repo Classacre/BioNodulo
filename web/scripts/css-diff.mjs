@@ -16,8 +16,8 @@
 // and a property in common (shorthands included), whatever at-rule each sits in. Exits 1 when it printed anything.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import postcss from 'postcss';
+import { startedDirectly } from './started-directly.mjs';
 
 /** CSS files of a build directory in the order a session loads them. */
 function buildStylesheets(dir) {
@@ -190,4 +190,4 @@ function main() {
   process.exitCode = removed.length || added.length || reordered.length ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (startedDirectly(import.meta.url)) main();
