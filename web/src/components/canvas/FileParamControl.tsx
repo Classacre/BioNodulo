@@ -1,10 +1,14 @@
 // A parameter that names a file or a folder: the path field, a Browse button
 // that opens the workspace picker, and a drop target for a file row dragged
 // from the Workspace panel. Choosing or dropping a path commits it at once.
-import { useState, type DragEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { lazy, useState, type DragEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
-import WorkspaceFilePicker from './WorkspaceFilePicker';
+import { LazySurface } from '../layout/ErrorBoundary';
+import { DelayedLoadingDialog } from '../ui/DelayedLoadingDialog';
+
+// Loaded with the first Browse.
+const WorkspaceFilePicker = lazy(() => import('./WorkspaceFilePicker'));
 
 /** What a Workspace panel row carries when it is dragged (WorkspacePanel). */
 export const WORKSPACE_FILE_DRAG = 'application/bionodulo-workspace-file';
@@ -37,6 +41,7 @@ export default function FileParamControl({ spec, label, onPick, children }: File
   const { t } = useTranslation();
   const [dropTarget, setDropTarget] = useState(false);
   const [picking, setPicking] = useState(false);
+  const close = () => setPicking(false);
   const accept = (event: DragEvent) => {
     if (!carriesWorkspaceFile(event)) return;
     // Taken here, so the canvas does not also add an Input File node for it.
@@ -75,14 +80,20 @@ export default function FileParamControl({ spec, label, onPick, children }: File
       {picking && (
         <span hidden onClick={stop} onDoubleClick={stop} onMouseDown={stop} onPointerDown={stop}
           onKeyDown={stop} onKeyUp={stop} onFocus={stop} onBlur={stop} onContextMenu={stop}>
-          <WorkspaceFilePicker
-            directory={spec.directory === true}
-            onClose={() => setPicking(false)}
-            onPick={path => {
-              setPicking(false);
-              onPick(path);
-            }}
-          />
+          <LazySurface
+            name={t('canvas.file.browse')}
+            fallback={<DelayedLoadingDialog title={t('common.loading')} onClose={close} />}
+            onClose={close}
+          >
+            <WorkspaceFilePicker
+              directory={spec.directory === true}
+              onClose={close}
+              onPick={path => {
+                close();
+                onPick(path);
+              }}
+            />
+          </LazySurface>
         </span>
       )}
     </span>

@@ -6,6 +6,7 @@
 // has no local workspace, it lists the uploaded files instead and hands back
 // their key.
 import '../../styles/ux/node-body.css';
+import '../../i18n/locales/en-surfaces/canvas';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
