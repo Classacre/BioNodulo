@@ -1,9 +1,10 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand } from '../commands/registry';
 import { SNIPPET_PROVIDER } from '../commands/snippetPaletteProvider';
 import type { CanvasActions, WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import { CommandPaletteHost } from '../components/ui/CommandPalette';
+import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import { useInsertWorkflowSnippet } from '../hooks/workflow/useInsertWorkflowSnippet';
 import { setLanguage } from '../i18n';
 import { closeCommandPalette, isCommandPaletteOpen } from '../state/commandPalette';
@@ -26,6 +27,9 @@ function save(name = 'QC pair', scope = LOCAL_BROWSER_STORAGE_SCOPE): WorkflowSn
 function canvasWith(paste: CanvasActions['paste']): WorkflowCanvasRef {
   return { actions: { paste } } as unknown as WorkflowCanvasRef;
 }
+
+// The palette's body loads on first use.
+beforeAll(() => loadNodeSearches());
 
 describe('inserting a saved snippet', () => {
   beforeEach(() => {
