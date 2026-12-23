@@ -84,8 +84,11 @@ export function useOwnedWorkflowHistory({ owner, documentId, workflow, getViewpo
 
   const move = useCallback((direction: -1 | 1) => {
     if (!isCurrent()) return;
-    const value = session.move(direction, viewport);
-    if (value && isCurrent()) latest.current.apply(value);
+    const moved = session.move(direction, viewport);
+    if (!moved || !isCurrent()) return;
+    latest.current.apply(moved.state);
+    // Only in a shared session, so what says it is loaded when it is first needed.
+    if (moved.left > 0) void import('../../features/workflow/undoNotice').then(({ sayPartKept }) => sayPartKept()).catch(() => {});
   }, [isCurrent, session, viewport]);
   const undo = useCallback(() => move(-1), [move]);
   const redo = useCallback(() => move(1), [move]);

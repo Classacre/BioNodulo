@@ -37,6 +37,7 @@ import type { SessionShell } from './session/transports';
 import type { LivePresenceUser } from './types';
 import { useCollab } from './useCollab';
 import { docContentId, readRoomStamp, roomContentId, workflowToDoc, writeRoomStamp } from './yjsDoc';
+import '../features/workflow/roomSteps';
 import '../i18n/locales/en-surfaces/collab';
 
 export interface CollabLayerProps {

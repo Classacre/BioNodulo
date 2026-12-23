@@ -7,7 +7,7 @@
 import type { Workflow, WorkflowEdge } from '../../types';
 
 /** How the entries of a tab's list are told apart: by id, a link without one by its endpoints. */
-function keyOfEntry(item: unknown): string {
+export function keyOfEntry(item: unknown): string {
   const entry = item as Partial<WorkflowEdge> | null;
   if (typeof entry?.id === 'string' && entry.id) return entry.id;
   const from = entry?.from;

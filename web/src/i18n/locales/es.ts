@@ -1986,6 +1986,10 @@ const es = {
       useSession: 'Usar la versión de la sesión',
       keepBoth: 'Conservar ambas',
       sessionCopyName: '{{name}} (versión de la sesión)',
+    undoKept: {
+      title: 'Una parte de ese paso se conservó',
+      message: 'Alguien de la sesión la cambió después de ti, así que queda como la dejó.',
+    },
     },
     userListRoleChangeError: 'No se pudo cambiar el rol de {{name}}.',
     userListRemoveError: 'No se pudo eliminar a {{name}}.',

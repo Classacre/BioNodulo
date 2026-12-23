@@ -9,6 +9,10 @@ export default addSurfaceStrings({
     cloudCollabOn: 'Live collaboration is on. Invite teammates to edit together.',
     sessionEndedTitle: 'The host ended the session',
     sessionEndedMessage: 'The workflow stays open in its tab, as it was. Changes you make now stay on this computer.',
+    undoKept: {
+      title: 'Part of that step was kept',
+      message: 'Someone in the session changed it after you did, so it stays as they left it.',
+    },
     firstSync: {
       title: 'Two versions of this workflow',
       savedMessage: '"{{name}}" was saved after its last shared session, and that session still holds changes nobody saved. Nobody is in it now. Keep mine keeps the saved version you see here and puts it into the session. Use the session\'s version replaces it here with the session\'s changes. Keep both keeps yours here and opens the session\'s version in a tab of its own.',
