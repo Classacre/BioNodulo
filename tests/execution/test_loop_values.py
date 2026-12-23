@@ -334,8 +334,8 @@ def list_into_a_reader_and_into_a_step_of_the_loop_around(
 def list_into_a_reader_and_into_a_step_of_the_middle_loop(*, reverse_edges: bool = False) -> dict[str, Any]:
     """Three loops: ``lst`` feeds ``pick`` and ``prep``, a step of the middle loop.
 
-    ``pick`` gives the middle loop its items and feeds a step of the innermost loop, which is listed first
-    and so is the loop that holds the reader.
+    ``pick`` gives the middle loop its items and feeds a step of the innermost loop, which is listed first.
+    The outermost loop runs the middle one, so it is the outermost of the loops that hold the reader.
     """
     edges = [
         _edge("lst", "value", "pick", "data"),
@@ -368,8 +368,8 @@ def readers_of_an_outer_body_that_feed_the_inner_loop(outer: dict[str, Any], por
     """``first`` and ``second`` are steps of the body of *outer*; ``second`` also feeds a step of the loop inside.
 
     The inner loop is listed before the control node around it and the edge
-    list ends with the link that starts the chain: the order in which the
-    inner loop pulls in both readers and is found first as their owner.
+    list ends with the link that starts the chain. The inner loop pulls in
+    both readers, and being listed first must not make it their owner.
     """
     return {
         "nodes": [
@@ -505,7 +505,7 @@ async def test_a_state_reader_read_one_loop_deeper_still_gives_the_outer_loop_it
     whole = "['s1', 's2']"
     assert _outputs(result, "samples")["results"] == [[f"call<c1|{whole}>"], [f"call<c1|{whole}>"]]
     assert _outputs(result, "samples")["count"] == 2
-    # The list is there before the reader runs beside the loops: reversed, the inner loop holds the list too.
+    # The list is there before the reader runs beside the loops, although the inner loop holds the list too.
     assert CALLS[:2] == [("lst", "ran"), ("pick", "outside")]
     assert _calls("call") == [("call", "c1", ["s1", "s2"]), ("call", "c1", ["s1", "s2"])]
     # In the passes it runs in the inner loop, which hands it that loop's pass.
@@ -593,7 +593,8 @@ async def test_a_list_the_middle_of_three_loops_holds_still_reaches_the_reader_t
     whole = "['s1', 's2']"
     per_pass = [[f"call<c1|{whole}>"], [f"call<c1|{whole}>"]]
     assert _outputs(result, "l1")["results"] == [per_pass, per_pass]
-    assert CALLS[:2] == [("lst", "ran"), ("pick", "outside")]
+    # The outermost loop runs the reader in its passes: it gives the middle loop its items there, not outside.
+    assert CALLS[:2] == [("lst", "ran"), ("pick", 0)]
     assert _calls("prep") == [("prep", "s1", ["s1", "s2"]), ("prep", "s2", ["s1", "s2"])] * 2
     assert _calls("call") == [("call", "c1", ["s1", "s2"])] * 4
 

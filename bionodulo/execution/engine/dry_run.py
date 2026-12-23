@@ -392,6 +392,7 @@ async def preview_run(
                     node_inactive_outputs,
                     plan.all_nodes,
                     plan.edges,
+                    owner_of=plan.owner_of,
                 )
                 if skip is not None:
                     skipped_nodes.add(node_id)

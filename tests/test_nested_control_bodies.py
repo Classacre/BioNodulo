@@ -89,13 +89,11 @@ def test_validation_and_the_engine_give_a_nested_step_to_the_same_control_node(
 
 
 def test_a_loop_reached_only_through_the_results_of_a_loop_nested_in_it_is_valid() -> None:
-    """Three loops that hand their results up are valid; validation and the engine still place the middle one apart.
+    """Three loops that hand their results up are valid, and validation places the middle one as the engine does.
 
     ``l2`` is reached from the body of ``l1`` only through the results of
-    ``l3``. The engine's walk follows the ordinary outputs of a nested
-    control node and so finds ``l2`` in the body of ``l1``; validation's walk
-    stops at ``l3``. That difference between the two walks is older than the
-    innermost rule and not removed by it.
+    ``l3``: the walk follows the ordinary outputs of a nested control node
+    and so finds ``l2`` in the body of ``l1``.
     """
     registry = Registry()
     workflow = three_loops_with_hand_backs()
@@ -104,7 +102,7 @@ def test_a_loop_reached_only_through_the_results_of_a_loop_nested_in_it_is_valid
 
     assert result.valid is True, result.errors
     assert _engine_bodies(workflow, registry) == {"l1": {"prep", "l2"}, "l2": {"l3"}, "l3": {"call"}}
-    assert _validation_bodies(workflow, registry) == {"l1": {"prep", "l3"}, "l2": {"l3"}, "l3": {"call"}}
+    assert _validation_bodies(workflow, registry) == {"l1": {"prep", "l2"}, "l2": {"l3"}, "l3": {"call"}}
 
 
 def test_a_cycle_through_a_nested_body_is_refused() -> None:
