@@ -1165,7 +1165,7 @@ async def test_batch_submitter_writes_planned_workflows_without_queue(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_batch_submitter_submits_workflows_to_context_queue(tmp_path: Path) -> None:
+async def test_batch_submitter_submits_nothing_to_a_context_queue(tmp_path: Path) -> None:
     context = _context(tmp_path, "batch-queue")
     submitted: list[dict[str, Any]] = []
 
@@ -1193,23 +1193,16 @@ async def test_batch_submitter_submits_workflows_to_context_queue(tmp_path: Path
 
     jobs = json.loads(job_ids_json)
     summary = json.loads(summary_json)
-    assert [job["job_id"] for job in jobs] == ["queued-1", "queued-2"]
-    assert [job["status"] for job in jobs] == ["queued", "queued"]
-    assert submitted[0]["workflow"]["name"] == "qc-S1"
-    assert submitted[1]["workflow"]["nodes"][0]["params"]["input"] == "s2.fq.gz"
-    assert submitted[0]["metadata"] == {
-        "source": "batch_submitter",
-        "parent_run_id": "run-1",
-        "parent_node_id": "batch-queue",
-        "batch_index": 0,
-        "scheduler": "local_queue",
-        "params": {"sample": "S1", "fastq": "s1.fq.gz"},
-    }
+    assert submitted == []
+    assert [job["status"] for job in jobs] == ["planned", "planned"]
+    planned = [json.loads(Path(job["workflow_file"]).read_text(encoding="utf-8")) for job in jobs]
+    assert planned[0]["name"] == "qc-S1"
+    assert planned[1]["nodes"][0]["params"]["input"] == "s2.fq.gz"
     assert summary["total"] == 2
-    assert summary["queued"] == 2
-    assert summary["planned"] == 0
+    assert summary["queued"] == 0
+    assert summary["planned"] == 2
     assert summary["failed"] == 0
-    assert summary["queue_submission_supported"] is True
+    assert summary["queue_submission_supported"] is False
     assert summary["hpc_submission_supported"] is False
     assert Path(batch_log).exists()
     assert context.events[0][0] == "batch_submitted"

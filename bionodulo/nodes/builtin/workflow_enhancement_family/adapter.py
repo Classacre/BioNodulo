@@ -2141,21 +2141,13 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
         workflow_template = self._parse_workflow_template(kwargs.get("workflow_template", "{}"))
         param_sets = self._parse_param_matrix(kwargs.get("param_matrix", []))
         output_dir = _node_output_dir(self, context)
-        queue = getattr(context, "queue", None) if context is not None else None
         hpc_backend = getattr(context, "hpc_backend", None) if context is not None else None
-        queue_submission_supported = queue is not None and hasattr(queue, "submit")
-        hpc_submission_supported = (
-            not queue_submission_supported
-            and hpc_backend is not None
-            and hasattr(hpc_backend, "submit_workflow")
-        )
+        hpc_submission_supported = hpc_backend is not None and hasattr(hpc_backend, "submit_workflow")
 
         jobs: list[dict[str, Any]] = []
         for index, params in enumerate(param_sets):
             workflow = self._fill_template(workflow_template, params)
-            if queue_submission_supported:
-                job = await self._submit_to_queue(queue, workflow, params, index, scheduler, context)
-            elif hpc_submission_supported:
+            if hpc_submission_supported:
                 job = await self._submit_to_hpc_backend(
                     hpc_backend,
                     workflow,
@@ -2176,7 +2168,6 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
             partition=partition,
             memory_per_job=memory_per_job,
             walltime=walltime,
-            queue_submission_supported=queue_submission_supported,
             hpc_submission_supported=hpc_submission_supported,
         )
         log_path = output_dir / "batch_submitter_log.json"
@@ -2195,7 +2186,7 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
         }
         _ctx_emit(context, "batch_submitted", event_payload)
 
-        action = "queued" if queue_submission_supported else "submitted" if hpc_submission_supported else "planned"
+        action = "submitted" if hpc_submission_supported else "planned"
         _ctx_log(context, "info", f"Batch Submitter {action} {summary['total']} jobs via {scheduler}")
         return (json.dumps(jobs, sort_keys=True, default=str), _json_text(summary), str(log_path))
 
@@ -2227,40 +2218,6 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
                 raise ValueError(f"param_matrix entry {index} must be a JSON object")
             param_sets.append(item)
         return param_sets
-
-    async def _submit_to_queue(
-        self,
-        queue: Any,
-        workflow: dict[str, Any],
-        params: dict[str, Any],
-        index: int,
-        scheduler: str,
-        context: Any,
-    ) -> dict[str, Any]:
-        metadata = {
-            "source": self.NODE_ID,
-            "parent_run_id": getattr(context, "run_id", ""),
-            "parent_node_id": getattr(context, "node_id", self.NODE_ID),
-            "batch_index": index,
-            "scheduler": scheduler,
-            "params": params,
-        }
-        try:
-            job_id = await queue.submit(workflow=workflow, metadata=metadata)
-        except Exception as exc:
-            return {
-                "index": index,
-                "job_id": None,
-                "status": "failed",
-                "error": str(exc),
-                "params": params,
-            }
-        return {
-            "index": index,
-            "job_id": str(job_id),
-            "status": "queued",
-            "params": params,
-        }
 
     async def _submit_to_hpc_backend(
         self,
@@ -2344,7 +2301,6 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
         partition: str,
         memory_per_job: str,
         walltime: str,
-        queue_submission_supported: bool,
         hpc_submission_supported: bool = False,
     ) -> dict[str, Any]:
         return {
@@ -2359,7 +2315,7 @@ class BatchSubmitterNode(WorkflowEnhancementContract):
             "partition": partition,
             "memory_per_job": memory_per_job,
             "walltime": walltime,
-            "queue_submission_supported": queue_submission_supported,
+            "queue_submission_supported": False,
             "hpc_submission_supported": hpc_submission_supported,
         }
 
