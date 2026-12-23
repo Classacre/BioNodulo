@@ -220,9 +220,10 @@ def redact_command(command: str | list[str] | None, resolved_params: dict[str, A
         # Then the argument rules every shown command gets, for the secrets no
         # parameter name gives away: the password after curl -u or sshpass -p,
         # in a URL's user info, after a secret-named option or in NAME=value.
-        # The text rules stay off so a signed URL keeps its other query
-        # parameters readable; the parameter masks above hide the signature.
-        return redact_argument_list((_redact_text(str(part)) for part in command), text_rules=False)
+        # The text rules that come after them are those of a shell text, which
+        # hide the signature of a URL and keep its other query parameters.
+        masked = redact_argument_list((_redact_text(str(part)) for part in command), text_rules=False)
+        return [redact_shell_text(argument) for argument in masked]
     # A command written as one string has no arguments to go by: the text rules
     # find the same secrets in it, and leave a URL's query as readable.
     return redact_shell_text(_redact_text(command))

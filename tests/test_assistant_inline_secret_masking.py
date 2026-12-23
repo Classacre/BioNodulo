@@ -267,6 +267,34 @@ def test_the_pieces_of_a_printed_list_whose_quoting_the_mask_changed_hold_the_pa
     assert "LISTPASS-0123456789" in masked_pieces(original, masked)
 
 
+@pytest.mark.parametrize("name", ["headers", "request"])
+def test_the_credential_behind_any_scheme_is_hidden_where_a_log_quotes_it_alone(name: str) -> None:
+    ctx = _context(_workflow(**{name: {"Authorization": f"Token {HEADER_TOKEN}"}}))
+    answer = {"log": f"the server refused {HEADER_TOKEN}"}
+    assert tool_result_for_model("read_run_logs", answer, ctx) == {"log": "the server refused ***"}
+
+
+def test_a_short_value_of_a_cookie_is_not_hidden_elsewhere() -> None:
+    script = f'curl -H "Cookie: lang=en; sid={HEADER_TOKEN}" https://x'
+    ctx = _context(_workflow(script=script, language="en"))
+    read = _params(_read(ctx), "fetch")
+    assert read["script"] == 'curl -H "Cookie: lang=***; sid=***" https://x' and read["language"] == "en"
+    assert tool_result_for_model("read_run_logs", {"log": f"{HEADER_TOKEN} en"}, ctx) == {"log": "*** en"}
+
+
+@pytest.mark.parametrize("name", ["x", "headers"])
+@pytest.mark.parametrize("count", [2, 11, 14])
+def test_a_credential_in_many_json_texts_inside_each_other_is_hidden_and_the_answer_comes(name: str, count: int) -> None:
+    ctx = _context(_workflow(**{name: _texts_inside_texts(count)}))
+    read = _params(_read(ctx), "fetch")[name]
+    assert read == "[" * 99 + f'"{REDACTED}"' + "]" * 99
+    answer = tool_result_for_model("read_run_logs", {"log": f"refused {BODY_PASSWORD}"}, ctx)
+    assert answer == {"log": "refused ***"}
+    assert _write(ctx, "fetch", **{name: read, "method": "PUT"})["status"] == "ok"
+    assert _params(ctx.workflow, "fetch")[name] == _texts_inside_texts(count)
+    assert _write(ctx, "fetch", **{name: read.replace("[" * 99, "[1," + "[" * 98)})["status"] == "error"
+
+
 def test_a_code_reference_is_masked_where_it_stands_and_not_hidden_elsewhere() -> None:
     script = 'api_key = os.environ.get("NCBI_API_KEY")\nhome = os.environ.get("HOME")\ncurl --token "${TOKEN_VALUE}" $X'
     read = _params(_read(_context(_workflow(script=script))), "fetch")["script"]
@@ -313,6 +341,26 @@ def test_a_json_body_written_with_one_member_changed_keeps_the_masked_password()
     ctx = _context()
     assert _write(ctx, "fetch", body=json.dumps({"password": REDACTED, "user": "bob"}))["status"] == "ok"
     assert json.loads(_params(ctx.workflow, "fetch")["body"]) == {"password": BODY_PASSWORD, "user": "bob"}
+
+
+@pytest.mark.parametrize(("stored", "written"), [(1, True), (0, False), (True, 1), (False, 0)])
+@pytest.mark.parametrize("name", ["login", "body", "headers", "logins"])
+def test_a_number_changed_to_a_boolean_beside_a_mask_is_saved(name: str, stored: Any, written: Any) -> None:
+    def value(password: str, n: Any) -> Any:
+        login = {"id": "a", "password": password, "n": n}
+        return {"login": login, "logins": [login]}.get(name, json.dumps(login))
+
+    ctx = _context(_workflow(**{name: value(BODY_PASSWORD, stored)}))
+    assert _params(_read(ctx), "fetch")[name] == value(REDACTED, stored)
+    assert _write(ctx, "fetch", **{name: value(REDACTED, written)})["status"] == "ok"
+    assert repr(_params(ctx.workflow, "fetch")[name]) == repr(value(BODY_PASSWORD, written))
+
+
+def test_a_stored_1_0_written_back_as_1_counts_as_written_as_read() -> None:
+    stored = [{"password": f"HOST{name}-0123456789", "n": 1.0} for name in "AB"]
+    ctx = _context(_workflow(hosts=stored))
+    assert _write(ctx, "fetch", hosts=[{"password": REDACTED, "n": 1}] * 2)["status"] == "ok"
+    assert repr(_params(ctx.workflow, "fetch")["hosts"]) == repr(stored)
 
 
 HOST_A = {"host": "a.org", "password": "HOSTA-0123456789"}
@@ -466,12 +514,20 @@ ENTRY_SHAPES = (
     lambda n, secret: {"name": "api_key", "value": secret},
     lambda n, secret: {"name": "link", "value": f"https://h{n}.example.org/?token={secret}"},
     lambda n, secret: [f"h{n}", {"password": secret}],
+    lambda n, secret: {"host": f"h{n}", "cmd": f'curl -H "Authorization: Token {secret}" https://h{n}'},
+    lambda n, secret: {"host": f"h{n}", "cmd": f"docker login -u ada -p {secret} h{n}"},
+    lambda n, secret: f"mysql -h h{n} -p{secret} reads",
+    lambda n, secret: f'curl -d "{{\\"password\\": \\"{secret}\\"}}" https://h{n}',
+    lambda n, secret: f"Cookie: sid={secret}; host=h{n}host",
+    lambda n, secret: f"psql postgresql://ada:p@{secret}@h{n}/reads",
 )
 # Nothing but the credential tells these entries apart.
 ALIKE_SHAPES = (
     lambda n, secret: f"--key={secret}",
     lambda n, secret: {"arg": secret, "n": 1},
     lambda n, secret: {"name": "X-Auth", "value": secret},
+    lambda n, secret: f"Authorization: Token {secret}",
+    lambda n, secret: {"cmd": f"mysql -p{secret}"},
 )
 QUOTED = "hunter2hunter2"
 
