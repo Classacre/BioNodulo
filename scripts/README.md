@@ -31,6 +31,7 @@ output directory before running it.
 | Check source and migration evidence | `node_migration_ledger_validation.py`, `audit_oci_reference_coverage.py`, `run_oci_ucsc_oracle.py` | `node_source_identity.py` and `oci_twobit_oracle.py` are support modules for these checks. |
 | Run thesis demonstrations and evaluation | `run_contract_demo.py`, `execute_contract_chain.py`, `roundtrip_fidelity.py`, `evaluation/agent_arm.py`, `evaluation/adjudicate.py` | Read each script's docstring for fixture and output requirements. |
 | Maintain release and type checks | `set_version.py`, `mypy_ratchet.py` | `mypy_ratchet.py` runs in CI. |
+| Release a green main commit to the cloud | `python scripts/cloud_sync.py --help` | The steps of `.github/workflows/cloud-sync.yml`, run from the folder that holds both checkouts; tests in `tests/ci`. |
 
 The former `crawl_biotools_registry.py` was a resumable crawler that could keep
 stale metadata. It was retired in favor of `sync_biotools_registry.py`; the

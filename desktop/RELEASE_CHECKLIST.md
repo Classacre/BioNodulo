@@ -260,8 +260,8 @@ warn, and this check must pass before the draft is promoted:
    Restore with `wsl --import BioNodulo <folder> bionodulo-backup.tar` if so.
 4. Confirm the installer page from step 2 showed the warning text.
 
-The GitHub release notes of that release must carry this sentence, near the
-top:
+The GitHub release notes of that release (`docs/releases/<version>.md`) must
+carry this sentence, near the top:
 
 > **Upgrading from 0.1.1-alpha.10 or earlier on Windows:** when the installer
 > says BioNodulo is already installed, choose **"Do not uninstall"**. The
