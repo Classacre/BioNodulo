@@ -281,6 +281,16 @@ ADVERSARIAL_COMMANDS = {
     "a long word": "a",
     "words that end in password": "xpassword",
     "names that end in password": "apassword bpasswd=",
+    "names without a value": "pwd=,",
+    "values in escaped quotes": 'token=\\"a',
+    "members in escaped quotes": 'token\\":a,',
+    "authorization headers": 'Authorization: "a ',
+    "set-cookie headers": "Set-Cookie:",
+    "a cookie header without a break": "Cookie: a=b;",
+    "addresses in a list": "https://a,",
+    "commands with a password": "mysql -pa; ",
+    "words of one command": "mysql 'a'",
+    "scripts in scripts": "bash -c 'mysql \"mysql -pa\"' ",
 }
 
 

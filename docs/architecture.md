@@ -637,18 +637,28 @@ prints it; the engine does not rewrite tool output. A password typed into a
 node parameter is part of the workflow document, which a run keeps whole to
 reopen and retry it; the credential store (`credential://`) keeps it out.
 
-The mask recognises a secret for certain: token shapes, basic
-authentication, an `Authorization: Bearer` header with the scheme in any
-case, a value after a secret keyword (`--password x`, `DB_PASSWORD=x`,
+The mask recognises a secret for certain: token shapes, an `Authorization`
+or `Proxy-Authorization` header with any scheme or none (the scheme stays,
+except Bearer; also in a printed Python dict), the values of a `Cookie`
+header and the first one of `Set-Cookie`, a value after a secret keyword
+(`--password x`, `DB_PASSWORD=x`,
 `PGPASSWORD=x`, `DB_PWD=x`, a connection string's `Pwd=x`, `--passphrase x`,
 `--pass x` and openssl's `-pass pass:x`, `DB_PASS=x`, `ASPERA_SCP_PASS=x`,
 `SSHPASS=x`, `--account-key x`, curl's `--oauth2-bearer x`, and an option in
 camelCase that ends in Token, Secret or Passphrase, or in Key after api,
 access, secret, private or account: `--accessToken x`, `--clientSecret x`),
 the password of `curl -u user:password` (also `--user`, `-U`,
-`--proxy-user`) and of `sshpass -p password`, URL user info and the query of
-a signed URL. A bare value ends at a comma that begins the next pair
-(`user=alice,password=x,host=db`). An argument list that the text quotes as
+`--proxy-user`), of `sshpass -p password` and on the flags of the programs
+listed below (`mysql -px`, `docker login -p x`), URL user info (it ends at
+the last `@` in front of the path) and the query of a signed URL. A bare
+value ends at a comma that begins the next pair
+(`user=alice,password=x,host=db`). A value may stand in escaped quotes, as a
+request body does in a double-quoted command (`{\"password\": \"x\"}`). In
+escaped quotes (except after sshpass), behind an authorization scheme, in a
+cookie and on the flag of a program in a text, a variable or a placeholder
+stays readable (`-p"$DB_PASS"`, `Authorization: Token $TOKEN`): it is no
+password, and the assistant can go on editing the script. The older forms
+hide one as well (`API_KEY=$KEY`). An argument list that the text quotes as
 Python prints it (the message of `CalledProcessError` and `TimeoutExpired`,
 `f"{argv}"`, a tuple, `Path` and bytes items, the same list as JSON) is
 masked with the rules of an argument list below. Checksums, plain queries,
@@ -660,9 +670,12 @@ summaries use the broader `redact_secret_text`, which also masks every URL
 query and long random-looking runs.
 
 The plan of a dry run is masked too: its parameters and inputs by name and by
-text (`redact_value_tree`), its command as an argument list or, when it is one
-string of shell text, with `redact_shell_text`, which keeps the user name and
-the query of a URL (`https://user:***@host/x?db=n`).
+text (`redact_value_tree`), its command with `redact_shell_text`, which keeps
+the query of a URL and masks only a secret or a signature in it
+(`https://h/x?db=n&sig=***`). In a command that is one string of shell text
+the user name of a URL stays too (`https://user:***@host/x?db=n`); in an
+argument list, which gets the rules of an argument list first, the user info
+is hidden whole.
 
 Masking comes before quoting. A command given as an argument list is masked
 argument by argument (`redact_argument_list` in `credentials.py`), each as
@@ -744,7 +757,12 @@ included), and an option quoted together with its value is read as one
 `ssh host "..."`, the engine's `bash -c` for an environment), up to three
 quotes deep: its own `&&`, `;` and `|` end curl's command, so
 `... && pip install -U git+https://...` and `rsync -avu user@host:/in/ .`
-after a curl in such a script are shown whole. Every exit that shows a
+after a curl in such a script are shown whole. A quoted word that names a
+program with a password flag is read as a script in the same way, and such a
+flag counts only where its program is the command, found with the launchers
+listed above. In front of a command stand assignments, a prompt or trace mark
+(`$`, `+`), a word of the shell (`then`, `exec`) or a word that ends in a
+colon (`Command failed: mysql -px`). Every exit that shows a
 command reads the shown line with the text rules again (the runner, the
 failure reason, the run's reason), so a line shown for an argument list is
 one that the text rules leave as it is. Known limits of the text rules,
@@ -770,19 +788,27 @@ which hold for a shell string and for the text inside one argument:
 - a printed argument list is read only when it is whole (an argument list
   cut off in a message is read as text), and one printed inside an item of
   another printed list is read as text;
-- what no rule names is not masked: an `Authorization` header with a scheme
-  other than Basic or Bearer, a value after `bearer` without the header name,
-  SQL (`PASSWORD 'x'`), a password in the source text of a script, a name in
-  camelCase in front of `=` or `:` (`accessToken: x`; as an option it is
-  masked), a name that ends in `pass` without a separator (`PGPASS=x`, other
-  than `SSHPASS`), the password that `smbclient` takes as its second word
-  (`smbclient //srv/share x`); in a shell string (not in an argument list)
-  also every password that only a rule of a program reads: `mysql -pSECRET`,
-  the login commands' `-p`, `unzip -P`, `7z -p`, `openssl -k` and
-  `-passin pass:`, `lftp -u user,x`, `synapse -p`, `redis-cli -a`,
-  `htpasswd -b file user x`, `smbclient -U user%x`, `sqlcmd -P x`, and the
-  `-p x` of the MongoDB tools. A MongoDB address with a password
-  (`mongodb://user:x@host`) is masked as any URL is, in a shell string too.
+- a password written exactly like a variable (`mysql -p'$ecret99'`) stays in
+  the forms where a variable stays: quotes do not tell them apart, since
+  single quotes inside a double-quoted script do not stop the shell;
+- in an `Authorization:` line without quotes a plain word (letters in one case
+  or capitalised) or a number of up to three digits stays, since such a line
+  may be a sentence (`Authorization: Token expired`), and so does code
+  (`authorization: request.headers.get(...)`);
+- the user name in front of a quoted curl password is read up to 1,000
+  characters;
+- what no rule names is not masked: a value after `bearer` without the header
+  name, SQL (`PASSWORD 'x'`), a password in the source text of a script, a
+  name in camelCase in front of `=` or `:` (`accessToken: x`; as an option it
+  is masked), a name that ends in `pass` without a separator (`PGPASS=x`,
+  other than `SSHPASS`), `pass: x` in a text that is no JSON (a quality
+  report counts with it), a YAML block or a value on the line below its name,
+  the first value of a JSON member written twice, an XML element, a `netrc`
+  file, a password as a positional argument of a call, `http -a user:x`,
+  curl's `--cookie x`, a vendor's header whose name has no secret word
+  (`Ocp-Apim-Subscription-Key`), the password that `smbclient` takes as its
+  second word (`smbclient //srv/share x`), and a raw `/`, `?` or `#` in the
+  password of a URL inside a text.
 
 Limits in an argument list: the argument after a secret option is left alone
 when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
@@ -792,11 +818,11 @@ to its end even when it is a command given to `ssh` (`ssh host
 `?` or `#` is found only when what stands before that character is not a
 host and port (`name:digits`, or an empty port). A rule of a program does
 not reach that program behind a launcher the list above does not name
-(`srun`, `mpirun`, `parallel`, `bash -c 'mysql -px'`), nor a command given
-to `ssh` or a launcher as one argument (`ssh host 'mysql -px'`), nor options
-run together with its flag (`mysql -vpx`, `unzip -oP x`, the Samba
-tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`, an
-option written after the host is read as the command. sshpass and curl are
+(`srun`, `mpirun`, `parallel`); a command given to `ssh` or a shell as one
+argument (`ssh host 'mysql -px'`, `bash -c 'mysql -px'`) is read by the text
+rules. Nor does it reach options run together with its flag (`mysql -vpx`,
+`unzip -oP x`, the Samba tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`,
+an option written after the host is read as the command. sshpass and curl are
 known by their word, as in a text, wherever it stands.
 
 ### What the editor knows of a run
@@ -1132,14 +1158,16 @@ query parameters are masked one by one, and the Notification node's
 `secret_key` shows the name of the stored secret it refers to. Then
 `redact_value_tree` masks a credential inside a larger value: every text goes
 through `redact_error_text` (above), JSON text member by member with the name
-rule as well, a list of texts as an argument list. So
+rule as well, a list of texts as an argument list. JSON texts inside each other
+are read 100 brackets deep in all; one inside another that goes deeper reads
+`***` as a whole. So
 `https://user:x@host/v1?api_key=y` reads `https://***@host/v1?***`, and a plain
 query and a checksum stay readable. The text rule also masks what only looks
 like a value (`API_KEY=$KEY`). A secret of the open workflow is hidden too
 where it turns up elsewhere in an answer (a log line, an error), also the
 password or token alone out of a masked URL, query or header (`masked_pieces`):
 a value of 8 characters or more inside any text, a shorter one where it is a
-whole value. The answers that only describe the catalogue, the literature,
+whole value (not that of a cookie, which may be `lang=en`). The answers that only describe the catalogue, the literature,
 skills or this computer are read as they are (`TOOL_RESULTS_READ_AS_IS`). The
 chat's own steps and the draft the person applies keep the real values, and a
 mask the model writes back is no value: `add_node` and `update_node` go through

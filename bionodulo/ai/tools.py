@@ -38,6 +38,7 @@ from bionodulo.core.credentials import (
     redact_value_text,
     redact_value_tree,
     restore_masked,
+    same_value,
 )
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, new_run_id, plain_name_problem, safe_run_dir
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
@@ -358,15 +359,17 @@ def _collect_masked_values(original: Any, masked: Any, found: set[str]) -> None:
             _collect_masked_values(item, masked[index] if isinstance(masked, list) else masked, found)
     elif isinstance(original, str) and original and isinstance(masked, str):
         if masked == REDACTED:
-            # Hidden whole by its name: the credential inside it is one too.
+            # Hidden whole by its name, or as one JSON text too many inside another: the credential in it is one too.
             found.add(original)
+            found |= masked_pieces(original, masked)
             masked = redact_value_text(original)
         members, hidden = parse_json_container(original), parse_json_container(masked)
         try:
             if members is not None and hidden is not None:
                 return _collect_masked_values(members, hidden, found)
         except RecursionError:
-            pass  # JSON texts inside JSON texts: this one is read as plain text.
+            # JSON texts inside JSON texts, deeper than this walk can go: this one is read as plain text.
+            masked = redact_error_text(original)
         found |= masked_pieces(original, masked)
 
 
@@ -749,7 +752,7 @@ def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, An
     refused: list[str] = []
     for name in masked:
         value, stored = params[name], current[name]
-        if value == read[name]:
+        if same_value(value, read[name]):
             written[name] = stored
             continue
         try:

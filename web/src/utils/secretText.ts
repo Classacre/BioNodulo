@@ -11,17 +11,32 @@ import { isSecretKey, parseContainer, REDACTED, redactSecrets } from './redactio
 
 // Pieces of the patterns below. No lookbehind: older WebKit cannot read it,
 // so what may not stand in front of a name is a group of its own (BEFORE).
-const BEFORE = String.raw`(^|[^A-Za-z0-9_./\\-])`;
+const BEFORE = String.raw`(?<before>^|[^A-Za-z0-9_./\\-])`;
 const DOUBLE_QUOTED = String.raw`(?:[^"\\\n]|\\[^\n])`;
 // An apostrophe inside a single-quoted shell word: '"'"' or '\''.
 const QUOTE_BREAK = String.raw`'(?:\\[^\n]|"${DOUBLE_QUOTED}*")+'`;
 const SINGLE_QUOTED = String.raw`(?:[^'\n]|${QUOTE_BREAK})`;
+// Quotes behind backslashes, as inside a double-quoted script. The value ends at the same run of them with the same
+// quote: a longer run is a quote inside it, a shorter one ends the text around it, the other kind is part of it. What
+// ends in neither its closing quote nor the end of the line is no value (grep 'password=\"' conf). Five quotings inside
+// each other are 31 backslashes; the limit keeps a text of ever longer runs from being read again from each of them.
+const ESCAPED_QUOTE = String.raw`(?<esc>\\{1,31})(?<quote>["'])`;
+const IN_QUOTES = String.raw`(?:[^\\"'\n]|\\+(?!["'\\])|\k<esc>\\+\k<quote>|\\*(?!\k<quote>)["'])`;
+const QUOTES_END = String.raw`(?=\k<esc>\k<quote>|\n|$)`;
+// A variable, a command substitution or a placeholder where a credential would be: none itself.
+const REFERENCE = String.raw`(?:\$[A-Za-z0-9_]+|\$\{[^{}\n]*\}|\$\([^()\n]*\)|\{\{?[^{}\n]*\}?\}|<[^<>\n]*>`
+  + String.raw`|%[A-Za-z0-9_]+%|%[-0-9.]*[A-Za-z])`;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const IS_REFERENCE = new RegExp(`^${REFERENCE}$`);
 const OPTION = String.raw`--?(?:[A-Za-z0-9]+[._-])*(?:${SECRET_TEXT_KEYWORD}|pwd|pass|bearer)`;
 // --accessToken, --clientSecret, --apiKey: the only names whose case counts.
 const CAMEL_CASE_OPTION = String.raw`--?(?:[A-Za-z0-9]+[._-])*(?:[A-Za-z0-9]+(?:Token|Secret|Passphrase)`
   + String.raw`|[A-Za-z0-9]*(?:[Aa]pi|[Aa]ccess|[Ss]ecret|[Pp]rivate|[Aa]ccount)Key)`;
-const ASSIGNED = String.raw`(?:(?:(?:[A-Za-z0-9]+[._-])*${SECRET_TEXT_KEYWORD}|(?:[A-Za-z0-9]+[._-])+(?:pwd|pass)|sshpass)`
-  + String.raw`["']?[ \t]*[=:][ \t]*|pwd["']?[ \t]*=[ \t]*(?!["']?(?:[/~\\]|\.\.?[/\\]|[A-Za-z]:[/\\])))`;
+const SECRET_NAME = String.raw`(?:(?:[A-Za-z0-9]+[._-])*${SECRET_TEXT_KEYWORD}|(?:[A-Za-z0-9]+[._-])+(?:pwd|pass)|sshpass)`;
+// A name in escaped quotes belongs to a value in escaped quotes, or to a bare one (BARE_MEMBER).
+const NAME_QUOTE = String.raw`(?:["']?|\\+["'](?=[ \t]*[=:][ \t]*\\+["']))`;
+const ASSIGNED = String.raw`(?:${SECRET_NAME}${NAME_QUOTE}[ \t]*[=:][ \t]*`
+  + String.raw`|pwd${NAME_QUOTE}[ \t]*=[ \t]*(?!(?:\\*["'])?(?:[/~]|\\(?!\\*["'])|\.\.?[/\\]|[A-Za-z]:[/\\])))`;
 // Quoted up to the closing quote; bare up to a blank, ";", "&", a quote or the comma in front of the next pair.
 const VALUE = String.raw`"(?=${DOUBLE_QUOTED}*?[A-Za-z0-9])${DOUBLE_QUOTED}+`
   + String.raw`|'(?:(?=[^'\n]*?[A-Za-z0-9])|(?=[^'\n]*${QUOTE_BREAK}))${SINGLE_QUOTED}+`
@@ -30,68 +45,162 @@ const VALUE = String.raw`"(?=${DOUBLE_QUOTED}*?[A-Za-z0-9])${DOUBLE_QUOTED}+`
 const SECRET_SHAPE = new RegExp(SECRET_SHAPE_PATTERN, 'g');
 const BASIC_AUTHORIZATION = /(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+/gi;
 const BEARER_AUTHORIZATION = /(\bAuthorization\s*[:=]\s*["']?)bearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const NAMED_VALUE = String.raw`(?:${ESCAPED_QUOTE}(?<escaped>${IN_QUOTES}+)${QUOTES_END}|(?<value>${VALUE}))`;
 const NAMED_VALUES = [
-  new RegExp(String.raw`${BEFORE}(${OPTION}(?:=|\s+(?!-))|${ASSIGNED})(${VALUE})`, 'gi'),
-  new RegExp(String.raw`${BEFORE}(${CAMEL_CASE_OPTION}(?:=|\s+(?!-)))(${VALUE})`, 'g'),
+  new RegExp(String.raw`${BEFORE}(?<name>${OPTION}(?:=|\s+(?!-))|${ASSIGNED})${NAMED_VALUE}`, 'gi'),
+  new RegExp(String.raw`${BEFORE}(?<name>${CAMEL_CASE_OPTION}(?:=|\s+(?!-)))${NAMED_VALUE}`, 'g'),
 ];
+// {\"pin_password\": 1234}: such a value ends where its member does.
+const BARE_MEMBER = new RegExp(String.raw`${BEFORE}(?<name>${SECRET_NAME}\\+["'][ \t]*[=:][ \t]*)`
+  + String.raw`(?<value>${REFERENCE}(?=[\s;&"',}\]\\]|$)|[^\s;&"',}\]\\]+)`, 'gi');
 // An option quoted together with its value as one word: '--password=two words'.
 const QUOTED_OPTIONS = [[OPTION, 'gi'], [CAMEL_CASE_OPTION, 'g']].map(([option, flags]) => new RegExp(
-  String.raw`${BEFORE}(?:('${option}=)(${SINGLE_QUOTED}+)|("${option}=)(${DOUBLE_QUOTED}+))`, flags));
+  String.raw`${BEFORE}(?:(?<single>'${option}=)(?<singleValue>${SINGLE_QUOTED}+)`
+  + String.raw`|(?<double>"${option}=)(?<doubleValue>${DOUBLE_QUOTED}+))`, flags));
 // What a parser met after "token:", and a yes or no after any name, are no secrets.
-const TOKEN_COLON = /^token["']?[ \t]*:[ \t]+$/i;
+const TOKEN_COLON = /^token(?:\\*["'])?[ \t]*:[ \t]+$/i;
 const PLAIN_WORD = /^["']?(?:[A-Z]?[a-z]+|[A-Z]+)[.,:!?)\]]*$/;
 const NO_VALUE = /^["']?(?:yes|no|true|false|none|null)[.,:!?)\]]*$/i;
+
+// An authorization header in quotes, or as a quoted member, up to the closing quote; without quotes, where it may as well
+// be a sentence, the word or the list of parameters behind the scheme. The scheme's name stays.
+const BEFORE_HEADER = '(?<before>^|[^A-Za-z0-9_-])';
+const AUTHORIZATION = '(?:[A-Za-z0-9]+[_-])*Authorization';
+const SCHEME = '(?:(?:AWS4|SCRAM)-[A-Za-z0-9-]+|OAuth2|[A-Za-z]+(?:-[A-Za-z]+)*)';
+const SCHEME_AND_BLANK = new RegExp(String.raw`^(${SCHEME})[ \t]+`, 'i');
+const SCHEME_ALONE = /^(?:Basic|Bearer|Digest|Token|ApiKey)$/i;
+const QUOTED_AUTHORIZATIONS = [
+  String.raw`(?<before>^|[^\\])(?<head>(?<esc>\\*)(?<quote>["'])${AUTHORIZATION}[ \t]*[:=][ \t]*)`,
+  String.raw`${BEFORE_HEADER}(?<head>${AUTHORIZATION}(?:\\*["'])?\]?[ \t]*[:=][ \t]*(?<esc>\\*)(?<quote>["']))(?![ \t])`,
+].map(head => new RegExp(String.raw`${head}(?<value>${IN_QUOTES}+)`, 'gi'));
+const HEADER_PARAMETER = String.raw`[A-Za-z0-9_-]+=(?:"(?:[^"\\\n]|\\[^\n])*"|\\+"[^"\n]*"|[^\s"',\\&]+)`;
+const HEADER_WORD = '[^\\s"\'`\\\\&;]+';
+const HEADER_VALUE = String.raw`(?:${REFERENCE}(?=[\s"'\\&;,.)\]}]|$)`
+  + String.raw`|${HEADER_PARAMETER}(?:[ \t]*,[ \t]*${HEADER_PARAMETER})*(?:${HEADER_WORD})?|${HEADER_WORD})`;
+const BARE_AUTHORIZATION = new RegExp(
+  String.raw`${BEFORE_HEADER}(?<head>${AUTHORIZATION}(?:\\*["'])?\]?[ \t]*[:=][ \t]*)`
+  + String.raw`(?<first>${HEADER_VALUE})(?:(?<gap>[ \t]+)(?:(?<second>${HEADER_VALUE})|(?=\\*["'])))?`, 'gi');
+// What stands there and is no credential: a reference, a word of a sentence, a status code, code, an address.
+const PLAIN_HEADER_WORDS = [
+  new RegExp(String.raw`^${REFERENCE}[\\.,:;!?)\]}]*$`),
+  /^(?:[A-Z]?[a-z]+|[A-Z]+|[0-9]{1,3})[.,:;!?)\]}]*$/,
+  /^[a-z_]+(?:\.[a-z_]+)+\[?$|\(|:\/\//,
+];
+// The names of the cookies and the attributes of Set-Cookie stay, and so does a sentence after "Cookie:".
+const COOKIE_NAME = String.raw`[^\s=;,:"'\\]+`;
+const COOKIE_VALUE = String.raw`="?(?:${REFERENCE}(?=[\s;"'\\]|$)|[^\s;"'\\]*)`;
+const COOKIE = new RegExp(
+  String.raw`${BEFORE_HEADER}(?<head>(?<set>Set-)?Cookie(?:\\*["'])?[ \t]*:[ \t]*(?:\\*["'])?)`
+  + String.raw`(?<pairs>${COOKIE_NAME}${COOKIE_VALUE}(?:;[ \t]*${COOKIE_NAME}(?:${COOKIE_VALUE}|(?![^\s=;,"'\\])))*)`, 'gi');
+const COOKIE_PAIR = `(${COOKIE_NAME})(${COOKIE_VALUE})`;
 
 const GAP = String.raw`(?:[ \t]|\\\r?\n)`;
 const SHELL_WORD = String.raw`(?:[^\s"'\\]|\\[^\n]|"${DOUBLE_QUOTED}*"|'[^'\n]*')+`;
 const CURL_SHORT_USER = '-[A-TV-Za-tv-z]*[uU]';
 const CURL_LONG_USER = '--(?:proxy-)?user';
-// Each group is a password, up to the end of the match. SSHPASS also takes the options without one, so that a long
-// run of them is not read again from the next "sshpass" in it.
+// The flag alone, which is looked for first: whose it is, is known before what follows is read. A quoted user name is
+// read up to a length: one without a colon would be read to the end of its line again from every flag inside it.
+const CURL_FLAG = new RegExp(
+  String.raw`\s(?:${CURL_SHORT_USER}|${CURL_LONG_USER}(?=[=\s\\])|'(?:${CURL_SHORT_USER}|${CURL_LONG_USER}=))`, 'g');
+const USER_NAME = '{0,1000}:';
+// The last group that takes part is the password, up to the end of the match. SSHPASS also takes the options without
+// one, so that a long run of them is not read again from the next "sshpass" in it.
 const CURL_USER = new RegExp(
   String.raw`\s(?:(?:${CURL_SHORT_USER}(?:=|${GAP}*)|${CURL_LONG_USER}(?:=|${GAP}+))`
-  + String.raw`(?:"(?:[^:"\\\n]|\\[^\n])*:(${DOUBLE_QUOTED}+)|'(?:[^:'\n]|${QUOTE_BREAK})*:(${SINGLE_QUOTED}+)`
-  + String.raw`|[^\s:"']*:(${SHELL_WORD}))`
-  + String.raw`|'(?:${CURL_SHORT_USER}|${CURL_LONG_USER}=)(?:[^:'\n]|${QUOTE_BREAK})*:(${SINGLE_QUOTED}+))`, 'g');
+  + String.raw`(?:"(?:[^:"\\\n]|\\[^\n])${USER_NAME}(${DOUBLE_QUOTED}+)|'(?:[^:'\n]|${QUOTE_BREAK})${USER_NAME}(${SINGLE_QUOTED}+)`
+  + String.raw`|${ESCAPED_QUOTE}(?:(?!:)${IN_QUOTES})${USER_NAME}(?<escaped>${IN_QUOTES}+)${QUOTES_END}|[^\s:"']*:(${SHELL_WORD}))`
+  + String.raw`|'(?:${CURL_SHORT_USER}|${CURL_LONG_USER}=)(?:[^:'\n]|${QUOTE_BREAK})${USER_NAME}(${SINGLE_QUOTED}+))`, 'y');
+// Where quotes without a backslash follow in the word, they pair up as the shell pairs them. A word that goes on behind
+// the escaped quotes (tail) is masked with them. What the quotes hold is read once (the look-ahead), never a part of it.
 const SSHPASS = new RegExp(
   String.raw`\bsshpass(?:(?:\s|\\\r?\n)+-(?:[fdP]${GAP}*\S+|[ehvV]\S*))*`
-  + String.raw`(?:(?:\s|\\\r?\n)+(?:-p${GAP}*(?:"(${DOUBLE_QUOTED}+)|'(${SINGLE_QUOTED}+)|(${SHELL_WORD}))|'-p(${SINGLE_QUOTED}+)))?`,
+  + String.raw`(?:(?:\s|\\\r?\n)+(?:-p${GAP}*(?:"(${DOUBLE_QUOTED}+)|'(${SINGLE_QUOTED}+)`
+  + String.raw`|(?!(?:[^\s"'\\]|\\[^\n])*(?:"${DOUBLE_QUOTED}*"|'[^'\n]*'))(?<opening>${ESCAPED_QUOTE})`
+  + String.raw`(?<escaped>(?=(?<held>${IN_QUOTES}+))\k<held>(?:(?<tail>\k<opening>(?:[^\s"'\\]|\\[^\n])+)|${QUOTES_END}))`
+  + String.raw`|(${SHELL_WORD}))|'-p(${SINGLE_QUOTED}+)))?`,
   'g');
 // A quoted part of a command (also between \" inside a double-quoted script), or the separator that ends it.
 const COMMAND_PART = new RegExp(
   String.raw`\\"(?:(?!\\")[^\n])*\\"|\\(?:\r?\n|[^\n])|'[^'\n]*'|"${DOUBLE_QUOTED}*"|([\n|;&])`, 'g');
 
-const URL_TEXT = /\b([A-Za-z][A-Za-z0-9+.-]{1,15}:\/\/)([^\s/?#@'"<>]*@)?([^\s?#'"<>]*)(\?[^\s#'"<>]*)?/g;
+// The user info ends at the last "@" in front of the path (a password may hold one), but not at that of an image digest;
+// a comma in front of the next address of a list ends the host.
+const URL_SCHEME = '[A-Za-z][A-Za-z0-9+.-]{1,15}://';
+const URL_TEXT = new RegExp(String.raw`\b(${URL_SCHEME})((?:[^\s/?#@'"<>]*@(?!sha256:))+)?`
+  + String.raw`((?:[^\s?#'"<>,]|,(?!${URL_SCHEME}))*)(\?[^\s#'"<>]*)?`, 'g');
 const SIGNATURE_PARTS: ReadonlySet<string> = new Set(URL_SIGNATURE_PARTS);
 
-/** A text value as a reader without the right to its credentials sees it; JSON text is masked member by member. */
-export function redactSecretText(text: string): string {
+// The brackets of a JSON text and of the JSON texts inside it count together (parseContainer allows a text as many).
+const JSON_MAX_DEPTH = 100;
+
+/**
+ * A text value as a reader without the right to its credentials sees it; JSON text is masked member by member. `levels`
+ * is given for a text inside a JSON text only: how many brackets deep it may still be. JSON that needs more reads `***`.
+ */
+export function redactSecretText(text: string, levels?: number): string {
   const parsed = parseContainer(text);
+  if (levels !== undefined && (parsed ? isNestedDeeper(parsed, levels) : isJson(text))) return REDACTED;
   if (!parsed) return maskText(text);
-  try {
-    const masked = JSON.stringify(redactInlineSecrets(redactSecrets(parsed)));
-    return masked === JSON.stringify(parsed) ? text : masked;
-  } catch (error) {
-    // JSON texts inside JSON texts, each within the depth limit.
-    if (error instanceof RangeError) return maskText(text);
-    throw error;
-  }
+  const masked = JSON.stringify(redactInlineSecrets(redactSecrets(parsed), levels ?? JSON_MAX_DEPTH));
+  return masked === JSON.stringify(parsed) ? text : masked;
 }
 
 /**
  * The same tree with `redactSecretText` applied to every text in it. A list of texts may be the arguments of a
  * command, where an option and its password are two items: it gets the rules of an argument list first.
  */
-export function redactInlineSecrets(value: unknown): unknown {
-  if (typeof value === 'string') return redactSecretText(value);
+export function redactInlineSecrets(value: unknown, levels?: number): unknown {
+  if (typeof value === 'string') return redactSecretText(value, levels);
+  const left = levels === undefined ? undefined : levels - 1;
   if (Array.isArray(value)) {
     const texts = value.length > 1 && value.every((item): item is string => typeof item === 'string');
-    return (texts ? redactArgumentList(value) : value).map(redactInlineSecrets);
+    return (texts ? redactArgumentList(value) : value).map(item => redactInlineSecrets(item, left));
   }
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactInlineSecrets(item)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactInlineSecrets(item, left)]));
   }
   return value;
+}
+
+function isNestedDeeper(value: object, levels: number): boolean {
+  let level: unknown[] = [value];
+  for (let depth = 0; depth < levels && level.length; depth += 1) {
+    level = level.flatMap(container => Object.values(container as object).filter(item => item && typeof item === 'object'));
+  }
+  return level.length > 0;
+}
+
+/** Whether a text that parseContainer does not read is JSON nested too deep for it. */
+function isJson(text: string): boolean {
+  if (!/^\s*[[{]/.test(text)) return false;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch (error) {
+    return error instanceof RangeError;
+  }
+}
+
+type Groups = Readonly<Record<string, string | undefined>>;
+
+/**
+ * `text` with each match of `pattern` replaced, but for the character in front that the pattern takes (`before`). That
+ * may be the last one of the match before it, as a look-behind would have it.
+ */
+function maskMatches(text: string, pattern: RegExp, mask: (groups: Groups) => string | undefined): string {
+  let masked = '';
+  let copied = 0;
+  for (let match = matchAt(pattern, text, 0); match; match = pattern.exec(text)) {
+    const groups = match.groups as Groups;
+    const end = pattern.lastIndex;
+    const replaced = mask(groups);
+    if (replaced !== undefined) {
+      masked += text.slice(copied, match.index + (groups.before ?? '').length) + replaced;
+      copied = end;
+    }
+    pattern.lastIndex = end - 1;
+  }
+  return masked + text.slice(copied);
 }
 
 function maskText(text: string): string {
@@ -99,26 +208,92 @@ function maskText(text: string): string {
     .replace(SECRET_SHAPE, REDACTED)
     .replace(BASIC_AUTHORIZATION, `$1${REDACTED}`)
     .replace(BEARER_AUTHORIZATION, `$1${REDACTED}`);
-  masked = maskCurlPasswords(masked)
-    .replace(SSHPASS, (match, ...groups: string[]) => maskEnd(match, groups.slice(0, 4)));
+  masked = maskCurlPasswords(masked).replace(SSHPASS, (match, ...rest) => {
+    const { opening = '', escaped = '', tail } = rest[rest.length - 1] as Groups;
+    return tail ? maskEnd(match, [opening + escaped]) : maskEnd(match, rest.slice(0, -3) as (string | undefined)[]);
+  });
   for (const quoted of QUOTED_OPTIONS) {
-    masked = masked.replace(quoted, (match, before, single, singleValue, double, doubleValue) => {
-      const name: string = single ?? double;
-      return isSecretValue(singleValue ?? doubleValue, name.slice(1)) ? `${before}${name}${REDACTED}` : match;
+    masked = maskMatches(masked, quoted, ({ single, singleValue, double, doubleValue }) => {
+      const name = single ?? double ?? '';
+      return isSecretValue(singleValue ?? doubleValue ?? '', name.slice(1)) ? name + REDACTED : undefined;
     });
   }
-  for (const named of NAMED_VALUES) {
-    masked = masked.replace(named, (match, before: string, name: string, value: string) => {
-      if (NO_VALUE.test(value) || (TOKEN_COLON.test(name) && PLAIN_WORD.test(value))) return match;
-      return `${before}${name}${/^["']/.exec(value)?.[0] ?? ''}${REDACTED}`;
-    });
+  masked = maskMatches(maskNamedValues(masked), BARE_MEMBER, ({ name = '', value = '' }) => (
+    isNoSecret(name, value) || !isCredential(value) ? undefined : name + REDACTED)).replace(URL_TEXT, maskUrl);
+  // Last, because these mask a whole word or header, and with it what the rules above go by.
+  if (/authorization/i.test(masked)) {
+    for (const quoted of QUOTED_AUTHORIZATIONS) masked = maskMatches(masked, quoted, maskQuotedAuthorization);
+    masked = maskMatches(masked, BARE_AUTHORIZATION, maskBareAuthorization);
   }
-  return masked.replace(URL_TEXT, maskUrl);
+  if (/cookie/i.test(masked)) {
+    masked = maskMatches(masked, COOKIE, ({ head = '', set, pairs = '' }) => (
+      head + pairs.replace(new RegExp(COOKIE_PAIR, set ? '' : 'g'), maskCookie)));
+  }
+  return maskProgramPasswords(masked);
 }
 
-/** The match with the password at its end masked: the one group that took part, if any. */
+/** Masks what stands after a secret's name. */
+function maskNamedValues(text: string): string {
+  return NAMED_VALUES.reduce((masked, named) => maskMatches(masked, named, ({ name = '', value = '', escaped, esc, quote }) => {
+    if (isNoSecret(name, escaped ?? value)) return undefined;
+    // A command substitution may hold a credential itself: $(get --token x).
+    if (escaped !== undefined && !isCredential(escaped) && maskNamedValues(escaped) === escaped) return undefined;
+    const opening = escaped === undefined ? /^["']/.exec(value)?.[0] ?? '' : `${esc}${quote}`;
+    return `${name}${opening}${REDACTED}`;
+  }), text);
+}
+
+function isNoSecret(name: string, value: string): boolean {
+  return NO_VALUE.test(value) || (TOKEN_COLON.test(name) && PLAIN_WORD.test(value));
+}
+
+/** Whether what stands in a credential's place can be one: it holds a letter or a digit and is no reference to one. */
+function isCredential(value: string): boolean {
+  return LETTER_OR_DIGIT.test(value) && !IS_REFERENCE.test(value);
+}
+
+function isHeaderCredential(word: string): boolean {
+  return LETTER_OR_DIGIT.test(word) && !PLAIN_HEADER_WORDS.some(plain => plain.test(word));
+}
+
+/** The mask of a bare word, with the punctuation behind it. */
+function maskWord(word: string): string {
+  return REDACTED + word.slice(lengthWithout(word, '.,:;!?)]}'));
+}
+
+/** The length of a text without the run of `marks` at its end; a search for /[marks]+$/ starts anew at each mark in it. */
+function lengthWithout(text: string, marks: string): number {
+  let end = text.length;
+  while (end > 0 && marks.includes(text[end - 1])) end -= 1;
+  return end;
+}
+
+function maskQuotedAuthorization({ head = '', value = '' }: Groups): string | undefined {
+  const [start = '', scheme = ''] = SCHEME_AND_BLANK.exec(value) ?? [];
+  if (!isCredential(value.slice(start.length).trim()) || SCHEME_ALONE.test(value)) return undefined;
+  // A bearer token is masked together with its scheme, as BEARER_AUTHORIZATION does.
+  return head + (scheme.toLowerCase() === 'bearer' ? '' : start) + REDACTED;
+}
+
+function maskBareAuthorization({ head = '', first = '', gap = '', second }: Groups): string | undefined {
+  const hidesSecond = second !== undefined && isHeaderCredential(second);
+  if (second !== undefined && SCHEME_AND_BLANK.exec(`${first} `)?.[1] === first && !PLAIN_HEADER_WORDS[1].test(second)) {
+    if (!hidesSecond) return undefined;
+    return head + (first.toLowerCase() === 'bearer' ? '' : first + gap) + maskWord(second);
+  }
+  // Letters in front of a plain word are a sentence, and in front of a quote a scheme (f"Authorization: Token {x}").
+  if ((gap && /^[A-Za-z]+$/.test(first)) || !isHeaderCredential(first)) return undefined;
+  return head + maskWord(first) + gap + (hidesSecond ? maskWord(second) : second ?? '');
+}
+
+function maskCookie(pair: string, name: string, value: string): string {
+  const quote = value.startsWith('="') ? '="' : '=';
+  return isCredential(value.slice(quote.length)) ? name + quote + REDACTED : pair;
+}
+
+/** The match with the password at its end masked: the last group that took part, if any. */
 function maskEnd(match: string, groups: readonly (string | undefined)[]): string {
-  const password = groups.find(group => group !== undefined);
+  const password = groups.filter(group => group !== undefined).pop();
   return password === undefined ? match : `${match.slice(0, match.length - password.length)}${REDACTED}`;
 }
 
@@ -162,15 +337,13 @@ function maskCurlPasswords(text: string): string {
   let copied = 0;
   let next = 0;
   let reach = 0;
-  for (let flag = commands.length ? matchAt(CURL_USER, text, 0) : null; flag; flag = CURL_USER.exec(text)) {
+  for (let flag = commands.length ? matchAt(CURL_FLAG, text, 0) : null; flag; flag = CURL_FLAG.exec(text)) {
     for (; next < commands.length && commands[next].start < flag.index; next += 1) reach = Math.max(reach, commands[next].end);
-    if (flag.index < reach) {
-      masked += text.slice(copied, flag.index) + maskEnd(flag[0], flag.slice(1));
-      copied = CURL_USER.lastIndex;
-    } else {
-      // Not a flag of curl; one of curl's may still start inside it.
-      CURL_USER.lastIndex = flag.index + 1;
-    }
+    const user = flag.index < reach ? matchAt(CURL_USER, text, flag.index) : null;
+    if (!user || (user.groups?.escaped !== undefined && !isCredential(user.groups.escaped))) continue;
+    masked += text.slice(copied, flag.index) + maskEnd(user[0], user.slice(1));
+    copied = CURL_USER.lastIndex;
+    CURL_FLAG.lastIndex = copied;
   }
   return masked + text.slice(copied);
 }
@@ -180,7 +353,7 @@ const PRINTED_STRING = String.raw`'(?:[^'\\\n]|\\[^\n])*'|"(?:[^"\\\n]|\\[^\n])*
 const PRINTED_LIST_START = /[[(][ \t]*(?=(?:[A-Za-z]*Path\(|b)?['"])/g;
 const PRINTED_ITEM = new RegExp(String.raw`([A-Za-z]*Path\((?=(?:${PRINTED_STRING})\))|b?)(${PRINTED_STRING})\)?`, 'y');
 const PRINTED_COMMA = /[ \t]*,[ \t]*/y;
-const PRINTED_LIST_END = /[ \t]*,?[ \t]*([\])])/y;
+const PRINTED_LIST_END = /[ \t]*(?:,[ \t]*)?([\])])/y;
 const PRINTED_ESCAPES: ReadonlyMap<string, string> = new Map(
   [['n', '\n'], ['r', '\r'], ['t', '\t'], ['b', '\b'], ['f', '\f'], ['v', '\v'], ['a', '\x07']]);
 
@@ -351,6 +524,186 @@ function maskPasswordFlag(flags: ReadonlySet<PasswordFlag>, login: boolean, argu
     if (!value && known.only !== 'attached') return { shown: argument, next: known.value };
   }
   return null;
+}
+
+// The same flags in a command written as text ("mysql -px reads | gzip > r.gz"). The text is read once, from left to
+// right, into commands and their words; "<" and ">" end a word, except around a placeholder (-p<password>).
+const PASSWORD_PROGRAM = new RegExp(
+  String.raw`\b(?:${PASSWORD_FLAGS.slice(1).map(({ programs }) => programs.source.slice(1, -1)).join('|')}|htpasswd)\b`, 'i');
+const LINE_PART = new RegExp(
+  String.raw`(?<end>[\n|;&(${'`'}])|(?<quoted>\\"(?:(?!\\")[^\n])*\\"|'[^'\n]*'|"${DOUBLE_QUOTED}*")|<[^\s<>|;&(${'`'}'"\\]*>`
+  + String.raw`|(?<blank>(?:[ \t\r\f\v]|\\\r?\n)+|[<>])|\\[^\n]|[^\s<>|;&(${'`'}'"\\]+|[^\n]`, 'g');
+// The parts of a word that say less than they show; a NUL stands for the quoting around a script.
+const WORD_PART = new RegExp(
+  String.raw`\\"(?<escaped>(?:(?!\\")[^\n])*)\\"|'(?<single>[^'\n]*)'|"(?<double>${DOUBLE_QUOTED}*)"|\\(?<character>[^\n])|\0`, 'g');
+const DOUBLE_QUOTED_ESCAPE = /\\([$`"\\\n])/g;
+const SCRIPT_DEPTH = 3;
+// What may stand in front of a command: a prompt, a trace mark, the mark of a list, a word of the shell or a Dockerfile.
+const BEFORE_A_COMMAND: ReadonlySet<string> = new Set(
+  '$ # % ! { - + ++ +++ then do else elif if while until exec command eval RUN'.split(' '));
+const LAUNCHER = new RegExp('^(?:env|sudo|doas|time|nice|nohup|setsid|timeout|stdbuf|xargs|ssh|sshpass|wsl|docker|podman|nerdctl'
+  + '|kubectl|oc|apptainer|singularity|conda|mamba|micromamba|pixi)$');
+
+interface Word { start: number; end: number; quotedStart: number; quotedEnd: number }
+/** A password in a text: where it begins, where its word ends, and the closing quote that has to stay. */
+interface FoundPassword { start: number; end: number; closing: string }
+
+/** Masks the passwords that a program takes on a flag of its own, in every command of a text. */
+function maskProgramPasswords(text: string): string {
+  if (!PASSWORD_PROGRAM.test(text)) return text;
+  const found: FoundPassword[] = [];
+  findProgramPasswords(text, text, 0, 0, found);
+  let masked = '';
+  let copied = 0;
+  // A word masked as a whole may quote a script with a password of its own.
+  for (const { start, end, closing } of found.sort((one, other) => one.start - other.start || other.end - one.end)) {
+    if (start < copied) continue;
+    masked += text.slice(copied, start) + REDACTED + closing;
+    copied = end;
+  }
+  return masked + text.slice(copied);
+}
+
+/** Adds the passwords in `script` to `found`: the whole `text`, or the view of a script it quotes at `offset`. */
+function findProgramPasswords(text: string, script: string, offset: number, depth: number, found: FoundPassword[]): void {
+  let words: Word[] = [];
+  let commandStart = 0;
+  let word: Word = { start: 0, end: 0, quotedStart: -1, quotedEnd: -1 };
+  const endWord = (end: number, next: number) => {
+    if (end > word.start) words.push({ ...word, end });
+    word = { start: next, end: next, quotedStart: -1, quotedEnd: -1 };
+  };
+  const endCommand = (end: number) => {
+    if (words.length && PASSWORD_PROGRAM.test(script.slice(commandStart, end))) readProgramCommand(text, script, words, offset, depth, found);
+    words = [];
+  };
+  for (const part of script.matchAll(LINE_PART)) {
+    const { end, quoted, blank } = part.groups as Groups;
+    const next = part.index + part[0].length;
+    if (quoted !== undefined) {
+      if (word.quotedStart < 0) word.quotedStart = part.index;
+      word.quotedEnd = next;
+    } else if (end !== undefined || blank !== undefined) {
+      endWord(part.index, next);
+      if (end === undefined) continue;
+      endCommand(part.index);
+      commandStart = next;
+    }
+  }
+  endWord(script.length, script.length);
+  endCommand(script.length);
+}
+
+/**
+ * Follows one command as redactArgumentList does an argument list, but a program's flags count only behind the first
+ * word of the command, or, where that word runs another program (sudo, docker run), behind any later one that may be a
+ * program. A path behind "find" is none: find /data/mysql -print.
+ */
+function readProgramCommand(text: string, script: string, words: Word[], offset: number, depth: number, found: FoundPassword[]): void {
+  let flags = new Set<PasswordFlag>();
+  let login = false;
+  let program = '';
+  let findsFiles = false;
+  let htpasswd = -1;
+  let expected: Expected = '';
+  const values = words.map(({ start, end }) => wordValue(script.slice(start, end)));
+  words.forEach((word, position) => {
+    const value = values[position];
+    const launched = LAUNCHER.test(program);
+    // A log line names what follows: "Command failed: mysql -px".
+    if ((!program && BEFORE_A_COMMAND.has(value)) || (value.endsWith(':') && !launched && !PASSWORD_PROGRAM.test(program))) {
+      [flags, login, program, findsFiles, htpasswd, expected] = [new Set<PasswordFlag>(), false, '', false, -1, ''];
+      return;
+    }
+    const valueOf = expected;
+    expected = '';
+    let shown = valueOf && maskExpected(value, valueOf);
+    const flag = valueOf ? null : maskPasswordFlag(flags, login, value);
+    if (flag) [shown, expected] = [flag.shown, flag.next];
+    login ||= value === 'login';
+    const mayBeProgram = /[/\\]bin[/\\][^/\\]+$/.test(value) || (!/[:=]/.test(value) && !(findsFiles && /[/\\]/.test(value)));
+    if (program ? launched && mayBeProgram : !/^[A-Za-z_][A-Za-z0-9_]*=/.test(value)) {
+      const name = programName(value);
+      findsFiles ||= name === 'find';
+      program ||= name || value;
+      // The password of curl is maskCurlPasswords' to find.
+      const named = PASSWORD_FLAGS.slice(1).filter(({ programs }) => programs.test(name));
+      // -passin is openssl's, not a password behind the -p of another program named in the command.
+      flags = new Set([...flags, ...named].sort((one, other) => Number(other.value === 'pass phrase') - Number(one.value === 'pass phrase')));
+      if (name === 'htpasswd' && htpasswd < 0) htpasswd = position;
+    }
+    if (shown && shown !== value) addPassword(text, script, word, shown.length - REDACTED.length, offset, found);
+    else if (depth < SCRIPT_DEPTH && word.quotedStart >= 0 && PASSWORD_PROGRAM.test(script.slice(word.quotedStart, word.quotedEnd))) {
+      // What a line of code writes behind the quotes is no part of the script: run("mysql -px").
+      const goesOn = word.quotedEnd < word.end && !')]},.;:='.includes(script[word.quotedEnd]);
+      const view = scriptView(script.slice(word.quotedStart, goesOn ? word.end : word.quotedEnd));
+      findProgramPasswords(text, view, offset + word.quotedStart, depth + 1, found);
+    }
+  });
+  const password = htpasswd < 0 ? -1 : htpasswdPassword(values.slice(htpasswd));
+  if (password >= 0) addPassword(text, script, words[htpasswd + password], 0, offset, found);
+}
+
+/** What the program gets of a word, its quoting removed. */
+function wordValue(word: string): string {
+  return /[\\'"\0]/.test(word) ? word.replace(WORD_PART, (...match) => partValue(match[match.length - 1] as Groups)).replace(/\0/g, '') : word;
+}
+
+function partValue({ escaped, single, double, character }: Groups): string {
+  return double?.replace(DOUBLE_QUOTED_ESCAPE, '$1') ?? escaped ?? single ?? character ?? '';
+}
+
+/** Adds what the program gets of a word behind its first `kept` characters, unless it is no credential. */
+function addPassword(text: string, script: string, word: Word, kept: number, offset: number, found: FoundPassword[]): void {
+  const written = script.slice(word.start, word.end);
+  if (!isCredential(wordValue(written).slice(kept))) return;
+  const end = offset + word.start + lengthWithout(written, '\0');
+  let seen = 0;
+  let read = 0;
+  for (const part of written.matchAll(WORD_PART)) {
+    if (seen + part.index - read > kept) break;
+    seen += part.index - read;
+    const groups = part.groups as Groups;
+    const value = partValue(groups).replace(/\0/g, '');
+    if (seen + value.length > kept) {
+      let start = part.index;
+      let closing = '';
+      const quoted = groups.double ?? groups.single ?? groups.escaped;
+      if (quoted !== undefined) {
+        // The password begins inside a quoted part, whose closing quote stays.
+        const quote = groups.escaped === undefined ? 1 : 2;
+        start += quote;
+        while (seen < kept || written[start] === '\0') {
+          if (written[start] !== '\0') seen += 1;
+          start += groups.double !== undefined && /^\\[$`"\\\n]/.test(written.slice(start, start + 2)) ? 2 : 1;
+        }
+        const last = part.index + quote + lengthWithout(quoted, '\0');
+        closing = text.slice(offset + word.start + last, offset + word.start + part.index + part[0].length);
+      }
+      found.push({ start: offset + word.start + start, end, closing });
+      return;
+    }
+    seen += value.length;
+    read = part.index + part[0].length;
+  }
+  found.push({ start: offset + word.start + read + kept - seen, end, closing: '' });
+}
+
+/**
+ * The script a shell word quotes, as long as the word: its own quoting characters are NUL, and a run of escapes is as
+ * many NUL and then the characters it stands for.
+ */
+function scriptView(word: string): string {
+  const unescape = (run: string, escape: RegExp) => {
+    const characters = run.replace(escape, '$1');
+    return '\0'.repeat(run.length - characters.length) + characters;
+  };
+  return word.replace(new RegExp(String.raw`'([^'\n]*)'|"(${DOUBLE_QUOTED}*)"|((?:\\(?:\r?\n|[^\n]))+)`, 'g'),
+    (_match, single?: string, double?: string, escaped?: string) => {
+      if (single !== undefined) return `\0${single}\0`;
+      if (double === undefined) return unescape(escaped ?? '', /\\(\r?\n|[^\n])/g);
+      return `\0${double.replace(/(?:\\[$`"\\\n])+/g, run => unescape(run, DOUBLE_QUOTED_ESCAPE))}\0`;
+    });
 }
 
 /** Where htpasswd's -b puts the password: the last of the file (left out with -n), the user and the password. */
