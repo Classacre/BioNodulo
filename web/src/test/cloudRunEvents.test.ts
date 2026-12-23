@@ -282,6 +282,16 @@ describe('a run whose event log has its steps', () => {
     expect(runFeedback.phaseOf('cloud')).toBeUndefined();
   });
 
+  it('says in the console that a run failed, as an error, when the website gives no reason', async () => {
+    const website = new Website('cloud');
+    website.post('node_start', { node_id: 'reads' });
+    website.snapshot = { status: 'interrupted', completedAt: at(3) };
+    setRuns([run('cloud', { cloud: true })]);
+    follow(website);
+    await settle();
+    expect(lines().filter(([nodeId]) => nodeId === 'queue')).toEqual([['queue', 'error', 'Run finished (failed)']]);
+  });
+
   it('closes an ended run only with its last events, and without them when they cannot be read', async () => {
     const website = new Website('cloud');
     website.post('node_start', { node_id: 'reads' });

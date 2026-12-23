@@ -321,7 +321,7 @@ test('Workspace uploads through host presign and finalization, then binds the ve
 test('initial host run context resumes the saved run without a new submission', async ({ page }) => {
   const runId = '55555555-5555-4555-8555-555555555555';
   const f = await fixture(page, { initialRunId: runId });
-  await expect.poll(() => f.requests.filter(request => request.path === `/api/runs/${runId}`).length).toBeGreaterThan(0);
+  await expect.poll(() => f.requests.filter(request => request.path === `/api/runs/${runId}?logs=none`).length).toBeGreaterThan(0);
   // The host asked to see this run, so the Runs panel opens with it.
   await expect(f.app.getByRole('complementary', { name: 'Runs' })).toBeVisible();
   // This legacy run has no immutable name or tagged node observations. Today's
@@ -387,6 +387,8 @@ test('run review requires explicit paid confirmation before submitting through M
   await f.app.locator('.runs-drawer-header button').click();
   await f.app.locator('nav.left-rail').getByRole('button', { name: /^Console/ }).click();
   await f.app.locator('.bottom-console').getByRole('button', { name: 'Expand All' }).click();
+  // A finished group is folded, as after a run on this computer.
+  await f.app.locator('.bottom-console').getByRole('button', { name: /^queue/ }).click();
   await expect(f.app.locator('.bottom-console')).toContainText('Run finished (completed)');
   expect(f.browserApi).toEqual([]);
   expect(f.unknown).toEqual([]);

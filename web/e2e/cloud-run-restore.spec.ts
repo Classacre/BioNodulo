@@ -168,9 +168,9 @@ test('a run whose worker reports its steps is followed by its event log, never b
     },
   });
   await editorHost.open();
-  await waitForEditor(page);
+  // The open tab's run is this person's, so its Run button starts as Stop.
+  await expect(page.locator('button.run-split-main')).toHaveText('Stop', { timeout: 20_000 });
   await expect.poll(() => asked).toEqual(['?after_seq=0&limit=500', '?logs=none', '?after_seq=1&limit=500']);
-  await expect(page.locator('button.run-split-main')).toHaveText('Stop');
 
   post('node_error', { node_id: 'run-second', error: 'no such file', scope: 'outer' });
   ended = true;

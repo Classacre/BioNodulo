@@ -283,15 +283,17 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
       updateRun(queuedRunId, { status: 'running', start_time: timestamp });
       return;
     case 'queue_finish': {
+      const cloud = isCloudRun(queuedRunId);
       log({
-        run_id: queuedRunId, node_id: 'queue', level: payload.status === 'failed' ? 'error' : 'success',
+        // The engine's queue_error line gives the reason of a failure; a cloud run that failed without one has only this line.
+        run_id: queuedRunId, node_id: 'queue', level: cloud && payload.status === 'failed' ? 'error' : 'success',
         message: t('console.actions.queueRunFinishedLog', { status: workflowStatusLabel(t, payload.status) }),
       });
       const ended = runOutcome(payload.status) ?? { status: 'cancelled', outcome: 'cancelled' };
       updateRun(queuedRunId, { status: ended.status, end_time: timestamp });
       // The stored run has the state and outputs of every step, those included
       // whose events never came. The engine stores nothing of a cloud run.
-      if (!isCloudRun(queuedRunId)) withStoredRuns(stored => { void stored.readRun(queuedRunId); });
+      if (!cloud) withStoredRuns(stored => { void stored.readRun(queuedRunId); });
       return;
     }
     case 'queue_error': {
