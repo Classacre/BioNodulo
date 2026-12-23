@@ -94,13 +94,15 @@ def _is_sensitive_env_name(name: str) -> bool:
     return False
 
 
-def _sanitized_parent_env() -> dict[str, str]:
+def sanitized_parent_env() -> dict[str, str]:
     """A copy of ``os.environ`` with sensitive credentials removed (audit H2).
 
     Preserves everything a tool legitimately needs (PATH, HOME, LANG, TMPDIR,
     conda/pixi/locale vars, etc.) while stripping shared LLM keys, cloud
     credentials, DB URLs, and internal proxy/session secrets so an untrusted
     workflow command cannot read them out of its environment and exfiltrate them.
+    The helper programs the engine starts for itself (curl, tar, pixi) get it too,
+    because another process of the same user can read a program's environment.
     """
     return {
         key: value
@@ -153,7 +155,7 @@ def _tool_environment(env: dict[str, str] | None) -> dict[str, str]:
     the person set for the server, or the node sets, is kept.
     """
     environment = {
-        key: value for key, value in _sanitized_parent_env().items() if key not in _UNSAFE_INHERITED_ENV
+        key: value for key, value in sanitized_parent_env().items() if key not in _UNSAFE_INHERITED_ENV
     }
     environment.update(env or {})
     home = _r_home_folder(environment)
