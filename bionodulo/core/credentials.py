@@ -804,9 +804,15 @@ _SINGLE_QUOTED = rf"(?:[^'\n]|{_QUOTE_BREAK})"
 # (bash -c "tool --password \"two words\"") or a request body in one
 # (curl -d "{\"password\": \"x\"}"), with more backslashes for each quoting
 # around it. The value ends at the same run of backslashes with the same quote:
-# a longer run is a quote inside it, a shorter one ends the text around it.
-_ESCAPED_QUOTE = r"""(?P<esc>\\+)(?P<quote>["'])"""
-_IN_QUOTES = r"""(?:[^\\"'\n]|\\+(?!["'\\])|(?P=esc)\\+["']|(?!(?P=quote))["'])"""
+# a longer run is a quote inside it, a shorter one ends the text around it, and
+# the other kind of quote is part of it ("it\'s"). A value that ends in neither
+# its closing quote nor the end of the line is none: the quote belongs to a
+# search pattern (grep 'password=\"' conf), and what follows is another text.
+# Five quotings inside each other are 31 backslashes; without a limit a text of
+# ever longer runs, none with a partner, would be read again from each of them.
+_ESCAPED_QUOTE = r"""(?P<esc>\\{1,31})(?P<quote>["'])"""
+_IN_QUOTES = r"""(?:[^\\"'\n]|\\+(?!["'\\])|(?P=esc)\\+(?P=quote)|\\*(?!(?P=quote))["'])"""
+_QUOTES_END = r"(?=(?P=esc)(?P=quote)|\n|\Z)"
 # What stands where a credential would and is none as a whole: a shell or
 # batch variable, a command substitution, a template's placeholder (Python,
 # Jinja, printf) or a word in angle brackets. It is no password and says how
@@ -839,7 +845,7 @@ _KEYWORD_VALUE_RE = re.compile(
       | {_ASSIGNED_NAME}
     )
     (?:
-        {_ESCAPED_QUOTE}(?P<escaped>{_IN_QUOTES}+)
+        {_ESCAPED_QUOTE}(?P<escaped>{_IN_QUOTES}+){_QUOTES_END}
       | (?P<value>
             "(?={_DOUBLE_QUOTED}*?[A-Za-z0-9]){_DOUBLE_QUOTED}+
           | '(?:(?=[^'\n]*?[A-Za-z0-9])|(?=[^'\n]*{_QUOTE_BREAK})){_SINGLE_QUOTED}+
@@ -1001,7 +1007,7 @@ _CURL_USER_RE = re.compile(
     rf"""\s(?:(?:{_CURL_SHORT_USER}(?:=|{_GAP}*)|{_CURL_LONG_USER}(?:=|{_GAP}+))"""
     rf"""(?:"(?:[^:"\\\n]|\\.){_USER_NAME}(?P<double>{_DOUBLE_QUOTED}+)"""
     rf"""|'(?:[^:'\n]|{_QUOTE_BREAK}){_USER_NAME}(?P<single>{_SINGLE_QUOTED}+)"""
-    rf"""|{_ESCAPED_QUOTE}(?:(?!:){_IN_QUOTES}){_USER_NAME}(?P<escaped>{_IN_QUOTES}+)"""
+    rf"""|{_ESCAPED_QUOTE}(?:(?!:){_IN_QUOTES}){_USER_NAME}(?P<escaped>{_IN_QUOTES}+){_QUOTES_END}"""
     rf"""|[^\s:"']*:(?P<bare>{_SHELL_WORD}))"""
     # The flag quoted together with its value as one word ('-ualice:two words').
     rf"""|'(?:{_CURL_SHORT_USER}|{_CURL_LONG_USER}=)(?:[^:'\n]|{_QUOTE_BREAK}){_USER_NAME}(?P<quoted>{_SINGLE_QUOTED}+))"""
@@ -1014,9 +1020,10 @@ _SSHPASS_RE = re.compile(
     rf"""(?:(?:\s|\\\r?\n)+(?:-p{_GAP}*"""
     rf"""(?:"(?P<double>{_DOUBLE_QUOTED}+)|'(?P<single>{_SINGLE_QUOTED}+)"""
     # Where quotes without a backslash follow in the word, they pair up as the shell pairs them.
-    rf"""|(?!(?:[^\s"'\\]|\\.)*(?:"{_DOUBLE_QUOTED}*"|'[^'\n]*')){_ESCAPED_QUOTE}(?P<escaped>{_IN_QUOTES}+"""
-    rf"""(?P<tail>(?P=esc)(?P=quote){_SHELL_WORD}|(?!(?P=esc)(?P=quote)){_SHELL_WORD})?)|(?P<bare>{_SHELL_WORD}))"""
-    rf"""|'-p(?P<quoted>{_SINGLE_QUOTED}+)))?"""
+    rf"""|(?!(?:[^\s"'\\]|\\.)*(?:"{_DOUBLE_QUOTED}*"|'[^'\n]*')){_ESCAPED_QUOTE}"""
+    # A quote without one behind the closing quote ends the text around the word.
+    rf"""(?P<escaped>{_IN_QUOTES}++(?:(?P<tail>(?P=esc)(?P=quote)(?:[^\s"'\\]|\\.)+)|{_QUOTES_END}))"""
+    rf"""|(?P<bare>{_SHELL_WORD}))|'-p(?P<quoted>{_SINGLE_QUOTED}+)))?"""
 )
 _PASSWORD_GROUPS = ("double", "single", "escaped", "bare", "quoted")
 # scheme://, optional user info, host and path, optional query string. The

@@ -17,9 +17,12 @@ const DOUBLE_QUOTED = String.raw`(?:[^"\\\n]|\\[^\n])`;
 const QUOTE_BREAK = String.raw`'(?:\\[^\n]|"${DOUBLE_QUOTED}*")+'`;
 const SINGLE_QUOTED = String.raw`(?:[^'\n]|${QUOTE_BREAK})`;
 // Quotes behind backslashes, as inside a double-quoted script. The value ends at the same run of them with the same
-// quote: a longer run is a quote inside it, a shorter one ends the text around it.
-const ESCAPED_QUOTE = String.raw`(?<esc>\\+)(?<quote>["'])`;
-const IN_QUOTES = String.raw`(?:[^\\"'\n]|\\+(?!["'\\])|\k<esc>\\+["']|(?!\k<quote>)["'])`;
+// quote: a longer run is a quote inside it, a shorter one ends the text around it, the other kind is part of it. What
+// ends in neither its closing quote nor the end of the line is no value (grep 'password=\"' conf). Five quotings inside
+// each other are 31 backslashes; the limit keeps a text of ever longer runs from being read again from each of them.
+const ESCAPED_QUOTE = String.raw`(?<esc>\\{1,31})(?<quote>["'])`;
+const IN_QUOTES = String.raw`(?:[^\\"'\n]|\\+(?!["'\\])|\k<esc>\\+\k<quote>|\\*(?!\k<quote>)["'])`;
+const QUOTES_END = String.raw`(?=\k<esc>\k<quote>|\n|$)`;
 // A variable, a command substitution or a placeholder where a credential would be: none itself.
 const REFERENCE = String.raw`(?:\$[A-Za-z0-9_]+|\$\{[^{}\n]*\}|\$\([^()\n]*\)|\{\{?[^{}\n]*\}?\}|<[^<>\n]*>`
   + String.raw`|%[A-Za-z0-9_]+%|%[-0-9.]*[A-Za-z])`;
@@ -42,7 +45,7 @@ const VALUE = String.raw`"(?=${DOUBLE_QUOTED}*?[A-Za-z0-9])${DOUBLE_QUOTED}+`
 const SECRET_SHAPE = new RegExp(SECRET_SHAPE_PATTERN, 'g');
 const BASIC_AUTHORIZATION = /(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+/gi;
 const BEARER_AUTHORIZATION = /(\bAuthorization\s*[:=]\s*["']?)bearer\s+[A-Za-z0-9._~+/=-]+/gi;
-const NAMED_VALUE = String.raw`(?:${ESCAPED_QUOTE}(?<escaped>${IN_QUOTES}+)|(?<value>${VALUE}))`;
+const NAMED_VALUE = String.raw`(?:${ESCAPED_QUOTE}(?<escaped>${IN_QUOTES}+)${QUOTES_END}|(?<value>${VALUE}))`;
 const NAMED_VALUES = [
   new RegExp(String.raw`${BEFORE}(?<name>${OPTION}(?:=|\s+(?!-))|${ASSIGNED})${NAMED_VALUE}`, 'gi'),
   new RegExp(String.raw`${BEFORE}(?<name>${CAMEL_CASE_OPTION}(?:=|\s+(?!-)))${NAMED_VALUE}`, 'g'),
@@ -77,14 +80,12 @@ const HEADER_VALUE = String.raw`(?:${REFERENCE}(?=[\s"'\\&;,.)\]}]|$)`
 const BARE_AUTHORIZATION = new RegExp(
   String.raw`${BEFORE_HEADER}(?<head>${AUTHORIZATION}(?:\\*["'])?\]?[ \t]*[:=][ \t]*)`
   + String.raw`(?<first>${HEADER_VALUE})(?:(?<gap>[ \t]+)(?:(?<second>${HEADER_VALUE})|(?=\\*["'])))?`, 'gi');
-const WORD_END = String.raw`[.,:;!?)\]}]*$`;
 // What stands there and is no credential: a reference, a word of a sentence, a status code, code, an address.
 const PLAIN_HEADER_WORDS = [
   new RegExp(String.raw`^${REFERENCE}[\\.,:;!?)\]}]*$`),
-  new RegExp(`^(?:[A-Z]?[a-z]+|[A-Z]+|[0-9]{1,3})${WORD_END}`),
+  /^(?:[A-Z]?[a-z]+|[A-Z]+|[0-9]{1,3})[.,:;!?)\]}]*$/,
   /^[a-z_]+(?:\.[a-z_]+)+\[?$|\(|:\/\//,
 ];
-const TRAILING_PUNCTUATION = new RegExp(WORD_END);
 // The names of the cookies and the attributes of Set-Cookie stay, and so does a sentence after "Cookie:".
 const COOKIE_NAME = String.raw`[^\s=;,:"'\\]+`;
 const COOKIE_VALUE = String.raw`="?(?:${REFERENCE}(?=[\s;"'\\]|$)|[^\s;"'\\]*)`;
@@ -107,15 +108,16 @@ const USER_NAME = '{0,1000}:';
 const CURL_USER = new RegExp(
   String.raw`\s(?:(?:${CURL_SHORT_USER}(?:=|${GAP}*)|${CURL_LONG_USER}(?:=|${GAP}+))`
   + String.raw`(?:"(?:[^:"\\\n]|\\[^\n])${USER_NAME}(${DOUBLE_QUOTED}+)|'(?:[^:'\n]|${QUOTE_BREAK})${USER_NAME}(${SINGLE_QUOTED}+)`
-  + String.raw`|${ESCAPED_QUOTE}(?:(?!:)${IN_QUOTES})${USER_NAME}(?<escaped>${IN_QUOTES}+)|[^\s:"']*:(${SHELL_WORD}))`
+  + String.raw`|${ESCAPED_QUOTE}(?:(?!:)${IN_QUOTES})${USER_NAME}(?<escaped>${IN_QUOTES}+)${QUOTES_END}|[^\s:"']*:(${SHELL_WORD}))`
   + String.raw`|'(?:${CURL_SHORT_USER}|${CURL_LONG_USER}=)(?:[^:'\n]|${QUOTE_BREAK})${USER_NAME}(${SINGLE_QUOTED}+))`, 'y');
 // Where quotes without a backslash follow in the word, they pair up as the shell pairs them. A word that goes on behind
-// the escaped quotes (tail) is masked with them.
+// the escaped quotes (tail) is masked with them. What the quotes hold is read once (the look-ahead), never a part of it.
 const SSHPASS = new RegExp(
   String.raw`\bsshpass(?:(?:\s|\\\r?\n)+-(?:[fdP]${GAP}*\S+|[ehvV]\S*))*`
   + String.raw`(?:(?:\s|\\\r?\n)+(?:-p${GAP}*(?:"(${DOUBLE_QUOTED}+)|'(${SINGLE_QUOTED}+)`
-  + String.raw`|(?!(?:[^\s"'\\]|\\[^\n])*(?:"${DOUBLE_QUOTED}*"|'[^'\n]*'))(?<opening>${ESCAPED_QUOTE})(?<escaped>${IN_QUOTES}+`
-  + String.raw`(?<tail>\k<opening>${SHELL_WORD}|(?!\k<opening>)${SHELL_WORD})?)|(${SHELL_WORD}))|'-p(${SINGLE_QUOTED}+)))?`,
+  + String.raw`|(?!(?:[^\s"'\\]|\\[^\n])*(?:"${DOUBLE_QUOTED}*"|'[^'\n]*'))(?<opening>${ESCAPED_QUOTE})`
+  + String.raw`(?<escaped>(?=(?<held>${IN_QUOTES}+))\k<held>(?:(?<tail>\k<opening>(?:[^\s"'\\]|\\[^\n])+)|${QUOTES_END}))`
+  + String.raw`|(${SHELL_WORD}))|'-p(${SINGLE_QUOTED}+)))?`,
   'g');
 // A quoted part of a command (also between \" inside a double-quoted script), or the separator that ends it.
 const COMMAND_PART = new RegExp(
@@ -256,7 +258,14 @@ function isHeaderCredential(word: string): boolean {
 
 /** The mask of a bare word, with the punctuation behind it. */
 function maskWord(word: string): string {
-  return REDACTED + (TRAILING_PUNCTUATION.exec(word)?.[0] ?? '');
+  return REDACTED + word.slice(lengthWithout(word, '.,:;!?)]}'));
+}
+
+/** The length of a text without the run of `marks` at its end; a search for /[marks]+$/ starts anew at each mark in it. */
+function lengthWithout(text: string, marks: string): number {
+  let end = text.length;
+  while (end > 0 && marks.includes(text[end - 1])) end -= 1;
+  return end;
 }
 
 function maskQuotedAuthorization({ head = '', value = '' }: Groups): string | undefined {
@@ -648,7 +657,7 @@ function partValue({ escaped, single, double, character }: Groups): string {
 function addPassword(text: string, script: string, word: Word, kept: number, offset: number, found: FoundPassword[]): void {
   const written = script.slice(word.start, word.end);
   if (!isCredential(wordValue(written).slice(kept))) return;
-  const end = offset + word.start + written.replace(/\0+$/, '').length;
+  const end = offset + word.start + lengthWithout(written, '\0');
   let seen = 0;
   let read = 0;
   for (const part of written.matchAll(WORD_PART)) {
@@ -668,7 +677,7 @@ function addPassword(text: string, script: string, word: Word, kept: number, off
           if (written[start] !== '\0') seen += 1;
           start += groups.double !== undefined && /^\\[$`"\\\n]/.test(written.slice(start, start + 2)) ? 2 : 1;
         }
-        const last = part.index + quote + quoted.replace(/\0+$/, '').length;
+        const last = part.index + quote + lengthWithout(quoted, '\0');
         closing = text.slice(offset + word.start + last, offset + word.start + part.index + part[0].length);
       }
       found.push({ start: offset + word.start + start, end, closing });

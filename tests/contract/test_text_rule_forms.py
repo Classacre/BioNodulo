@@ -45,6 +45,13 @@ IN_QUOTES = (
     r'bash -c "curl -u \"ada:SECRET\" https://x"',
     r'bash -c "curl --user=\"ada:SECRET\" https://x"',
     r'bash -c "sshpass -p \"SECRET\" ssh h"',
+    r"tool --password \"SECRET",
+    # An escaped quote without its partner takes nothing from what follows.
+    r"""grep 'password=\"' conf; API_KEY="SECRET" tool""",
+    "re.search('password: \\\"(.*)', s); api_key=\"SECRET\"",
+    r"""awk -F'password=\"' '{print $2}' conf; API_KEY="SECRET" tool""",
+    r"""cut -d'token: \"' x; curl --token "SECRET" y""",
+    r"""grep 'curl -u \"a:' f; API_KEY="SECRET" x""",
     # An authorization header with any scheme, or none.
     'curl -H "Authorization: Token SECRET" https://x',
     "curl -H 'Authorization: ApiKey SECRET' https://x",
@@ -123,6 +130,16 @@ WHOLE = {
     f"postgresql://ada:{WORD}@h1,postgresql://ada:bbbb2222@h2/reads": "postgresql://***@h1,postgresql://***@h2/reads",
     'bash -c "bash -c \\"curl -H \\\\\\"A: b; c\\\\\\" -u ada:aaaa1111 x\\""':
         'bash -c "bash -c \\"curl -H \\\\\\"A: b; c\\\\\\" -u ada:*** x\\""',
+    # The other kind of quote, escaped, is part of the value.
+    f'bash -c "tool --password \\"it\\\'s {WORD}\\" x"': 'bash -c "tool --password \\"***\\" x"',
+    f'bash -c "curl -u \\"ada:it\\\'s {WORD}\\" x"': 'bash -c "curl -u \\"ada:***\\" x"',
+    f'bash -c "sshpass -p \\"it\\\'s {WORD}\\" ssh h"': 'bash -c "sshpass -p \\"***\\" ssh h"',
+    # Behind an escaped quote without its partner the password is one word, and what follows is read on its own.
+    f"grep 'sshpass -p \\\"' f; grep \"x\\\"\" g; API_KEY=\"{WORDS}\"":
+        "grep 'sshpass -p ***' f; grep \"x\\\"\" g; API_KEY=\"***\"",
+    f'grep "sshpass -p \\"a b" f; API_KEY="{WORDS}" x': 'grep "sshpass -p *** b" f; API_KEY="***" x',
+    # A text cut off behind an escaped quote without its partner.
+    f"grep 'sshpass -p \\\"' f; API_KEY=\"{WORD}": "grep 'sshpass -p ***' f; API_KEY=\"***",
     f'bash -c "tool --password \\"$(get --token {WORD})\\""': 'bash -c "tool --password \\"***\\""',
 }
 STAY = (
