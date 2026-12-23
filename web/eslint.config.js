@@ -109,5 +109,17 @@ export default [
       ],
     },
   },
+  {
+    // The desktop shell grants the editor a fixed list of commands; one module
+    // speaks it, so nothing else can call a command the shell refuses.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/desktop/host.ts', 'src/desktop/host.test.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        { property: '__TAURI__', message: 'Talk to the desktop shell through src/desktop/host.ts.' },
+      ],
+    },
+  },
   prettier,
 ];

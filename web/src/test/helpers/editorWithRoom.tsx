@@ -1,6 +1,5 @@
 import { useCallback, useRef } from 'react';
 import CollabLayer from '../../collab/CollabLayer';
-import { useDeepLinkJoin } from '../../hooks/collab/useDeepLinkJoin';
 import { useOwnedWorkflowHistory } from '../../hooks/workflow/useOwnedWorkflowHistory';
 import { useWorkflow } from '../../hooks/workflow/useWorkflow';
 import { collabRoom } from '../../state/collabSession';
@@ -17,7 +16,6 @@ export function EditorWithRoom({ api }: { api: { current: Editor | null } }) {
   const editor = useWorkflow();
   const latest = useRef(editor);
   latest.current = editor;
-  useDeepLinkJoin();
   const history = useOwnedWorkflowHistory({
     owner: 'owner', documentId: editor.activeWorkflow.id!, workflow: editor.activeWorkflow,
     getViewport: () => ({ x: 0, y: 0, scale: 1 }),

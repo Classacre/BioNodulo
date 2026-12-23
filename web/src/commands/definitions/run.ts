@@ -4,7 +4,7 @@ import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { getSetting } from '../../settings/store';
-import { isDesktopApp } from '../../utils/appUpdate';
+import { isDesktop } from '../../desktop/host';
 import { canSubmitRun, hasSteps, hostOnly, type CommandContext } from '../context';
 import type { Command } from '../registry';
 import { isNodeField, runWorkflowCommittingFields } from './runControl';
@@ -24,7 +24,7 @@ export const RUN_COMMANDS: Command[] = [
     // the key it always had keeps running there.
     defaultBinding: 'Mod+Enter',
     get altBindings() {
-      return isDesktopApp() ? ['Mod+R'] : undefined;
+      return isDesktop() ? ['Mod+R'] : undefined;
     },
     allowInInputs: isNodeField,
     // A held key must not submit a run per auto-repeat (cloud runs are billed).

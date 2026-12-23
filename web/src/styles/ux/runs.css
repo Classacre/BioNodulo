@@ -335,6 +335,10 @@
 .run-detail-folder-path {
   padding-top: 2px;
 }
+.run-detail-folder-actions {
+  display: inline-flex;
+  gap: 4px;
+}
 .run-detail-folder .btn,
 .run-detail-load-error .btn {
   display: inline-flex;

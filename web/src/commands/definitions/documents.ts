@@ -6,7 +6,7 @@
 
 import i18n from '../../i18n';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
-import { isDesktopApp } from '../../utils/appUpdate';
+import { isDesktop } from '../../desktop/host';
 import { getCommandContext, type CommandContext } from '../context';
 import type { PaletteProvider, PaletteRow } from '../paletteProviders';
 import type { Command } from '../registry';
@@ -52,7 +52,7 @@ export const DOCUMENT_COMMANDS: Command[] = [
     descriptionKey: 'commandPalette.commands.tabs.reopenClosedDescription',
     group: COMMAND_GROUPS.Workflow,
     get defaultBinding() {
-      return isDesktopApp() ? 'Mod+Shift+T' : undefined;
+      return isDesktop() ? 'Mod+Shift+T' : undefined;
     },
     allowRepeat: false,
     enabled: ctx => ctx.services.closedTabs().length > 0,

@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBootSequence, type BootSequenceInput } from './useBootSequence';
 
 const mocks = vi.hoisted(() => ({
-  bootProgress: vi.fn(), bootDone: vi.fn(), offerUpdateOnStartup: vi.fn(async () => ({ available: false })),
+  bootProgress: vi.fn(), bootDone: vi.fn(), desktop: { value: false }, stopDesktop: vi.fn(), startDesktopSession: vi.fn(),
   refreshHostStatus: vi.fn(async () => undefined), connectEvents: vi.fn(), closeEvents: vi.fn(), queueBootstrap: vi.fn(),
   workflowMessages: vi.fn(),
 }));
 vi.mock('../state/bootLoader', () => ({ bootProgress: mocks.bootProgress, bootDone: mocks.bootDone }));
-vi.mock('../utils/appUpdate', () => ({ offerUpdateOnStartup: mocks.offerUpdateOnStartup }));
+vi.mock('../desktop/host', () => ({ isDesktop: () => mocks.desktop.value }));
+vi.mock('../desktop/session', () => ({ startDesktopSession: mocks.startDesktopSession }));
 vi.mock('../features/issues/issuesStore', () => ({ refreshHostStatus: mocks.refreshHostStatus }));
 vi.mock('../api/events', () => ({ connectEvents: mocks.connectEvents, closeEvents: mocks.closeEvents }));
 vi.mock('../hooks/workflow/useWorkflowMessages', () => ({ useWorkflowMessages: mocks.workflowMessages }));
@@ -20,13 +21,11 @@ const input = (patch: Partial<BootSequenceInput> = {}): BootSequenceInput => ({
   settingsReady: false, catalogueLoaded: false, configResolved: false, editorMode: false, cloudRestored: false,
   hostFeaturesEnabled: false, authUserId: undefined, t, ...patch,
 });
-type Shell = { event?: { listen?: (event: string, handler: (event: { payload: { available: boolean; version?: string } }) => void) => Promise<() => void> } };
-const setShell = (shell: Shell | undefined) => { (window as unknown as { __TAURI__?: Shell }).__TAURI__ = shell; };
-
 beforeEach(() => {
-  for (const mock of Object.values(mocks)) mock.mockClear();
+  for (const mock of Object.values(mocks)) if (typeof mock === 'function') mock.mockClear();
+  mocks.startDesktopSession.mockImplementation(() => mocks.stopDesktop);
 });
-afterEach(() => setShell(undefined));
+afterEach(() => { mocks.desktop.value = false; });
 
 describe('the start of the editor', () => {
   it('moves the boot screen along and takes it away once, when settings and catalogue have settled', () => {
@@ -42,23 +41,23 @@ describe('the start of the editor', () => {
     expect(mocks.bootDone).toHaveBeenCalledOnce();
   });
 
-  it('offers a new desktop version when the shell says there is one, and stops listening when it goes', async () => {
-    let handler: ((event: { payload: { available: boolean; version?: string } }) => void) | undefined;
-    const stop = vi.fn();
-    setShell({ event: { listen: vi.fn(async (event, listener) => {
-      if (event !== 'app:update-available') return () => undefined;
-      handler = listener;
-      return stop;
-    }) } });
-    const { unmount } = renderHook(() => useBootSequence(input()));
-    await vi.waitFor(() => expect(handler).toBeDefined());
-
-    handler!({ payload: { available: false } });
-    expect(mocks.offerUpdateOnStartup).not.toHaveBeenCalled();
-    handler!({ payload: { available: true, version: '0.2.0' } });
-    expect(mocks.offerUpdateOnStartup).toHaveBeenCalledOnce();
+  it('starts the desktop app\'s part once in the desktop app, and stops it when it goes', async () => {
+    mocks.desktop.value = true;
+    const { rerender, unmount } = renderHook((props: BootSequenceInput) => useBootSequence(props), { initialProps: input() });
+    await vi.waitFor(() => expect(mocks.startDesktopSession).toHaveBeenCalledOnce());
+    expect(mocks.startDesktopSession).toHaveBeenCalledWith(t);
+    rerender(input({ settingsReady: true, authUserId: 'someone' }));
+    expect(mocks.startDesktopSession).toHaveBeenCalledOnce();
     unmount();
-    expect(stop).toHaveBeenCalledOnce();
+    expect(mocks.stopDesktop).toHaveBeenCalledOnce();
+  });
+
+  it('does not start the desktop\'s part when it goes before that part has loaded', async () => {
+    mocks.desktop.value = true;
+    const { unmount } = renderHook(() => useBootSequence(input()));
+    unmount();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.startDesktopSession).not.toHaveBeenCalled();
   });
 
   it('knows the open tabs once the configuration is in and, hosted, the cloud tabs are restored', () => {
@@ -72,9 +71,10 @@ describe('the start of the editor', () => {
     expect(result.current.openTabsKnown).toBe(true);
   });
 
-  it('asks nothing about updates outside the desktop shell', () => {
+  it('loads nothing of the desktop outside the desktop app', async () => {
     renderHook(() => useBootSequence(input()));
-    expect(mocks.offerUpdateOnStartup).not.toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.startDesktopSession).not.toHaveBeenCalled();
   });
 
   it('reads the host and connects to its run events only on a host of its own, again after a sign-in', () => {

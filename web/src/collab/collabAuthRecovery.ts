@@ -2,7 +2,7 @@ import { ApiError } from '../api/client';
 import type { CollabAuthAction } from '../state/collabSession';
 
 /**
- * The host rejected the sign-in token itself (401): the person signs in again
+ * The app's own backend rejected the sign-in token itself (401): the person signs in again
  * and the action is retried. A refusal for this identity (403: not the owner,
  * removed from the room, an invite that no longer works) is the host's answer.
  * A new identity would only sidestep it, so the token is kept and the reason

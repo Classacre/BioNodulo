@@ -6,11 +6,17 @@
 //
 // A create or a join by someone who is not signed in waits in authPending and
 // runs when they are. A room that cannot be opened returns to idle.
+//
+// A room on another machine, behind its tunnel, has a sign-in of its own: the
+// person gives a name, its host issues a guest token, and that token goes with
+// the join (CollabLinkTarget.host). Their sign-in in this browser is neither
+// used nor touched.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { clearToken } from '../../auth/authStorage';
+import { setCollabHost, type CollabHost } from '../../api/remoteBase';
+import { clearToken, type AuthSession } from '../../auth/authStorage';
 import { cloudInviteSessionAtom, storedGuestName } from '../../auth/inviteSession';
 import { promptDialog, toast } from '../../components/ui';
 import { useAuth } from '../../hooks/collab/useAuth';
@@ -36,7 +42,7 @@ export type CollabSessionEvent =
   /** The person closed the sign-in dialog without signing in. */
   | { type: 'authCancelled' }
   /** A signed-in create or join is under way. */
-  | { type: 'started' }
+  | { type: 'started'; host?: CollabHost }
   /** The room is open. */
   | ({ type: 'opened' } & OpenedRoom)
   /** A join that could not open its workflow was given up; a session that was open stays open. */
@@ -46,19 +52,34 @@ export type CollabSessionEvent =
   /** `endedByHost`: the host of the room ended the session. */
   | { type: 'left'; endedByHost?: boolean };
 
+/** The host on another machine an action is for; null for the app's own backend. */
+function hostOf(action: CollabAuthAction): CollabHost | null {
+  return (action.type === 'join' && action.target.host) || null;
+}
+
 export function collabSessionReducer(state: CollabSessionState, event: CollabSessionEvent): CollabSessionState {
   switch (event.type) {
-    case 'authRequired':
-      return { ...state, status: 'authPending', pending: event.action, endedByHost: undefined };
+    case 'authRequired': {
+      const host = hostOf(event.action);
+      // Asked for a name at another host, a person who is in a session stays in it.
+      if (host && state.status === 'active') return { ...state, pending: event.action };
+      return { ...state, status: 'authPending', host, pending: event.action, endedByHost: undefined };
+    }
     case 'authCancelled':
+      if (state.status === 'active') return { ...state, pending: null };
       return state.status === 'authPending' ? IDLE_COLLAB_SESSION : state;
     case 'started':
       return state.status === 'active'
         ? { ...state, pending: null }
-        : { ...state, status: 'joining', pending: null, endedByHost: undefined };
+        : { ...state, status: 'joining', host: event.host ?? null, pending: null, endedByHost: undefined };
     case 'opened': {
       const { type: _type, ...opened } = event;
-      return { ...state, ...opened, status: 'active', pending: null };
+      const host = opened.host ?? null;
+      // A session is with one backend: what is known of the rooms at another one goes with them.
+      const kept = state.host || host ? IDLE_COLLAB_SESSION : state;
+      // A link followed while this room was being opened still asks for a name at its host.
+      const pending = state.pending && hostOf(state.pending) ? state.pending : null;
+      return { ...kept, ...opened, host, status: 'active', pending };
     }
     case 'cancelled':
     case 'failed':
@@ -71,7 +92,12 @@ export function collabSessionReducer(state: CollabSessionState, event: CollabSes
 
 function dispatch(event: CollabSessionEvent): void {
   const store = getDefaultStore();
-  store.set(collabSessionAtom, collabSessionReducer(store.get(collabSessionAtom), event));
+  const next = collabSessionReducer(store.get(collabSessionAtom), event);
+  // Another machine's host is where the open room's requests go, and only
+  // while it is open: a join that is under way or came to nothing changes
+  // nothing about where they go.
+  setCollabHost(next.status === 'active' ? next.host : null);
+  store.set(collabSessionAtom, next);
 }
 
 export interface CollabSessionApi {
@@ -84,6 +110,8 @@ export interface CollabSessionApi {
     cloud: boolean;
     onLogin: (name: string) => void;
     onLoginWithAccount?: () => void;
+    /** The room on another machine the name is asked for, and what the sign-in there resumes. */
+    room?: { target: CollabLinkTarget; name: string; onGuest: (target: CollabLinkTarget, guest: AuthSession) => void };
     onClose: () => void;
   };
 }
@@ -112,7 +140,10 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
   // is no guest sign-in to do.
   const {
     authUser, authReady, showAuthDialog, setShowAuthDialog, handleAuthLogin, handleAuthClose,
-  } = useAuth({ collabEnabled: session.status !== 'idle', settingsReady, accountIdentity: editorMode });
+  } = useAuth({
+    // The app's own backend is asked who this person is only for a session on it.
+    collabEnabled: session.status !== 'idle' && !session.host, settingsReady, accountIdentity: editorMode,
+  });
   const setAuthUser = useSetAtom(authUserAtom);
   const setRequestedWorkflowId = useSetAtom(requestedWorkflowIdAtom);
   const setInviteSession = useSetAtom(cloudInviteSessionAtom);
@@ -122,7 +153,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
 
   const requireAuth = useCallback((action: CollabAuthAction) => {
     dispatch({ type: 'authRequired', action });
-    setShowAuthDialog(true);
+    if (!hostOf(action)) setShowAuthDialog(true);
   }, [setShowAuthDialog]);
 
   const create = useCallback(async () => {
@@ -160,6 +191,11 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
       toast.error(tr('collab.appInvalidLinkTitle'), { message: tr('collab.appInvalidLinkMessage') });
       return;
     }
+    const { host: roomHost } = joinTarget;
+    if (roomHost && !roomHost.guest) {
+      requireAuth({ type: 'join', target: joinTarget });
+      return;
+    }
     // Until the room's workflow is on screen no room is open. A join that
     // does not get there leaves the session and the tabs as they were: the
     // workflow it asked for is no longer waited for (it was already, when
@@ -169,17 +205,21 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     const giveUp = () => setRequestedWorkflowId(requestedBefore === roomWorkflowId ? null : requestedBefore);
 
     setRequestedWorkflowId(joinTarget.workflowId);
-    if (!latest.current.authUser) {
+    if (!roomHost && !latest.current.authUser) {
       requireAuth({ type: 'join', target: joinTarget });
       return;
     }
-    dispatch({ type: 'started' });
+    dispatch({ type: 'started', host: roomHost });
     try {
       const opened = await via.join(joinTarget, host, tr);
       if (!opened) giveUp();
+      // The session goes to another machine: the rooms this person hosts end, as when they leave.
+      if (opened?.host) via.leave(host, { endedByHost: false });
       dispatch(opened ? { type: 'opened', ...opened } : { type: 'cancelled' });
     } catch (err) {
-      if (recoverAndReprompt(err, { clearToken, setAuthUser, requestCollabAuth: requireAuth, action: { type: 'join', target: joinTarget } })) return;
+      // What another machine's host refuses is its own guest token, which is
+      // dropped with this join. It says nothing about the sign-in here.
+      if (!roomHost && recoverAndReprompt(err, { clearToken, setAuthUser, requestCollabAuth: requireAuth, action: { type: 'join', target: joinTarget } })) return;
       giveUp();
       dispatch({ type: 'failed' });
       toast.error(tr('collab.appJoinError'), { message: collabErrorMessage(err) });
@@ -210,13 +250,22 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     }
   }, [requests, create, join, leave]);
 
-  // The action that waited for sign-in.
+  // The action that waited for sign-in. One for another machine's host waits
+  // for the name given to that host (below), whoever is signed in here.
   useEffect(() => {
     if (session.status !== 'authPending' || !session.pending || !authReady || !authUser) return;
     const action = session.pending;
+    if (hostOf(action)) return;
     if (action.type === 'create') void create();
     else void join(action.target);
   }, [authReady, authUser, create, join, session.pending, session.status]);
+
+  const joinAsGuest = useCallback((target: CollabLinkTarget, guest: AuthSession) => {
+    // The dialog was closed, or another link was followed, while the host answered.
+    const { pending } = getDefaultStore().get(collabSessionAtom);
+    if (!target.host || pending?.type !== 'join' || pending.target !== target) return;
+    void join({ ...target, host: { ...target.host, guest } });
+  }, [join]);
 
   // A collaboration link the page was opened with joins by itself, once. On
   // the app's own backend that is the ordinary join. The hosted editor redeems
@@ -289,11 +338,14 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     handleAuthClose();
   }, [handleAuthClose]);
 
+  const { pending } = session;
+  const guestRoom = pending?.type === 'join' && pending.target.host ? pending.target : null;
+
   return {
     session,
     ready: settingsReady && authReady,
     authDialog: {
-      open: showAuthDialog || invitePrompt,
+      open: showAuthDialog || invitePrompt || Boolean(guestRoom),
       cloud: invitePrompt || editorMode,
       onLogin: invitePrompt
         ? name => { setInvitePrompt(false); void redeemInvite(name); }
@@ -303,6 +355,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
         accountSignIn();
         inviteSignInPending.current = true;
       }),
+      room: guestRoom ? { target: guestRoom, name: authUser?.name ?? '', onGuest: joinAsGuest } : undefined,
       onClose: invitePrompt ? () => setInvitePrompt(false) : closeAuthDialog,
     },
   };

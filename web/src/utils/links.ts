@@ -4,6 +4,7 @@
  */
 import { getMcpRuntime } from '../mcp/runtime';
 import { toast } from '../components/ui';
+import { isDesktop, openExternal as openInSystemBrowser } from '../desktop/host';
 import i18n from '../i18n';
 export const DOCS_URL = 'https://docs.bionodulo.com';
 /** The newcomer's guide on the docs site. */
@@ -12,11 +13,20 @@ export const DOCS_GETTING_STARTED_PATH = '/getting-started/introduction';
 export const RELEASE_NOTES_URL = 'https://bionodulo.com/changelog';
 export const REPORT_ISSUE_URL = 'https://github.com/Classacre/BioNodulo/issues/new';
 
-// Inside an MCP host the page cannot open windows itself; the host opens the link.
+const openTab = (url: string) => window.open(url, '_blank', 'noopener,noreferrer');
+
+// Inside an MCP host the page cannot open windows itself; the host opens the
+// link. The desktop app opens it in the system browser; where the shell does
+// not answer this page, a new window is the next best thing: the shell sends
+// an http or https one to the system browser too.
 function openInBrowser(url: string, failedTitle: () => string): void {
   const runtime = getMcpRuntime();
   if (runtime) void runtime.openLink(url).catch(error => toast.error(failedTitle(), { message: String(error) }));
-  else window.open(url, '_blank', 'noopener,noreferrer');
+  else if (isDesktop()) {
+    openInSystemBrowser(url)
+      .then(opened => { if (!opened) toast.error(failedTitle()); })
+      .catch(() => openTab(url));
+  } else openTab(url);
 }
 
 /** Open a page of another site in the browser. */

@@ -23,7 +23,7 @@ describe('resolveTunnelBase', () => {
     apiPost.mockResolvedValueOnce({ public_url: URL2, provider: 'cloudflare' });
 
     await expect(resolveTunnelBase(null)).resolves.toBe(URL2);
-    expect(apiPost).toHaveBeenCalledWith('/api/collab/tunnel');
+    expect(apiPost).toHaveBeenCalledWith('/api/collab/tunnel', undefined, { collabHost: null });
   });
 
   it('gives null when no tunnel can be had', async () => {
@@ -51,7 +51,7 @@ describe('resolveTunnelBase', () => {
     const second = await resolveTunnelBase(null);
 
     expect(apiPost).toHaveBeenCalledTimes(1);
-    expect(apiPost).toHaveBeenCalledWith('/api/collab/tunnel');
+    expect(apiPost).toHaveBeenCalledWith('/api/collab/tunnel', undefined, { collabHost: null });
     expect(second).toBe(URL2);
     const link = invite(second!, 'invite-2');
     expect(link).toContain(encodeURIComponent(URL2));

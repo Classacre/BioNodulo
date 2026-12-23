@@ -3,7 +3,7 @@ import { COMMAND_GROUPS, openCommandPalette } from '../../state/commandPalette';
 import { alertDialog } from '../../state/dialogs';
 import { toast } from '../../state/notifications';
 import { suggestWorkflowName } from '../../utils/workflowNaming';
-import { isDesktopApp } from '../../utils/appUpdate';
+import { isDesktop } from '../../desktop/host';
 import { buildShareUrl } from '../../utils/workflowShare';
 import type { Command } from '../registry';
 import { SNIPPET_PROVIDER_ID } from '../snippetPaletteProvider';
@@ -149,7 +149,7 @@ export const WORKFLOW_COMMANDS: Command[] = [
     titleKey: 'commandPalette.commands.workflow.closeTab',
     group: COMMAND_GROUPS.Workflow,
     get defaultBinding() {
-      return isDesktopApp() ? 'Mod+W' : undefined;
+      return isDesktop() ? 'Mod+W' : undefined;
     },
     allowRepeat: false,
     run: ctx => ctx.services.closeActiveWorkflow(),

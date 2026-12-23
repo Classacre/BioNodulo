@@ -5,6 +5,7 @@ import Dialog from '../ui/Dialog';
 import { SETTINGS_SECTIONS, settingMatches, settingRows, type SettingRow, type SettingsSectionId } from '../../settings/schema';
 import SettingControl from '../../settings/SettingControl';
 import { CUSTOM_ROWS, type CollabRowProps } from '../../settings/customRows';
+import { isDesktop } from '../../desktop/host';
 import { useSettingsEditorMode } from '../../settings/store';
 import { collabConnectionAtom, requestCollab, useCollabShare } from '../../state/collabSession';
 import '../../i18n/locales/en-surfaces/settings';
@@ -36,7 +37,7 @@ export default function SettingsPanel({ onClose, workflowId = '' }: SettingsPane
   const hasShareLink = Boolean(share.shareLink);
 
   const rows = useMemo(
-    () => settingRows({ editorMode, collabActive, hasShareLink }),
+    () => settingRows({ editorMode, collabActive, hasShareLink, desktop: isDesktop() }),
     [editorMode, collabActive, hasShareLink],
   );
   const sections = SETTINGS_SECTIONS.filter(section => rows.some(row => row.section === section.id));

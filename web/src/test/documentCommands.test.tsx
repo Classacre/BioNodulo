@@ -12,9 +12,9 @@ import { installTestCommands, type TestCommands } from './helpers/commands';
 import '../i18n';
 
 const desktop = vi.hoisted(() => ({ value: false }));
-vi.mock('../utils/appUpdate', async importOriginal => ({
-  ...(await importOriginal<typeof import('../utils/appUpdate')>()),
-  isDesktopApp: () => desktop.value,
+vi.mock('../desktop/host', async importOriginal => ({
+  ...(await importOriginal<typeof import('../desktop/host')>()),
+  isDesktop: () => desktop.value,
 }));
 
 function press(init: KeyboardEventInit, target: EventTarget = document.body): KeyboardEvent {

@@ -1,34 +1,25 @@
 // Suggest the cloud to Windows users running locally -- once, dismissibly.
 //
-// Local execution is the default on Windows: the installer enables WSL2 while
-// elevated, and workflows run in a private Linux distribution on the user's own
-// machine. That is the right default (no credits, no upload, works offline),
-// but the cloud is genuinely better for large jobs, and a laptop running a
-// multi-hour alignment is a bad experience nobody warned them about.
+// Once it is set up, workflows run in a private Linux distribution (WSL2) on the
+// user's own machine; the installer asks before it switches WSL2 on. That is the
+// right default (no credits, no upload, works offline), but the cloud is
+// genuinely better for large jobs, and a laptop running a multi-hour alignment
+// is a bad experience nobody warned them about.
 //
 // So: a suggestion, not a gate. Shown at most once, and never again after it is
 // dismissed or acted on.
 
 import i18n from '../i18n';
+import { getLocalExecutionStatus, isDesktop, type LocalExecutionStatus } from '../desktop/host';
 import { notify } from '../state/notifications';
 
 const STORAGE_KEY = 'bionodulo.cloudSuggestion.dismissed';
 
-interface LocalExecutionStatus {
-  requiresWsl?: boolean;
-  enabled?: boolean;
-  state?: string;
-}
-
 /** Read the desktop shell's view of local execution, if we are in it. */
 async function localExecutionStatus(): Promise<LocalExecutionStatus | null> {
-  const tauri = (window as unknown as {
-    __TAURI__?: { core?: { invoke?: (cmd: string) => Promise<unknown> } };
-  }).__TAURI__;
-  const invoke = tauri?.core?.invoke;
-  if (!invoke) return null; // Browser or cloud editor: nothing to suggest.
+  if (!isDesktop()) return null; // Browser or cloud editor: nothing to suggest.
   try {
-    return (await invoke('get_local_execution_status')) as LocalExecutionStatus;
+    return await getLocalExecutionStatus();
   } catch {
     return null;
   }

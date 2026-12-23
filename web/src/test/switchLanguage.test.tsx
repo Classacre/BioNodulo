@@ -15,7 +15,7 @@ import { CUSTOM_ROWS } from '../settings/customRows';
 import { settingRows } from '../settings/schema';
 
 function languageRow() {
-  const row = settingRows({ editorMode: false, collabActive: false, hasShareLink: false })
+  const row = settingRows({ editorMode: false, collabActive: false, hasShareLink: false, desktop: false })
     .find(candidate => candidate.key === 'appearance.language');
   if (!row || row.type !== 'custom') throw new Error('the language row is missing');
   const Row = CUSTOM_ROWS[row.row];
