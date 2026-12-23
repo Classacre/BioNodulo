@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createRef, type RefObject } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import { getDefaultStore } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import QuickAdd from '../components/canvas/QuickAdd';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
@@ -12,6 +12,7 @@ import { executeCommand } from '../commands/registry';
 import {
   closeQuickAdd, isEmptyCanvasTarget, openQuickAdd, quickAddAtom, quickAddPosition, type QuickAddState,
 } from '../features/canvasInput/quickAdd';
+import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import { toggleNodeBookmark, bookmarkedNodeIds } from '../state/nodeBookmarks';
 import type { NodeMetadata, ObjectInfo, WorkflowNode } from '../types';
 import { installTestCommands, type TestCommands } from './helpers/commands';
@@ -44,6 +45,9 @@ function mount(onAdd = vi.fn(), hostRef: RefObject<HTMLElement | null> = { curre
   render(<ReactFlowProvider><QuickAdd objectInfo={objectInfo} hostRef={hostRef} onAdd={onAdd} /></ReactFlowProvider>);
   return onAdd;
 }
+
+// Quick Add's search loads on first use.
+beforeAll(() => loadNodeSearches());
 
 beforeEach(() => {
   localStorage.removeItem('bionodulo.recentNodes');

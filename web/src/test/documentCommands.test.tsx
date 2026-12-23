@@ -1,10 +1,11 @@
 import { act, render, screen } from '@testing-library/react';
 import i18n from 'i18next';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { getCommandContext } from '../commands/context';
 import { RECENTLY_CLOSED_PROVIDER } from '../commands/definitions/documents';
 import { commandTitle, getCommand } from '../commands/registry';
 import { CommandPaletteHost } from '../components/ui/CommandPalette';
+import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import type { ClosedTab } from '../features/workflow/closedTabs';
 import { closeCommandPalette, openCommandPalette } from '../state/commandPalette';
 import { getKeybindingsSnapshot } from '../state/keybindings';
@@ -29,6 +30,9 @@ const REOPEN = { key: 'T', code: 'KeyT', ctrlKey: true, shiftKey: true };
 function closed(id: string, name: string, closedAt: number): ClosedTab {
   return { key: `${id}:${closedAt}`, id, name, index: 0, viewport: null, closedAt };
 }
+
+// The palette's body loads on first use.
+beforeAll(() => loadNodeSearches());
 
 let commands: TestCommands | undefined;
 afterEach(() => {

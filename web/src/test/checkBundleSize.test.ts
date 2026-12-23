@@ -98,6 +98,10 @@ describe('check-bundle-size', () => {
       .toEqual(['WorkspaceFilePicker has no chunk of its own: something on the start-up path imports it statically']);
     expect(lazyChunkProblems([...graph, ...chunks], [...graph, 'NodeLogsPopover-BBBBBBBB.js']))
       .toEqual(['NodeLogsPopover-BBBBBBBB.js is loaded at start-up; it must be loaded on first use']);
+    expect(lazyChunkProblems([...graph, ...chunks.filter(file => !file.startsWith('nodeSearches-'))], graph))
+      .toEqual(['nodeSearches has no chunk of its own: something on the start-up path imports it statically']);
+    expect(lazyChunkProblems([...graph, ...chunks], [...graph, 'nodeSearches-BBBBBBBB.js']))
+      .toEqual(['nodeSearches-BBBBBBBB.js is loaded at start-up; it must be loaded on first use']);
     expect(lazyChunkProblems(graph, graph)).toHaveLength(LAZY_CHUNKS.length);
   });
 
