@@ -244,6 +244,24 @@ def _named_pixi_environment(node_class: Any | None) -> str | None:
     return name
 
 
+def node_environment_identity(node: Any, registry: Any | None = None) -> dict[str, Any] | None:
+    """What one step takes from its workflow's environment, or ``None`` for a step that needs no package.
+
+    Its own packages with their pins, and the environment of the workflow
+    that holds them (a named Pixi environment, or ``default``). Another step
+    of the workflow does not change it, unlike the environment id. Raises
+    ``ValueError`` for an invalid named environment, as the workflow's plan
+    does.
+    """
+    packages, node_class = node_packages(node, registry)
+    if not packages:
+        return None
+    return {
+        "name": _named_pixi_environment(node_class) or "default",
+        "packages": {package: _constraint_identity(package) for package in sorted(packages)},
+    }
+
+
 def workflow_to_environment_plan(
     workflow: dict[str, Any],
     registry: Any | None = None,

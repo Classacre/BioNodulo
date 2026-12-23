@@ -22,6 +22,7 @@ from bionodulo.execution.engine.env_prefix import (
     env_prefix_for_node,
     missing_environment_reason,
     resolve_workflow_env,
+    result_cache_key,
 )
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.execution.engine.control_flow import (
@@ -318,7 +319,8 @@ async def preview_run(
 
     Under isolation ``always`` a step whose packages belong in an
     environment that is not installed carries ``environment_missing``: the
-    run stops it when it starts a tool, at any level.
+    run stops it when it starts a tool, at any level. A step whose result the
+    run would replay from the cache does not carry it.
     """
     options = options or {}
     force_nodes = force_nodes or set()
@@ -452,17 +454,6 @@ async def preview_run(
                     )
                 )
                 continue
-            # The run refuses the step only at the moment it starts a command
-            # (ExecutionContext.run_command, which asks by node type): a step
-            # that works in the app's own Python is not stopped, so this is a
-            # condition, not a verdict.
-            refusal = (
-                None
-                if requirements["env_prefix"]
-                else missing_environment_reason(registry, {"type": node_type}, plan.workflow_env)
-            )
-            if refusal is not None:
-                requirements["environment_missing"] = f"The run stops this step if it starts a tool. {refusal}"
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
             resolved_params = auto_scale_threads(with_defaults(node, resolved_inputs, node_class, workflow_parameters))
             upstream_keys: dict[str, str | None] = {}
@@ -483,9 +474,9 @@ async def preview_run(
                 or cache_policy(node_class) == "always_run"
             )
             cache_key = None
-            cache_hit = False
+            stored = None
             if not forced_node:
-                cache_key = await asyncio.to_thread(
+                key = await asyncio.to_thread(
                     node_cache_key,
                     executor,
                     node_type=node_type,
@@ -494,8 +485,21 @@ async def preview_run(
                     inputs=resolved_inputs,
                     upstream_keys=upstream_keys,
                 )
-                cache_hit = cache_key is not None and executor.cache.is_hit(cache_key)
+                cache_key, stored = result_cache_key(executor, node, key, plan.workflow_env)
+            cache_hit = stored is not None
             node_cache_keys[node_id] = cache_key
+
+            # The run refuses the step only at the moment it starts a command
+            # (ExecutionContext.run_command, which asks by node type): a step
+            # that is replayed from the cache or works in the app's own Python
+            # is not stopped, so this is a condition, not a verdict.
+            refusal = (
+                None
+                if cache_hit or requirements["env_prefix"]
+                else missing_environment_reason(registry, {"type": node_type}, plan.workflow_env)
+            )
+            if refusal is not None:
+                requirements["environment_missing"] = f"The run stops this step if it starts a tool. {refusal}"
 
             node_dir = level_dir / node_id
             planned_outputs = planned_output_map(node_class, planned_output_paths(node_class, resolved_params, node_dir))
