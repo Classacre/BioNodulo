@@ -80,8 +80,10 @@ describe('the workspace file picker', () => {
     fireEvent.click(file);
     expect(onCommit).toHaveBeenCalledExactlyOnceWith('notes.txt');
     fireEvent.click(browse);
-    expect(await screen.findByRole('dialog', { name: title })).toBeInTheDocument();
+    const again = await screen.findByRole('dialog', { name: title });
     expect(code.fetches).toBe(1);
+    fireEvent.keyDown(within(again).getByRole('searchbox'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   }, 20000);
 
   it('that could not be fetched says so in a dialog that closes, and the path can still be typed', async () => {
@@ -91,7 +93,7 @@ describe('the workspace file picker', () => {
     const dialog = await screen.findByRole('dialog', undefined, SLOW);
     expect(dialog).toHaveClass('error-boundary-dialog');
     expect(within(dialog).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByText('Close'));
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Reload' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 
     const field = screen.getByLabelText('File');

@@ -1,7 +1,7 @@
 // A parameter that names a file or a folder: the path field, a Browse button
 // that opens the workspace picker, and a drop target for a file row dragged
 // from the Workspace panel. Choosing or dropping a path commits it at once.
-import { lazy, useState, type DragEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { lazy, useState, type DragEvent, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InputSpec } from '../../types';
 import { LazySurface } from '../layout/ErrorBoundary';
@@ -42,6 +42,13 @@ export default function FileParamControl({ spec, label, onPick, children }: File
   const [dropTarget, setDropTarget] = useState(false);
   const [picking, setPicking] = useState(false);
   const close = () => setPicking(false);
+  // A key stopped here does not reach the dialog stack either, which would
+  // close the picker (or the dialog shown while it loads, or when it cannot be
+  // loaded) on Escape.
+  const onPickerKeyDown = (event: KeyboardEvent) => {
+    event.stopPropagation();
+    if (event.key === 'Escape' && !event.repeat && !event.nativeEvent.isComposing) close();
+  };
   const accept = (event: DragEvent) => {
     if (!carriesWorkspaceFile(event)) return;
     // Taken here, so the canvas does not also add an Input File node for it.
@@ -79,7 +86,7 @@ export default function FileParamControl({ spec, label, onPick, children }: File
       </button>
       {picking && (
         <span hidden onClick={stop} onDoubleClick={stop} onMouseDown={stop} onPointerDown={stop}
-          onKeyDown={stop} onKeyUp={stop} onFocus={stop} onBlur={stop} onContextMenu={stop}>
+          onKeyDown={onPickerKeyDown} onKeyUp={stop} onFocus={stop} onBlur={stop} onContextMenu={stop}>
           <LazySurface
             name={t('canvas.file.browse')}
             fallback={<DelayedLoadingDialog title={t('common.loading')} onClose={close} />}
