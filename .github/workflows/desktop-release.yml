@@ -46,6 +46,8 @@ jobs:
   # artifacts of the same name.
   build-web:
     runs-on: ubuntu-22.04
+    outputs:
+      release_notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -56,6 +58,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: node desktop/scripts/publish-updater.mjs --check-source --tag "$RELEASE_TAG"
+      - name: Read the notes of this version
+        id: notes
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: node desktop/scripts/release-notes.mjs --tag "$RELEASE_TAG"
       # The packaged backend lists and finds builtin nodes through the
       # generated node index, so a stale one would ship nodes that are missing
       # or out of date. Every installer job below needs this one.
@@ -109,7 +116,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
         with:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
@@ -229,7 +236,10 @@ jobs:
           # ci.yml it is the branch (`main`), which would publish a release
           # named after the branch and overwrite it on every version.
           tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: "BioNodulo Desktop ${{ inputs.tag || github.ref_name }}"
+          # tauri-action puts the version of tauri.conf.json here. The tag is
+          # that version (checked in build-web) with "desktop-v" before it.
+          releaseName: "BioNodulo Desktop __VERSION__"
+          releaseBody: ${{ needs.build-web.outputs.release_notes }}
           # Keep the previous complete release active during platform builds.
           # A single publisher below uploads latest.json and promotes the draft
           # only after all installers and signatures have been verified.

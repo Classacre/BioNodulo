@@ -55,6 +55,7 @@ desktop/
     verified-download.mjs   The download both use: streamed to disk, kept only with the pinned SHA-256
     copy-icons.mjs          Check the committed icon set
     publish-updater.mjs     Publish latest.json and the draft release (CI)
+    release-notes.mjs       Notes of the released version for the draft release (CI)
   build/
     entitlements.mac.plist  Hardened-runtime entitlements for the child Python process
   assets/              Build-time, gitignored (see assets/README.md)
@@ -470,6 +471,9 @@ runs `tauri-apps/tauri-action` across macOS (aarch64 + x86_64), Windows and
 Linux into a **draft** release. A final job, `scripts/publish-updater.mjs`,
 verifies every platform's updater signature, uploads one `latest.json` and only
 then publishes the draft, so the updater never sees a half-built release.
+The text of the release is `docs/releases/<version>.md`: commit that file with
+the version bump. Without it the release has no notes, and the run says so in a
+warning.
 The "Desktop shell" job of `ci.yml` runs the packaging script tests, the page
 tests (`npm run test:frontend`) and the Rust unit tests (`cargo test --lib`).
 
