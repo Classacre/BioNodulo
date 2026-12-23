@@ -1353,6 +1353,26 @@ leaves any other room as it is, so that a host who creates the link again
 does not replace what guests did meanwhile; the first sync decides. No
 whole-tab snapshot is posted into a room after that.
 
+Undo in a room takes back what the person did, not what the others did. A step
+of the undo history (`DocumentHistory` in `web/src/features/workflow/documents.ts`)
+goes from one graph to another. What the room changes in the tab is no step:
+`updateWorkflowFromRoom` names each change of the room to the history, which
+goes along with it once it is drawn (`roomSteps.ts`, loaded with the
+collaboration unit). Undo and redo take the step entry by entry in the tab as
+it is by then. A node or link someone else changed after the step stays as they
+left it, and a message says so. Content that replaces the tab as a whole (the
+room at a first sync, a template, an import, a restored or newer version) is
+one step, as outside a room.
+
+The assistant's proposal is a whole workflow, made from the workflow the
+message was sent with, and the chat keeps that with it (`madeFrom`). In a room
+Apply works what the proposal changed since then into the tab as it is now
+(`web/src/features/templates/applyInRoom.ts`, the three-way merge of the first
+sync) and writes only the difference into the room. Where a collaborator
+changed the same thing the person is asked. A proposal without that record can
+only replace the workflow as a whole, and with someone else in the room the
+person is asked first.
+
 The app's backend asks for a sign-in token on runs and on its event socket
 while the setting `bionodulo.collab.enabled` is on. The editor turns it on for
 the length of a session and off at every start, so a session never survives a
@@ -1376,7 +1396,9 @@ share the list: a window takes on the marks the others store, and reads the
 list again when "Load the other window's version" or "Recently closed" brings
 in content another window stored. Run pressed in one window leaves the marks
 the others hold, and keeps the stored mark when the version it ran is not the
-one the mark speaks of. Loading the other window's version counts as opening a
+one the mark speaks of. A window that stores a marked version puts its mark
+back on the list when a Run in another window took it off before that version
+was stored. Loading the other window's version counts as opening a
 workflow, not as an edit, so "On change" does not run it. The run path refuses a run
 whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a

@@ -2,15 +2,19 @@
 // ?template= link or the recent list), an import (the import dialog, a file
 // dropped from the Files panel, a #share link) and what the assistant applies.
 // Each opens fitted on the canvas; content that replaces a tab's own is one
-// undo step and goes to the tab's room as a whole.
+// undo step and goes to the tab's room as a whole. Only what the assistant
+// applies is worked into a room, where others may have gone on meanwhile
+// (applyInRoom.ts).
 import { useCallback, useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
+import { getDefaultStore } from 'jotai';
 import { apiGet } from '../../api/client';
 import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
+import type { RoomContent } from '../../collab/yjsDoc';
 import { templateLinkFillsOpenTab, useConfirmTemplateReplace } from '../../components/panels/templateReplace';
 import { queueContentOpened } from '../../hooks/workflow/useQueueMode';
 import { getLocalTemplateWorkflow } from '../../localTemplates';
-import { collabRoom } from '../../state/collabSession';
+import { collabRoom, collabRoomIdAtom } from '../../state/collabSession';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { rememberRecentWorkflow, type RecentWorkflow } from '../../state/recentWorkflows';
@@ -68,7 +72,12 @@ export interface TemplateActions {
   /** Resolves false when the person keeps the open workflow, so the gallery stays open. */
   loadTemplate: (template: TemplateInfo, source?: 'gallery' | 'link') => Promise<boolean>;
   importWorkflow: (workflow: Workflow) => void;
-  applyWorkflow: (workflow: Workflow) => void;
+  /**
+   * Applies the assistant's proposal; `madeFrom` is what it was made from,
+   * when that is known. Resolves false when the person was asked and it was
+   * not applied, or it could not be.
+   */
+  applyWorkflow: (workflow: Workflow, madeFrom?: RoomContent) => Promise<boolean>;
   /** An entry of the recent list: a template is loaded again, an open workflow is shown. */
   openRecent: (entry: RecentWorkflow) => Promise<void>;
 }
@@ -207,12 +216,30 @@ export function useTemplateActions({
     toast.success(t('workflowImport.loadedFromUrl'), { message: pending.name || t('workflowImport.untitledLower') });
   }, [importWorkflow, t]);
 
-  const applyWorkflow = useCallback((wf: Workflow) => {
+  const applyWorkflow = useCallback(async (wf: Workflow, madeFrom?: RoomContent): Promise<boolean> => {
     const shared = withWorkflowId(wf, activeWorkflowId);
-    // The assistant made it: a queue mode does not run it before the person presses Run.
-    noteForeignContent(workflowsRef.current[activeIndex], shared);
-    replaceDocument(activeIndex, activeWorkflowId, shared);
-  }, [activeIndex, activeWorkflowId, replaceDocument, workflowsRef]);
+    const placeOf = () => workflowsRef.current.findIndex(open => open.id === activeWorkflowId);
+    const replace = () => {
+      // The assistant made it: a queue mode does not run it before the person presses Run.
+      noteForeignContent(workflowsRef.current[placeOf()], shared);
+      replaceDocument(placeOf(), activeWorkflowId, shared);
+    };
+    if (!collabSessionActive) {
+      replace();
+      return true;
+    }
+    const unit = await import('./applyInRoom').catch((error: unknown) => {
+      logError('assistant.apply', error);
+      toast.error(t('errorBoundary.loadFailedTitle'), { message: t('errorBoundary.loadFailedHint') });
+    });
+    if (!unit) return false;
+    const inRoom = () => activeWorkflowRef.current.id === activeWorkflowId && getDefaultStore().get(collabRoomIdAtom) === activeWorkflowId;
+    return unit.applyInRoom({
+      current: () => (inRoom() ? workflowsRef.current[placeOf()] ?? null : null),
+      update: updater => setWorkflow(placeOf(), updater),
+      replace,
+    }, shared, madeFrom);
+  }, [activeWorkflowId, activeWorkflowRef, collabSessionActive, replaceDocument, setWorkflow, t, workflowsRef]);
 
   return { loadTemplate, importWorkflow, applyWorkflow, openRecent };
 }

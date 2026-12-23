@@ -706,6 +706,15 @@ const es = {
       previewJson: 'Previsualizar JSON',
       applySuccess: 'Flujo de trabajo aplicado correctamente. Dime si necesitas algún ajuste.',
     },
+    sharedApply: {
+      overlapTitle: 'Cambió desde que preguntaste',
+      overlapMessage: 'Algunas partes del flujo de trabajo que cambia esta propuesta también se cambiaron en la sesión compartida desde que preguntaste al asistente. Todo lo demás se combina.',
+      keepTheirs: 'Conservar sus cambios',
+      useProposal: 'Usar la versión del asistente',
+      replaceTitle: '¿Sustituir el flujo de trabajo compartido?',
+      replaceMessage: 'Esta propuesta no indica a partir de qué versión del flujo de trabajo se hizo, así que no se puede combinar con lo que los demás de la sesión hicieron desde entonces. Aplicarla sustituye el flujo de trabajo entero para todos.',
+      replace: 'Sustituir para todos',
+    },
     runProposal: {
       title: 'Ejecución propuesta: {{name}}',
       titleRerun: 'Nueva ejecución propuesta: {{name}}',
@@ -1976,6 +1985,10 @@ const es = {
       editor: 'Editor',
       commenter: 'Comentarista',
       viewer: 'Lector',
+    },
+    undoKept: {
+      title: 'Una parte de ese paso se conservó',
+      message: 'Alguien de la sesión la cambió después de ti, así que queda como la dejó.',
     },
     firstSync: {
       title: 'Dos versiones de este flujo de trabajo',
