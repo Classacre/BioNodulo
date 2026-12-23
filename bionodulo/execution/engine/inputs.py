@@ -172,6 +172,36 @@ def _spelled_address_paths(text: str) -> list[str]:
     return paths
 
 
+def _urlopen_paths(text: str) -> list[str]:
+    """The paths :func:`urllib.request.urlopen` opens for *text*, none for one that is no ``file:`` address to it.
+
+    It takes ``<URL:file:...>``, ``URL:file:...`` and ``<file:...>`` as the
+    address inside, and ends the path at the last ``#`` only, where
+    ``urlsplit`` ends it at the first. ``URLopener`` (Python up to 3.13)
+    unwraps the same way and ends it at none, so the path with the part after
+    that ``#`` is given too. The request itself is asked, so that the rules
+    are the parser's own.
+    """
+    try:
+        request = urllib.request.Request(text)
+    except (OSError, ValueError):
+        return []
+    if request.type != "file":
+        return []
+    selectors = [request.selector]
+    # An attribute of Request that its type stubs do not list.
+    fragment = getattr(request, "fragment", None)
+    if fragment:
+        selectors.append(f"{request.selector}#{fragment}")
+    paths: list[str] = []
+    for selector in selectors:
+        try:
+            paths.append(urllib.request.url2pathname(selector))
+        except (OSError, ValueError):
+            continue
+    return [path for path in paths if path]
+
+
 def _texts(value: Any, *, split: bool) -> list[str]:
     """Every text *value* holds, at any depth, each once.
 
@@ -180,11 +210,16 @@ def _texts(value: Any, *, split: bool) -> list[str]:
     and parses to a list or a mapping is walked as well, and a ``file:``
     address also gives the paths it names. With *split* a text that holds a
     list separator also gives each piece, as the nodes that split such a text
-    open them. Nothing is bounded by count, depth or length, because a bound
-    lets a padded value through; a container that holds itself is walked
-    once.
+    open them. What ``urlopen`` opens for any of these texts (see
+    :func:`_urlopen_paths`) is added last and is not walked itself. Nothing
+    is bounded by count, depth or length, because a bound lets a padded value
+    through; a container that holds itself is walked once.
     """
     texts: dict[str, None] = {}
+    # Kept apart from the texts: a path in there would keep the same text from
+    # being walked where it stands on its own, and walking the paths would
+    # multiply an address nested in addresses.
+    opened: dict[str, None] = {}
     # Each container walked so far, kept alive so that its id is not given to
     # a new one (a parsed JSON text) while the walk goes on.
     walked: dict[int, Any] = {}
@@ -227,9 +262,10 @@ def _texts(value: Any, *, split: bool) -> list[str]:
             if isinstance(parsed, (list, dict)):
                 pending.append(parsed)
         pending.extend(_address_paths(text))
+        opened.update(dict.fromkeys(_urlopen_paths(text)))
         if split and _LIST_SEPARATORS.search(text):
             pending.extend(piece.strip() for piece in _LIST_SEPARATORS.split(text))
-    return list(texts)
+    return list(texts | opened)
 
 
 def _home_expanded(path: Path) -> Path:

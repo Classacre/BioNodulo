@@ -2,8 +2,9 @@
 
 ``urlsplit`` drops blanks and control characters in front and tabs and line
 breaks anywhere, and cuts a path at ``?`` and ``#``; ``url2pathname`` and
-``Path.from_uri`` do neither. Whichever of them a reader uses, an address
-that opens one of the app's own files is refused. The working folder is
+``Path.from_uri`` do neither; ``urlopen`` (which pandas reads an address with)
+cuts at the last ``#`` and unwraps ``<URL:...>``. Whichever of them a reader
+uses, an address that opens one of the app's own files is refused. The working folder is
 beside the workspace, so that no row is refused by chance because its odd
 text also names a place from there.
 """
@@ -22,6 +23,7 @@ import pytest
 from bionodulo.execution.engine import inputs as engine_inputs
 from bionodulo.execution.engine.inputs import (
     _address_paths,
+    _urlopen_paths,
     file_parameter_names,
     refuse_app_files,
     resolve_file_paths,
@@ -74,6 +76,18 @@ DEVICE = {
     "a device path, upper-case scheme": "FILE:////?/{ws}",
     "a device path, a blank in front": " file:////?/{ws}",
 }
+# {path} is a path in the workspace; "x#" is a folder there and in the step's folder.
+READ_BY_URLOPEN = {
+    "cut at the last hash only": "file:///{ws}/x#/../{path}#f",
+    "cut at the last hash only, localhost": "file://localhost/{ws}/x#/../{path}#f",
+    "cut at the last hash only, from the step's folder": "file:x#/../../../../{path}#f",
+    "wrapped with URL:": "<URL:file:///{ws}/{path}>",
+    "URL: in front": "URL:file:///{ws}/{path}",
+    "in angle brackets": "<file:///{ws}/{path}>",
+    "wrapped, blanks around": " < URL: file:///{ws}/{path} > ",
+    "wrapped, cut at the last hash only": "<URL:file:///{ws}/x#/../{path}#f>",
+}
+READ_BY_URLOPENER = {"wrapped, cut at no hash": "<URL:file:///{ws}/x#/../{path}>"}
 
 
 def _rows(table: dict[str, str], *marks: pytest.MarkDecorator) -> list[Any]:
@@ -142,6 +156,53 @@ def test_a_text_that_only_looks_like_an_address_runs(ws: Path, value: str, name:
     _ask(ws, name, value)
 
 
+def _urlopen_address(spelled: str, ws: Path, path: str) -> str:
+    """The address, with the folder ``x#`` made: Linux goes through it to reach ``x#/..``."""
+    for folder in (ws, ws / "runs" / "r" / "probe"):
+        (folder / "x#").mkdir(parents=True)
+    return spelled.format(ws=ws.as_posix().lstrip("/"), path=path)
+
+
+@pytest.mark.parametrize("name", ["text", "folder", "file"])
+@pytest.mark.parametrize("spelled", _rows(READ_BY_URLOPEN | READ_BY_URLOPENER))
+def test_an_address_urlopen_reads_as_a_store_is_refused(ws: Path, spelled: str, name: str) -> None:
+    with pytest.raises(ValueError, match="points at collab.db"):
+        _ask(ws, name, _urlopen_address(spelled, ws, "collab.db"))
+
+
+@pytest.mark.parametrize("name", ["text", "folder", "file"])
+@pytest.mark.parametrize("spelled", _rows(READ_BY_URLOPEN | READ_BY_URLOPENER))
+def test_an_address_urlopen_reads_as_a_persons_own_file_runs(ws: Path, spelled: str, name: str) -> None:
+    _ask(ws, name, _urlopen_address(spelled, ws, "data/ok.txt"))
+
+
+@pytest.mark.parametrize("spelled", _rows(READ_BY_URLOPEN))
+def test_urlopen_opens_what_the_rows_say(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelled: str) -> None:
+    """The rows are addresses urlopen of this Python opens, so the check guards a real reader."""
+    root = tmp_path / "ws"
+    (root / "data").mkdir(parents=True)
+    (root / "data" / "ok.txt").write_text("mine", encoding="utf-8")
+    address = _urlopen_address(spelled, root, "data/ok.txt")
+    monkeypatch.chdir(root / "runs" / "r" / "probe")
+
+    with urllib.request.urlopen(address) as answer:
+        assert answer.read() == b"mine"
+
+
+def test_the_path_urlopen_opens_does_not_hide_the_same_text_from_the_walk(ws: Path) -> None:
+    """The first value's path for urlopen is the second value: a JSON list that names the store."""
+    listed = '["x#", "collab.db"]'
+    with pytest.raises(ValueError, match="points at collab.db"):
+        refuse_app_files(
+            ws, Probe, {"text": [listed, f"file:{listed}#f"]}, None, ws / "runs" / "r" / "probe", node_type="probe",
+        )
+
+
+@pytest.mark.parametrize("address", ["https://example.org/x#/../collab.db#f", "<URL:https://example.org/collab.db>"])
+def test_an_address_of_another_scheme_is_no_file_to_urlopen(address: str) -> None:
+    assert _urlopen_paths(address) == []
+
+
 @windows_only
 def test_a_device_path_is_read_without_the_uri_parser_of_pathlib(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "from_uri", None, raising=False)
@@ -169,6 +230,7 @@ def test_a_parser_that_gives_up_leaves_the_other_readings(
     monkeypatch.setattr(Path, "from_uri", gives_up, raising=False)
 
     assert _address_paths("file:///x%20y/z") == ["///x%20y/z", "///x y/z", "/x y/z"]
+    assert _urlopen_paths("file:///x%20y/z#f") == []
 
 
 def test_the_readings_beside_urlsplit_survive_an_address_it_rejects() -> None:
