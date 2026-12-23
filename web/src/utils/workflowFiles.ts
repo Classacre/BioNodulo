@@ -106,9 +106,12 @@ function parameterValues(declared: readonly WorkflowParameter[] | undefined, giv
   return values;
 }
 
-/** The engine's binding, for a parameter that is the whole text; one inside other text is left as it stands. */
+/** The engine's binding, for a parameter that is the whole text; one inside other text is left as it stands. A value without one is handed back itself. */
 function bound(value: unknown, parameters: Values): unknown {
-  if (Array.isArray(value)) return value.map(item => bound(item, parameters));
+  if (Array.isArray(value)) {
+    const items = value.map(item => bound(item, parameters));
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
   const name = typeof value === 'string' ? PARAMETER_ONLY.exec(value)?.[1] : undefined;
   return name === undefined ? value : parameters[name] ?? value;
 }

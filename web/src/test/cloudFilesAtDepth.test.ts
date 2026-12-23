@@ -86,6 +86,7 @@ describe('the files a cloud run needs', () => {
     expect(collected(wf([sub('sub', [either('map'), input('a', 'data/genome')])]))).toEqual([{ path: 'data/genome', kind: 'file', nested: true }]);
     expect(collected(wf([sub('sub', [either('map')]), input('a', 'data/genome')]))).toEqual([{ path: 'data/genome', kind: 'file' }]);
     expect(() => collected(wf([either('map'), input('a', 'data/genome')]))).toThrow('both a file and a directory');
+    expect(() => collected(wf([either('map'), node('b', 'input_fastq', { reads: ['data/genome'] })]))).toThrow('both a file and a directory');
   });
 
   it('keeps the kind of a typed run parameter whatever the input that reads it takes', () => {
