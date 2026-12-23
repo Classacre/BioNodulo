@@ -3,12 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const effects = vi.hoisted(() => ({ requestCollab: vi.fn() }));
 vi.mock('../state/collabSession', () => ({ requestCollab: effects.requestCollab }));
 
+import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { deepLinkToJoin, isValidRemoteBase, joinFromDeepLink } from './deepLinkJoin';
 
 const TUNNEL = encodeURIComponent('https://x.trycloudflare.com');
 
 beforeEach(() => {
   effects.requestCollab.mockClear();
+  dismissAllNotifications();
 });
 
 describe('deepLinkToJoin', () => {
@@ -55,16 +57,29 @@ describe('joinFromDeepLink', () => {
     expect(effects.requestCollab).toHaveBeenCalledWith({
       type: 'join', target: { workflowId: 'wf1', inviteToken: 'tok', host: { base: 'https://x.trycloudflare.com', guest: null } },
     });
+    expect(getNotificationsSnapshot()).toEqual([]);
   });
 
-  it('joins on its own origin when the host is not a quick tunnel', () => {
-    joinFromDeepLink(`bionodulo://open?h=${encodeURIComponent('https://evil.com')}&w=wf1`);
-    expect(effects.requestCollab.mock.calls).toStrictEqual([[{ type: 'join', target: { workflowId: 'wf1', inviteToken: null } }]]);
+  it.each([
+    ['names no host', 'bionodulo://open?w=wf1&i=tok'],
+    ['has an empty host', 'bionodulo://open?h=&w=wf1&i=tok'],
+    ['names a host that is not a quick tunnel', `bionodulo://open?h=${encodeURIComponent('https://evil.com')}&w=wf1&i=tok`],
+    ["names the app's own address", `bionodulo://open?h=${encodeURIComponent('http://127.0.0.1:8188')}&w=wf1&i=tok`],
+  ])('asks for no join and says the link is invalid when it %s', (_case, link) => {
+    joinFromDeepLink(link);
+    // The same link again does not pile up messages.
+    joinFromDeepLink(link);
+    expect(effects.requestCollab).not.toHaveBeenCalled();
+    expect(getNotificationsSnapshot()).toEqual([expect.objectContaining({
+      tone: 'error', title: 'Invalid collaboration link',
+      message: 'The link has no valid address for the computer that hosts the room. Ask the person who shared it for a new link.',
+    })]);
   });
 
   it('does nothing for a link it cannot follow', () => {
     joinFromDeepLink('bionodulo://open?i=tok');
     expect(effects.requestCollab).not.toHaveBeenCalled();
+    expect(getNotificationsSnapshot()).toEqual([]);
   });
 });
 

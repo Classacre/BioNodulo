@@ -92,13 +92,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function followLink() {
+function followLink(link = LINK) {
   localStorage.setItem('bionodulo.local.workflows', JSON.stringify({
     workflows: [workflow('mine', 'My analysis', [node('m1')])], activeIndex: 0,
   }));
   const api: { current: Editor | null } = { current: null };
   const view = render(<EditorWithRoom api={api} />);
-  act(() => joinFromDeepLink(LINK));
+  act(() => joinFromDeepLink(link));
   return { ...view, api: api as { current: Editor } };
 }
 async function join(name = 'Grace') {
@@ -195,6 +195,23 @@ describe('a link to a room behind a tunnel, followed by a person who is signed i
     expectStillSignedIn();
     unmount();
   });
+});
+
+it.each([
+  ['names no host', 'bionodulo://open?w=wf'],
+  ['names a host that is not a quick tunnel', 'bionodulo://open?h=https://evil.com&w=wf&i=x'],
+])('a link that %s sends nothing, to the own backend neither, and leaves the person signed in', async (_case, link) => {
+  const { api, unmount } = followLink(link);
+  await waitFor(() => expect(getNotificationsSnapshot().map(toast => toast.title)).toEqual(['Invalid collaboration link']));
+  // Time for a join, its 401 and the recovery from it, had one been started.
+  await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+  expect(sent).toEqual([]);
+  expect(sockets.opened).toEqual([]);
+  expectStillSignedIn();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(store.get(collabSessionAtom)).toEqual(IDLE_COLLAB_SESSION);
+  expect(api.current.workflows.map(open => open.id)).toEqual(['mine']);
+  unmount();
 });
 
 it('a request to the own backend that is retried after the room at a tunnel opened stays with the own backend', async () => {

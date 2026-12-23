@@ -129,8 +129,10 @@ describe('a bionodulo://open link', () => {
   it('joins the room it names', () => {
     desktopSession();
     expect(shell.deliver).not.toBeNull();
-    shell.deliver!('bionodulo://open?w=room-1&i=tok');
-    expect(collab.requestCollab).toHaveBeenCalledWith({ type: 'join', target: { workflowId: 'room-1', inviteToken: 'tok' } });
+    shell.deliver!('bionodulo://open?h=https%3A%2F%2Fx.trycloudflare.com&w=room-1&i=tok');
+    expect(collab.requestCollab).toHaveBeenCalledWith({
+      type: 'join', target: { workflowId: 'room-1', inviteToken: 'tok', host: { base: 'https://x.trycloudflare.com', guest: null } },
+    });
   });
 
   it('is no longer followed once the session stops', () => {

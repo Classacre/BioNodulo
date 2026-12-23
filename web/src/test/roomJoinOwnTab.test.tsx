@@ -2,7 +2,7 @@
 // workflow gets a tab under the room's id, and no tab that holds work changes
 // its id or its content. A join that is refused changes nothing.
 
-import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ import { roomContentId, workflowToDoc } from '../collab/yjsDoc';
 import { foreignContent } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
 import { workflowSaveKey } from '../features/workflow/openWorkflow';
-import { deepLinkToJoin, joinFromDeepLink } from '../desktop/deepLinkJoin';
+import { joinFromDeepLink } from '../desktop/deepLinkJoin';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
@@ -71,6 +71,7 @@ vi.mock('../api/client', () => {
   return {
     ApiError,
     apiPost: vi.fn(async (path: string, body: { workflow_id: string; invite_token: string | null }) => {
+      if (path === '/auth/token') return { token: 'guest-token', user_id: 'guest-1', name: 'Grace' };
       if (!path.endsWith('/rooms/join')) return {};
       backend.joins.push(body);
       return { workflow_id: body.workflow_id, ...await backend.join(body) };
@@ -444,11 +445,11 @@ describe('joining a room on the app\'s own backend', () => {
     });
 
     it('from a bionodulo://open link the desktop app was opened with', async () => {
-      expect(deepLinkToJoin('bionodulo://open?h=https%3A%2F%2Fx.trycloudflare.com&w=room-1&i=tok'))
-        .toEqual({ remoteBase: 'https://x.trycloudflare.com', target: ROOM });
       const { api, view } = editorWith([mine()]);
-      act(() => joinFromDeepLink('bionodulo://open?h=&w=room-1&i=tok'));
+      act(() => joinFromDeepLink('bionodulo://open?h=https%3A%2F%2Fx.trycloudflare.com&w=room-1&i=tok'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Join' }));
       await expectOwnTab(api);
+      expect(backend.joins).toEqual([{ workflow_id: 'room-1', invite_token: 'tok' }]);
       view.unmount();
     });
 

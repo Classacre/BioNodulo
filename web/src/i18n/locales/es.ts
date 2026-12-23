@@ -21,6 +21,10 @@ const es = {
     downloadingTitle: 'Descargando BioNodulo {{version}}…',
     failedTitle: 'Error al actualizar',
   },
+  deepLink: {
+    invalidTitle: 'Enlace de colaboración inválido',
+    invalidMessage: 'El enlace no tiene una dirección válida del equipo que aloja la sala. Pide un enlace nuevo a quien lo compartió.',
+  },
   keyNames: {
     Delete: 'Supr',
     Backspace: 'Retroceso',

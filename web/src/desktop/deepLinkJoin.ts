@@ -1,8 +1,11 @@
 // Joining the room of a bionodulo://open?h=<host>&w=<workflow>&i=<invite> link,
 // which the website's join page hands to the desktop app.
 import type { CollabLinkTarget } from '../collab/shareLinks';
+import i18n from '../i18n';
 import { requestCollab } from '../state/collabSession';
+import { toast } from '../state/notifications';
 import { onDeepLink } from './host';
+import '../i18n/locales/en-surfaces/deepLink';
 
 export function deepLinkToJoin(link: string): { remoteBase: string | null; target: CollabLinkTarget } | null {
   let url: URL;
@@ -38,14 +41,19 @@ export function joinFromDeepLink(link: string): void {
   const result = deepLinkToJoin(link);
   if (!result) return;
   const { remoteBase, target } = result;
-  // The room is looked for on the host the link names only when that is an
-  // https *.trycloudflare.com address; a link with any other base joins on the
-  // app's own backend. This proves the base IS a quick tunnel, not whose:
-  // anyone can have one. So the join starts as a guest without a name there:
-  // the person is asked for one before anything is sent, and nothing they are
-  // signed in with ever goes to that host (api/remoteBase).
-  const host = remoteBase && isValidRemoteBase(remoteBase) ? { base: new URL(remoteBase).origin, guest: null } : undefined;
-  requestCollab({ type: 'join', target: host ? { ...target, host } : target });
+  // The website makes a link only for a room behind a quick tunnel. A link
+  // without one names no machine, and any web page can offer it: it is never
+  // tried on the app's own backend, which would answer a cloud account's token
+  // with a 401 and so sign the person out.
+  if (!remoteBase || !isValidRemoteBase(remoteBase)) {
+    toast.error(i18n.t('deepLink.invalidTitle'), { id: 'deep-link-invalid', message: i18n.t('deepLink.invalidMessage') });
+    return;
+  }
+  // The check proves the address IS a quick tunnel, not whose: anyone can have
+  // one. So the join starts as a guest without a name there: the person is
+  // asked for one before anything is sent, and nothing they are signed in with
+  // ever goes to that host (api/remoteBase).
+  requestCollab({ type: 'join', target: { ...target, host: { base: new URL(remoteBase).origin, guest: null } } });
 }
 
 /** Joins the room of every bionodulo://open link the desktop app is opened with. Returns the stop. */
