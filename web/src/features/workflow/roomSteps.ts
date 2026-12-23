@@ -12,6 +12,10 @@ import { editedUi, roomSteps, sameLists, type Graph, type RoomChanges } from './
 import { stableJson } from './openWorkflow';
 
 type Entry = WorkflowNode | WorkflowEdge;
+type Kind = 'nodes' | 'edges';
+
+/** An entry's key among the nodes and the links together: a node and a link may have the same id. */
+const keyIn = (kind: Kind, key: string) => `${kind}:${key}`;
 
 function contentOf(entry: Entry): string {
   const { id: _id, node_info: _info, ui, ...content } = entry as WorkflowNode;
@@ -42,8 +46,9 @@ export function openedAs<T extends Entry>(entry: T, shown: T): T {
 
 /**
  * Whether to take one thing a change sets, an entry or the parameters:
- * `next` is what it becomes (undefined: it goes), and `untouched` says
- * whether it is by now what it was before the change.
+ * `next` is what it becomes (undefined: it goes), `key` is its `keyIn` (''
+ * for the parameters), and `untouched` says whether it is by now what it was
+ * before the change.
  */
 type Takes = (next: object | undefined, key: string, untouched: () => boolean) => boolean;
 
@@ -56,7 +61,7 @@ type Takes = (next: object | undefined, key: string, untouched: () => boolean) =
  */
 function applyChange(from: Graph, to: Graph, now: Graph, takes: Takes): { graph: Graph; left: number } {
   let left = 0;
-  const changeList = <T extends Entry>(before: T[], after: T[], list: T[]): T[] => {
+  const changeList = <T extends Entry>(kind: Kind, before: T[], after: T[], list: T[]): T[] => {
     if (before === after) return list;
     const byKey = (items: T[]) => new Map(items.map(item => [keyOfEntry(item), item]));
     const was = byKey(before);
@@ -66,7 +71,7 @@ function applyChange(from: Graph, to: Graph, now: Graph, takes: Takes): { graph:
     for (const key of new Set([...was.keys(), ...next.keys()])) {
       const value = next.get(key);
       if (sameContent(was.get(key), value) || sameContent(held.get(key), value)) continue;
-      if (takes(value, key, () => sameContent(was.get(key), held.get(key)))) set.set(key, value);
+      if (takes(value, keyIn(kind, key), () => sameContent(was.get(key), held.get(key)))) set.set(key, value);
       else left += 1;
     }
     if (set.size === 0) return list;
@@ -82,10 +87,10 @@ function applyChange(from: Graph, to: Graph, now: Graph, takes: Takes): { graph:
     });
     return out;
   };
-  const nodes = changeList(from.nodes, to.nodes, now.nodes);
+  const nodes = changeList('nodes', from.nodes, to.nodes, now.nodes);
   const ids = new Set(nodes.map(node => node.id));
   const linked = (edge: WorkflowEdge) => ids.has(edge.from.node) && ids.has(edge.to.node);
-  const links = changeList(from.edges, to.edges, now.edges);
+  const links = changeList('edges', from.edges, to.edges, now.edges);
   const edges = links.every(linked) ? links : links.filter(linked);
   let { parameters } = now;
   if (!sameParameters(from.parameters, to.parameters) && !sameParameters(parameters, to.parameters)) {
@@ -106,12 +111,13 @@ export function applyStepOnto(from: Graph, to: Graph, now: Graph): { graph: Grap
   return applyChange(from, to, now, (_next, _key, untouched) => untouched());
 }
 
-const keysOf = (graph: Graph) => [...graph.nodes, ...graph.edges].map(keyOfEntry);
+const keysOf = (graph: Graph) => (['nodes', 'edges'] as const)
+  .flatMap(kind => graph[kind].map(item => keyIn(kind, keyOfEntry(item))));
 
 function trackRoomChanges(): RoomChanges {
   // What the room did and has not been drawn yet: the entries it handed over,
   // by their objects (an edit makes a new object of an entry and leaves the
-  // others as they are), and the keys of those it removed.
+  // others as they are), and the `keyIn` of those it removed.
   const made = new WeakSet<object>();
   const removed = new Set<string>();
 
@@ -142,9 +148,9 @@ function trackRoomChanges(): RoomChanges {
           const key = keyOfEntry(item);
           if (had.get(key) !== item) made.add(item);
           had.delete(key);
-          removed.delete(key);
+          removed.delete(keyIn(kind, key));
         }
-        for (const key of had.keys()) removed.add(key);
+        for (const key of had.keys()) removed.add(keyIn(kind, key));
       }
       if (after.parameters && before.parameters !== after.parameters) made.add(after.parameters);
     },

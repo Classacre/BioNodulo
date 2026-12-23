@@ -245,6 +245,19 @@ describe('undo in a live room', () => {
     expect(room.api.current.history.canUndo()).toBe(false);
   });
 
+  it('does not bring back a link a collaborator deleted that has the id of a node', async () => {
+    room = await openLiveRoom(workflow('wf', 'Shared', [node('1'), node('2')], { edges: [{ ...link('1', '2'), id: '1' }] }));
+    room.edit(withParams('2', { x: 1 }));
+    room.collaborator(server => server.getMap('edges').delete('1'));
+    expect(room.tab().edges).toEqual([]);
+
+    await room.undo();
+    expectBoth([['1', {}], ['2', {}]]);
+    expect(room.tab().edges).toEqual([]);
+    expect(room.server.getMap('edges').size).toBe(0);
+    expect(room.api.current.history.canUndo()).toBe(false);
+  });
+
   it('takes a collaborator\'s link away with the person\'s node it leads to', async () => {
     room = await openLiveRoom(workflow('wf', 'Shared', [node('a')]));
     room.edit(tab => ({ nodes: [...tab.nodes, node('mine')] }));
