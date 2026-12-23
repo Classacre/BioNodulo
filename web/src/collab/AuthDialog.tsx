@@ -1,10 +1,11 @@
 import React, { useState, useCallback, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { setAuthSession } from '../auth/authStorage';
+import { setAuthSession, type AuthSession } from '../auth/authStorage';
 import { fetchToken, generateGuestName, isAuthTokenError } from '../auth/guestAuth';
 import { logError } from '../state/logging';
 import Dialog from '../components/ui/Dialog';
+import type { CollabLinkTarget } from './shareLinks';
 import '../i18n/locales/en-surfaces/collab';
 
 interface AuthDialogProps {
@@ -20,6 +21,17 @@ interface AuthDialogProps {
    */
   cloud?: boolean;
   onLoginWithAccount?: () => void;
+  /**
+   * A room on another machine: the name is asked for its host, which issues
+   * the token. That session is handed on and never stored: the sign-in of this
+   * browser stays what it was.
+   */
+  room?: {
+    target: CollabLinkTarget;
+    /** The name the field starts with. Nothing is sent before the person joins. */
+    name: string;
+    onGuest: (target: CollabLinkTarget, guest: AuthSession) => void;
+  };
 }
 
 function authTokenErrorMessage(err: unknown, fallbackKey: string, t: TFunction): string {
@@ -39,10 +51,10 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, ...props }) => (isOpen 
 // opened from the Share dialog it sits above it, owns Escape and focus until
 // it closes, and gives focus back to what opened it.
 const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
-  purpose = 'join', onLogin, onClose, cloud = false, onLoginWithAccount,
+  purpose = 'join', onLogin, onClose, cloud = false, onLoginWithAccount, room,
 }) => {
   const { t } = useTranslation();
-  const [name, setName] = useState('');
+  const [name, setName] = useState(room?.name ?? '');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -51,6 +63,10 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
     setIsLoading(true);
     setError(null);
     try {
+      if (room) {
+        room.onGuest(room.target, await fetchToken(displayName, room.target));
+        return;
+      }
       // The hosted editor has no sign-in of its own: the name is the identity
       // and the caller completes the invitation with it.
       if (!cloud) setAuthSession(await fetchToken(displayName));
@@ -61,7 +77,7 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [cloud, onLogin, t]);
+  }, [cloud, onLogin, room, t]);
   const handleJoin = () => signIn(name.trim() || generateGuestName(), 'join');
   const handleGuest = () => signIn(generateGuestName(), 'guest');
   const creating = purpose === 'create';

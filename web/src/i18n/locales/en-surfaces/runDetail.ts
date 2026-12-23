@@ -27,6 +27,8 @@ export default addSurfaceStrings({
     outputsLabel: 'Outputs of this run',
     outputFolder: 'Output folder',
     noOutputFolder: 'This run has no output folder yet.',
+    showInFolder: 'Show the output folder in the file manager',
+    showInFolderFailed: 'Could not show the folder',
     loadFailed: 'Could not load the details of this run.',
   },
 });

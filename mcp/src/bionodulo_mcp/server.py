@@ -360,9 +360,12 @@ async def submit_run(
             large 16/128, xlarge 32/256, extreme 64/1024.
         gpu_count: A10 GPUs, 1 to 4; only with resource_profile "gpu".
         parameters: Workflow parameter overrides.
-        inputs: Uploads the run reads, by the input they fill:
-            {"artifacts": {"<node id>.<input>": {"uploadKey": "uploads/<team>/<file>",
-            "kind": "file"}}}; kind is "file" or "directory", keys come from list_files.
+        inputs: Uploads the run reads: {"artifacts": {"<the exact text the step or
+            parameter holds, e.g. data/reads.fastq.gz>": {"uploadKey":
+            "uploads/<team>/<file>", "kind": "file"}}}; kind is "file" or "directory",
+            upload keys come from list_files. A run that names other local files is
+            refused; the refusal names them. With the desktop app running,
+            desktop_validate_workflow lists them beforehand (preflight.cloud_missing_files).
     """
     sizing = _sizing(vcpu, ram_gb, resource_profile, gpu_count)
     if "error" in sizing:

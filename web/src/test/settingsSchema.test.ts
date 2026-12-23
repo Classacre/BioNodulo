@@ -17,7 +17,7 @@ function lookup(tree: unknown, key: string): unknown {
 }
 
 const entries = SETTINGS as readonly SettingDefinition[];
-const desktop: SettingsContext = { editorMode: false, collabActive: false, hasShareLink: false };
+const desktop: SettingsContext = { editorMode: false, collabActive: false, hasShareLink: false, desktop: false };
 const cloudEditor: SettingsContext = { ...desktop, editorMode: true };
 
 describe('settings schema', () => {
@@ -109,6 +109,14 @@ describe('settings schema', () => {
     expect(keys({ ...desktop, collabActive: true })).toContain('collaboration.stop');
     expect(keys({ ...desktop, collabActive: true })).not.toContain('collaboration.currentLink');
     expect(keys({ ...desktop, collabActive: true, hasShareLink: true })).toContain('collaboration.currentLink');
+  });
+
+  it('offers local execution only inside the desktop app', () => {
+    const keys = (ctx: SettingsContext) => settingRows(ctx).map(row => row.key);
+    expect(keys(desktop)).not.toContain('desktop.localExecution');
+    expect(keys(cloudEditor)).not.toContain('desktop.localExecution');
+    const inShell = settingRows({ ...desktop, desktop: true });
+    expect(inShell.find(row => row.key === 'desktop.localExecution')).toMatchObject({ section: 'execution', type: 'custom' });
   });
 
   it('matches the translated label and description, or the English aliases', () => {

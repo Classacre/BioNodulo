@@ -17,7 +17,8 @@ import i18n from '../i18n';
 import { getMcpRuntime } from '../mcp/runtime';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom } from '../state/appAtoms';
 import {
-  collabConnectionAtom, collabPresenceAtom, collabRoom, collabRoomIdAtom, collabUnansweredAtom, NO_COLLAB_CONNECTION, requestCollab,
+  collabConnectionAtom, collabPresenceAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, collabUnansweredAtom,
+  NO_COLLAB_CONNECTION, requestCollab,
   type CollabRoomSync,
 } from '../state/collabSession';
 import { logError } from '../state/logging';
@@ -92,7 +93,10 @@ function CollabLayer({
   const authUser = useAtomValue(authUserAtom);
   const invite = useAtomValue(cloudInviteSessionAtom);
   const guest = invite && !invite.member ? invite : null;
-  const person = `${authUser?.id ?? ''}\n${guest ? `${guest.workflowId}\n${guest.name}` : ''}`;
+  // At another machine's host this person is the guest it knows them as.
+  const tunnel = useAtomValue(collabSessionAtom).host;
+  const person = `${authUser?.id ?? ''}\n${guest ? `${guest.workflowId}\n${guest.name}` : ''}`
+    + (tunnel?.guest ? `\n${tunnel.base}\n${tunnel.guest.user.id}` : '');
   useEffect(() => {
     docs.setOwner(person);
   }, [docs, person]);
@@ -153,9 +157,13 @@ function CollabLayer({
 
   // A room is open for the workflow on screen while the session is active and
   // the person has an identity in it: an account, or the guest session a share
-  // link gave for this very workflow. A join that is still bringing its
+  // link gave for this very workflow. The host of a room behind a tunnel gave
+  // its guest token for the room that was joined: the other tabs of this
+  // person are not shown to that machine. A join that is still bringing its
   // workflow on screen waits for it.
-  const hasIdentity = Boolean(authUser) || Boolean(invite && invite.workflowId === workflowId);
+  const hasIdentity = session.host
+    ? session.joined?.workflowId === workflowId
+    : Boolean(authUser) || Boolean(invite && invite.workflowId === workflowId);
   const roomId = (
     sessionActive && ready && hasIdentity && !getMcpRuntime()
     && !(requestedWorkflowId && requestedWorkflowId !== workflowId)
@@ -424,6 +432,7 @@ function CollabLayer({
       isOpen={authDialog.open}
       purpose={session.pending?.type === 'create' ? 'create' : 'join'}
       cloud={authDialog.cloud}
+      room={authDialog.room}
       onLogin={authDialog.onLogin}
       onLoginWithAccount={authDialog.onLoginWithAccount}
       onClose={authDialog.onClose}

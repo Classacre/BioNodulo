@@ -5,6 +5,7 @@
 
 import { lazy, useCallback, useEffect, useMemo, useState, type LazyExoticComponent } from 'react';
 import { atom, getDefaultStore, useAtom, useAtomValue } from 'jotai';
+import { setCollabHost, type CollabHost } from '../api/remoteBase';
 import type CollabLayer from '../collab/CollabLayer';
 import { buildCollabRoomUrl, readCollabLinkTarget, type CollabLinkTarget } from '../collab/shareLinks';
 import { getMcpRuntime } from '../mcp/runtime';
@@ -28,6 +29,12 @@ export type CollabSessionStatus = 'idle' | 'authPending' | 'joining' | 'active';
 
 export interface CollabSessionState {
   status: CollabSessionStatus;
+  /**
+   * The host the session is with when its room is behind another machine's
+   * tunnel; null for the app's own backend. Such a session needs no sign-in
+   * here and is held to no switch of this app's backend.
+   */
+  host: CollabHost | null;
   /** What runs once the person has signed in. */
   pending: CollabAuthAction | null;
   /** The room this participant created or joined through an invitation (local transport). */
@@ -43,7 +50,7 @@ export interface CollabSessionState {
 }
 
 export const IDLE_COLLAB_SESSION: CollabSessionState = {
-  status: 'idle', pending: null, invite: null, joined: null, publicBaseUrl: null, cloudLink: null,
+  status: 'idle', host: null, pending: null, invite: null, joined: null, publicBaseUrl: null, cloudLink: null,
 };
 
 export const collabSessionAtom = atom<CollabSessionState>(IDLE_COLLAB_SESSION);
@@ -122,6 +129,7 @@ export function dismissCollab(): void {
   const store = getDefaultStore();
   store.set(collabRequestsAtom, []);
   store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
+  setCollabHost(null);
   store.set(showAuthDialogAtom, false);
   store.set(collabLinkDroppedAtom, true);
   store.set(collabLoadedAtom, false);
@@ -150,7 +158,8 @@ export function useCollabUnit(): { Unit: LazyExoticComponent<typeof CollabLayer>
  * Keeps the backend's own switch in step with the session. The app's backend
  * asks for a sign-in token on runs and on its event socket only while its
  * setting bionodulo.collab.enabled is on, so the setting is on exactly while a
- * session is wanted. A session never survives a reload: a switch that was left
+ * session on that backend is wanted (a guest at another host may have no token
+ * for it). A session never survives a reload: a switch that was left
  * on (a closed window, a crash) is turned off when the editor starts, or the
  * next start would be refused its own events.
  */
@@ -160,7 +169,8 @@ export function useCollabBackendSwitch(): void {
     if (!settingsReady) return;
     const store = getDefaultStore();
     const apply = () => {
-      const on = store.get(collabSessionAtom).status !== 'idle';
+      const { status, host } = store.get(collabSessionAtom);
+      const on = status !== 'idle' && !host;
       if (getSetting('bionodulo.collab.enabled') !== on) setSetting('bionodulo.collab.enabled', on);
     };
     apply();

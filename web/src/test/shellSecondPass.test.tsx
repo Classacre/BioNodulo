@@ -438,7 +438,7 @@ describe('the texts name the panels by their names', () => {
 
   it.each([['en', en], ['es', es]] as const)('%s: a text that sends the user to a panel uses its title', (_name, locale) => {
     const word = (title: string) => new RegExp(`\\b${title}\\b`);
-    expect(locale.console.actions.cloudInputNotVerified).toMatch(word(locale.panels.workspace));
+    expect(locale.cloudFiles.hosted).toMatch(word(locale.panels.workspace));
     expect(locale.doctor.findings.emptyGraphDetail).toMatch(word(locale.panels.workspace));
     expect(locale.doctor.findings.emptyGraphDetail).toMatch(word(locale.panels.nodes));
     const oldNames = [

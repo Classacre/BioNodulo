@@ -18,7 +18,12 @@ const es = {
     availableTitle: 'BioNodulo {{version}} ya está disponible',
     availableMessage: 'Al instalar se reinicia la aplicación; termina o detén cualquier flujo en ejecución primero.',
     installNow: 'Instalar y reiniciar',
+    downloadingTitle: 'Descargando BioNodulo {{version}}…',
     failedTitle: 'Error al actualizar',
+  },
+  deepLink: {
+    invalidTitle: 'Enlace de colaboración inválido',
+    invalidMessage: 'El enlace no tiene una dirección válida del equipo que aloja la sala. Pide un enlace nuevo a quien lo compartió.',
   },
   keyNames: {
     Delete: 'Supr',
@@ -519,6 +524,8 @@ const es = {
       notificationCount_one: '{{count}} notificación',
       notificationCount_other: '{{count}} notificaciones',
       dismissAria: 'Descartar',
+      temporaryAddress: 'Dirección temporal',
+      temporaryAddressDetail: 'El puerto {{homePort}} estaba ocupado, así que esta ventana usa el puerto {{port}}. Tus flujos de trabajo habituales se conservan en el puerto {{homePort}} y vuelven cuando la aplicación se inicie allí de nuevo.',
     },
   workflowStats: {
     categoryFallback: 'Otros',
@@ -1367,6 +1374,8 @@ const es = {
       serverUnreachable: 'Servidor inaccesible',
     },
     execution: {
+      localExecution: 'Ejecución local',
+      localExecutionDescription: 'Ejecuta los flujos de trabajo en este equipo. La configuración la activa, la repara o la elimina.',
       queueHistorySize: 'Tamaño de historial de cola',
       queueHistorySizeDescription: 'Entradas máximas del historial',
       maxWorkers: 'Nodos en paralelo',
@@ -1417,6 +1426,20 @@ const es = {
       temperatureDescription: 'Temperatura de muestreo',
       maxTokens: 'Tokens máximos',
       maxTokensDescription: 'Tokens máximos de respuesta',
+    },
+    localExecution: {
+      native: 'Los flujos de trabajo se ejecutan directamente en este equipo.',
+      unavailable: 'La aplicación de escritorio no responde a esta ventana, así que la ejecución local no se puede cambiar desde aquí.',
+      checking: 'Comprobando…',
+      on: 'Activada',
+      off: 'Desactivada',
+      wslMissing: 'Hace falta WSL2',
+      rebootRequired: 'Reinicia Windows',
+      distroMissing: 'Sin configurar',
+      wslV1: 'Solo WSL 1',
+      engineMissing: 'Falta el motor',
+      openSetup: 'Abrir configuración…',
+      openSetupFailed: 'No se pudo abrir la configuración de la ejecución local',
     },
     secret: {
       saved: 'Guardada',
@@ -1594,7 +1617,6 @@ const es = {
       cloudStatusUnavailable: 'Las actualizaciones de estado de la nube no están disponibles tras varios intentos. El estado de la ejecución no está confirmado; seguiremos comprobando. Evita iniciar una ejecución duplicada.',
       currentWorkflowOpened: 'Se abrió el flujo de trabajo guardado actual',
       reviewCurrentWorkflow: 'El grafo puede haber cambiado desde esta ejecución. Revisa sus entradas y ajustes de cómputo antes de pulsar Ejecutar.',
-      cloudInputNotVerified: 'La entrada en la nube {{name}} no es una subida verificada. Súbela en Archivos y arrástrala al lienzo antes de ejecutar.',
       cloudInputUploadCancelled: 'Se canceló la subida de entradas a la nube.',
       cloudUploadFailed: 'Falló la subida a la nube de {{name}}',
       submissionUnknownTitle: 'Resultado del envío de la ejecución desconocido',
@@ -1611,6 +1633,13 @@ const es = {
   dryRunStops: {
     message_one: 'La ejecución se detiene en este paso si inicia una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
     message_other: 'La ejecución se detiene en estos {{count}} pasos si inician una herramienta: {{names}}. Las herramientas de este flujo de trabajo no están instaladas y Aislamiento de entorno está en Siempre.',
+  },
+  cloudFiles: {
+    title: 'La nube no tiene estos archivos',
+    place: "'{{file}}' en {{step}}, campo {{input}}",
+    hosted: 'No se ha iniciado ni cobrado nada. {{files}}. Sube el archivo en Archivos y elígelo en el paso, indica una dirección web en un paso de entrada o vacía el campo si el paso no lo necesita.',
+    desktop: 'No se ha iniciado ni cobrado nada. {{files}}. Comprueba que el archivo sigue ahí, indica una dirección web en un paso de entrada o pulsa Ejecutar para ejecutarlo en este ordenador.',
+    inText: 'Un archivo nombrado dentro de un texto más largo no se puede enviar a la nube. {{files}}. Ejecuta este flujo de trabajo en tu propio ordenador.',
   },
   runRefusal: {
     contract: "'{{to}}' necesita {{what}} {{needs}} y '{{from}}' da {{gets}}",
@@ -1699,6 +1728,8 @@ const es = {
     outputsLabel: 'Salidas de esta ejecución',
     outputFolder: 'Carpeta de salida',
     noOutputFolder: 'Esta ejecución aún no tiene carpeta de salida.',
+    showInFolder: 'Mostrar la carpeta de salida en el explorador de archivos',
+    showInFolderFailed: 'No se pudo mostrar la carpeta',
     loadFailed: 'No se pudieron cargar los detalles de esta ejecución.',
   },
   outputDiff: {

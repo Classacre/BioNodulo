@@ -20,6 +20,11 @@ import { installTestCommands, type TestCommands, type TestContext } from './help
 
 const loggingMock = vi.hoisted(() => ({ logError: vi.fn() }));
 
+const desktop = vi.hoisted(() => ({ value: false }));
+vi.mock('../desktop/host', async importOriginal => ({
+  ...(await importOriginal<typeof import('../desktop/host')>()),
+  isDesktop: () => desktop.value,
+}));
 vi.mock('../state/logging', async importOriginal => ({
   ...(await importOriginal<typeof import('../state/logging')>()),
   logError: loggingMock.logError,
@@ -257,8 +262,7 @@ describe('commands', () => {
     });
 
     it('keep Ctrl+R for Run in the desktop app, unless the person rebound Run', () => {
-      const tauri = window as unknown as { __TAURI__?: unknown };
-      tauri.__TAURI__ = { core: { invoke: vi.fn() } };
+      desktop.value = true;
       try {
         install();
         const run = () => getKeybindingsSnapshot().find(record => record.id === 'workflow.run');
@@ -267,7 +271,7 @@ describe('commands', () => {
         act(() => setKeybinding('workflow.run', 'Alt+R'));
         expect(run()?.bindings).toEqual(['Alt+R']);
       } finally {
-        delete tauri.__TAURI__;
+        desktop.value = false;
       }
     });
 

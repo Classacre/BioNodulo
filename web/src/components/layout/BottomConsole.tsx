@@ -11,6 +11,7 @@ import ConsoleHeader, { type ConsoleTab } from './console/ConsoleHeader';
 import ConsoleLogTree, { newestRunGroupId, useLogTreeState, withStoredLogs } from './console/ConsoleLogTree';
 import ConsolePreviewGrid, { derivePreviews } from './console/ConsolePreviewGrid';
 import ConsoleReportPanel from './console/ConsoleReportPanel';
+import { useScrollAnchor } from './console/scrollAnchor';
 import '../../i18n/locales/en-surfaces/console';
 
 const CONSOLE_HEIGHT_KEY = 'bionodulo.console.height';
@@ -166,6 +167,8 @@ export default function BottomConsole({
     follow();
   }, [tab, follow]);
 
+  const noteAnchor = useScrollAnchor(logsBodyRef, followingRef);
+
   // View log from a run's detail: open that run and node and show its lines.
   useEffect(() => {
     if (!focusRequest || focusRequest.seq <= handledFocusSeq) return;
@@ -200,6 +203,7 @@ export default function BottomConsole({
     lastScrollTop.current = body.scrollTop;
     const resting = Math.min(followPosition(body), body.scrollHeight - body.clientHeight);
     followingRef.current = Math.abs(body.scrollTop - resting) < FOLLOW_SLACK;
+    noteAnchor();
     // Scrolled, the line at the top fades out under the header instead of being cut through.
     body.toggleAttribute('data-scrolled', body.scrollTop > 0);
   };

@@ -15,7 +15,7 @@ import { apiPost } from '../api/client';
 export async function resolveTunnelBase(roomPublicUrl: string | null | undefined): Promise<string | null> {
   if (roomPublicUrl) return roomPublicUrl;
   try {
-    const tunnel = await apiPost<{ public_url?: string | null } | undefined>('/api/collab/tunnel');
+    const tunnel = await apiPost<{ public_url?: string | null } | undefined>('/api/collab/tunnel', undefined, { collabHost: null });
     return tunnel?.public_url || null;
   } catch {
     return null;

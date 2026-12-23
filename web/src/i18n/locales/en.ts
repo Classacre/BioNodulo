@@ -17,12 +17,6 @@ const en = {
     loadErrorMessage: 'The node registry failed to load, so nodes may show without ports or connections. Retry once your connection is back.',
     retry: 'Retry',
   },
-  update: {
-    availableTitle: 'BioNodulo {{version}} is available',
-    availableMessage: 'Installing restarts the app, so finish or stop any running workflow first.',
-    installNow: 'Install and restart',
-    failedTitle: 'Update failed',
-  },
   // The words keycaps carry, as shortcut hints show them.
   keyNames: {
     Delete: 'Delete',
@@ -444,6 +438,8 @@ const en = {
     notificationCount_one: '{{count}} notification',
     notificationCount_other: '{{count}} notifications',
     dismissAria: 'Dismiss',
+    temporaryAddress: 'Temporary address',
+    temporaryAddressDetail: 'Port {{homePort}} was taken, so this window runs on port {{port}}. Your usual workflows are kept on port {{homePort}} and come back when the app starts there again.',
   },
   workflowStats: {
     categoryFallback: 'Other',
@@ -714,6 +710,8 @@ const en = {
       clearFailed: 'Failed to clear cache',
     },
     execution: {
+      localExecution: 'Local execution',
+      localExecutionDescription: 'Run workflows on this computer. Setup turns it on, repairs it or removes it.',
       queueHistorySize: 'Queue history size',
       queueHistorySizeDescription: 'Maximum history entries',
       maxWorkers: 'Parallel nodes',
@@ -866,7 +864,6 @@ const en = {
       cloudStatusUnavailable: 'Cloud status updates are unavailable after repeated checks. The run status is unconfirmed; we will keep checking. Avoid starting a duplicate run.',
       currentWorkflowOpened: 'Current saved workflow opened',
       reviewCurrentWorkflow: 'The graph may have changed since this run. Review its inputs and compute settings before selecting Run.',
-      cloudInputNotVerified: 'Cloud input {{name}} is not a verified upload. Upload it in Files and drag it onto the canvas before running.',
       cloudInputUploadCancelled: 'Cloud input upload was cancelled.',
       cloudUploadFailed: 'Cloud upload failed for {{name}}',
       submissionUnknownTitle: 'Run submission outcome unknown',

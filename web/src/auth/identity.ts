@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
+import { collabSessionAtom } from '../state/collabSession';
 import { cloudInviteSessionAtom } from './inviteSession';
 import { getUserColor } from './userColor';
 import { onQuickTunnel, readCollabLinkTarget } from '../collab/shareLinks';
@@ -15,7 +16,8 @@ export interface EditorIdentity {
 
 /**
  * The identity shown for this person in `workflowId`: the guest name a share
- * link gave for that workflow, else the signed-in user, else an unnamed "You".
+ * link gave for that workflow or the host of its room knows them by, else the
+ * signed-in user, else an unnamed "You".
  * Every person has a colour of their own, derived from their id.
  */
 export function useEditorIdentity(workflowId: string | null | undefined): EditorIdentity {
@@ -23,15 +25,18 @@ export function useEditorIdentity(workflowId: string | null | undefined): Editor
   const authUser = useAtomValue(authUserAtom);
   const invite = useAtomValue(cloudInviteSessionAtom);
   const guestName = invite && invite.workflowId === workflowId ? invite.name : null;
+  const session = useAtomValue(collabSessionAtom);
+  const hostGuest = session.joined?.workflowId === workflowId ? session.host?.guest?.user : undefined;
   const anonymousName = t('collab.anonymousUserName');
   return useMemo(() => {
     if (guestName) {
       const id = `guest:${guestName}`;
       return { id, name: guestName, color: getUserColor(id) };
     }
+    if (hostGuest) return { id: hostGuest.id, name: hostGuest.name, color: hostGuest.color };
     if (authUser) return { id: authUser.id, name: authUser.name, color: authUser.color || getUserColor(authUser.id) };
     return { id: 'anonymous', name: anonymousName, color: getUserColor('anonymous') };
-  }, [anonymousName, authUser, guestName]);
+  }, [anonymousName, authUser, guestName, hostGuest]);
 }
 
 /**
