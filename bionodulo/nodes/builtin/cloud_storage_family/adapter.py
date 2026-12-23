@@ -6,7 +6,8 @@ import shlex
 from pathlib import Path
 from typing import Any, ClassVar
 
-from bionodulo.execution.subprocess_runner import run_subprocess
+from bionodulo.execution.errors import NodeError
+from bionodulo.execution.subprocess_runner import CommandExecutionError, run_subprocess
 from bionodulo.nodes.base import BaseNode
 
 
@@ -66,6 +67,18 @@ FLAG_ONLY_AWS_OPTIONS = {
 # Real aws s3 cp options that are also the start of a longer sensitive option:
 # argparse takes an exact name as itself, not as an abbreviation.
 EXACT_OPTIONS_SHADOWING_SENSITIVE = {"--sse", "--sse-c", "--sse-c-copy-source"}
+# What the AWS CLI prints when it finds no credentials, or not the profile the
+# step names. It exits with 1 or 255, as it does for other errors.
+_NO_CREDENTIALS_RE = re.compile(
+    r"unable to locate credentials|config profile \(.*\) could not be found", re.IGNORECASE
+)
+# At most 270 characters: the editor cuts a failure message at 300, and the
+# engine puts the step's name in front.
+NO_CREDENTIALS_MESSAGE = (
+    "No AWS credentials found. For a public bucket, turn on 'anonymous'. Otherwise run this step on a computer "
+    "where the AWS CLI is signed in ('profile' picks another sign-in). AWS_ variables are not passed on to steps, "
+    "and a cloud run has no AWS credentials of its own."
+)
 _BUCKET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,254}")
 S3_STORAGE_CLASSES = (
     "STANDARD",
@@ -192,9 +205,14 @@ def redacted_command(command: list[str]) -> list[str]:
 
 
 async def run_command(command: list[str], cwd: Path, context: Any) -> dict[str, Any]:
-    if context is not None and hasattr(context, "run_command"):
-        return await context.run_command(command, cwd=str(cwd))
-    return await run_subprocess(command, cwd=cwd)
+    try:
+        if context is not None and hasattr(context, "run_command"):
+            return await context.run_command(command, cwd=str(cwd))
+        return await run_subprocess(command, cwd=cwd)
+    except CommandExecutionError as exc:
+        if _NO_CREDENTIALS_RE.search(exc.stderr_tail):
+            raise NodeError(NO_CREDENTIALS_MESSAGE) from exc
+        raise
 
 
 class S3BaseNode(BaseNode):

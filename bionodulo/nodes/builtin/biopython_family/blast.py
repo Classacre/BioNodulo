@@ -6,6 +6,8 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from bionodulo.execution.subprocess_runner import sanitized_parent_env
+
 from .adapter import (
     BIOPYTHON_PACKAGE_CONSTRAINTS,
     BiopythonNode,
@@ -202,6 +204,7 @@ class BLASTSearchNode(BiopythonNode):
                     cwd=str(output_dir),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env=sanitized_parent_env(),
                 )
                 stdout, stderr = await process.communicate()
                 result = {
