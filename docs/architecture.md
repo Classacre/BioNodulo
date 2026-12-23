@@ -890,7 +890,12 @@ the last event it has (`web/src/features/cloudRuns/cloudRunEvents.ts`). How the
 run itself ends is read from the run (`GET /api/runs/{id}?logs=none`), not from
 its events, because its outputs are stored after the engine is done. Text of
 the run's stored log is read only until the first step event, and to the end
-for a run of a worker that posts none (`pollCloudRun.ts`).
+for a run of a worker that posts none (`pollCloudRun.ts`). Some later lines are
+only in that text, so the console does not show them for a run followed by its
+events: that a long step is still running and how much memory it uses, saving
+the last checkpoint, uploading and verifying the outputs and cleaning up, and
+the installation a worker repeats when it was relaunched after a preemption.
+The worker has to post a line as a `log` event for it to be shown there.
 
 The engine's check of a workflow (`POST /api/workflow/validate`) and its
 refusal of a run (422) name the errors by node; the editor lists them in Issues

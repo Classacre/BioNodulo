@@ -148,6 +148,12 @@ const STEPS_BEGIN = /^run started \(\d+ nodes?\)$/;
  * events do. Where no step event comes, because the worker is older than
  * they are or the website does not answer its event log, the steps are
  * read from the log text to the end (deriveCloudNodeStatuses).
+ *
+ * After the first step event the text is not followed any more, and what the
+ * worker writes only there is not shown: its heartbeat ("still running", with
+ * the memory in use), the final checkpoint, the upload and check of the
+ * outputs and the cleanup, and the installation of an attempt relaunched after
+ * a preemption. It has to post such a line as a `log` event to have it shown.
  */
 export function createCloudRunPoller({
   cloudRunPollers, cloudRunPollGeneration, setLogs, updateRun, addLog, t, teamId,
