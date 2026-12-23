@@ -8,6 +8,8 @@ const { getCloudRunForPolling } = vi.hoisted(() => ({ getCloudRunForPolling: vi.
 vi.mock('../api/website', async importOriginal => ({
   ...await importOriginal<typeof import('../api/website')>(),
   getCloudRunForPolling,
+  // The event log of a worker older than step events: the run is followed by its log text.
+  getRunEventPage: async () => ({ events: [] }),
 }));
 
 const initialTime = Date.parse('2026-10-23T05:39:35Z');
@@ -107,7 +109,7 @@ describe('cloud-run monitoring', () => {
     const s = setup();
     let complete!: (value: RunSnapshot) => void, reject!: (error: Error) => void;
     s.fetchSnapshot.mockImplementationOnce(() => new Promise((done, fail) => { complete = done; reject = fail; }));
-    s.poll('run-a');
+    s.poll('run-a'); await vi.advanceTimersByTimeAsync(0);
     const retiredSignal: AbortSignal = s.fetchSnapshot.mock.calls[0][1];
     s.stop(); s.cloudRunPollGeneration.current += 2;
     expect(retiredSignal.aborted).toBe(true);

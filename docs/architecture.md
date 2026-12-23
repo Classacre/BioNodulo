@@ -883,6 +883,15 @@ the final state of every step. The editor never works out by itself how a step
 ended while that record can be read. A finished run's log is read when it is
 looked at (`runLogs.ts`); at start only the end of the newest one is.
 
+A cloud run ends in the same state through the same reducer
+(`bindRunEvents.ts`), but its events are polled: the website keeps what the
+worker posts, and the editor asks `GET /api/runs/{id}/events` for what follows
+the last event it has (`web/src/features/cloudRuns/cloudRunEvents.ts`). How the
+run itself ends is read from the run (`GET /api/runs/{id}?logs=none`), not from
+its events, because its outputs are stored after the engine is done. Text of
+the run's stored log is read only until the first step event, and to the end
+for a run of a worker that posts none (`pollCloudRun.ts`).
+
 The engine's check of a workflow (`POST /api/workflow/validate`) and its
 refusal of a run (422) name the errors by node; the editor lists them in Issues
 and marks the nodes until the node or its links change. A check that got no

@@ -5,7 +5,7 @@
 
 import { getDefaultStore } from 'jotai';
 import { ApiError, apiGet } from '../../api/client';
-import { canvasRunAtom, capNodeOutputs, getRuns, isActiveRun, normalizeNodeStatus, normalizeNodeStatuses, setRuns, updateRun } from '../../state/runs';
+import { canvasRunAtom, capNodeOutputs, getRuns, isActiveRun, isCloudRun, normalizeNodeStatus, normalizeNodeStatuses, setRuns, updateRun } from '../../state/runs';
 import type { NodeOutputValue, NodeStatus, RunRecord, Workflow } from '../../types';
 import { runFeedback } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
@@ -27,10 +27,6 @@ const ENDED_WITH_RUN: Record<RunOutcome, Pick<NodeStatus, 'status' | 'skip_reaso
 
 function storedRunOf(runId: string): RunRecord | undefined {
   return getRuns().find(run => run.run_id === runId);
-}
-
-function isCloudRun(runId: string): boolean {
-  return storedRunOf(runId)?.options?.cloud === true;
 }
 
 function serverTime(seconds: unknown): string | undefined {
