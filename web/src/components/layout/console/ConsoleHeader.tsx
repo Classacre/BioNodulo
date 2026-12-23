@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import Icon from '../../ui/Icon';
 import { copyText } from '../../../features/runs/runDetail';
 import MiddlePath from '../runs/MiddlePath';
+import ShowInFolderButton from '../runs/ShowInFolderButton';
 import '../../../styles/ux/runs.css';
 import '../../../i18n/locales/en-surfaces/console';
 
@@ -51,6 +52,7 @@ export default function ConsoleHeader({
           >
             <Icon name="copy" size={12} />
           </button>
+          <ShowInFolderButton path={outputFolder} />
         </div>
       )}
       <button type="button" className="btn btn-icon btn-sm" onClick={onClose} title={t('console.closeTitle')} aria-label={t('console.closeTitle')}>

@@ -6,7 +6,8 @@
 //          the AI spinner, and beside it the number of notifications, in
 //          words, which opens the notification list. Default. On a canvas
 //          too low to spare the room (a tall console in a small window) the
-//          pill steps aside and only the notifications stay.
+//          pill steps aside and only the notifications stay. In the
+//          desktop app on a temporary address, a quiet note says so.
 //   peek — a partial, event-driven expansion. Appears when something new
 //          happens (an AI build stage advances, a toast arrives or changes
 //          its kind), shows the newest content, and folds back to the pill
@@ -31,6 +32,7 @@ import { useNotifications } from '../../../state/notifications';
 import { DoiPeek, DoiTelemetryPanel, hasDoiActivity, type DoiTelemetry } from './DoiTelemetryPanel';
 import { NotificationFeed, NotificationPeek } from './NotificationFeed';
 import { SystemStats, useSystemStats } from './SystemStats';
+import { useTemporaryAddress } from './TemporaryAddress';
 import { useIslandMode } from './useIslandMode';
 import { useWorkflowSummary, WorkflowStats } from './WorkflowStats';
 
@@ -56,6 +58,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
   const showDoi = hasDoiActivity(doi);
   const { mode, expand, collapse } = useIslandMode(notifications, doi, showDoi);
   const { stats: system, errored: systemErrored } = useSystemStats(systemStats);
+  const away = useTemporaryAddress();
   // What the full panel shows: everything, or only the notifications the
   // pill's count stands for.
   const [view, setView] = useState<'all' | 'notifications'>('all');
@@ -69,9 +72,10 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
   const sys = system?.system;
 
   // Don't render an empty pill — wait until there is anything to show.
-  if (stats.nodes === 0 && !sys && !showDoi && notifications.length === 0) return null;
+  if (stats.nodes === 0 && !sys && !showDoi && notifications.length === 0 && !away) return null;
 
   const latestNotification = notifications[0] ?? null;
+  const awayDetail = away ? t('island.temporaryAddressDetail', { port: away.port, homePort: away.homePort }) : '';
 
   // --- min / peek share the pill chrome; full is the panel ------------------
   if (mode !== 'full') {
@@ -104,6 +108,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
               {t('island.notificationCount', { count: notifications.length })}
             </button>
           )}
+          {away && <span className="island-note" title={awayDetail}>{t('island.temporaryAddress')}</span>}
         </div>
         {mode === 'peek' && (showDoi || latestNotification) && (
           <div className="island-peek" data-tone={showDoi ? undefined : latestNotification?.tone}>
@@ -127,6 +132,7 @@ export default function DynamicIsland({ workflow, hidden, systemStats = true, do
       >
         −
       </button>
+      {away && <p className="island-note-line">{awayDetail}</p>}
       {view === 'notifications' && notifications.length > 0 ? (
         <NotificationFeed notifications={notifications} />
       ) : (

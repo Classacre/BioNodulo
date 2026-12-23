@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openInWindow } from '../components/layout/console/openInWindow';
 
+const shell = vi.hoisted(() => ({ isDesktop: vi.fn(), openInWindow: vi.fn() }));
+vi.mock('../desktop/host', () => shell);
+
 const URL_OF_REPORT = '/api/previews/r/n?path=report.html';
 
 describe('openInWindow', () => {
@@ -8,6 +11,8 @@ describe('openInWindow', () => {
 
   beforeEach(() => {
     open.mockReset();
+    shell.isDesktop.mockReset().mockReturnValue(false);
+    shell.openInWindow.mockReset();
     vi.stubGlobal('open', open);
   });
 
@@ -22,18 +27,19 @@ describe('openInWindow', () => {
   });
 
   it('asks the desktop shell for a window and opens no tab', async () => {
-    const invoke = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('__TAURI__', { core: { invoke } });
+    shell.isDesktop.mockReturnValue(true);
+    shell.openInWindow.mockResolvedValue(undefined);
 
     openInWindow(URL_OF_REPORT, 'report.html');
     await Promise.resolve();
 
-    expect(invoke.mock.calls).toEqual([['open_in_window', { url: URL_OF_REPORT, title: 'report.html' }]]);
+    expect(shell.openInWindow.mock.calls).toEqual([[URL_OF_REPORT, 'report.html']]);
     expect(open).not.toHaveBeenCalled();
   });
 
   it('falls back to a tab without a way back when the desktop shell refuses', async () => {
-    vi.stubGlobal('__TAURI__', { core: { invoke: vi.fn().mockRejectedValue(new Error('refused')) } });
+    shell.isDesktop.mockReturnValue(true);
+    shell.openInWindow.mockRejectedValue(new Error('refused'));
 
     openInWindow(URL_OF_REPORT, 'report.html');
 

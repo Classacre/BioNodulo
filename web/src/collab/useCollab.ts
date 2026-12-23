@@ -7,10 +7,9 @@ import { createWorkflowDoc } from './yjsDoc';
 import { attachAwareness, setLocalUser } from './awarenessStore';
 import { confirmDelivery } from './roomDelivery';
 import type { RoomDocs } from './roomDocs';
-import { getToken } from '../auth/authStorage';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { getCollabClientToken, WebsiteApiError } from '../api/website';
-import { getCollabRemoteBase } from '../api/remoteBase';
+import { collabToken, getCollabHost, type CollabHost } from '../api/remoteBase';
 import { logError } from '../state/logging';
 import { appWebSocketUrl } from '../utils/appBase';
 import { isChunkLoadError } from '../utils/chunkLoad';
@@ -56,10 +55,9 @@ interface RoomAccess {
   expiresAt: number | null;
 }
 
-function wsServerUrl(): string {
-  const base = getCollabRemoteBase();
-  if (base) {
-    const url = new URL(base);
+function wsServerUrl(host: CollabHost | null): string {
+  if (host) {
+    const url = new URL(host.base);
     const wsProto = url.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${wsProto}//${url.host}/ws/collab`;
   }
@@ -201,7 +199,7 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     };
   }, []);
 
-  const hasIdentity = COLLAB_TRANSPORT === 'cloud' || Boolean(workflowId && getToken());
+  const hasIdentity = COLLAB_TRANSPORT === 'cloud' || Boolean(workflowId && collabToken());
 
   useEffect(() => {
     docs.setOwner(person);
@@ -211,8 +209,9 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     setError(null);
     setReconnectAttempt(0);
     setEndedByHost(false);
-    // Locally the socket is opened with the stored sign-in token; without one
-    // there is nothing to connect with. The cloud transport fetches its own.
+    // Locally the socket is opened with the stored sign-in token, or the one
+    // the host of a room behind a tunnel issued; without one there is nothing
+    // to connect with. The cloud transport fetches its own.
     if (!workflowId || !hasIdentity) {
       setConnecting(false);
       return;
@@ -320,10 +319,11 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
           return;
         }
       } else {
-        const token = getToken();
+        const host = getCollabHost();
+        const token = collabToken(host);
         if (!token) { setConnecting(false); return; }
         access = {
-          wsUrl: wsServerUrl(),
+          wsUrl: wsServerUrl(host),
           room: workflowId,
           params: { client: 'y-websocket', token, session_id: sessionId },
           expiresAt: null,

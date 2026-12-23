@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import Icon from '../components/ui/Icon';
-import { getToken } from '../auth/authStorage';
 import { textColorOn } from '../utils/typeColors';
 import { COLLAB_TRANSPORT } from './config';
 import type { CollabRole, LivePresenceUser } from './types';
 import { apiDelete, apiGet, apiPost } from '../api/client';
+import { collabToken } from '../api/remoteBase';
 import { logError } from '../state/logging';
 
 interface ShareRecord {
@@ -47,7 +47,7 @@ export default function UserList({
 
   const fetchShares = useCallback(async () => {
     // Roles and removal are kept by the app's own backend; the cloud room has no such records.
-    const token = COLLAB_TRANSPORT === 'local' ? getToken() : null;
+    const token = COLLAB_TRANSPORT === 'local' ? collabToken() : null;
     if (!token) return;
     const entries = await Promise.all(workflows.map(async workflowId => {
       try {
@@ -75,7 +75,7 @@ export default function UserList({
   const roleLabel = useCallback((role: CollabRole): string => t(`collab.role.${role}`), [t]);
 
   const mutateRole = async (user: LivePresenceUser, role: Exclude<CollabRole, 'owner'>) => {
-    const token = getToken();
+    const token = collabToken();
     if (!token) return;
     setError(null);
     try {
@@ -90,7 +90,7 @@ export default function UserList({
   };
 
   const kickUser = async (user: LivePresenceUser) => {
-    const token = getToken();
+    const token = collabToken();
     const share = shares[user.workflow_id]?.find(record => record.user_id === user.user_id);
     if (!token || !share) return;
     setError(null);

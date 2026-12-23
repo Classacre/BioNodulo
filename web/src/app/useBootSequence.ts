@@ -1,24 +1,19 @@
 // What the editor does as it starts: it moves the boot screen along and takes
-// it away once the settings and the node catalogue have settled; on the
-// desktop it offers a new version and joins the room of a bionodulo:// link;
-// on a host of its own it reads the host's prerequisites, the queue and the
-// history, and connects to the run events.
+// it away once the settings and the node catalogue have settled; in the
+// desktop app it starts the desktop's part (desktop/session.ts); on a host of
+// its own it reads the host's prerequisites, the queue and the history, and
+// connects to the run events.
 import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { closeEvents, connectEvents } from '../api/events';
 import { getToken } from '../auth/authStorage';
 import { refreshHostStatus } from '../features/issues/issuesStore';
+import { isDesktop } from '../desktop/host';
 import { useRunQueueBootstrap } from '../features/runs/useRunQueueBootstrap';
-import { useDeepLinkJoin } from '../hooks/collab/useDeepLinkJoin';
 import { useWorkflowMessages } from '../hooks/workflow/useWorkflowMessages';
 import { bootDone, bootProgress } from '../state/bootLoader';
+import { logError } from '../state/logging';
 import { appWebSocketUrl } from '../utils/appBase';
-import { offerUpdateOnStartup } from '../utils/appUpdate';
-
-interface UpdateEvent {
-  payload: { available: boolean; version?: string };
-}
-type ListenToShell = (event: string, handler: (event: UpdateEvent) => void) => Promise<() => void>;
 
 export interface BootSequenceInput {
   settingsReady: boolean;
@@ -70,28 +65,24 @@ export function useBootSequence({
     }
   }, [settingsReady, catalogueLoaded, t]);
 
-  // A new desktop version is offered once per launch. The desktop shell checks
-  // for it as it starts, before the backend is up, and says so with
-  // "app:update-available"; outside the shell there is nothing to offer.
+  // The update offer, bionodulo:// links and links to other sites, once per
+  // launch. Loaded only in the desktop app.
   useEffect(() => {
-    const listen = (window as unknown as { __TAURI__?: { event?: { listen?: ListenToShell } } }).__TAURI__?.event?.listen;
-    if (!listen) return;
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    void listen('app:update-available', event => {
-      if (event.payload.available && event.payload.version) void offerUpdateOnStartup(t);
-    }).then(stop => {
-      if (cancelled) stop();
-      else unlisten = stop;
-    });
+    if (!isDesktop()) return;
+    let stopped = false;
+    let stop: (() => void) | undefined;
+    import('../desktop/session')
+      .then(({ startDesktopSession }) => {
+        if (!stopped) stop = startDesktopSession(t);
+      })
+      .catch(error => logError('desktop.session', error));
     return () => {
-      cancelled = true;
-      unlisten?.();
+      stopped = true;
+      stop?.();
     };
     // Deliberately once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useDeepLinkJoin();
 
   // The host's prerequisites are listed in Issues, never announced at start.
   useEffect(() => {

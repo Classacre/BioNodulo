@@ -1,90 +1,75 @@
 /**
- * Offer a new desktop version on startup.
- *
- * The updater plugin, its minisign key and a signed `latest.json` feed have
- * been configured since the Tauri migration, and every release publishes signed
- * artifacts — but nothing ever called `check()`, so the app shipped with a
- * working auto-updater that never updated anything.
+ * Offer a new desktop version once the editor has loaded.
  *
  * Installing is the user's decision, not ours: a workflow may be mid-run, and
  * restarting under someone would lose it. So this offers, once per launch, and
- * never blocks.
+ * never blocks. The shell asks once more in a native dialog before it
+ * downloads, and restarts the app when the update is installed.
  */
+import type { TFunction } from 'i18next';
 import { notify } from '../state/notifications';
+import { checkForUpdate, onUpdateProgress, requestUpdateInstall, type UpdateCheck } from '../desktop/host';
+import '../i18n/locales/en-surfaces/update';
 
-export interface UpdateStatus {
-  available: boolean;
-  version?: string;
-  notes?: string;
-  currentVersion?: string;
-}
+const OFFER_ID = 'app-update-available';
 
-interface TauriBridge {
-  core?: { invoke?: (cmd: string) => Promise<unknown> };
-}
-
-function invoker(): ((cmd: string) => Promise<unknown>) | null {
-  const tauri = (window as unknown as { __TAURI__?: TauriBridge }).__TAURI__;
-  return tauri?.core?.invoke ?? null;
-}
-
-/** Whether we are running inside the desktop shell at all. */
-export function isDesktopApp(): boolean {
-  return invoker() !== null;
-}
-
-/** Ask the shell whether a newer release exists. Never throws. */
-export async function checkForUpdate(): Promise<UpdateStatus> {
-  const invoke = invoker();
-  if (!invoke) return { available: false };
-  try {
-    return (await invoke('check_for_update')) as UpdateStatus;
-  } catch {
-    // Offline, or a proxy blocking the release feed. Not worth reporting: the
-    // user cannot act on it and would see it every launch.
-    return { available: false };
-  }
-}
-
-/**
- * Show the offer, if there is one.
- *
- * Returns the status so a caller can test the decision without a toast.
- */
-export async function offerUpdateOnStartup(
-  t: (key: string, opts?: Record<string, unknown>) => string,
-): Promise<UpdateStatus> {
-  const status = await checkForUpdate();
-  if (!status.available || !status.version) return status;
-
+function offer(t: TFunction, version: string): void {
   notify({
-    id: 'app-update-available',
-    title: t('update.availableTitle', {
-      version: status.version,
-    }),
+    id: OFFER_ID,
+    title: t('update.availableTitle', { version }),
     message: t('update.availableMessage'),
     tone: 'info',
     // Stays until dismissed: a five-second toast about a restart is a toast
     // nobody reads in time.
     duration: 0,
-    actions: [
-      {
-        label: t('update.installNow'),
-        onClick: () => {
-          const invoke = invoker();
-          if (!invoke) return;
-          void invoke('install_update').catch((error: unknown) => {
-            notify({
-              title: t('update.failedTitle'),
-              message: String(
-                (error as { message?: string })?.message ?? error ?? '',
-              ),
-              tone: 'error',
-            });
-          });
-        },
-      },
-    ],
+    actions: [{ label: t('update.installNow'), onClick: () => void install(t, version) }],
   });
+}
+
+async function install(t: TFunction, version: string): Promise<void> {
+  const stopProgress = onUpdateProgress(({ downloaded, total }) => {
+    notify({
+      id: OFFER_ID,
+      title: t('update.downloadingTitle', { version }),
+      tone: 'loading',
+      duration: 0,
+      progress: total ? Math.round((downloaded / total) * 100) : null,
+      dismissible: false,
+      actions: [],
+    });
+  });
+  try {
+    // false: the person chose "Not now" in the shell's dialog, and the offer
+    // stays. Otherwise the app restarts and this never resolves.
+    await requestUpdateInstall();
+  } catch (error) {
+    notify({
+      id: OFFER_ID,
+      title: t('update.failedTitle'),
+      message: error instanceof Error ? error.message : String(error),
+      tone: 'error',
+      duration: 0,
+      dismissible: true,
+      actions: [{ label: t('update.installNow'), onClick: () => void install(t, version) }],
+    });
+  } finally {
+    stopProgress();
+  }
+}
+
+/**
+ * Show the offer, if there is one. Returns the shell's answer, or null when
+ * the shell could not be asked, so a caller can test the decision without a
+ * toast.
+ */
+export async function offerUpdateOnStartup(t: TFunction): Promise<UpdateCheck | null> {
+  let status: UpdateCheck;
+  try {
+    status = await checkForUpdate();
+  } catch {
+    // Outside the shell, or refused on this address: there is nothing to offer.
+    return null;
+  }
+  if (status.available && status.version) offer(t, status.version);
   return status;
 }

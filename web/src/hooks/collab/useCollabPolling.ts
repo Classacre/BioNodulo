@@ -5,8 +5,8 @@
 
 import { useEffect, useCallback } from 'react';
 import { apiGet } from '../../api/client';
+import { collabToken } from '../../api/remoteBase';
 import { logError } from '../../state/logging';
-import { getToken } from '../../auth/authStorage';
 import type { LivePresenceUser } from '../../collab/types';
 import {
   COLLAB_PRESENCE_POLL_HIDDEN_MS,
@@ -27,7 +27,7 @@ export function useCollabPolling({
   const fetchLivePresence = useCallback(async () => {
     if (!collabEnabled) return;
     if (isBrowserDocumentHidden()) return;
-    const token = getToken();
+    const token = collabToken();
     if (!token) return;
     try {
       const data = await apiGet<{ users?: LivePresenceUser[] }>('/api/collab/presence');

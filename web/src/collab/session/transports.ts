@@ -5,7 +5,6 @@
 import type { TFunction } from 'i18next';
 import { getDefaultStore } from 'jotai';
 import { apiPost } from '../../api/client';
-import { setCollabRemoteBase } from '../../api/remoteBase';
 import { toast } from '../../components/ui';
 import { activeModalAtom, openModal } from '../../features/modals/modalRegistry';
 import type { CollabSessionState } from '../../state/collabSession';
@@ -39,7 +38,7 @@ export interface SessionShell {
 }
 
 /** What an opened room adds to the session. */
-export type OpenedRoom = Partial<Pick<CollabSessionState, 'invite' | 'joined' | 'publicBaseUrl' | 'cloudLink'>>;
+export type OpenedRoom = Partial<Pick<CollabSessionState, 'host' | 'invite' | 'joined' | 'publicBaseUrl' | 'cloudLink'>>;
 
 export interface SessionTransport {
   /** Opens a room for the workflow on screen, makes its share link and tells the person. */
@@ -69,7 +68,7 @@ export const localRoomTransport: SessionTransport = {
       invite_token: string;
       role: string;
       public_url?: string | null;
-    }>('/api/collab/rooms', { workflow_id: workflow.id, role: 'editor' });
+    }>('/api/collab/rooms', { workflow_id: workflow.id, role: 'editor' }, { collabHost: null });
     const tunnelBase = await resolveTunnelBase(room.public_url);
     // What a guest starts from before the room's document reaches them: a
     // starting point for a room that holds nothing yet. A room people worked
@@ -80,7 +79,7 @@ export const localRoomTransport: SessionTransport = {
     await apiPost(`/api/collab/workflows/${encodeURIComponent(room.workflow_id)}/snapshot`, {
       workflow: { ...workflow, parameters: workflow.parameters ?? [], comments: workflow.comments ?? [] },
       only_if_empty: true,
-    });
+    }, { collabHost: null });
     const url = tunnelBase
       ? buildCloudLandingUrl({ cloudHost: CLOUD_HOST, tunnelBase, workflowId: room.workflow_id, inviteToken: room.invite_token })
       : buildCollabRoomUrl(room.workflow_id, room.invite_token);
@@ -104,17 +103,21 @@ export const localRoomTransport: SessionTransport = {
 
   async join(target, shell, t) {
     // The backend is asked first: a join it refuses changes nothing on screen.
+    const host = target.host ?? null;
     const joined = await apiPost<{ workflow_id: string; role: string }>('/api/collab/rooms/join', {
       workflow_id: target.workflowId,
       invite_token: target.inviteToken || null,
-    });
-    // The owner of a workflow who follows a link to it is its host, not a guest.
-    const own = joined.role === 'owner';
+    }, { collabHost: host });
+    // The owner of a workflow who follows a link to it is its host, not a
+    // guest. On another machine nobody is: what a host answers there must not
+    // make a tab of this person's the source of its room.
+    const own = !host && joined.role === 'owner';
     shell.openRoomTab(target.workflowId, { own });
     toast.success(t('collab.appJoinedCollaboration'), {
       message: t('collab.appConnectedAsRole', { role: roleLabel(t, joined.role) }),
     });
     return {
+      host,
       invite: target.inviteToken ? target : null,
       joined: own ? null : { workflowId: target.workflowId, role: joined.role },
     };
@@ -125,11 +128,8 @@ export const localRoomTransport: SessionTransport = {
     // and their links stop working.
     const hosted = endedByHost ? [] : shell.hostedRooms();
     if (hosted.length > 0) {
-      apiPost('/api/collab/rooms/end', { workflow_ids: hosted }).catch((err: unknown) => logError('collab.room.end', err));
+      apiPost('/api/collab/rooms/end', { workflow_ids: hosted }, { collabHost: null }).catch((err: unknown) => logError('collab.room.end', err));
     }
-    // A tunnel address adopted from a link is dead once the room is left: the
-    // next room on this machine talks to its own backend again.
-    setCollabRemoteBase(null);
   },
 };
 

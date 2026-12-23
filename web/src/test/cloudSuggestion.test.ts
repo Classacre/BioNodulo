@@ -3,18 +3,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const notify = vi.fn();
 vi.mock('../state/notifications', () => ({ notify: (o: unknown) => notify(o) }));
 
+const shell = vi.hoisted(() => ({ status: null as Record<string, unknown> | Error | null }));
+vi.mock('../desktop/host', () => ({
+  isDesktop: () => shell.status !== null,
+  getLocalExecutionStatus: () => shell.status instanceof Error ? Promise.reject(shell.status) : Promise.resolve(shell.status),
+}));
+
 import { maybeSuggestCloud, resetCloudSuggestion } from '../utils/cloudSuggestion';
 
 /** Pretend to be the desktop shell with a given local-execution status. */
 function withDesktop(status: Record<string, unknown> | Error | null) {
-  (window as unknown as { __TAURI__?: unknown }).__TAURI__ = status
-    ? {
-        core: {
-          invoke: () =>
-            status instanceof Error ? Promise.reject(status) : Promise.resolve(status),
-        },
-      }
-    : undefined;
+  shell.status = status;
 }
 
 const RUNNING_LOCALLY = { requiresWsl: true, enabled: true, state: 'ready' };

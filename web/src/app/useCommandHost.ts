@@ -18,7 +18,7 @@ import { focusModeAtom } from '../state/layoutAtoms';
 import { getRecentWorkflows } from '../state/recentWorkflows';
 import { runSubmittingAtom } from '../state/runAtoms';
 import type { BrowserStorageScope } from '../utils/browserStorageScope';
-import { isDesktopApp } from '../utils/appUpdate';
+import { isDesktop } from '../desktop/host';
 import { isDrawingOnly } from '../utils/drawingOnly';
 import type { Workflow } from '../types';
 
@@ -80,7 +80,7 @@ export function useCommandHost({
     const { plain: now, services: offered } = latest.current;
     setCommandContext({
       ...now,
-      isDesktop: isDesktopApp(),
+      isDesktop: isDesktop(),
       submittingRun: store.get(runSubmittingAtom),
       get hasSelection() { return (canvasRef.current?.getSelectedNodeIds().length ?? 0) > 0; },
       get canvas() { return canvasRef.current; },

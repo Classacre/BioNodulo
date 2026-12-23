@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, apiPost } from '../api/client';
+import { getLocalExecutionStatus, openLocalExecutionSetup, type LocalExecutionStatus } from '../desktop/host';
 import { supportedLanguages, type SupportedLanguage } from '../i18n';
 import { switchLanguage } from '../i18n/switchLanguage';
 import { usePaletteTheme } from '../hooks/usePaletteTheme';
@@ -297,6 +298,60 @@ function CacheClearRow({ row }: CustomRowProps) {
   );
 }
 
+const LOCAL_EXECUTION_STATE_KEYS: Record<Exclude<LocalExecutionStatus['state'], 'ready'>, string> = {
+  'wsl-missing': 'settings.localExecution.wslMissing',
+  'reboot-required': 'settings.localExecution.rebootRequired',
+  'distro-missing': 'settings.localExecution.distroMissing',
+  'wsl-v1': 'settings.localExecution.wslV1',
+  'engine-missing': 'settings.localExecution.engineMissing',
+};
+
+function localExecutionLabelKey(status: LocalExecutionStatus): string {
+  if (status.state !== 'ready') return LOCAL_EXECUTION_STATE_KEYS[status.state] ?? 'settings.localExecution.off';
+  return status.enabled || !status.requiresWsl ? 'settings.localExecution.on' : 'settings.localExecution.off';
+}
+
+/**
+ * The desktop app's local execution. Only Windows has a setup (a private WSL2
+ * distribution); the shell's own page does it, after asking natively, while
+ * the editor is closed.
+ */
+function LocalExecutionRow({ row }: CustomRowProps) {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<LocalExecutionStatus | 'checking' | 'unavailable'>('checking');
+  useEffect(() => {
+    let live = true;
+    getLocalExecutionStatus()
+      .then(next => { if (live) setStatus(next); })
+      .catch(() => { if (live) setStatus('unavailable'); });
+    return () => { live = false; };
+  }, []);
+
+  const openSetup = () => {
+    // false: the person cancelled in the shell's dialog; true: the editor closes.
+    openLocalExecutionSetup().catch((err: unknown) => {
+      toast.error(t('settings.localExecution.openSetupFailed'), { message: err instanceof Error ? err.message : String(err) });
+    });
+  };
+
+  if (status === 'checking' || status === 'unavailable') {
+    return (
+      <SettingRowFrame row={row} description={status === 'unavailable' ? t('settings.localExecution.unavailable') : undefined}>
+        {status === 'checking' && <span className="collab-mode-pill">{t('settings.localExecution.checking')}</span>}
+      </SettingRowFrame>
+    );
+  }
+  const labelKey = localExecutionLabelKey(status);
+  return (
+    <SettingRowFrame row={row} description={status.requiresWsl ? undefined : t('settings.localExecution.native')}>
+      <span className={`collab-mode-pill${labelKey === 'settings.localExecution.on' ? ' online' : ''}`}>{t(labelKey)}</span>
+      {status.requiresWsl && (
+        <button className="btn btn-sm" type="button" onClick={openSetup}>{t('settings.localExecution.openSetup')}</button>
+      )}
+    </SettingRowFrame>
+  );
+}
+
 function TelemetryRecordRow({ row }: CustomRowProps) {
   const [enabled, setEnabled] = useState(() => isTelemetryEnabled());
   return (
@@ -353,6 +408,7 @@ export const CUSTOM_ROWS: Record<CustomRowId, ComponentType<CustomRowProps>> = {
   collabCurrentLink: CollabCurrentLinkRow,
   collabStop: CollabStopRow,
   cacheClear: CacheClearRow,
+  localExecution: LocalExecutionRow,
   telemetryRecord: TelemetryRecordRow,
   telemetryBuffer: TelemetryBufferRow,
 };
