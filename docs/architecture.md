@@ -1396,7 +1396,9 @@ share the list: a window takes on the marks the others store, and reads the
 list again when "Load the other window's version" or "Recently closed" brings
 in content another window stored. Run pressed in one window leaves the marks
 the others hold, and keeps the stored mark when the version it ran is not the
-one the mark speaks of. Loading the other window's version counts as opening a
+one the mark speaks of. A window that stores a marked version puts its mark
+back on the list when a Run in another window took it off before that version
+was stored. Loading the other window's version counts as opening a
 workflow, not as an edit, so "On change" does not run it. The run path refuses a run
 whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a

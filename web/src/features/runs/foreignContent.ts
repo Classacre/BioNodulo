@@ -125,6 +125,8 @@ class ForeignContent {
   private stored: ReadonlySet<string> = new Set();
   /** Ids whose stored mark speaks of another window's version, not of what this page holds. */
   private elsewhere = new Set<string>();
+  /** Ids marked for content this page has not stored yet: no other window can have run that. */
+  private unstored = new Set<string>();
   private clock = 0;
   private listeners = new Set<() => void>();
 
@@ -173,6 +175,7 @@ class ForeignContent {
     this.stored = new Set(readStored());
     this.marks = new Map([...this.stored].map(id => [id, 0]));
     this.elsewhere.clear();
+    this.unstored.clear();
     this.changed();
   }
 
@@ -202,6 +205,25 @@ class ForeignContent {
     this.sync();
     if (this.stored.has(from)) this.mark(to);
     else this.copy(from, to);
+    if (from === to) this.unstored.delete(to);
+  }
+
+  /**
+   * This page is about to store these tabs. A mark made for what they hold
+   * must be on the list by then: a Run pressed in another window since took it
+   * off, for the version that window held.
+   */
+  storing(ids: readonly string[]): void {
+    const marked = ids.filter(id => this.unstored.has(id));
+    if (marked.length === 0) return;
+    const listed = readStored();
+    const lost = marked.filter(id => !listed.includes(id));
+    if (lost.length > 0) this.keep(kept => [...kept, ...lost]);
+  }
+
+  /** This page has stored these tabs. */
+  storedNow(ids: readonly string[]): void {
+    for (const id of ids) this.unstored.delete(id);
   }
 
   has(id: string | null | undefined): boolean {
@@ -214,6 +236,7 @@ class ForeignContent {
     const known = this.marks.has(id);
     this.hold(id);
     this.elsewhere.delete(id);
+    this.unstored.add(id);
     // Marked again (a room hands a tab every keystroke of a participant): only
     // the moment is new, and a press that began before it no longer clears it.
     // The list is written only when a Run in another window took the id out.
@@ -238,18 +261,26 @@ class ForeignContent {
     const markedAt = this.marks.get(id);
     if (markedAt === undefined || markedAt > seenAt) return;
     this.marks.delete(id);
+    this.unstored.delete(id);
     if (overtaken) this.elsewhere.add(id);
     if (!this.elsewhere.has(id)) this.keep(ids => without(ids, id));
     this.changed();
   }
 
-  /** The tab goes on under another id (a draft that got its row, a room joined): its mark goes with it. */
+  /**
+   * The tab goes on under another id (a draft that got its row, a room
+   * joined): its mark goes with it. A mark that speaks of another window's
+   * version is not the tab's: it stays on the list, for that version.
+   */
   rename(from: string, to: string): void {
     if (from === to || !this.marks.has(from)) return;
     const markedAt = this.marks.get(from) as number;
     this.marks.delete(from);
-    this.marks.set(to, markedAt);
-    this.keep(ids => [...without(without(ids, from), to), to]);
+    if (!this.elsewhere.has(from)) {
+      this.marks.set(to, markedAt);
+      if (this.unstored.delete(from)) this.unstored.add(to);
+      this.keep(ids => [...without(without(ids, from), to), to]);
+    }
     this.changed();
   }
 

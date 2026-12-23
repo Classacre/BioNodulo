@@ -15,6 +15,7 @@
 
 import type { Workflow } from '../../types';
 import { createWorkflowId } from '../../utils/workflowId';
+import { foreignContent } from '../runs/foreignContent';
 import { emptyWorkflow, normalizeWorkflow, withDistinctIds, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
 
 export const LOCAL_WORKFLOWS_KEY = 'bionodulo.local.workflows';
@@ -223,6 +224,9 @@ export class LocalWorkflowWriter {
     });
     const workflows = [...mine, ...others];
     const kept = new Set(workflows.map(wf => wf.id!));
+    // The marks first: a window that hears of the new content finds them.
+    const stores = pending.workflows.map(wf => wf.id).filter(id => !behind.has(id));
+    foreignContent.storing(stores);
     let ok: boolean;
     try {
       localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({
@@ -237,6 +241,7 @@ export class LocalWorkflowWriter {
       ok = false;
     }
     if (ok) {
+      foreignContent.storedNow(stores);
       this.stored = pending;
       this.held.clear();
       for (const [id, value] of held) this.held.set(id, value);
