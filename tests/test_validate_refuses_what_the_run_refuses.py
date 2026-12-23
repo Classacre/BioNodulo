@@ -34,6 +34,7 @@ from tests.execution.test_loop_values import (
     _edge,
     _node,
     _run,
+    outer_step_feeding_only_an_inner_body,
     state_reader_into_foreach_and_body,
     three_loops_with_hand_backs,
 )
@@ -322,6 +323,42 @@ def test_validation_and_the_plan_read_the_same_bodies_for_three_loops_that_hand_
     registry: Registry,
 ) -> None:
     _same_bodies(three_loops_with_hand_backs(), registry, "three loops")
+
+
+def test_the_bodies_say_which_nodes_are_left_to_the_outer_graph_and_what_a_control_node_waits_for(
+    registry: Registry,
+) -> None:
+    """``index`` is read only by a step of the inner loop: the outer loop, which runs it all, waits for it."""
+    control = WorkflowGraph.read(outer_step_feeding_only_an_inner_body(), registry).control
+
+    assert control.steps == {"samples": {"regions"}, "regions": {"call"}}
+    assert control.owner_of == {"regions": "samples", "call": "regions"}
+    assert control.outer == {"samples", "after", "src", "index"}
+    assert control.waits == [("index", "samples")]
+    assert control.circled == set()
+
+
+def test_a_loop_s_steps_are_its_body_without_the_providers_it_pulled_in(registry: Registry) -> None:
+    control = WorkflowGraph.read(state_reader_into_foreach_and_body(), registry).control
+
+    assert control.steps == {"loop": {"work"}}
+    # The reader that feeds the step, and the list behind that reader.
+    assert control.loop_bodies == {"loop": {"work", "pick", "lst"}}
+    assert control.owner_of == {"work": "loop", "pick": "loop", "lst": "loop"}
+    # The reader feeds the loop node as well, so it also runs beside it, and takes the list it reads along.
+    assert control.outer == {"lst", "pick", "loop"}
+
+
+def test_control_nodes_that_reach_each_other_are_named_also_where_a_try_branch_was_narrowed(
+    registry: Registry,
+) -> None:
+    """``u`` is no part of what the branch's result is made from, and still ties the two control nodes in a circle."""
+    workflow = try_step_into_the_value_of_the_loop_around(on_the_way_to_the_result=False)
+
+    control = WorkflowGraph.read(workflow, registry).control
+
+    assert control.branches == {"guard": {"try": {"t"}, "catch": set()}}
+    assert control.circled == {"outer", "guard"}
 
 
 def test_a_pulled_in_reader_that_feeds_its_loop_node_stays_an_input_of_the_loop_for_the_order_of_the_checks(

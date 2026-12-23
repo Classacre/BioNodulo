@@ -735,7 +735,9 @@ async def execute_try_catch_node(
     # is this node's failure, as it is for a loop: found in the try below it
     # would count as a failed attempt, and the catch branch would hide it.
     bodies = {
-        branch: body_of(state, ctx.node_id, node_ids, branch) for branch, node_ids in branch_node_ids.items() if node_ids
+        branch: body_of(state, ctx.node_id, node_ids, branch)
+        for branch, node_ids in branch_node_ids.items()
+        if node_ids
     }
     initial = await node_runner.execute_node(executor, ctx, node, inputs)
     try_value = initial.get("outputs", {}).get("try")
