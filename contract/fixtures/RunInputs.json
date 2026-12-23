@@ -1,6 +1,6 @@
 {
   "artifacts": {
-    "reads.path": {
+    "data/reads.fastq.gz": {
       "kind": "file",
       "uploadKey": "uploads/7f1e2d3c-4b5a-4968-8776-655443322110/9f8e7d6c__reads.fastq.gz"
     }

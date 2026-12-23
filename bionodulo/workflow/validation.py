@@ -45,9 +45,10 @@ its own code and the message prefixed by the subgraph.
 from __future__ import annotations
 
 import fnmatch
+import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -66,6 +67,7 @@ from bionodulo.workflow.graph import (
 )
 from bionodulo.workflow.ui_nodes import is_parameter_spec, is_ui_only, node_flag
 
+logger = logging.getLogger(__name__)
 
 WORKFLOW_PARAMETER_REFERENCE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}")
 NODE_LOCAL_TEMPLATE_FIELDS = {
@@ -1005,17 +1007,28 @@ def validate_for_run(
     return None
 
 
-def preflight_facts(workflow: dict[str, Any], registry: Any, sorted_node_order: list[str]) -> dict[str, Any]:
+def preflight_facts(
+    workflow: dict[str, Any],
+    registry: Any,
+    sorted_node_order: list[str],
+    *,
+    parameters: dict[str, Any] | None = None,
+    uploaded: Collection[str] = (),
+) -> dict[str, Any]:
     """What the website needs to admit a cloud run of *workflow*.
 
     ``execution_node_ids`` are the nodes that execute, in run order (the
     validated order, which leaves out notes and frames). ``gpu_nodes`` are
     those whose class needs a GPU, by the engine's rule: a Dorado basecaller
     set to CPU at the top level does not. ``reserved_node_types`` are the
-    catalogue definitions that cannot execute.
+    catalogue definitions that cannot execute. ``cloud_missing_files`` are the
+    files the machine would not have, for a run with these *parameters* and
+    *uploaded* files (bionodulo.workflow.cloud_files); it is left out when
+    looking for them failed, which must not fail the validation.
     """
     from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
     from bionodulo.nodes.registry_catalog import registry_definition_types
+    from bionodulo.workflow.cloud_files import files_the_cloud_lacks
 
     gpu_nodes: list[dict[str, str]] = []
 
@@ -1037,9 +1050,16 @@ def preflight_facts(workflow: dict[str, Any], registry: Any, sorted_node_order: 
             gpu_nodes.append({"id": f"{prefix}{node_id}", "type": graph.node_type(node_id)})
 
     visit(workflow, "", 0)
-    return {
+    facts: dict[str, Any] = {
         "execution_node_ids": list(sorted_node_order),
         "requires_gpu": bool(gpu_nodes),
         "gpu_nodes": gpu_nodes,
         "reserved_node_types": registry_definition_types(workflow),
     }
+    try:
+        facts["cloud_missing_files"] = files_the_cloud_lacks(
+            workflow, registry, parameters=parameters, uploaded=uploaded
+        )
+    except Exception:
+        logger.warning("Could not look for the files a cloud run would lack", exc_info=True)
+    return facts

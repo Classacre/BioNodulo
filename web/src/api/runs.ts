@@ -4,7 +4,6 @@ import i18n from '../i18n';
 import { isCuratedTemplateInputArtifact } from '../localTemplates';
 import { logError } from '../state/logging';
 import type { RunRecord, Workflow } from '../types';
-import { collectLocalInputArtifacts } from '../utils/workflowFiles';
 import { apiRequest } from './client';
 import { getMcpRuntime } from '../mcp/runtime';
 import type { RunCompute, RunInputs } from '@bionodulo/contract';
@@ -79,6 +78,8 @@ export async function submitLocalRun(wf: Workflow, options?: RunOptions): Promis
  * for a request the cloud runner cannot honour.
  */
 export async function submitCloudRun(wf: Workflow, options: RunOptions | undefined, host: CloudRunHost): Promise<RunRecord> {
+  // Only a cloud run needs it, so it does not load with the editor.
+  const { collectLocalInputArtifacts } = await import('../utils/workflowFiles');
   host.ensureOwner();
   if (options?.dry_run) {
     throw new Error('Dry-run execution previews are available in the desktop app. Use cloud validation before submitting a cloud run.');
@@ -96,8 +97,10 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     );
   }
   const stagedPaths = new Set(Object.keys(options?.inputs?.artifacts ?? {}));
+  // A file named only inside a subgraph is left to the website, which knows
+  // whether the run would read it and names the step when it refuses the run.
   const unstagedPaths = collectLocalInputArtifacts(wf, options?.parameters ?? {}, {}, { includeCloudUploads: true })
-    .filter(artifact => !isCuratedTemplateInputArtifact(artifact))
+    .filter(artifact => !artifact.nested && !isCuratedTemplateInputArtifact({ ...artifact, path: artifact.path.trim() }))
     .map(artifact => artifact.path)
     .filter(path => !stagedPaths.has(path));
   if (unstagedPaths.length > 0) {

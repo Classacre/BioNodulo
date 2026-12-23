@@ -1,0 +1,11 @@
+{
+  "input": "file",
+  "kind": "file",
+  "node": "validation/reads",
+  "path": "data/reads.fastq.gz",
+  "titles": [
+    "Validation",
+    "Input File"
+  ],
+  "whole_value": true
+}

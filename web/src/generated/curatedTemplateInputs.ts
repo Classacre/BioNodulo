@@ -12,6 +12,7 @@ export const CURATED_TEMPLATE_INPUTS: readonly string[] = [
   "file:examples/data/proteomics/target_decoy.fasta",
   "file:templates/data/accession_manifest.tsv",
   "file:templates/data/deseq2_airway_example_gene_sets.json",
+  "file:templates/data/mirna_seeds_hsa_top20.tsv",
   "file:templates/data/smoke/coding_sequences.fasta",
   "file:templates/data/smoke/heatmap_annotation.csv",
   "file:templates/data/smoke/heatmap_data.csv",

@@ -8,13 +8,13 @@
 //   node scripts/gen-curated-template-inputs.mjs
 //
 // Run it after a template changes; src/test/curatedTemplateInputs.test.ts fails
-// while the committed file is stale. Needs a Node that runs TypeScript files
-// (22.18 or newer), because the paths are found by the editor's own
-// collectLocalInputArtifacts.
+// while the committed file is stale. The paths are found by the editor's own
+// collectLocalInputArtifacts, which is loaded through Vite as the editor's
+// build and tests load it: it is TypeScript and uses the aliases of
+// vite.config.ts.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectLocalInputArtifacts } from '../src/utils/workflowFiles.ts';
 import { startedDirectly } from './started-directly.mjs';
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,11 +37,19 @@ export function readTemplates(dir = templateDir) {
     .map(name => JSON.parse(readFileSync(join(dir, name), 'utf8')));
 }
 
-/** Sorted, distinct `kind:path` keys of the curated inputs the workflows name. */
-export function curatedInputKeys(workflows) {
+/** The node catalogue the paths are found with, as the backend describes it. */
+export function readCatalogue() {
+  return JSON.parse(readFileSync(join(webRoot, '..', 'bionodulo', 'nodes', 'node_metadata.json'), 'utf8'));
+}
+
+/**
+ * Sorted, distinct `kind:path` keys of the curated inputs the workflows name,
+ * found by `collect` (collectLocalInputArtifacts) with the catalogue `objectInfo`.
+ */
+export function curatedInputKeys(workflows, collect, objectInfo) {
   const keys = new Set(
     workflows
-      .flatMap(workflow => collectLocalInputArtifacts(workflow))
+      .flatMap(workflow => collect(workflow, {}, objectInfo))
       .filter(({ path }) => isCuratedPath(path))
       .map(({ kind, path }) => `${kind}:${path}`),
   );
@@ -61,7 +69,21 @@ export function render(keys) {
 }
 
 if (startedDirectly(import.meta.url)) {
-  const keys = curatedInputKeys(readTemplates());
+  const { createServer } = await import('vite');
+  const vite = await createServer({
+    root: webRoot, appType: 'custom', logLevel: 'error',
+    server: { middlewareMode: true, ws: false, watch: null },
+    // Nothing is served to a browser, so no dependency is bundled for one.
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  let keys;
+  try {
+    const { collectLocalInputArtifacts } = await vite.ssrLoadModule('/src/utils/workflowFiles.ts');
+    const { normalizeObjectInfo } = await vite.ssrLoadModule('/src/hooks/data/useObjectInfo.ts');
+    keys = curatedInputKeys(readTemplates(), collectLocalInputArtifacts, normalizeObjectInfo(readCatalogue()));
+  } finally {
+    await vite.close();
+  }
   writeFileSync(outputFile, render(keys));
   console.log(`Wrote ${keys.length} curated template inputs to ${outputFile}`);
 }

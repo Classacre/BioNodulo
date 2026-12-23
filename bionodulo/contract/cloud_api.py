@@ -203,10 +203,10 @@ class RunInputArtifact(ContractModel):
 
 
 class RunInputs(ContractModel):
-    """The uploads a cloud run reads, by the input they fill."""
+    """The uploads a cloud run reads, by the exact text the workflow holds for them."""
 
     model_config = example({"artifacts": {
-        "reads.path": {"uploadKey": f"uploads/{_TEAM}/9f8e7d6c__reads.fastq.gz", "kind": "file"},
+        "data/reads.fastq.gz": {"uploadKey": f"uploads/{_TEAM}/9f8e7d6c__reads.fastq.gz", "kind": "file"},
     }})
 
     artifacts: dict[str, RunInputArtifact] | None = None
@@ -220,7 +220,7 @@ class RunSubmit(RunCompute):
         "expectedWorkflowUpdatedAt": _WHEN,
         "resourceProfile": "small",
         "inputs": {"artifacts": {
-            "reads.path": {"uploadKey": f"uploads/{_TEAM}/9f8e7d6c__reads.fastq.gz", "kind": "file"},
+            "data/reads.fastq.gz": {"uploadKey": f"uploads/{_TEAM}/9f8e7d6c__reads.fastq.gz", "kind": "file"},
         }},
         "parameters": {"sample": "S1"},
     })
