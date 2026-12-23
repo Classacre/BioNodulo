@@ -237,6 +237,40 @@ describe('ImportModal i18n', () => {
     expect(onImport).toHaveBeenCalledWith(expect.objectContaining({ name: 'CWL restored' }));
   });
 
+  it('opens with the format and text of a dropped file, which can still be changed', async () => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    apiMocks.apiPost.mockResolvedValueOnce({ workflow: JSON.parse(workflowJson('From a drop')) });
+    const onImport = vi.fn();
+    render(<ImportModal onImport={onImport} onClose={() => undefined} draft={{ format: 'nextflow', source: 'process align {}' }} />);
+    expect(screen.getByRole('button', { name: 'Nextflow' })).toHaveAttribute('aria-pressed', 'true');
+    const text = screen.getByRole('textbox', { name: 'Workflow source' });
+    expect(text).toHaveValue('process align {}');
+    // Nothing is sent before Import is pressed.
+    expect(apiMocks.apiPost).not.toHaveBeenCalled();
+    fireEvent.change(text, { target: { value: 'process sort {}' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(onImport).toHaveBeenCalledWith(expect.objectContaining({ name: 'From a drop' })));
+    expect(apiMocks.apiPost).toHaveBeenCalledWith('/workflow/import', { source: 'nextflow', content: 'process sort {}' });
+  });
+
+  it('logs a text file that cannot be read and keeps what it shows', async () => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    const failure = new DOMException('gone', 'NotFoundError');
+    const read = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
+      Object.defineProperty(this, 'error', { value: failure });
+      queueMicrotask(() => this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>));
+    });
+    try {
+      render(<ImportModal onImport={() => undefined} onClose={() => undefined} draft={{ format: 'json', source: 'kept' }} />);
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(input, { target: { files: [new File(['x'], 'gone.json')] } });
+      await waitFor(() => expect(loggingMock.logError).toHaveBeenCalledWith('importModal.textRead', failure));
+      expect(screen.getByRole('textbox', { name: 'Workflow source' })).toHaveValue('kept');
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('shows converter rejection details without falling back to JSON import', async () => {
     const { default: ImportModal } = await import('../components/modals/ImportModal');
     const error = new apiMocks.ApiError('HTTP 400', 400, 'Bad Request', {
@@ -293,7 +327,7 @@ describe('ImportModal i18n', () => {
 
     await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith({
       title: 'No se encontró ningún flujo de trabajo',
-      message: 'Este PNG no contiene un fragmento tEXt de flujo de trabajo de BioNodulo. Exporta con la opción "PNG / JSON" para generar uno.',
+      message: 'Esta imagen no lleva ningún flujo de trabajo de BioNodulo. Exporta el flujo como Imagen para obtener una que lo lleve; un programa que vuelva a guardar la imagen puede quitarlo.',
     }));
     expect(dialogMocks.alertDialog).not.toHaveBeenCalledWith(expect.objectContaining({
       title: 'No se encontró ningún workflow',
