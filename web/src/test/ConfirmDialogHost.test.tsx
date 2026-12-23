@@ -71,6 +71,33 @@ describe('ConfirmDialogHost', () => {
     expect(opener).toHaveFocus();
   });
 
+  it('closes a question by itself once there is nothing left to ask, and no other one', async () => {
+    const choices = [{ value: 'mine', label: 'Keep mine' }, { value: 'theirs', label: 'Use theirs' }] as const;
+    const moot = new AbortController();
+    render(<Asker ask={() => choiceDialog({ title: 'Which version?', message: 'They differ.', choices }, moot.signal)} />);
+    const opener = await ask();
+    const another = confirmDialog('Discard the draft?');
+    expect(screen.getByRole('dialog', { name: 'Which version?' })).toBeInTheDocument();
+
+    act(() => moot.abort());
+    await flushTimers();
+    expect(screen.queryByRole('dialog', { name: 'Which version?' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Answer')).toHaveTextContent('null');
+    expect(getDialogSnapshot().map(dialog => dialog.message)).toEqual(['Discard the draft?']);
+    act(() => resolveDialog(getDialogSnapshot()[0].id, false));
+    await expect(another).resolves.toBe(false);
+    await flushTimers();
+    expect(opener).toHaveFocus();
+  });
+
+  it('keeps the answer a question was given before there was nothing left to ask', async () => {
+    const moot = new AbortController();
+    const answer = choiceDialog({ title: 'Which version?', message: 'They differ.', choices: [{ value: 'mine', label: 'Keep mine' }] }, moot.signal);
+    act(() => resolveDialog(getDialogSnapshot()[0].id, 'mine'));
+    moot.abort();
+    await expect(answer).resolves.toBe('mine');
+  });
+
   it('keeps Tab inside the confirmation', async () => {
     render(<Asker ask={() => confirmDialog('Discard the draft?')} />);
     await ask();

@@ -68,8 +68,8 @@ export interface CollabLayerProps {
   accountSignIn?: () => void;
 }
 
-/** The roles that may change a room on the app's own backend. */
-const LOCAL_WRITE_ROLES = new Set(['owner', 'editor']);
+/** The roles that may change a room. */
+const WRITE_ROLES = new Set(['owner', 'editor']);
 
 function CollabLayer({
   workflowId, workflowName, openWorkflowIds, getTabs, updateTab, applyRemoteTab, addTab, showTab,
@@ -213,7 +213,7 @@ function CollabLayer({
       canWrite: () => {
         const joined = who.current.session.joined;
         if (COLLAB_TRANSPORT === 'cloud') return guestOf()?.role !== 'viewer';
-        return joined?.workflowId === id ? LOCAL_WRITE_ROLES.has(joined.role) : true;
+        return joined?.workflowId === id ? WRITE_ROLES.has(joined.role) : true;
       },
       countOthers: () => {
         // The cloud room sends who is in it before its content. The app's
@@ -252,6 +252,10 @@ function CollabLayer({
       },
       onBound: () => {
         stampRef.current(id, 'bound');
+        // A save the tab was refused while the room was on its way may be in the tab now.
+        const doc = COLLAB_TRANSPORT === 'cloud' && role() === 'cloudMember' ? docs.get(id)?.doc : null;
+        const stamp = doc && readRoomStamp(doc);
+        if (stamp) workflowDocuments.announceRoomTaken(id, stamp.revision);
         noteBound();
       },
     };
@@ -333,7 +337,11 @@ function CollabLayer({
     entry.sync.start(syncedRef.current);
   }, [docs, hostOf, room]);
   useEffect(() => {
-    if (room && synced) docs.get(room.workflowId)?.sync?.markSynced();
+    const sync = room && synced ? docs.get(room.workflowId)?.sync : null;
+    if (!sync) return;
+    sync.markSynced();
+    // The connection closes, or its tab leaves the screen: the room is out of sight.
+    return () => sync.markAway();
   }, [docs, room, synced]);
   useEffect(() => {
     docs.get(roomId)?.sync?.resume();
@@ -377,10 +385,11 @@ function CollabLayer({
         workflowToDoc(workflow, target.sync.doc);
       },
       canWrite: () => hostOf(roomId).canWrite(),
+      // The session says who this person joined it as. An invitation is known
+      // beyond the session it opened, and speaks of its own workflow only.
       viewerOfSession: () => {
-        const { session: { joined }, invite: invited } = who.current;
-        if (COLLAB_TRANSPORT === 'cloud') return Boolean(invited && !invited.member && invited.role === 'viewer');
-        return Boolean(joined && !LOCAL_WRITE_ROLES.has(joined.role));
+        const { joined } = who.current.session;
+        return !hostOf(roomId).canWrite() || Boolean(joined && !WRITE_ROLES.has(joined.role));
       },
       othersPresent: () => getRoster().length > 0,
       askAgain: () => docs.get(roomId)?.sync?.resume(),

@@ -8,6 +8,7 @@ import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import { attachAwareness } from '../collab/awarenessStore';
 import CollabLayer, { type CollabLayerProps } from '../collab/CollabLayer';
 import type { RoomDocs } from '../collab/roomDocs';
+import { EMPTY_ROOM_WAIT_MS } from '../collab/roomSync';
 import type { CollabRoomState } from '../collab/useCollab';
 import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
 import { workflowDocuments } from '../features/workflow/documents';
@@ -15,7 +16,7 @@ import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
   collabConnectionAtom, collabRequestsAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, collabUnansweredAtom, dismissCollab,
-  IDLE_COLLAB_SESSION,
+  IDLE_COLLAB_SESSION, requestCollab,
 } from '../state/collabSession';
 import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import type { Workflow, WorkflowNode } from '../types';
@@ -61,6 +62,19 @@ vi.mock('../api/client', () => ({
   apiPost: vi.fn(async () => ({})), apiGet: vi.fn(async () => ({})), apiDelete: vi.fn(async () => ({})),
 }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
+// The share link the page was opened with, and what the website answers to it and to a link asked for.
+const page = vi.hoisted(() => ({ link: null as { workflowId: string; inviteToken: string } | null }));
+vi.mock('../state/collabSession', async importOriginal => {
+  const actual = await importOriginal<typeof import('../state/collabSession')>();
+  return { ...actual, get initialCollabLink() { return page.link; } };
+});
+const invitations = vi.hoisted(() => ({ joinCloudInvite: vi.fn(), createCloudInvite: vi.fn() }));
+vi.mock('../collab/cloudInvite', async importOriginal => ({
+  ...(await importOriginal<typeof import('../collab/cloudInvite')>()), ...invitations,
+}));
+vi.mock('../auth/inviteSession', async importOriginal => ({
+  ...(await importOriginal<typeof import('../auth/inviteSession')>()), storedGuestName: () => 'Ada',
+}));
 vi.mock('../settings/store', () => ({
   useSettingsReady: () => true,
   getSetting: () => false,
@@ -221,6 +235,78 @@ describe('the room of the open tab', () => {
   });
 });
 
+describe('an empty room with someone in it that goes out of sight', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => {
+    for (const dialog of getDialogSnapshot()) resolveDialog(dialog.id, null);
+    vi.useRealTimers();
+    workflowDocuments.reset();
+  });
+  const pass = (milliseconds: number) => act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
+
+  /** A team member's tab with a saved workflow, beside another tab, and its empty room with a colleague in it. */
+  function joins() {
+    const { tab, props } = shell();
+    workflowDocuments.markSaved('wf', workflowSaveKey(tab.current), '2026-11-27T09:00:00.000Z');
+    const other: Workflow = { ...tab.current, id: 'other', name: 'Other', nodes: [] };
+    const tabs = { getTabs: () => ({ workflows: [tab.current, other], activeIndex: 0, unsaved: new Set<string>() }), openWorkflowIds: 'wf\nother' };
+    const doc = new Y.Doc();
+    /** The room's connection opens: who is there comes before its content. */
+    const connects = () => {
+      const awareness = new Awareness(doc);
+      detachAwareness = attachAwareness(awareness, { ...signedIn, sessionId: 'session-me' });
+      act(() => { peer(awareness); });
+      act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, connecting: false }));
+      act(() => report({ synced: true }));
+    };
+    const view = render(<CollabLayer {...props} {...tabs} />);
+    connects();
+    return {
+      doc, connects,
+      /** The connection closes, and with it goes what was known of the people. */
+      goesAway: () => {
+        act(() => report({ connected: false, connecting: true, synced: false }));
+        act(() => { detachAwareness?.(); detachAwareness = null; });
+      },
+      show: (id: 'wf' | 'other') => {
+        // A room is reported for the workflow on screen only, and none in the render in which that changes.
+        connection.state = { ...(connection.state as CollabRoomState), room: null };
+        view.rerender(<CollabLayer {...props} {...tabs} workflowId={id} workflowName={id === 'wf' ? 'Shared' : 'Other'} />);
+      },
+    };
+  }
+
+  it('is not filled by a tab whose question was put off when that tab comes back on screen: the room is met anew', async () => {
+    const { doc, connects, goesAway, show } = joins();
+    await pass(EMPTY_ROOM_WAIT_MS);
+    expect(getDialogSnapshot()).toHaveLength(1);
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, null); });
+    show('other');
+    goesAway();
+    show('wf');
+    await pass(EMPTY_ROOM_WAIT_MS);
+    expect([...doc.getMap('nodes').keys()]).toEqual([]);
+    expect(getDialogSnapshot()).toEqual([]);
+
+    connects();
+    await pass(EMPTY_ROOM_WAIT_MS);
+    expect(getDialogSnapshot()).toHaveLength(1);
+    expect([...doc.getMap('nodes').keys()]).toEqual([]);
+  });
+
+  it('is not decided about while its connection is down, however long that takes', async () => {
+    const { doc, connects, goesAway } = joins();
+    await pass(1000);
+    goesAway();
+    await pass(3 * EMPTY_ROOM_WAIT_MS);
+    expect([...doc.getMap('nodes').keys()]).toEqual([]);
+    expect(getDialogSnapshot()).toEqual([]);
+    connects();
+    await pass(EMPTY_ROOM_WAIT_MS);
+    expect(getDialogSnapshot()).toHaveLength(1);
+  });
+});
+
 describe('the name of a shared cloud workflow', () => {
   afterEach(() => workflowDocuments.reset());
 
@@ -271,6 +357,10 @@ describe('the name of a shared cloud workflow', () => {
 });
 
 describe('whether this person may only view the session', () => {
+  const invitedAs = (invited: { member: boolean; role: 'viewer' | 'editor' }) => ({
+    ...invited, workflowId: 'wf', identity: { name: 'Ada', kind: 'guest' as const }, room: null, roomToken: null, roomHost: null,
+    roomExpiresAt: null, renewalToken: null, name: 'Ada',
+  });
   /** The open room's answers with the shared tab on screen and with a tab of the person's own. */
   function answers() {
     const { tab, props } = shell();
@@ -287,6 +377,7 @@ describe('whether this person may only view the session', () => {
   }
   afterEach(() => {
     transport.COLLAB_TRANSPORT = 'cloud';
+    page.link = null;
     store.set(cloudInviteSessionAtom, null);
   });
 
@@ -307,11 +398,41 @@ describe('whether this person may only view the session', () => {
     ['a team member whose link says viewer', { member: true, role: 'viewer' as const }, false],
     ['nobody\'s guest', null, false],
   ])('in a cloud room, %s', (_who, invited, viewer) => {
-    store.set(cloudInviteSessionAtom, invited && {
-      ...invited, workflowId: 'wf', identity: { name: 'Ada', kind: 'guest' as const }, room: null, roomToken: null, roomHost: null,
-      roomExpiresAt: null, renewalToken: null, name: 'Ada',
-    });
+    store.set(cloudInviteSessionAtom, invited && invitedAs(invited));
+    // Redeeming a guest's link says so in the session as well.
+    const joined = invited && !invited.member ? { workflowId: 'wf', role: invited.role } : null;
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined });
     expect(answers()).toEqual({ shared: { canWrite: !viewer, viewer }, beside: { canWrite: true, viewer } });
+  });
+
+  it('a guest viewer who left and shares a workflow of their own is no viewer there, and still one of the workflow they were invited to', async () => {
+    store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
+    page.link = { workflowId: 'wf', inviteToken: 'tok' };
+    const { tab, props } = shell();
+    const own: Workflow = { ...tab.current, id: 'own', name: 'Own' };
+    const both = {
+      ...props, getTabs: () => ({ workflows: [tab.current, own], activeIndex: 0, unsaved: new Set<string>() }), openWorkflowIds: 'wf\nown',
+    };
+    invitations.joinCloudInvite.mockResolvedValue({
+      session: invitedAs({ member: false, role: 'viewer' }), workflow: { id: 'wf', name: 'Shared', definition: tab.current },
+    });
+    invitations.createCloudInvite.mockResolvedValue({ link: 'https://cloud.example/s/own' });
+    const now = () => ({ canWrite: collabRoom.current?.canWrite(), viewer: collabRoom.current?.viewerOfSession() });
+    const view = render(<CollabLayer {...both} />);
+    await waitFor(() => expect(store.get(collabSessionAtom).status).toBe('active'));
+    expect(now()).toEqual({ canWrite: false, viewer: true });
+    expect(store.get(collabSessionAtom).joined).toEqual({ workflowId: 'wf', role: 'viewer' });
+
+    act(() => requestCollab({ type: 'leave' }));
+    await waitFor(() => expect(store.get(collabSessionAtom).status).toBe('idle'));
+    view.rerender(<CollabLayer {...both} workflowId="own" workflowName="Own" />);
+    act(() => requestCollab({ type: 'create' }));
+    await waitFor(() => expect(store.get(collabSessionAtom).cloudLink?.workflowId).toBe('own'));
+    expect(now()).toEqual({ canWrite: true, viewer: false });
+    // The room they were invited to refuses their writes in this session too.
+    view.rerender(<CollabLayer {...both} />);
+    expect(now()).toEqual({ canWrite: false, viewer: true });
+    view.unmount();
   });
 });
 

@@ -303,7 +303,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
           : { ...emptyWorkflow(), id: target.workflowId, name: workflow.name },
       });
       setInviteSession(invited);
-      dispatch({ type: 'opened' });
+      dispatch({ type: 'opened', joined: { workflowId: target.workflowId, role: invited.role } });
       toast.success(tr('collab.appJoinedCollaboration'), {
         message: invited.role === 'viewer' ? tr('collab.joinedAsViewer') : tr('collab.joinedAsEditor'),
       });

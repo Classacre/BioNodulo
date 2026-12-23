@@ -414,6 +414,7 @@ export class WorkflowDocuments {
   private readonly statusListeners = new Set<() => void>();
   private readonly flushers = new Set<() => void>();
   private readonly leaveListeners = new Set<() => void>();
+  private readonly roomTakenListeners = new Set<(id: string, revision: string) => void>();
 
   /** A new editor starts with no documents. */
   reset(): void {
@@ -862,6 +863,17 @@ export class WorkflowDocuments {
   /** The open tab is about to change, and the canvas still shows the document being left. */
   announceLeave(): void {
     for (const listener of this.leaveListeners) listener();
+  }
+
+  /** Registers who wants to know that a tab was bound to its room (announceRoomTaken). */
+  onRoomTaken(listener: (id: string, revision: string) => void): () => void {
+    this.roomTakenListeners.add(listener);
+    return () => { this.roomTakenListeners.delete(listener); };
+  }
+
+  /** The tab was bound to its room: it holds the row as it was saved at this revision, and what was done in the room and here since. */
+  announceRoomTaken(id: string, revision: string): void {
+    for (const listener of this.roomTakenListeners) listener(id, revision);
   }
 }
 

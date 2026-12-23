@@ -200,6 +200,115 @@ describe('CloudSaveQueue', () => {
     expect(website.saveCloudWorkflow.mock.calls[0][1]).toEqual({ ...CONTEXT, expectedUpdatedAt: REV_2 });
   });
 
+  describe('in conflict, and then bound to a room that holds the save it met', () => {
+    const loaded = workflow('a');
+    const session = row({ ...loaded, name: 'saved by the session' }, REV_2);
+    const mine = { ...loaded, name: 'mine' };
+    const both = { ...loaded, name: 'mine and the session\'s' };
+
+    /** A tab that was refused: the session had saved the row at REV_2, which the tab did not hold. */
+    async function refused() {
+      const editor = setup();
+      editor.queue.trackServerRow(loaded, REV_1);
+      website.saveCloudWorkflow.mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409));
+      website.getCloudWorkflow.mockResolvedValue(session);
+      editor.queue.sync([mine], true);
+      await settle(1200);
+      expect(editor.documents.isConflicted('a')).toBe(true);
+      website.saveCloudWorkflow.mockClear();
+      website.getCloudWorkflow.mockClear();
+      return editor;
+    }
+
+    it('goes on from the row: what it holds is sent, naming the session\'s revision', async () => {
+      const { queue, documents } = await refused();
+      website.saveCloudWorkflow.mockResolvedValueOnce({ updatedAt: REV_3 });
+      await queue.settleWithRoom('a', REV_2);
+      expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(session), updatedAt: REV_2, conflict: false, rebased: true });
+      expect(queue.getStates()).toEqual({});
+
+      queue.sync([both], true);
+      await settle(1200);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledExactlyOnceWith(both, { ...CONTEXT, expectedUpdatedAt: REV_2 });
+      expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(both), updatedAt: REV_3, conflict: false });
+    });
+
+    it('meets a save from outside that comes between the reading and the sending as a conflict, when it is alone in its room', async () => {
+      const { queue, documents } = await refused();
+      // The tab took the room's content.
+      documents.noteRoomContent('a');
+      await queue.settleWithRoom('a', REV_2);
+      queue.sync([both], true);
+      website.saveCloudWorkflow.mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409));
+      website.getCloudWorkflow.mockResolvedValue(row({ ...loaded, name: 'from outside' }, REV_3));
+      await settle(1200);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledTimes(1);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(queue.getStates().a).toEqual({ key: workflowSaveKey(both), phase: 'error', conflict: true });
+    });
+
+    it('stays in conflict when the row is at a later revision than the room, or cannot be read', async () => {
+      const { queue, documents } = await refused();
+      website.getCloudWorkflow.mockResolvedValueOnce(row({ ...loaded, name: 'from outside' }, REV_3));
+      await queue.settleWithRoom('a', REV_2);
+      expect(documents.isConflicted('a')).toBe(true);
+      website.getCloudWorkflow.mockRejectedValueOnce(new WebsiteApiError('offline', 503));
+      await queue.settleWithRoom('a', REV_2);
+      expect(documents.isConflicted('a')).toBe(true);
+      await queue.settleWithRoom('a', 'no revision at all');
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(queue.getStates().a).toMatchObject({ phase: 'error', conflict: true });
+      expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
+    });
+
+    it('waits for a save under way, which is the one that ends as the conflict', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      const slow = deferred<{ updatedAt: string }>();
+      website.saveCloudWorkflow.mockReturnValueOnce(slow.promise);
+      website.getCloudWorkflow.mockResolvedValue(session);
+      queue.sync([mine], true);
+      await settle(1200);
+      const settled = queue.settleWithRoom('a', REV_2);
+      await settle();
+      expect(website.getCloudWorkflow).not.toHaveBeenCalled();
+
+      slow.reject(new WebsiteApiError('Workflow changed since it was opened.', 409));
+      await settled;
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(documents.updatedAt('a')).toBe(REV_2);
+      expect(queue.getStates()).toEqual({});
+    });
+
+    it('leaves alone what the person has settled while the row was read', async () => {
+      const { queue, documents } = await refused();
+      const reading = deferred<Workflow>();
+      website.getCloudWorkflow.mockReturnValueOnce(reading.promise);
+      const settled = queue.settleWithRoom('a', REV_3);
+      await settle();
+      // Load latest, which finds a revision newer than the one being read.
+      const latest = normalizeWorkflow(row({ ...loaded, name: 'latest' }, REV_3));
+      queue.adopt(latest, REV_3);
+      reading.resolve(session);
+      await settled;
+      expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(latest), updatedAt: REV_3, conflict: false });
+    });
+
+    it('reads nothing for a tab that is not in conflict, has no row, or belongs to an account that was left', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      await queue.settleWithRoom('a', REV_2);
+      await queue.settleWithRoom('draft', REV_2);
+      expect(website.getCloudWorkflow).not.toHaveBeenCalled();
+
+      const left = await refused();
+      left.switchScope('user-b.team-b');
+      await left.queue.settleWithRoom('a', REV_2);
+      expect(website.getCloudWorkflow).not.toHaveBeenCalled();
+      expect(left.documents.isConflicted('a')).toBe(true);
+    });
+  });
+
   it('treats a 409 for a row that did not move as a failed save, not a conflict', async () => {
     const { queue, documents } = setup();
     const loaded = workflow('a');

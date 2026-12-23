@@ -8,6 +8,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { Awareness } from 'y-protocols/awareness';
+import type * as Y from 'yjs';
 import type { AwarenessState, CollabUser } from './types';
 
 /** A participant as the people list shows them. */
@@ -23,6 +24,12 @@ export interface RosterEntry {
 
 const NO_PEERS: AwarenessState[] = [];
 const NO_ROSTER: RosterEntry[] = [];
+
+// How far this person's clock had got in each room document that was left. The
+// room remembers that clock, and a tab that comes back on screen has a new
+// Awareness for the same document: starting at zero again, it would say nothing
+// the room listens to until its clock had passed the old one.
+const lastClocks = new WeakMap<Y.Doc, number>();
 
 let awareness: Awareness | null = null;
 let peers: AwarenessState[] = NO_PEERS;
@@ -72,11 +79,14 @@ function refresh(): void {
 /** Makes `source` the room on screen and announces `user` in it. Returns the detach function. */
 export function attachAwareness(source: Awareness, user: CollabUser): () => void {
   awareness = source;
+  const lastClock = lastClocks.get(source.doc);
+  if (lastClock !== undefined) source.meta.set(source.clientID, { clock: lastClock, lastUpdated: Date.now() });
   source.setLocalState({ user, cursor: null, selection: { nodeIds: [] } } satisfies AwarenessState);
   source.on('change', refresh);
   refresh();
   return () => {
     source.off('change', refresh);
+    lastClocks.set(source.doc, source.meta.get(source.clientID)?.clock ?? 0);
     if (awareness !== source) return;
     awareness = null;
     refresh();
