@@ -54,7 +54,8 @@ survived, and retry events were unrecoverable.
    `GET /api/runs/{run_id}`, its events and logs).
 4. **Recovery policy**: `execution.on_interrupt` setting
    (`BIONODULO_EXECUTION__ON_INTERRUPT`), default `manual` (today's
-   behaviour). `auto_resume` resubmits checkpointed interrupted runs and
+   behaviour). `auto_resume` resubmits an interrupted run from a checkpoint
+   that covers its unfinished steps (a run without one stays interrupted) and
    re-enqueues never-started pending runs. Decision on pending runs: they are
    re-enqueued **only** in `auto_resume` mode — in `manual` mode re-enqueueing
    would make a restart auto-execute work a user may have queued before an

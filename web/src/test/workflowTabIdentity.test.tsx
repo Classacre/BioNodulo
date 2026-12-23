@@ -6,7 +6,7 @@ import type { Workflow } from '../types';
 const STORAGE_KEY = 'bionodulo.local.workflows';
 
 function workflow(id: string | undefined, name = id ?? 'unnamed'): Workflow {
-  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes: [], edges: [], groups: [], outputs: {}, parameters: [] };
+  return { id, version: '2.0', app: 'bionodulo', name, description: '', nodes: [], edges: [], outputs: {}, parameters: [] };
 }
 
 function seed(workflows: Workflow[], activeIndex = 0) {

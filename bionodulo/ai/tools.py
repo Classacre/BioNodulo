@@ -16,6 +16,7 @@ import re
 import sys
 import tempfile
 import uuid
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -27,13 +28,19 @@ from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
 from bionodulo.core.credentials import (
     REDACTED,
+    UnknownMaskError,
     is_pass_name,
     is_secret_key,
+    masked_pieces,
+    parse_json_container,
     redact_error_text,
     redact_tree,
+    redact_value_text,
+    redact_value_tree,
     restore_masked,
 )
 from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, new_run_id, plain_name_problem, safe_run_dir
+from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +69,9 @@ class ToolContext:
         self.settings = settings
         self.settings_manager = settings_manager
         self.run_queue = run_queue
+        # Every secret hidden from the model this turn, also one the draft has replaced since: a value read
+        # before that is written back with the masks it had then.
+        self.hidden_secrets: set[str] = set()
 
     def has_unapplied_changes(self) -> bool:
         """Whether this turn's graph tools drafted something the user has not applied."""
@@ -146,8 +156,6 @@ def _normalize_workflow(workflow: dict[str, Any], workflow_id: str | None = None
         wf["nodes"] = list(nodes.values()) if isinstance(nodes, dict) else []
     if not isinstance(wf.get("edges"), list):
         wf["edges"] = []
-    if not isinstance(wf.get("groups"), list):
-        wf["groups"] = []
     if not isinstance(wf.get("outputs"), dict):
         wf["outputs"] = {}
     return wf
@@ -301,46 +309,65 @@ _SECRET_IN_TEXT_MIN_LENGTH = 8
 
 
 def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """What the model reads of a tool's answer: no value the secret-name rule marks.
+    """What the model reads of a tool's answer: no secret, by its name or inside a text.
 
     Only the copy sent to the model is masked: the answer itself (the draft the
     person applies, the step the chat shows) keeps the real values. A secret
     that is set reads as ``***`` and an empty one as empty, so the model can
-    say whether a value is set without seeing it. A secret of the open
-    workflow, as applied or as this turn drafted it, is hidden too where it
-    turns up elsewhere in the answer: a log line, an error, a title.
+    say whether a value is set without seeing it. A credential inside a URL, a
+    request body or a command reads as ``***`` in its place. A secret of the
+    open workflow, as applied or as this turn drafted it, is hidden too where
+    it turns up elsewhere in the answer: a log line, an error, a title.
     """
-    if name in TOOL_RESULTS_READ_AS_IS:
-        return result
-    masked = redact_tree(result, keep_empty=True, schema_keys=_NODE_SCHEMA_KEYS)
-    secrets = _secret_values(ctx.applied_workflow) | _secret_values(ctx.workflow)
-    return _hide_values(masked, secrets) if secrets else masked
+    return result if name in TOOL_RESULTS_READ_AS_IS else _as_the_model_reads(result, ctx)
+
+
+def _as_the_model_reads(value: Any, ctx: ToolContext) -> Any:
+    return _hide_workflow_secrets(_mask_secrets(value, keep_empty=True), ctx)
+
+
+def _hide_workflow_secrets(masked: Any, ctx: ToolContext) -> Any:
+    """``masked`` with the secrets the open workflow holds, or held this turn, hidden wherever it quotes them."""
+    ctx.hidden_secrets |= _secret_values(ctx.applied_workflow)
+    if ctx.workflow != ctx.applied_workflow:
+        ctx.hidden_secrets |= _secret_values(ctx.workflow)
+    return _hide_values(masked, ctx.hidden_secrets) if ctx.hidden_secrets else masked
+
+
+def _mask_secrets(value: Any, *, keep_empty: bool = False) -> Any:
+    """``value`` after the name rule and the text rule."""
+    masked = redact_tree(value, keep_empty=keep_empty, schema_keys=_NODE_SCHEMA_KEYS)
+    return redact_value_tree(masked, schema_keys=_NODE_SCHEMA_KEYS)
 
 
 def _secret_values(workflow: Any) -> set[str]:
-    """The non-empty texts the rule masks in a workflow."""
+    """The non-empty texts the rules mask in a workflow, and the credentials inside them."""
     found: set[str] = set()
-    _collect_masked_values(workflow, redact_tree(workflow, schema_keys=_NODE_SCHEMA_KEYS), found)
+    _collect_masked_values(workflow, _mask_secrets(workflow), found)
     return found
 
 
 def _collect_masked_values(original: Any, masked: Any, found: set[str]) -> None:
     if original == masked:
         return
-    if masked == REDACTED:
-        _collect_leaf_strings(original, found)
-    elif isinstance(original, dict) and isinstance(masked, dict):
+    if isinstance(original, dict):
         for key, item in original.items():
-            _collect_masked_values(item, masked.get(key), found)
-    elif isinstance(original, list) and isinstance(masked, list):
-        for item, hidden in zip(original, masked):
-            _collect_masked_values(item, hidden, found)
-    elif isinstance(original, str) and isinstance(masked, str):
-        # Headers or query parameters as JSON text, with some members masked.
+            _collect_masked_values(item, masked.get(key) if isinstance(masked, dict) else masked, found)
+    elif isinstance(original, (list, tuple)):
+        for index, item in enumerate(original):
+            _collect_masked_values(item, masked[index] if isinstance(masked, list) else masked, found)
+    elif isinstance(original, str) and original and isinstance(masked, str):
+        if masked == REDACTED:
+            # Hidden whole by its name: the credential inside it is one too.
+            found.add(original)
+            masked = redact_value_text(original)
+        members, hidden = parse_json_container(original), parse_json_container(masked)
         try:
-            _collect_masked_values(json.loads(original), json.loads(masked), found)
-        except ValueError:
-            pass
+            if members is not None and hidden is not None:
+                return _collect_masked_values(members, hidden, found)
+        except RecursionError:
+            pass  # JSON texts inside JSON texts: this one is read as plain text.
+        found |= masked_pieces(original, masked)
 
 
 def _hide_values(value: Any, secrets: set[str]) -> Any:
@@ -392,7 +419,7 @@ def _get_workflow_summary(ctx: ToolContext, full: bool | None = False, **kwargs:
         "description": wf.get("description", ""),
         "node_count": len(nodes),
         "edge_count": len(edges),
-        "group_count": len(wf.get("groups") or []),
+        "group_count": _frame_count(nodes),
         "node_type_counts": node_types,
         "nodes": node_list,
     }
@@ -689,13 +716,83 @@ def _update_node(
     if not node:
         return {"error": f"Node '{node_id}' not found"}
     if params:
-        current = node.setdefault("params", {})
-        # The model reads secrets masked: a mask it writes back keeps the person's value.
-        current.update(restore_masked(params, current))
+        written, refused = _written_params(ctx, node, params)
+        if refused:
+            return {"error": (
+                f"{' and '.join(repr(name) for name in refused)} of node '{node_id}' was not changed: this value holds a "
+                f"credential you read as {REDACTED}. Pass it back exactly as you read it, leave the parameter out to "
+                "keep it, or ask the user to change it in the editor."
+            )}
+        node.setdefault("params", {}).update(written)
     if position:
         node["position"] = position
     ctx.workflow = wf
     return {"workflow": wf, "updated_node": node}
+
+
+def _written_params(ctx: ToolContext, node: dict[str, Any], params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The values to store for the parameters the model wrote, and the names of those it must not change like this.
+
+    The model reads secrets masked: a value it writes back exactly as it read
+    it keeps the person's value. A changed value that still holds a mask is
+    restored where each mask is certain to stand for one stored credential.
+    Where the model changed the text around a mask, the credential's place in
+    the new text is not known, and storing the mask would overwrite it.
+    """
+    current = node.get("params") or {}
+    masked = [name for name, value in params.items() if name in current and _masked_lines(value)]
+    written = restore_masked({name: value for name, value in params.items() if name not in masked}, current)
+    if not masked:
+        return written, []
+    by_the_rules = _mask_secrets({"type": node.get("type"), "params": current}, keep_empty=True)
+    read = _hide_workflow_secrets(by_the_rules, ctx)["params"]
+    refused: list[str] = []
+    for name in masked:
+        value, stored = params[name], current[name]
+        if value == read[name]:
+            written[name] = stored
+            continue
+        try:
+            restored = restore_masked({name: value}, current)[name]
+        except UnknownMaskError:
+            refused.append(name)
+            continue
+        if read[name] != stored and (
+            # A secret kept elsewhere is hidden where this value quotes it. restore_masked does not know of that
+            # mask, and would take two entries for different ones that the model reads alike.
+            read[name] != by_the_rules["params"][name]
+            or _masked_lines(restored) - _masked_lines(stored)
+            or _lacks_a_member(restored, value)
+        ):
+            refused.append(name)
+        else:
+            written[name] = restored
+    return written, refused
+
+
+def _lacks_a_member(restored: Any, written: Any, in_list: bool = False) -> bool:
+    """Whether a list item lost a mask the model wrote, because no stored value belongs to it (a pair renamed)."""
+    if isinstance(restored, dict) and isinstance(written, dict):
+        return any(
+            _lacks_a_member(restored[name], item, in_list) if name in restored else in_list
+            for name, item in written.items()
+        )
+    if isinstance(restored, list) and isinstance(written, list):
+        return len(restored) != len(written) or any(
+            _lacks_a_member(kept, item, True) for kept, item in zip(restored, written)
+        )
+    return False
+
+
+def _masked_lines(value: Any) -> Counter[str]:
+    """The lines of every text in ``value`` that hold a mask, or asterisks the person wrote."""
+    if isinstance(value, str):
+        return Counter(line for line in value.splitlines() if REDACTED in line)
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
+    lines: Counter[str] = Counter()
+    for item in items:
+        lines += _masked_lines(item)
+    return lines
 
 
 def _remove_node(ctx: ToolContext, node_id: str, **kwargs: Any) -> dict[str, Any]:
@@ -817,10 +914,32 @@ def _set_workflow_description(ctx: ToolContext, description: str, **kwargs: Any)
 
 
 # ---------------------------------------------------------------------------
-# Compositional tools: groups, notes, templates, subgraphs, flow control
+# Compositional tools: frames, notes, templates, subgraphs, flow control
 # ---------------------------------------------------------------------------
 
-_GROUP_PADDING = 60.0
+# A frame drawn around nodes, as the canvas draws one around a selection
+# (web/src/components/canvas/model/layout.ts): the room it leaves around its
+# nodes and above them for its title. A node's size is the one it was given,
+# else the canvas's default width and the height of a node with a few fields.
+_FRAME_PADDING = 30.0
+_FRAME_HEADER = 26.0
+_NODE_DEFAULT_SIZE = (220.0, 120.0)
+_NOTE_DEFAULT_WIDTH = 260.0
+
+
+def _frame_count(nodes: list[Any]) -> int:
+    """How many frames (nodes of type ``group``) a workflow level holds."""
+    return sum(1 for node in nodes if isinstance(node, dict) and node.get("type") == "group")
+
+
+def _node_size(node: dict[str, Any]) -> tuple[float, float]:
+    ui = node.get("ui") if isinstance(node.get("ui"), dict) else {}
+    default_width = _NOTE_DEFAULT_WIDTH if node.get("type") == "note" else _NODE_DEFAULT_SIZE[0]
+    sizes = []
+    for key, default in (("width", default_width), ("height", _NODE_DEFAULT_SIZE[1])):
+        value = ui.get(key)
+        sizes.append(float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else default)
+    return sizes[0], sizes[1]
 
 
 def _slugify(value: str) -> str:
@@ -911,41 +1030,60 @@ def _add_group(
     color: str | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Add a visual group rectangle computed from the included nodes' bbox."""
+    """Draw a frame (a node of type ``group``) around the named nodes, which it then holds.
+
+    The frame is as large as the nodes' boxes with the padding the canvas
+    gives a frame made around a selection. ``position`` moves its top-left
+    corner further up or left; a frame always holds its nodes, so a position
+    inside or past them is not used on that axis. A frame holds no other
+    frame, as on the canvas.
+    """
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
     ids = [str(nid) for nid in (node_ids or [])]
     if not name or not str(name).strip():
         return {"error": "Group name must not be empty."}
     if not ids:
         return {"error": "Provide at least one node ID to group."}
-    known = {node.get("id") for node in wf["nodes"] if isinstance(node, dict)}
-    missing = [nid for nid in ids if nid not in known]
+    by_id = {node.get("id"): node for node in wf["nodes"] if isinstance(node, dict)}
+    missing = [nid for nid in ids if nid not in by_id]
     if missing:
         return {"error": f"Unknown node IDs: {', '.join(missing)}"}
+    frames = [nid for nid in ids if by_id[nid].get("type") == "group"]
+    if frames:
+        return {"error": f"A frame cannot hold another frame: {', '.join(frames)}"}
 
-    positions = [pos for node in wf["nodes"] if node.get("id") in ids for pos in [_node_position(node)] if pos]
-    xs = [pos[0] for pos in positions] or [0.0]
-    ys = [pos[1] for pos in positions] or [0.0]
-    width = max(xs) - min(xs) + 2 * _GROUP_PADDING
-    height = max(ys) - min(ys) + 2 * _GROUP_PADDING
+    boxes = []
+    for nid in ids:
+        pos = _node_position(by_id[nid]) or [0.0, 0.0]
+        width, height = _node_size(by_id[nid])
+        boxes.append((pos[0], pos[1], pos[0] + width, pos[1] + height))
+    left = min(box[0] for box in boxes) - _FRAME_PADDING
+    top = min(box[1] for box in boxes) - _FRAME_PADDING - _FRAME_HEADER
+    right = max(box[2] for box in boxes) + _FRAME_PADDING
+    bottom = max(box[3] for box in boxes) + _FRAME_PADDING
     if position and len(position) >= 2:
-        top_left = [float(position[0]), float(position[1])]
-    else:
-        top_left = [min(xs) - _GROUP_PADDING, min(ys) - _GROUP_PADDING]
+        left = min(left, float(position[0]))
+        top = min(top, float(position[1]))
 
-    group = {
+    frame = {
         "id": _new_id("group"),
-        "name": str(name),
-        "position": top_left,
-        "width": width,
-        "height": height,
-        "node_ids": ids,
-        "color": color or "#6366f1",
-        "collapsed": False,
+        "type": "group",
+        "position": [round(left), round(top)],
+        "params": {},
+        "ui": {
+            "title": str(name),
+            "color": color or "#6366f1",
+            "width": round(right - left),
+            "height": round(bottom - top),
+        },
     }
-    wf["groups"].append(group)
+    # A parent comes before the nodes in it.
+    wf["nodes"] = [frame] + [
+        {**node, "parentId": frame["id"]} if isinstance(node, dict) and node.get("id") in ids else node
+        for node in wf["nodes"]
+    ]
     ctx.workflow = wf
-    return {"workflow": wf, "added_group": group}
+    return {"workflow": wf, "added_group": frame}
 
 
 def _add_note(ctx: ToolContext, text: str, position: list[float] | None = None, **kwargs: Any) -> dict[str, Any]:
@@ -986,7 +1124,9 @@ def _save_as_template(
         return {"error": "Template name must not be empty."}
     if ctx.has_unapplied_changes():
         return _unapplied_draft_refusal()
-    template = copy.deepcopy(ctx.applied_workflow)
+    from bionodulo.workflow.workflow_file import workflow_for_file
+
+    template = workflow_for_file(copy.deepcopy(ctx.applied_workflow))
     template["name"] = str(name)
     template["description"] = str(description or "")
     template["category"] = str(category or "Custom")
@@ -1021,7 +1161,7 @@ def _save_as_template(
         "path": str(path),
         "category": template["category"],
         "node_count": len(template.get("nodes", [])),
-        "group_count": len(template.get("groups", [])),
+        "group_count": _frame_count(template.get("nodes", [])),
         "note": (
             "The template is now available to load_template and add_subgraph_instance."
             + ("" if slug == requested else
@@ -1030,32 +1170,11 @@ def _save_as_template(
     }
 
 
-def _split_groups_for_extraction(
-    wf: dict[str, Any],
-    selected: set[str],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Split groups into (inner, outer): inner groups cover only selected nodes.
-
-    Mirrors the web canvas rule — a group moves into the subgraph when every
-    node inside its bounding box is part of the selection.
-    """
-    inner: list[dict[str, Any]] = []
-    outer: list[dict[str, Any]] = []
-    for group in wf.get("groups") or []:
-        try:
-            gx, gy = float(group["position"][0]), float(group["position"][1])
-            gx2 = gx + float(group.get("width", 0))
-            gy2 = gy + float(group.get("height", 0))
-        except (KeyError, TypeError, ValueError, IndexError):
-            outer.append(group)
-            continue
-        covered = [
-            node.get("id")
-            for node in wf["nodes"]
-            if (pos := _node_position(node)) and gx <= pos[0] <= gx2 and gy <= pos[1] <= gy2
-        ]
-        (inner if covered and all(nid in selected for nid in covered) else outer).append(group)
-    return inner, outer
+def _outside_frame(node: dict[str, Any], frames: set[str]) -> dict[str, Any]:
+    """*node* out of its frame when that frame is not among *frames* (it stays on the other level)."""
+    if node.get("parentId") is None or node.get("parentId") in frames:
+        return node
+    return {key: value for key, value in node.items() if key != "parentId"}
 
 
 def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs: Any) -> dict[str, Any]:
@@ -1063,8 +1182,9 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
 
     Follows the same pattern as ``web/src/utils/subgraph.ts``: edges entering
     or leaving the selection become ports named ``in__<node>__<slot>`` /
-    ``out__<node>__<slot>``, inner edges/groups move into the embedded
-    workflow, and the parent's external edges are rewired onto the new node.
+    ``out__<node>__<slot>``, inner edges move into the embedded workflow
+    (a frame with the nodes, each node keeping its frame only where the frame
+    moves too), and the parent's external edges are rewired onto the new node.
     """
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
     selected = [str(nid) for nid in (node_ids or [])]
@@ -1124,15 +1244,14 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
         if (edge.get("from") or {}).get("node") in selected_set
         and (edge.get("to") or {}).get("node") in selected_set
     ]
-    inner_groups, outer_groups = _split_groups_for_extraction(wf, selected_set)
+    selected_frames = {nid for nid in selected if nodes_by_id[nid].get("type") == "group"}
     inner_workflow = {
         "version": "2.0",
         "app": "bionodulo",
         "name": str(name),
         "description": "",
-        "nodes": [copy.deepcopy(nodes_by_id[nid]) for nid in selected],
+        "nodes": [_outside_frame(copy.deepcopy(nodes_by_id[nid]), selected_frames) for nid in selected],
         "edges": inner_edges,
-        "groups": inner_groups,
         "outputs": {},
     }
 
@@ -1182,10 +1301,14 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
         else:
             new_edges.append(copy.deepcopy(edge))
 
-    wf["nodes"] = [node for node in wf["nodes"] if node.get("id") not in selected_set]
+    staying_frames = {
+        node.get("id") for node in wf["nodes"] if node.get("type") == "group" and node.get("id") not in selected_set
+    }
+    wf["nodes"] = [
+        _outside_frame(node, staying_frames) for node in wf["nodes"] if node.get("id") not in selected_set
+    ]
     wf["nodes"].append(subgraph_node)
     wf["edges"] = new_edges
-    wf["groups"] = outer_groups
     ctx.workflow = wf
     return {
         "workflow": wf,
@@ -1503,13 +1626,14 @@ async def _get_run_history(ctx: ToolContext, limit: int | None = 10, **kwargs: A
 
 def _run_readiness(ctx: ToolContext, workflow: dict[str, Any], options: dict[str, Any]) -> dict[str, Any] | None:
     """Why the workflow cannot be queued, or None: the check of POST /api/runs (validate_for_run)."""
-    from bionodulo.workflow.validation import validate_for_run
-
     refusal = validate_for_run(
         workflow, ctx.registry, check_semantics=getattr(ctx.executor, "check_semantics", None), options=options,
     )
-    if refusal is None:
-        return None
+    return None if refusal is None else _refusal_answer(refusal)
+
+
+def _refusal_answer(refusal: RunRefusal) -> dict[str, Any]:
+    """What run_workflow and retry_run answer when the check of POST /api/runs refuses the workflow."""
     if refusal.kind == "invalid":
         result = refusal.detail
         return {"error": "Workflow is invalid; fix these before running.", "validation_errors": result.errors,
@@ -2308,6 +2432,8 @@ async def _retry_run(ctx: ToolContext, run_id: str, **kwargs: Any) -> dict[str, 
         )
     try:
         new_run_id = await queue.retry(run_id)
+    except RunRefusedError as exc:
+        return _refusal_answer(exc.refusal)
     except Exception as exc:
         return {"error": f"Retry failed: {exc}"}
     return {"retried_from": run_id, "run_id": new_run_id}
@@ -3111,11 +3237,16 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ToolDefinition("set_workflow_description", "Set the workflow description.", [ToolParameter("description", "string", "New workflow description")], _set_workflow_description, mutates=True),
     ToolDefinition(
         "add_group",
-        "Add a visual group rectangle around related nodes to organize the canvas. The bounding box is computed from the included nodes' positions.",
+        "Draw a frame (a node of type 'group') around related nodes to organize the canvas; the frame holds them and moves with them. It is sized to the nodes' boxes. Frames never execute.",
         [
-            ToolParameter("name", "string", "Group label"),
-            ToolParameter("node_ids", "array", "Node IDs to include in the group"),
-            ToolParameter("position", "array", "Optional [x, y] top-left override", required=False, default=None),
+            ToolParameter("name", "string", "Frame title"),
+            ToolParameter("node_ids", "array", "IDs of the nodes the frame holds (no frames)"),
+            ToolParameter(
+                "position", "array",
+                "Optional [x, y]: moves the frame's top-left corner further up or left; a frame always holds its "
+                "nodes, so a position inside or past them is not used on that axis",
+                required=False, default=None,
+            ),
             ToolParameter("color", "string", "Optional hex color", required=False, default=None),
         ],
         _add_group,
@@ -3133,7 +3264,7 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "save_as_template",
-        "Save the workflow as the user has applied it (including its groups and outputs) as a new reusable JSON template in the templates directory. Refused while this chat has drafted changes the user has not applied. An existing template is never replaced: a name already taken gets a numbered id. The saved template is immediately available to load_template and add_subgraph_instance.",
+        "Save the workflow as the user has applied it (including its frames and outputs) as a new reusable JSON template in the templates directory. Refused while this chat has drafted changes the user has not applied. An existing template is never replaced: a name already taken gets a numbered id. The saved template is immediately available to load_template and add_subgraph_instance.",
         [
             ToolParameter("name", "string", "Template name"),
             ToolParameter("description", "string", "What the template does"),

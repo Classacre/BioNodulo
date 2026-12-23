@@ -12,6 +12,7 @@ import { dismissNotification, toast } from '../../state/notifications';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
 import { getClosedTabs, subscribeClosedTabs, type ClosedTab } from './closedTabs';
 import { rememberClosedTabs, removeClosedTabs } from './closedTabWrites';
+import { closeTabsMessage } from './closeTabsMessage';
 import { workflowDocuments } from './documents';
 import { isSubstantiveDraft, type OpenWorkflow } from './openWorkflow';
 import { isStored, needsAttention, type TabSaveState } from './saveState';
@@ -20,10 +21,42 @@ import '../../i18n/locales/en-surfaces/workflowTabs';
 /** How long the Undo of a batch close is offered. */
 export const CLOSE_UNDO_MS = 10_000;
 
+/** The most lines the question lists; beyond that the last line counts the rest. */
+export const CLOSE_LIST_MAX = 8;
+
 /** A tab of a batch being closed whose work would be lost. */
 export interface UnsavedTab {
   name: string;
   state: TabSaveState;
+  /** This browser cannot keep its Recently closed entry. */
+  unkept: boolean;
+}
+
+/** What is wrong with one tab, as a line of the question says it. */
+function stateKey(tab: UnsavedTab, copies: boolean): string | undefined {
+  switch (tab.state) {
+    case 'error': return copies ? 'localError' : 'cloudError';
+    case 'conflict': return copies ? 'localConflict' : 'conflict';
+    case 'gone': return 'gone';
+    case 'signedOut': return 'signedOut';
+    case 'pending':
+    case 'saving':
+      if (!copies) return 'cloudError';
+  }
+  return tab.unkept ? 'unkept' : undefined;
+}
+
+/** The tabs one per line, at most CLOSE_LIST_MAX; each with its state when not all tabs share one. */
+function listed(intro: string, unsaved: readonly UnsavedTab[], t: TFunction, copies: boolean) {
+  const keys = unsaved.map(tab => stateKey(tab, copies));
+  const differ = keys.some(key => key !== keys[0]);
+  const shown = unsaved.length > CLOSE_LIST_MAX ? CLOSE_LIST_MAX - 1 : unsaved.length;
+  const lines = unsaved.slice(0, shown).map((tab, index) => ({
+    name: tab.name,
+    state: differ && keys[index] ? t(`workflowTabs.close.state.${keys[index]}`) : undefined,
+  }));
+  const rest = unsaved.length - shown;
+  return closeTabsMessage(intro, lines, rest ? t('workflowTabs.close.more', { count: rest }) : undefined);
 }
 
 /** Save what can be saved and then close (a copy for this computer, the cloud row or a copy of it), or close and lose it. */
@@ -40,12 +73,11 @@ export type CloseAnswer = 'save' | 'discard';
 export async function askBeforeClosing(unsaved: readonly UnsavedTab[], t: TFunction, copies: boolean): Promise<CloseAnswer | null> {
   if (unsaved.length === 0) return 'discard';
   const one = unsaved.length === 1 ? unsaved[0] : null;
-  const names = unsaved.map(tab => tab.name).join(', ');
   const title = one ? t('workflowTabs.close.titleOne', { name: one.name }) : t('workflowTabs.close.titleMany', { count: unsaved.length });
   if (unsaved.every(tab => tab.state === 'signedOut')) {
     const ok = await confirmDialog({
       title,
-      message: one ? t('workflowTabs.close.signedOutOne') : t('workflowTabs.close.signedOutMany', { names }),
+      message: one ? t('workflowTabs.close.signedOutOne') : listed(t('workflowTabs.close.signedOutMany'), unsaved, t, copies),
       confirmLabel: t('workflowTabs.close.discard'),
       tone: 'danger',
     });
@@ -54,10 +86,10 @@ export async function askBeforeClosing(unsaved: readonly UnsavedTab[], t: TFunct
   const allRefused = unsaved.every(tab => tab.state === 'error');
   const message = copies
     ? (one ? t(allRefused ? 'workflowTabs.close.localErrorOne' : 'workflowTabs.close.unkeptOne')
-      : t(allRefused ? 'workflowTabs.close.localErrorMany' : 'workflowTabs.close.unkeptMany', { names }))
+      : listed(t(allRefused ? 'workflowTabs.close.localErrorMany' : 'workflowTabs.close.unkeptMany'), unsaved, t, copies))
     : one ? t(one.state === 'conflict' ? 'workflowTabs.close.conflictOne'
       : one.state === 'gone' ? 'workflowTabs.close.goneOne' : 'workflowTabs.close.cloudErrorOne')
-      : t('workflowTabs.close.cloudMany', { names });
+      : listed(t('workflowTabs.close.cloudMany'), unsaved, t, copies);
   return choiceDialog<CloseAnswer | 'cancel'>({
     title,
     message,
@@ -149,7 +181,8 @@ export async function closeWorkflowTabs(ids: readonly string[], host: TabCloseHo
   if (asking.length) {
     const copies = !host.cloud || asking.every(wf => unkept.has(wf.id) && isStored(host.saveStateOf(wf.id)));
     const answer = await askBeforeClosing(
-      asking.map(wf => ({ name: wf.name || host.t('common.untitled'), state: host.saveStateOf(wf.id) })), host.t, copies,
+      asking.map(wf => ({ name: wf.name || host.t('common.untitled'), state: host.saveStateOf(wf.id), unkept: unkept.has(wf.id) })),
+      host.t, copies,
     );
     if (answer === null) {
       forget(tabs);

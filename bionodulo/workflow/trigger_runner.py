@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from bionodulo.core.credentials import redact_tree
 from bionodulo.core.paths import new_run_id
 from bionodulo.nodes.builtin.workflow_enhancement import WorkflowTriggerNode
+from bionodulo.workflow.validation import validate_for_run
 
 
 RunIdFactory = Callable[[dict[str, Any], dict[str, Any]], str]
@@ -206,7 +207,12 @@ class WorkflowTriggerRunner:
         Path(trigger_file).write_text(json.dumps(persisted, indent=2, sort_keys=True, default=str), encoding="utf-8")
 
     async def submit_due_trigger(self, trigger: dict[str, Any]) -> dict[str, Any]:
-        """Submit one due trigger to the queue, idempotent for the same due marker."""
+        """Submit one due trigger to the queue, idempotent for the same due marker.
+
+        The embedded workflow passes the check of ``POST /api/runs`` first, with
+        the engine of the queue. One it refuses is reported as skipped with the
+        reasons and is not marked submitted, so it stays due.
+        """
         trigger_file = str(trigger.get("trigger_file", ""))
         due_marker = _trigger_due_marker(trigger)
         if due_marker and trigger.get("last_submitted_due_at") == due_marker:
@@ -226,13 +232,31 @@ class WorkflowTriggerRunner:
                 "due_at": due_marker,
             }
 
-        run_id = self.run_id_factory(workflow, trigger)
         payload = trigger.get("payload") if isinstance(trigger.get("payload"), dict) else {}
         parameters = {
             key: value
             for key, value in payload.items()
             if key != "workflow"
         }
+        options: dict[str, Any] = {"parameters": parameters} if parameters else {}
+        executor = getattr(self.queue, "executor", None)
+        # Validation may import node modules: keep it off the event loop.
+        refusal = await asyncio.to_thread(
+            validate_for_run,
+            workflow,
+            getattr(executor, "registry", None),
+            check_semantics=getattr(executor, "check_semantics", None),
+            options=options,
+        )
+        if refusal is not None:
+            return {
+                "trigger_file": trigger_file,
+                "status": "skipped",
+                "reason": "invalid_workflow",
+                "due_at": due_marker,
+                "errors": refusal.reasons(),
+            }
+        run_id = self.run_id_factory(workflow, trigger)
         redacted_parameters = redact_tree(parameters)
         metadata = {
             "trigger_type": trigger.get("trigger_type", ""),
@@ -244,7 +268,7 @@ class WorkflowTriggerRunner:
         await self.queue.submit(
             workflow=workflow,
             run_id=run_id,
-            options={"parameters": parameters} if parameters else {},
+            options=options,
             metadata=metadata,
         )
 

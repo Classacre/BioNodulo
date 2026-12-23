@@ -47,7 +47,7 @@ static PENDING: PendingLink = PendingLink::new();
 /// A link the app was started with, before any window exists.
 pub fn receive_at_start(raw: &str) {
     if !PENDING.stash(raw) {
-        log::warn!("[deeplink] dropped unrecognized link: {raw}");
+        log::warn!("[deeplink] dropped unrecognized link: {}", dropped_link_summary(raw));
     }
 }
 
@@ -57,9 +57,27 @@ pub fn receive(app: &AppHandle, raw: &str) {
     if PENDING.stash(raw) {
         crate::notify_editor(app, EDITOR_EVENT, serde_json::Value::Null);
     } else {
-        log::warn!("[deeplink] dropped unrecognized link: {raw}");
+        log::warn!("[deeplink] dropped unrecognized link: {}", dropped_link_summary(raw));
     }
     focus_main(app);
+}
+
+/// The longest host a dropped link is logged with.
+const MAX_LOGGED_HOST_CHARS: usize = 64;
+
+/// What the log says about a link that was not kept: its scheme and host and
+/// its length, never its path or query, which can hold an invite token (a
+/// link longer than the limit is dropped however genuine it is).
+fn dropped_link_summary(raw: &str) -> String {
+    let bytes = raw.len();
+    match tauri::Url::parse(raw) {
+        Ok(url) => {
+            let host: String = url.host_str().unwrap_or("").chars().take(MAX_LOGGED_HOST_CHARS).collect();
+            let separator = if url.has_host() { "://" } else { ":" };
+            format!("{}{separator}{host} ({bytes} bytes)", url.scheme())
+        }
+        Err(_) => format!("not a URL ({bytes} bytes)"),
+    }
 }
 
 /// The link waiting for the editor, if any; it is gone afterwards.
@@ -93,6 +111,22 @@ fn focus_main(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dropped_link_is_logged_without_its_query() {
+        let raw = format!("bionodulo://open?h=x&w=wf1&i=invite-secret-token&pad={}", "a".repeat(4096));
+        assert!(!PendingLink::new().stash(&raw), "a link over the limit was kept");
+        let logged = dropped_link_summary(&raw);
+        assert!(logged.contains("bionodulo://open"), "{logged}");
+        assert!(logged.contains(&format!("{} bytes", raw.len())), "{logged}");
+        assert!(!logged.contains("invite-secret-token") && !logged.contains("i="), "{logged}");
+
+        let logged = dropped_link_summary("bionodulo://desktop-auth/x?code=c0de");
+        assert_eq!(logged, "bionodulo://desktop-auth (36 bytes)");
+
+        let logged = dropped_link_summary("not a link i=secret-token");
+        assert_eq!(logged, "not a URL (25 bytes)");
+    }
 
     #[test]
     fn a_link_is_handed_out_once() {

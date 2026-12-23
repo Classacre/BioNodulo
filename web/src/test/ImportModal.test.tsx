@@ -46,7 +46,6 @@ function workflowJson(name: string): string {
     description: '',
     nodes: [],
     edges: [],
-    groups: [],
     outputs: {},
   });
 }
@@ -162,7 +161,6 @@ describe('ImportModal i18n', () => {
       description: '',
       nodes: [],
       edges: [],
-      groups: [],
       outputs: {},
     } as Workflow;
     apiMocks.apiPost.mockResolvedValueOnce({ workflow: importedWorkflow });

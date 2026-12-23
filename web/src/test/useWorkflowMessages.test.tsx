@@ -126,7 +126,7 @@ describe('workflow completion progress', () => {
     expect(JSON.stringify(getRuns())).not.toContain('unreported');
   });
 
-  it('reconciles queue_error so completed upstream nodes stay completed', async () => {
+  it('reads a failed run so completed upstream nodes stay completed', async () => {
     mocks.apiGet.mockResolvedValue({
       run_id: 'failed-run', status: 'failed',
       // Reproduce the older/in-flight top-level snapshot seen by the browser.
@@ -147,14 +147,14 @@ describe('workflow completion progress', () => {
     const send = mountMessages();
 
     send({ type: 'queue_error', data: { run_id: 'failed-run', error: 'Workflow failed' } });
-    // The sweep marks the stragglers failed at once; the snapshot then restores the truth.
+    send({ type: 'queue_finish', data: { run_id: 'failed-run', status: 'failed' } });
     await waitFor(() => expect(getRuns()[0].node_statuses).toEqual([
-      { node_id: 'input', status: 'completed', ended_at: expect.any(String) },
-      { node_id: 'validate', status: 'error', error: 'BED coordinates contradict declaration', ended_at: expect.any(String) },
+      { node_id: 'input', status: 'completed' },
+      { node_id: 'validate', status: 'error', error: 'BED coordinates contradict declaration' },
     ]));
     expect(getRuns()[0].status).toBe('error');
     expect(mocks.apiGet).toHaveBeenCalledWith('/api/runs/failed-run');
-    // queue_error alone names only the run; the stored run then names the node.
+    // The events name only the run; the stored run then names the node.
     await waitFor(() => expect(runToast('failed-run')).toMatchObject({
       tone: 'error', title: 'validate failed: BED coordinates contradict declaration', expiresAt: null,
     }));
@@ -240,6 +240,9 @@ describe('event handling', () => {
   });
 });
 
+/** What the engine sends first on every connection when nothing waits or runs. */
+const EMPTY_SNAPSHOT = { type: 'snapshot', v: 1, data: { timestamp: '2026-11-12T10:00:00+00:00', queue: { pending: [], running: [], max_concurrent: 1 } } };
+
 describe('reconnect', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -270,6 +273,7 @@ describe('reconnect', () => {
     FakeWebSocket.latest().drop();
     await vi.advanceTimersByTimeAsync(1_000);
     FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send(EMPTY_SNAPSHOT);
 
     await vi.waitFor(() => expect(getRuns()[0]).toMatchObject({
       status: 'completed', end_time: '2025-11-12T00:00:00.000Z',
@@ -300,6 +304,7 @@ describe('reconnect', () => {
     FakeWebSocket.latest().drop();
     await vi.advanceTimersByTimeAsync(1_000);
     FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send(EMPTY_SNAPSHOT);
 
     await vi.waitFor(() => expect(runToast('long')).toMatchObject({ tone: 'error', title: 'math failed: Division by zero', expiresAt: null }));
     expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);
@@ -319,6 +324,7 @@ describe('reconnect', () => {
 
     mocks.apiGet.mockResolvedValue({ run_id: 'offline', status: 'completed', node_statuses: [], execution_plan: [] });
     FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send(EMPTY_SNAPSHOT);
 
     await vi.waitFor(() => expect(runToast('offline')).toMatchObject({ tone: 'success', message: 'Strings' }));
     expect(runToast('offline')?.title).toMatch(/^Finished in /);
@@ -340,6 +346,7 @@ describe('reconnect', () => {
     FakeWebSocket.latest().drop();
     await vi.advanceTimersByTimeAsync(1_000);
     FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send(EMPTY_SNAPSHOT);
 
     await vi.waitFor(() => expect(runToast('crashed')).toMatchObject({ tone: 'error', title: 'Calc failed: Executor crashed' }));
     expect(getNotificationsSnapshot().filter(item => item.id.startsWith('run:'))).toHaveLength(1);

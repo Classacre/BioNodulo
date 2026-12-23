@@ -38,6 +38,8 @@ export interface SnippetPlacementOptions {
   /** What lies over the view (the minimap, the zoom buttons): kept `overlayGap` away from, not the gap between nodes. */
   overlays?: readonly PlacementRect[];
   overlayGap?: number;
+  /** The spot wanted (top-left): the free spots are ranked by how near they are to it, not to the middle of `visible`. */
+  towards?: { x: number; y: number };
 }
 
 /** Search nearby visible gaps, then fall back outside the graph and reveal it. */
@@ -45,7 +47,7 @@ export function findSnippetPlacement(
   existing: PlacementRect[],
   snippet: PlacementSize,
   visible: PlacementRect,
-  { overlays = [], overlayGap = GAP }: SnippetPlacementOptions = {},
+  { overlays = [], overlayGap = GAP, towards }: SnippetPlacementOptions = {},
 ): {
   x: number; y: number; needsReveal: boolean;
 } {
@@ -53,7 +55,7 @@ export function findSnippetPlacement(
   const marginY = Math.min(24, visible.height / 4);
   const inner = { x: visible.x + marginX, y: visible.y + marginY,
     width: visible.width - marginX * 2, height: visible.height - marginY * 2 };
-  const ideal = { x: visible.x + (visible.width - snippet.width) / 2,
+  const ideal = towards ?? { x: visible.x + (visible.width - snippet.width) / 2,
     y: visible.y + (visible.height - snippet.height) / 2 };
   const clampX = (x: number) => snippet.width <= inner.width
     ? Math.max(inner.x, Math.min(inner.x + inner.width - snippet.width, x)) : x;

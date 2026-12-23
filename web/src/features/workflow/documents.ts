@@ -5,11 +5,12 @@
 
 import { useSyncExternalStore } from 'react';
 import type { Workflow } from '../../types';
+import { browserStorageKey, LOCAL_BROWSER_STORAGE_SCOPE, type BrowserStorageScope } from '../../utils/browserStorageScope';
 import { foreignContent } from '../runs/foreignContent';
 
 export type DocumentViewport = { x: number; y: number; scale: number };
 
-export type WorkflowHistorySnapshot = Pick<Workflow, 'nodes' | 'edges' | 'groups' | 'parameters'> & {
+export type WorkflowHistorySnapshot = Pick<Workflow, 'nodes' | 'edges' | 'parameters'> & {
   viewport?: DocumentViewport;
 };
 
@@ -21,6 +22,12 @@ export interface DocumentBaseline {
   savedKey?: string;
   updatedAt?: string;
   conflict: boolean;
+  /**
+   * The revision was read from the row and the tab moved onto it (rebase),
+   * with the content the row held there when that was something else: no save
+   * or load of this tab is confirmed at it. Absent after the next one that is.
+   */
+  rebased?: true;
 }
 
 type ViewportReader = () => DocumentViewport | undefined;
@@ -32,11 +39,12 @@ const MAX_RENAMES = 200;
 const VIEWPORT_STORE_KEY = 'bionodulo.viewport.byWorkflow';
 // What refers to a tab by its id outlives a reload (an assistant's proposal is
 // kept with its chat), so the ids drafts had before they got their rows are
-// kept in this browser too.
+// kept in this browser too, for each account apart (browserStorageKey); the
+// local editor's under the key itself.
 const RENAMES_STORE_KEY = 'bionodulo.workflow.renamedDrafts';
 
 function snapshot(workflow: Workflow): WorkflowHistorySnapshot {
-  return { nodes: workflow.nodes, edges: workflow.edges, groups: workflow.groups, parameters: workflow.parameters };
+  return { nodes: workflow.nodes, edges: workflow.edges, parameters: workflow.parameters };
 }
 
 /**
@@ -54,7 +62,6 @@ function signature(value: WorkflowHistorySnapshot): string {
   return JSON.stringify([
     value.nodes.map(node => [node.id, node.type, node.position, node.params, editedUi(node.ui)]),
     value.edges.map(edge => [edge.from.node, edge.from.output, edge.to.node, edge.to.input]),
-    value.groups.map(group => [group.id, group.name, group.position, group.width, group.height, group.color, group.collapsed]),
     value.parameters ?? [],
   ]);
 }
@@ -88,8 +95,7 @@ export class DocumentHistory {
   /** Whether `next` holds the graph of `step`, the step the history stands on. `next` is that step from here on if it does not. */
   private sameGraph(step: WorkflowHistorySnapshot, next: WorkflowHistorySnapshot): boolean {
     // A change of the camera alone hands back the same arrays.
-    if (step.nodes === next.nodes && step.edges === next.edges && step.groups === next.groups
-      && step.parameters === next.parameters) return true;
+    if (step.nodes === next.nodes && step.edges === next.edges && step.parameters === next.parameters) return true;
     const known = this.tip?.step === step ? this.tip.signature : signature(step);
     const candidate = signature(next);
     const same = known === candidate;
@@ -194,8 +200,7 @@ export class DocumentHistory {
     if (this.depth > 0) return;
     const shown = snapshot(workflow);
     const known = this.latest();
-    if (known.nodes === shown.nodes && known.edges === shown.edges && known.groups === shown.groups
-      && known.parameters === shown.parameters) return;
+    if (known.nodes === shown.nodes && known.edges === shown.edges && known.parameters === shown.parameters) return;
     const knownSignature = this.tip?.step === known ? this.tip.signature : signature(known);
     const shownSignature = signature(shown);
     if (knownSignature === shownSignature) {
@@ -285,8 +290,10 @@ export class WorkflowDocuments {
   private sharedId: string | null = null;
   private roomFed = new Set<string>();
   // Draft ids whose row was created, to the row's id, oldest first; read from
-  // storage when first needed.
+  // storage when first needed. The key is the storage scope's: none outside
+  // any account, where they are kept for this page only.
   private renamed: Map<string, string> | null = null;
+  private renamesKey: string | null = RENAMES_STORE_KEY;
   // Least recently opened first.
   private histories = new Map<string, DocumentHistory>();
   private historyOwner: unknown;
@@ -421,12 +428,13 @@ export class WorkflowDocuments {
    * when it holds something else that the tab's next save may replace: that
    * is the saved state then, so a tab is never taken for saved at a revision
    * that holds other content. A tab in conflict keeps the revision it was
-   * refused at.
+   * refused at. The saved state says that it was read, not saved (`rebased`),
+   * until a save or a load of the tab is confirmed.
    */
   rebase(id: string, updatedAt: string, savedKey?: string): void {
     const previous = this.baselines.get(id);
     if (!previous || previous.conflict) return;
-    const next = { ...previous, updatedAt, savedKey: savedKey ?? previous.savedKey };
+    const next: DocumentBaseline = { ...previous, updatedAt, savedKey: savedKey ?? previous.savedKey, rebased: true };
     if (next.updatedAt === previous.updatedAt && next.savedKey === previous.savedKey) return;
     this.baselines.set(id, next);
     this.changed();
@@ -507,7 +515,7 @@ export class WorkflowDocuments {
       renamed.delete(oldest);
     }
     try {
-      localStorage.setItem(RENAMES_STORE_KEY, JSON.stringify([...renamed]));
+      if (this.renamesKey) localStorage.setItem(this.renamesKey, JSON.stringify([...renamed]));
     } catch { /* followed for this page only */ }
     const history = this.histories.get(from);
     if (history) {
@@ -548,11 +556,34 @@ export class WorkflowDocuments {
     return current;
   }
 
+  /**
+   * Whose drafts are renamed from here on: the renames are read from, and
+   * written to, that storage scope's record. The record written before it
+   * was kept per account holds drafts that got rows, which only an account's
+   * drafts do: the first account to read it takes it over.
+   */
+  setStorageScope(scope: BrowserStorageScope): void {
+    const key = browserStorageKey(RENAMES_STORE_KEY, scope);
+    if (key === this.renamesKey) return;
+    this.renamesKey = key;
+    this.renamed = null;
+  }
+
   private storedRenames(): Map<string, string> {
     if (this.renamed) return this.renamed;
     const renamed = new Map<string, string>();
+    const key = this.renamesKey;
     try {
-      const parsed: unknown = JSON.parse(localStorage.getItem(RENAMES_STORE_KEY) || '[]');
+      if (key && key !== browserStorageKey(RENAMES_STORE_KEY, LOCAL_BROWSER_STORAGE_SCOPE) && localStorage.getItem(key) === null) {
+        const unscoped = localStorage.getItem(RENAMES_STORE_KEY);
+        if (unscoped !== null) {
+          localStorage.setItem(key, unscoped);
+          localStorage.removeItem(RENAMES_STORE_KEY);
+        }
+      }
+    } catch { /* the earlier record stays where it is */ }
+    try {
+      const parsed: unknown = JSON.parse((key && localStorage.getItem(key)) || '[]');
       if (Array.isArray(parsed)) {
         for (const pair of parsed) {
           if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') renamed.set(pair[0], pair[1]);

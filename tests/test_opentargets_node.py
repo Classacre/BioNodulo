@@ -9,19 +9,11 @@ from typing import Any
 
 import pytest
 
-from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node() -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node = registry.get("opentargets")
-    assert node is not None
-    return node
+from tests.support.builtin_registry import builtin_node_class
 
 
 def test_opentargets_is_focused_and_pins_schema_authority() -> None:
-    node = _node()
+    node = builtin_node_class("opentargets")
     module = importlib.import_module(node.__module__)
     assert node.__module__ == "bionodulo.nodes.builtin.opentargets_family.associations"
     assert node.GIT_COMMIT == "4e04aaa289d7d7a3e79e966679da12eb0fc82aab"
@@ -46,7 +38,7 @@ async def test_target_associations_record_release_and_filter_pair(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    node = _node()
+    node = builtin_node_class("opentargets")
     module = importlib.import_module(node.__module__)
     calls: list[tuple[str, dict[str, Any]]] = []
 
@@ -95,7 +87,7 @@ async def test_target_associations_record_release_and_filter_pair(
 
 @pytest.mark.asyncio
 async def test_pair_evidence_is_explicit_and_counted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    node = _node()
+    node = builtin_node_class("opentargets")
     module = importlib.import_module(node.__module__)
 
     async def fake_graphql(query: str, variables: dict[str, Any], **_: Any) -> dict[str, Any]:
@@ -155,7 +147,7 @@ async def test_pair_evidence_is_explicit_and_counted(monkeypatch: pytest.MonkeyP
 
 @pytest.mark.asyncio
 async def test_opentargets_rejects_invalid_bounds_and_missing_pair() -> None:
-    node = _node()
+    node = builtin_node_class("opentargets")
     with pytest.raises(ValueError, match="max_results"):
         await node().run(target="ENSG1", max_results=0)
     with pytest.raises(ValueError, match="min_score"):

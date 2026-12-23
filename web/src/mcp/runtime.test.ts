@@ -37,6 +37,22 @@ describe('Full cloud app MCP transport', () => {
     expect(await (await runtime.request('editor', '/api/config')).json()).toEqual(config);
     expect(tool).toHaveBeenCalledTimes(before);
   });
+  it('keeps the Clerk ids the verified account carries, and leaves out empty ones', async () => {
+    const { runtime, tool } = fixture();
+    tool.mockImplementationOnce(async () => ({
+      id: 'user', clerkUserId: 'user_clerk', name: 'User', team: { id: 'team', name: 'Team', clerkOrgId: 'org_1' },
+    }));
+    const config = await runtime.connect();
+    expect(config.user).toEqual({ id: 'user', clerkUserId: 'user_clerk', name: 'User', email: '' });
+    expect(config.team).toEqual({ id: 'team', name: 'Team', clerkOrgId: 'org_1' });
+
+    tool.mockImplementationOnce(async () => ({
+      id: 'user', clerkUserId: '', name: 'User', team: { id: 'team', name: 'Team', clerkOrgId: '' },
+    }));
+    const bare = await runtime.selectTeam('team');
+    expect(bare.user?.clerkUserId).toBeUndefined();
+    expect(bare.team?.clerkOrgId).toBeUndefined();
+  });
   it('routes both existing API clients through the bridge, with no direct fetch', async () => {
     const { runtime, tool } = fixture();
     await runtime.connect(); installMcpRuntime(runtime);

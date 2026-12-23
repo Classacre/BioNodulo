@@ -11,9 +11,11 @@ import { workflowDocuments } from '../features/workflow/documents';
 import { createNewWorkflowTab } from '../features/workflow/newWorkflowTab';
 import type { OpenWorkflow } from '../features/workflow/openWorkflow';
 import { SAVED, type TabSave, type TabSaveState } from '../features/workflow/saveState';
+import { logError } from '../state/logging';
 import { toast } from '../state/notifications';
 import type { Workflow } from '../types';
 import type { BrowserStorageScope } from '../utils/browserStorageScope';
+import { notifyCodeLoadFailure } from '../utils/codeLoadNotice';
 import { duplicateWorkflow } from '../utils/duplicateWorkflow';
 import { createWorkflowId } from '../utils/workflowId';
 
@@ -201,11 +203,18 @@ export function useTabStrip({ workflows, activeIndex, tabSaves, setActiveIndex, 
 
   const workflowsRef = useRef(workflows);
   workflowsRef.current = workflows;
+  // The close flow loads on first use: a close whose code cannot be fetched says so.
+  const close = useCallback((ids: string[]) => {
+    actions.closeTabs(ids).catch(err => {
+      logError('workflowTabs.close', err);
+      notifyCodeLoadFailure(err);
+    });
+  }, [actions]);
   const onClose = useCallback((index: number) => {
     const id = workflowsRef.current[index]?.id;
-    if (id) void actions.closeTabs([id]);
-  }, [actions]);
-  const onCloseMany = useCallback((ids: string[]) => { void actions.closeTabs(ids); }, [actions]);
+    if (id) close([id]);
+  }, [close]);
+  const onCloseMany = useCallback((ids: string[]) => { close(ids); }, [close]);
 
   const props = useMemo<WorkflowTabsProps>(() => ({
     tabs,

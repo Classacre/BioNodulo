@@ -1,9 +1,21 @@
 import type * as Y from 'yjs';
-import type { Workflow, WorkflowNode, WorkflowEdge, WorkflowGroup, WorkflowParameter } from '../types';
+import type { Workflow, WorkflowNode, WorkflowEdge, WorkflowParameter } from '../types';
 import type { Comment } from './types';
 import { digest } from '../features/workflow/cloudSaveQueue';
 import { stableJson } from '../features/workflow/openWorkflow';
+import { framesFromLegacyGroups, listsLegacyGroups } from '../features/workflow/legacyGroups';
 import i18n from '../i18n';
+
+/**
+ * The map in which an older editor kept the room's frames, one entry per
+ * group. This editor keeps frames among the nodes: it reads the groups of
+ * that map as frames (legacyGroups.ts), and moves them into the nodes map as
+ * soon as it may write the room (moveLegacyGroupsIntoNodes).
+ */
+export const LEGACY_GROUPS_MAP = 'groups';
+
+/** The origin of the write that moves a room's groups into its nodes: not 'local', so every tab bound to the room takes the frames. */
+export const LEGACY_GROUPS_ORIGIN = 'legacy-groups';
 
 function fallbackWorkflowName(): string {
   return i18n.t('common.untitled');
@@ -20,7 +32,6 @@ export function createWorkflowDoc(Doc: typeof Y.Doc): Y.Doc {
   ydoc.getMap('meta');
   ydoc.getMap('nodes');
   ydoc.getMap('edges');
-  ydoc.getMap('groups');
   ydoc.getMap('comments');
   return ydoc;
 }
@@ -100,28 +111,6 @@ function deserializeEdge(data: unknown): WorkflowEdge {
   };
 }
 
-function serializeGroup(group: WorkflowGroup): Record<string, unknown> {
-  // What is selected is each participant's own.
-  const { selected: _selected, ...rest } = group;
-  return cleanForYjs(rest);
-}
-
-function deserializeGroup(data: unknown): WorkflowGroup {
-  if (typeof data !== 'object' || data === null) {
-    throw new Error('Invalid group data');
-  }
-  const d = data as Record<string, unknown>;
-  return {
-    id: String(d.id || ''),
-    name: String(d.name || ''),
-    position: Array.isArray(d.position) ? [Number(d.position[0]), Number(d.position[1])] as [number, number] : [0, 0],
-    width: Number(d.width || 0),
-    height: Number(d.height || 0),
-    color: String(d.color || '#6366f1'),
-    collapsed: Boolean(d.collapsed),
-  };
-}
-
 function serializeParameters(parameters: WorkflowParameter[] | undefined): Record<string, unknown>[] {
   return (parameters ?? []).map(parameter => cleanForYjs({ ...parameter }));
 }
@@ -171,11 +160,16 @@ function deserializeParameters(data: unknown): WorkflowParameter[] | undefined {
     .filter(parameter => parameter.name.trim().length > 0);
 }
 
+/** What the room's map of an older editor's groups holds. */
+function legacyGroupsOf(doc: Y.Doc): unknown[] {
+  return Array.from(doc.getMap(LEGACY_GROUPS_MAP).values());
+}
+
+/** What the room holds, its groups of an older editor as frames. */
 export function docToWorkflow(doc: Y.Doc): Workflow {
   const meta = doc.getMap('meta');
   const yNodes = doc.getMap('nodes');
   const yEdges = doc.getMap('edges');
-  const yGroups = doc.getMap('groups');
 
   const nodes: WorkflowNode[] = [];
   yNodes.forEach((value) => {
@@ -191,13 +185,6 @@ export function docToWorkflow(doc: Y.Doc): Workflow {
     } catch { /* skip invalid */ }
   });
 
-  const groups: WorkflowGroup[] = [];
-  yGroups.forEach((value) => {
-    try {
-      groups.push(deserializeGroup(value));
-    } catch { /* skip invalid */ }
-  });
-
   const comments: Comment[] = [];
   doc.getMap('comments').forEach((value) => {
     try {
@@ -205,7 +192,8 @@ export function docToWorkflow(doc: Y.Doc): Workflow {
     } catch { /* skip invalid */ }
   });
 
-  return {
+  const groups = legacyGroupsOf(doc);
+  return framesFromLegacyGroups<Workflow>({
     id: String(meta.get('id') || ''),
     version: String(meta.get('version') || '2.0'),
     app: 'bionodulo',
@@ -213,11 +201,11 @@ export function docToWorkflow(doc: Y.Doc): Workflow {
     description: '',
     nodes,
     edges,
-    groups,
+    ...(groups.length ? { groups } : {}),
     outputs: {},
     parameters: deserializeParameters(meta.get('parameters')),
     comments,
-  };
+  });
 }
 
 /** The name the room holds for its workflow, if any participant has written one. */
@@ -227,16 +215,16 @@ export function roomWorkflowName(doc: Y.Doc): string | null {
 }
 
 /** The maps of a room that hold a workflow's entries. */
-const ENTRY_MAPS = ['nodes', 'edges', 'groups', 'comments'] as const;
+const ENTRY_MAPS = ['nodes', 'edges', 'comments'] as const;
 type EntryMap = typeof ENTRY_MAPS[number];
 
 /** Whether the room holds no workflow yet: nobody has put a node, a link, a frame or a comment into it. */
 export function isRoomEmpty(doc: Y.Doc): boolean {
-  return ENTRY_MAPS.every(name => doc.getMap(name).size === 0);
+  return [...ENTRY_MAPS, LEGACY_GROUPS_MAP].every(name => doc.getMap(name).size === 0);
 }
 
 /** What a room holds of a workflow: its name, its entries and its parameters. */
-export type RoomContent = Pick<Workflow, 'name' | 'nodes' | 'edges' | 'groups' | 'parameters' | 'comments'>;
+export type RoomContent = Pick<Workflow, 'name' | 'nodes' | 'edges' | 'parameters' | 'comments'>;
 
 /**
  * A stored comment as it is compared. A comment without a date is read with
@@ -254,7 +242,6 @@ function comparedComment(data: unknown): unknown {
 const COMPARED: Record<EntryMap, (stored: unknown) => unknown> = {
   nodes: deserializeNode,
   edges: deserializeEdge,
-  groups: deserializeGroup,
   comments: comparedComment,
 };
 
@@ -276,14 +263,18 @@ function contentId(name: string, stored: Record<EntryMap, StoredEntries>, parame
     .filter(([, text]) => text !== null)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return digest(stableJson([
-    name, compared('nodes'), compared('edges'), compared('groups'), compared('comments'),
+    name, compared('nodes'), compared('edges'), compared('comments'),
     deserializeParameters(parameters) ?? [],
   ]));
 }
 
-/** A workflow's entries in the form a room stores them, by the key it stores them under. */
-export function storedEntries(workflow: Pick<Workflow, 'nodes' | 'edges' | 'groups' | 'comments'>): Record<EntryMap, StoredEntries> {
-  const stored: Record<EntryMap, StoredEntries> = { nodes: [], edges: [], groups: [], comments: [] };
+/**
+ * A workflow's entries in the form a room stores them, by the key it stores
+ * them under. Groups an older editor listed are stored as the frames they are.
+ */
+export function storedEntries(content: Pick<Workflow, 'nodes' | 'edges' | 'comments'>): Record<EntryMap, StoredEntries> {
+  const workflow = Array.isArray(content.nodes) ? framesFromLegacyGroups(content) : content;
+  const stored: Record<EntryMap, StoredEntries> = { nodes: [], edges: [], comments: [] };
   for (const node of workflow.nodes ?? []) {
     // An undefined or empty key throws deep inside the Yjs encoder.
     if (validId(node?.id)) stored.nodes.push([node.id, serializeNode(node)]);
@@ -294,19 +285,47 @@ export function storedEntries(workflow: Pick<Workflow, 'nodes' | 'edges' | 'grou
     // its id: the canvas deletes, reconnects and keys edges by id.
     if (key) stored.edges.push([key, serializeEdge(validId(edge.id) ? edge : { ...edge, id: key })]);
   }
-  for (const group of workflow.groups ?? []) {
-    if (validId(group?.id)) stored.groups.push([group.id, serializeGroup(group)]);
-  }
   for (const comment of workflow.comments ?? []) {
     if (validId(comment?.id)) stored.comments.push([comment.id, serializeComment(comment)]);
   }
   return stored;
 }
 
-/** The entries a room holds, in the same form. */
+/**
+ * The entries a room holds, in the same form: the groups of an older editor
+ * among the nodes, as frames, at every level. A tab converts the list a
+ * subgraph of an older editor still holds (an empty one too), so the room is
+ * read through the same conversion wherever any level lists groups.
+ */
 export function docEntries(doc: Y.Doc): Record<EntryMap, StoredEntries> {
   const entries = (name: EntryMap) => Array.from(doc.getMap(name).entries()) as StoredEntries;
-  return { nodes: entries('nodes'), edges: entries('edges'), groups: entries('groups'), comments: entries('comments') };
+  const raw = entries('nodes');
+  const legacy = doc.getMap(LEGACY_GROUPS_MAP).size > 0
+    || listsLegacyGroups({ nodes: raw.map(([, stored]) => stored as WorkflowNode) });
+  const nodes = legacy ? storedEntries(docToWorkflow(doc)).nodes : raw;
+  return { nodes, edges: entries('edges'), comments: entries('comments') };
+}
+
+/**
+ * Moves the groups an older editor wrote into the room into its nodes map, as
+ * frames, and empties their map, in one write. Only the frames and the nodes
+ * that came to lie in them are written. Two editors that do this at once
+ * write the same entries, so the room ends up with each frame once. Answers
+ * whether there was anything to move.
+ */
+export function moveLegacyGroupsIntoNodes(doc: Y.Doc): boolean {
+  const legacy = doc.getMap(LEGACY_GROUPS_MAP);
+  if (legacy.size === 0) return false;
+  const nodes = doc.getMap('nodes');
+  const read = storedEntries(docToWorkflow(doc)).nodes;
+  doc.transact(() => {
+    for (const [key, value] of read) {
+      if (nodes.has(key) && comparedEntry('nodes', nodes.get(key)) === comparedEntry('nodes', value)) continue;
+      nodes.set(key, value);
+    }
+    for (const key of Array.from(legacy.keys())) legacy.delete(key);
+  }, LEGACY_GROUPS_ORIGIN);
+  return true;
 }
 
 /**
@@ -335,10 +354,11 @@ export function docContentId(doc: Y.Doc, unknown: Pick<Workflow, 'name' | 'param
 }
 
 /**
- * What a participant wrote into the room after a save of theirs: the revision
- * of the saved workflow and the id of its content. A room whose content has
- * that id holds exactly that revision; a room that holds anything else was
- * edited since without a save.
+ * What a team member wrote into the room after a save of theirs was
+ * confirmed: the revision of the saved workflow and the id of its content.
+ * The room is that revision or that revision plus later edits. Which of the
+ * two the content tells: a room whose content has that id holds exactly that
+ * revision; a room that holds anything else was edited since without a save.
  */
 export interface RoomStamp {
   revision: string;
@@ -381,6 +401,13 @@ export function workflowToDoc(workflow: Workflow, ydoc: Y.Doc): Y.Doc {
     setMeta('parameters', serializeParameters(workflow.parameters));
 
     const stored = storedEntries(workflow);
+    // The workflow's frames are among its nodes: a list of groups an older
+    // editor left in the room would be a second copy of them.
+    const legacy = ydoc.getMap(LEGACY_GROUPS_MAP);
+    for (const key of Array.from(legacy.keys())) {
+      legacy.delete(key);
+      changed = true;
+    }
     for (const name of ENTRY_MAPS) {
       const map = ydoc.getMap(name);
       const keys = new Set<string>();
@@ -403,6 +430,6 @@ export function workflowToDoc(workflow: Workflow, ydoc: Y.Doc): Y.Doc {
 }
 
 export {
-  serializeNode, deserializeNode, serializeEdge, deserializeEdge, serializeGroup, deserializeGroup,
+  serializeNode, deserializeNode, serializeEdge, deserializeEdge,
   serializeComment, deserializeComment, serializeParameters, deserializeParameters, edgeKey, validId,
 };

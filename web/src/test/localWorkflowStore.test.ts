@@ -5,7 +5,7 @@ import {
 import { normalizeWorkflow, type OpenWorkflow } from '../features/workflow/openWorkflow';
 
 function workflow(id: string, name = id): OpenWorkflow {
-  return normalizeWorkflow({ id, version: '2.0', app: 'bionodulo', name, description: '', nodes: [], edges: [], groups: [], outputs: {}, parameters: [] });
+  return normalizeWorkflow({ id, version: '2.0', app: 'bionodulo', name, description: '', nodes: [], edges: [], outputs: {}, parameters: [] });
 }
 
 function storedNames(): string[] {

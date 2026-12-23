@@ -35,11 +35,15 @@ from bionodulo.api.schemas import (
     ShareWorkflowRequest,
     ShareWorkflowResponse,
 )
+from bionodulo.execution.line_reader import CHUNK_SIZE, LineSplitter
 
 collab_runtime_router = APIRouter()
 _WORKFLOW_ID_RE = re.compile(r"^[a-zA-Z0-9._:-]{1,160}$")
 _PUBLIC_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "testserver"}
+_TUNNEL_URL_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.trycloudflare\.com")
+# How long cloudflared has to print the tunnel's address on each of its streams.
+_TUNNEL_URL_WAIT_SECONDS = 20
 
 
 def _validate_workflow_id(workflow_id: str) -> str:
@@ -163,61 +167,103 @@ def _resolve_cloudflared() -> str | None:
     return shutil.which("cloudflared")
 
 
-async def _start_cloudflare_tunnel(request: Request) -> str | None:
-    existing_url = _owned_tunnel_url(request)
-    if existing_url:
-        return existing_url
+def _tunnel_start_lock(request: Request) -> asyncio.Lock:
+    lock = getattr(request.app.state, "collab_tunnel_start_lock", None)
+    if lock is None:
+        lock = asyncio.Lock()
+        request.app.state.collab_tunnel_start_lock = lock
+    return lock
 
-    cloudflared = _resolve_cloudflared()
-    if not cloudflared:
+
+async def _tunnel_url_on(stream: asyncio.StreamReader | None, process: Any) -> str | None:
+    """The quick tunnel's address once cloudflared prints it on *stream*; None if it exits or takes too long."""
+    if stream is None:
         return None
-
-    target = _local_tunnel_target(request)
-    process = await asyncio.create_subprocess_exec(
-        cloudflared,
-        "tunnel",
-        "--url",
-        target,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    request.app.state.collab_tunnel_process = process
-    request.app.state.collab_tunnel_provider = "cloudflare"
-
-    async def capture(stream: asyncio.StreamReader | None) -> str | None:
-        if stream is None:
-            return None
-        deadline = asyncio.get_running_loop().time() + 20
-        while asyncio.get_running_loop().time() < deadline:
-            try:
-                line = await asyncio.wait_for(stream.readline(), timeout=1.0)
-            except asyncio.TimeoutError:
-                if process.returncode is not None:
-                    return None
-                continue
-            if not line:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _TUNNEL_URL_WAIT_SECONDS
+    # Read in chunks, not by readline(): a line over the reader's limit would
+    # end the search with an error.
+    lines = LineSplitter(max_line_chars=4096)
+    while loop.time() < deadline:
+        try:
+            chunk = await asyncio.wait_for(stream.read(CHUNK_SIZE), timeout=1.0)
+        except asyncio.TimeoutError:
+            if process.returncode is not None:
                 return None
-            text = line.decode(errors="replace")
-            match = re.search(r"https://[a-zA-Z0-9.-]+\.trycloudflare\.com", text)
+            continue
+        if not chunk:
+            return None
+        for line in lines.feed(chunk):
+            match = _TUNNEL_URL_RE.search(line)
             if match:
                 return match.group(0).rstrip("/")
-        return None
+    return None
 
-    public_url = await capture(process.stderr) or await capture(process.stdout)
-    if not public_url:
-        process.terminate()
-        try:
-            await asyncio.wait_for(process.wait(), timeout=3)
-        except asyncio.TimeoutError:
-            process.kill()
-        request.app.state.collab_tunnel_process = None
-        return None
 
-    request.app.state.collab_public_url = public_url
-    # Routes may later replace collab_public_url with a URL derived from request
-    # headers; the request gates trust only the address cloudflared reported.
-    request.app.state.collab_tunnel_url = public_url
-    return public_url
+async def _discard_output(process: Any) -> None:
+    """Read cloudflared's output until it exits, so it never blocks writing its log to a full pipe."""
+
+    async def drain(stream: asyncio.StreamReader | None) -> None:
+        if stream is not None:
+            while await stream.read(CHUNK_SIZE):
+                pass
+
+    await asyncio.gather(drain(process.stdout), drain(process.stderr))
+
+
+def _stop_discarding_output(state: Any) -> None:
+    """Stop reading the output of the app's previous cloudflared, which has exited or is being stopped."""
+    reader = getattr(state, "collab_tunnel_output", None)
+    if reader is not None:
+        reader.cancel()
+        state.collab_tunnel_output = None
+
+
+async def _start_cloudflare_tunnel(request: Request) -> str | None:
+    # Two hosts' tabs asking at once must share one cloudflared: the second
+    # waits here and then finds the first one's tunnel.
+    async with _tunnel_start_lock(request):
+        existing_url = _owned_tunnel_url(request)
+        if existing_url:
+            return existing_url
+
+        cloudflared = _resolve_cloudflared()
+        if not cloudflared:
+            return None
+
+        target = _local_tunnel_target(request)
+        process = await asyncio.create_subprocess_exec(
+            cloudflared,
+            "tunnel",
+            "--url",
+            target,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        state = request.app.state
+        _stop_discarding_output(state)
+        state.collab_tunnel_process = process
+        state.collab_tunnel_provider = "cloudflare"
+        # The address of an earlier tunnel died with its process; the gates
+        # must not keep trusting it while this one starts.
+        state.collab_tunnel_url = None
+
+        public_url = await _tunnel_url_on(process.stderr, process) or await _tunnel_url_on(process.stdout, process)
+        if not public_url:
+            process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=3)
+            except asyncio.TimeoutError:
+                process.kill()
+            state.collab_tunnel_process = None
+            return None
+
+        state.collab_tunnel_output = asyncio.create_task(_discard_output(process))
+        state.collab_public_url = public_url
+        # Routes may later replace collab_public_url with a URL derived from request
+        # headers; the request gates trust only the address cloudflared reported.
+        state.collab_tunnel_url = public_url
+        return public_url
 
 
 def _same_origin_public_url(public_url: str | None) -> str | None:
@@ -398,9 +444,10 @@ async def collab_end_rooms(
     caller_id = payload["sub"]
     state = app_state(request)
     invites = _temporary_invites(request)
+    # Every id is checked before any room ends, so a bad id ends none of them.
+    workflow_ids = [_validate_workflow_id(raw_id) for raw_id in body.workflow_ids]
     ended: list[str] = []
-    for raw_id in body.workflow_ids:
-        workflow_id = _validate_workflow_id(raw_id)
+    for workflow_id in workflow_ids:
         if not state.permission_checker.can_share(workflow_id, caller_id):
             continue
         for token in [token for token, invite in invites.items() if invite.get("workflow_id") == workflow_id]:

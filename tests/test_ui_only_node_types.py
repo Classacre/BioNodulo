@@ -13,10 +13,11 @@ from fastapi.testclient import TestClient
 from bionodulo.converter.edge_utils import executable_edges, executable_nodes
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.queue import RunQueue, RunRequest
-from bionodulo.manager.resolver import _resolve_workflow_async
+from bionodulo.manager.resolver import resolve_workflow_async
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.ui_nodes import UI_ONLY_NODE_TYPES, is_ui_only
 from bionodulo.workflow.validation import validate_workflow
+from tests.support.builtin_registry import shared_builtin_registry
 
 GROUP = {"id": "group_1", "type": "group", "position": [0, 0], "params": {}, "ui": {"title": "Group", "width": 600}}
 NOTE = {"id": "note_1", "type": "note", "position": [0, 0], "params": {"text": "why"}}
@@ -55,9 +56,7 @@ def _subgraph(inner: dict[str, Any]) -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def registry() -> NodeRegistry:
-    loaded = NodeRegistry()
-    loaded.load_builtin_nodes()
-    return loaded
+    return shared_builtin_registry()
 
 
 def test_ui_only_types() -> None:
@@ -82,8 +81,8 @@ def test_group_inside_a_subgraph_validates(registry: NodeRegistry) -> None:
 
 
 def test_resolver_ignores_group_frame(registry: NodeRegistry, tmp_path: Path) -> None:
-    plain = asyncio.run(_resolve_workflow_async(_string_to_debug(), registry, tmp_path))
-    grouped = asyncio.run(_resolve_workflow_async(_with(GROUP, NOTE), registry, tmp_path))
+    plain = asyncio.run(resolve_workflow_async(_string_to_debug(), registry, tmp_path))
+    grouped = asyncio.run(resolve_workflow_async(_with(GROUP, NOTE), registry, tmp_path))
 
     assert grouped.missing_nodes == []
     assert grouped.legacy_runtime_required == plain.legacy_runtime_required
@@ -92,13 +91,13 @@ def test_resolver_ignores_group_frame(registry: NodeRegistry, tmp_path: Path) ->
 
 
 def test_resolver_reports_subgraph_contents_not_the_container(registry: NodeRegistry, tmp_path: Path) -> None:
-    ready = asyncio.run(_resolve_workflow_async(_subgraph(_with(GROUP)), registry, tmp_path))
+    ready = asyncio.run(resolve_workflow_async(_subgraph(_with(GROUP)), registry, tmp_path))
     assert ready.missing_nodes == []
     assert ready.legacy_runtime_required is False
 
     inner = _string_to_debug()
     inner["nodes"].append({"id": "x", "type": "not_installed_tool", "params": {}})
-    missing = asyncio.run(_resolve_workflow_async(_subgraph(inner), registry, tmp_path))
+    missing = asyncio.run(resolve_workflow_async(_subgraph(inner), registry, tmp_path))
     assert [node.node_type for node in missing.missing_nodes] == ["not_installed_tool"]
 
 

@@ -451,7 +451,7 @@ def test_variant_templates_build_their_own_snpeff_database() -> None:
         )
 
 
-def test_official_variant_templates_wire_every_required_sidecar_input() -> None:
+def test_official_variant_templates_wire_every_required_sidecar_input(builtin_registry: NodeRegistry) -> None:
     """Keep template DAG dependencies aligned with the focused node contracts."""
     expected_by_template = {
         "variant_calling_pipeline.json": {
@@ -480,8 +480,6 @@ def test_official_variant_templates_wire_every_required_sidecar_input() -> None:
         "reference_index",
         "sequence_dictionary",
     }
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
 
     for template_name, expected_nodes in expected_by_template.items():
         workflow = _load_template(template_name)
@@ -495,7 +493,7 @@ def test_official_variant_templates_wire_every_required_sidecar_input() -> None:
             for node_id in expected_nodes
         }
 
-        producer = registry.get(node_types["ref_sidecars_001"])
+        producer = builtin_registry.get(node_types["ref_sidecars_001"])
         assert producer is not None
         assert set(producer.RETURN_NAMES) == {
             "reference",
@@ -504,14 +502,14 @@ def test_official_variant_templates_wire_every_required_sidecar_input() -> None:
         }
 
         for node_id, expected_inputs in expected_nodes.items():
-            node_class = registry.get(node_types[node_id])
+            node_class = builtin_registry.get(node_types[node_id])
             assert node_class is not None
             declared_required = set(node_class.INPUT_TYPES()["required"]) & sidecar_inputs
             assert declared_required == expected_inputs
             assert incoming[node_id] & sidecar_inputs == expected_inputs
 
         for node_id in ("manta_sv_001", "delly_sv_001"):
-            node_class = registry.get(node_types[node_id])
+            node_class = builtin_registry.get(node_types[node_id])
             assert node_class is not None
             assert "normal_bam_index" in node_class.INPUT_TYPES()["optional"]
             assert incoming[node_id].isdisjoint({"normal_bam", "normal_bam_index"})

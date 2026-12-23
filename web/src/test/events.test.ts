@@ -1,6 +1,6 @@
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeEvents, connectEvents, onEvent, onStatus, type EventStatusChange } from '../api/events';
+import { closeEvents, connectEvents, onEvent } from '../api/events';
 import { connectionStatusAtom } from '../state/runs';
 import { FakeWebSocket, installFakeWebSocket } from './helpers/fakeWebSocket';
 
@@ -10,20 +10,14 @@ vi.mock('../auth/authStorage', () => ({ refreshToken: auth.refreshToken }));
 const status = () => getDefaultStore().get(connectionStatusAtom);
 
 describe('event socket', () => {
-  let statuses: EventStatusChange[];
-  let stopStatus: () => void;
-
   beforeEach(() => {
     vi.useFakeTimers();
     installFakeWebSocket();
     auth.refreshToken.mockReset().mockResolvedValue('fresh');
-    statuses = [];
-    stopStatus = onStatus(change => statuses.push(change));
   });
 
   afterEach(() => {
     closeEvents();
-    stopStatus();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -111,19 +105,6 @@ describe('event socket', () => {
     FakeWebSocket.latest().drop();
     vi.advanceTimersByTime(1_000);
     expect(FakeWebSocket.instances).toHaveLength(9);
-  });
-
-  it('reports a reconnect only after a socket that streamed dropped', () => {
-    connectEvents(() => 'ws://host/ws');
-    FakeWebSocket.latest().open();
-    expect(statuses.at(-1)).toEqual({ status: 'open', reconnected: false });
-    FakeWebSocket.latest().send({ type: 'connected' });
-    FakeWebSocket.latest().drop();
-    expect(status()).toBe('reconnecting');
-    vi.advanceTimersByTime(1_000);
-    FakeWebSocket.latest().open();
-    expect(statuses.at(-1)).toEqual({ status: 'open', reconnected: true });
-    expect(status()).toBe('open');
   });
 
   it('ignores a socket from before a reconnect or close', () => {

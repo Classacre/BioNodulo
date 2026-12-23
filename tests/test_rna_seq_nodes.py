@@ -4,10 +4,8 @@ from bionodulo.nodes.builtin.rna_seq import FeatureCountsAliasNode, FeatureCount
 from bionodulo.nodes.registry import NodeRegistry
 
 
-def test_feature_counts_alias_reuses_the_focused_contract() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    alias = registry.get("feature_counts")
+def test_feature_counts_alias_reuses_the_focused_contract(builtin_registry: NodeRegistry) -> None:
+    alias = builtin_registry.get("feature_counts")
 
     assert alias is FeatureCountsAliasNode
     assert issubclass(alias, FeatureCountsNode)

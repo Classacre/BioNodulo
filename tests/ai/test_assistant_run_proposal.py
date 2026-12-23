@@ -401,12 +401,12 @@ def test_the_chat_route_streams_the_proposal_to_the_editor_and_starts_nothing(
     neither tool). Any client gets the same answer: nothing started, the user starts the run."""
     from fastapi.testclient import TestClient
 
-    from bionodulo.api import ai_routes
+    from bionodulo.api.app_state import AppState
     from server import create_app
 
     queue = _Queue()
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path_factory.mktemp("run-proposal-route")))
-    monkeypatch.setattr(ai_routes, "_get_run_queue", lambda request: queue)
+    monkeypatch.setattr(AppState, "run_queue", property(lambda self: queue))
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
         ("run_workflow", {}), "I proposed the run: press Run on the card to start it.",
     )))

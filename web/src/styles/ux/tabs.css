@@ -83,6 +83,13 @@
   .wf-tab-saving { animation: none; }
 }
 
+/* Shows an older version, nothing of yours is lost: a ring, not the filled dot of work that needs you. */
+.wf-tab-dirty.is-behind {
+  box-sizing: border-box;
+  background: transparent;
+  border: 1.5px solid var(--warning, #f59e0b);
+}
+
 /* What the save state is, for assistive technology; sighted users read the tooltip. */
 .wf-tab-state {
   position: absolute;

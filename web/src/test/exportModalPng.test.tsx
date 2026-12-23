@@ -6,10 +6,10 @@ import type { Workflow } from '../types';
 const ONE_PIXEL_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 const thumbnailMocks = vi.hoisted(() => ({
-  renderWorkflowThumbnailPng: vi.fn(),
+  renderExportPicturePng: vi.fn(),
   appThumbnailTheme: vi.fn(() => ({ canvas: '#eef3f4', surface: '#ffffff', text: '#1d2930', muted: '#64748b', border: '#d9e1e5' })),
 }));
-vi.mock('../utils/workflowThumbnail', () => thumbnailMocks);
+vi.mock('../utils/workflowPicture', () => thumbnailMocks);
 
 const utilsMocks = vi.hoisted(() => ({ saveToFile: vi.fn() }));
 vi.mock('../utils', async importOriginal => ({
@@ -27,7 +27,6 @@ const workflow: Workflow = {
   description: '',
   nodes: [],
   edges: [],
-  groups: [],
   outputs: {},
 };
 
@@ -52,8 +51,8 @@ describe('PNG export', () => {
     await setLanguage('en');
     downloads = [];
     pendingBlob = null;
-    thumbnailMocks.renderWorkflowThumbnailPng.mockReset();
-    thumbnailMocks.renderWorkflowThumbnailPng.mockResolvedValue(ONE_PIXEL_PNG);
+    thumbnailMocks.renderExportPicturePng.mockReset();
+    thumbnailMocks.renderExportPicturePng.mockResolvedValue(ONE_PIXEL_PNG);
     utilsMocks.saveToFile.mockReset();
     loggingMock.logError.mockReset();
     vi.spyOn(URL, 'createObjectURL').mockImplementation((blob: Blob | MediaSource) => {
@@ -76,7 +75,7 @@ describe('PNG export', () => {
 
     expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('img', { name: 'Workflow thumbnail preview' })).toHaveAttribute('src', ONE_PIXEL_PNG);
-    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenCalledTimes(1);
+    expect(thumbnailMocks.renderExportPicturePng).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Download .png' }));
 
     expect(downloads).toHaveLength(1);
@@ -107,7 +106,7 @@ describe('PNG export', () => {
 
   it('disables Download until the image exists, and while it is made again', async () => {
     let finishRender: (url: string) => void = () => undefined;
-    thumbnailMocks.renderWorkflowThumbnailPng.mockImplementationOnce(() => new Promise<string>(resolve => { finishRender = resolve; }));
+    thumbnailMocks.renderExportPicturePng.mockImplementationOnce(() => new Promise<string>(resolve => { finishRender = resolve; }));
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     render(<ExportModal workflow={workflow} onClose={() => undefined} />);
 
@@ -117,19 +116,19 @@ describe('PNG export', () => {
     await act(async () => { finishRender(ONE_PIXEL_PNG); });
     expect(download).toBeEnabled();
 
-    thumbnailMocks.renderWorkflowThumbnailPng.mockImplementationOnce(() => new Promise<string>(resolve => { finishRender = resolve; }));
+    thumbnailMocks.renderExportPicturePng.mockImplementationOnce(() => new Promise<string>(resolve => { finishRender = resolve; }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Transparent background' }));
     // The last image stays on screen while the new one is made, but cannot be downloaded.
     expect(screen.getByRole('img', { name: 'Workflow thumbnail preview' })).toBeInTheDocument();
     expect(download).toBeDisabled();
-    expect(thumbnailMocks.renderWorkflowThumbnailPng).toHaveBeenLastCalledWith(workflow, expect.objectContaining({ transparent: true, quality: 0.92 }));
+    expect(thumbnailMocks.renderExportPicturePng).toHaveBeenLastCalledWith(workflow, expect.objectContaining({ transparent: true, quality: 0.92 }));
     await act(async () => { finishRender(ONE_PIXEL_PNG); });
     expect(download).toBeEnabled();
   });
 
   it('downloads nothing and says so when the PNG cannot be rendered', async () => {
     const failure = new Error('canvas unavailable');
-    thumbnailMocks.renderWorkflowThumbnailPng.mockRejectedValueOnce(failure);
+    thumbnailMocks.renderExportPicturePng.mockRejectedValueOnce(failure);
     const { default: ExportModal } = await import('../components/modals/ExportModal');
     render(<ExportModal workflow={workflow} onClose={() => undefined} />);
 

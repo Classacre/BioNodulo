@@ -10,7 +10,7 @@ import type { InputSpec } from '../types';
 const api = vi.hoisted(() => ({ apiGet: vi.fn() }));
 vi.mock('../api/client', async importOriginal => ({ ...(await importOriginal<typeof import('../api/client')>()), apiGet: api.apiGet }));
 const website = vi.hoisted(() => ({ listCloudFiles: vi.fn() }));
-vi.mock('../api/website', async importOriginal => ({ ...(await importOriginal<typeof import('../api/website')>()), listCloudFiles: website.listCloudFiles }));
+vi.mock('../api/cloudFileList', async importOriginal => ({ ...(await importOriginal<typeof import('../api/cloudFileList')>()), listCloudFiles: website.listCloudFiles }));
 
 beforeAll(() => setLanguage('en'));
 beforeEach(() => {
@@ -111,10 +111,10 @@ describe('a file parameter', () => {
 
   it('lists the uploaded files in the cloud editor', async () => {
     getDefaultStore().set(cloudConfigAtom, { editorMode: true } as CloudConfig);
-    website.listCloudFiles.mockResolvedValue([
+    website.listCloudFiles.mockResolvedValue({ files: [
       { key: 'uploads/team/reads.fastq', name: 'reads.fastq', size: 10, updatedAt: '', url: '' },
       { key: 'outputs/run/report.html', name: 'report.html', size: 10, updatedAt: '', url: '' },
-    ]);
+    ], truncated: false });
     const { onCommit } = fileField();
     fireEvent.click(screen.getByRole('button', { name: 'Browse for File' }));
     const picker = await screen.findByRole('dialog', { name: 'Choose a file' });
@@ -126,10 +126,10 @@ describe('a file parameter', () => {
 
   it('leaves out an upload whose verification is pending, as the Workspace panel does not let it be dragged', async () => {
     getDefaultStore().set(cloudConfigAtom, { editorMode: true } as CloudConfig);
-    website.listCloudFiles.mockResolvedValue([
+    website.listCloudFiles.mockResolvedValue({ files: [
       { key: 'uploads/team/reads.fastq', name: 'reads.fastq', size: 10, updatedAt: '', url: '' },
       { key: 'uploads/team/pending.fastq', name: 'pending.fastq', size: 10, updatedAt: '', url: '', verificationPending: true },
-    ]);
+    ], truncated: false });
     fileField();
     fireEvent.click(screen.getByRole('button', { name: 'Browse for File' }));
     const picker = await screen.findByRole('dialog', { name: 'Choose a file' });

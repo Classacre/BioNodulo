@@ -19,7 +19,6 @@ import pycrdt
 import pytest
 from fastapi.testclient import TestClient
 
-from bionodulo.api.rate_limits import limiter
 from bionodulo.collab import yjs_native_handler
 from bionodulo.collab.doc_store import load_doc_from_ystore
 
@@ -34,10 +33,8 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     for name in ("BIONODULO_EDITOR_MODE", "BIONODULO_PROXY_SECRET", "BIONODULO_COLLAB_OPEN_ROOMS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path / "workspace"))
-    limiter.reset()
     with TestClient(server.create_app()) as test_client:
         yield test_client
-    limiter.reset()
 
 
 def _sync_frame(sync_type: int, payload: bytes) -> bytes:

@@ -8,14 +8,7 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
 
 
 def _context(tmp_path: Path, name: str) -> SimpleNamespace:
@@ -36,10 +29,8 @@ def _read_table(path: str | Path, delimiter: str = "\t") -> list[dict[str, str]]
         return list(csv.DictReader(fh, delimiter=delimiter))
 
 
-def test_normalize_data_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_normalize_data_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     assert info["normalize_data"]["display_name"] == "Normalize Data"
     assert info["normalize_data"]["category"] == "data_transform"
@@ -50,18 +41,16 @@ def test_normalize_data_is_registered_for_frontend_discovery() -> None:
 
 
 @pytest.mark.asyncio
-async def test_corrected_normalization_bypasses_old_version_cache(tmp_path: Path, monkeypatch) -> None:
+async def test_corrected_normalization_bypasses_old_version_cache(tmp_path: Path, monkeypatch, builtin_registry: NodeRegistry) -> None:
     """Seed a legacy-version cache record with bad output, then run current code."""
     from bionodulo.execution.executor import WorkflowExecutor
 
     table = tmp_path / "counts.tsv"
     table.write_text("gene\ts1\ts2\nA\t3\t1\nB\t1\t3\n", encoding="utf-8")
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get("normalize_data")
+    node_class = builtin_registry.get("normalize_data")
     assert node_class is not None and node_class.VERSION == "1.0.1"
     engine = WorkflowExecutor(
-        workspace_dir=tmp_path / "engine", registry=registry,
+        workspace_dir=tmp_path / "engine", registry=builtin_registry,
         settings=SimpleNamespace(execution=SimpleNamespace(max_workers=1, env_isolation="off", content_hashing="strong"), api_secrets={}),
     )
     workflow = {"nodes": [{"id": "norm", "type": "normalize_data", "params": {
@@ -97,7 +86,7 @@ async def test_normalize_data_min_max_across_columns_preserves_id_columns(tmp_pa
         {"gene": "B", "s1": "5", "s2": "5"},
     ])
 
-    result = await _node_class("normalize_data")().run(
+    result = await builtin_node_class("normalize_data")().run(
         table=str(table),
         method="min_max",
         id_columns="gene",
@@ -124,7 +113,7 @@ async def test_normalize_data_z_score_across_rows_normalizes_each_sample_column(
         {"gene": "C", "s1": "3", "s2": "30"},
     ])
 
-    result = await _node_class("normalize_data")().run(
+    result = await builtin_node_class("normalize_data")().run(
         table=str(table),
         method="z_score",
         id_columns="gene",
@@ -149,7 +138,7 @@ async def test_normalize_data_log2_and_cpm_methods(tmp_path: Path) -> None:
         {"gene": "B", "s1": "1", "s2": "3"},
     ])
 
-    log_result = await _node_class("normalize_data")().run(
+    log_result = await builtin_node_class("normalize_data")().run(
         table=str(table),
         method="log2",
         id_columns="gene",
@@ -162,7 +151,7 @@ async def test_normalize_data_log2_and_cpm_methods(tmp_path: Path) -> None:
         {"gene": "B", "s1": "1", "s2": "2"},
     ]
 
-    cpm_result = await _node_class("normalize_data")().run(
+    cpm_result = await builtin_node_class("normalize_data")().run(
         table=str(table),
         method="cpm",
         id_columns="gene",

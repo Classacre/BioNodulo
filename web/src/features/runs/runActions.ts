@@ -207,7 +207,9 @@ export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun }: {
       return data.run_id;
     } catch (err) {
       logError('app.run.retry', err);
-      toast.error(i18n.t('console.actions.couldNotRetryRun'), { message: errorText(err) });
+      // The reader of refusals is a file of the same engine: without an answer it would not load either.
+      const message = err instanceof ApiError ? (await import('./runRefusal')).refusalText(err) : errorText(err);
+      toast.error(i18n.t('console.actions.couldNotRetryRun'), { message });
       return undefined;
     }
   };
@@ -218,18 +220,17 @@ export function createMoveRunHandler({ getRuns, setRuns }: {
   setRuns: SetRuns;
 }) {
   return async (run: RunRecord, direction: 'up' | 'down') => {
-    const pending = getRuns().filter(candidate => candidate.status === 'pending');
-    const currentIndex = pending.findIndex(candidate => candidate.run_id === run.run_id);
-    if (currentIndex < 0) return;
-    const nextIndex = direction === 'up' ? Math.max(0, currentIndex - 1) : Math.min(pending.length - 1, currentIndex + 1);
-    if (nextIndex === currentIndex) return;
+    // The list is newest first; the engine starts the waiting runs from the other end.
+    const waiting = getRuns().filter(candidate => candidate.status === 'pending' && candidate.options?.cloud !== true).reverse();
+    const currentIndex = waiting.findIndex(candidate => candidate.run_id === run.run_id);
+    const nextIndex = currentIndex + (direction === 'up' ? -1 : 1);
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= waiting.length) return;
     try {
       await apiPost('/api/queue/reorder', { run_id: run.run_id, index: nextIndex });
       setRuns(prev => {
         const next = [...prev];
         const from = next.findIndex(candidate => candidate.run_id === run.run_id);
-        const targetRunId = pending[nextIndex]?.run_id;
-        const to = next.findIndex(candidate => candidate.run_id === targetRunId);
+        const to = next.findIndex(candidate => candidate.run_id === waiting[nextIndex].run_id);
         if (from < 0 || to < 0) return prev;
         const [removed] = next.splice(from, 1);
         next.splice(to, 0, removed);

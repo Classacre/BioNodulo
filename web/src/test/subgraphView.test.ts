@@ -30,7 +30,7 @@ function subgraphNode(
     type: 'subgraph',
     position: [100, 100],
     params: {
-      workflow: { version: '2.0', app: 'bionodulo', name: id, description: '', nodes: inner.nodes, edges: inner.edges, groups: [], outputs: {} },
+      workflow: { version: '2.0', app: 'bionodulo', name: id, description: '', nodes: inner.nodes, edges: inner.edges, outputs: {} },
       input_ports: inputPorts,
       output_ports: outputPorts,
     },

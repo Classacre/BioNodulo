@@ -59,6 +59,12 @@ never sees it. A node id that cannot name a folder, a registry definition and
 a broken data contract keep their 400 answers. The assistant's `run_workflow`
 uses the same check.
 
+A subgraph's inner workflow has parameters of its own: validation checks its
+`{{name}}` references against what it declares and `subgraph_seed`, and the
+run and the dry run hand it its seed and nothing else
+(`inner_run_parameters` in `bionodulo/execution/engine/subgraph.py`), so the
+values a run is started with belong to the outer level.
+
 Local execution, HPC submission and cloud workers have different runtime
 requirements. The shared editor mode serves catalog and editing endpoints
 without creating a local execution queue or loading user custom-node code.
@@ -152,8 +158,16 @@ the same stages on it (`BodyRunner` in
 policy upstream of it, thread scaling, output validation, previews,
 continue-on-fail and the run's events. A loop or try/catch node among the
 body nodes runs its own body from there, at any depth, and its body nodes
-belong to it alone. A body node always runs: a result cached for one pass is
-not replayed for another. What a failed pass means is the construct's own
+belong to it alone. A step that two nested control nodes reach (a step of an
+inner loop that also reads a value the outer loop's body made) belongs to the
+innermost one and reads the values of the bodies around it. A control node
+waits for every step its body reads, at any depth, in the outer graph and
+inside a body. A try or catch branch inside a loop pass sees that pass's loop
+state and pass number. Control nodes that each sit in the other's body are
+refused as a cycle, by validation and by the plan, and a dry run fails for a
+body that cannot be ordered, naming its control node. A body node always
+runs: a result cached for one pass is not replayed for another. What a failed
+pass means is the construct's own
 rule: a foreach ends, or with `stop_on_error` off collects an error entry; a
 parallel_for counts a failed chunk; a while loop fails; a try/catch retries
 or runs its catch branch.
@@ -191,7 +205,13 @@ with `inactive_branch` (the dry run plans it so), and the run warns that the
 step runs inside the control node and names what was skipped. The one
 exception is a source a loop pulled into its body (a constant, a state
 reader): it depends on nothing the loop hands out, so it also runs once in
-the outer graph for the nodes that read it there.
+the outer graph for the nodes that read it there. A source that the loop node
+reads itself is an input of the loop and is not pulled into its body, and a
+state reader that feeds its own loop node also runs once beside it, so the
+loop has its items or starting value. A source that runs in the outer graph
+this way takes along the sources it reads that a loop pulled into its body as
+well, whichever loop that is, so it has its own input there whatever the
+order of the edge list.
 
 Every event about a node says where the node runs: `scope` is `outer` for a
 step of the run's own graph, `loop_body` or `try_catch` for a body node and
@@ -234,6 +254,28 @@ result lists those ports under `withheld_outputs` next to `inactive_outputs`.
 A branch that an if/else or switch did not take is ordinary control flow: its
 consumers are skipped with `inactive_branch` in the same way, inside a subgraph
 or outside it, and no warning is written.
+
+### The environment a run's tools use
+
+A workflow has one pixi environment, content-addressed by the packages its
+tool nodes need at every level: the nodes inside its subgraphs count as its
+own (`nodes_at_every_level` and `workflow_to_environment_plan` in
+`bionodulo/environments/plan.py`). Install, `/api/manager/resolve`, the
+readiness answer of `/api/workflow/validate` and the cloud worker provision
+that one environment. A run decides once, from the workflow that was
+started, whether its tools run inside it (`resolve_workflow_env`), and loop
+and try/catch bodies and subgraphs at any depth use that decision. With
+isolation `always`, a step that needs a package and would start its tool
+while the environment is not installed fails there
+(`ExecutionContext.run_command`), instead of taking the tool from the system
+PATH. The dry run says so beforehand: the plan entry of such a step, at any
+level, carries `environment_missing`, worded as a condition because a step
+that starts no tool is not stopped. Named environments, pins, existing installs and committed locks are
+covered in `docs/design/subgraph-environments.md`. Pixi itself starts with the
+process's environment without its credentials, as a tool step does
+(`bionodulo/environments/pixi.py`): an install may run a package's build
+scripts, and a cloud worker provisions with its run token and storage keys in
+its environment.
 
 ### Result cache keys
 
@@ -427,6 +469,32 @@ The app's own scripts (`ivar_removereads`, `pangenome_gene`,
 older Python. A tool that starts a helper script by a relative name from its
 working folder is a matter of its node.
 
+### The app's own files are no step input
+
+BioNodulo keeps its own files at the workspace root: the collaboration, audit
+and document stores (`collab.db`, `audit.db`, `crdt_ystore.db`,
+`crdt_docs.db` and their SQLite side files), `permissions.json`, and the
+settings and config files (`_APP_STATE_FILE_NAMES` and
+`workspace_secret_files` in `bionodulo/core/paths.py`). Before a step runs,
+the engine reads every text its inputs hold, at any depth and in any shape (a
+list, a mapping's keys and values, JSON text, a `file:` address, a path
+object, the pieces of a list written as one text) and whatever the input's
+declared type, and asks of each the places a reader opens for it: from the
+workspace, from the server's working folder, from the step's own folder,
+trimmed and with `~` expanded. The step fails, naming the input, when one of
+those places is an app file by place or by file identity, or when an input
+whose type names a place (a file or folder type, an input node's input, any
+type that is not plain text or a number, an input the node does not declare)
+is a folder that holds one, itself or through a link below it
+(`refuse_app_files` in `bionodulo/execution/engine/inputs.py`;
+`app_file_check` and `app_file_holder_check` in `bionodulo/core/paths.py`);
+the walk of such a folder stops when the run is cancelled. The check is a second line against a workflow that names a store by mistake or by a shared template; it is not a sandbox: a command node can read what the user can.
+It does not see a path inside a command line or a script, a path a tool
+builds from two inputs, a pattern, a path inside a file a step reads, a
+folder named in a plain text input or a folder the node writes to, another
+file-system layer over the same disk, or a change between the check and the
+step's own open.
+
 ### What a step writes and fetches
 
 A tool node writes inside its own step folder, also where a workflow names
@@ -591,6 +659,11 @@ readable. Masking takes time linear in the length of the text. Output
 summaries use the broader `redact_secret_text`, which also masks every URL
 query and long random-looking runs.
 
+The plan of a dry run is masked too: its parameters and inputs by name and by
+text (`redact_value_tree`), its command as an argument list or, when it is one
+string of shell text, with `redact_shell_text`, which keeps the user name and
+the query of a URL (`https://user:***@host/x?db=n`).
+
 Masking comes before quoting. A command given as an argument list is masked
 argument by argument (`redact_argument_list` in `credentials.py`), each as
 the program gets it, so a value is masked to the end of its argument
@@ -725,6 +798,29 @@ run together with its flag (`mysql -vpx`, `unzip -oP x`, the Samba
 tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`, an
 option written after the host is read as the command. sshpass and curl are
 known by their word, as in a text, wherever it stands.
+
+### What the editor knows of a run
+
+The event socket (`/ws`) sends a snapshot of the run queue first, and again in
+place of a backlog a slow client could not take: the waiting runs, the running
+ones with the state of their steps, and the time it was taken. In the editor
+(`web/src/features/runs/runSnapshot.ts`) it replaces what was known of those
+runs, so a page loaded during a run, a dropped connection and a lost backlog
+end in the same state. A step's event stamped before the snapshot adds its
+times and outputs and leaves the step's state alone.
+
+The snapshot says nothing about runs that ended before it was taken. Every run
+the editor still follows and the snapshot does not list is read once with
+`GET /api/runs/{id}` (`storedRun.ts`); so is each run when it ends, which gives
+the final state of every step. The editor never works out by itself how a step
+ended while that record can be read. A finished run's log is read when it is
+looked at (`runLogs.ts`); at start only the end of the newest one is.
+
+The engine's check of a workflow (`POST /api/workflow/validate`) and its
+refusal of a run (422) name the errors by node; the editor lists them in Issues
+and marks the nodes until the node or its links change. A check that got no
+answer does not make a workflow valid: nothing runs until the person chooses
+Run anyway.
 
 ## Node registry
 
@@ -1033,24 +1129,52 @@ through `tool_result_for_model` (`bionodulo/ai/tools.py`) before the model
 reads it: `redact_tree` with the one name rule, where a secret that is set
 reads as `***` and an empty one as empty, the members of request headers and
 query parameters are masked one by one, and the Notification node's
-`secret_key` shows the name of the stored secret it refers to. A secret of
-the open workflow is hidden too where it turns up elsewhere in an answer (a
-log line, an error): a value of 8 characters or more inside any text, a
-shorter one where it is a whole value. The answers that only describe the
-catalogue, the literature, skills or this computer are read as they are
-(`TOOL_RESULTS_READ_AS_IS`). The chat's own steps and the draft the person
-applies keep the real values, and a mask the model writes back is no value:
-`add_node` and `update_node` go through `restore_masked`
-(`bionodulo/core/credentials.py`), which keeps the stored value where the
-model wrote `***` (and leaves the parameter out where there is none). A new
-value the model writes is written; the model has it only from the person.
+`secret_key` shows the name of the stored secret it refers to. Then
+`redact_value_tree` masks a credential inside a larger value: every text goes
+through `redact_error_text` (above), JSON text member by member with the name
+rule as well, a list of texts as an argument list. So
+`https://user:x@host/v1?api_key=y` reads `https://***@host/v1?***`, and a plain
+query and a checksum stay readable. The text rule also masks what only looks
+like a value (`API_KEY=$KEY`). A secret of the open workflow is hidden too
+where it turns up elsewhere in an answer (a log line, an error), also the
+password or token alone out of a masked URL, query or header (`masked_pieces`):
+a value of 8 characters or more inside any text, a shorter one where it is a
+whole value. The answers that only describe the catalogue, the literature,
+skills or this computer are read as they are (`TOOL_RESULTS_READ_AS_IS`). The
+chat's own steps and the draft the person applies keep the real values, and a
+mask the model writes back is no value: `add_node` and `update_node` go through
+`restore_masked` (`bionodulo/core/credentials.py`), which keeps the stored
+value where the model wrote `***` (and leaves the parameter out where there is
+none), where a text comes back exactly as it was read (`read_view`), and for
+each masked member of a JSON text. `update_node` refuses a text changed around
+a `***`, since the credential's place in it is not known, and changes nothing.
+It also refuses a JSON text with a masked member that was renamed or moved. In a
+list, written as a list or as JSON text, an entry that holds a `***` is known by
+an id or name no other entry has. Without one it must stand unchanged at its
+place and read like no other entry; an edit that leaves a `***` in any other
+entry is refused, so an entry never gets the credential of another one. A
+parameter that quotes a secret kept elsewhere is refused with any `***` left in
+it: the model can read two entries alike there that differ for the rules. A
+value written back exactly as it was read is always accepted.
+A new value the model writes is written; the model has it only from the person.
 
-The website's MCP server applies the same rule (its copy is
-`apps/web/lib/mcp/secret-masking.ts`, over the vendored contract lists):
-`get_workflow` and `open_bionodulo` answer a masked definition, and
-`update_workflow` and `create_workflow` read a mask in a definition the host
-writes back as "unchanged" against the stored one. The editor masks the
-context it hands an MCP host itself (`web/src/mcp/context.ts`).
+An MCP host reads a workflow by the same rules. The website's MCP server
+(`apps/web/lib/mcp/` there: `secret-masking.ts` for names, `secret-text.ts` for
+the content of a text) masks `get_workflow` and `open_bionodulo`; the MCP
+package masks its cloud `get_workflow` with an unchanged copy of
+`credentials.py` (`mcp/src/bionodulo_mcp/_vendored/`, written by
+`mcp/scripts/vendor_masking.py`, compared with its source by a test); the
+editor masks the context it hands an MCP host itself (`web/src/mcp/context.ts`,
+`web/src/utils/secretText.ts`), which also drops every query of an http
+address. The two TypeScript copies read a command more simply than the backend
+and mask more in it. `INLINE_SECRET_EXAMPLES` in the contract lists what every
+copy hides and keeps. In both servers `update_workflow` keeps the stored value
+where a value comes back as it was read, restores a masked member where it is
+certain which value it stands for, and otherwise refuses the whole update,
+naming the node and the parameter. It also refuses the marks the editor's
+context writes instead of a part of a URL (`OMITTED_URL_MARKS`), and, stricter
+than `update_node`, any masked member that was renamed. `create_workflow`
+leaves a copied mask out.
 
 ## Collaboration transports
 
@@ -1065,7 +1189,7 @@ live in two places, and the editor is built for one of them
 | What a room is | A workflow the host opened a room for (`POST /api/collab/rooms`) | A team's workflow; teammates who open it are in it |
 | How a guest gets in | The invite link, through a quick tunnel the host starts (`POST /api/collab/tunnel`) | A share link the website makes (`POST /api/collab/invites`, redeemed by `POST /api/collab/join`) |
 | Identity | A guest token of the host (`/api/auth/token`) | The website session; a guest has the session its invitation gave |
-| Room token | The sign-in token, no expiry of its own | One hour; renewed by `POST /api/collab/token` (members with their session, guests with the invitation session) |
+| Room token | The sign-in token, no expiry of its own | 15 minutes; renewed about every 10 by `POST /api/collab/token` (members with their session, guests with the invitation session, which lasts one hour) |
 | Who is in the room | `GET /api/collab/presence` (roles, other rooms) and the room's awareness | The room's awareness only |
 | Share with a named user | `POST /api/collab/share`, `GET /api/collab/shares/{id}` | Not offered |
 | Versions | `/api/collab/workflows/{id}/versions`, restore, diff | Not offered |
@@ -1091,6 +1215,8 @@ the open tab's edits to `collabRoom`. Inside the unit:
   renews the room token before it expires or when a reconnect is refused.
 - `roomDocs.ts` keeps the room documents, one per open tab whose room was
   opened, and `roomSync.ts` binds each to its tab (see "A room's first sync").
+- `roomDelivery.ts` knows which edits of this person a room on the app's
+  backend has confirmed.
 - `firstSync.ts` is the decision a first sync makes, as one function over
   facts, and the three-way merge.
 - `awarenessStore.ts` is the only reader of the room's awareness: pointers and
@@ -1130,15 +1256,18 @@ room) and a **question**. By role:
 
 | Who | Facts | Outcome |
 |---|---|---|
-| anyone | the room is empty | push (an empty tab: bind) |
 | anyone | room and tab hold the same | bind |
-| a viewer | anything else | adopt |
-| team member (cloud) | the room is a saved revision older than the tab's row | push |
+| anyone | the room is empty, and the tab is empty or the person is a viewer | bind |
+| team member (cloud) | the room is empty and stamped at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
+| anyone who may write | the room is empty, nobody else is in it | push |
+| guest | the room is empty, someone else is in it, the tab holds nothing of the guest's own | adopt |
+| anyone else | the room is empty, someone else is in it | question: put mine into the session, or take the session's (mine stays as a copy) |
+| a viewer | a room with content | adopt |
 | team member | the room is at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
-| team member | the room holds unsaved edits on an older revision, others are in it | adopt; with unsaved edits: merge |
-| team member | the same, nobody is in it | question: keep the saved version, use the session's, or keep both |
-| team member | the room has no stamp, others are in it | adopt; with unsaved edits: merge |
+| team member | the room is exactly a saved revision older than the tab's row | push (an emptied and saved tab: the question of the row below) |
+| team member | the room holds unsaved edits on an older revision, nobody is in it | question: keep the saved version, use the session's, or keep both |
 | team member | the room has no stamp, nobody is in it | push (an empty tab: adopt) |
+| team member | the room has no stamp or holds unsaved edits on an older revision, others are in it | question: put mine into the session, or take the session's (mine stays as a copy); an empty tab: adopt |
 | guest of a cloud room | the room is a saved revision, nobody is in it | push what the invitation handed over |
 | guest of a cloud room | any other room | adopt; edits typed before the sync: merge |
 | host or guest (app's backend) | the tab is empty, or still holds what it held when it last matched the room | adopt |
@@ -1146,27 +1275,65 @@ room) and a **question**. By role:
 | host | the tab was changed outside the room, nobody is in the room | push |
 | host or guest | the tab was changed outside the room, otherwise | question: put mine into the session, or take the session's (mine stays as a copy) |
 
+That someone else is in a room says that the room is in use, not that it is
+newer than a tab: a guest who reopened an old link is in an old room. So
+presence never decides which side wins, only whether a tab may be written
+into the room without a question. With others in a room, a team member's tab
+that holds work takes the room, or is merged with it, only on the word of the
+room's stamp. An empty room with someone in it is being filled by them, was
+emptied by them, or has not arrived yet, so a tab is not written into it
+either.
+
 A merge that finds an entry changed on both sides, differently, asks "keep
 mine" or "keep theirs" for those entries; everything else is combined without
 a question. A question that is closed leaves the tab unbound and the room
-untouched, and is asked again when the tab comes back on screen.
+untouched, and is asked again when the tab comes back on screen. Until it is
+bound, so also while a question waits for its answer, the tab is beside its
+room, not in it: the save queue does not count it among the people who save
+the room's content to one row (`CollabLayer`, `liveRoomId`). A save that
+reached the row before the tab was bound, from the room or from elsewhere, is
+a conflict for the tab and is not replaced by it.
 
 How "newer" is known. In a cloud room a team member writes a **stamp** into
-the room, `meta.saved = { revision, content }`, when a save of theirs is
-confirmed and the room holds exactly what was saved (`CollabLayer`): the row's
-revision and the `roomContentId` of the saved content. A room whose content
-has the stamp's id is exactly that saved revision; any other content is edits
-that were never saved. Revisions are compared as instants. The stamp is
+the room, `meta.saved = { revision, content }`, whenever a save of theirs is
+confirmed while their tab is bound to the room (`CollabLayer`): the row's
+revision and the `roomContentId` of the saved content. What a bound tab saves
+is a state of its room, so the room is that revision or that revision plus
+later edits: a room whose content has the stamp's id is exactly that saved
+revision, any other content is edits made since. Two kinds of revision stamp
+the room only while the room holds exactly the content the row holds there.
+The revision a tab already had when it bound, since the tab may have just
+taken a room that is not that revision. And a revision the save queue read
+from the row and moved the tab onto after a refused save or on leaving a
+session (`DocumentBaseline.rebased`): nothing of the tab is confirmed at it,
+it may be a save from outside the room, and the tab's own save that follows
+stamps the room once it is confirmed.
+Revisions are compared as instants. The stamp is
 ordinary room data: the Worker and the website know nothing of it, and a room
 written by an editor that sets none takes the "no stamp" rows. On the app's
 backend there are no revisions: the editor remembers, per workflow, the
 content its tab and its room last agreed on (`RoomDocs.matched`, kept in this
 browser under `bionodulo.collab.roomMatch.v1` for the person signed in), and
-not at all when the tab left the room with edits the room may never have
-received. So a tab that comes back after a reload unchanged is still the
-room's tab. Who else is in a room comes from the room's awareness in the cloud
+nothing when the tab left the room with edits the room had not confirmed. So a
+tab that comes back after a reload unchanged is still the room's tab. Who else
+is in a room comes from the room's awareness in the cloud
 (the Worker sends it before the content) and from `GET /api/collab/presence`
 on the app's backend (which sends a newcomer nobody until they move).
+
+What the room has confirmed. A socket that reads connected does not show that
+an edit arrived: a line that died without a word is noticed after up to 30
+seconds. An answer does. The app's backend handles the messages of one socket
+in order and answers a state request (sync step 1) only to the one who sent
+it, so the answer to a request sent after an edit shows that the room holds
+the edit (`roomDelivery.ts`). The editor asks 250 ms after an edit, when the
+room has synced on a connection, and every 10 seconds. An edit that was not
+confirmed when the page closed or the session ended is not forgotten: at the
+next session the tab counts as changed outside the room, and the table above
+applies. What a viewer writes is never confirmed: the backend refuses it and
+answers all the same. A cloud room sends every answer to every socket in it, so
+an answer shows nothing there; nothing in the cloud asks, since a team
+member's tab is judged by its row and a guest's by what the invitation handed
+over.
 
 Joining a room never changes a tab that holds work (`openRoomTab` in
 `web/src/collab/roomTab.ts`). The backend is asked first; a refusal changes
@@ -1204,7 +1371,13 @@ the person applied, a version of the shared workflow restored. A marked tab,
 and any tab while it is bound to a room, is not run by a queue mode until the
 person presses Run (or Run on cloud, or a sample sheet) for the whole tab;
 Run selected does not count, as it runs a part. The marks are kept in the
-browser by workflow id, so a reload keeps them. The run path refuses a run
+browser by workflow id, so a reload keeps them. The windows of a local editor
+share the list: a window takes on the marks the others store, and reads the
+list again when "Load the other window's version" or "Recently closed" brings
+in content another window stored. Run pressed in one window leaves the marks
+the others hold, and keeps the stored mark when the version it ran is not the
+one the mark speaks of. Loading the other window's version counts as opening a
+workflow, not as an edit, so "On change" does not run it. The run path refuses a run
 whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a
 desktop host could make the host's machine run a Command node by typing it.

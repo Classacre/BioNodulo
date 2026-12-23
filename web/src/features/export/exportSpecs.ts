@@ -8,8 +8,9 @@ import i18n from '../../i18n';
 import type { ObjectInfo, Workflow } from '../../types';
 import { saveToFile } from '../../utils';
 import { embedWorkflowInPngDataUrl } from '../../utils/pngMetadata';
-import { appThumbnailTheme, renderWorkflowThumbnailPng } from '../../utils/workflowThumbnail';
+import { appThumbnailTheme, renderExportPicturePng } from '../../utils/workflowPicture';
 import { zipArchive } from '../../utils/zipArchive';
+import { workflowForFile } from '../workflow/workflowFile';
 import '../../i18n/locales/en-surfaces/exportModal';
 
 export type ExportFormatId = 'image' | 'json' | 'snakemake' | 'nextflow' | 'cwl' | 'galaxy' | 'references';
@@ -25,9 +26,12 @@ export interface ExportOptions {
 
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = Object.freeze({ transparent: false, quality: 0.92, references: 'ris' });
 
-/** What the editor knows besides the workflow: the node catalogue, which names and sizes the nodes in the picture. */
+/** What a format can use besides the workflow and its options. */
 export interface ExportContext {
+  /** The node catalogue, which names and sizes the nodes in the picture. */
   objectInfo?: ObjectInfo;
+  /** Aborted when nobody waits for the content any more. */
+  signal?: AbortSignal;
 }
 
 /** What a format made of the workflow: an image (a PNG data URL) or text. */
@@ -43,6 +47,8 @@ export interface ExportSpec {
   mime(options: ExportOptions): string;
   /** The options that change what `generate` makes. */
   dependsOn: ReadonlyArray<keyof ExportOptions>;
+  /** The node catalogue changes what `generate` makes. */
+  usesCatalogue?: boolean;
   /** The whole workflow is in the file, so it can be opened again. */
   wholeWorkflow: boolean;
   generate(workflow: Workflow, options: ExportOptions, context?: ExportContext): Promise<ExportContent>;
@@ -64,11 +70,11 @@ export function exportErrorMessage(error: unknown): string {
 
 /** The text of a workflow as a JSON file: what the JSON tab shows and what Ctrl+S saves. */
 export function workflowJson(workflow: Workflow): string {
-  return JSON.stringify(workflow, null, 2);
+  return JSON.stringify(workflowForFile(workflow), null, 2);
 }
 
 async function converted(workflow: Workflow, format: string): Promise<ExportContent> {
-  const data = await apiPost<{ content?: string; workflow?: string }>('/workflow/export', { workflow, format });
+  const data = await apiPost<{ content?: string; workflow?: string }>('/workflow/export', { workflow: workflowForFile(workflow), format });
   return { kind: 'text', text: data.content || data.workflow || '' };
 }
 
@@ -99,12 +105,14 @@ export const EXPORT_SPECS: readonly ExportSpec[] = [
     extension: () => '.png',
     mime: () => 'image/png',
     dependsOn: ['transparent', 'quality'],
+    usesCatalogue: true,
     wholeWorkflow: true,
     // Drawn in the palette the editor shows, so the picture looks like the canvas.
     generate: async (workflow, options, context) => ({
       kind: 'image',
-      dataUrl: await renderWorkflowThumbnailPng(workflow, {
+      dataUrl: await renderExportPicturePng(workflow, {
         transparent: options.transparent, quality: options.quality, objectInfo: context?.objectInfo, theme: appThumbnailTheme(),
+        signal: context?.signal,
       }),
     }),
   },

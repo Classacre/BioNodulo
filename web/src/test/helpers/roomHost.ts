@@ -1,5 +1,7 @@
 import * as Y from 'yjs';
+import type { RoomDocs } from '../../collab/roomDocs';
 import type { RoomHost } from '../../collab/roomSync';
+import { roomContentId, workflowToDoc, writeRoomStamp } from '../../collab/yjsDoc';
 import type { Workflow, WorkflowNode } from '../../types';
 
 /** A tab as a test holds it: what the room's host reads and replaces. */
@@ -13,7 +15,7 @@ export function node(id: string, params: Record<string, unknown> = {}): Workflow
 
 export function workflow(id: string, name: string, nodes: WorkflowNode[], more: Partial<Workflow> = {}): Workflow {
   return {
-    id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], groups: [], outputs: {}, parameters: [],
+    id, version: '2.0', app: 'bionodulo', name, description: '', nodes, edges: [], outputs: {}, parameters: [],
     ...more,
   };
 }
@@ -32,6 +34,7 @@ export function roomHost(tab: TabRef, overrides: Partial<RoomHost> = {}): RoomHo
     countOthers: () => 0,
     savedBase: () => null,
     matched: () => undefined,
+    delivered: () => true,
     noteMatched: () => undefined,
     beforeReplace: () => undefined,
     ask: async () => null,
@@ -43,6 +46,25 @@ export function roomHost(tab: TabRef, overrides: Partial<RoomHost> = {}): RoomHo
 /** What the room's server holds, handed to a participant's document as the room's content arriving. */
 export function syncFrom(server: Y.Doc, client: Y.Doc): void {
   Y.applyUpdate(client, Y.encodeStateAsUpdate(server), 'remote');
+}
+
+/**
+ * A room document that holds this workflow, as some earlier session left it.
+ * `stamp`: the saved revision the room says it holds, of this content or of
+ * the `workflow` named.
+ */
+export function roomOf(content: Workflow, stamp?: { revision: string; workflow?: Workflow }): Y.Doc {
+  const server = new Y.Doc();
+  workflowToDoc(content, server);
+  if (stamp) writeRoomStamp(server, { revision: stamp.revision, content: roomContentId(stamp.workflow ?? content) });
+  return server;
+}
+
+/** A participant's document after the room's content has arrived in it. */
+export function arrived(server: Y.Doc): Y.Doc {
+  const doc = new Y.Doc();
+  syncFrom(server, doc);
+  return doc;
 }
 
 /** What a participant's document holds and the server does not, sent as the socket would. */
@@ -60,4 +82,15 @@ export function roomNodes(doc: Y.Doc): Array<[string, unknown]> {
 /** The nodes of a tab in the same form. */
 export function tabNodes(tab: Workflow | null): Array<[string, unknown]> {
   return (tab?.nodes ?? []).map((item): [string, unknown] => [item.id, item.params]).sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/**
+ * The room answers a state request sent now: everything written into the
+ * document of this workflow so far is known to be in the room. For a test that
+ * drives the connection itself and moves the updates by hand.
+ */
+export function roomAnswers(docs: RoomDocs, workflowId: string): void {
+  const { delivery } = docs.get(workflowId)!;
+  delivery.requested();
+  delivery.answered();
 }

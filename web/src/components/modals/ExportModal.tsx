@@ -1,5 +1,5 @@
 import '../../styles/ux/export.css';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ObjectInfo, Workflow } from '../../types';
 import {
@@ -40,6 +40,12 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
   const spec = exportSpec(format);
   const preview = useExportPreview(spec, workflow, options, { objectInfo });
   const { content, generating } = preview;
+  // Read from the picture shown, which is the file Download saves.
+  const [pictureSize, setPictureSize] = useState<{ width: number; height: number } | null>(null);
+  const showsPicture = content?.kind === 'image';
+  useEffect(() => {
+    if (!showsPicture) setPictureSize(null);
+  }, [showsPicture]);
   const error = downloadError ?? preview.error;
   const extension = spec.extension(options);
   const setOption = <K extends keyof ExportOptions>(key: K, value: ExportOptions[K]) => {
@@ -62,6 +68,8 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
   const text = content?.kind === 'text' ? content.text : null;
   const referencesEmpty = format === 'references' && text === '' && !generating;
   const canDownload = Boolean(content) && !generating && !referencesEmpty;
+  // With nothing to show but a refusal or a notice, the panel has no use for its resize grip.
+  const still = referencesEmpty || (Boolean(error) && !content);
 
   return (
     <Dialog
@@ -102,7 +110,7 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
         ))}
       </div>
 
-      <div id="export-format-panel" className="export-panel" role="tabpanel" aria-labelledby={`export-format-${format}`}>
+      <div id="export-format-panel" className={`export-panel${still ? ' export-panel-still' : ''}`} role="tabpanel" aria-labelledby={`export-format-${format}`}>
         {spec.helpKey && <p className="export-help">{t(spec.helpKey)}</p>}
 
         {format === 'image' && (
@@ -118,6 +126,7 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
             <label className="export-option">
               <span className="export-option-name">{t('exportModal.resolution')}</span>
               <input
+                id="export-resolution"
                 type="range"
                 min={0.5}
                 max={1}
@@ -127,6 +136,10 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
               />
               <span className="export-option-value">{Math.round(options.quality * 100)}%</span>
             </label>
+            {/* Here also while it is empty: a live region is announced when its text changes, not when it appears. */}
+            <output className="export-option export-option-value" htmlFor="export-resolution">
+              {showsPicture && pictureSize ? t('exportModal.pictureSize', pictureSize) : null}
+            </output>
           </div>
         )}
 
@@ -146,7 +159,9 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
           </div>
         )}
 
-        {error && <div className="export-error" role="alert">{error}</div>}
+        {error && (content
+          ? <div className="export-error" role="alert">{error}</div>
+          : <div className="export-placeholder export-placeholder-error" role="alert">{error}</div>)}
 
         {!error && !content && generating && (
           <div className="export-placeholder">
@@ -161,6 +176,7 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
             className={`export-image${options.transparent ? ' transparent' : ''}`}
             src={content.dataUrl}
             alt={t('exportModal.thumbnailAlt')}
+            onLoad={({ currentTarget }) => setPictureSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
           />
         )}
 

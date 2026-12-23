@@ -30,6 +30,9 @@ from bionodulo.workflow.graph import (
     edge_target_port,
     topological_sort,
 )
+from tests.support.asyncio_helpers import assert_loop_not_blocked
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix, posix_command
 
 
 def test_redact_tree_masks_nested_secret_values() -> None:
@@ -840,6 +843,10 @@ async def test_executor_dry_run_preview_plans_command_outputs_and_cache(tmp_path
         REQUIRED_CONDA_PACKAGES = ["coreutils"]
         SHELL = True
 
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {"required": {"message": ("STRING", {})}}
+
     class Registry:
         def get(self, node_type: str) -> type | None:
             return {"preview_command": PreviewCommandNode}.get(node_type)
@@ -872,7 +879,7 @@ async def test_executor_dry_run_preview_plans_command_outputs_and_cache(tmp_path
     assert node_plan["node_type"] == "preview_command"
     assert node_plan["inputs"]["message"] == "from-runtime"
     assert node_plan["params"]["message"] == "from-runtime"
-    assert node_plan["command"] == (
+    assert posix_command(node_plan["command"]) == posix(
         "echo from-runtime > "
         f"{tmp_path / 'runs' / 'dry-run-1' / 'preview' / 'preview_command' / 'result.out'}"
     )
@@ -1451,7 +1458,7 @@ async def test_workflow_executor_persists_artifacts_in_run_metadata(tmp_path: Pa
 
         def run(self, context, **_: Any) -> dict[str, Any]:
             output_path = context.node_dir / "result.txt"
-            output_path.write_text("persisted artifact\n", encoding="utf-8")
+            output_path.write_bytes(b"persisted artifact\n")
             return {"outputs": {"out": str(output_path)}}
 
     class Registry:
@@ -1975,7 +1982,6 @@ async def test_workflow_executor_consumes_registered_retry_node_policy(tmp_path:
             return {"outputs": {"out": f"{kwargs['input']}:ok"}}
 
     registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
     registry.register(FlakyNode)
     workflow = {
         "nodes": [
@@ -2512,7 +2518,7 @@ def test_named_env_prefix_uses_the_ready_workflow_manifest_and_locked_manta_env(
     node = {"id": "sv", "type": "manta", "_node_class": MantaNode}
 
     assert env_prefix_for_node(executor.registry, node, resolve_workflow_env(executor, workflow)) == [
-        "/opt/pixi",
+        str(Path("/opt/pixi")),
         "run",
         "--locked",
         "--manifest-path",
@@ -2548,16 +2554,11 @@ def test_cache_store_keeps_markers_with_relative_outputs(tmp_path: Path) -> None
 def test_misdeclared_async_node_does_not_stall_event_loop(tmp_path: Path) -> None:
     """A node declaring ``async def run`` with no ``await`` runs its blocking
     body off the server loop (worker thread + private loop), so concurrent
-    tasks keep ticking while the node blocks (seen live: a 467 GB s3_download
+    tasks keep running while the node blocks (seen live: a 467 GB s3_download
     pinned the engine API for hours because the body called future.result()
     inline on the event loop)."""
 
-    ticks: list[float] = []
-
-    async def _heartbeat() -> None:
-        for _ in range(6):
-            ticks.append(asyncio.get_running_loop().time())
-            await asyncio.sleep(0.05)
+    server_loops: list[asyncio.AbstractEventLoop] = []
 
     class BlockingAsyncNode:
         @classmethod
@@ -2565,27 +2566,19 @@ def test_misdeclared_async_node_does_not_stall_event_loop(tmp_path: Path) -> Non
             return {}
 
         async def run(self, context: Any = None) -> dict[str, Any]:
-            import time
-
-            time.sleep(0.6)  # blocking: must not stall the loop
+            assert_loop_not_blocked(server_loops[0])  # stands in for the blocking body
             return {"outputs": {"result": "ok"}}
 
     executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache")
 
     async def _scenario() -> None:
+        server_loops.append(asyncio.get_running_loop())
         node = {"id": "n1", "type": "blocking_async", "_node_class": BlockingAsyncNode}
-        ctx = SimpleNamespace(params={})
-        heartbeat = asyncio.create_task(_heartbeat())
-        result = await execute_node(executor, ctx, node, {})
-        await heartbeat
-        return result
+        ctx = SimpleNamespace(params={}, node_dir=tmp_path)
+        return await execute_node(executor, ctx, node, {})
 
     outcome = asyncio.run(_scenario())
     assert outcome == {"outputs": {"result": "ok"}}
-    # The heartbeat must have made progress *during* the blocking node: ticks
-    # span at least a few sleep periods rather than bunching after completion.
-    assert len(ticks) >= 4
-    assert ticks[-1] - ticks[0] >= 0.15
 
 
 def test_run_body_awaits_detection() -> None:
@@ -2812,12 +2805,6 @@ def test_only_an_own_is_changed_counts_as_an_override() -> None:
     assert overrides_is_changed(None) is False
 
 
-def _flow_foreach() -> Any:
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return registry.get("foreach")
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("isolation", ["auto", "off"])
 async def test_loop_body_nodes_follow_the_env_isolation_setting(
@@ -2843,7 +2830,7 @@ async def test_loop_body_nodes_follow_the_env_isolation_setting(
             Tool.prefixes.append(list(context.env_prefix))
             return {"outputs": {"out": value}}
 
-    registry = _Registry({"foreach": _flow_foreach(), "tool": Tool})
+    registry = _Registry({"foreach": builtin_node_class("foreach"), "tool": Tool})
     workflow = {
         "nodes": [
             {"id": "loop", "type": "foreach", "inputs": {"items": {"value": ["a", "b"]}}},

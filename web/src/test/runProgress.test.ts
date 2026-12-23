@@ -24,7 +24,7 @@ vi.mock('../api/client', async importOriginal => ({
 const store = getDefaultStore();
 
 const workflow: Workflow = {
-  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', groups: [], edges: [],
+  id: 'wf-open', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', edges: [],
   nodes: [
     { id: 'reads', type: 'input_file', position: [0, 0], params: {}, ui: { title: 'Reads' } },
     { id: 'qc', type: 'fastqc', position: [0, 0], params: {}, node_info: { id: 'fastqc', display_name: 'FastQC', category: 'QC' } as never },

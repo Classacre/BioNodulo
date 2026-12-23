@@ -11,7 +11,7 @@ function graph(): Workflow {
     nodes: ['A', 'C', 'note'].map((text, index) => ({ id: `n${index}`, type: 'string_format',
       position: [index * 400, 0], params: { template: text }, ui: { title: text } })),
     edges: [{ id: 'e1', from: { node: 'n0', output: 'text' }, to: { node: 'n1', input: 'template' } }],
-    groups: [], parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
+    parameters: [{ name: 'threshold', type: 'number', default: 1 }], outputs: {} };
 }
 
 const objectInfo = {

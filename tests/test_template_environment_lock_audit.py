@@ -215,3 +215,52 @@ def test_the_gate_has_the_same_verdict_as_the_report_without_known_failures(tmp_
     report = audit_template_environment_locks(templates, tmp_path, StubRegistry())
     assert report.ok is False
     assert gate_problems(report) == ["unknown.json has no usable environment lock"]
+
+
+def test_the_audit_reads_a_template_at_every_level_as_its_environment_plan_does(tmp_path: Path) -> None:
+    class BwaNode:
+        REQUIRED_CONDA_PACKAGES = ["bwa"]
+        REQUIRED_EXECUTABLES: list[str] = []
+        REQUIRED_R_PACKAGES: list[str] = []
+
+    class NestedRegistry:
+        @staticmethod
+        def get(node_type: str) -> type | None:
+            return {"tool": StubNode, "bwa": BwaNode}.get(node_type)
+
+    def subgraph(*nodes: dict[str, Any]) -> dict[str, Any]:
+        return {"id": "sg", "type": "subgraph", "params": {"workflow": {"nodes": list(nodes), "edges": []}}}
+
+    templates = tmp_path / "templates"
+    locks = tmp_path / "locks"
+    templates.mkdir()
+    locks.mkdir()
+    nested = {
+        "nodes": [
+            {"id": "frame", "type": "group"},
+            {"id": "why", "type": "note"},
+            {"id": "index", "type": "bwa"},
+            subgraph({"id": "frame", "type": "group"}, {"id": "sort", "type": "tool"}),
+        ],
+        "edges": [],
+    }
+    (templates / "nested.json").write_text(json.dumps(nested), encoding="utf-8")
+    unknown_inside = {"nodes": [subgraph({"id": "x", "type": "not_installed"})], "edges": []}
+    (templates / "unknown_inside.json").write_text(json.dumps(unknown_inside), encoding="utf-8")
+
+    by_template = {
+        record.template: record
+        for record in audit_template_environment_locks(templates, locks, NestedRegistry()).records
+    }
+
+    plan = WorkflowEnvironmentPlan(default_packages=("bwa", "samtools"))
+    assert by_template["nested.json"].status == "missing"
+    assert by_template["nested.json"].packages == ("bwa", "samtools")
+    assert by_template["nested.json"].environment_id == get_environment_plan_id(plan)
+    assert by_template["unknown_inside.json"].status == "invalid"
+    assert by_template["unknown_inside.json"].detail == "unknown node types: not_installed"
+
+    generate_environment_manifest(locks / get_environment_plan_id(plan), plan)
+    _write_minimal_lock(locks / get_environment_plan_id(plan) / "pixi.lock")
+    nested_record = audit_template_environment_locks(templates, locks, NestedRegistry()).records[0]
+    assert (nested_record.template, nested_record.status) == ("nested.json", "locked")

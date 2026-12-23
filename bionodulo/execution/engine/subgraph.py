@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.execution.engine.context import ExecutionContext
+from bionodulo.execution.engine.env_prefix import WorkflowEnv
 from bionodulo.execution.events import RUN_COMPLETE, RUN_START
 from bionodulo.execution.subprocess_runner import CommandCancelledError
 
@@ -25,6 +26,7 @@ async def dry_run_subgraph(
     options: dict[str, Any],
     workflow_parameters: dict[str, Any],
     fed_ports: set[str],
+    workflow_env: WorkflowEnv | None,
 ) -> dict[str, Any]:
     """Plan a subgraph node's embedded workflow for dry_run.
 
@@ -34,6 +36,8 @@ async def dry_run_subgraph(
     executables/GPU requirements are aggregated for the caller to merge
     into the workflow-level ``requirements``. *fed_ports* names the input
     ports the run would hand a value; the ``seed`` port always gets one.
+    The inner tools are planned in *workflow_env*, the environment of the
+    run around the subgraph.
     """
     empty: dict[str, Any] = {
         "nodes": [],
@@ -51,14 +55,9 @@ async def dry_run_subgraph(
 
     subgraph_id = str(node.get("id", "") or "")
     inner_seed = subgraph_seed(workflow_parameters, subgraph_id)
-    inner_options = {
-        key: value
-        for key, value in (options or {}).items()
-        if key in ("parameters", "api_secrets")
-    }
-    inner_parameters = dict(inner_options.get("parameters") or {})
-    inner_parameters["subgraph_seed"] = inner_seed
-    inner_options["parameters"] = inner_parameters
+    inner_options: dict[str, Any] = {"parameters": inner_run_parameters(inner_seed)}
+    if "api_secrets" in (options or {}):
+        inner_options["api_secrets"] = options["api_secrets"]
 
     output_ports = subgraph_ports(params.get("output_ports"))
     fed_slots: dict[str, set[str]] = {}
@@ -78,6 +77,7 @@ async def dry_run_subgraph(
         _nested=True,
         _fed_slots=fed_slots,
         _read_slots=read_slots,
+        _workflow_env=workflow_env,
     )
     if preview.get("status") == "failed":
         return {**empty, "error": str(preview.get("error", ""))}
@@ -124,6 +124,49 @@ async def dry_run_subgraph(
         "inactive_outputs": inactive_outputs,
         "error": "",
     }
+
+
+# What an inner run keeps in its own run_metadata.json for the run log, and
+# the level of its line.
+INNER_LOG_NOTES = (
+    ("bypassed", "info"),
+    ("result_steps", "info"),
+    ("ignored_run_plumbing", "warn"),
+    ("warnings", "warn"),
+)
+
+
+def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_path: str) -> None:
+    """Copy the log lines an inner run kept in its own metadata into the outer run's, under ``subgraph_notes``.
+
+    The stored run log reads only the outer run_metadata.json, so without
+    this a bypassed node, a warning or a loop's result step inside a
+    subgraph showed in the live log and was gone after a reload. Each note
+    keeps the inner node's id and the subgraph path it is in; notes of a
+    deeper subgraph come up with their own path. A subgraph run once per
+    item of a loop notes each line once.
+    """
+    if not isinstance(inner_metadata, dict):
+        return
+    found: list[dict[str, Any]] = []
+    for key, level in INNER_LOG_NOTES:
+        raw = inner_metadata.get(key)
+        for note in raw if isinstance(raw, list) else ():
+            if isinstance(note, dict) and note.get("message"):
+                found.append({
+                    "subgraph_path": child_path,
+                    "node_id": str(note.get("node_id") or ""),
+                    "level": level,
+                    "message": str(note["message"]),
+                })
+    deeper = inner_metadata.get("subgraph_notes")
+    found.extend(note for note in (deeper if isinstance(deeper, list) else ()) if isinstance(note, dict))
+    if not found:
+        return
+    noted = run_metadata.setdefault("subgraph_notes", [])
+    for note in found:
+        if note not in noted:
+            noted.append(note)
 
 
 def replan_output_paths(value: Any, run_dir_prefix: str, subgraph_id: str) -> Any:
@@ -189,6 +232,17 @@ def subgraph_seed(workflow_parameters: dict[str, Any], subgraph_node_id: str) ->
     return int(digest[:8], 16) & 0x7FFFFFFF
 
 
+def inner_run_parameters(inner_seed: int) -> dict[str, Any]:
+    """The run values a subgraph's inner workflow is given: its seed, and nothing of the level around it.
+
+    The inner workflow binds the parameters it declares itself, as validation
+    checks its ``{{name}}`` references against those and ``subgraph_seed``
+    only. The run and the dry run hand the inner level the same values, so
+    the preview of an inner step shows what the step is called with.
+    """
+    return {"subgraph_seed": inner_seed}
+
+
 async def execute_subgraph_node(
     executor: WorkflowExecutor,
     ctx: ExecutionContext,
@@ -198,10 +252,10 @@ async def execute_subgraph_node(
     """Execute a subgraph node's embedded workflow inside the same run.
 
     The inner execution reuses this executor (same run_id, cache,
-    cancel_event) with a recursion context: its artifacts root at the
-    subgraph node's own directory, its events are tagged with the nested
-    ``subgraph_path``, and the parent's resolved port inputs are mapped
-    onto the inner nodes via ``input_overrides``.
+    cancel_event, environment) with a recursion context: its artifacts
+    root at the subgraph node's own directory, its events are tagged with
+    the nested ``subgraph_path``, and the parent's resolved port inputs are
+    mapped onto the inner nodes via ``input_overrides``.
     """
     raw_params = node.get("params")
     params = raw_params if isinstance(raw_params, dict) else {}
@@ -255,7 +309,7 @@ async def execute_subgraph_node(
         force=bool(parent_options.get("force", False)),
         options={
             "api_secrets": dict(ctx.api_secrets),
-            "parameters": {"subgraph_seed": inner_seed},
+            "parameters": inner_run_parameters(inner_seed),
             "stop_on_error": bool(parent_options.get("stop_on_error", True)),
             "embed_provenance": bool(parent_options.get("embed_provenance", True)),
         },
@@ -265,8 +319,10 @@ async def execute_subgraph_node(
         _run_dir=ctx.node_dir,
         _subgraph_path=child_path,
         _scoped_prefix=f"{ctx.scoped_id}/",
+        _workflow_env=ctx.workflow_env,
     )
 
+    keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path)
     inner_status = str(inner_result.get("status", ""))
     if inner_status == "cancelled":
         ctx.cancel_event.set()

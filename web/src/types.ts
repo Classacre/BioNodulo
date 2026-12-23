@@ -137,18 +137,6 @@ export type WorkflowNode = Omit<Held<WorkflowNodeDocument>, 'params' | 'ui'> & {
 
 export type WorkflowEdge = Held<WorkflowEdgeDocument>;
 
-// A type, not an interface: a saved document holds its frames as plain objects.
-export type WorkflowGroup = {
-  id: string;
-  name: string;
-  position: [number, number];
-  width: number;
-  height: number;
-  color: string;
-  collapsed: boolean;
-  selected?: boolean;
-};
-
 export type WorkflowParameter = Held<WorkflowParameterDocument>;
 
 /** A workflow as a tab holds it: the contract's document with the fields every tab is given filled in. */
@@ -157,7 +145,6 @@ export type Workflow = Omit<Held<WorkflowDocument>, 'nodes' | 'edges' | 'groups'
   & {
     nodes: WorkflowNode[];
     edges: WorkflowEdge[];
-    groups: WorkflowGroup[];
     parameters?: WorkflowParameter[];
     /**
      * Collaboration comments, stored flat (threads via parent_id). Persisted with
@@ -198,6 +185,8 @@ export interface NodeStatus {
   inactive_outputs?: string[];
   /** Why a bypassed node passed nothing on. */
   why_nothing_passed?: string;
+  /** A subgraph node: the step inside it that failed last, with the subgraph nodes that hold it, outermost first. */
+  failed_inside?: { node_id: string; path: string[] };
 }
 
 /** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */

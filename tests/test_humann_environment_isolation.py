@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from bionodulo.environments.manifest import workflow_to_environment_plan
 from bionodulo.nodes.builtin.humann_family.humann import HUMAnNNode
+from tests.support.builtin_registry import shared_builtin_registry
 
 
 def _plan(node_types: list[str]):
@@ -19,11 +20,7 @@ def _plan(node_types: list[str]):
             {"id": f"{node_type}_001", "type": node_type} for node_type in node_types
         ]
     }
-    from bionodulo.nodes.registry import NodeRegistry
-
-    registry = NodeRegistry()
-    registry.load_builtin_nodes()
-    return workflow_to_environment_plan(workflow, registry)
+    return workflow_to_environment_plan(workflow, shared_builtin_registry())
 
 
 def test_humann_declares_an_isolated_pixi_environment() -> None:

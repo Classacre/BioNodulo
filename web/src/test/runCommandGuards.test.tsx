@@ -122,7 +122,7 @@ describe('Run selected', () => {
 
 describe('a workflow with nothing in it', () => {
   const workflowOf = (types: string[]) => ({
-    id: 'wf', version: '1', app: 'bionodulo', name: 'Empty', description: '', edges: [], groups: [], outputs: [],
+    id: 'wf', version: '1', app: 'bionodulo', name: 'Empty', description: '', edges: [], outputs: [],
     nodes: types.map((type, index) => ({ id: `n${index}`, type, position: [0, 0] as [number, number], params: {} })),
   });
 

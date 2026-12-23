@@ -17,7 +17,6 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from bionodulo.api.rate_limits import limiter
 
 TUNNEL_HOST = "quiet-river.trycloudflare.com"
 TUNNEL_URL = f"https://{TUNNEL_HOST}"
@@ -53,9 +52,6 @@ def app_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tupl
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path / "workspace"))
     monkeypatch.setenv("BIONODULO_JWT_SECRET", "test-secret-for-tunnel-guest-identity-32b")
     monkeypatch.setattr(auth, "_JWT_SECRET_CACHE", None)
-    # Token minting is limited per client address for the whole process; these
-    # tests mint many tokens, so they must not spend the budget of later tests.
-    limiter.reset()
     app = server.create_app()
     with TestClient(app) as client:
         app.state.settings_manager.set("bionodulo.collab.enabled", True)
@@ -64,7 +60,6 @@ def app_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tupl
         app.state.collab_public_url = TUNNEL_URL
         app.state.collab_tunnel_url = TUNNEL_URL
         yield app, client
-    limiter.reset()
 
 
 def _token(client: TestClient, name: str, headers: dict[str, str] | None = None, invite: str | None = None) -> tuple[str, str]:
@@ -277,3 +272,17 @@ def test_a_session_is_ended_only_by_who_may_share_the_room(app_client: tuple[Any
     guest_token, _guest_id = _token(client, "Guest", TUNNEL, invite)
     assert _join(client, _bearer(guest_token, TUNNEL), "wf-mine", invite).status_code == 200
     assert client.post("/api/collab/rooms/end", headers=stranger, json={"workflow_ids": ["bad id!"]}).status_code == 400
+
+
+def test_a_bad_room_id_ends_none_of_the_rooms_named_with_it(app_client: tuple[Any, TestClient]) -> None:
+    _app, client = app_client
+    host_token, _host_id = _token(client, "Host")
+    host = _bearer(host_token)
+    invite = _room(client, host, "wf-kept")
+
+    refused = client.post("/api/collab/rooms/end", headers=host, json={"workflow_ids": ["wf-kept", "bad id!"]})
+
+    assert refused.status_code == 400
+    # The valid room named first was not ended: its link still lets a guest in.
+    guest_token, _guest_id = _token(client, "Guest", TUNNEL, invite)
+    assert _join(client, _bearer(guest_token, TUNNEL), "wf-kept", invite).status_code == 200

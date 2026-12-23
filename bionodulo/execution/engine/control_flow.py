@@ -40,6 +40,7 @@ from bionodulo.execution.errors import (
     NodeCancelledError,
 )
 from bionodulo.execution.events import NODE_ERROR, SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
+from bionodulo.workflow.control_flow import is_parallel_for
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
 from bionodulo.workflow.ui_nodes import (
     node_flag,
@@ -93,7 +94,7 @@ def body_of(state: RunState, control_id: str, node_ids: set[str], branch: str | 
         edge_map = loop_body_edge_map(node_ids, plan.edges)
     else:
         edge_map = try_catch_branch_edge_map(control_id, branch, node_ids, plan.edges)
-    order = body_order(nodes, plan.edges)
+    order = body_order(nodes, plan.edges, plan.owner_of)
     returns: dict[str, list[dict[str, Any]]] = {}
     for edge in plan.edges:
         if edge_target(edge) == control_id and edge_source(edge) in nodes:
@@ -112,7 +113,7 @@ def body_of(state: RunState, control_id: str, node_ids: set[str], branch: str | 
             resume=None,
         ),
         returns=returns,
-        sinks=body_sinks(order, plan.edges),
+        sinks=body_sinks(order, plan.edges, plan.owner_of),
     )
 
 
@@ -186,6 +187,11 @@ class BodyRunner:
         works in a folder of its own under *folder*, and its events are
         named behind *segment* and carry *tags*. The nodes always run: a
         result cached for one pass is not replayed for another.
+
+        *hidden* is what the pass hands the nodes that declare it (a loop's
+        state and pass number). A region opened without it keeps what the
+        level around it hands on, so a try or catch branch inside a loop
+        pass still sees that pass's state.
         """
         state, body = self.state, self.body
         scope, prefix = self.scope, f"{self.ctx.scoped_id}@{segment}/"
@@ -218,7 +224,7 @@ class BodyRunner:
             scope=scope,
             scoped_prefix=prefix,
             event_tags=tags,
-            hidden_inputs=hidden or {},
+            hidden_inputs=state.hidden_inputs if hidden is None else hidden,
             node_records={},
         )
 
@@ -555,9 +561,7 @@ def is_while_loop_node(node: dict[str, Any]) -> bool:
 
 
 def is_parallel_for_node(node: dict[str, Any]) -> bool:
-    node_class = attached_node_class(node)
-    node_id = str(getattr(node_class, "NODE_ID", "") or node.get("type", ""))
-    return node_id == "parallel_for" or node_id.endswith("/parallel_for")
+    return is_parallel_for(attached_node_class(node), node.get("type", ""))
 
 
 async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any]:

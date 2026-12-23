@@ -24,7 +24,7 @@ const objectInfo: ObjectInfo = {
 
 function flow(edges: Workflow['edges'] = [], params: Record<string, unknown> = {}): Workflow {
   return {
-    id: 'wf-issues', version: '2.0', app: 'bionodulo', name: 'QC', description: '', groups: [], outputs: {},
+    id: 'wf-issues', version: '2.0', app: 'bionodulo', name: 'QC', description: '', outputs: {},
     nodes: [
       { id: 'src', type: 'reader', position: [0, 0], params: {} },
       { id: 'trim', type: 'fastp', position: [300, 0], params, ui: { title: 'Trim' } },

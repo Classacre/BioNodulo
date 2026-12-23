@@ -23,9 +23,10 @@ export function foldStatusIsland(): boolean {
 
 /**
  * The island's state machine. It rests as the pill (min); news peeks (a new
- * AI build stage, a new toast, a toast that changed kind) and folds back after
- * a quiet spell, except a toast that stays until dismissed; only the user opens
- * the full panel, and once they have chosen a state, events no longer move it.
+ * AI build stage, a new toast, a toast that changed kind or was shown again)
+ * and folds back after a quiet spell, except a toast that stays until
+ * dismissed; only the user opens the full panel, and once they have chosen a
+ * state, events no longer move it.
  */
 export function useIslandMode(
   notifications: NotificationRecord[],
@@ -72,18 +73,21 @@ export function useIslandMode(
 
   // New toasts peek too, and so does a toast updated in place into another
   // kind (a run that was in progress and has now failed), also when that
-  // change brought it to the front past newer toasts. The newest toast is
-  // first in the list; one that only became first because the toast in front
-  // of it went away is not news.
-  const lastTonesRef = useRef<Map<string, string>>(new Map());
+  // change brought it to the front past newer toasts, and a toast shown again
+  // under its id (a second refused link): showing sets a new createdAt, an
+  // update in place (progress, a new message) keeps it and stays quiet. The
+  // newest toast is first in the list; one that only became first because the
+  // toast in front of it went away is not news.
+  const lastSeenRef = useRef<Map<string, { tone: string; createdAt: number }>>(new Map());
   useEffect(() => {
-    const previousTones = lastTonesRef.current;
+    const previous = lastSeenRef.current;
     const newest = notifications[0];
-    const fresh = notifications.some((n) => !previousTones.has(n.id));
-    const newestTone = newest ? previousTones.get(newest.id) : undefined;
-    const changedKind = Boolean(newest && newestTone !== undefined && newestTone !== newest.tone);
-    lastTonesRef.current = new Map(notifications.map((n) => [n.id, n.tone]));
-    if (!newest || !(fresh || changedKind) || userPinnedRef.current || doiActive) return; // AI activity wins the peek slot
+    const fresh = notifications.some((n) => !previous.has(n.id));
+    const seen = newest ? previous.get(newest.id) : undefined;
+    const changedKind = Boolean(newest && seen && seen.tone !== newest.tone);
+    const repushed = Boolean(newest && seen && seen.createdAt !== newest.createdAt);
+    lastSeenRef.current = new Map(notifications.map((n) => [n.id, { tone: n.tone, createdAt: n.createdAt }]));
+    if (!newest || !(fresh || changedKind || repushed) || userPinnedRef.current || doiActive) return; // AI activity wins the peek slot
     setMode((m) => (m === 'min' ? 'peek' : m));
     if (newest.expiresAt === null) {
       if (quietTimerRef.current !== null) window.clearTimeout(quietTimerRef.current);

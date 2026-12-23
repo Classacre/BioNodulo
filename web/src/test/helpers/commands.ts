@@ -19,7 +19,6 @@ const TEST_WORKFLOW: Workflow = {
   description: '',
   nodes: [{ id: 'step', type: 'string_primitive', position: [0, 0], params: {} }],
   edges: [],
-  groups: [],
   outputs: [],
 };
 

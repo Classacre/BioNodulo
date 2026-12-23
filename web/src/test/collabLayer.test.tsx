@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,10 +13,12 @@ import { workflowDocuments } from '../features/workflow/documents';
 import { workflowSaveKey } from '../features/workflow/openWorkflow';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
-  collabConnectionAtom, collabRequestsAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, dismissCollab,
+  collabConnectionAtom, collabRequestsAtom, collabRoom, collabRoomIdAtom, collabSessionAtom, collabUnansweredAtom, dismissCollab,
   IDLE_COLLAB_SESSION,
 } from '../state/collabSession';
+import { getDialogSnapshot, resolveDialog } from '../state/dialogs';
 import type { Workflow, WorkflowNode } from '../types';
+import { roomAnswers } from './helpers/roomHost';
 import '../i18n';
 
 // The room's connection, driven by the test: what useCollab reports.
@@ -74,7 +76,7 @@ function node(id: string): WorkflowNode {
 /** The shell around the unit: one open tab, the save queue's switch, the canvas. */
 function shell(nodes: WorkflowNode[] = [node('a')]) {
   const tab: { current: Workflow } = {
-    current: { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Shared', description: '', nodes, edges: [], groups: [], outputs: {} },
+    current: { id: 'wf', version: '2.0', app: 'bionodulo', name: 'Shared', description: '', nodes, edges: [], outputs: {} },
   };
   const props: CollabLayerProps = {
     workflowId: 'wf',
@@ -160,7 +162,7 @@ describe('the room of the open tab', () => {
     expect(store.get(collabRoomIdAtom)).toBeNull();
   });
 
-  it('counts an edit written into a room whose tab comes back on screen as unsent until its connection is back', () => {
+  it('counts an edit written into a room whose tab comes back on screen as unsent until the room has confirmed it', () => {
     const { tab, props } = shell();
     const other: Workflow = { ...tab.current, id: 'other', name: 'Other', nodes: [node('o')] };
     const tabs = () => ({ workflows: [tab.current, other], activeIndex: 0, unsaved: new Set<string>() });
@@ -170,6 +172,9 @@ describe('the room of the open tab', () => {
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
     const docs = connection.docs as RoomDocs;
     expect(docs.get('wf')?.sync?.bound).toBe(true);
+    roomAnswers(docs, 'wf');
+    act(() => docs.rememberAll());
+    expect(docs.matchedContent('wf')).toBeDefined();
 
     // Another tab on screen: its room connects, and the first tab is renamed from the tab strip meanwhile.
     view.rerender(<CollabLayer {...props} getTabs={tabs} openWorkflowIds={bothIds} workflowId="other" workflowName="Other" />);
@@ -183,8 +188,11 @@ describe('the room of the open tab', () => {
     act(() => docs.rememberAll());
     expect(docs.matchedContent('wf')).toBeUndefined();
 
-    // Its own connection is back: from then on the two agree.
+    // Its own connection is back. That alone says nothing about the rename; the room's answer does.
     act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    act(() => docs.rememberAll());
+    expect(docs.matchedContent('wf')).toBeUndefined();
+    roomAnswers(docs, 'wf');
     act(() => docs.rememberAll());
     expect(docs.matchedContent('wf')).toBeDefined();
   });
@@ -302,10 +310,88 @@ describe('what the save queue is told about a live cloud room', () => {
     act(() => store.set(collabSessionAtom, IDLE_COLLAB_SESSION));
     expect(told(props)).toBeNull();
 
+    // The next session opens the room with a document of its own, and names it once the tab is bound to that.
     act(() => store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active' }));
+    expect(told(props)).toBeNull();
+    const next = workflowToDoc(props.getTabs().workflows[0], new Y.Doc());
+    act(() => report({ room: { doc: next, workflowId: 'wf' } }));
     expect(told(props)).toBe('wf');
     view.unmount();
     expect(told(props)).toBeNull();
+  });
+
+  it('does not name a workflow that comes back on screen before its own room is connected', () => {
+    const { props } = shell();
+    const both = ['wf', 'other'].join('\n');
+    const doc = workflowToDoc(props.getTabs().workflows[0], new Y.Doc());
+    const awareness = new Awareness(doc);
+    detachAwareness = attachAwareness(awareness, { ...signedIn, sessionId: 'session-me' });
+    act(() => { peer(awareness); });
+    const view = render(<CollabLayer {...props} openWorkflowIds={both} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    expect(told(props)).toBe('wf');
+    // Another tab comes on screen.
+    const room = (connection.state as CollabRoomState).room;
+    connection.state = { ...(connection.state as CollabRoomState), room: null };
+    view.rerender(<CollabLayer {...props} openWorkflowIds={both} workflowId="other" workflowName="Other" />);
+    expect(told(props)).toBeNull();
+
+    // Back again: useCollab still reports the connection of the room before, with no room of this workflow's yet.
+    vi.mocked(props.setSharedWorkflow).mockClear();
+    view.rerender(<CollabLayer {...props} openWorkflowIds={both} />);
+    expect((connection.docs as RoomDocs).get('wf')?.sync?.bound).toBe(true);
+    expect(vi.mocked(props.setSharedWorkflow).mock.calls.every(([id]) => id === null)).toBe(true);
+    act(() => report({ room }));
+    expect(told(props)).toBe('wf');
+  });
+
+  it('names nothing before the tab is bound to the room, however long the room\'s content takes', () => {
+    const { props } = shell();
+    const doc = new Y.Doc();
+    const awareness = new Awareness(doc);
+    detachAwareness = attachAwareness(awareness, { ...signedIn, sessionId: 'session-me' });
+    act(() => { peer(awareness); });
+    render(<CollabLayer {...props} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true }));
+    expect(collabRoom.current?.othersPresent()).toBe(true);
+    expect(told(props)).toBeNull();
+
+    // The room holds what the tab holds.
+    workflowToDoc(props.getTabs().workflows[0], doc);
+    act(() => report({ synced: true }));
+    expect(told(props)).toBe('wf');
+  });
+
+  it('names nothing while the tab\'s first sync waits for an answer, also once the person put the question off, and the workflow once it is answered', async () => {
+    const { tab, props } = shell();
+    workflowDocuments.markSaved('wf', workflowSaveKey(tab.current), '2026-11-27T09:00:00.000Z');
+    // A room without a stamp that holds something else, and someone in it: the person is asked.
+    const doc = new Y.Doc();
+    workflowToDoc({ ...tab.current, nodes: [node('older')] }, doc);
+    const awareness = new Awareness(doc);
+    detachAwareness = attachAwareness(awareness, { ...signedIn, sessionId: 'session-me' });
+    act(() => { peer(awareness); });
+    render(<CollabLayer {...props} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    // Until the answer the tab is beside the room: it never was in it, so
+    // what is saved from the room is not the tab's, before the question or after.
+    expect(store.get(collabUnansweredAtom)).toEqual(['wf']);
+    expect(vi.mocked(props.setSharedWorkflow).mock.calls.map(([id]) => id)).not.toContain('wf');
+
+    // Closed without an answer: the tab goes on beside the room.
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, null); });
+    expect(store.get(collabUnansweredAtom)).toEqual(['wf']);
+    expect(told(props)).toBeNull();
+    expect([...doc.getMap('nodes').keys()]).toEqual(['older']);
+
+    act(() => collabRoom.current?.askAgain());
+    await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+    await act(async () => { resolveDialog(getDialogSnapshot()[0].id, 'mine'); });
+    expect(store.get(collabUnansweredAtom)).toEqual([]);
+    expect(told(props)).toBe('wf');
+    expect([...doc.getMap('nodes').keys()]).toEqual(['a']);
+    workflowDocuments.reset();
   });
 
   it('never names a room of the app\'s own backend, whose tabs are not cloud rows', () => {

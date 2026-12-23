@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.workflow.workflow_file import workflow_for_file
+
 
 def export_workflow(
     workflow: dict[str, Any],
@@ -34,6 +36,8 @@ def export_workflow(
         RuntimeError: If the requested converter module is unavailable.
     """
     fmt = fmt.lower()
+    # The JSON file, and the workflow each converter embeds for its round trip.
+    workflow = workflow_for_file(workflow)
 
     if fmt == "json":
         import json as _json

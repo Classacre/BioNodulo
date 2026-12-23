@@ -1,8 +1,9 @@
 import type * as Y from 'yjs';
 import type { WorkflowRow } from '@bionodulo/contract';
 import { rowToWorkflow } from '../api/website';
+import { withoutParent } from '../components/canvas/model/groups';
 import type { WorkflowDocuments } from '../features/workflow/documents';
-import { workflowSaveKey } from '../features/workflow/openWorkflow';
+import { stableJson, workflowSaveKey } from '../features/workflow/openWorkflow';
 import { logError } from '../state/logging';
 import type { Workflow, WorkflowNode } from '../types';
 import { createRemoteFillFit } from '../utils/cameraPolicy';
@@ -11,8 +12,8 @@ import {
   decideFirstSync, mergeRoomContent, type FirstSyncFacts, type RoomAnswer, type RoomQuestion, type RoomRole,
 } from './firstSync';
 import {
-  docContentId, docToWorkflow, isRoomEmpty, readRoomStamp, roomContentId, roomWorkflowName, workflowToDoc,
-  type RoomContent,
+  docContentId, docToWorkflow, isRoomEmpty, moveLegacyGroupsIntoNodes, readRoomStamp, roomContentId, roomWorkflowName,
+  workflowToDoc, type RoomContent,
 } from './yjsDoc';
 
 /** The tab a room is bound to, and what is known about the two. */
@@ -44,6 +45,8 @@ export interface RoomHost {
   savedBase: () => { content: RoomContent; revision: string | undefined; dirty: boolean } | null;
   /** roomContentId of the tab when it last held what this room held, if this editor remembers. */
   matched: () => string | undefined;
+  /** Whether the room is known to hold everything this person wrote into its document. */
+  delivered: () => boolean;
   /**
    * The tab leaves the room holding this content (roomContentId), or null
    * when it holds edits the room may never have got.
@@ -52,7 +55,11 @@ export interface RoomHost {
   /** The tab's content is about to be replaced: what it holds becomes an undo step. */
   beforeReplace: () => void;
   ask: (question: RoomQuestion) => Promise<RoomAnswer>;
-  /** A question was closed without an answer (true), or no question waits any more (false). */
+  /**
+   * A question waits for an answer (true): from the moment it is asked, and
+   * on after it was closed without one. Or none waits any more (false). While
+   * one waits the tab goes on beside the room, not in it.
+   */
   onUnanswered?: (waiting: boolean) => void;
   /** Opens this content as a workflow of its own, in a tab that does not come on screen. */
   keepCopy: (workflow: Workflow, of: 'mine' | 'session') => void;
@@ -81,9 +88,9 @@ export function rowBase(documents: WorkflowDocuments, id: string, tab: Workflow 
   };
 }
 
-/** Whether a tab holds nothing a room could hold: no nodes, links, frames, comments or parameters. */
+/** Whether a tab holds nothing a room could hold: no nodes (frames are nodes), links, comments or parameters. */
 export function isBlank(workflow: Workflow): boolean {
-  return workflow.nodes.length === 0 && workflow.edges.length === 0 && workflow.groups.length === 0
+  return workflow.nodes.length === 0 && workflow.edges.length === 0
     && !workflow.comments?.length && !workflow.parameters?.length;
 }
 
@@ -106,8 +113,6 @@ export class RoomSync {
   // The tab as it was when the room was opened: what it held before any edit
   // made while waiting for the room.
   private startTab: Workflow | null = null;
-  private connected = false;
-  private unsent = false;
 
   constructor(
     readonly doc: Y.Doc,
@@ -144,28 +149,18 @@ export class RoomSync {
     const tab = this.host.getWorkflow();
     if (!tab || roomContentId(tab) === docContentId(this.doc, tab)) return;
     workflowToDoc(tab, this.doc);
-    this.noteLocalEdit();
-  }
-
-  /** Whether the room's socket is open. Edits handed over while it is not are in the document only. */
-  noteConnection(connected: boolean): void {
-    this.connected = connected;
-    if (connected) this.unsent = false;
-  }
-
-  /** An edit of this person went into the document. */
-  noteLocalEdit(): void {
-    if (!this.connected) this.unsent = true;
   }
 
   /**
    * Notes what the tab and the room agree on now, for the next time they
    * meet: when the document is dropped, and when the page goes away. Nothing
-   * is agreed while the document holds edits the room may never have got.
+   * is agreed while the document holds edits the room has not confirmed: on a
+   * line that died unnoticed they are in this document only.
    */
   remember(): void {
     if (this.state !== 'bound') return;
-    this.host.noteMatched(this.unsent ? null : docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }));
+    const agreed = this.host.delivered();
+    this.host.noteMatched(agreed ? docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }) : null);
   }
 
   stop(): void {
@@ -263,9 +258,14 @@ export class RoomSync {
   private async ask(question: RoomQuestion): Promise<RoomAnswer> {
     this.state = 'asking';
     this.questionOpen = true;
+    // Said when the question opens, not when it is closed: from here on the
+    // tab waits for an answer, and the badge and the tab strip show it.
+    this.host.onUnanswered?.(true);
     try {
       const answer = await this.host.ask(question);
-      this.host.onUnanswered?.(!answer);
+      // Not once this room was left: stop() said that nothing waits, and by
+      // now the tab may be in the room again with a document of its own.
+      if (!this.stopped) this.host.onUnanswered?.(!answer);
       return answer;
     } finally {
       this.questionOpen = false;
@@ -300,7 +300,6 @@ export class RoomSync {
       name: roomWorkflowName(this.doc) ?? tab.name,
       nodes,
       edges: remote.edges,
-      groups: remote.groups,
       // No parameters in the room means nobody has said, not none.
       parameters: remote.parameters ?? tab.parameters,
       comments: remote.comments,
@@ -313,8 +312,11 @@ export class RoomSync {
   }
 
   private adopt(tab: Workflow): void {
+    // An empty room is taken as it is, without a write: whoever fills it
+    // names it, and a name written here would meet theirs as a concurrent write.
+    const filled = !isRoomEmpty(this.doc);
     this.replaceTab(tab, this.roomContent(tab));
-    this.bind();
+    this.bind(filled);
   }
 
   private async merge(tab: Workflow): Promise<void> {
@@ -343,19 +345,19 @@ export class RoomSync {
     this.host.applyRemote(() => content);
   }
 
-  private bind(): void {
+  /** `completeRoom`: a room without a name or parameters gets the tab's. */
+  private bind(completeRoom = true): void {
     const { doc, host } = this;
     const tabOf = () => host.getWorkflow();
     const bridge = new WorkflowYjsBridge(doc, {
       onNodesChange: update => host.applyRemote(tab => ({ nodes: update(tab.nodes) })),
       onEdgesChange: update => host.applyRemote(tab => ({ edges: update(tab.edges) })),
-      onGroupsChange: update => host.applyRemote(tab => ({ groups: update(tab.groups) })),
       onCommentsChange: update => host.applyRemote(tab => ({ comments: update(tab.comments ?? []) })),
       onNameChange: name => host.applyRemote(() => ({ name })),
       onParametersChange: parameters => host.applyRemote(() => ({ parameters })),
+      onLegacyGroups: () => this.takeLegacyGroups(),
       getNodes: () => tabOf()?.nodes ?? [],
       getEdges: () => tabOf()?.edges ?? [],
-      getGroups: () => tabOf()?.groups ?? [],
       getComments: () => tabOf()?.comments ?? [],
       getParameters: () => tabOf()?.parameters,
     });
@@ -364,12 +366,66 @@ export class RoomSync {
     this.state = 'bound';
     this.startTab = null;
     const tab = tabOf();
-    if (tab && host.canWrite()) {
+    if (tab && completeRoom && host.canWrite()) {
       // A room that never held a name or parameters gets the tab's. Only then:
       // the tab as last rendered may not show yet what it has just taken.
       if (!roomWorkflowName(doc)) bridge.onNameChanged(tab.name);
       if (!doc.getMap('meta').has('parameters')) bridge.onParametersChanged(tab.parameters);
     }
+    this.takeLegacyGroups();
     host.onBound?.();
+  }
+
+  /**
+   * Groups an older editor keeps in the room become frames among its nodes:
+   * whoever may write the room moves them there, and every bound tab takes
+   * the frames from the nodes map. A viewer, who may not, draws them as
+   * frames in its own tab until someone who may does, and those frames follow
+   * their groups: a group the older editor renames, recolours, moves or
+   * resizes is drawn as it is now, with the nodes that lie on it now.
+   */
+  private takeLegacyGroups(): void {
+    if (this.state !== 'bound') return;
+    if (this.host.canWrite()) {
+      moveLegacyGroupsIntoNodes(this.doc);
+      return;
+    }
+    const read = docToWorkflow(this.doc).nodes;
+    // The frames that stand for groups are the ones the room's nodes do not hold.
+    const stored = this.doc.getMap('nodes');
+    const frames = new Map(read.filter(node => node.type === 'group' && !stored.has(node.id)).map(frame => [frame.id, frame]));
+    if (frames.size === 0) return;
+    const parentOf = new Map(read.map(node => [node.id, node.parentId]));
+    const look = (frame: WorkflowNode) => stableJson([frame.position, frame.ui]);
+    /** The tab's nodes with those frames as they are now, or null when it shows them so already. */
+    const drawn = (tab: Workflow): WorkflowNode[] | null => {
+      const own = new Set(tab.nodes.map(node => node.id));
+      const added = [...frames.values()].filter(frame => !own.has(frame.id));
+      let changed = added.length > 0;
+      const nodes = tab.nodes.map(node => {
+        const frame = frames.get(node.id);
+        if (frame) {
+          if (node.type !== 'group' || look(node) === look(frame)) return node;
+          changed = true;
+          return frame;
+        }
+        // Which of those frames a node lies on follows the room too; a frame
+        // among the room's nodes keeps the nodes the room says it has.
+        if (node.parentId && !frames.has(node.parentId)) return node;
+        const parentId = parentOf.get(node.id);
+        const on = parentId && frames.has(parentId) ? parentId : undefined;
+        if (on === node.parentId) return node;
+        changed = true;
+        return on ? { ...node, parentId: on } : withoutParent(node);
+      });
+      // Frames first: a parent comes before its children.
+      return changed ? [...added, ...nodes] : null;
+    };
+    const shown = this.host.getWorkflow();
+    if (!shown || !drawn(shown)) return;
+    this.host.applyRemote(tab => {
+      const nodes = drawn(tab);
+      return nodes ? { nodes } : {};
+    });
   }
 }

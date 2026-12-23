@@ -148,6 +148,8 @@ test.describe('Issues', () => {
     await expect(issuesRail(page).locator('.rail-badge')).toHaveText('1');
     await expect(issuesRail(page).locator('.rail-badge')).toHaveAttribute('data-tone', 'danger');
     await expect(runButton(page).locator('.run-blocked-mark')).toHaveText('1');
+    // The count alone: the warning colour is its ring, not an icon beside it.
+    await expect(runButton(page).locator('.run-blocked-mark svg')).toHaveCount(0);
     await expect(runButton(page)).toHaveAccessibleName(/1 issue blocks this run/);
 
     await runButton(page).click();
@@ -374,7 +376,8 @@ test.describe('Issues', () => {
     await page.getByRole('button', { name: 'Run options' }).click();
     await page.getByRole('menuitem', { name: /Run selected/ }).click();
     await expect.poll(() => posted.count).toBe(1);
-    expect(checked.at(-1)).toEqual([ids.dbg]);
+    // The check of the whole workflow two seconds after it was opened can come later than this one.
+    expect(checked).toContainEqual([ids.dbg]);
     await expect(page.locator('.island')).not.toContainText('Validation failed');
   });
 

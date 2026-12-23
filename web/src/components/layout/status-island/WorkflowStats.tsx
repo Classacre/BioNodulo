@@ -34,9 +34,7 @@ function summarise(workflow: Workflow, path: string[], t: TFunction, categoryFal
   }
   const nodes = level?.nodes ?? workflow.nodes ?? [];
   const edges = level?.edges ?? workflow.edges ?? [];
-  // Frames are nodes of type group; a workflow of an older build may still list groups of its own.
-  const frames = nodes.filter(n => n.type === 'group').length;
-  const groups = (level ? 0 : (workflow.groups || []).length) + frames;
+  const groups = nodes.filter(n => n.type === 'group').length;
   const byCategory = new Map<string, number>();
   for (const node of nodes) {
     if (!isCountedNode(node)) continue;

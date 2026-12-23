@@ -44,7 +44,7 @@ import { useWorkflow } from './hooks/workflow/useWorkflow';
 import { useSettingsReady } from './settings/store';
 import { authUserAtom } from './state/appAtoms';
 import { collabRoom, collabRoomIdAtom, useCollabBackendSwitch } from './state/collabSession';
-import { setLogs } from './state/logs';
+import { setLogs, storedLogRunsAtom } from './state/logs';
 import { usePublishOpenTab } from './state/openTab';
 import { resumeCheckpointAtom } from './state/runAtoms';
 import type { Workflow } from './types';
@@ -105,6 +105,7 @@ export default function App() {
   const cloudLogsKey = editorMode && member ? cloudLogStorageKey(member.userId, member.teamId) : null;
   const clearLogs = useCallback(() => {
     setLogs([]);
+    getDefaultStore().set(storedLogRunsAtom, []);
     if (cloudLogsKey) { try { localStorage.removeItem(cloudLogsKey); } catch { /* storage blocked */ } }
   }, [cloudLogsKey]);
   useCloudCredits({ eligible: editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl)), teamId: cloudConfig?.team?.id ?? null });

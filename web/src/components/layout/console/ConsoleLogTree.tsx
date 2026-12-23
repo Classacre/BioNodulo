@@ -1,9 +1,10 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { TFunction } from 'i18next';
 import i18n from '../../../i18n';
 import Icon from '../../ui/Icon';
 import { copyText } from '../../../features/runs/runDetail';
-import type { LogIndex, NodeLogGroup, RunLogGroup } from '../../../state/logs';
+import { loadRunLog, type StoredLogState } from '../../../features/runs/runLogs';
+import type { NodeLogGroup, RunLogGroup } from '../../../state/logs';
 import type { LogEntry, NodeStatus, ObjectInfo, RunRecord } from '../../../types';
 import {
   nodeTitle, runDisplayStatus, runDurationMs, runStartTime, runStatusIcon, runStatusLabel, runTitle, type NodeNaming,
@@ -72,6 +73,17 @@ export function useLogTreeState(): LogTreeState {
   );
 }
 
+/** The buffer's run groups, and an empty one for each run whose stored log is read when its group is opened. */
+export function withStoredLogs(groups: readonly RunLogGroup[], storedRunIds: readonly string[]): RunLogGroup[] {
+  const buffered = new Set(groups.map(group => group.runId));
+  return [...groups, ...storedRunIds.filter(runId => !buffered.has(runId)).map(runId => ({ runId, lineCount: 0, nodes: [] }))];
+}
+
+/** What an open group says about its run's stored log while none of its lines are there. */
+const STORED_LOG_NOTES: Partial<Record<StoredLogState, string>> = {
+  loading: 'console.storedLogLoading', none: 'console.storedLogNone', failed: 'console.storedLogFailed',
+};
+
 /** The newest run is open unless the user closed it; the others are closed unless the user opened them. */
 function runOpen(state: LogTreeState, runId: string, newestRunId: string | undefined): boolean {
   return state.runChoices.get(runId) ?? (runId === newestRunId || runId === PIXI_INSTALL_RUN);
@@ -108,8 +120,8 @@ export function orderRunGroups(groups: readonly RunLogGroup[], runs: readonly Ru
 }
 
 /** The newest run group: it opens by itself, and the console follows it. */
-export function newestRunGroupId(index: LogIndex, runs: readonly RunRecord[]): string | undefined {
-  return orderRunGroups(index.runs, runs)[0]?.runId;
+export function newestRunGroupId(groups: readonly RunLogGroup[], runs: readonly RunRecord[]): string | undefined {
+  return orderRunGroups(groups, runs)[0]?.runId;
 }
 
 function nodeOpen(state: LogTreeState, key: string, node: NodeLogGroup, status: NodeStatus['status'] | undefined): boolean {
@@ -159,7 +171,11 @@ const LogLine = memo(function LogLine({ entry, detail, nodeLabel, t }: {
 });
 
 interface ConsoleLogTreeProps {
-  index: LogIndex;
+  /** The run groups to show, in any order (withStoredLogs). */
+  groups: readonly RunLogGroup[];
+  solverCount: number;
+  /** How much of each run's stored log is in the buffer. */
+  storedLogs: ReadonlyMap<string, StoredLogState>;
   runs: RunRecord[];
   state: LogTreeState;
   showVerbose: boolean;
@@ -173,15 +189,22 @@ interface ConsoleLogTreeProps {
 }
 
 export default function ConsoleLogTree({
-  index, runs, state, showVerbose, nodeNames, objectInfo, selectedRunId, onSelectRun, t,
+  groups, solverCount, storedLogs, runs, state, showVerbose, nodeNames, objectInfo, selectedRunId, onSelectRun, t,
 }: ConsoleLogTreeProps) {
   const records = useMemo(() => new Map(runs.map(run => [run.run_id, run])), [runs]);
   const statusByRun = useMemo(() => new Map(runs.map(run => [
     run.run_id,
     new Map((run.node_statuses ?? []).map(node => [node.node_id, node])),
   ])), [runs]);
-  const ordered = useMemo(() => orderRunGroups(index.runs, runs), [index, runs]);
+  const ordered = useMemo(() => orderRunGroups(groups, runs), [groups, runs]);
   const newestRunId = ordered[0]?.runId;
+
+  // An open group without lines is a run from before the page was loaded: its log is read now.
+  useEffect(() => {
+    for (const run of ordered) {
+      if (run.lineCount === 0 && !storedLogs.has(run.runId) && runOpen(state, run.runId, newestRunId)) void loadRunLog(run.runId);
+    }
+  }, [ordered, newestRunId, state, storedLogs]);
   const locale = i18n.language;
 
   // Share one line budget across the open nodes, newest groups first: the
@@ -211,7 +234,7 @@ export default function ConsoleLogTree({
     return nodeTitle(nodeId, { naming: nodeNames?.get(nodeId), type: statusByRun.get(runId)?.get(nodeId)?.type, objectInfo });
   };
 
-  if (index.hostCount === 0 && index.solverCount === 0) {
+  if (groups.length === 0 && solverCount === 0) {
     return <div className="console-empty">{t('console.emptyLogs')}</div>;
   }
 
@@ -225,6 +248,8 @@ export default function ConsoleLogTree({
         const duration = record && status !== 'queued' && status !== 'running' ? runDurationMs(record) : null;
         const runLabel = record ? runTitle(record, t, locale) : logFallbackLabel(t, run.runId);
         const nodeCount = workflowNodeCount(run);
+        const stored = storedLogs.get(run.runId) ?? 'loading';
+        const note = run.lineCount === 0 ? STORED_LOG_NOTES[stored] : undefined;
         const summary = nodeCount > 0
           ? `${t('console.logGroupLines', { count: run.lineCount })}, ${t('console.logGroupNodes', { count: nodeCount })}`
           : t('console.logGroupLines', { count: run.lineCount });
@@ -253,9 +278,7 @@ export default function ConsoleLogTree({
                 )}
                 <span className="console-log-group-title">{runLabel}</span>
                 {duration !== null && <span className="console-log-group-duration">{formatDuration(duration, locale)}</span>}
-                <span className="console-log-group-count">
-                  ({summary})
-                </span>
+                {run.lineCount > 0 && <span className="console-log-group-count">({summary})</span>}
               </button>
               {record && (
                 <button
@@ -271,6 +294,20 @@ export default function ConsoleLogTree({
             </div>
             {isExpanded && (
               <div className="console-log-group-body">
+                {/* A log read whole can have left the buffer again, pushed out by newer lines. */}
+                {(stored === 'part' || (stored === 'whole' && run.lineCount === 0)) && (
+                  <button type="button" className="console-log-load-more" onClick={() => { void loadRunLog(run.runId); }}>
+                    {t('console.storedLogEarlier')}
+                  </button>
+                )}
+                {note && (
+                  <p className="console-log-note" role="status">
+                    {t(note)}
+                    {stored === 'failed' && (
+                      <button type="button" className="btn btn-sm" onClick={() => { void loadRunLog(run.runId); }}>{t('console.storedLogRetry')}</button>
+                    )}
+                  </p>
+                )}
                 {run.nodes.map(node => {
                   const nodeKey = `${run.runId}:${node.nodeId}`;
                   const isNodeExpanded = nodeOpen(state, nodeKey, node, statuses?.get(node.nodeId)?.status);
@@ -324,9 +361,9 @@ export default function ConsoleLogTree({
           </div>
         );
       })}
-      {!showVerbose && index.solverCount > 0 && (
+      {!showVerbose && solverCount > 0 && (
         <div className="console-solver-note">
-          {t('console.solverLinesHidden', { count: index.solverCount })}
+          {t('console.solverLinesHidden', { count: solverCount })}
         </div>
       )}
     </>

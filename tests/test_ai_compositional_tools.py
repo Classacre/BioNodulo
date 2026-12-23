@@ -99,24 +99,38 @@ def _pipeline_ctx() -> ToolContext:
 # --- add_group ---------------------------------------------------------------
 
 
-def test_add_group_computes_bounding_box_from_nodes() -> None:
+def test_add_group_draws_a_frame_node_that_holds_the_nodes() -> None:
     ctx = _fresh_ctx()
     execute_tool("add_node", {"node_type": "src", "position": [100, 100]}, ctx)
     execute_tool("add_node", {"node_type": "step", "position": [300, 260]}, ctx)
+    execute_tool("add_node", {"node_type": "step", "position": [900, 900]}, ctx)
     ids = [node["id"] for node in ctx.workflow["nodes"]]
 
-    result = execute_tool("add_group", {"name": "QC", "node_ids": ids}, ctx)
+    result = execute_tool("add_group", {"name": "QC", "node_ids": ids[:2]}, ctx)
 
     assert result["status"] == "ok", result
-    group = result["result"]["added_group"]
-    assert group["name"] == "QC"
-    assert group["node_ids"] == ids
-    assert group["color"] == "#6366f1"
-    # 60px padding around the [100,100]-[300,260] bounding box.
-    assert group["position"] == [40, 40]
-    assert group["width"] == pytest.approx(320)
-    assert group["height"] == pytest.approx(280)
-    assert ctx.workflow["groups"] == [group]
+    frame = result["result"]["added_group"]
+    assert frame["type"] == "group"
+    assert frame["params"] == {}
+    # The nodes' boxes (220 x 120 without a size of their own) with the canvas's
+    # 30 px around them and 26 px more above for the title.
+    assert frame["position"] == [70, 44]
+    assert frame["ui"] == {"title": "QC", "color": "#6366f1", "width": 480, "height": 366}
+    # The frame comes before the nodes it holds; the list of older editors is not written.
+    nodes = ctx.workflow["nodes"]
+    assert nodes[0] == frame
+    assert [node.get("parentId") for node in nodes[1:]] == [frame["id"], frame["id"], None]
+    assert "groups" not in ctx.workflow
+
+
+def test_workflow_summary_counts_frames_as_groups() -> None:
+    ctx = _fresh_ctx()
+    execute_tool("add_node", {"node_type": "src", "position": [0, 0]}, ctx)
+    execute_tool("add_group", {"name": "QC", "node_ids": [ctx.workflow["nodes"][0]["id"]]}, ctx)
+
+    summary = execute_tool("get_workflow_summary", {}, ctx)["result"]
+
+    assert summary["group_count"] == 1
 
 
 def test_add_group_honors_position_and_color_overrides() -> None:
@@ -126,24 +140,74 @@ def test_add_group_honors_position_and_color_overrides() -> None:
 
     result = execute_tool(
         "add_group",
-        {"name": "Custom", "node_ids": ids, "position": [10, 20], "color": "#ff0000"},
+        {"name": "Custom", "node_ids": ids, "position": [-100, -120], "color": "#ff0000"},
         ctx,
     )
 
     assert result["status"] == "ok"
-    group = result["result"]["added_group"]
-    assert group["position"] == [10, 20]
-    assert group["color"] == "#ff0000"
+    frame = result["result"]["added_group"]
+    assert frame["position"] == [-100, -120]
+    # Still reaching the right and bottom edges of the node it holds (220 x 120), with the padding.
+    assert frame["ui"] == {"title": "Custom", "color": "#ff0000", "width": 350, "height": 270}
 
 
-def test_add_group_rejects_unknown_node_ids() -> None:
+def _two_nodes_ctx() -> tuple[ToolContext, list[str]]:
+    ctx = _fresh_ctx()
+    execute_tool("add_node", {"node_type": "src", "position": [0, 0]}, ctx)
+    execute_tool("add_node", {"node_type": "step", "position": [400, 0]}, ctx)
+    return ctx, [node["id"] for node in ctx.workflow["nodes"]]
+
+
+def _holds(frame: dict[str, Any], node: dict[str, Any]) -> bool:
+    left, top = frame["position"]
+    right, bottom = left + frame["ui"]["width"], top + frame["ui"]["height"]
+    x, y = tools_module._node_position(node)
+    width, height = tools_module._node_size(node)
+    return left <= x and top <= y and x + width <= right and y + height <= bottom
+
+
+@pytest.mark.parametrize("position", [[1000, 1000], [200, -60], [100, 50]])
+def test_add_group_at_a_position_inside_or_past_its_nodes_still_holds_them(position: list[int]) -> None:
+    ctx, ids = _two_nodes_ctx()
+
+    result = execute_tool("add_group", {"name": "QC", "node_ids": ids, "position": position}, ctx)
+
+    assert result["status"] == "ok", result
+    frame = result["result"]["added_group"]
+    members = [node for node in ctx.workflow["nodes"] if node["id"] in ids]
+    assert [node["parentId"] for node in members] == [frame["id"], frame["id"]]
+    assert all(_holds(frame, node) for node in members)
+
+
+def test_add_group_at_a_position_above_and_left_of_its_nodes_starts_there() -> None:
+    ctx, ids = _two_nodes_ctx()
+
+    result = execute_tool("add_group", {"name": "QC", "node_ids": ids, "position": [-200, -300]}, ctx)
+
+    frame = result["result"]["added_group"]
+    assert frame["position"] == [-200, -300]
+    members = [node for node in ctx.workflow["nodes"] if node["id"] in ids]
+    assert all(_holds(frame, node) for node in members)
+    # Out to the nodes' right and bottom edges with the padding, and no further.
+    assert frame["position"][0] + frame["ui"]["width"] == 400 + 220 + 30
+    assert frame["position"][1] + frame["ui"]["height"] == 120 + 30
+
+
+def test_add_group_rejects_unknown_node_ids_and_frames() -> None:
     ctx = _fresh_ctx()
 
     result = execute_tool("add_group", {"name": "Bad", "node_ids": ["ghost"]}, ctx)
 
     assert result["status"] == "error"
     assert "ghost" in result["error"]
-    assert ctx.workflow["groups"] == []
+    assert ctx.workflow["nodes"] == []
+
+    execute_tool("add_node", {"node_type": "src", "position": [0, 0]}, ctx)
+    first = execute_tool("add_group", {"name": "Outer", "node_ids": [ctx.workflow["nodes"][0]["id"]]}, ctx)
+    frame_id = first["result"]["added_group"]["id"]
+    nested = execute_tool("add_group", {"name": "Nested", "node_ids": [frame_id]}, ctx)
+    assert nested["status"] == "error"
+    assert frame_id in nested["error"]
 
 
 # --- add_note ----------------------------------------------------------------
@@ -181,6 +245,7 @@ def test_save_as_template_writes_loadable_file(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(tools_module, "TEMPLATES_DIR", tmp_path)
     drafted = _pipeline_ctx()
     execute_tool("add_note", {"text": "pipeline notes"}, drafted)
+    execute_tool("add_group", {"name": "Steps", "node_ids": [drafted.workflow["nodes"][1]["id"]]}, drafted)
     # A template is saved from the applied workflow: the user applied the
     # drafted pipeline, and the next request brings it.
     ctx = ToolContext(workflow=drafted.workflow, workflow_id="wf-compose", registry=_Registry())
@@ -202,8 +267,10 @@ def test_save_as_template_writes_loadable_file(tmp_path: Path, monkeypatch: pyte
     assert saved["category"] == "Custom"
     assert saved["tags"] == ["qc", "demo"]
     assert "id" not in saved  # every load gets a fresh workflow id
-    assert len(saved["nodes"]) == 5  # 4 pipeline nodes + the note
-    assert isinstance(saved["groups"], list)
+    assert len(saved["nodes"]) == 6  # 4 pipeline nodes, the note and the frame
+    assert result["result"]["group_count"] == 1
+    # The frame is a node; the list stays, empty, for desktop builds that cannot open a file without it.
+    assert saved["groups"] == []
     assert isinstance(saved["outputs"], dict)
 
     # The saved template round-trips through load_template.
@@ -269,19 +336,35 @@ def test_extract_subgraph_from_pipeline_produces_valid_subgraph_node() -> None:
     assert validation.valid, validation.errors
 
 
-def test_extract_subgraph_moves_fully_inner_group() -> None:
+def test_extract_subgraph_takes_a_frame_along_with_its_nodes() -> None:
     ctx = _pipeline_ctx()
     src, a, b, sink = [node["id"] for node in ctx.workflow["nodes"]]
-    execute_tool("add_group", {"name": "Middle", "node_ids": [a, b]}, ctx)
-    outer_group_added = execute_tool("add_group", {"name": "All", "node_ids": [src, a, b, sink]}, ctx)
-    assert outer_group_added["status"] == "ok"
+    middle = execute_tool("add_group", {"name": "Middle", "node_ids": [a, b]}, ctx)["result"]["added_group"]["id"]
+    side = execute_tool("add_group", {"name": "Side", "node_ids": [src]}, ctx)["result"]["added_group"]["id"]
 
-    result = execute_tool("extract_subgraph", {"node_ids": [a, b], "name": "Middle"}, ctx)
+    result = execute_tool("extract_subgraph", {"node_ids": [middle, a, b], "name": "Middle"}, ctx)
 
     assert result["status"] == "ok"
-    inner_groups = result["result"]["subgraph_node"]["params"]["workflow"]["groups"]
-    assert [g["name"] for g in inner_groups] == ["Middle"]
-    assert [g["name"] for g in ctx.workflow["groups"]] == ["All"]
+    inner = result["result"]["subgraph_node"]["params"]["workflow"]
+    assert "groups" not in inner
+    parents = {node["id"]: node.get("parentId") for node in inner["nodes"]}
+    assert parents == {middle: None, a: middle, b: middle}
+    outer = {node["id"]: node.get("parentId") for node in ctx.workflow["nodes"]}
+    assert outer[src] == side and outer[sink] is None and middle not in outer
+    assert "groups" not in ctx.workflow
+
+
+def test_extract_subgraph_takes_nodes_out_of_a_frame_that_stays() -> None:
+    ctx = _pipeline_ctx()
+    _src, a, b, _sink = [node["id"] for node in ctx.workflow["nodes"]]
+    middle = execute_tool("add_group", {"name": "Middle", "node_ids": [a, b]}, ctx)["result"]["added_group"]["id"]
+
+    result = execute_tool("extract_subgraph", {"node_ids": [a], "name": "Just a"}, ctx)
+
+    assert result["status"] == "ok"
+    inner = result["result"]["subgraph_node"]["params"]["workflow"]
+    assert "parentId" not in inner["nodes"][0]
+    assert next(node for node in ctx.workflow["nodes"] if node["id"] == b)["parentId"] == middle
 
 
 def test_extract_subgraph_rejects_unknown_nodes() -> None:

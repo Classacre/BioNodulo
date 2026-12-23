@@ -57,7 +57,7 @@ describe('measuring what lies over the canvas', () => {
     return node;
   }
 
-  it('reads the panels over the sides, the island and the corner overlays', () => {
+  it('reads the panels over the sides, the island and the corner overlays, the minimap marked as giving way', () => {
     const host = element('workflow-canvas-host', { left: 64, top: 76, width: 960, height: 624, right: 1024, bottom: 700 });
     host.style.setProperty('--left-panel-inset', '0px');
     host.style.setProperty('--right-panel-inset', '380px');
@@ -70,9 +70,16 @@ describe('measuring what lies over the canvas', () => {
     expect(measured.height).toBe(624);
     expect(measured.edges).toEqual({ top: 0, left: 0, right: 380, bottom: 40 + 12 });
     expect(measured.corners).toEqual([
-      { x: 1024 - 380 - 215 - 64, y: 700 - 165 - 76, width: 200, height: 150 },
+      { x: 1024 - 380 - 215 - 64, y: 700 - 165 - 76, width: 200, height: 150, yields: true },
       { x: 15, y: 555 - 76, width: 26, height: 130 },
     ]);
+  });
+
+  it('keeps the box of a minimap folded out of sight, as an obstacle for a fit', () => {
+    const host = element('workflow-canvas-host', { left: 64, top: 76, width: 960, height: 624, right: 1024, bottom: 700 });
+    element('react-flow__minimap', { left: 745, top: 535, width: 200, height: 150 }, host).style.visibility = 'hidden';
+    expect(measureCanvasCover(host).corners).toEqual([{ x: 745 - 64, y: 535 - 76, width: 200, height: 150, yields: true }]);
+    expect(freeArea(measureCanvasCover(host)).obstacles).toHaveLength(1);
   });
 });
 
@@ -114,10 +121,10 @@ describe('the view when the canvas changes', () => {
     expect(run(frame(cover()), frame(cover({ width: 1016 })), { shown: small })).toEqual(camera);
   });
 
-  it('moves a node the panel would cut at the right back in, by the least, as far as the left leaves room', () => {
+  it('moves a node the panel would cut at the right back in, by the least, only when the room brings it back', () => {
     // The node at flow x 1000 ends at canvas x 1320 of 1016; the node at -40 starts at 60: 48 px of room
-    // before it comes within 12 px of the edge.
-    expect(run(frame(cover()), frame(cover({ width: 1016 })))).toEqual({ ...camera, x: camera.x - 48 });
+    // before it comes within 12 px of the edge, which would leave it cut all the same.
+    expect(run(frame(cover()), frame(cover({ width: 1016 })))).toEqual(camera);
     // With room enough, the whole cut.
     const roomy = [box(300, 100), box(900, 100)];
     expect(run(frame(cover()), frame(cover({ width: 1016 })), { shown: roomy })).toEqual({ ...camera, x: camera.x - (900 + 220 + 100 - 1016 + 12) });
@@ -127,23 +134,24 @@ describe('the view when the canvas changes', () => {
 
   it('does not move a node under the zoom buttons to bring another back in', () => {
     // A node low on the left, beside the zoom buttons (15 to 41 across, 679 down): it may go left to 41 + 12.
-    const low = [box(0, 620, 220, 120), box(1000, 100)];
+    // The 47 px that leaves bring back the node ending at 1030, not the one at 1000.
+    const low = [box(0, 620, 220, 120), box(1000, 100), box(710, 300)];
     const moved = run(frame(cover()), frame(cover({ width: 1016 })), { shown: low });
     expect(moved.x).toBe(camera.x - (100 - 53));
   });
 
-  it('keeps the graph in place when a panel docks on the left, then brings back a node it cut, as far as there is room', () => {
+  it('keeps the graph in place when a panel docks on the left, and brings back a node it cut only when there is room', () => {
     const before = frame(cover());
     const after = frame(cover({ width: 1036 }), { x: 404, y: 76 });
     const moved = run(before, after);
     // Kept in place on the screen: the canvas moved 340 px right, the camera 340 px left.
     const kept = camera.x - 340;
     // The node at flow x -40 was at canvas x 60, now -280; the node at 1000 ends at 1320 - 340 = 980 of 1036,
-    // and may come within 12 px of the edge.
-    const room = 1036 - 12 - (1000 + 220 + kept);
-    expect(moved.x).toBe(kept + Math.min(280 + 12, room));
-    expect(moved.y).toBe(camera.y);
-    expect(moved.zoom).toBe(1);
+    // and leaves 44 px of the 292 it would need.
+    expect(moved).toEqual({ x: kept, y: camera.y, zoom: 1 });
+    // With room, the whole cut.
+    const roomy = run(before, after, { shown: [box(-40, 100), box(500, 100)] });
+    expect(roomy).toEqual({ x: kept + 280 + 12, y: camera.y, zoom: 1 });
   });
 
   it('brings what the person works on back into the free area by the least move, at the same zoom', () => {

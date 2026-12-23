@@ -89,7 +89,7 @@ describe('Workflow message copy i18n', () => {
     }));
   });
 
-  it('logs queue errors and interruptions from the active locale', async () => {
+  it('logs queue errors from the active locale', async () => {
     const { setLanguage } = await import('../i18n');
 
     await setLanguage('es');
@@ -107,21 +107,12 @@ describe('Workflow message copy i18n', () => {
           timestamp: '2026-06-07T05:00:00.000Z',
         },
       });
-      handler?.({
-        type: 'queue_interrupt',
-        data: {
-          run_id: 'run-1',
-          timestamp: '2026-06-07T05:00:01.000Z',
-        },
-      });
     });
 
     const logs = await loggedMessages();
     expect(logs).toContain('Error de ejecución: boom');
-    expect(logs).toContain('Ejecución interrumpida');
     expect(logs).not.toContain('Run error: boom');
-    expect(logs).not.toContain('Run interrupted');
-    expect((await runs())[0].node_statuses).toEqual([{ node_id: 'node-1', status: 'error', ended_at: '2026-06-07T05:00:00.000Z' }]);
+    expect((await runs())[0]).toMatchObject({ status: 'error', end_time: '2026-06-07T05:00:00.000Z' });
   });
 
   it('logs workflow lifecycle events from the active locale', async () => {

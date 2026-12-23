@@ -17,9 +17,7 @@ from typing import Any
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from bionodulo.nodes.command_node import CommandNode  # noqa: E402
+from bionodulo.nodes.command_node import CommandNode
 
 
 class _OkContext:

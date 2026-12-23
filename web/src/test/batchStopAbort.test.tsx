@@ -33,7 +33,7 @@ vi.mock('../state/dialogs', async importOriginal => ({
 const store = getDefaultStore();
 
 const workflow: Workflow = {
-  id: 'wf-batch', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', groups: [], edges: [], outputs: {},
+  id: 'wf-batch', version: '2.0', app: 'bionodulo', name: 'RNA-seq QC', description: '', edges: [], outputs: {},
   nodes: [{ id: 'qc_00000001', type: 'fastqc', position: [0, 0], params: {} }],
 };
 

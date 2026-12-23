@@ -6,14 +6,8 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
-
-
-def _node_class(node_id: str) -> type:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    node_class = registry.get(node_id)
-    assert node_class is not None, f"{node_id} is not registered"
-    return node_class
+from tests.support.builtin_registry import builtin_node_class
+from tests.support.paths import posix
 
 
 def test_all_six_cnvkit_operations_pin_the_official_v0912_source() -> None:
@@ -26,7 +20,7 @@ def test_all_six_cnvkit_operations_pin_the_official_v0912_source() -> None:
         "cnvkit_target": "cnvlib/target.py",
     }
     for node_id, source_path in expected_paths.items():
-        node = _node_class(node_id)
+        node = builtin_node_class(node_id)
         assert node.VERSION == "0.9.12"
         assert node.GIT_TAG == "v0.9.12"
         assert node.GIT_COMMIT == "dd834b0b5b482f174d1dcb7c35b358087309c6b3"
@@ -38,10 +32,8 @@ def test_all_six_cnvkit_operations_pin_the_official_v0912_source() -> None:
         assert node.AUDIT_STATUS == "contract-checked-no-external-execution"
 
 
-def test_cnvkit_call_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_cnvkit_call_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["cnvkit_call"]
     assert node_info["display_name"] == "CNVkit Call"
@@ -77,7 +69,7 @@ def test_cnvkit_call_is_registered_for_frontend_discovery() -> None:
 
 
 def test_cnvkit_call_renders_copy_number_command() -> None:
-    node_class = _node_class("cnvkit_call")
+    node_class = builtin_node_class("cnvkit_call")
 
     cmd = node_class.render_command({
         "cns_file": "tumor.cns",
@@ -97,7 +89,7 @@ def test_cnvkit_call_renders_copy_number_command() -> None:
         "output": "/tmp/run/cnvkit_call",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "cnvkit.py",
         "call",
         "tumor.cns",
@@ -136,7 +128,7 @@ def test_cnvkit_call_renders_copy_number_command() -> None:
 
 
 def test_cnvkit_call_omits_empty_optional_flags() -> None:
-    node_class = _node_class("cnvkit_call")
+    node_class = builtin_node_class("cnvkit_call")
 
     cmd = node_class.render_command({
         "cns_file": "tumor.cns",
@@ -144,7 +136,7 @@ def test_cnvkit_call_omits_empty_optional_flags() -> None:
         "output": "/tmp/run/cnvkit_call",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "cnvkit.py",
         "call",
         "tumor.cns",
@@ -159,17 +151,17 @@ def test_cnvkit_call_omits_empty_optional_flags() -> None:
 
 
 def test_cnvkit_call_plans_cns_output() -> None:
-    node_class = _node_class("cnvkit_call")
+    node_class = builtin_node_class("cnvkit_call")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/cnvkit_call/called_segments.call.cns"
     ]
 
 
 def test_cnvkit_call_rejects_source_invalid_option_combinations() -> None:
-    node = _node_class("cnvkit_call")
+    node = builtin_node_class("cnvkit_call")
     base = {"cns_file": "tumor.cns"}
 
     assert node.VALIDATE_INPUTS({**base, "center": "median", "center_at": 0.2}) == (
@@ -184,10 +176,8 @@ def test_cnvkit_call_rejects_source_invalid_option_combinations() -> None:
     )
 
 
-def test_cnvkit_plot_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_cnvkit_plot_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["cnvkit_plot"]
     assert node_info["display_name"] == "CNVkit Plot"
@@ -215,7 +205,7 @@ def test_cnvkit_plot_is_registered_for_frontend_discovery() -> None:
 
 
 def test_cnvkit_plot_renders_scatter_and_heatmap_commands() -> None:
-    node_class = _node_class("cnvkit_plot")
+    node_class = builtin_node_class("cnvkit_plot")
 
     cmd = node_class.render_command({
         "cnr_file": "tumor.cnr",
@@ -231,7 +221,7 @@ def test_cnvkit_plot_renders_scatter_and_heatmap_commands() -> None:
         "output": "/tmp/run/cnvkit_plot",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "cnvkit.py",
         "scatter",
         "tumor.cnr",
@@ -265,7 +255,7 @@ def test_cnvkit_plot_renders_scatter_and_heatmap_commands() -> None:
 
 
 def test_cnvkit_plot_omits_empty_optional_flags() -> None:
-    node_class = _node_class("cnvkit_plot")
+    node_class = builtin_node_class("cnvkit_plot")
 
     cmd = node_class.render_command({
         "cnr_file": "tumor.cnr",
@@ -275,7 +265,7 @@ def test_cnvkit_plot_omits_empty_optional_flags() -> None:
         "output": "/tmp/run/cnvkit_plot",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "cnvkit.py",
         "scatter",
         "tumor.cnr",
@@ -293,20 +283,18 @@ def test_cnvkit_plot_omits_empty_optional_flags() -> None:
 
 
 def test_cnvkit_plot_plans_pdf_outputs() -> None:
-    node_class = _node_class("cnvkit_plot")
+    node_class = builtin_node_class("cnvkit_plot")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/cnvkit_plot/scatter_plot.pdf",
         "/tmp/run/cnvkit_plot/heatmap_plot.pdf",
     ]
 
 
-def test_cnvkit_batch_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_cnvkit_batch_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["cnvkit_batch"]
     assert node_info["display_name"] == "CNVkit Batch Pipeline"
@@ -338,7 +326,7 @@ def test_cnvkit_batch_is_registered_for_frontend_discovery() -> None:
 
 
 def test_cnvkit_batch_renders_complete_batch_command() -> None:
-    node_class = _node_class("cnvkit_batch")
+    node_class = builtin_node_class("cnvkit_batch")
 
     cmd = node_class.render_command({
         "tumor_bams": ["tumor-a.bam", "tumor-b.bam"],
@@ -355,7 +343,7 @@ def test_cnvkit_batch_renders_complete_batch_command() -> None:
         "output": "/tmp/run/cnvkit_batch",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "cnvkit.py",
         "batch",
         "tumor-a.bam",
@@ -381,7 +369,7 @@ def test_cnvkit_batch_renders_complete_batch_command() -> None:
 
 
 def test_cnvkit_batch_renders_documented_flat_wgs_reference_mode() -> None:
-    node_class = _node_class("cnvkit_batch")
+    node_class = builtin_node_class("cnvkit_batch")
 
     cmd = node_class.render_command({
         "tumor_bams": "tumor.bam",
@@ -397,7 +385,7 @@ def test_cnvkit_batch_renders_documented_flat_wgs_reference_mode() -> None:
         "output": "/tmp/run/cnvkit_batch",
     })
 
-    assert cmd == [
+    assert posix(cmd) == [
         "cnvkit.py",
         "batch",
         "tumor.bam",
@@ -416,18 +404,18 @@ def test_cnvkit_batch_renders_documented_flat_wgs_reference_mode() -> None:
 
 
 def test_cnvkit_batch_plans_complete_result_directory_and_reference() -> None:
-    node_class = _node_class("cnvkit_batch")
+    node_class = builtin_node_class("cnvkit_batch")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/cnvkit_batch/results",
         "/tmp/run/cnvkit_batch/results/reference.cnn",
     ]
 
 
 def test_cnvkit_batch_enforces_upstream_reference_build_requirements() -> None:
-    node = _node_class("cnvkit_batch")
+    node = builtin_node_class("cnvkit_batch")
     base = {
         "tumor_bams": ["tumor.bam"],
         "tumor_bam_indexes": ["tumor.bam.bai"],
@@ -456,7 +444,7 @@ def test_cnvkit_batch_enforces_upstream_reference_build_requirements() -> None:
 async def test_cnvkit_batch_fails_when_zero_exit_omits_source_defined_artifacts(
     tmp_path: Path,
 ) -> None:
-    node = _node_class("cnvkit_batch")()
+    node = builtin_node_class("cnvkit_batch")()
 
     class ReferenceOnlyContext:
         node_dir = tmp_path
@@ -478,10 +466,8 @@ async def test_cnvkit_batch_fails_when_zero_exit_omits_source_defined_artifacts(
         )
 
 
-def test_cnvnator_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_cnvnator_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["cnvnator"]
     assert node_info["display_name"] == "CNVnator"
@@ -500,7 +486,7 @@ def test_cnvnator_is_registered_for_frontend_discovery() -> None:
 
 
 def test_cnvnator_renders_multistep_command_with_chrom_dir() -> None:
-    node_class = _node_class("cnvnator")
+    node_class = builtin_node_class("cnvnator")
 
     cmd = node_class.render_command({
         "bam": "tumor.sorted.bam",
@@ -548,7 +534,7 @@ def test_cnvnator_renders_multistep_command_with_chrom_dir() -> None:
 
 
 def test_cnvnator_omits_empty_chrom_dir_flag() -> None:
-    node_class = _node_class("cnvnator")
+    node_class = builtin_node_class("cnvnator")
 
     cmd = node_class.render_command({
         "bam": "tumor.sorted.bam",
@@ -593,20 +579,18 @@ def test_cnvnator_omits_empty_chrom_dir_flag() -> None:
 
 
 def test_cnvnator_plans_call_and_root_outputs() -> None:
-    node_class = _node_class("cnvnator")
+    node_class = builtin_node_class("cnvnator")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/cnvnator/cnv_calls.out",
         "/tmp/run/cnvnator/root_file.out",
     ]
 
 
-def test_control_freec_is_registered_for_frontend_discovery() -> None:
-    registry = NodeRegistry.create_isolated()
-    registry.load_builtin_nodes()
-    info = registry.object_info()
+def test_control_freec_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
+    info = builtin_registry.object_info()
 
     node_info = info["control_freec"]
     assert node_info["display_name"] == "Control-FREEC"
@@ -625,7 +609,7 @@ def test_control_freec_is_registered_for_frontend_discovery() -> None:
 
 
 def test_control_freec_writes_config_and_renders_command(tmp_path) -> None:
-    node_class = _node_class("control_freec")
+    node_class = builtin_node_class("control_freec")
     out_dir = tmp_path / "control_freec"
 
     cmd = node_class.render_command({
@@ -661,7 +645,7 @@ def test_control_freec_writes_config_and_renders_command(tmp_path) -> None:
 
 
 def test_control_freec_omits_control_section_without_normal(tmp_path) -> None:
-    node_class = _node_class("control_freec")
+    node_class = builtin_node_class("control_freec")
     out_dir = tmp_path / "control_freec"
 
     node_class.render_command({
@@ -680,11 +664,11 @@ def test_control_freec_omits_control_section_without_normal(tmp_path) -> None:
 
 
 def test_control_freec_plans_profile_outputs() -> None:
-    node_class = _node_class("control_freec")
+    node_class = builtin_node_class("control_freec")
 
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
-    assert [str(path) for path in outputs] == [
+    assert [path.as_posix() for path in outputs] == [
         "/tmp/run/control_freec/cnv_profile.out",
         "/tmp/run/control_freec/baf_profile.out",
     ]

@@ -430,6 +430,25 @@ describe('a failure inside a subgraph', () => {
   });
 });
 
+describe('a failure that a loop or a try/catch handled', () => {
+  it('is not named as the cause of a run that fails later at another step', () => {
+    feedback.onSubmitted('r1', 'Calc');
+    event('queue_start', { run_id: 'r1' });
+    event('node_error', { run_id: 'r1', node_id: 'fetch', error: 'Execution failed for fetch: timeout', scope: 'try_catch', scoped_id: 'guard@try-1/fetch' });
+    event('node_error', { run_id: 'r1', node_id: 'align', error: 'Execution failed for align: no index', scope: 'outer' });
+    event('queue_finish', { run_id: 'r1', status: 'failed' });
+    expect(box.shown.get('run:r1')?.title).toBe('align failed: no index');
+  });
+
+  it('inside a subgraph is not the reason of another step either', () => {
+    feedback.onSubmitted('r1', 'Calc');
+    event('node_error', { run_id: 'r1', node_id: 'math', error: 'handled inside', scope: 'subgraph', subgraph_path: 'sub1' });
+    event('node_error', { run_id: 'r1', node_id: 'align', error: 'Execution failed for align: no index', scope: 'outer' });
+    event('queue_finish', { run_id: 'r1', status: 'failed' });
+    expect(box.shown.get('run:r1')?.title).toBe('align failed: no index');
+  });
+});
+
 describe('a run stopped by a restart of the engine', () => {
   it('is not called cancelled', () => {
     feedback.onSubmitted('r1', 'Calc');

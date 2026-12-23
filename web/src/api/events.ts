@@ -8,14 +8,7 @@ import { getDefaultStore } from 'jotai';
 import { refreshToken } from '../auth/authStorage';
 import { connectionStatusAtom, type ConnectionStatus } from '../state/runs';
 
-export interface EventStatusChange {
-  status: ConnectionStatus;
-  /** True when the socket opened again after a drop; events may have been missed. */
-  reconnected: boolean;
-}
-
 type EventHandler = (data: unknown) => void;
-type StatusHandler = (change: EventStatusChange) => void;
 
 const MIN_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
@@ -25,7 +18,6 @@ const SOCKET_CONNECTING = 0;
 const SOCKET_OPEN = 1;
 
 const eventHandlers = new Set<EventHandler>();
-const statusHandlers = new Set<StatusHandler>();
 const store = getDefaultStore();
 
 let buildUrl: (() => string | null) | null = null;
@@ -37,13 +29,11 @@ let status: ConnectionStatus = 'closed';
 let retryDelay = MIN_RETRY_MS;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let authRetried = false;
-let streamed = false;
 
-function publishStatus(next: ConnectionStatus, reconnected = false): void {
-  if (next === status && !reconnected) return;
+function publishStatus(next: ConnectionStatus): void {
+  if (next === status) return;
   status = next;
   store.set(connectionStatusAtom, next);
-  for (const handler of [...statusHandlers]) handler({ status: next, reconnected });
 }
 
 function scheduleRetry(current: number): void {
@@ -76,7 +66,7 @@ function open(current: number): void {
   let received = false;
   ws.onopen = () => {
     if (current !== generation) return;
-    publishStatus('open', streamed);
+    publishStatus('open');
   };
   ws.onmessage = event => {
     if (current !== generation) return;
@@ -84,7 +74,6 @@ function open(current: number): void {
       // The server accepts before it checks the token and then closes with
       // 4401, so only a delivered frame proves the stream is authorised.
       received = true;
-      streamed = true;
       retryDelay = MIN_RETRY_MS;
       authRetried = false;
     }
@@ -123,7 +112,6 @@ export function connectEvents(getUrl: () => string | null): void {
   buildUrl = getUrl;
   retryDelay = MIN_RETRY_MS;
   authRetried = false;
-  streamed = false;
   open(generation);
 }
 
@@ -151,9 +139,4 @@ export function closeEvents(): void {
 export function onEvent(handler: EventHandler): () => void {
   eventHandlers.add(handler);
   return () => { eventHandlers.delete(handler); };
-}
-
-export function onStatus(handler: StatusHandler): () => void {
-  statusHandlers.add(handler);
-  return () => { statusHandlers.delete(handler); };
 }

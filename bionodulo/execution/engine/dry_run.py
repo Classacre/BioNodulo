@@ -9,9 +9,20 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bionodulo.core.credentials import REDACTED, redact_tree
+from bionodulo.core.credentials import (
+    REDACTED,
+    redact_argument_list,
+    redact_shell_text,
+    redact_tree,
+    redact_value_tree,
+)
 from bionodulo.execution.capabilities import explicit_dorado_cpu_mode
-from bionodulo.execution.engine.env_prefix import env_prefix_for_node, resolve_workflow_env
+from bionodulo.execution.engine.env_prefix import (
+    WorkflowEnv,
+    env_prefix_for_node,
+    missing_environment_reason,
+    resolve_workflow_env,
+)
 from bionodulo.execution.engine.inputs import resolve_inputs, with_defaults
 from bionodulo.execution.engine.control_flow import (
     LOOP_RESULT_PORTS,
@@ -206,8 +217,20 @@ def redact_command(command: str | list[str] | None, resolved_params: dict[str, A
         return text
 
     if isinstance(command, list):
-        return [_redact_text(str(part)) for part in command]
-    return _redact_text(command)
+        # Then the argument rules every shown command gets, for the secrets no
+        # parameter name gives away: the password after curl -u or sshpass -p,
+        # in a URL's user info, after a secret-named option or in NAME=value.
+        # The text rules stay off so a signed URL keeps its other query
+        # parameters readable; the parameter masks above hide the signature.
+        return redact_argument_list((_redact_text(str(part)) for part in command), text_rules=False)
+    # A command written as one string has no arguments to go by: the text rules
+    # find the same secrets in it, and leave a URL's query as readable.
+    return redact_shell_text(_redact_text(command))
+
+
+def _masked_plan_values(values: dict[str, Any]) -> Any:
+    """Values as the plan shows them: a command or URL with a secret in it is a parameter too."""
+    return public_plan_values(redact_value_tree(redact_tree(values)))
 
 
 def public_plan_values(value: Any) -> Any:
@@ -261,6 +284,7 @@ async def preview_run(
     nested: bool = False,
     fed_slots: dict[str, set[str]] | None = None,
     read_slots: dict[str, set[str]] | None = None,
+    workflow_env: WorkflowEnv | None = None,
 ) -> dict[str, Any]:
     """Return a no-execute preview of node commands, outputs, cache, and environments.
 
@@ -277,7 +301,8 @@ async def preview_run(
     The nodes a loop or try/catch node runs itself are planned behind it,
     as its first pass would run them, so the requirements of the run are
     complete. Their entries carry ``scope`` and the control node
-    (``loop_parent``, or ``try_catch_parent`` and ``branch``). A control
+    (``loop_parent``, or ``try_catch_parent`` and ``branch``). A body that
+    cannot be ordered fails the preview, as it fails the run. A control
     node whose body can hand back no result, whatever it iterates over,
     lists that output as empty, and the nodes that read it are planned as
     skipped like the run skips them.
@@ -287,7 +312,12 @@ async def preview_run(
     *fed_slots* holds, per inner node, the inputs the subgraph's input ports
     feed, and *read_slots* the outputs its output ports read. A bypassed
     inner node passes a fed input on and leaves a read output empty exactly
-    as it does for an edge.
+    as it does for an edge. It is also handed *workflow_env*, the
+    environment of the run around it, which its tools run in.
+
+    Under isolation ``always`` a step whose packages belong in an
+    environment that is not installed carries ``environment_missing``: the
+    run stops it when it starts a tool, at any level.
     """
     options = options or {}
     force_nodes = force_nodes or set()
@@ -304,10 +334,12 @@ async def preview_run(
             "error": "; ".join(violation.explanation() for violation in semantics.violations),
             "semantics": semantics.to_dict(),
         }
+
+    def decide_env() -> WorkflowEnv:
+        return workflow_env if workflow_env is not None else resolve_workflow_env(executor, workflow)
+
     try:
-        plan = build_execution_plan(
-            workflow, options, executor.registry, resolve_env=lambda: resolve_workflow_env(executor, workflow)
-        )
+        plan = build_execution_plan(workflow, options, executor.registry, resolve_env=decide_env)
     except PlanError as exc:
         return {"status": "failed", "run_id": run_id, "error": str(exc)}
 
@@ -383,7 +415,7 @@ async def preview_run(
                             node_id,
                             node_type,
                             node_class,
-                            planned_outputs=public_plan_values(redact_tree(passed_on)),
+                            planned_outputs=_masked_plan_values(passed_on),
                             status="bypassed",
                             passed=passed,
                             inactive_outputs=sorted(left_empty),
@@ -398,7 +430,7 @@ async def preview_run(
             executables.update(str(item) for item in node_executables)
             if node_requires_gpu:
                 gpu_nodes.append(node_id)
-            requirements = {
+            requirements: dict[str, Any] = {
                 "env_prefix": env_prefix_for_node(registry, node, plan.workflow_env),
                 "requires_gpu": node_requires_gpu,
                 "required_executables": node_executables,
@@ -419,6 +451,17 @@ async def preview_run(
                     )
                 )
                 continue
+            # The run refuses the step only at the moment it starts a command
+            # (ExecutionContext.run_command, which asks by node type): a step
+            # that works in the app's own Python is not stopped, so this is a
+            # condition, not a verdict.
+            refusal = (
+                None
+                if requirements["env_prefix"]
+                else missing_environment_reason(registry, {"type": node_type}, plan.workflow_env)
+            )
+            if refusal is not None:
+                requirements["environment_missing"] = f"The run stops this step if it starts a tool. {refusal}"
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
             resolved_params = auto_scale_threads(with_defaults(node, resolved_inputs, node_class, workflow_parameters))
             upstream_keys: dict[str, str | None] = {}
@@ -462,8 +505,8 @@ async def preview_run(
                 node_id,
                 node_type,
                 node_class,
-                inputs=public_plan_values(redact_tree(resolved_inputs)),
-                params=public_plan_values(redact_tree(resolved_params)),
+                inputs=_masked_plan_values(resolved_inputs),
+                params=_masked_plan_values(resolved_params),
                 command=redact_command(command, resolved_params),
                 shell=bool(getattr(node_class, "SHELL", False)) if node_class else False,
                 **requirements,
@@ -498,6 +541,7 @@ async def preview_run(
                     options=options,
                     workflow_parameters=workflow_parameters,
                     fed_ports=fed_ports,
+                    workflow_env=plan.workflow_env,
                 )
                 plan_entry["inner_node_count"] = inner_preview["node_count"]
                 if inner_preview["error"]:
@@ -544,9 +588,11 @@ async def preview_run(
         for branch, body_ids, result_ports, tags in bodies:
             body_nodes = body_nodes_in_workflow_order(body_ids, plan.all_nodes)
             try:
-                order = body_order(body_nodes, plan.edges)
-            except ValueError:
-                continue
+                order = body_order(body_nodes, plan.edges, plan.owner_of)
+            except ValueError as exc:
+                # The run fails at this control node; a preview that left
+                # the body out would show a plan that cannot happen.
+                raise PlanError(f"The body of '{control_id}' cannot be ordered: {exc}") from exc
             if not order:
                 continue
             if branch is None:
@@ -580,7 +626,7 @@ async def preview_run(
                 ]
                 if returning:
                     break
-            sinks = body_sinks(order, plan.edges)
+            sinks = body_sinks(order, plan.edges, plan.owner_of)
             if not returning and sinks:
                 returning = [(sinks[-1], None)]
             # A last step that is bypassed and fills none of its outputs has
@@ -601,17 +647,20 @@ async def preview_run(
         # follows the try branch, as it follows every branch of a condition.
         return "output" if hands_back_nothing.get("try") else None
 
-    await plan_level(
-        plan.order,
-        plan.nodes,
-        plan.edge_map,
-        executor.workspace_dir / "runs" / run_id,
-        {},
-        {},
-        set(),
-        # What a body node hands on exists only inside its body, in the run too.
-        {source: set(ports) for source, ports in plan.inner_outputs.items()},
-    )
+    try:
+        await plan_level(
+            plan.order,
+            plan.nodes,
+            plan.edge_map,
+            executor.workspace_dir / "runs" / run_id,
+            {},
+            {},
+            set(),
+            # What a body node hands on exists only inside its body, in the run too.
+            {source: set(ports) for source, ports in plan.inner_outputs.items()},
+        )
+    except PlanError as exc:
+        return {"status": "failed", "run_id": run_id, "error": str(exc)}
 
     return {
         "status": "dry_run",

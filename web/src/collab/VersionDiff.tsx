@@ -50,13 +50,10 @@ const VersionDiff: React.FC<VersionDiffProps> = ({ versionA, versionB, diff, isO
   const addedEdges = diff.edges?.added ?? [];
   const removedEdges = diff.edges?.removed ?? [];
   const modifiedEdges = diff.edges?.modified ?? [];
-  const addedGroups = diff.groups?.added ?? [];
-  const removedGroups = diff.groups?.removed ?? [];
-  const modifiedGroups = diff.groups?.modified ?? [];
   const metaChanges = Object.entries(diff.meta_changes ?? {});
-  const addedCount = addedNodes.length + addedEdges.length + addedGroups.length;
-  const removedCount = removedNodes.length + removedEdges.length + removedGroups.length;
-  const modifiedCount = modifiedNodes.length + modifiedEdges.length + modifiedGroups.length + metaChanges.length;
+  const addedCount = addedNodes.length + addedEdges.length;
+  const removedCount = removedNodes.length + removedEdges.length;
+  const modifiedCount = modifiedNodes.length + modifiedEdges.length + metaChanges.length;
   const hasChanges = addedCount > 0 || removedCount > 0 || modifiedCount > 0;
   const entries: Array<{ change: Change; label: string; id: string; kind: string }> = [
     ...addedNodes.map(id => ({ change: 'added' as const, label: t('collab.versionDiffAddedNode'), id, kind: 'node' })),
@@ -65,9 +62,6 @@ const VersionDiff: React.FC<VersionDiffProps> = ({ versionA, versionB, diff, isO
     ...addedEdges.map(id => ({ change: 'added' as const, label: t('collab.versionDiffAddedEdge'), id, kind: 'edge' })),
     ...removedEdges.map(id => ({ change: 'removed' as const, label: t('collab.versionDiffRemovedEdge'), id, kind: 'edge' })),
     ...modifiedEdges.map(id => ({ change: 'modified' as const, label: t('collab.versionDiffModifiedEdge'), id, kind: 'edge' })),
-    ...addedGroups.map(id => ({ change: 'added' as const, label: t('collab.versionDiffAddedGroup'), id, kind: 'group' })),
-    ...removedGroups.map(id => ({ change: 'removed' as const, label: t('collab.versionDiffRemovedGroup'), id, kind: 'group' })),
-    ...modifiedGroups.map(id => ({ change: 'modified' as const, label: t('collab.versionDiffModifiedGroup'), id, kind: 'group' })),
   ];
 
   return (
