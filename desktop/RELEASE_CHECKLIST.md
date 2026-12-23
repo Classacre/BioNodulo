@@ -236,6 +236,14 @@ WSL2.
     `Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform`
     (PowerShell as administrator) still says `Disabled` afterwards, except
     after (b) answered "Yes".
+37. Dragging, on Windows, and on macOS and Linux where a build exists. Export a
+    workflow as Image and as JSON and drag each file from the file manager:
+    (a) onto the canvas: a frame says it will be taken, and it opens in a tab
+    of its own; (b) the picture onto the top bar, and onto the loading page
+    while the app starts: nothing happens and the window stays. Inside the
+    window, drag a node from the Nodes panel to the canvas, a file from the
+    Files panel to the canvas and to a file field of a node, and a tab along
+    the strip: all work.
 
 ## First release after 0.1.1-alpha.10
 

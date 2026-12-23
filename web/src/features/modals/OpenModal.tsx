@@ -53,7 +53,7 @@ function ExclusiveModal({ open, workflow, objectInfo }: { open: OpenModal; workf
     }
     case 'import': {
       const Modal = MODALS.import.component;
-      return <Modal onImport={wf => editor('importWorkflow')(wf)} onClose={close} />;
+      return <Modal draft={open.args as ModalArgs['import']} onImport={wf => editor('importWorkflow')(wf)} onClose={close} />;
     }
     case 'outputDiff':
       return <OutputDiff args={open.args as ModalArgs['outputDiff'] | undefined} onClose={close} />;

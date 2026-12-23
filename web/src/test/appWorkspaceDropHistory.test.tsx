@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMediaPaste } from '../features/canvasInput/useMediaPaste';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
 import { setLanguage } from '../i18n';
@@ -46,6 +46,8 @@ function setup(objectInfo: ObjectInfo = inputFile) {
   });
 }
 
+// What a pasted file becomes loads with the first one.
+beforeAll(async () => { await import('../features/canvasInput/workspaceFileNodes'); });
 beforeEach(async () => {
   await setLanguage('en');
   mocks.apiPost.mockReset();
