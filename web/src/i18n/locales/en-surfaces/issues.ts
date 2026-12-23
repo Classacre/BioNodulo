@@ -6,6 +6,7 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 
 export default addSurfaceStrings({
   issues: {
+    engine: '{{text}}',
     sections: {
       connection: 'Connections',
       value: 'Values',

@@ -799,6 +799,29 @@ tools' `-NU user%x`, `sqlcmd -EP x`); behind `ssh`, an
 option written after the host is read as the command. sshpass and curl are
 known by their word, as in a text, wherever it stands.
 
+### What the editor knows of a run
+
+The event socket (`/ws`) sends a snapshot of the run queue first, and again in
+place of a backlog a slow client could not take: the waiting runs, the running
+ones with the state of their steps, and the time it was taken. In the editor
+(`web/src/features/runs/runSnapshot.ts`) it replaces what was known of those
+runs, so a page loaded during a run, a dropped connection and a lost backlog
+end in the same state. A step's event stamped before the snapshot adds its
+times and outputs and leaves the step's state alone.
+
+The snapshot says nothing about runs that ended before it was taken. Every run
+the editor still follows and the snapshot does not list is read once with
+`GET /api/runs/{id}` (`storedRun.ts`); so is each run when it ends, which gives
+the final state of every step. The editor never works out by itself how a step
+ended while that record can be read. A finished run's log is read when it is
+looked at (`runLogs.ts`); at start only the end of the newest one is.
+
+The engine's check of a workflow (`POST /api/workflow/validate`) and its
+refusal of a run (422) name the errors by node; the editor lists them in Issues
+and marks the nodes until the node or its links change. A check that got no
+answer does not make a workflow valid: nothing runs until the person chooses
+Run anyway.
+
 ## Node registry
 
 The server starts without importing the builtin node modules.
@@ -1348,7 +1371,13 @@ the person applied, a version of the shared workflow restored. A marked tab,
 and any tab while it is bound to a room, is not run by a queue mode until the
 person presses Run (or Run on cloud, or a sample sheet) for the whole tab;
 Run selected does not count, as it runs a part. The marks are kept in the
-browser by workflow id, so a reload keeps them. The run path refuses a run
+browser by workflow id, so a reload keeps them. The windows of a local editor
+share the list: a window takes on the marks the others store, and reads the
+list again when "Load the other window's version" or "Recently closed" brings
+in content another window stored. Run pressed in one window leaves the marks
+the others hold, and keeps the stored mark when the version it ran is not the
+one the mark speaks of. Loading the other window's version counts as opening a
+workflow, not as an edit, so "On change" does not run it. The run path refuses a run
 whose trigger is `auto` for such a tab as well, and the mode's chip and the
 run menu say that the mode is paused and why. Without this a guest of a
 desktop host could make the host's machine run a Command node by typing it.

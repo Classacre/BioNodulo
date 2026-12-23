@@ -1,7 +1,7 @@
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  MAX_LOGS, appendHistoryLogs, appendLog, flushLogs, indexLogs, logSeqAtom, logsAtom, setLogs,
+  MAX_LOGS, appendLog, flushLogs, indexLogs, logSeqAtom, logsAtom, setLogs,
 } from '../state/logs';
 import type { LogEntry } from '../types';
 
@@ -46,7 +46,7 @@ describe('log buffer', () => {
     expect(store.get(logsAtom).map(entry => entry.message)).toEqual(['background']);
   });
 
-  it('keeps only the newest lines once the cap is reached, for live and history lines', () => {
+  it('keeps only the newest lines once the cap is reached', () => {
     setLogs(Array.from({ length: MAX_LOGS }, (_, i) => line(`old ${i}`)));
     appendLog(line('live'));
     flushLogs();
@@ -54,10 +54,6 @@ describe('log buffer', () => {
     expect(logs).toHaveLength(MAX_LOGS);
     expect(logs[0].message).toBe('old 1');
     expect(logs.at(-1)?.message).toBe('live');
-
-    appendHistoryLogs([line('history a'), line('history b')]);
-    expect(store.get(logsAtom)).toHaveLength(MAX_LOGS);
-    expect(store.get(logsAtom).slice(-3).map(entry => entry.message)).toEqual(['live', 'history a', 'history b']);
   });
 
   it('applies lines still waiting for a frame before an edit of the buffer', () => {

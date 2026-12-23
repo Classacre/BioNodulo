@@ -185,6 +185,8 @@ export interface NodeStatus {
   inactive_outputs?: string[];
   /** Why a bypassed node passed nothing on. */
   why_nothing_passed?: string;
+  /** A subgraph node: the step inside it that failed last, with the subgraph nodes that hold it, outermost first. */
+  failed_inside?: { node_id: string; path: string[] };
 }
 
 /** A node output as the run keeps it: scalars as they came, anything else as capped JSON text. */

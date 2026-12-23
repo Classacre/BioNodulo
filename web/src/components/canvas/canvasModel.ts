@@ -141,9 +141,11 @@ export interface WorkflowCanvasRef {
   /**
    * Frame a workflow that is being opened into a tab, once the canvas shows
    * its nodes measured: every node, in the part of the canvas nothing lies
-   * over. A saved camera of that tab does not apply.
+   * over. A saved camera of that tab does not apply. Ask before the canvas
+   * shows the new nodes; a caller that may come later names the nodes they
+   * `replaced`.
    */
-  frameWorkflow: (workflowId: string) => void;
+  frameWorkflow: (workflowId: string, replaced?: WorkflowNode[]) => void;
   /** Select a node and frame it, keeping clear of the panels over the canvas. */
   focusNode: (nodeId: string) => void;
   /** Move the camera; nothing happens while the view is locked. */

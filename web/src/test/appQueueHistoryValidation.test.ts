@@ -1,9 +1,9 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BOOTSTRAP_LOG_RUNS, useRunQueueBootstrap } from '../features/runs/useRunQueueBootstrap';
+import { CONSOLE_START_RUNS, useRunQueueBootstrap } from '../features/runs/useRunQueueBootstrap';
 import { setLanguage } from '../i18n';
-import { flushLogs, logsAtom, setLogs } from '../state/logs';
+import { flushLogs, logsAtom, setLogs, storedLogRunsAtom } from '../state/logs';
 import { getRuns, setRuns } from '../state/runs';
 
 const mocks = vi.hoisted(() => ({ apiGet: vi.fn() }));
@@ -36,57 +36,54 @@ beforeEach(async () => {
 afterEach(() => {
   setRuns([]);
   setLogs([]);
+  store.set(storedLogRunsAtom, []);
 });
 
-describe('the local engine\'s queue and history at start', () => {
-  it('lists the queue first, then the history, and reads the log lines of the newest runs', async () => {
+describe('the finished runs of the local engine at start', () => {
+  it('are listed after what a snapshot put there, and only the end of the newest log is read', async () => {
+    setRuns([{ run_id: 'active', status: 'running', workflow_name: 'Calc', node_statuses: [], node_outputs: {}, execution_plan: [], previews: {}, artifacts: {} }]);
     respond({
-      '/api/queue': { pending: [record('waiting', 'pending', { workflow_id: 'wf-open' })], running: [record('active', 'running')] },
-      '/api/history': { history: [record('active', 'completed'), record('done', 'completed', { workflow_name: 'Calc' })] },
-      '/api/runs/waiting/logs': { logs: [] },
-      '/api/runs/active/logs': { logs: [{ node_id: 'math', level: 'warn', message: 'slow disk', timestamp: '2026-11-20T10:00:00Z' }] },
-      '/api/runs/done/logs': { logs: [{ message: 'finished' }] },
+      '/api/history': { history: [
+        record('waited', 'cancelled', { started_at: null, finished_at: 1_763_632_900 }),
+        record('done', 'completed', { workflow_name: 'Calc', started_at: 1_763_632_800 }),
+        record('older', 'completed', { started_at: 1_763_632_700 }),
+      ] },
+      '/api/runs/done/logs?tail=200': { finished_at: 'x', logs: [{ message: 'finished' }, { node_id: 'math', level: 'warn', message: 'slow disk', timestamp: '2026-11-20T10:00:00Z' }] },
     });
 
     const view = renderHook(() => useRunQueueBootstrap(true));
 
-    await waitFor(() => expect(paths()).toHaveLength(5));
-    expect(paths().slice(0, 2)).toEqual(['/api/queue', '/api/history']);
-    expect(getRuns().map(run => [run.run_id, run.status, run.workflow_id, run.workflow_name])).toEqual([
-      ['waiting', 'pending', 'wf-open', 'Untitled workflow'],
-      ['active', 'running', undefined, 'Untitled workflow'],
-      ['done', 'completed', undefined, 'Calc'],
-    ]);
     await waitFor(() => { flushLogs(); expect(store.get(logsAtom)).toHaveLength(2); });
-    expect(store.get(logsAtom)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ run_id: 'active', node_id: 'math', level: 'warn', message: 'slow disk' }),
+    // The queue comes with the socket's snapshot; a run that never started has no log to ask for.
+    expect(paths()).toEqual(['/api/history', '/api/runs/done/logs?tail=200']);
+    expect(getRuns().map(run => [run.run_id, run.status, run.workflow_name])).toEqual([
+      ['active', 'running', 'Calc'], ['waited', 'cancelled', 'Untitled workflow'], ['done', 'completed', 'Calc'], ['older', 'completed', 'Untitled workflow'],
+    ]);
+    expect(store.get(logsAtom)).toEqual([
       expect.objectContaining({ run_id: 'done', node_id: 'engine', level: 'info', message: 'finished' }),
-    ]));
+      expect.objectContaining({ run_id: 'done', node_id: 'math', level: 'warn', message: 'slow disk' }),
+    ]);
+    // The console offers the others, to be read when they are opened.
+    expect(store.get(storedLogRunsAtom)).toEqual(['done', 'older']);
     view.unmount();
   });
 
-  it(`reads the log lines of the ${BOOTSTRAP_LOG_RUNS} newest runs only`, async () => {
-    const history = Array.from({ length: BOOTSTRAP_LOG_RUNS + 5 }, (_, index) => record(`run-${index}`, 'completed'));
-    const routes: Record<string, unknown> = { '/api/queue': { pending: [], running: [] }, '/api/history': { history } };
-    for (const run of history) routes[`/api/runs/${run.run_id}/logs`] = { logs: [] };
-    respond(routes);
-
+  it(`offers the logs of the ${CONSOLE_START_RUNS} newest runs only`, async () => {
+    const history = Array.from({ length: CONSOLE_START_RUNS + 5 }, (_, index) => record(`run-${index}`, 'completed', { started_at: 1_763_632_800 - index }));
+    respond({ '/api/history': { history }, '/api/runs/run-0/logs?tail=200': { logs: [] } });
     const view = renderHook(() => useRunQueueBootstrap(true));
-
-    await waitFor(() => expect(getRuns()).toHaveLength(BOOTSTRAP_LOG_RUNS + 5));
-    await waitFor(() => expect(paths().filter(path => path.endsWith('/logs'))).toHaveLength(BOOTSTRAP_LOG_RUNS));
+    await waitFor(() => expect(getRuns()).toHaveLength(CONSOLE_START_RUNS + 5));
+    expect(store.get(storedLogRunsAtom)).toHaveLength(CONSOLE_START_RUNS);
+    await waitFor(() => expect(paths()).toHaveLength(2));
     view.unmount();
   });
 
-  it('keeps what it could read when one list or a payload is unusable', async () => {
+  it('keep what could be read when a payload is unusable', async () => {
     respond({
-      '/api/queue': new Error('offline'),
-      '/api/history': { history: [record('done', 'completed'), { status: 'completed' }] },
-      '/api/runs/done/logs': new Error('gone'),
+      '/api/history': { history: [record('done', 'completed', { started_at: 1 }), { status: 'completed' }] },
+      '/api/runs/done/logs?tail=200': new Error('gone'),
     });
-
     const view = renderHook(() => useRunQueueBootstrap(true));
-
     await waitFor(() => expect(getRuns().map(run => run.run_id)).toEqual(['done']));
     view.unmount();
   });

@@ -4,16 +4,18 @@ import {
   safeValidateHostStatus,
   safeValidateRunRecord,
   safeValidateRunsList,
-  validateCheckpointManifestResponse,
   validateHostStatus,
+  validateRunRecord,
+  validateRunsList,
+} from '../api/validators';
+import {
+  validateCheckpointManifestResponse,
   validatePauseRequestsResponse,
   validateResolveCheckpointResponse,
   validateResolvePauseRequestResponse,
-  validateRunRecord,
-  validateRunsList,
   validateWorkflowTriggerEvaluationResponse,
   validateWorkflowTriggersResponse,
-} from '../api/validators';
+} from '../api/runtimeArtifactValidators';
 
 describe('validateHostStatus', () => {
   it('coerces missing fields to safe defaults', () => {

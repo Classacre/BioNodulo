@@ -354,6 +354,12 @@ export const SETTINGS = [
     when: hostOnly,
   }),
   defineSetting({
+    key: 'bionodulo.execution.maxConcurrentRuns', section: 'execution', type: 'number', default: 1, min: 1, max: 8,
+    labelKey: 'settings.execution.maxConcurrentRuns', descriptionKey: 'settings.execution.maxConcurrentRunsDescription',
+    aliases: ['parallel', 'concurrency', 'runs', 'queue'],
+    when: hostOnly,
+  }),
+  defineSetting({
     key: 'bionodulo.execution.contentHashing', section: 'execution', type: 'select', default: 'fast',
     options: [
       { value: 'fast', labelKey: 'settings.execution.contentHashingFast' },
@@ -385,6 +391,12 @@ export const SETTINGS = [
     key: 'bionodulo.queueHistorySize', section: 'execution', type: 'number', default: 100, min: 1,
     labelKey: 'settings.execution.queueHistorySize', descriptionKey: 'settings.execution.queueHistorySizeDescription',
     aliases: ['queue', 'history'],
+    when: hostOnly,
+  }),
+  defineSetting({
+    key: 'bionodulo.execution.runRetention', section: 'execution', type: 'number', default: 0, min: 0,
+    labelKey: 'settings.execution.runRetention', descriptionKey: 'settings.execution.runRetentionDescription',
+    aliases: ['history', 'logs', 'keep', 'delete', 'prune', 'disk'],
     when: hostOnly,
   }),
   defineSetting({
@@ -454,6 +466,12 @@ export const SETTINGS = [
     key: 'bionodulo.llm.maxTokens', section: 'ai', type: 'number', default: 4096, min: 256, max: 32768, step: 256,
     labelKey: 'settings.ai.maxTokens', descriptionKey: 'settings.ai.maxTokensDescription',
     aliases: ['max', 'tokens', 'context', 'output', 'limit'],
+    when: hostOnly,
+  }),
+  defineSetting({
+    key: 'bionodulo.ai.allowCodeTools', section: 'ai', type: 'boolean', default: false,
+    labelKey: 'settings.ai.allowCodeTools', descriptionKey: 'settings.ai.allowCodeToolsDescription',
+    aliases: ['code', 'custom', 'nodes', 'skills', 'tools', 'feynman', 'safety'],
     when: hostOnly,
   }),
 

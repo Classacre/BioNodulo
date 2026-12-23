@@ -8,7 +8,7 @@ import type { TFunction } from 'i18next';
 import { atom, getDefaultStore } from 'jotai';
 import { apiGet } from '../../api/client';
 import i18n from '../../i18n';
-import { showConsole } from '../layout/layoutActions';
+import { setRunsDrawerOpen, showConsole } from '../layout/layoutActions';
 import { failureReason, firstLine } from '../runFeedback/runResults';
 import { toast } from '../../state/notifications';
 import { isActiveRun, normalizeNodeStatus } from '../../state/runs';
@@ -48,6 +48,8 @@ export interface StoredRunDetail {
 }
 
 type Raw = Record<string, unknown>;
+
+const store = getDefaultStore();
 
 function isRecord(value: unknown): value is Raw {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -314,6 +316,15 @@ export async function copyText(value: string): Promise<void> {
   }
 }
 
+/** The run whose detail is open in the Runs panel. */
+export const openRunIdAtom = atom<string | null>(null);
+
+/** Opens the Runs panel at this run's detail. */
+export function showRunInPanel(runId: string): void {
+  store.set(openRunIdAtom, runId);
+  setRunsDrawerOpen(true);
+}
+
 /** A request to the console to open one run, and one node of it, and bring it into view. */
 export interface ConsoleFocusRequest {
   runId: string;
@@ -322,8 +333,6 @@ export interface ConsoleFocusRequest {
 }
 
 export const consoleFocusAtom = atom<ConsoleFocusRequest | null>(null);
-
-const store = getDefaultStore();
 
 /** Opens the console on this run's lines, or on one node's lines of it. */
 export function showRunLog(runId: string, nodeId?: string): void {

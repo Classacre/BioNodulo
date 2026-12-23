@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -28,10 +29,16 @@ KEEPALIVE_SECONDS = 30.0
 
 def _snapshot(websocket: WebSocket) -> dict[str, Any]:
     run_queue = getattr(websocket.app.state, "run_queue", None)
+    # Taken before the queue is read: an event stamped earlier is in the
+    # state, so a client that still receives one knows it is old news.
+    taken_at = datetime.now(timezone.utc).isoformat()
     return {
         "type": SNAPSHOT,
         "v": PROTOCOL_VERSION,
-        "data": {"queue": run_queue.queue_state() if run_queue is not None else None},
+        "data": {
+            "timestamp": taken_at,
+            "queue": run_queue.queue_state() if run_queue is not None else None,
+        },
     }
 
 
