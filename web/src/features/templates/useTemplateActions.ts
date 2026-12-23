@@ -1,12 +1,11 @@
 // Putting a whole workflow into a tab: a template (from the gallery, a
 // ?template= link or the recent list), an import (the import dialog, a file
 // dropped on the canvas or from the Files panel, a #share link) and what the
-// assistant applies.
-// Each opens fitted on the canvas; content that replaces a tab's own is one
-// undo step and goes to the tab's room as a whole. Only what the assistant
-// applies is worked into a room, where others may have gone on meanwhile
-// (applyInRoom.ts). Who may only view a session gets everything they open in a
-// tab of its own: the shared one is not theirs to replace.
+// assistant applies. Each opens fitted on the canvas; content that replaces a
+// tab's own is one undo step and goes to the tab's room as a whole. Only what
+// the assistant applies is worked into a room, where others may have gone on
+// meanwhile (applyInRoom.ts). Who may only view a session gets everything they
+// open in a tab of its own: the shared one is not theirs to replace.
 import { useCallback, useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { getDefaultStore } from 'jotai';

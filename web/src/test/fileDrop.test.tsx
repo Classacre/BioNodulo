@@ -381,7 +381,8 @@ describe('a file that does not open', () => {
     expect(logged.logError).toHaveBeenCalledWith('fileDrop.open', broken);
   });
 
-  it('is answered also when the browser hands over no file', async () => {
+  it.each(['', ', on a shared workflow too'])('is answered also when the browser hands over no file%s', async where => {
+    if (where) share(workflowNamed('Ours'));
     dropOn(at('.main-canvas'));
     await waitFor(() => expect(messages()).toEqual([
       { tone: 'warning', title: 'The file was not opened', message: 'It could not be read. A folder cannot be opened.' },

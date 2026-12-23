@@ -17,10 +17,9 @@ function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boole
 /**
  * Bring a workflow into the shape every tab holds: every node with a place
  * (placeNodes.ts), the frames an older build listed as groups among them
- * (legacyGroups.ts). A workflow that already has
- * that shape comes back as the same object, and unchanged nodes and edges keep
- * their arrays, so an edit elsewhere does not invalidate every memo keyed on
- * them.
+ * (legacyGroups.ts). A workflow that already has that shape comes back as the
+ * same object, and unchanged nodes and edges keep their arrays, so an edit
+ * elsewhere does not invalidate every memo keyed on them.
  */
 export function normalizeWorkflow(wf: Workflow): OpenWorkflow {
   const id = wf.id || createWorkflowId();

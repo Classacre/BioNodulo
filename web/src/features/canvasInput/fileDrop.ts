@@ -121,7 +121,7 @@ function sharedWorkflow(): Workflow | null {
 
 /** Whether the open shared workflow takes a drop of `count` files; says why when it does not. */
 function sessionTakes(count: number): boolean {
-  if (count === 1 || !sharedWorkflow()) return true;
+  if (count <= 1 || !sharedWorkflow()) return true;
   toast.warning(i18n.t('fileDrop.oneInSession'));
   return false;
 }
