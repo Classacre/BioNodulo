@@ -64,8 +64,8 @@ export interface LiveRoom {
   collaborator: (change: (room: Y.Doc) => void, options?: { drawn?: boolean }) => void;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
-  /** Someone else is in the room, until the returned function is called. */
-  someoneElse: () => () => void;
+  /** Someone else is in the room from here on. */
+  someoneElse: () => void;
   unmount: () => void;
 }
 
@@ -90,6 +90,7 @@ export async function openLiveRoom(start: Workflow): Promise<LiveRoom> {
     if (patch.parameters) collabRoom.current?.onParametersChanged(patch.parameters);
     api.current.editWorkflow(api.current.activeIndex, patch);
   };
+  const leaves: Array<() => void> = [];
   const move = async (step: () => void) => { await act(async () => { step(); }); };
   return {
     api, doc, server, tab,
@@ -121,12 +122,15 @@ export async function openLiveRoom(start: Workflow): Promise<LiveRoom> {
         user: { id: 'guest-1', name: 'Guest', color: '#abcdef', sessionId: 'session-guest' }, cursor: null, selection: { nodeIds: [] },
       });
       act(() => applyAwarenessUpdate(awareness, encodeAwarenessUpdate(remote, [remote.clientID]), 'remote'));
-      return () => {
-        act(() => detach());
+      leaves.push(() => {
+        detach();
         awareness.destroy();
         remote.destroy();
-      };
+      });
     },
-    unmount: () => view.unmount(),
+    unmount: () => {
+      act(() => leaves.forEach(leave => leave()));
+      view.unmount();
+    },
   };
 }

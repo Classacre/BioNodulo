@@ -263,7 +263,7 @@ describe('the assistant\'s proposal, applied in a live room', () => {
       await openRoomWith(start());
       const draft = draftOf(setParams('a', { x: 9 }));
       meanwhile();
-      const leaves = room.someoneElse();
+      room.someoneElse();
 
       const applied = await apply(draft);
       const asked = await question();
@@ -272,7 +272,6 @@ describe('the assistant\'s proposal, applied in a live room', () => {
       await choose(label);
       expect(applied.answer()).toBe(answer);
       expectBoth(nodes);
-      leaves();
     });
 
     it('replaces it without a question while nobody else is in the room, as one undo step', async () => {
