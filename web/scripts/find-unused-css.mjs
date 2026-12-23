@@ -25,6 +25,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postcss from 'postcss';
+import { startedDirectly } from './started-directly.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -263,4 +264,4 @@ function main() {
   process.exitCode = findings.length ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (startedDirectly(import.meta.url)) main();

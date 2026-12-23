@@ -16,8 +16,9 @@
 //       from script once the first render is scheduled (main.tsx).
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { startedDirectly } from './started-directly.mjs';
 
 // Chunks named in vite.config.ts manualChunks (or after the package a dynamic
 // import loads) that must stay out of the start-up graph: zod comes only with
@@ -161,7 +162,7 @@ function kB(bytes) {
   return `${(bytes / 1024).toFixed(1)} kB`;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta.url)) {
   const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
   const { problems, graph, total } = checkBundle(distDir);
   problems.push(...lazyChunkProblems(readdirSync(join(distDir, 'assets')), graph.map(item => item.file)));
