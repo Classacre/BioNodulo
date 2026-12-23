@@ -1379,7 +1379,7 @@ room) and a **question**. By role:
 | anyone who may write | the room is empty, someone else is in it | wait up to 3 seconds for what they put in, then decide by the rows for a room with content; without any, the two rows below |
 | guest | the room is still empty after that, someone else is in it, the tab holds nothing of the guest's own | adopt |
 | anyone else | the room is still empty after that, someone else is in it | question: put mine into the session, or take the session's (mine stays as a copy) |
-| a viewer | a room with content | adopt |
+| a viewer | a room with content | adopt; on the app's backend, with changes of their own in the tab: adopt, and what the tab held stays as a copy in a tab of its own |
 | team member | the room is at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
 | team member | the room is exactly a saved revision older than the tab's row | push (an emptied and saved tab: the question of the row below) |
 | team member | the room holds unsaved edits on an older revision, nobody is in it | question: keep the saved version, use the session's, or keep both |
@@ -1389,7 +1389,8 @@ room) and a **question**. By role:
 | guest of a cloud room | any other room | adopt; edits typed before the sync: merge |
 | host or guest (app's backend) | the tab is empty, or still holds what it held when it last matched the room | adopt |
 | host or guest | the tab was edited since the room was opened on a tab the room shared | merge |
-| host | the tab was changed outside the room, nobody is in the room | push |
+| host | the tab was changed outside the room, nobody is in the room, and the room is as this tab left it or was never shared from this browser | push |
+| host | the same, but the room holds something else than this tab left in it | question: put mine into the session, or take the session's (mine stays as a copy) |
 | host or guest | the tab was changed outside the room, otherwise | question: put mine into the session, or take the session's (mine stays as a copy) |
 
 That someone else is in a room says that the room is in use, not that it is
@@ -1405,6 +1406,11 @@ was there counts as someone in it, also when they have left by then: their
 content was not left behind by an old session. When such content, or its stamp,
 comes while the question is open and settles it, the question closes by itself
 and the tab goes on as the table says.
+
+A question often follows a link that was just made, whose dialog (Share, or the
+invite dialog in the hosted editor) opens by itself. While a question is open
+that dialog is put aside, and it comes back once the question is gone
+(`roomQuestions.ts`).
 
 A merge that finds an entry changed on both sides, differently, asks "keep
 mine" or "keep theirs" for those entries; everything else is combined without
@@ -1441,11 +1447,18 @@ stamps the room once it is confirmed.
 Revisions are compared as instants. The stamp is
 ordinary room data: the Worker and the website know nothing of it, and a room
 written by an editor that sets none takes the "no stamp" rows. On the app's
-backend there are no revisions: the editor remembers, per workflow, the
-content its tab and its room last agreed on (`RoomDocs.matched`, kept in this
-browser under `bionodulo.collab.roomMatch.v1` for the person signed in), and
-nothing when the tab left the room with edits the room had not confirmed. So a
-tab that comes back after a reload unchanged is still the room's tab. Who else
+backend there are no revisions: the editor remembers, per workflow, what its
+tab last held in the room (`RoomDocs`, kept in this browser under
+`bionodulo.collab.roomMatch.v1` for the person signed in, the newest 200). It is
+noted when the two are bound, so a page that is killed leaves a note too, and
+again when the tab leaves the room or the page goes away. There are two lists:
+`matched`, which the room is known to hold as well, and `unconfirmed`, where the
+room had not confirmed the last edit. The room settles the second kind at the
+next session: one that holds exactly that content had got the edit after all.
+So a tab that comes back after a reload unchanged is still the room's tab, and
+a host who comes back alone is asked before anything a guest did since is
+replaced. The windows of one browser share the lists: each reads them again
+before it uses or changes them. Who else
 is in a room comes from the room's awareness in the cloud
 (the Worker sends it before the content) and from `GET /api/collab/presence`
 on the app's backend (which sends a newcomer nobody until they move).
@@ -1457,10 +1470,24 @@ in order and answers a state request (sync step 1) only to the one who sent
 it, so the answer to a request sent after an edit shows that the room holds
 the edit (`roomDelivery.ts`). The editor asks 250 ms after an edit, when the
 room has synced on a connection, and every 10 seconds. An edit that was not
-confirmed when the page closed or the session ended is not forgotten: at the
-next session the tab counts as changed outside the room, and the table above
-applies. What a viewer writes is never confirmed: the backend refuses it and
-answers all the same. A cloud room sent every answer to every socket in it
+confirmed when the page closed or the session ended is not forgotten: unless
+the room turns out to hold it, the tab counts as changed outside the room at
+the next session, and the table above applies. What a viewer writes is never
+confirmed: the backend refuses it and answers all the same.
+
+Who may write. The host can change a guest's role at any time. The backend
+closes the guest's socket for that when it is open, and says nothing when the
+guest is on another tab. So the editor asks for the role at every connection
+(`askRoomRole`, without the invitation, which would raise a lowered role again)
+and keeps it in the session (`joined.role`), the one place that says it. The
+room does not count as synced before the answer, 3 seconds at most, so the
+first sync knows the role; without an answer the role known so far stands, and
+nothing written on that connection counts as confirmed. When somebody is found
+to be a viewer now and the document holds something the room is not known to
+have, or the first sync has run already, the document is dropped and the room
+met anew: the tab takes the room, and what was theirs stays as a copy.
+
+A cloud room sent every answer to every socket in it
 until the Worker answered only the one who asked. The Worker is deployed apart
 from the editor, so the editor still takes no answer there for a sign that the
 room holds an edit. Nothing in the cloud needs to know: a team member's tab is

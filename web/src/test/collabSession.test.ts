@@ -5,6 +5,7 @@ import { getCollabHost } from '../api/remoteBase';
 import { setAuthSession, getToken } from '../auth/authStorage';
 import { collabSessionReducer, useCollabSession, type CollabSessionEvent } from '../collab/session/useCollabSession';
 import { cloudInviteTransport, localRoomTransport, type SessionShell } from '../collab/session/transports';
+import { CLOUD_HOST } from '../collab/shareLinks';
 import { activeModalAtom } from '../features/modals/modalRegistry';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
@@ -110,6 +111,24 @@ describe('the session reducer', () => {
     expect(run([{ type: 'opened', cloudLink: { workflowId: 'wf', link: 'https://x/2' } }], active).cloudLink?.link).toBe('https://x/2');
   });
 
+  it('keeps the role in the joined room current, and nothing else changes with it', () => {
+    const joined = { workflowId: 'wf-room', role: 'editor' };
+    const active = run([{ type: 'started' }, { type: 'opened', invite: target, joined }]);
+    expect(run([{ type: 'roleRead', workflowId: 'wf-room', role: 'viewer' }], active))
+      .toEqual({ ...active, joined: { workflowId: 'wf-room', role: 'viewer' } });
+    // The same role, another room, and a session without a joined room: the state is the same object.
+    expect(run([{ type: 'roleRead', workflowId: 'wf-room', role: 'editor' }], active)).toBe(active);
+    expect(run([{ type: 'roleRead', workflowId: 'wf-other', role: 'viewer' }], active)).toBe(active);
+    expect(run([{ type: 'roleRead', workflowId: 'wf-room', role: 'viewer' }])).toBe(IDLE_COLLAB_SESSION);
+  });
+
+  it('forgets whose guest the person was when they open a room of their own in the hosted editor, and not on a rejoin', () => {
+    const joined = { workflowId: 'wf-room', role: 'viewer' };
+    const active = run([{ type: 'opened', joined }]);
+    expect(run([{ type: 'opened', joined: null, cloudLink: { workflowId: 'wf-own', link: 'https://x/1' } }], active).joined).toBeNull();
+    expect(run([{ type: 'opened' }], active).joined).toEqual(joined);
+  });
+
   it('closes the room while a rejected token waits for a new sign-in', () => {
     const active = run([{ type: 'started' }, { type: 'opened' }]);
     expect(run([{ type: 'authRequired', action: { type: 'create' } }], active).status).toBe('authPending');
@@ -198,7 +217,8 @@ describe('the cloud transport', () => {
     const { t } = (await import('../i18n')).default;
     const opened = await cloudInviteTransport.create(shell, t);
     expect(website.call).toHaveBeenCalledWith('/collab/invites', expect.objectContaining({ body: JSON.stringify({ workflowId: 'wf-open', role: 'editor' }) }));
-    expect(opened).toEqual({ cloudLink: { workflowId: 'wf-open', link: 'https://cloud.example/build?workflow=wf-open&invite=bni_1' } });
+    // On a workflow of their own the person is nobody's guest.
+    expect(opened).toEqual({ joined: null, cloudLink: { workflowId: 'wf-open', link: 'https://cloud.example/build?workflow=wf-open&invite=bni_1' } });
     expect(api.apiPost).not.toHaveBeenCalled();
     expect(store.get(activeModalAtom)?.id).toBe('invite');
   });
@@ -208,7 +228,7 @@ describe('the cloud transport', () => {
     store.set(activeModalAtom, { id: 'share', args: undefined });
     website.call.mockRejectedValue(new Error('Only the owner can create share links'));
     const { t } = (await import('../i18n')).default;
-    expect(await cloudInviteTransport.create(shell, t)).toEqual({});
+    expect(await cloudInviteTransport.create(shell, t)).toEqual({ joined: null });
     expect(store.get(activeModalAtom)?.id).toBe('share');
     expect(toasts()).toContainEqual(expect.objectContaining({ tone: 'info', message: 'Live collaboration is on. Invite teammates to edit together.' }));
   });
@@ -511,6 +531,18 @@ describe('what the controls show of a session', () => {
     expect(onB.linkCreated).toBe(false);
     expect(onB.shareLink).toContain('workflow=wf-b');
     expect(onB.shareLink).not.toContain('cloud.example/a');
+  });
+
+  it('shows a guest in a room on another machine the invitation they came with, never an address of this page', () => {
+    const host = { base: 'https://anyone.trycloudflare.com', guest: null };
+    const invite = { workflowId: 'wf-room', inviteToken: 'tok', host };
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', host, invite, joined: { workflowId: 'wf-room', role: 'editor' } });
+    const shareOf = (id: string) => renderHook(() => useCollabShare(id)).result.current;
+    expect(shareOf('wf-room')).toMatchObject({
+      linkCreated: true, shareLink: `${CLOUD_HOST}/j#h=${encodeURIComponent(host.base)}&w=wf-room&i=tok`,
+    });
+    // Their other tabs are not in that session: there is no address to show.
+    expect(shareOf('wf-mine')).toMatchObject({ linkCreated: false, shareLink: '' });
   });
 
   it('offers to join the room a followed link asked for, while no session is on', () => {

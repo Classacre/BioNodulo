@@ -9,6 +9,7 @@
 //   bind   both hold the same; nothing is written either way
 //   push   the tab is newer: the room takes it (only the entries that differ)
 //   adopt  the room is newer: the tab takes it
+//   adoptKeepMine  the same, and what the tab held stays as a copy
 //   merge  both moved on from a state they shared: the tab's changes since
 //          then are applied onto the room's
 //   ask    nothing says which is newer: the person is asked (see RoomQuestion)
@@ -31,7 +32,7 @@ import {
  */
 export type RoomRole = 'cloudMember' | 'cloudGuest' | 'localHost' | 'localGuest';
 
-export type FirstSyncOutcome = 'wait' | 'bind' | 'push' | 'adopt' | 'merge' | 'askSaved' | 'askSession';
+export type FirstSyncOutcome = 'wait' | 'bind' | 'push' | 'adopt' | 'adoptKeepMine' | 'merge' | 'askSaved' | 'askSession';
 
 export interface FirstSyncFacts {
   role: RoomRole;
@@ -45,6 +46,11 @@ export interface FirstSyncFacts {
   /** roomContentId of the room and of the tab. */
   roomContent: string;
   tabContent: string;
+  /**
+   * The room holds something else than this tab did when it was last in it.
+   * False also when this editor remembers nothing of that.
+   */
+  roomChanged: boolean;
   /** The tab holds no nodes, links, frames, comments or parameters. */
   tabBlank: boolean;
   /**
@@ -65,7 +71,10 @@ export interface FirstSyncFacts {
  * The decision, by role.
  *
  * Everyone: equal content binds; a viewer takes the room and writes nothing;
- * an empty tab never replaces a room.
+ * an empty tab never replaces a room. A viewer cannot be asked which version
+ * goes on, since the room refuses theirs. On the app's own backend somebody
+ * can be made a viewer while they work, so changes of their own are kept as a
+ * copy there.
  *
  * That someone else is in a room says the room is in use. It does not say the
  * room is newer than a tab: a guest who reopened last week's link is in last
@@ -94,7 +103,8 @@ export interface FirstSyncFacts {
  *
  * On the app's own backend there are no revisions. A tab that still holds what
  * it held when it last matched the room takes the room. A tab changed since:
- * the host's own replaces a room nobody is in; otherwise the person is asked.
+ * the host's own replaces a room nobody is in, when the room is as this tab
+ * left it or this editor never shared it; otherwise the person is asked.
  *
  * An empty room is filled by the tab only when nobody else is in it. With
  * someone in it, it is being filled by them or was emptied by them: a tab
@@ -121,7 +131,7 @@ export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
     return guest && !facts.tabChanged ? 'adopt' : 'askSession';
   }
   if (facts.roomContent === facts.tabContent) return 'bind';
-  if (!facts.canWrite) return 'adopt';
+  if (!facts.canWrite) return facts.role === 'localGuest' && !facts.tabBlank && facts.tabChanged ? 'adoptKeepMine' : 'adopt';
   switch (facts.role) {
     case 'cloudMember':
       if (roomIsNewer) return takeRoom();
@@ -136,7 +146,7 @@ export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
     case 'localGuest':
       if (facts.tabBlank || !facts.tabChanged) return 'adopt';
       if (facts.hasBase) return 'merge';
-      return facts.role === 'localHost' && facts.others === 0 ? 'push' : 'askSession';
+      return facts.role === 'localHost' && facts.others === 0 && !facts.roomChanged ? 'push' : 'askSession';
   }
 }
 
