@@ -14,6 +14,7 @@ import platform
 import re
 import smtplib
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone as dt_timezone
 from email.message import EmailMessage
@@ -25,6 +26,7 @@ from bionodulo.ai.tools import _shape_problems
 from bionodulo.core.netguard import assert_safe_host_async, safe_request_event_hook
 from bionodulo.core.paths import file_name_problem, plain_name_problem, printable_name
 from bionodulo.execution.pause_state import PauseStateStore
+from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.base import BaseNode
 
 
@@ -91,6 +93,30 @@ def _node_output_dir(node: BaseNode, context: Any) -> Path:
 
 def _json_text(value: dict[str, Any]) -> str:
     return json.dumps(value, sort_keys=True, default=str)
+
+
+_CHECKPOINT_MANIFEST_LOCK = threading.Lock()
+
+# How long a file that is open elsewhere is tried again, and how often.
+_REPLACE_PATIENCE_SECONDS = 5.0
+_REPLACE_RETRY_SECONDS = 0.02
+
+
+def _replace_shared_file(path: Path, data: bytes) -> None:
+    """Replace *path* with *data* as a whole, so that a reader never sees half of it.
+
+    Windows refuses to replace a file while another reader has it open, which
+    the run queue and the checkpoint API do for a moment.
+    """
+    give_up_at = time.monotonic() + _REPLACE_PATIENCE_SECONDS
+    while True:
+        try:
+            atomic_write_bytes(path, data)
+            return
+        except PermissionError:
+            if time.monotonic() >= give_up_at:
+                raise
+            time.sleep(_REPLACE_RETRY_SECONDS)
 
 
 def _app_cache_folder(context: Any) -> Path:
@@ -1374,7 +1400,6 @@ class CheckpointNode(WorkflowEnhancementContract):
 
     def _update_checkpoint_manifest(self, checkpoint_dir: Path, checkpoint_info: dict[str, Any], context: Any) -> Path:
         manifest_path = checkpoint_dir / "checkpoint_manifest.json"
-        manifest = self._read_checkpoint_manifest(manifest_path)
         entry = {
             "checkpoint_name": checkpoint_info["checkpoint_name"],
             "checkpoint_path": checkpoint_info["checkpoint_path"],
@@ -1386,16 +1411,48 @@ class CheckpointNode(WorkflowEnhancementContract):
             "node_id": getattr(context, "node_id", self.NODE_ID),
             "node_type": getattr(context, "node_type", ""),
         }
+        run_metadata = getattr(context, "run_metadata", None)
+        subgraph_path = str(run_metadata.get("subgraph_path") or "") if isinstance(run_metadata, dict) else ""
+        if subgraph_path:
+            entry["subgraph_path"] = subgraph_path
         for key in ("resume_manifest_supported", "resume_supported", "note"):
             if key in checkpoint_info:
                 entry[key] = checkpoint_info[key]
-        manifest["updated_at"] = checkpoint_info["timestamp"]
-        manifest["updated_at_iso"] = checkpoint_info["timestamp_iso"]
-        manifest.setdefault("checkpoints", {})[entry["checkpoint_path"]] = entry
-        manifest.setdefault("latest_by_name", {})[entry["checkpoint_name"]] = entry
-        manifest.setdefault("latest_by_run_node", {})[self._run_node_key(entry["run_id"], entry["node_id"])] = entry
-        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        # Branches of a run finish side by side in threads of their own, and
+        # every run of the workspace shares this file.
+        with _CHECKPOINT_MANIFEST_LOCK:
+            manifest = self._read_checkpoint_manifest(manifest_path)
+            manifest["updated_at"] = checkpoint_info["timestamp"]
+            manifest["updated_at_iso"] = checkpoint_info["timestamp_iso"]
+            manifest.setdefault("checkpoints", {})[entry["checkpoint_path"]] = entry
+            self._record_latest(manifest.setdefault("latest_by_name", {}), entry["checkpoint_name"], entry)
+            self._record_latest(
+                manifest.setdefault("latest_by_run_node", {}),
+                self._run_node_key(entry["run_id"], entry["node_id"]),
+                entry,
+            )
+            _replace_shared_file(
+                manifest_path, json.dumps(manifest, indent=2, sort_keys=True, default=str).encode("utf-8")
+            )
         return manifest_path
+
+    @staticmethod
+    def _record_latest(latest: dict[str, Any], key: str, entry: dict[str, Any]) -> None:
+        """Make *entry* the latest one under *key*, unless it would hide an outer step's.
+
+        A step inside a subgraph may have the id or the checkpoint name of a
+        step outside it. A retry resumes from the outer one, so within a run an
+        inner entry never takes its place.
+        """
+        held = latest.get(key)
+        if (
+            entry.get("subgraph_path")
+            and isinstance(held, dict)
+            and held.get("run_id") == entry["run_id"]
+            and not held.get("subgraph_path")
+        ):
+            return
+        latest[key] = entry
 
     @staticmethod
     def _read_checkpoint_manifest(manifest_path: Path) -> dict[str, Any]:
