@@ -599,6 +599,9 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
   /** A run was refused for its revision: a revision at which the row holds this definition, if there is one to run against. */
   const revisionForRun = useCallback((wf: Workflow, id: string) => queue.revisionForRun({ ...wf, id }), [queue]);
 
+  // A tab that took its room holds the save it was refused for.
+  useEffect(() => workflowDocuments.onRoomTaken((id, revision) => { void queue.settleWithRoom(id, revision); }), [queue]);
+
   /** Names the tab that is in a live room with someone else in it, or none. */
   const setShared = useCallback((id: string | null) => queue.setShared(id), [queue]);
 

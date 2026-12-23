@@ -90,7 +90,7 @@ const R2 = '2026-11-24T09:00:00.000Z';
 const R3 = '2026-11-25T09:00:00.000Z';
 
 const facts = (over: Partial<FirstSyncFacts>): FirstSyncFacts => ({
-  role: 'cloudMember', canWrite: true, others: 0, roomEmpty: false, roomContent: 'room', tabContent: 'tab',
+  role: 'cloudMember', canWrite: true, others: 0, roomEmpty: false, waited: false, roomContent: 'room', tabContent: 'tab',
   tabBlank: false, tabChanged: false, hasBase: true, stamp: null, tabRevision: R2, ...over,
 });
 

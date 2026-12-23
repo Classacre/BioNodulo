@@ -124,15 +124,17 @@ export function promptDialog(input: string | PromptDialogOptions): Promise<strin
 /**
  * A question with more answers than yes and no ("Save", "Discard", "Cancel").
  * Resolves to the value of the chosen button, or null when the dialog was
- * dismissed without one.
+ * dismissed without one, or closed by `moot` because nothing is left to ask.
  */
-export function choiceDialog<T extends string>(options: ChoiceDialogOptions<T>): Promise<T | null> {
+export function choiceDialog<T extends string>(options: ChoiceDialogOptions<T>, moot?: AbortSignal): Promise<T | null> {
+  const id = makeId();
   const values = new Set<string>(options.choices.map(choice => choice.value));
+  moot?.addEventListener('abort', () => resolveDialog(id, null));
   return new Promise(resolve => {
     queue = [
       ...queue,
       {
-        id: makeId(),
+        id,
         kind: 'choice',
         title: options.title,
         message: options.message,

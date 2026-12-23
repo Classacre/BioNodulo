@@ -18,7 +18,8 @@
 //              user retries or edits again
 //   conflict   the row holds someone else's newer content ('error' with
 //              conflict): nothing is sent until the tab loads that revision
-//              (adopt), and until then the tab counts as unsaved
+//              (adopt) or was bound to a room that holds it (settleWithRoom),
+//              and until then the tab counts as unsaved
 //   gone       the row was deleted ('error' with gone): the tab is a draft
 //              again, kept in this browser, and gets a new row when the user
 //              asks for it
@@ -754,6 +755,41 @@ export class CloudSaveQueue {
     });
     this.chains.set(id, left);
     return left;
+  }
+
+  /**
+   * The tab was bound to its room, which holds the row as it was saved at
+   * `held` and what was done since. A save that was refused while the room's
+   * content was on its way left the tab in conflict with a save that is in the
+   * tab now, so there is nothing left to choose: the row's content becomes the
+   * saved state, and what the tab holds is sent like any edit. Behind the tab's
+   * writes, since one of them may be the refused one.
+   *
+   * The conflict stays when the row is at a later revision, which somebody
+   * outside the room saved, and when the row cannot be read.
+   */
+  settleWithRoom(id: string, held: string): Promise<void> {
+    const settled = (this.chains.get(id) ?? Promise.resolve()).then(async () => {
+      if (!this.alive() || !this.serverIds.has(id) || !this.documents.isConflicted(id)) return;
+      let row: Workflow;
+      try {
+        row = await getCloudWorkflow(id);
+      } catch (error) {
+        logError('cloud.workflows.revision', error);
+        return;
+      }
+      // The person may have loaded the newer revision meanwhile.
+      if (!this.alive() || !this.documents.isConflicted(id)) return;
+      const revision = cloudWorkflowRevision(row);
+      if (!revision || !(Date.parse(revision) <= Date.parse(held))) return;
+      this.sent.delete(id);
+      this.documents.restoreBaseline(id, { savedKey: workflowSaveKey(row), updatedAt: revision, conflict: false, rebased: true });
+      // The row was just read: alone in its room, the tab meets a later save as a conflict again.
+      if (!this.documents.isShared(id)) this.documents.settleRoom(id);
+      this.clearStates([id]);
+    });
+    this.chains.set(id, settled);
+    return settled;
   }
 
   /** The row's newer content replaces the tab's: it is the saved state now, and nothing of the older content is sent. */
