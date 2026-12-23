@@ -174,6 +174,32 @@ def test_the_mcp_package_saves_a_number_changed_to_a_boolean_beside_a_mask(
     assert params == {"url": URL, "body": BODY, "api_key": "x1", "n": written}
 
 
+@pytest.mark.parametrize(("stored", "written"), [(1, True), (0, False), (True, 1), (False, 0)])
+@pytest.mark.parametrize("name", ["login", "body", "headers"])
+def test_the_mcp_package_saves_such_a_change_inside_a_masked_value(
+    name: str, stored: Any, written: Any, mcp_masking: ModuleType,
+) -> None:
+    def value(password: str, n: Any) -> Any:
+        login = {"password": password, "n": n}
+        return login if name == "login" else json.dumps(login)
+
+    before = _definition(**{name: value("x1", stored)})
+    after = mcp_masking.mask_definition(before)
+    assert after["nodes"][0]["params"][name] == value("***", stored)
+    after["nodes"][0]["params"][name] = value("***", written)
+    definition, refused = mcp_masking.restore_definition(after, before)
+    assert refused == []
+    assert repr(definition["nodes"][0]["params"][name]) == repr(value("x1", written))
+
+
+def test_the_mcp_package_takes_1_for_a_stored_1_0_as_written_as_read(mcp_masking: ModuleType) -> None:
+    # A host written in JavaScript sends 1.0 back as 1. A list whose entries were changed would be refused.
+    before = _definition(hosts=[{"password": "x1", "n": 1.0}, {"password": "x2", "n": 1.0}])
+    after = mcp_masking.mask_definition(before)
+    after["nodes"][0]["params"]["hosts"] = [{"password": "***", "n": 1}, {"password": "***", "n": 1}]
+    assert mcp_masking.restore_definition(after, before) == (before, [])
+
+
 def test_the_mcp_package_restores_no_mask_in_a_node_made_anew(mcp_masking: ModuleType) -> None:
     before = _definition(api_key="x1")
     after = mcp_masking.mask_definition(before)

@@ -8,12 +8,18 @@ server does the same (``apps/web/lib/mcp/masked-definition.ts`` there).
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from ._vendored.credentials import REDACTED, UnknownMaskError, parse_json_container, read_view, restore_masked
+from ._vendored.credentials import (
+    REDACTED,
+    UnknownMaskError,
+    parse_json_container,
+    read_view,
+    restore_masked,
+    same_value,
+)
 from ._vendored.secret_keys import OMITTED_URL_MARKS
 
 # A mask, and what the editor's MCP context writes instead of a part of a URL: a host may copy a value from there.
@@ -46,7 +52,7 @@ def restore_definition(written: dict[str, Any], stored: Any) -> tuple[dict[str, 
     a mask under a secret's name is left out of it.
     """
     stored = stored if isinstance(stored, dict) else {}
-    if _same(written, mask_definition(stored)):
+    if same_value(written, mask_definition(stored)):
         return stored, []
     refused: list[str] = []
 
@@ -92,11 +98,6 @@ def restore_definition(written: dict[str, Any], stored: Any) -> tuple[dict[str, 
     return {**definition, "nodes": restored}, refused
 
 
-def _same(one: Any, other: Any) -> bool:
-    """Whether two JSON values are the same. Python's ``==`` also takes ``true`` for 1 and ``false`` for 0."""
-    return json.dumps(one, sort_keys=True) == json.dumps(other, sort_keys=True)
-
-
 def _without(mapping: dict[str, Any], name: str) -> dict[str, Any]:
     return {key: value for key, value in mapping.items() if key != name}
 
@@ -115,7 +116,7 @@ def _restore_members(
         if hidden and renamed_pair and name.lower() == "value":
             refuse(name)
             continue
-        if hidden and not anew and _same(value, view.get(name)):
+        if hidden and not anew and same_value(value, view.get(name)):
             result[name] = old
             continue
         try:
