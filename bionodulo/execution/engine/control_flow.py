@@ -252,8 +252,8 @@ class BodyRunner:
 
         Returns the result of a node that ran, and ``None`` for one that
         did not (muted, skipped or bypassed) or that failed, before or in
-        its own work, and lets the run go on. Any other failure is raised: what it means for the pass
-        is for the construct to say.
+        its own work, and lets the run go on. Any other failure is raised:
+        what it means for the pass is for the construct to say.
         """
         self.check_cancelled()
         node = region.plan.nodes[node_id]
