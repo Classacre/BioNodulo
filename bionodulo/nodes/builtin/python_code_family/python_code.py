@@ -15,11 +15,6 @@ from bionodulo.nodes.base import BaseNode
 MAX_CODE_BYTES = 64 * 1024
 MIN_TIMEOUT_SECONDS = 1
 MAX_TIMEOUT_SECONDS = 300
-SANDBOX_PREREQUISITES = {
-    "bwrap": "Bubblewrap sandbox executable",
-    "newuidmap": "User namespace UID mapping helper for bubblewrap",
-    "newgidmap": "User namespace GID mapping helper for bubblewrap",
-}
 
 
 RUNNER_SOURCE = r'''
@@ -291,21 +286,6 @@ def _node_output_dir(node: BaseNode, context: Any) -> Path:
 def _timeout_label(timeout_seconds: int) -> str:
     unit = "second" if timeout_seconds == 1 else "seconds"
     return f"{timeout_seconds} {unit}"
-
-
-def sandbox_prerequisite_status() -> dict[str, dict[str, Any]]:
-    """Return host availability for Python Code sandbox prerequisites."""
-    results: dict[str, dict[str, Any]] = {}
-    for executable, description in SANDBOX_PREREQUISITES.items():
-        path = shutil.which(executable)
-        results[executable] = {
-            "available": path is not None,
-            "path": path,
-            "required": True,
-            "auto_installable": False,
-            "description": description,
-        }
-    return results
 
 
 def _missing_uidmap_prerequisites() -> list[str]:

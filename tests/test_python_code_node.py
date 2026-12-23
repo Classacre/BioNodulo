@@ -23,40 +23,6 @@ def _require_bwrap() -> None:
         pytest.skip("bubblewrap is required for Python Code node sandbox tests")
 
 
-def test_python_code_reports_sandbox_prerequisite_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    paths = {
-        "bwrap": "/usr/bin/bwrap",
-        "newuidmap": "/usr/bin/newuidmap",
-        "newgidmap": None,
-    }
-
-    monkeypatch.setattr(python_code.shutil, "which", lambda executable: paths[executable])
-
-    assert python_code.sandbox_prerequisite_status() == {
-        "bwrap": {
-            "available": True,
-            "path": "/usr/bin/bwrap",
-            "required": True,
-            "auto_installable": False,
-            "description": "Bubblewrap sandbox executable",
-        },
-        "newuidmap": {
-            "available": True,
-            "path": "/usr/bin/newuidmap",
-            "required": True,
-            "auto_installable": False,
-            "description": "User namespace UID mapping helper for bubblewrap",
-        },
-        "newgidmap": {
-            "available": False,
-            "path": None,
-            "required": True,
-            "auto_installable": False,
-            "description": "User namespace GID mapping helper for bubblewrap",
-        },
-    }
-
-
 @pytest.mark.asyncio
 async def test_python_code_appends_missing_uidmap_prerequisites_to_sandbox_failures(
     monkeypatch: pytest.MonkeyPatch,
