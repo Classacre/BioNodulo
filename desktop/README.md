@@ -270,7 +270,21 @@ does only what is still missing, so it can be run again after any failure:
    the checksum and renamed only then. A transfer that breaks off is retried
    (three attempts, waiting 2 s and 4 s) and continues from the bytes it has
    (`Range`); a file with the wrong checksum is deleted. Changing the image
-   means changing both constants.
+   means changing both constants, and checking first that Ubuntu signed the
+   checksum. In a Linux shell with the `ubuntu-keyring` package:
+
+   ```bash
+   base=https://cloud-images.ubuntu.com/wsl/releases/noble/20240423
+   gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg \
+     <(curl -fsSL $base/SHA256SUMS.gpg) <(curl -fsSL $base/SHA256SUMS)
+   curl -fsSL $base/SHA256SUMS | grep ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
+   ```
+
+   For the pinned image this was done on 2026-12-24: a good signature by the
+   UEC Image Automatic Signing Key, fingerprint
+   `D2EB 4462 6FDD C30B 513D 5BB7 1A5D 6C4C 7DB8 7C81`, and the line of the
+   image equals `ROOTFS_SHA256`. The image is for amd64 only, so local
+   execution does not work on Windows on Arm.
 2. **Import** (to 45 %): `wsl --import ... --version 2`. A distribution that is
    registered is never imported again, so its workspace and results stay. The
    archive is deleted afterwards; one that an earlier version left next to the
