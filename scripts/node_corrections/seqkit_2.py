@@ -118,7 +118,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         """,
         "members": """
             SELECT_FEATURES = (
-                'set -euo pipefail; gzip -cdf "$1" | awk -F "\\\\t" "$2" > "$3"; shift 3; exec "$@"'
+                'set -euo pipefail; gzip -cdf "$1" | awk -F "\\\\t" "$2" > "$3"; shift 3; "$@"'
             )
         """,
         "cache": "2.13.0-flanks",
