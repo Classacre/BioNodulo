@@ -755,6 +755,7 @@ def test_arriba_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
         "in_vitro",
         "intragenic_exonic",
         "internal_tandem_duplication",
+        "marginal_read_through",
     ]
     assert info["input"]["optional"]["strandedness"][1]["options"] == ["auto", "yes", "no", "reverse"]
     assert info["input"]["optional"]["output_fusions_discarded"][1]["default"] is True
@@ -863,7 +864,7 @@ def test_arriba_renders_commands_outputs_and_validates(tmp_path: Path) -> None:
         "--output=/work/arriba/fusions.pdf --cytobands=cytobands.tsv "
         "--proteinDomains='protein domains.gff3' --transcriptSelection=coverage "
         "--minConfidenceForCircosPlot=high --squishIntrons=FALSE --showIntergenicVicinity=closestGene "
-        "--sampleName='Tumor 01' --pdfWidth=12.5 --plotPanels=TRUE"
+        "--sampleName='Tumor 01' --pdfWidth=12.5"
     )
     assert node_class.PLAN_OUTPUTS({"output_fusion_bams": True, "do_viz": "yes"}, tmp_path) == [
         tmp_path / "arriba" / "fusions.tsv",
@@ -911,7 +912,7 @@ def test_arriba_draw_fusions_exposes_galaxy_metadata_inputs_outputs_and_doi() ->
     assert info["input"]["required"]["alignments"][0] == "BAM"
     assert info["input"]["required"]["annotation"][0] == "GTF"
     assert info["input"]["optional"]["genome_assembly"][0] == "FASTA"
-    assert info["input"]["optional"]["alignments_format"][1]["options"] == ["bam", "sam"]
+    assert info["input"]["optional"]["alignments_format"][1]["options"] == ["", "bam", "sam"]
     assert info["input"]["optional"]["transcript_selection"][1]["options"] == ["coverage", "provided", "canonical"]
     assert info["input"]["optional"]["plot_panels"][1]["default"] is False
     assert info["output"] == ["PDF"]
@@ -978,7 +979,7 @@ def test_arriba_draw_fusions_renders_commands_outputs_and_validates(tmp_path: Pa
         "--alignments=/work/arriba_draw_fusions/Aligned.sortedByCoord.out.bam --annotation='gencode v38.gtf' "
         "--output=/work/arriba_draw_fusions/fusions.pdf --transcriptSelection=canonical "
         "--minConfidenceForCircosPlot=medium --squishIntrons=FALSE --showIntergenicVicinity=closestGene "
-        "--sampleName='Tumor 01' --pdfWidth=11.5 --plotPanels=TRUE"
+        "--sampleName='Tumor 01' --pdfWidth=11.5"
     )
 
     assert node_class.VALIDATE_INPUTS({}) == "fusions is required"

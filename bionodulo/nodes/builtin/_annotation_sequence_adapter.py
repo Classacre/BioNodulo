@@ -981,6 +981,57 @@ class _AugustusTrainingContract(ToolsIUCCommandContract):
             "hidden": {"output": ("STRING", {})},
         }
 
+ARRIBA_PLOT_PANELS = ["fusion", "circos", "domains", "readcounts"]
+
+def _arriba_panels(inputs: dict[str, Any]) -> list[str]:
+    """The panels to draw. A plot_panels that is only on or off names none."""
+    chosen = _as_list(inputs.get("panels"))
+    if not chosen:
+        old = inputs.get("plot_panels", inputs.get("plotPanels"))
+        if str(old).lower() not in ("none", "true", "false"):
+            chosen = _as_list(old)
+    return [name.strip() for item in chosen for name in item.split(",") if name.strip()]
+
+def _arriba_drawing_refusal(inputs: dict[str, Any]) -> str | None:
+    """Why draw_fusions.R would refuse these drawing options, or None."""
+    unknown = [name for name in _arriba_panels(inputs) if name not in ARRIBA_PLOT_PANELS]
+    if unknown:
+        return f"panels has no '{unknown[0]}'; use {', '.join(ARRIBA_PLOT_PANELS)}"
+    vicinity = str(inputs.get("show_intergenic_vicinity", inputs.get("showIntergenicVicinity")) or "").strip()
+    squish = str(inputs.get("squish_introns", inputs.get("squishIntrons")) or "")
+    if vicinity and squish != "FALSE" and any(part.strip() not in ("0", "0.0") for part in vicinity.split(",")):
+        return (
+            f"show_intergenic_vicinity={vicinity} needs squish_introns=FALSE: set squish_introns to FALSE, "
+            "or leave show_intergenic_vicinity empty"
+        )
+    return None
+
+ARRIBA_VICINITY_SPEC = (
+    "STRING",
+    {
+        "default": "",
+        "advanced": True,
+        "description": "How far to draw past an intergenic breakpoint: bases, closestGene or "
+        "closestProteinCodingGene, one value or four. Above 0 needs squish_introns FALSE",
+    },
+)
+
+ARRIBA_PLOT_PANELS_SPEC = (
+    "BOOLEAN",
+    {"default": False, "advanced": True, "description": "Has no effect: choose the parts to draw in 'panels'"},
+)
+
+ARRIBA_PANELS_SPEC = (
+    "STRING",
+    {
+        "default": [],
+        "multiple": True,
+        "options": ARRIBA_PLOT_PANELS,
+        "advanced": True,
+        "description": "Parts to draw on each page; empty draws all four",
+    },
+)
+
 class _ArribaContract(ToolsIUCCommandContract):
     """Detect gene fusions from STAR-aligned RNA-Seq data."""
 
@@ -1013,6 +1064,7 @@ class _ArribaContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{ARRIBA_CITATION_DOI}"]
     CITATION_TEXT = ARRIBA_CITATION_TEXT
     VERSION = "2.5.1+galaxy0"
+    CACHE_VERSION = "2.5.1+galaxy0-overlap0"
     SHELL = True
 
     FILTER_OPTIONS = [
@@ -1052,6 +1104,7 @@ class _ArribaContract(ToolsIUCCommandContract):
         "in_vitro",
         "intragenic_exonic",
         "internal_tandem_duplication",
+        "marginal_read_through",
     ]
     STRANDEDNESS_OPTIONS = ["auto", "yes", "no", "reverse"]
     YES_NO_OPTIONS = ["yes", "no"]
@@ -1137,10 +1190,18 @@ class _ArribaContract(ToolsIUCCommandContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        commands = [
-            cls._link_command(str(inputs.get("genome_assembly", "") or ""), "genome.fa"),
-            cls._link_command(str(inputs.get("annotation", "") or ""), "genome.gtf"),
-        ]
+        # Arriba knows a gzipped file by its .gz ending. The VCF script needs the assembly unpacked.
+        assembly = str(inputs.get("genome_assembly", "") or "")
+        if assembly.lower().endswith(".gz"):
+            assembly_command = f"{_shell_join(['gzip', '-dc', assembly])} > genome.fa"
+        else:
+            assembly_command = cls._link_command(assembly, "genome.fa")
+        annotation = str(inputs.get("annotation", "") or "")
+        annotation_arg = "genome.gtf.gz" if annotation.lower().endswith(".gz") else "genome.gtf"
+        commands = [assembly_command, cls._link_command(annotation, annotation_arg)]
+        cram = str(inputs.get("input", "") or "").endswith(".cram")
+        if cram:
+            commands.append("samtools faidx genome.fa")
 
         blacklist = str(inputs.get("blacklist", "") or "")
         blacklist_arg = blacklist
@@ -1166,7 +1227,7 @@ class _ArribaContract(ToolsIUCCommandContract):
             str(inputs.get("input", "") or ""),
         ]
         _add_if_value(cmd, "-c", inputs.get("chimeric"))
-        cmd.extend(["-a", "genome.fa", "-g", "genome.gtf"])
+        cmd.extend(["-a", "genome.fa", "-g", annotation_arg])
         _add_if_value(cmd, "-b", blacklist_arg)
         filters = cls._filters(inputs)
         if filters:
@@ -1202,6 +1263,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                     "tmp",
                     "-O",
                     "bam",
+                    *(["--reference", "genome.fa"] if cram else []),
                     str(inputs.get("input", "") or ""),
                     ">",
                     sorted_bam,
@@ -1238,7 +1300,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "draw_fusions.R",
                 cls._flag_value("--fusions", cls._path(inputs, "fusions.tsv")),
                 cls._flag_value("--alignments", sorted_bam),
-                "--annotation=genome.gtf",
+                f"--annotation={annotation_arg}",
                 cls._flag_value("--output", cls._path(inputs, "fusions.pdf")),
             ]
             if inputs.get("cytobands") not in (None, ""):
@@ -1248,9 +1310,10 @@ class _ArribaContract(ToolsIUCCommandContract):
             squish_introns = str(inputs.get("squish_introns", "") or "")
             for name, flag, alias in cls.DRAW_VALUE_OPTIONS:
                 value = inputs.get(name, inputs.get(alias))
-                if name == "plot_panels" and value is True:
-                    value = "TRUE"
-                if value not in (None, "", False):
+                if name == "plot_panels":
+                    value = ",".join(_arriba_panels(inputs))
+                # 0 is equal to False, and for the domain overlap 0 is not the default
+                if value not in (None, "", False) or (name == "merge_domains_overlapping_by" and value == 0):
                     draw_cmd.append(cls._flag_value(flag, value))
                 if name == "squish_introns":
                     squish_introns = str(value or squish_introns)
@@ -1295,9 +1358,24 @@ class _ArribaContract(ToolsIUCCommandContract):
             return f"strandedness must be one of: {', '.join(cls.STRANDEDNESS_OPTIONS)}"
         if str(inputs.get("use_wgs", "no") or "no") == "yes" and not str(inputs.get("wgs", "") or "").strip():
             return "wgs is required when use_wgs is yes"
+        for name, minimum, maximum in (("homopolymer_length", 2, None), ("max_reads", 1, 32767)):
+            value = inputs.get(name)
+            if value in (None, ""):
+                continue
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                return f"{name} must be an integer"
+            if number < minimum or (maximum is not None and number > maximum):
+                allowed = f"at least {minimum}" if maximum is None else f"between {minimum} and {maximum}"
+                return f"{name}={value} is refused by Arriba: use a number {allowed}, or leave it empty"
         do_viz = str(inputs.get("do_viz", "no") or "no")
         if do_viz not in cls.YES_NO_OPTIONS:
             return f"do_viz must be one of: {', '.join(cls.YES_NO_OPTIONS)}"
+        if cls._do_viz(inputs):
+            refusal = _arriba_drawing_refusal(inputs)
+            if refusal:
+                return refusal
         return True
 
     @classmethod
@@ -1334,14 +1412,14 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "min_supporting_reads": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "max_mismappers": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "max_homolog_identity": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
-                "homopolymer_length": ("INT", {"default": "", "min": 1, "advanced": True}),
+                "homopolymer_length": ("INT", {"default": "", "min": 2, "advanced": True}),
                 "read_through_distance": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "min_anchor_length": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "many_spliced_events": ("INT", {"default": "", "min": 1, "advanced": True}),
                 "max_kmer_content": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "max_mismatch_pvalue": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "fragment_length": ("INT", {"default": "", "min": 1, "advanced": True}),
-                "max_reads": ("INT", {"default": "", "min": 1, "advanced": True}),
+                "max_reads": ("INT", {"default": "", "min": 1, "max": 32767, "advanced": True}),
                 "quantile": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "exonic_fraction": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "top_n": ("INT", {"default": "", "min": 1, "advanced": True}),
@@ -1367,7 +1445,7 @@ class _ArribaContract(ToolsIUCCommandContract):
                     {"default": "", "options": cls.MIN_CONFIDENCE_OPTIONS, "advanced": True},
                 ),
                 "squish_introns": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
-                "show_intergenic_vicinity": ("STRING", {"default": "", "advanced": True}),
+                "show_intergenic_vicinity": ARRIBA_VICINITY_SPEC,
                 "merge_domains_overlapping_by": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "print_exon_labels": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
                 "coverage_range": ("STRING", {"default": "", "advanced": True}),
@@ -1383,7 +1461,8 @@ class _ArribaContract(ToolsIUCCommandContract):
                 "font_family": ("STRING", {"default": "", "advanced": True}),
                 "font_size": ("FLOAT", {"default": "", "min": 0, "advanced": True}),
                 "fixed_scale": ("INT", {"default": "", "min": 0, "advanced": True}),
-                "plot_panels": ("BOOLEAN", {"default": False, "advanced": True}),
+                "plot_panels": ARRIBA_PLOT_PANELS_SPEC,
+                "panels": ARRIBA_PANELS_SPEC,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -1413,6 +1492,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{ARRIBA_CITATION_DOI}"]
     CITATION_TEXT = ARRIBA_CITATION_TEXT
     VERSION = "2.5.1+galaxy0"
+    CACHE_VERSION = "2.5.1+galaxy0-overlap0"
     SHELL = True
 
     ALIGNMENT_FORMATS = ["bam", "sam"]
@@ -1432,10 +1512,10 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
     @classmethod
     def _alignment_format(cls, inputs: dict[str, Any]) -> str:
         explicit_format = str(inputs.get("alignments_format", "") or "").lower()
-        if explicit_format:
+        # "bam" was the default, so a stored "bam" says nothing against a .sam file
+        if explicit_format not in ("", "bam"):
             return explicit_format
-        suffixes = "".join(Path(str(inputs.get("alignments", "") or "")).suffixes).lower()
-        return "sam" if suffixes.endswith(".sam") else "bam"
+        return "sam" if str(inputs.get("alignments", "") or "").lower().endswith(".sam") else "bam"
 
     @classmethod
     def _sorted_bam(cls, inputs: dict[str, Any]) -> str:
@@ -1457,9 +1537,10 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
         squish_introns = str(inputs.get("squish_introns", "") or "")
         for name, flag, alias in cls.DRAW_VALUE_OPTIONS:
             value = inputs.get(name, inputs.get(alias))
-            if name == "plot_panels" and value is True:
-                value = "TRUE"
-            if value not in (None, "", False):
+            if name == "plot_panels":
+                value = ",".join(_arriba_panels(inputs))
+            # 0 is equal to False, and for the domain overlap 0 is not the default
+            if value not in (None, "", False) or (name == "merge_domains_overlapping_by" and value == 0):
                 draw_cmd.append(cls._flag_value(flag, value))
             if name == "squish_introns":
                 squish_introns = str(value or squish_introns)
@@ -1509,18 +1590,36 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                     _shell_join(["samtools", "index", cls._sorted_bam(inputs)]),
                 ]
             )
-        else:
+        elif str(inputs.get("alignments_index", "") or ""):
             commands.extend(
                 [
                     _shell_join(["ln", "-sf", alignments, cls._sorted_bam(inputs)]),
-                    _shell_join(
-                        [
-                            "ln",
-                            "-sf",
-                            str(inputs.get("alignments_index", "") or ""),
-                            f"{cls._sorted_bam(inputs)}.bai",
-                        ]
+                    _shell_join(["ln", "-sf", str(inputs.get("alignments_index", "")), f"{cls._sorted_bam(inputs)}.bai"]),
+                ]
+            )
+        else:
+            # STAR's Aligned.out.bam is unsorted, and draw_fusions.R reads by region
+            sort_cmd = _shell_join(
+                [
+                    "samtools",
+                    "sort",
+                    "-O",
+                    "bam",
+                    "-@",
+                    "${GALAXY_SLOTS:-1}",
+                    "-T",
+                    "${TMPDIR:-.}",
+                    "-o",
+                    cls._sorted_bam(inputs),
+                    alignments,
+                ]
+            )
+            commands.extend(
+                [
+                    sort_cmd.replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}").replace(
+                        "'${TMPDIR:-.}'", "${TMPDIR:-.}"
                     ),
+                    _shell_join(["samtools", "index", cls._sorted_bam(inputs)]),
                 ]
             )
         commands.append(cls._draw_command(inputs))
@@ -1544,11 +1643,13 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
         if alignments_format not in cls.ALIGNMENT_FORMATS:
             return f"alignments_format must be one of: {', '.join(cls.ALIGNMENT_FORMATS)}"
         if alignments_format == "sam" and not str(inputs.get("genome_assembly", "") or "").strip():
-            return "genome_assembly is required when alignments_format is sam"
+            if str(inputs.get("alignments_format", "") or "").lower() == "sam":
+                return "genome_assembly is required when alignments_format is sam"
+            return "genome_assembly is required because alignments is a .sam file"
         transcript_selection = str(inputs.get("transcript_selection", "") or "")
         if transcript_selection and transcript_selection not in cls.TRANSCRIPT_SELECTION_OPTIONS:
             return f"transcript_selection must be one of: {', '.join(cls.TRANSCRIPT_SELECTION_OPTIONS)}"
-        return True
+        return _arriba_drawing_refusal(inputs) or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1559,8 +1660,21 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                 "annotation": ("GTF", {"description": "Gene annotation in GTF format"}),
             },
             "optional": {
-                "alignments_format": ("STRING", {"default": "bam", "options": cls.ALIGNMENT_FORMATS}),
-                "alignments_index": ("BAI", {"default": "", "description": "BAM index for BAM inputs"}),
+                "alignments_format": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", *cls.ALIGNMENT_FORMATS],
+                        "description": "Empty goes by the file name; a .sam file is always read as SAM",
+                    },
+                ),
+                "alignments_index": (
+                    "BAI",
+                    {
+                        "default": "",
+                        "description": "Index of a coordinate-sorted BAM; without it the BAM is sorted and indexed first",
+                    },
+                ),
                 "genome_assembly": ("FASTA", {"default": "", "description": "Genome FASTA required for SAM inputs"}),
                 "protein_domains": ("GFF", {"default": "", "description": "Protein domain annotation in GFF3 format"}),
                 "cytobands": ("TSV", {"default": "", "description": "Optional cytobands table"}),
@@ -1574,7 +1688,7 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                     {"default": "", "options": cls.MIN_CONFIDENCE_OPTIONS, "advanced": True},
                 ),
                 "squish_introns": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
-                "show_intergenic_vicinity": ("STRING", {"default": "", "advanced": True}),
+                "show_intergenic_vicinity": ARRIBA_VICINITY_SPEC,
                 "merge_domains_overlapping_by": ("FLOAT", {"default": "", "min": 0, "max": 1, "advanced": True}),
                 "print_exon_labels": ("STRING", {"default": "", "options": cls.TRUE_FALSE_OPTIONS, "advanced": True}),
                 "coverage_range": ("STRING", {"default": "", "advanced": True}),
@@ -1590,7 +1704,8 @@ class _ArribaDrawFusionsContract(ToolsIUCCommandContract):
                 "font_family": ("STRING", {"default": "", "advanced": True}),
                 "font_size": ("FLOAT", {"default": "", "min": 0, "advanced": True}),
                 "fixed_scale": ("INT", {"default": "", "min": 0, "advanced": True}),
-                "plot_panels": ("BOOLEAN", {"default": False, "advanced": True}),
+                "plot_panels": ARRIBA_PLOT_PANELS_SPEC,
+                "panels": ARRIBA_PANELS_SPEC,
             },
             "hidden": {"output": ("STRING", {})},
         }
