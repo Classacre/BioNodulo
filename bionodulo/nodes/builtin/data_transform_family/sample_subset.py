@@ -162,7 +162,13 @@ class SampleSubsetNode(PythonDataTransformNode):
                 "n": ("INT", {"default": 1000, "min": 1, "max": 100000000}),
             },
             "optional": {
-                "mode": (["random", "first_n", "every_nth", "stratified"], {"default": "random"}),
+                "mode": (
+                    ["random", "first_n", "every_nth", "stratified"],
+                    {
+                        "default": "random",
+                        "description": "every_nth keeps every every_n-th record and ignores n; stratified works on CSV and TSV tables only",
+                    },
+                ),
                 "seed": ("INT", {"default": 42, "min": 0, "max": 999999}),
                 "stratify_column": ("STRING", {"default": ""}),
                 "every_n": ("INT", {"default": 10, "min": 2, "max": 1000000}),
@@ -173,7 +179,12 @@ class SampleSubsetNode(PythonDataTransformNode):
 
     async def run(self, **kwargs: Any) -> tuple[str]:
         context = kwargs.pop("context", None)
-        input_path = Path(str(kwargs["file"]))
+        given = kwargs["file"]
+        if isinstance(given, (list, tuple)):
+            if len(given) != 1:
+                raise ValueError(f"Input 'file' takes one file, but {len(given)} were given: merge them into one file first")
+            given = given[0]
+        input_path = Path(str(given))
         n = int(kwargs.get("n", 1000))
         if n < 1:
             raise ValueError("n must be at least 1")
@@ -214,6 +225,8 @@ class SampleSubsetNode(PythonDataTransformNode):
             return _take_every_nth(records, every_n)
         if mode == "random":
             return _take_random(records, n, seed)
+        if mode == "stratified":
+            raise ValueError("Mode 'stratified' works on CSV and TSV tables only; use random, first_n or every_nth for sequence files")
         raise ValueError(f"Unsupported sampling mode: {mode}")
 
     @staticmethod
