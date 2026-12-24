@@ -77,7 +77,8 @@ async def workflow_validate(state: State, body: ValidationRequest) -> dict[str, 
     """Validate a workflow for structural correctness; with target nodes, the part a run of them executes.
 
     The website sends the parameters and uploads of a cloud run with it, for
-    the list of files that run would lack.
+    the list of files that run would lack and the addresses its steps cannot
+    fetch.
     """
     # Readiness may fetch a lock bundle from object storage, and validation may
     # import node modules: both stay off the event loop.
@@ -92,8 +93,14 @@ def _validate_with_readiness(
     target_nodes: list[str] | None = None,
     cloud_run: CloudRunValues | None = None,
 ) -> dict[str, Any]:
-    result, scope = validate_selection(workflow, registry, target_nodes or ())
     run = cloud_run or CloudRunValues()
+    result, scope = validate_selection(
+        workflow,
+        registry,
+        target_nodes or (),
+        parameters=run.parameters if cloud_run else None,
+        uploaded=run.uploaded,
+    )
     report = PreflightReport.model_validate({
         "valid": result.valid,
         "errors": result.errors,
