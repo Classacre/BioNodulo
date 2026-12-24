@@ -235,6 +235,7 @@ class _SVStatsContract(VariantEvidenceContract):
     ENV_VARS = {"PYTHONSAFEPATH": "1"}
     DOCUMENTATION_URL = "https://pysam.readthedocs.io/en/latest/api.html#pysam.VariantFile"
     VERSION = "1.0"
+    CACHE_VERSION = "1.0-unknown-length"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -261,6 +262,7 @@ sizes = []
 qualities = []
 total_records = 0
 passing_records = 0
+records_without_length = 0
 
 with pysam.VariantFile(sv_vcf) as vcf:
     for record in vcf:
@@ -273,18 +275,26 @@ with pysam.VariantFile(sv_vcf) as vcf:
         svlen = record.info.get('SVLEN')
         if isinstance(svlen, tuple):
             svlen = svlen[0] if svlen else None
-        if svlen is None and record.stop is not None:
+        if svlen is None and record.stop is not None and record.stop != record.pos:
             svlen = record.stop - record.pos
+        if svlen is None and record.alts and set(record.alts[0].upper()) <= set('ACGTN'):
+            svlen = len(record.alts[0]) - len(record.ref)
         try:
-            size = abs(int(svlen)) if svlen is not None else 0
+            size = abs(int(svlen)) if svlen is not None else None
         except (TypeError, ValueError):
-            size = 0
+            size = None
+        # A breakend has no length: the size limits cannot apply to it.
+        if svtype in ('BND', 'TRA'):
+            size = None
 
-        if size < min_size or (max_size > 0 and size > max_size):
+        if size is None:
+            records_without_length += 1
+        elif size < min_size or (max_size > 0 and size > max_size):
             continue
+        else:
+            sizes.append(size)
 
         counts[svtype] += 1
-        sizes.append(size)
         if record.qual is not None:
             qualities.append(float(record.qual))
         if not record.filter.keys() or set(record.filter.keys()) == {'PASS'}:
@@ -294,6 +304,7 @@ summary = {
     'reference': reference,
     'total_records': total_records,
     'records_in_size_range': sum(counts.values()),
+    'records_without_length': records_without_length,
     'passing_records': passing_records,
     'svtype_counts': dict(sorted(counts.items())),
     'size': {
@@ -355,7 +366,10 @@ plt.close(fig)
                 "reference": ("FASTA", {"description": "Reference FASTA used for the callset"}),
             },
             "optional": {
-                "min_size": ("INT", {"default": 50, "min": 0, "label": "Minimum SV Size"}),
+                "min_size": ("INT", {
+                    "default": 50, "min": 0, "label": "Minimum SV Size",
+                    "description": "Records without a length, such as breakends, are always counted",
+                }),
                 "max_size": ("INT", {"default": 0, "min": 0, "label": "Maximum SV Size", "description": "0 disables the upper size filter", "advanced": True}),
                 "plot_format": ("STRING", {"default": "png", "options": ["png", "svg"], "label": "Plot Format", "advanced": True}),
             },
