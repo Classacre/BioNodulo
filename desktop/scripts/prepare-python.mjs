@@ -221,18 +221,22 @@ async function findFilesBy(dir, pred) {
   return out;
 }
 
-// Files the headless FastAPI backend never needs: GUI toolkits (Tk and Tcl;
-// only the _tkinter extension links to their libraries),
+// Files the headless FastAPI backend never needs: GUI toolkits (Tk and Tcl),
 // the curses terminfo DB, dev/legacy tooling (idle, 2to3, lib2to3, turtledemo),
 // help() data, and ensurepip (uv `--seed` provides pip from its own wheels).
 // Best-effort: paths absent on a given OS layout are skipped (rm force). Covers
 // both the linux/macos (`lib/`, lowercase) and Windows (`Lib/`, `tcl/`) layouts.
+// The _tkinter extension and the Tcl/Tk libraries it links to go together: an
+// AppImage build fails on a library that cannot be found.
 const PRUNE_UNUSED = [
   // linux / macos layout
   "lib/python3.12/turtledemo",
   "lib/python3.12/idlelib",
   "lib/python3.12/lib2to3",
   "lib/python3.12/tkinter",
+  "lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so",
+  "lib/python3.12/lib-dynload/_tkinter.cpython-312-aarch64-linux-gnu.so",
+  "lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so",
   "lib/python3.12/ensurepip",
   "lib/python3.12/pydoc_data",
   "lib/tcl9.0",

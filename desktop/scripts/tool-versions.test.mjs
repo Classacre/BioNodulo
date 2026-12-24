@@ -17,6 +17,13 @@ function table(source, name) {
   return new Function(`return ${literal[1]};`)();
 }
 
+/** The strings the array `const <name> = [ ... ];` holds. */
+function list(source, name) {
+  const literal = source.match(new RegExp(`^const ${name} = (\\[[\\s\\S]*?^\\]);`, "m"));
+  assert.ok(literal, `${name} not found`);
+  return new Function(`return ${literal[1]};`)();
+}
+
 function defaultOf(source, variable) {
   const value = source.match(new RegExp(`process\\.env\\.${variable} \\|\\|\\s*"([^"]+)"`));
   assert.ok(value, `no default for ${variable}`);
@@ -57,6 +64,21 @@ test("Python is a current 3.12 with a checksum for every build", () => {
   assertCovers(table(python, "PBS_SHA256"), {
     [release]: TARGETS.map((target) => `cpython-${version}+${release}-${target}-install_only.tar.gz`),
   });
+});
+
+test("the _tkinter extension is left out together with the Tcl/Tk libraries it links to", () => {
+  const pruned = list(python, "PRUNE_UNUSED");
+  const extensions = (platforms) =>
+    platforms.map((platform) => `lib/python3.12/lib-dynload/_tkinter.cpython-312-${platform}.so`);
+  for (const [suffix, platforms] of [
+    ["so", ["x86_64-linux-gnu", "aarch64-linux-gnu"]],
+    ["dylib", ["darwin"]],
+  ]) {
+    const libraries = pruned.filter((file) => /^lib\/libtcl/.test(file) && file.endsWith(`.${suffix}`));
+    if (libraries.length === 0) continue;
+    const missing = extensions(platforms).filter((file) => !pruned.includes(file));
+    assert.deepEqual(missing, [], `${libraries.join(", ")} would be missing for these`);
+  }
 });
 
 test("uv is current, with a checksum for every build", () => {
