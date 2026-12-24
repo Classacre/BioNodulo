@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { apiGet, apiPost, apiDelete } from '../api/client';
+import { collabHostOf } from '../api/remoteBase';
 import { useEditorIdentity } from '../auth/identity';
 import { toast } from '../components/ui';
 import Dialog from '../components/ui/Dialog';
@@ -40,7 +41,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
-  const { enabled: collabEnabled, shareLink, linkCreated } = useCollabShare(workflowId ?? '');
+  const { enabled: collabEnabled, shareLink: roomLink, linkCreated } = useCollabShare(workflowId ?? '');
   const creatingLink = useAtomValue(collabSessionAtom).status === 'joining';
   // Sharing with a named user is kept by the app's own backend; the cloud
   // room is shared with the team, and with anyone else through its link.
@@ -52,7 +53,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
 
   const refreshShares = useCallback(async (id: string) => {
     try {
-      const data = await apiGet<{ shares?: ShareEntry[] }>(`/api/collab/shares/${id}`);
+      const data = await apiGet<{ shares?: ShareEntry[] }>(`/api/collab/shares/${id}`, { collabHost: collabHostOf(id) });
       setShares(Array.isArray(data.shares) ? data.shares : []);
     } catch (err) {
       logError('collab.shareDialog.refresh', err);
@@ -69,7 +70,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   const handleShare = useCallback(async () => {
     if (!workflowId || !userId.trim()) return;
     try {
-      await apiPost('/api/collab/share', { workflow_id: workflowId, user_id: userId.trim(), role });
+      await apiPost('/api/collab/share', { workflow_id: workflowId, user_id: userId.trim(), role }, { collabHost: collabHostOf(workflowId) });
       setUserId('');
       await refreshShares(workflowId);
     } catch (err) {
@@ -80,7 +81,7 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   const handleRevoke = useCallback(async (shareId: string) => {
     if (!workflowId || !shareId) return;
     try {
-      await apiDelete(`/api/collab/share/${shareId}`);
+      await apiDelete(`/api/collab/share/${shareId}`, { collabHost: collabHostOf(workflowId) });
       setShares(prev => prev.filter(s => s.id !== shareId));
     } catch (err) {
       logError('collab.shareDialog.revoke', err);
@@ -100,9 +101,6 @@ const ShareDialog: React.FC<ShareDialogProps> = ({
   const nameOf = (share: ShareEntry) => share.name || names.get(share.user_id)
     || t('collab.sharePersonNotHere', { id: share.user_id.slice(0, 10) });
 
-  const roomLink = shareLink || (workflowId
-    ? `${window.location.origin}${window.location.pathname}?workflow=${encodeURIComponent(workflowId)}`
-    : '');
   const localShareLink = isLocalShareLink(roomLink);
 
   const handleCreateLink = useCallback(() => requestCollab({ type: 'create' }), []);

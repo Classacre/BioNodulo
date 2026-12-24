@@ -238,7 +238,8 @@ export interface CollabRoomSync {
   /**
    * Whether this person may only view the session they joined, whichever tab
    * is on screen: a tab of their own has a room in the session too, which
-   * they may write.
+   * they may write. Once they made a link for that tab it is theirs to share,
+   * and the answer there is no.
    */
   viewerOfSession: () => boolean;
   /** Someone else is in the room right now. */

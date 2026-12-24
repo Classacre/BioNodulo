@@ -3,12 +3,14 @@
 // `<AuthDialog>` and the rest of the auth-aware UI.
 //
 // Behaviour: if collab is disabled or settings haven't loaded yet, mark auth
-// as ready and skip the dialog. Otherwise call `initAuth()`, populate the
-// authUser atom on success, and prompt for login on failure.
+// as ready and skip the dialog. A signed-in cloud account is who the person
+// is: it is the website's to confirm, so the app's own backend is not asked.
+// Otherwise call `initAuth()`, populate the authUser atom on success, and
+// prompt for login on failure.
 
 import { useCallback, useEffect } from 'react';
 import { useAtom } from 'jotai';
-import { getAuthUser } from '../../auth/authStorage';
+import { cloudAccount, getAuthUser } from '../../auth/authStorage';
 import { initAuth } from '../../auth/guestAuth';
 import { authReadyAtom, authUserAtom, showAuthDialogAtom } from '../../state/appAtoms';
 
@@ -48,6 +50,14 @@ export function useAuth({ collabEnabled, settingsReady, accountIdentity = false 
     if (!collabEnabled || !settingsReady) {
       setAuthReady(true);
       setShowAuthDialog(false);
+      return;
+    }
+    const account = cloudAccount();
+    if (account) {
+      // Whether the backend knows this person shows at the create or join,
+      // which may have opened the dialog by now: it is left as it is.
+      setAuthUser(previous => (previous?.id === account.id ? previous : account));
+      setAuthReady(true);
       return;
     }
     setAuthReady(false);

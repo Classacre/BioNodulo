@@ -12,6 +12,8 @@ interface AuthDialogProps {
   isOpen: boolean;
   /** What the name is asked for: the person creates a link, or joins a session. */
   purpose?: 'create' | 'join';
+  /** The name the field starts with. */
+  name?: string;
   onLogin: (name: string) => void;
   onClose: () => void;
   /**
@@ -34,13 +36,19 @@ interface AuthDialogProps {
   };
 }
 
-function authTokenErrorMessage(err: unknown, fallbackKey: string, t: TFunction): string {
+/** The address of the machine a room is on, as a person reads it. */
+const hostName = (target: CollabLinkTarget) => (target.host ? new URL(target.host.base).host : '');
+
+function authTokenErrorMessage(err: unknown, fallbackKey: string, t: TFunction, target?: CollabLinkTarget): string {
   if (isAuthTokenError(err)) {
     if (err.code === 'missing_token') {
       return t('collab.authResponseMissingToken');
     }
     return t('collab.authFailedWithStatus', { status: err.status, body: err.body });
   }
+  // The browser got no answer it may read, and says no more than that: the
+  // machine is gone, or it refuses an app that is not on the usual port.
+  if (target) return t('collab.authHostNoAnswer', { host: hostName(target) });
   return err instanceof Error ? err.message : t(fallbackKey);
 }
 
@@ -51,10 +59,10 @@ const AuthDialog: React.FC<AuthDialogProps> = ({ isOpen, ...props }) => (isOpen 
 // opened from the Share dialog it sits above it, owns Escape and focus until
 // it closes, and gives focus back to what opened it.
 const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
-  purpose = 'join', onLogin, onClose, cloud = false, onLoginWithAccount, room,
+  purpose = 'join', onLogin, onClose, cloud = false, onLoginWithAccount, room, name: startName = '',
 }) => {
   const { t } = useTranslation();
-  const [name, setName] = useState(room?.name ?? '');
+  const [name, setName] = useState(room?.name ?? startName);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -73,7 +81,7 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
       onLogin(displayName);
     } catch (err) {
       logError(`collab.auth.${scope}`, err);
-      setError(authTokenErrorMessage(err, scope === 'join' ? 'collab.authJoinError' : 'collab.authGuestJoinError', t));
+      setError(authTokenErrorMessage(err, scope === 'join' ? 'collab.authJoinError' : 'collab.authGuestJoinError', t, room?.target));
     } finally {
       setIsLoading(false);
     }
@@ -114,7 +122,10 @@ const OpenAuthDialog: React.FC<Omit<AuthDialogProps, 'isOpen'>> = ({
           void handleJoin();
         }}
       >
-        <p id="auth-dialog-text" className="auth-dialog-text">{t('collab.authNameDescription')}</p>
+        <div id="auth-dialog-text" className="auth-dialog-text">
+          <p>{t('collab.authNameDescription')}</p>
+          {room && <p>{t('collab.authRoomHost', { host: hostName(room.target) })}</p>}
+        </div>
         <label className="auth-dialog-field">
           {t('collab.authDisplayNameLabel')}
           <input
