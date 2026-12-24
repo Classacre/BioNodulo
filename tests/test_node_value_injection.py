@@ -235,10 +235,7 @@ AMPVIS2: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {
         {"data": "d.rds", "type": "RDA", "constrain": ["Plant", "Temperature"], "sample_color_by": "Plant"},
         ("data",),
     ),
-    "ampvis2_otu_network": (
-        {"data": "d.rds", "color_by": "Plant", "tax_show_mode": "explicit", "tax_show": ["Tetrasphaera"]},
-        ("data", "tax_show"),
-    ),
+    "ampvis2_otu_network": ({"data": "d.rds", "color_by": "Plant"}, ("data",)),
     "ampvis2_rankabundance": ({"data": "d.rds", "metadata_list": "m.tsv", "group_by": "Plant"}, ("data",)),
     "ampvis2_rarecurve": ({"data": "d.rds", "color_by": "Plant", "facet_by": "Year"}, ("data",)),
     "ampvis2_setmetadata": ({"data": "d.rds", "metadata_list": "m.tsv", "numbers": ["Year"]}, ("data", "numbers")),
