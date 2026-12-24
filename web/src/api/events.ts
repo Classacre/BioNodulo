@@ -115,6 +115,14 @@ export function connectEvents(getUrl: () => string | null): void {
   open(generation);
 }
 
+/**
+ * Opens the socket again when it is not open, for a person who has just got a
+ * token the backend takes: it gives up after a second refusal.
+ */
+export function retryEvents(): void {
+  if (buildUrl && status !== 'open') connectEvents(buildUrl);
+}
+
 export function closeEvents(): void {
   generation += 1;
   buildUrl = null;

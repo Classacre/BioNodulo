@@ -273,7 +273,9 @@ export function useCollab(
       setConnected(false);
       setConnecting(false);
       setError(message);
-      // The room is no longer this person's: nothing kept for it may go out later.
+      // The room is no longer this person's: nothing kept for it may go out
+      // later, and no answer about it counts.
+      docs.get(workflowId)?.sync?.closeQuestion();
       docs.drop(workflowId);
       setRoom(null);
     };

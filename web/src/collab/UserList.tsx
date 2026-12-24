@@ -5,7 +5,7 @@ import { textColorOn } from '../utils/typeColors';
 import { COLLAB_TRANSPORT } from './config';
 import type { CollabRole, LivePresenceUser } from './types';
 import { apiDelete, apiGet, apiPost } from '../api/client';
-import { collabToken } from '../api/remoteBase';
+import { collabHostOf, collabToken, getCollabHost } from '../api/remoteBase';
 import { logError } from '../state/logging';
 
 interface ShareRecord {
@@ -49,9 +49,12 @@ export default function UserList({
     // Roles and removal are kept by the app's own backend; the cloud room has no such records.
     const token = COLLAB_TRANSPORT === 'local' ? collabToken() : null;
     if (!token) return;
-    const entries = await Promise.all(workflows.map(async workflowId => {
+    // A host on another machine is asked about the room joined there and no
+    // other: a tab of this person's own is not its business.
+    const asked = workflows.filter(workflowId => !getCollabHost() || collabHostOf(workflowId));
+    const entries = await Promise.all(asked.map(async workflowId => {
       try {
-        const data = await apiGet<{ shares?: ShareRecord[] }>(`/api/collab/shares/${workflowId}`);
+        const data = await apiGet<{ shares?: ShareRecord[] }>(`/api/collab/shares/${workflowId}`, { collabHost: collabHostOf(workflowId) });
         return [workflowId, data.shares ?? []] as const;
       } catch (err) {
         logError('collab.userList.refresh', err);
@@ -79,7 +82,7 @@ export default function UserList({
     if (!token) return;
     setError(null);
     try {
-      await apiPost('/api/collab/share', { workflow_id: user.workflow_id, user_id: user.user_id, role });
+      await apiPost('/api/collab/share', { workflow_id: user.workflow_id, user_id: user.user_id, role }, { collabHost: collabHostOf(user.workflow_id) });
     } catch (err) {
       logError('collab.userList.roleChange', err);
       setError(t('collab.userListRoleChangeError', { name: user.name }));
@@ -95,7 +98,7 @@ export default function UserList({
     if (!token || !share) return;
     setError(null);
     try {
-      await apiDelete(`/api/collab/share/${share.id}`);
+      await apiDelete(`/api/collab/share/${share.id}`, { collabHost: collabHostOf(user.workflow_id) });
     } catch (err) {
       logError('collab.userList.remove', err);
       setError(t('collab.userListRemoveError', { name: user.name }));

@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from bionodulo.hpc.base import HPCJob
 from bionodulo.hpc.slurm import SLURMBackend
+from tests.support.routes import served_paths
 
 
 def test_event_websocket_requires_token_in_collab_mode(
@@ -409,12 +410,14 @@ def test_editor_mode_blocks_code_loading_routes(
     monkeypatch.setenv("BIONODULO_PROXY_SECRET", "test-proxy-secret-value")
     hdr = {"X-Bionodulo-Session": "test-proxy-secret-value"}
 
-    with TestClient(create_app()) as client:
+    app = create_app()
+    served = served_paths(app)
+    with TestClient(app) as client:
         # Even WITH the valid proxy secret, these routes are hard-blocked (403),
         # not merely gated — editor mode must never load/mutate code.
         for path in ("/api/workspace/upload", "/api/host_status/install-pixi", "/api/manager/ensure-workflow-env"):
             # Each is a route the editor mounts, so the 403 is the lockdown's, not a missing route.
-            assert any(getattr(route, "path", None) == path for route in client.app.routes), path
+            assert path in served, path
             assert client.post(path, json={}, headers=hdr).status_code == 403, path
 
 

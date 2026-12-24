@@ -89,6 +89,13 @@ memory.
 
 ### Python tests
 
+- BioNodulo ships with Python 3.11 (the hosted editor's image) and 3.12 (the
+  cloud worker and the desktop app). Run the tests on one of the two before a
+  release, on Linux where you can: a run on 3.13 alone hides faults, because the
+  standard library differs. For example, `pathlib` splits a path in C on 3.13
+  and in Python code on 3.11 and 3.12.
+- A test under `tests/nodes` that looks up a host name or connects to another
+  machine fails; give the node a stand-in for the program or the request.
 - The registry with every builtin node is built once per test process: take the
   `builtin_registry` fixture, or `builtin_node_class("<node id>")` from
   `tests/support/builtin_registry.py`. A test that registers, unregisters or

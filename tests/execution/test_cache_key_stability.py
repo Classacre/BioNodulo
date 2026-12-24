@@ -26,11 +26,14 @@ EXPECTED_STORE_KEYS: dict[tuple[str, str], str] = {
     ("mixed", "strong"): "5310fde6fe7dbb303de8fc0a7559a655d45355737d9266d33572aecc9cfa232e",
 }
 
+# The two "dst" keys were recorded again once: the test's own source node used to
+# write its file with the line ending of the system, so they held only on Windows.
+# These are the ones the unchanged engine had given on Linux all along.
 EXPECTED_RUN_KEYS: dict[tuple[str, str], str] = {
     ("src", "fast"): "044f36d3570a665c2f8941d30bdb1feb5dc7a595c90cf4b0b30e46e30bf27f7d",
-    ("dst", "fast"): "b136c7d74932942eb04fec0245fb31a4c1ab032524d61c2167f0a968cce04b43",
+    ("dst", "fast"): "319f7cb0a88a41063edc6350315d67ddb55bfc093bc391b25807b017ba10db62",
     ("src", "strong"): "a1e2d0d29c440b5344c3ed588b7cfa519f359693fce9f3ca27c4e12600f422a9",
-    ("dst", "strong"): "f24a46029f09c9ff7e3fdb0f7a12b622b710c125a71eaa5b2726f6aebcb0acf3",
+    ("dst", "strong"): "7f67bcaa6b07783131191e8079a0318c46767a62d4067b1b21a815409ba308c3",
 }
 
 
@@ -133,7 +136,8 @@ class SourceNode:
 
     def run(self, context: Any, **kwargs: Any) -> dict[str, Any]:
         out = Path(context.node_dir) / "out.txt"
-        out.write_text(f"level={kwargs['level']}\n", encoding="utf-8")
+        # Bytes, because the content is part of the sink's key and write_text ends a line differently on Windows.
+        out.write_bytes(f"level={kwargs['level']}\n".encode())
         return {"outputs": {"out": str(out)}}
 
 
