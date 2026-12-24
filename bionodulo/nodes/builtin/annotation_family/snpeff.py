@@ -47,7 +47,6 @@ SNPEFF_CODON_TABLES: tuple[str, ...] = (
     "codon.Scenedesmus_obliquus_Mitochondrial : TTT/F , TTC/F , TTA/L , TTG/L , TCT/S , TCC/S , TCA/* , TCG/S , TAT/Y , TAC/Y , TAA/* , TAG/L , TGT/C , TGC/C , TGA/* , TGG/W , CTT/L , CTC/L , CTA/L , CTG/L , CCT/P , CCC/P , CCA/P , CCG/P , CAT/H , CAC/H , CAA/Q , CAG/Q , CGT/R , CGC/R , CGA/R , CGG/R , ATT/I , ATC/I , ATA/I , ATG/M+ , ACT/T , ACC/T , ACA/T , ACG/T , AAT/N , AAC/N , AAA/K , AAG/K , AGT/S , AGC/S , AGA/R , AGG/R , GTT/V , GTC/V , GTA/V , GTG/V , GCT/A , GCC/A , GCA/A , GCG/A , GAT/D , GAC/D , GAA/E , GAG/E , GGT/G , GGC/G , GGA/G , GGG/G",
     "codon.Thraustochytrium_Mitochondrial : TTT/F , TTC/F , TTA/* , TTG/L , TCT/S , TCC/S , TCA/S , TCG/S , TAT/Y , TAC/Y , TAA/* , TAG/* , TGT/C , TGC/C , TGA/* , TGG/W , CTT/L , CTC/L , CTA/L , CTG/L , CCT/P , CCC/P , CCA/P , CCG/P , CAT/H , CAC/H , CAA/Q , CAG/Q , CGT/R , CGC/R , CGA/R , CGG/R , ATT/I+ , ATC/I , ATA/I , ATG/M+ , ACT/T , ACC/T , ACA/T , ACG/T , AAT/N , AAC/N , AAA/K , AAG/K , AGT/S , AGC/S , AGA/R , AGG/R , GTT/V , GTC/V , GTA/V , GTG/V+ , GCT/A , GCC/A , GCA/A , GCG/A , GAT/D , GAC/D , GAA/E , GAG/E , GGT/G , GGC/G , GGA/G , GGG/G",
 )
-SNPEFF_CODON_TABLE_NAMES = frozenset(line.split(" : ", 1)[0][len("codon.") :] for line in SNPEFF_CODON_TABLES)
 
 
 class SnpEffNode(AnnotationCommandNode):
@@ -92,8 +91,12 @@ class SnpEffNode(AnnotationCommandNode):
     CITATION_URLS = ["https://doi.org/10.4161/fly.19695"]
     CITATION_TEXT = "A program for annotating and predicting the effects of SNPs."
     REQUIRED_PATH_INPUTS = ("vcf", "database")
-    #: SnpEff's own config marks M and MT of the human genomes this way.
-    DEFAULT_CODON_TABLES = "M:Vertebrate_Mitochondrial,MT:Vertebrate_Mitochondrial"
+    #: SnpEff's own config marks M and MT of every human genome this way, and its
+    #: build documentation asks for the entry on mitochondrial sequences.
+    CHROMOSOME_CODON_TABLES = (
+        ("M", "Vertebrate_Mitochondrial"),
+        ("MT", "Vertebrate_Mitochondrial"),
+    )
     AUDIT_STATUS = "contract-checked-no-external-execution"
     _GENOME_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
     EXIT_SEMANTICS = (
@@ -122,17 +125,6 @@ class SnpEffNode(AnnotationCommandNode):
                         )
                     },
                 ),
-                "codon_tables": (
-                    "STRING",
-                    {
-                        "default": cls.DEFAULT_CODON_TABLES,
-                        "description": (
-                            "Codon table per chromosome as chromosome:table pairs. SnpEff translates with the "
-                            "standard code unless a chromosome is named here, as its own config names M and MT "
-                            "of the human genomes. Leave empty for the standard code everywhere"
-                        ),
-                    },
-                ),
                 "memory": ("INT", {"default": 8, "min": 1, "max": 128}),
                 "canonical": ("BOOLEAN", {"default": False}),
                 "no_upstream": ("BOOLEAN", {"default": False}),
@@ -156,23 +148,7 @@ class SnpEffNode(AnnotationCommandNode):
         validation = validate_int(inputs.get("memory", 8), "memory", minimum=1, maximum=128)
         if validation is not True:
             return validation
-        for pair in cls._codon_table_pairs(inputs):
-            if ":" not in pair:
-                return f"Input 'codon_tables' needs chromosome:table pairs, got: {pair}"
-            chromosome, table = (part.strip() for part in pair.split(":", 1))
-            if not chromosome:
-                return f"Input 'codon_tables' names no chromosome in: {pair}"
-            if table not in SNPEFF_CODON_TABLE_NAMES:
-                return (
-                    f"Input 'codon_tables' names an unknown codon table: {table}; "
-                    "use a SnpEff table such as Vertebrate_Mitochondrial"
-                )
         return True
-
-    @classmethod
-    def _codon_table_pairs(cls, inputs: dict[str, Any]) -> list[str]:
-        raw = str(inputs.get("codon_tables", cls.DEFAULT_CODON_TABLES) or "")
-        return [pair.strip() for pair in raw.split(",") if pair.strip()]
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
@@ -258,10 +234,9 @@ class SnpEffNode(AnnotationCommandNode):
         # snpEff.config only knows SnpEff's own published genomes -- which is
         # every custom or workflow-built database. Declare this one explicitly.
         config_path = prepared_root / "snpEff.config"
-        chromosome_tables = []
-        for pair in cls._codon_table_pairs(inputs):
-            chromosome, table = (part.strip() for part in pair.split(":", 1))
-            chromosome_tables.append(f"{genome}.{chromosome}.codonTable : {table}")
+        chromosome_tables = [
+            f"{genome}.{chromosome}.codonTable : {table}" for chromosome, table in cls.CHROMOSOME_CODON_TABLES
+        ]
         config_path.write_text(
             "\n".join(
                 [

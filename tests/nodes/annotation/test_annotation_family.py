@@ -239,15 +239,8 @@ def test_snpeff_config_declares_the_codon_tables_and_the_mitochondrion(tmp_path:
     assert "TGA/W" in config
     assert "GRCh38.105.MT.codonTable : Vertebrate_Mitochondrial" in config
     assert "GRCh38.105.M.codonTable : Vertebrate_Mitochondrial" in config
-
-    plain = _snpeff_inputs(tmp_path, codon_tables="")
-    plain_outputs = SnpEffNode.PLAN_OUTPUTS(plain, tmp_path / "plain")
-    SnpEffNode.PREPARE_EXECUTION(plain, plain_outputs)
-    plain_config = (plain_outputs[0].parent / "snpeff_data" / "snpEff.config").read_text(encoding="utf-8")
-    assert "codonTable" not in plain_config
-
-    assert "unknown codon table" in str(SnpEffNode.VALIDATE_INPUTS(_snpeff_inputs(tmp_path, codon_tables="MT:Martian")))
-    assert "chromosome:table" in str(SnpEffNode.VALIDATE_INPUTS(_snpeff_inputs(tmp_path, codon_tables="MT")))
+    assert config.startswith("data.dir = ")
+    assert "GRCh38.105.genome : GRCh38.105" in config
 
 
 def test_snpeff_requires_materialized_inputs_and_stages_a_separate_predictor(tmp_path: Path) -> None:
