@@ -427,7 +427,7 @@ class _CrossMapBedContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "chromid": (
@@ -440,7 +440,13 @@ class _CrossMapBedContract(ToolsIUCCommandContract):
                 ),
                 "merge_unmapped_entries": (
                     "BOOLEAN",
-                    {"default": False, "description": "Merge failed and converted BED entries into one output"},
+                    {
+                        "default": False,
+                        "description": (
+                            "Write CrossMap's comparison into one text file instead: each line holds the old entry "
+                            "and then the new one, or the word Unmap; BED tools would read the old positions"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -548,7 +554,7 @@ class _CrossMapBamContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "optional_tags": ("BOOLEAN", {"default": False, "description": "Add CrossMap optional BAM mapping tags"}),
@@ -641,7 +647,7 @@ class _CrossMapBigWigContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
             },
@@ -695,9 +701,9 @@ class _CrossMapGffContract(ToolsIUCCommandContract):
         out_path = f"{_out(inputs)}/output"
         cmd = ["CrossMap", "gff", str(inputs.get("input_chain", "")), str(inputs.get("input", ""))]
         if cls._include_fails(inputs):
-            cmd.append(out_path)
-        else:
             _add_shell_redirect(cmd, out_path)
+        else:
+            cmd.append(out_path)
         return _shell_join(cmd)
 
     @classmethod
@@ -730,14 +736,17 @@ class _CrossMapGffContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "include_fails": (
                     "BOOLEAN",
                     {
                         "default": False,
-                        "description": "Include failed liftovers in the output with CrossMap fail markers",
+                        "description": (
+                            "Write CrossMap's comparison instead of a GFF/GTF file: each line holds the old entry "
+                            "and then the new one, or the word fail"
+                        ),
                     },
                 ),
             },
@@ -842,7 +851,7 @@ class _CrossMapRegionContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "ratio": (
@@ -965,7 +974,7 @@ class _CrossMapVcfContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for input VCF and target FASTA",
+                        "description": "No effect: the VCF and FASTA files given here are always used",
                     },
                 ),
                 "index_source": (
@@ -973,7 +982,7 @@ class _CrossMapVcfContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
                 "no_comp_alleles": (
@@ -1058,7 +1067,7 @@ class _CrossMapWigContract(ToolsIUCCommandContract):
                     {
                         "default": "history",
                         "options": cls.INDEX_SOURCE_OPTIONS,
-                        "description": "Galaxy source selector for cached or history chain files",
+                        "description": "No effect: the chain file in input_chain is always used",
                     },
                 ),
             },

@@ -366,6 +366,8 @@ def test_abricate_exposes_galaxy_aligned_metadata_and_software_citation() -> Non
         "megares",
         "ecoli_vf",
         "upec_expec_vf",
+        "bacmet2",
+        "victors",
     ]
     assert info["input"]["optional"]["no_header"][1]["default"] is False
     assert info["input"]["optional"]["min_dna_id"][1]["default"] == 80
@@ -419,7 +421,7 @@ def test_abricate_renders_scan_command_outputs_and_validates(tmp_path: Path) -> 
     assert node_class.VALIDATE_INPUTS({"file_input": ""}) == "file_input is required"
     assert node_class.VALIDATE_INPUTS({"file_input": "assembly.fa", "db": "bad"}) == (
         "db must be one of: argannot, card, ecoh, ncbi, resfinder, plasmidfinder, vfdb, megares, ecoli_vf, "
-        "upec_expec_vf"
+        "upec_expec_vf, bacmet2, victors"
     )
     assert node_class.VALIDATE_INPUTS({"file_input": "assembly.fa", "min_dna_id": -1}) == (
         "min_dna_id must be between 0 and 100"
@@ -496,7 +498,7 @@ def test_abricate_summary_renders_summary_command_outputs_and_validates(tmp_path
         "mkdir -p /work/abricate_summary/reports && "
         "ln -sf output_db-card.txt /work/abricate_summary/reports/Card_Results.txt && "
         "ln -sf 'megares results.tsv' /work/abricate_summary/reports/megares_results.tsv && "
-        "cd /work/abricate_summary/reports && abricate --summary '*' "
+        "cd /work/abricate_summary/reports && abricate --summary Card_Results.txt megares_results.tsv "
         "> /work/abricate_summary/summary.tsv"
     )
 
@@ -509,7 +511,7 @@ def test_abricate_summary_renders_summary_command_outputs_and_validates(tmp_path
         "mkdir -p /work/abricate_summary/reports && "
         "ln -sf card.tsv /work/abricate_summary/reports/card.tsv && "
         "ln -sf megares.tsv /work/abricate_summary/reports/megares.tsv && "
-        "cd /work/abricate_summary/reports && abricate --summary '*' "
+        "cd /work/abricate_summary/reports && abricate --summary card.tsv megares.tsv "
         "> /work/abricate_summary/summary.tsv"
     )
 

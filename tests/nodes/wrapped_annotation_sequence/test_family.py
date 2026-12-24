@@ -102,7 +102,7 @@ CASES: dict[str, Case] = {
     ),
     "augustus": (
         family.AugustusNode,
-        {"input_genome": "genome.fa", "model_mode": "builtin"},
+        {"input_genome": "genome.fa", "model_mode": "builtin", "outputs": ["protein", "codingseq", "cds"]},
         "augustus",
         ("augustus.gtf", "protein.fasta", "codingseq.fasta"),
         ("output", "protein_output", "codingseq_output"),

@@ -191,10 +191,17 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
             result = cls._validate_range(inputs, key, 0, 1)
             if result is not True:
                 return result
+        weights = [inputs.get(key) for key in cls.WEIGHT_DEFAULTS]
+        total = sum(
+            float(default if weight in (None, "") else weight)
+            for weight, default in zip(weights, cls.WEIGHT_DEFAULTS.values())
+        )
+        if abs(total - 1) > 0.00001:
+            return f"alpha, beta, gamma and epsilon must add up to 1, they add up to {total:g}; change them together"
         for key in cls.EXPECTED_DEFAULTS:
-            result = cls._validate_range(inputs, key, 0, 1000)
+            result = cls._validate_range(inputs, key, 0, float("inf"))
             if result is not True:
-                return result
+                return str(result).replace("between 0 and inf", "0 or more")
         return True
 
     @classmethod
@@ -202,7 +209,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
         return {
             "required": {
                 "alignmentgff3": ("GFF3", {"description": "Transcript alignment GFF3 file"}),
-                "genesgff3": ("GFF3", {"description": "Gene prediction or annotation GFF3 file"}),
+                "genesgff3": ("GFF3", {"description": "Gene prediction or annotation GFF3 file; the output is this GFF3 with the two scores added to each gene model"}),
             },
             "optional": {
                 "alpha": (
@@ -211,7 +218,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["alpha"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for intron confirmation or expected CDS length support",
+                        "description": "Weight for intron confirmation or expected CDS length support; the four weights add up to 1",
                     },
                 ),
                 "beta": (
@@ -220,7 +227,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["beta"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for exon coverage in the integrity score",
+                        "description": "Weight for exon coverage in the integrity score; the four weights add up to 1",
                     },
                 ),
                 "gamma": (
@@ -229,7 +236,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["gamma"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for expected 5 prime UTR length support",
+                        "description": "Weight for expected 5 prime UTR length support; the four weights add up to 1",
                     },
                 ),
                 "epsilon": (
@@ -238,7 +245,7 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                         "default": cls.WEIGHT_DEFAULTS["epsilon"],
                         "min": 0,
                         "max": 1,
-                        "description": "Weight for expected 3 prime UTR length support",
+                        "description": "Weight for expected 3 prime UTR length support; the four weights add up to 1",
                     },
                 ),
                 "expcds": (
@@ -246,7 +253,6 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                     {
                         "default": cls.EXPECTED_DEFAULTS["expcds"],
                         "min": 0,
-                        "max": 1000,
                         "description": "Expected CDS length in base pairs",
                     },
                 ),
@@ -255,7 +261,6 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                     {
                         "default": cls.EXPECTED_DEFAULTS["exp5putr"],
                         "min": 0,
-                        "max": 1000,
                         "description": "Expected 5 prime UTR length in base pairs",
                     },
                 ),
@@ -264,7 +269,6 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
                     {
                         "default": cls.EXPECTED_DEFAULTS["exp3putr"],
                         "min": 0,
-                        "max": 1000,
                         "description": "Expected 3 prime UTR length in base pairs",
                     },
                 ),
@@ -330,8 +334,10 @@ class _AegeanLocusPocusContract(ToolsIUCCommandContract):
             cmd.append(mode)
         if inputs.get("skipiloci"):
             cmd.append("--skipiiloci")
-        if str(inputs.get("refine", "") or "") == "--refine" and inputs.get("cds"):
-            cmd.append("--cds")
+        if str(inputs.get("refine", "") or "") == "--refine":
+            cmd.append("--refine")
+            if inputs.get("cds"):
+                cmd.append("--cds")
         cmd.extend(["-m", str(inputs.get("minoverlap", 1))])
         cmd.extend(["-f", str(inputs.get("filter", "gene") or "gene")])
         _add_if_value(cmd, "-p", inputs.get("parent"))
@@ -428,7 +434,7 @@ class _AegeanLocusPocusContract(ToolsIUCCommandContract):
                         "default": 1,
                         "min": 1,
                         "max": 20,
-                        "description": "Minimum overlapping nucleotides for grouping genes in one iLocus",
+                        "description": "In refine mode, minimum overlapping nucleotides for grouping genes in one iLocus",
                     },
                 ),
                 "filter": (
@@ -496,10 +502,6 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
         return f"{_out(inputs)}/parseval.txt"
 
     @classmethod
-    def _html_output(cls, inputs: dict[str, Any]) -> str:
-        return f"{_out(inputs)}/parseval.html"
-
-    @classmethod
     def _html_files_path(cls, inputs: dict[str, Any]) -> str:
         return f"{_out(inputs)}/parseval_html.files"
 
@@ -532,7 +534,6 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
                     _shell_join(["mkdir", "-p", html_files]),
                     _shell_join(cmd),
                     f"echo {shlex.quote('</div> </body> </html>')} >> {shlex.quote(html_index)}",
-                    _shell_join(["cp", html_index, cls._html_output(inputs)]),
                 ]
             )
         cmd.extend(["-f", "text", "-o", cls._text_output(inputs)])
@@ -543,7 +544,8 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
         if cls._output_type(inputs) == "html":
-            return [out / "parseval.html"]
+            # The page links its style sheet, scripts and sub-pages by relative path.
+            return [out / "parseval_html.files" / "index.html"]
         return [out / "parseval.txt"]
 
     @classmethod
@@ -565,7 +567,7 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
             return "referencegff3 is required"
         if not str(inputs.get("predictiongff3", "")).strip():
             return "predictiongff3 is required"
-        for key, minimum, maximum in (("delta", 0, 20), ("maxtrans", 1, 50)):
+        for key, minimum, maximum in (("delta", 0, 20), ("maxtrans", 0, 2**31 - 1)):
             result = cls._validate_int_range(inputs, key, minimum, maximum)
             if result is not True:
                 return result
@@ -588,7 +590,7 @@ class _AegeanParsevalContract(ToolsIUCCommandContract):
                 ),
                 "maxtrans": (
                     "INT",
-                    {"default": 32, "min": 1, "max": 50, "description": "Maximum transcripts allowed per locus"},
+                    {"default": 32, "min": 0, "description": "Maximum transcripts allowed per locus; 0 for no limit"},
                 ),
                 "output_type": (
                     "STRING",
@@ -642,7 +644,7 @@ class _AugustusContract(ToolsIUCCommandContract):
     STRANDS = ["both", "forward", "backward"]
     GENE_MODELS = ["complete", "partial", "intronless", "atleastone", "exactlyone"]
     OUTPUT_SELECTIONS = ["protein", "codingseq", "introns", "start", "stop", "cds"]
-    DEFAULT_OUTPUTS = ["protein", "codingseq", "cds"]
+    DEFAULT_OUTPUTS = ["cds"]
     OUTPUT_FORMATS = ["gtf", "gff3"]
     ORGANISMS = [
         "human",
@@ -657,6 +659,160 @@ class _AugustusContract(ToolsIUCCommandContract):
         "s_aureus",
         "E_coli_K12",
         "template_prokaryotic",
+        "adorsata",
+        "aedes",
+        "amphimedon",
+        "ancylostoma_ceylanicum",
+        "anidulans",
+        "Anopheles_gambiae",
+        "Argopecten_irradians",
+        "aspergillus_fumigatus",
+        "aspergillus_nidulans",
+        "aspergillus_oryzae",
+        "aspergillus_terreus",
+        "Aurelia_aurita",
+        "b_pseudomallei",
+        "Bathycoccus_prasinos",
+        "Berviolum_minutum",
+        "bombus_impatiens1",
+        "bombus_terrestris2",
+        "botrytis_cinerea",
+        "Branchiostoma_floridae",
+        "brugia",
+        "c_elegans_trsk",
+        "cacao",
+        "camponotus_floridanus",
+        "candida_albicans",
+        "candida_guilliermondii",
+        "candida_tropicalis",
+        "Cassiopea_xamachana",
+        "chaetomium_globosum",
+        "chiloscyllium",
+        "chlamy2011",
+        "chlamydomonas",
+        "Chlamydomonas_eustigma",
+        "chlorella",
+        "Chloropicon_primus",
+        "Chrysaora_chesapeakei",
+        "ciona",
+        "coccidioides_immitis",
+        "Conidiobolus_coronatus",
+        "coprinus",
+        "coprinus_cinereus",
+        "coyote_tobacco",
+        "cryptococcus",
+        "cryptococcus_neoformans_gattii",
+        "cryptococcus_neoformans_neoformans_B",
+        "cryptococcus_neoformans_neoformans_JEC21",
+        "Cryptosporidium_hominis",
+        "culex",
+        "Cyclotella_cryptica",
+        "debaryomyces_hansenii",
+        "Dermasterias_imbricata",
+        "Dunaliella_salina",
+        "Ectocarpus_siliculosus",
+        "elephant_shark",
+        "Encephalitozoon_cuniculi",
+        "encephalitozoon_cuniculi_GB",
+        "eremothecium_gossypii",
+        "Fistulifera_solaris",
+        "fly_exp",
+        "Fragilariopsis_cylindrus_CCMP1102",
+        "fusarium",
+        "fusarium_graminearum",
+        "galdieria",
+        "gigaspora_margarita",
+        "Gonapodya_prolifera",
+        "heliconius_melpomene1",
+        "histoplasma",
+        "histoplasma_capsulatum",
+        "honeybee1",
+        "Hydra_vulgaris",
+        "hymenolepis_microstoma",
+        "japaneselamprey",
+        "kluyveromyces_lactis",
+        "laccaria_bicolor",
+        "leishmania_tarentolae",
+        "Leptasterias_sp",
+        "Loa_loa",
+        "lodderomyces_elongisporus",
+        "magnaporthe_grisea",
+        "maize5",
+        "Micromonas_commoda",
+        "Micromonas_pusilla",
+        "mnemiopsis_leidyi",
+        "Monoraphidium_neglectum",
+        "Monosiga_brevicollis",
+        "Naegleria_gruberi",
+        "nasonia",
+        "nematostella_vectensis",
+        "Nemopilema_nomurai",
+        "neurospora",
+        "neurospora_crassa",
+        "Notospermus_geniculatus",
+        "Ostreococcus_sp_lucimarinus",
+        "Ostreococcus_tauri",
+        "Paramecium_tetraurelia",
+        "parasteatoda",
+        "pchrysosporium",
+        "pea_aphid",
+        "Pediculus_humanus",
+        "Perkinsus_marinus",
+        "pfalciparum",
+        "Phaeodactylum_tricornutum",
+        "phanerochaete_chrysosporium",
+        "Physcomitrium_patens",
+        "pichia_stipitis",
+        "pisaster",
+        "pneumocystis",
+        "Populus_trichocarpa",
+        "Pseudo-nitzschia_multistriata",
+        "Ptychodera_flava",
+        "Pycnopodia_helianthoides",
+        "Raphidocelis_subcapitata",
+        "rhincodon",
+        "rhizopus_oryzae",
+        "rhodnius",
+        "Rhopilema_esculentum",
+        "Ricinus_communis",
+        "s_pneumoniae",
+        "saccharomyces",
+        "saccharomyces_cerevisiae_rm11-1a_1",
+        "saccharomyces_cerevisiae_S288C",
+        "schistosoma",
+        "schistosoma2",
+        "schizosaccharomyces_pombe",
+        "Sclerotinia_sclerotiorum",
+        "scyliorhinus",
+        "sealamprey",
+        "Skeletonema_costatum",
+        "Sordaria_macrospora",
+        "Sphaceloma_murrayae",
+        "strongylocentrotus_purpuratus",
+        "sulfolobus_solfataricus",
+        "sunflower",
+        "Taeniopygia_guttata",
+        "tetrahymena",
+        "Thalassiosira_pseudonana_CCMP1335",
+        "thermoanaerobacter_tengcongensis",
+        "tomato",
+        "toxoplasma",
+        "tribolium2012",
+        "trichinella",
+        "Trichoplax_adhaerens",
+        "Trypanosoma_cruzi",
+        "ustilago",
+        "ustilago_maydis",
+        "verticillium_albo_atrum1",
+        "verticillium_longisporum1",
+        "Vitis_vinifera",
+        "Vitrella_brassicaformis",
+        "volvox",
+        "wheat",
+        "Xenopus_tropicalis",
+        "Xiphophorus_maculatus",
+        "Xipophorus_maculatus",
+        "yarrowia_lipolytica",
     ]
 
     @classmethod
@@ -724,7 +880,7 @@ class _AugustusContract(ToolsIUCCommandContract):
         hintsfile = str(inputs.get("hintsfile", "") or "")
         extrinsiccfg = str(inputs.get("extrinsiccfg", "") or "")
         if hintsfile or extrinsiccfg:
-            cmd.extend(["--hintsfile", hintsfile, "--extrinsicCfgFile", extrinsiccfg])
+            cmd.extend([f"--hintsfile={hintsfile}", f"--extrinsicCfgFile={extrinsiccfg}"])
         if inputs.get("range_start") not in (None, "") or inputs.get("range_stop") not in (None, ""):
             cmd.append(f"--predictionStart={inputs.get('range_start', '')}")
             cmd.append(f"--predictionEnd={inputs.get('range_stop', '')}")
@@ -738,7 +894,9 @@ class _AugustusContract(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         commands = cls._history_model_stage(inputs)
         selected = set(cls._selected_outputs(inputs))
-        augustus_pipe = f"{cls._augustus_command(inputs)} | tee {shlex.quote(cls._main_output_path(inputs))}"
+        augustus_pipe = (
+            f"set -o pipefail && {cls._augustus_command(inputs)} | tee {shlex.quote(cls._main_output_path(inputs))}"
+        )
         if "protein" in selected or "codingseq" in selected:
             extract_features = helper_script(
                 cls.NODE_ID,
@@ -842,7 +1000,7 @@ class _AugustusContract(ToolsIUCCommandContract):
                     {
                         "default": "human",
                         "options": cls.ORGANISMS,
-                        "description": "Built-in AUGUSTUS species model name; any installed species name may be entered",
+                        "description": "Species model that comes with AUGUSTUS 3.5.0; for a model of your own set model_mode to history",
                     },
                 ),
                 "custom_model": ("FILE", {"default": "", "description": "AUGUSTUS trained model archive"}),
@@ -864,7 +1022,10 @@ class _AugustusContract(ToolsIUCCommandContract):
                         "default": cls.DEFAULT_OUTPUTS,
                         "options": cls.OUTPUT_SELECTIONS,
                         "multiple": True,
-                        "description": "AUGUSTUS feature comments to emit and optional FASTA files to extract",
+                        "description": (
+                            "AUGUSTUS feature comments to emit; protein and codingseq also give a FASTA file "
+                            "and need the helper script named in extract_features_path"
+                        ),
                     },
                 ),
                 "output_format": (

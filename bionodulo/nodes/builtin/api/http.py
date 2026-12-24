@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import time
@@ -13,6 +14,9 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 
+# The body is kept unpacked, so what the server said about its packing no longer holds.
+_TRANSFER_HEADERS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
+
 ResponseSender = Callable[..., Awaitable[httpx.Response]]
 Clock = Callable[[], float]
 Sleeper = Callable[[float], Awaitable[None]]
@@ -23,7 +27,7 @@ class _CacheEntry:
     expires_at: float
     status_code: int
     headers: dict[str, str]
-    text: str
+    content: bytes
     url: str
 
 
@@ -70,7 +74,7 @@ class APICache:
         request = httpx.Request("GET", entry.url)
         return httpx.Response(
             entry.status_code,
-            text=entry.text,
+            content=entry.content,
             headers=entry.headers,
             request=request,
         )
@@ -82,8 +86,8 @@ class APICache:
         entry = _CacheEntry(
             expires_at=self._clock() + ttl,
             status_code=response.status_code,
-            headers=dict(response.headers),
-            text=response.text,
+            headers={name: value for name, value in response.headers.items() if name.lower() not in _TRANSFER_HEADERS},
+            content=response.content,
             url=str(response.url),
         )
         if self.cache_dir is not None:
@@ -106,7 +110,7 @@ class APICache:
                 expires_at=float(payload["expires_at"]),
                 status_code=int(payload["status_code"]),
                 headers={str(k): str(v) for k, v in dict(payload.get("headers", {})).items()},
-                text=str(payload.get("text", "")),
+                content=base64.b64decode(payload["content"]),
                 url=str(payload["url"]),
             )
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
@@ -118,7 +122,7 @@ class APICache:
         request = httpx.Request("GET", entry.url)
         return httpx.Response(
             entry.status_code,
-            text=entry.text,
+            content=entry.content,
             headers=entry.headers,
             request=request,
         )
@@ -129,7 +133,7 @@ class APICache:
             "expires_at": entry.expires_at,
             "status_code": entry.status_code,
             "headers": entry.headers,
-            "text": entry.text,
+            "content": base64.b64encode(entry.content).decode("ascii"),
             "url": entry.url,
         }
         path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
@@ -220,7 +224,8 @@ class APIHttpClient:
                 response = await self._dispatch(
                     method,
                     url,
-                    params=clean_params,
+                    # httpx drops the query of the URL when it gets params, also when they are empty.
+                    params=clean_params or None,
                     headers=headers or {},
                     json=json,
                     data=data,
@@ -283,7 +288,7 @@ class APIHttpClient:
 
     @staticmethod
     def _cache_key(method: str, url: str, params: dict[str, Any], headers: dict[str, str]) -> str:
-        request = httpx.Request(method, url, params=params, headers=headers)
+        request = httpx.Request(method, url, params=params or None, headers=headers)
         header_items = sorted((str(key).lower(), str(value)) for key, value in headers.items())
         header_digest = hashlib.sha256(json.dumps(header_items, separators=(",", ":")).encode("utf-8")).hexdigest()
         return f"{method} {request.url} {header_digest}"
