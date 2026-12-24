@@ -44,7 +44,7 @@ class PhylogeneticTreeBuilderNode(BaseNode):
     CATEGORY = "phylogeny"
     DESCRIPTION = (
         "Build phylogenetic trees using multiple methods with consensus from existing Newick outputs. "
-        "majority builds the majority-rule consensus (clades in more than half of the trees; all trees "
+        "majority builds the majority-rule consensus (clades in at least half of the trees; all trees "
         "need the same taxa); first returns the first tree."
     )
     SEARCH_ALIASES = [

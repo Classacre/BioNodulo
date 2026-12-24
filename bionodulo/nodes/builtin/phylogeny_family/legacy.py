@@ -755,9 +755,12 @@ class _ModelTestNGContract(CommandNode):
                     "STRING",
                     {
                         "default": "",
-                        "options": ["", "lewis", "felsenstein", "stamatakis"],
+                        "options": ["", "lewis"],
                         "advanced": True,
-                        "description": "Correction used when ascertainment_bias is on; ignored otherwise",
+                        "description": (
+                            "Correction used when ascertainment_bias is on. Only lewis is offered: "
+                            "felsenstein and stamatakis need site weights, which this node does not take"
+                        ),
                     },
                 ),
             },

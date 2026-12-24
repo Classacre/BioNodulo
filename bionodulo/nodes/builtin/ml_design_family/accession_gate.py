@@ -74,6 +74,7 @@ class AccessionGateNode(MLDesignNode):
     """Validate an accession manifest TSV and optionally verify file hashes."""
 
     NODE_ID = "accession_gate"
+    CACHE_VERSION = "1.0.0-fetch-date"
     DISPLAY_NAME = "Accession Gate"
     DESCRIPTION = (
         "Validate a manifest TSV (columns accession, resolved_version, feature_used, fetch_date, "

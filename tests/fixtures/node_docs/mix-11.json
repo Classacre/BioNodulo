@@ -198,6 +198,30 @@
     ]
   },
   {
+    "finding": "N1195",
+    "node": "modeltest_ng",
+    "why": "ModelTest-NG stops when felsenstein comes without the weight of the dummy sites, and the node has no input for it.",
+    "source": "https://github.com/ddarriba/modeltest/blob/2d069962282cb3696c0021d298df044623bf5e38/src/meta.cpp",
+    "inputs": {
+      "alignment": "{tmp}/a.fa",
+      "ascertainment_bias": true,
+      "ascertainment_algorithm": "felsenstein"
+    },
+    "refuses": "'felsenstein' needs site weights"
+  },
+  {
+    "finding": "N1195",
+    "node": "modeltest_ng",
+    "why": "stamatakis reads one weight per state after a colon and does not check that they are there; the node has no input for them.",
+    "source": "https://github.com/ddarriba/modeltest/blob/2d069962282cb3696c0021d298df044623bf5e38/src/meta.cpp",
+    "inputs": {
+      "alignment": "{tmp}/a.fa",
+      "ascertainment_bias": true,
+      "ascertainment_algorithm": "stamatakis"
+    },
+    "refuses": "'stamatakis' needs site weights"
+  },
+  {
     "finding": "N1197",
     "node": "raxml_ng",
     "why": "Turning tree_search off always stopped the run, because --evaluate needs a tree and the node had no input for one.",

@@ -1101,7 +1101,7 @@ async def test_phylogenetic_tree_builder_writes_consensus_and_manifest(tmp_path:
 @pytest.mark.asyncio
 async def test_phylogenetic_tree_builder_majority_counts_clades_not_identical_strings(tmp_path: Path) -> None:
     # No two trees are identical (different branch lengths and child order), yet the clade (A,B)
-    # is in all three and (C,D) in two of three, so the majority-rule consensus holds both.
+    # is in all three, so the majority-rule consensus holds it; (C,D) is in one of three and is left out.
     trees = [
         "(((A:0.1,B:0.1):0.2,C:0.3):0.1,D:0.4);",
         "(((B:0.2,A:0.1):0.1,D:0.3):0.1,C:0.4);",
@@ -1126,6 +1126,28 @@ async def test_phylogenetic_tree_builder_majority_counts_clades_not_identical_st
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     assert manifest["selected_tree_index"] is None
     assert not any(entry["selected"] for entry in manifest["trees"])
+
+
+@pytest.mark.asyncio
+async def test_phylogenetic_tree_builder_majority_keeps_a_clade_in_exactly_half_of_the_trees(tmp_path: Path) -> None:
+    trees = ["((A,B),C,D,E);", "((A,B),C,D,E);", "(A,B,C,D,E);", "((C,D),A,B,E);"]
+    paths = []
+    for number, text in enumerate(trees):
+        path = tmp_path / f"t{number}.nwk"
+        path.write_text(text + "\n", encoding="utf-8")
+        paths.append(str(path))
+
+    node_class = builtin_node_class("phylogenetic_tree_builder")
+    consensus_path, _manifest_path = await node_class().run(
+        tree_files="\n".join(paths), consensus_method="majority", context=_context(tmp_path, "phylo_builder")
+    )
+
+    from Bio import Phylo
+
+    consensus = Phylo.read(consensus_path, "newick")
+    clades = {frozenset(leaf.name for leaf in clade.get_terminals()) for clade in consensus.get_nonterminals()}
+    assert clades == {frozenset("ABCDE"), frozenset("AB")}
+    assert "at least half of the trees" in node_class.DESCRIPTION
 
 
 @pytest.mark.asyncio
