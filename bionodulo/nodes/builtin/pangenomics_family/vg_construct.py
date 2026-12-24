@@ -55,6 +55,8 @@ class VGConstructNode(PangenomicsCommandContract):
             return "vcf_index is required for a bgzip-compressed VCF"
         if not compressed_vcf and vcf_index:
             return "vcf_index is only valid when vcf is bgzip-compressed"
+        if inputs.get("region") and not compressed_vcf:
+            return "region needs a bgzip-compressed VCF (.vcf.gz) with its .tbi index; vg cannot take a region from a plain VCF"
         for name, default in (("max_node_size", 32), ("threads", 1)):
             validation = _positive_int(inputs.get(name, default), name, default)
             if isinstance(validation, str):
@@ -130,7 +132,7 @@ class VGConstructNode(PangenomicsCommandContract):
                         "description": "Exact tabix <vcf>.tbi sidecar required when vcf is bgzip-compressed",
                     },
                 ),
-                "region": ("STRING", {"default": "", "description": "Region (e.g., chr1:1-1000000)"}),
+                "region": ("STRING", {"default": "", "description": "Region (e.g., chr1:1-1000000); needs a bgzip-compressed VCF with its index"}),
                 "max_node_size": ("INT", {"default": 32, "min": 1}),
                 "threads": ("INT", {"default": 1, "min": 1}),
                 "alt_paths": ("BOOLEAN", {"default": True, "description": "Retain hashed alternate paths (-a)"}),
