@@ -82,7 +82,9 @@ const MAX_RESENDS = 3;
 /**
  * How long a refused save in a live room waits for the stamp of the colleague
  * whose save moved the row: the stamp travels through the room and can arrive
- * some moments after the refusal.
+ * some moments after the refusal. The time is counted for each row anew: a
+ * row that was saved again while a stamp was waited for gets the whole of it
+ * from the moment it was read.
  */
 export const STAMP_WAIT_MS = 2000;
 const STAMP_LOOK_MS = 100;
@@ -750,21 +752,27 @@ export class CloudSaveQueue {
    * what was done since. A stamp later than the row means that the row has
    * been saved again since it was read, so it is read once more; a stamp
    * later than a row just read names no save of this row (a guest with a
-   * changed client can write one) and counts as none. It is as good as the
-   * room's save when the tab holds everything
-   * the row changed (holdsRow), which covers a colleague who saved and left
-   * the room before their stamp could be written. That is asked only of a tab
-   * that took content from a room and is not at a revision from before the
-   * stamp it knows: such a tab's last save says nothing about who changed
-   * what since, and only the stamp counts for it.
+   * changed client can write one) and does not make it the room's. It is as
+   * good as the room's save when the tab holds everything the row changed
+   * (holdsRow), which covers a colleague who saved and left the room before
+   * their stamp could be written. That is asked only of a tab that took
+   * content from a room and is not at a revision from before the stamp it
+   * knows (a made-up later stamp therefore rules it out too): such a tab's
+   * last save says nothing about who changed what since, and only the stamp
+   * counts for it.
    *
    * In a live room the stamp of a colleague's save may still be on its way,
-   * so it is waited for. The row may be saved again during that wait: it is
-   * read once more and judged anew, within the same time, so the resend does
-   * not name a revision that is already gone.
+   * so it is waited for, STAMP_WAIT_MS at most. The row may be saved again
+   * during that wait: it is read once more and judged anew, so the resend
+   * does not name a revision that is already gone. That newer row gets a wait
+   * of its own, since its stamp set out later than the one that just came: in
+   * a busy session one time for the whole refusal would leave the newest row
+   * a fraction of it, and a healthy room would end in a conflict. The waits
+   * cannot follow one another without cause: a newer row is reached only once
+   * the room's stamp has come up to the row before it.
    */
   private async roomsRow(id: string, key: string, row: Workflow, current: () => boolean): Promise<Workflow | null> {
-    const until = Date.now() + STAMP_WAIT_MS;
+    let until = Date.now() + STAMP_WAIT_MS;
     for (;;) {
       const revision = cloudWorkflowRevision(row);
       if (!revision) return null;
@@ -790,6 +798,7 @@ export class CloudSaveQueue {
       // Saved once more, past the stamp: judged anew. Anything else is a stamp ahead of the row as it is.
       if (!now || rule.newestOf(now, { revision: stamp ?? '' }) === 'room') return null;
       row = again;
+      until = Date.now() + STAMP_WAIT_MS;
     }
   }
 

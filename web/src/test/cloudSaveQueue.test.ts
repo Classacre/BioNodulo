@@ -772,6 +772,40 @@ describe('CloudSaveQueue', () => {
       expect(documents.isConflicted('a')).toBe(false);
     });
 
+    it('in a live room, each newer row gets the whole wait for its stamp: a stamp that comes late, then a row saved again whose stamp takes another second', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200);
+      // The first colleague's stamp takes 1.5 s, and a second colleague has saved by then.
+      await settle(1500);
+      website.getCloudWorkflow.mockResolvedValue(row({ ...outside, name: 'again' }, REV_3));
+      website.saveCloudWorkflow.mockResolvedValue({ updatedAt: '2026-11-19T10:12:00.000Z' });
+      documents.noteRoomStamp('a', REV_2);
+      // The second stamp arrives 1 s later: 2.5 s after the refusal, 1 s after the row it names was first read.
+      await settle(1000);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(sentAgain()).toEqual([]);
+      documents.noteRoomStamp('a', REV_3);
+      await settle(200);
+      expect(sentAgain()).toEqual([REV_3]);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(queue.getStates().a).toBeUndefined();
+      expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(mine), updatedAt: '2026-11-19T10:12:00.000Z', conflict: false });
+    });
+
+    it('in a live room, a newer row whose stamp does not come within its own wait: a conflict', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200 + 1500);
+      website.getCloudWorkflow.mockResolvedValue(row({ ...outside, name: 'again' }, REV_3));
+      documents.noteRoomStamp('a', REV_2);
+      await settle(100 + STAMP_WAIT_MS - 200);
+      expect(documents.isConflicted('a')).toBe(false);
+      await settle(400);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
     it.each([[false], [true]])('a stamp later than the row as it is read again names no save of the row: a conflict (in a live room: %s)', async shared => {
       const { queue, documents } = refusedFor(outside, shared);
       documents.noteRoomStamp('a', '2099-01-01T00:00:00.000Z');
