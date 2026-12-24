@@ -114,9 +114,9 @@ class ColabFoldBatchNode(CommandNode):
             return "Provide at least one of 'fasta' or 'precomputed_msa'"
         if fasta and precomputed_msa:
             return "Inputs 'fasta' and 'precomputed_msa' are mutually exclusive"
-        if fasta and Path(fasta).suffix.lower() not in {".fa", ".faa", ".fasta"}:
+        if fasta and Path(fasta).suffix not in {".fa", ".faa", ".fasta"}:
             return "Input 'fasta' must use a ColabFold-supported .fa, .faa, or .fasta suffix"
-        if precomputed_msa and Path(precomputed_msa).suffix.lower() != ".a3m":
+        if precomputed_msa and Path(precomputed_msa).suffix != ".a3m":
             return "Input 'precomputed_msa' must use the .a3m suffix"
         input_path = Path(precomputed_msa or fasta)
         if input_path.exists():
