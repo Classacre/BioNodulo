@@ -71,6 +71,19 @@ export function failureReason(error: string): string {
   return error.replace(FAILURE_PREFIX, '').trim();
 }
 
+/**
+ * The subgraph nodes around the step an event is about, outermost first; empty
+ * for a step on the canvas. `scoped_id` ("sub/loop@0003/align") separates them
+ * exactly, and a part with an "@" is a pass of a loop or a try/catch. In
+ * `subgraph_path` they are joined with dots, which a node id may hold too, so it
+ * is read only when there is nothing else.
+ */
+export function subgraphPathOf(payload: Record<string, unknown>): string[] {
+  const { scoped_id: scoped, subgraph_path: path } = payload;
+  if (typeof scoped === 'string' && scoped) return scoped.split('/').slice(0, -1).filter(part => !part.includes('@'));
+  return typeof path === 'string' ? path.split('.').filter(Boolean) : [];
+}
+
 /** The first non-empty line of a failure reason. */
 export function firstLine(text: string): string {
   return text.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? '';

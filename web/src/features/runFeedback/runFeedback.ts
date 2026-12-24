@@ -27,7 +27,7 @@ import { getRuns, isActiveRun } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { formatDuration } from '../../utils/runTime';
 import { isOwnRunId } from '../runs/runOwnership';
-import { failureReason, firstLine } from './runResults';
+import { failureReason, firstLine, subgraphPathOf } from './runResults';
 
 /** `interrupted`: the engine stopped the run because it restarted. */
 export type RunPhase = 'queued' | 'running' | 'finished' | 'failed' | 'cancelled' | 'interrupted';
@@ -493,7 +493,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
           const error = typeof payload.error === 'string' ? payload.error : '';
           if (!isOwnStep(payload)) {
             // Kept for the subgraph node: if it fails too, this is why.
-            state.inside = { host: String(payload.subgraph_path ?? '').split('.')[0], error };
+            state.inside = { host: subgraphPathOf(payload)[0] ?? '', error };
             return;
           }
           state.failedNodeId = payload.node_id;

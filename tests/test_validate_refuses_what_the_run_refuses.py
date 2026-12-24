@@ -476,3 +476,32 @@ async def test_a_try_catch_node_with_a_branch_that_cannot_be_ordered_fails_befor
     assert len(per_node["guard"]) == 1
     assert plan["status"] == "failed", plan
     assert "The body of 'guard' cannot be ordered" in plan["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("branch", ["try", "catch"])
+@pytest.mark.parametrize("muted", [False, True])
+async def test_a_loop_in_a_branch_whose_own_body_cannot_be_ordered_fails_the_run(
+    tmp_path: Path, registry: Registry, branch: str, muted: bool
+) -> None:
+    """The Try/Catch around it would take that for a failed attempt, and the run would end "completed"."""
+    workflow = try_catch_with_a_circle_in_one_branch(branch)
+    workflow["nodes"].append(_node("loop", "foreach", items=["x"]))
+    if muted:
+        workflow["nodes"][-1]["ui"] = {"muted": True}
+    workflow["edges"][0] = _edge("guard", branch, "loop", "items")
+    workflow["edges"][3:4] = [
+        _edge("loop", "iteration", "a"),
+        _edge("b", "out", "loop", "body_result"),
+        _edge("loop", "results", "guard", f"_{branch}_result"),
+    ]
+    _of_the_graph, per_node = cycle_errors(workflow, registry)
+    assert list(per_node) == ["loop"]
+
+    result, _events = await _run(tmp_path / "run", workflow)
+    plan = await _dry(tmp_path / "plan", workflow)
+
+    assert result["status"] == plan["status"] == "failed"
+    assert result["error"] == plan["error"]
+    assert result["error"] == "The body of 'loop' cannot be ordered: Cycle detected involving nodes: ['a', 'b']"
+    assert CALLS == []

@@ -13,7 +13,6 @@ import pytest
 from bionodulo.execution.engine.plan import (
     PlanError,
     build_execution_plan,
-    find_loop_bodies,
     nodes_for_semantic_check,
 )
 from bionodulo.execution.executor import WorkflowExecutor
@@ -415,11 +414,9 @@ def test_a_loop_runs_what_validation_calls_its_body_and_the_providers_it_pulls_i
     template = json.loads((TEMPLATES / "robust_designer.json").read_text(encoding="utf-8"))
     pulled_in = 0
     for name, level in _levels(template, "robust_designer"):
-        nodes = {str(node["id"]): node for node in level["nodes"] if node.get("type") not in ("note", "group")}
-        edges = level.get("edges", [])
-        refs = [ref for ref in map(edge_ref, edges) if ref is not None]
+        refs = [ref for ref in map(edge_ref, level.get("edges", [])) if ref is not None]
         control = WorkflowGraph.read(level, registry).control
-        engine = find_loop_bodies(registry, nodes, edges)
+        engine = build_execution_plan(level, {}, registry).loop_bodies
         assert control.loop_bodies == engine, name
         for loop_id, body in engine.items():
             steps = control.steps[loop_id]

@@ -1368,3 +1368,50 @@ async def test_a_while_loop_whose_passes_have_no_result_leaves_its_results_empty
     assert loop["outputs"]["results"] == []
     assert "results" in loop["inactive_outputs"]
     assert _statuses(result)["after"] == "skipped"
+
+
+# ---------------------------------------------------------------------------
+# A Parallel For whose passes return None, fail, or have no result
+# ---------------------------------------------------------------------------
+
+
+def parallel_over(items: list[Any], work_type: str) -> dict[str, Any]:
+    return {
+        "nodes": [_node("loop", "parallel_for", items=items, max_concurrency=1), _node("work", work_type)],
+        "edges": [_edge("loop", "iteration", "work"), _edge("work", "out", "loop", "_parallel_results")],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("returned", [[None, None], ["x", None], ["x", "y"]], ids=str)
+async def test_a_parallel_for_counts_a_pass_that_returned_none_as_completed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returned: list[Any]
+) -> None:
+    monkeypatch.setattr(Scripted, "returns", list(returned))
+
+    result, _events = await _run(tmp_path, parallel_over(["a", "b"], "scripted"))
+
+    outputs = _outputs(result, "loop")
+    assert (outputs["completed_count"], outputs["all_succeeded"]) == (2, True)
+
+
+@pytest.mark.asyncio
+async def test_a_parallel_for_does_not_count_a_failed_pass_as_completed(tmp_path: Path) -> None:
+    result, _events = await _run(tmp_path, parallel_over(["a", "boom", "c"], "step"))
+
+    outputs = _outputs(result, "loop")
+    assert (outputs["completed_count"], outputs["all_succeeded"]) == (2, False)
+
+
+@pytest.mark.asyncio
+async def test_a_pass_without_a_result_is_no_failure_and_not_counted(tmp_path: Path) -> None:
+    """Its result comes from the side of a condition that was not taken."""
+    workflow = parallel_over([True, False], "if_condition")
+    workflow["nodes"][1]["params"] = {"condition_mode": "boolean", "compare_to": ""}
+    workflow["edges"] = [_edge("loop", "iteration", "work"), _edge("work", "true", "loop", "_parallel_results")]
+
+    result, _events = await _run(tmp_path, workflow)
+
+    outputs = _outputs(result, "loop")
+    assert len(outputs["results"]) == 1
+    assert (outputs["completed_count"], outputs["all_succeeded"]) == (1, True)

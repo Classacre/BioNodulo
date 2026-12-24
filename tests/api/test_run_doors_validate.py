@@ -273,7 +273,7 @@ def _write_checkpoint(workspace: Path, run_id: str) -> None:
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     checkpoint.write_text(json.dumps({"version": "1.0", "data": "qc-passed"}), encoding="utf-8")
     entry = {"checkpoint_name": "after_qc", "checkpoint_path": str(checkpoint), "run_id": run_id,
-             "node_id": "qc", "node_type": "checkpoint"}
+             "node_id": "qc", "node_type": "fastqc"}
     (workspace / "checkpoints" / "checkpoint_manifest.json").write_text(
         json.dumps({"version": "1.0", "latest_by_run_node": {f"{run_id}:qc": entry}}), encoding="utf-8",
     )
