@@ -119,7 +119,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// Every interpreter `pyvenv.cfg` names, in the keys that can name one.
 ///
 /// `base-executable` and `executable` are full paths; `home` is the directory
-/// holding the interpreter. uv 0.5.11 writes only `home`, CPython's `venv`
+/// holding the interpreter. uv 0.13.17 writes only `home`, CPython's `venv`
 /// writes `home` and `executable`, and other tools write `base-executable` --
 /// so which key is authoritative depends on who built the venv, and the reader
 /// is not always the writer.

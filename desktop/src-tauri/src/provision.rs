@@ -425,24 +425,27 @@ async fn install_without_build_isolation(app: &AppHandle) -> Result<(), String> 
 ///
 /// The same dead base reports itself differently depending on how far uv gets,
 /// and which one you see depends on whether the venv's own interpreter still
-/// runs. All three were observed for one cause:
+/// runs. All of these were observed for one cause:
 ///
 ///   - it runs           -> uv resolves, then fails building (the report above)
-///   - it does not run   -> `No virtual environment found`, before resolving
+///   - it does not run   -> before resolving, `Failed to inspect Python
+///     interpreter from active virtual environment` (uv 0.13) or `No virtual
+///     environment found` (uv 0.5)
 ///   - launched directly -> the Windows stub exits 103 with `No Python at '…'`
 ///
-/// `No virtual environment found` is safe to treat as fatal here only because
-/// this runs after the venv has been created and confirmed to exist. Reaching
-/// it means the environment is there and unusable, which is precisely the case
-/// worth rebuilding for.
+/// The two that come before resolving are safe to treat as fatal here only
+/// because this runs after the venv has been created and confirmed to exist.
+/// Reaching them means the environment is there and unusable, which is
+/// precisely the case worth rebuilding for.
 ///
 /// Public so `tests/venv_recovery.rs` can hold real uv output against it rather
 /// than a copy of these strings, which would pass while the app still failed.
 pub fn is_dead_environment(message: &str) -> bool {
-    const SIGNATURES: [&str; 4] = [
+    const SIGNATURES: [&str; 5] = [
         "Failed to create temporary virtualenv",
         "Could not find a suitable Python executable",
         "No virtual environment found",
+        "Failed to inspect Python interpreter from active virtual environment",
         "No Python at",
     ];
     SIGNATURES.iter().any(|s| message.contains(s))
@@ -518,8 +521,13 @@ async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
 /// these are ours to honour: whatever the user's shell has configured for their
 /// own Python work, this install has exactly one interpreter and one
 /// environment, and both are decided here.
-const HOSTILE_TO_INHERIT: [&str; 6] = [
+///
+/// The two `MANAGED_PYTHON` switches do worse than redirect: uv refuses to run
+/// at all when one of them meets the `UV_PYTHON_PREFERENCE` set in `run_uv`.
+const HOSTILE_TO_INHERIT: [&str; 8] = [
     "UV_PYTHON",
+    "UV_MANAGED_PYTHON",
+    "UV_NO_MANAGED_PYTHON",
     "UV_PYTHON_INSTALL_DIR",
     "UV_SYSTEM_PYTHON",
     "PYTHONHOME",
@@ -706,6 +714,16 @@ mod tests {
         }
     }
 
+    /// `run_uv` sets `UV_PYTHON_PREFERENCE`, and uv exits with an error when
+    /// either switch is set beside it, so someone who set one for their own
+    /// work would lose the app's setup.
+    #[test]
+    fn a_managed_python_switch_of_the_user_never_reaches_uv() {
+        for switch in ["UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON"] {
+            assert!(super::HOSTILE_TO_INHERIT.contains(&switch), "{switch} is inherited");
+        }
+    }
+
     use super::{
         before_start, deps_stamp, installed_stamp, log_event, stamp_of, wsl_phase_event, write_stamp,
         BeforeStart, NativeVenv, Runtime,
@@ -821,6 +839,23 @@ mod tests {
             "error: No virtual environment found; run `uv venv` to create an \
              environment, or pass `--system` to install into a non-virtual environment"
         ));
+    }
+
+    #[test]
+    fn recognises_how_current_uv_reports_an_environment_it_cannot_start() {
+        // What uv 0.13.17 printed for an environment without its base, without
+        // its pyvenv.cfg and without its own interpreter.
+        for cause in [
+            r"Broken Python trampoline at `venv\Scripts\python.exe`, was the underlying Python interpreter removed?",
+            r"Querying Python at `C:\x\venv\Scripts\python.exe` failed with exit status exit code: 106",
+            r"Python interpreter not found at `C:\x\venv\Scripts\python.exe`",
+        ] {
+            let message = format!(
+                "error: Failed to inspect Python interpreter from active virtual environment \
+                 at `venv\\Scripts\\python.exe`\n  cause: {cause}"
+            );
+            assert!(is_dead_environment(&message), "{message}");
+        }
     }
 
     #[test]
