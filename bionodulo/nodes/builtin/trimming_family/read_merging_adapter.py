@@ -74,7 +74,7 @@ class FLASHNode(CommandNode):
         forward, reverse = cls._read_pair(inputs)
         cmd = [
             "flash",
-            f"--threads=${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            f"--threads={inputs.get('threads', 1)}",
             "-m",
             str(inputs.get("min_overlap", 10)),
             "-M",

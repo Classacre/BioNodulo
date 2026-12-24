@@ -47,7 +47,7 @@ class FragGeneScanNode(CommandNode):
             complete,
             "-train",
             str(inputs.get("train", "454_5")),
-            f"-thread=${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}",
+            f"-thread={inputs.get('threads', 4)}",
         ]
 
     @classmethod

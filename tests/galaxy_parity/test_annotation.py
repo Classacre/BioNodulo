@@ -1055,7 +1055,7 @@ def test_fraggenescan_renders_prediction_command_and_outputs(tmp_path: Path) -> 
         "0",
         "-train",
         "illumina_10",
-        "-thread=${GALAXY_SLOTS:-6}",
+        "-thread=6",
     ]
     assert node_class.render_command(
         {
@@ -1064,7 +1064,7 @@ def test_fraggenescan_renders_prediction_command_and_outputs(tmp_path: Path) -> 
             "train": "complete",
             "output": "/work/fraggenescan",
         }
-    )[-3:] == ["-train", "complete", "-thread=${GALAXY_SLOTS:-4}"]
+    )[-3:] == ["-train", "complete", "-thread=4"]
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "fraggenescan" / "output_file_name.out",
         tmp_path / "fraggenescan" / "output_file_name.ffn",

@@ -71,7 +71,7 @@ class BreseqNode(CommandNode):
     @classmethod
     def _detect_command(cls, inputs: dict[str, Any], out: str) -> list[str]:
         results_dir = f"{out}/results"
-        cmd = ["breseq", "--num-processors", f"${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}", "-o", results_dir]
+        cmd = ["breseq", "--num-processors", str(inputs.get("threads", 4)), "-o", results_dir]
         cls._add_references(cmd, inputs)
         cmd.extend(_as_list(inputs.get("fastqs", inputs.get("reads"))))
         if inputs.get("name"):
