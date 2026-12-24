@@ -60,7 +60,12 @@ def test_cemitool_exposes_galaxy_metadata_inputs_outputs_and_citations() -> None
     assert node_info["input"]["optional"]["outputs"][1]["default"] == ["report"]
     assert node_info["input"]["optional"]["outputs"][1]["options"] == ["report", "tables", "plots"]
     assert node_info["input"]["optional"]["filter"][1]["default"] is True
-    assert node_info["input"]["optional"]["filter_pval"][1] == {"default": 0.1, "min": 0, "max": 1}
+    assert node_info["input"]["optional"]["filter_pval"][1] == {
+        "default": 0.1,
+        "min": 0,
+        "max": 1,
+        "description": "Has no effect: genes are picked by n_genes, which the script always sets",
+    }
     assert node_info["input"]["optional"]["cor_method"][1]["options"] == ["pearson", "spearman"]
     assert node_info["input"]["optional"]["cor_function"][1]["options"] == ["cor", "bicor"]
     assert node_info["input"]["optional"]["network_type"][1]["options"] == ["signed", "unsigned"]
@@ -180,9 +185,22 @@ def test_cemitool_renders_full_inputs_tables_plots_command_and_validates(tmp_pat
         "n_genes must be greater than or equal to 0"
     )
     assert node_class.VALIDATE_INPUTS({"expression_matrix": "expression.tab", "sample_column_name": "Sample Name"}) == (
-        "sample_column_name must match [0-9a-zA-Z:-_]+"
+        "sample_column_name must match [0-9a-zA-Z:_-]+"
     )
     assert node_class.VALIDATE_INPUTS({"expression_matrix": "expression.tab"}) is True
+
+
+def test_cemitool_leaves_the_report_folder_for_the_script_to_make(tmp_path: Path) -> None:
+    # generate_report() stops when its folder is already there.
+    planned = _node_class("cemitool").PLAN_OUTPUTS({"outputs": ["report"]}, tmp_path)
+    assert planned == [tmp_path / "cemitool" / "Reports" / "Report" / "report.html"]
+    assert not planned[0].parent.exists()
+
+
+def test_cemitool_says_which_settings_change_nothing() -> None:
+    optional = _node_class("cemitool").INPUT_TYPES()["optional"]
+    for name in ("filter_pval", "eps", "ora_pval"):
+        assert optional[name][1]["description"].startswith("Has no effect"), name
 
 
 def test_htseq_count_renders_counting_command_and_output(tmp_path: Path) -> None:
@@ -1793,7 +1811,6 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
             "fastq": ["reads 1.fastq", "reads2.fastq.gz"],
             "bw": True,
             "scale": True,
-            "skip_tophat": True,
             "skip_tophat_fusion": True,
             "threads": 4,
             "output": "/work/circexplorer2",
@@ -1802,7 +1819,7 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
         "mkdir -p /work/circexplorer2 && cd /work/circexplorer2 && mkdir -p reads && "
         "ln -s 'reads 1.fastq' reads/file0.fastq && ln -s reads2.fastq.gz reads/file1.fastq.gz && "
         "CIRCexplorer2 align --thread=${GALAXY_SLOTS:-4} --gtf annotation.gtf -g 'ref genome.fa' "
-        "--fastq reads/file0.fastq,reads/file1.fastq.gz --bw --scale --skip-tophat --skip-tophat-fusion && "
+        "--fastq reads/file0.fastq,reads/file1.fastq.gz --bw --scale --skip-tophat-fusion && "
         "tar -zcvf alignment.tgz ./alignment"
     )
     assert node_class.render_command(
@@ -1843,7 +1860,7 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
         }
     ) == (
         "mkdir -p /work/circexplorer2 && cd /work/circexplorer2 && tar -zxf alignment.tgz && "
-        "CIRCexplorer2 assemble --thread=${GALAXY_SLOTS:-12} -r ref.txt -m ./alignment --remove-rRNA && "
+        "CIRCexplorer2 assemble --thread=${GALAXY_SLOTS:-12} -r ref.txt -m ./alignment/tophat --remove-rRNA && "
         "tar -zcvf assemble.tgz ./assemble"
     )
     assert node_class.render_command(
@@ -1869,7 +1886,7 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
 
     assert node_class.PLAN_OUTPUTS({"mode": "align", "bw": True}, tmp_path) == [
         tmp_path / "circexplorer2" / "alignment.tgz",
-        tmp_path / "circexplorer2" / "accepted_hits.bw",
+        tmp_path / "circexplorer2" / "alignment" / "tophat" / "accepted_hits.bw",
     ]
     assert node_class.PLAN_OUTPUTS({"mode": "parse"}, tmp_path) == [
         tmp_path / "circexplorer2" / "back_spliced_junction.bed"
@@ -1919,20 +1936,9 @@ def test_circexplorer2_renders_module_commands_outputs_and_validation(tmp_path: 
             "genome": "g.fa",
             "assemble_file": "a.tgz",
             "as_option": "enabled",
-        }
-    ) == "tophat is required when as_option is enabled"
-    assert node_class.VALIDATE_INPUTS(
-        {
-            "mode": "denovo",
-            "ref": "r.txt",
-            "bed": "b.bed",
-            "genome": "g.fa",
-            "assemble_file": "a.tgz",
-            "as_option": "enabled",
             "tophat": "t.tgz",
-            "type_mapping": "-x",
         }
-    ) == "type_mapping must be one of: -m, -n"
+    ).startswith("as_option cannot be enabled")
     assert node_class.VALIDATE_INPUTS(
         {
             "mode": "denovo",

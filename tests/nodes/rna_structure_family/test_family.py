@@ -17,22 +17,26 @@ OUTPUT = "/work/node"
 FAMILY_IDS = ("rnafold_mfe", "rnafold_partition", "rnaplfold_accessibility", "rnaeval_energy")
 QUERY = "GGGCUAUUAGCUCAGCUGGGAGAGCGCCUGCUUAGCACUGCA"
 STRUCTURE = ".((((((..((((.....)))).(((((....))))).....))))))"
-CENTROID = ".((((((..((((.....)))).(((((....))))).....)))))"
+CENTROID = ".((((((..((((.....)))).(((((....))))).....))))))"
+PAIRING = ".((((((..((((.....)))).(((((....))))),,...))))))"
 
 FOLD_MFE_STDOUT = f">query\n{QUERY}\n{STRUCTURE} ( -23.10)\n"
 
+# The layout RNAfold 2.7.0 -p prints into a file or a pipe (RNAfold.c, process_record).
 FOLD_PARTITION_STDOUT = (
     f">query\n{QUERY}\n"
-    f"{STRUCTURE} ( -23.10)\n"
-    f"{CENTROID} ( -22.60 = -25.80 + 3.20)\n"
-    " frequency of mfe structure in ensemble 0.3245; ensemble diversity 21.42\n"
+    f"{STRUCTURE} (-23.10)\n"
+    f"{PAIRING} [-23.90]\n"
+    f"{CENTROID} {{-22.60 d=3.20}}\n"
+    " frequency of mfe structure in ensemble 0.3245; ensemble diversity 5.42  \n"
 )
 
+# RNAplfold 2.7.0 writes NA where a region is longer than the sequence before the position.
 LUNP_SAMPLE = """#unpaired probabilities
-# i   1       2
-1 0.98 0.95
-2 0.91 0.88
-3 0.05 0.04
+ #i$\tl=1\t2\t
+1\t0.98\tNA
+2\t0.91\t0.88
+3\t0.05\t0.04
 """
 
 
@@ -43,10 +47,10 @@ class FakeContext:
         self.node_dir = base
         self.fold_stdout = fold_stdout
         self.lunp = lunp
-        self.commands: list[list[str]] = []
+        self.commands: list[list[str] | str] = []
 
     async def run_command(self, command: list[str], **kwargs: Any) -> dict[str, Any]:
-        self.commands.append(list(command))
+        self.commands.append(command if isinstance(command, str) else list(command))
         cwd = Path(str(kwargs["cwd"]))
         stdout_path = kwargs.get("stdout_path")
         if self.fold_stdout and stdout_path is not None:
@@ -73,7 +77,8 @@ def test_family_contract_metadata(registry: NodeRegistry, node_id: str) -> None:
     assert node_class.CITATION_DOIS == ["10.1186/1748-7182-6-26"]
     assert node_class.DOCUMENTATION_URL.startswith("https://www.tbi.univie.ac.at/RNA")
     assert node_class.EXPERIMENTAL is False
-    assert node_class.SHELL is False
+    # RNAplfold reads only standard input, which needs a shell redirect.
+    assert node_class.SHELL is (node_id == "rnaplfold_accessibility")
     assert node_class.RUN_IN_NODE_OUTPUT_DIR is True
     assert len(node_class.RETURN_TYPES) == len(node_class.RETURN_NAMES)
 
@@ -188,6 +193,7 @@ def test_rnaplfold_renders_verified_argv(registry: NodeRegistry) -> None:
         "25",
         "--auto-id",
         "--id-prefix=rnaplfold",
+        "<",
         str(Path(OUTPUT) / "rnaplfold_accessibility" / "input.fasta"),
     ]
 
@@ -245,14 +251,35 @@ async def test_rnafold_partition_run_captures_ensemble_statistics(tmp_path: Path
     record = payload["records"][0]
     assert record["mfe"]["energy_kcal_mol"] == pytest.approx(-23.10)
     assert record["centroid"]["energy_kcal_mol"] == pytest.approx(-22.60)
-    assert record["centroid"]["distance"] == pytest.approx(-25.80)
-    assert record["centroid"]["correction"] == pytest.approx(3.20)
+    assert record["centroid"]["distance"] == pytest.approx(3.20)
+    assert record["ensemble_free_energy_kcal_mol"] == pytest.approx(-23.90)
     assert record["frequency_of_mfe"] == pytest.approx(0.3245)
-    assert record["ensemble_diversity"] == pytest.approx(21.42)
+    assert record["ensemble_diversity"] == pytest.approx(5.42)
     dbn = (node_out / "structure.dbn").read_text(encoding="utf-8").splitlines()
     assert dbn[2] == STRUCTURE
     assert dbn[3] == CENTROID
     assert context.commands[0][2] == "-p"
+
+
+@pytest.mark.asyncio
+async def test_rnafold_partition_keeps_the_ensemble_values_of_every_record(
+    tmp_path: Path, registry: NodeRegistry
+) -> None:
+    node_class = registry.get("rnafold_partition")
+    assert node_class is not None
+    second = (
+        FOLD_PARTITION_STDOUT.replace(">query", ">long")
+        .replace("[-23.90]", "[ -4.05]")
+        .replace("ensemble 0.3245;", "ensemble 1.3e-05;")
+    )
+    context = FakeContext(tmp_path, fold_stdout=FOLD_PARTITION_STDOUT + second)
+    await node_class().run(context=context, output_dir=tmp_path, sequence=QUERY)
+    payload = json.loads((tmp_path / "rnafold_partition" / "ensemble.json").read_text(encoding="utf-8"))
+    first, other = payload["records"]
+    assert first["ensemble_free_energy_kcal_mol"] == pytest.approx(-23.90)
+    assert other["ensemble_free_energy_kcal_mol"] == pytest.approx(-4.05)
+    assert other["frequency_of_mfe"] == pytest.approx(1.3e-05)
+    assert other["ensemble_diversity"] == pytest.approx(5.42)
 
 
 @pytest.mark.asyncio
@@ -277,9 +304,13 @@ async def test_rnaplfold_run_renames_tool_output_and_summarizes(tmp_path: Path, 
     assert payload["per_position"][0] == {
         "position": 1,
         "p_unpaired": pytest.approx(0.98),
-        "mean_p_unpaired": pytest.approx(0.965),
+        "mean_p_unpaired": pytest.approx(0.98),
     }
-    assert context.commands[0][:7] == ["RNAplfold", "-W", "20", "-L", "15", "-u", "25"]
+    assert payload["per_position"][1]["mean_p_unpaired"] == pytest.approx(0.895)
+    assert payload["min_p_unpaired"] == pytest.approx(0.05)
+    assert payload["max_p_unpaired"] == pytest.approx(0.98)
+    assert context.commands[0].startswith("RNAplfold -W 20 -L 15 -u 25 ")
+    assert " < " in context.commands[0]
 
 
 @pytest.mark.asyncio

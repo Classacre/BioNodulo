@@ -2136,7 +2136,7 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
             "-r",
             str(inputs.get("ref", "")),
             "-m",
-            "./alignment",
+            "./alignment/tophat",
         ]
         if cls._bool_flag(inputs.get("remove_rRNA", False)):
             cmd.append("--remove-rRNA")
@@ -2198,7 +2198,7 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
         if mode == "align":
             outputs = [out / "alignment.tgz"]
             if cls._bool_flag(inputs.get("bw", False)):
-                outputs.append(out / "accepted_hits.bw")
+                outputs.append(out / "alignment" / "tophat" / "accepted_hits.bw")
             return outputs
         if mode == "parse":
             return [out / "back_spliced_junction.bed"]
@@ -2246,6 +2246,13 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                     return result
             if not _as_list(inputs.get("fastq")):
                 return "at least one fastq value is required when mode is align"
+            if cls._bool_flag(inputs.get("skip_tophat", False)):
+                if cls._bool_flag(inputs.get("skip_tophat_fusion", False)):
+                    return "skip_tophat and skip_tophat_fusion cannot both be set: nothing would be left to map"
+                return (
+                    "skip_tophat cannot be used: CIRCexplorer2 2.3.8 garbles the FASTQ file names when TopHat "
+                    "is skipped, so set skip_tophat to false"
+                )
             return True
         if mode == "parse":
             aligner = str(inputs.get("aligner", "TopHat-Fusion") or "TopHat-Fusion")
@@ -2272,11 +2279,10 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
         if as_option not in {"disabled", "enabled"}:
             return "as_option must be one of: disabled, enabled"
         if as_option == "enabled":
-            if not str(inputs.get("tophat", "")).strip():
-                return "tophat is required when as_option is enabled"
-            type_mapping = str(inputs.get("type_mapping", "-m") or "-m")
-            if type_mapping not in cls.TYPE_MAPPINGS:
-                return f"type_mapping must be one of: {', '.join(cls.TYPE_MAPPINGS)}"
+            return (
+                "as_option cannot be enabled: CIRCexplorer2 needs both a p(A)+ and a p(A)- TopHat folder for "
+                "alternative splicing and this node takes one archive, so set as_option to disabled"
+            )
         return True
 
     @classmethod
@@ -2291,12 +2297,21 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                 "fastq": ("FASTQ", {"default": [], "is_list": True, "description": "Single-read RNA-seq FASTQ files"}),
                 "bw": ("BOOLEAN", {"default": False, "description": "Create BigWig output in align mode"}),
                 "scale": ("BOOLEAN", {"default": False, "description": "Scale BigWig signal to HPB"}),
-                "skip_tophat": ("BOOLEAN", {"default": False}),
+                "skip_tophat": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Cannot be used: CIRCexplorer2 2.3.8 fails when TopHat is skipped"},
+                ),
                 "skip_tophat_fusion": ("BOOLEAN", {"default": False}),
                 "aligner": ("STRING", {"default": "TopHat-Fusion", "options": cls.ALIGNERS}),
                 "fusion_file": ("FILE", {"default": "", "description": "Fusion junction file for parse mode"}),
                 "pe": ("BOOLEAN", {"default": False, "description": "Parse paired-end TopHat-Fusion alignments"}),
-                "f": ("BOOLEAN", {"default": False, "description": "Count fragments instead of reads in parse mode"}),
+                "f": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Count fragments instead of reads in parse mode; TopHat-Fusion only",
+                    },
+                ),
                 "ref": ("TXT", {"default": "", "description": "Gene annotation in GenePred/RefSeq format"}),
                 "bed": ("BED", {"default": "", "description": "Back-spliced junction BED file"}),
                 "no_fix": ("BOOLEAN", {"default": False}),
@@ -2305,8 +2320,22 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                 "remove_rRNA": ("BOOLEAN", {"default": False}),
                 "assemble_file": ("TGZ", {"default": "", "description": "Assemble archive for denovo mode"}),
                 "abs": ("BOOLEAN", {"default": False, "description": "Detect alternative back-splicing"}),
-                "as_option": ("STRING", {"default": "disabled", "options": ["disabled", "enabled"]}),
-                "type_mapping": ("STRING", {"default": "-m", "options": cls.TYPE_MAPPINGS}),
+                "as_option": (
+                    "STRING",
+                    {
+                        "default": "disabled",
+                        "options": ["disabled", "enabled"],
+                        "description": "Alternative splicing; cannot be enabled, it needs two TopHat folders",
+                    },
+                ),
+                "type_mapping": (
+                    "STRING",
+                    {
+                        "default": "-m",
+                        "options": cls.TYPE_MAPPINGS,
+                        "description": "Has no effect: only used with as_option, which cannot be enabled",
+                    },
+                ),
                 "rpkm": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 10, "min": 1, "max": 128, "display": "slider"}),
             },

@@ -44,7 +44,15 @@ class RSeQCBam2WigNode(RSeQCCommandNode):
                 ),
                 "skip_multi_hits": ("BOOLEAN", {"default": False}),
                 "strand": ("STRING", {"default": "", "description": "RSeQC strand rule"}),
-                "mapq": ("INT", {"default": 30, "min": 0, "max": 255}),
+                "mapq": (
+                    "INT",
+                    {
+                        "default": 30,
+                        "min": 0,
+                        "max": 255,
+                        "description": "Used only with skip_multi_hits: reads below this mapping quality are skipped",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

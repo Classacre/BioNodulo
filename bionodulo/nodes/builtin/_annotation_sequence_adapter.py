@@ -2185,7 +2185,10 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
     DISPLAY_NAME = "HTSeq-count"
     REQUIRED_CONDA_PACKAGES = ["htseq", "samtools"]
     CATEGORY = "rna_seq"
-    DESCRIPTION = "Count aligned reads in SAM/BAM files that overlap GFF/GTF features."
+    DESCRIPTION = (
+        "Count aligned reads in SAM/BAM files that overlap GFF/GTF features. The last five rows of the counts "
+        "table, whose names start with __, count the reads that were not assigned to a feature."
+    )
     SEARCH_ALIASES = [BIONODULO_BUILTIN_ALIAS, "htseq-count", "htseq", "gene counts", "rna-seq counts"]
     RETURN_TYPES = ("COUNTS",)
     RETURN_NAMES = ("counts",)
@@ -2195,6 +2198,7 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1093/bioinformatics/btu638"]
     CITATION_TEXT = "HTSeq: a Python framework to work with high-throughput sequencing data."
     VERSION = "2.1.2"
+    CACHE_VERSION = "2.1.2-defaults"
     SHELL = True
 
     @classmethod
@@ -2210,12 +2214,12 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
             "--format=bam" if str(inputs.get("samfile", "")).lower().endswith(".bam") else "--format=sam",
             f"--mode={inputs.get('mode', 'union')}",
             f"--stranded={inputs.get('stranded', 'yes')}",
-            f"--minaqual={inputs.get('minaqual', 0)}",
+            f"--minaqual={inputs.get('minaqual', 10)}",
             f"--type={inputs.get('featuretype', 'exon')}",
             f"--idattr={inputs.get('idattr', 'gene_id')}",
             f"--nonunique={inputs.get('nonunique', 'none')}",
-            f"--secondary-alignments={inputs.get('secondary_alignments', 'score')}",
-            f"--supplementary-alignments={inputs.get('supplementary_alignments', 'score')}",
+            f"--secondary-alignments={inputs.get('secondary_alignments', 'ignore')}",
+            f"--supplementary-alignments={inputs.get('supplementary_alignments', 'ignore')}",
             f"--order={inputs.get('order', 'pos')}",
             samfile,
             str(inputs.get("gfffile", "")),
@@ -2239,12 +2243,15 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
             "optional": {
                 "mode": ("STRING", {"default": "union", "options": ["union", "intersection-strict", "intersection-nonempty"]}),
                 "stranded": ("STRING", {"default": "yes", "options": ["yes", "no", "reverse"]}),
-                "minaqual": ("INT", {"default": 0, "min": 0}),
+                "minaqual": (
+                    "INT",
+                    {"default": 10, "min": 0, "description": "Skip reads whose mapping quality is below this"},
+                ),
                 "featuretype": ("STRING", {"default": "exon"}),
                 "idattr": ("STRING", {"default": "gene_id"}),
                 "nonunique": ("STRING", {"default": "none", "options": ["none", "all", "fraction", "random"]}),
-                "secondary_alignments": ("STRING", {"default": "score", "options": ["score", "ignore"], "advanced": True}),
-                "supplementary_alignments": ("STRING", {"default": "score", "options": ["score", "ignore"], "advanced": True}),
+                "secondary_alignments": ("STRING", {"default": "ignore", "options": ["score", "ignore"], "advanced": True}),
+                "supplementary_alignments": ("STRING", {"default": "ignore", "options": ["score", "ignore"], "advanced": True}),
                 "order": ("STRING", {"default": "pos", "options": ["pos", "name"], "advanced": True}),
                 "sort_bam": ("BOOLEAN", {"default": False, "description": "Name-sort BAM with samtools before counting", "advanced": True}),
             },
