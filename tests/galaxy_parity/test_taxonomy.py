@@ -18,7 +18,7 @@ def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path:
     assert info["citation_dois"] == ["10.1038/ncomms11257"]
     assert info["citation_text"] == "Fast and sensitive taxonomic classification for metagenomics with Kaiju."
     assert info["input"]["required"]["input_type"][1]["options"] == ["single", "paired"]
-    assert info["input"]["required"]["reads"][0] == "FASTQ"
+    assert info["input"]["optional"]["reads"][0] == "FASTQ"
     assert info["input"]["required"]["reference_database"][0] == "DIRECTORY"
     assert info["input"]["optional"]["task"][1]["options"] == ["tax", "best_sequence"]
     assert info["input"]["optional"]["mode"][1]["default"] == "greedy"
@@ -77,7 +77,7 @@ def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path:
             "reference_database": "/db/kaiju/refseq",
             "task": "best_sequence",
             "protein": True,
-            "low_complexity": False,
+            "low_complexity": True,
             "mode": "mem",
             "threads": 4,
             "output": "/work/kaiju",
@@ -92,10 +92,11 @@ def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path:
         "proteins.faa",
         "-z",
         "4",
-        "-p",
-        "-X",
+        "-x",
         "-a",
         "mem",
+        "-m",
+        "11",
     ]
 
     assert node_class.render_command(
@@ -222,7 +223,7 @@ def test_kaiju2krona_renders_krona_import_command_and_outputs(tmp_path: Path) ->
         "/work/kaiju2krona/kaiju_krona.tsv",
         "-u",
         "-l",
-        "superkingdom.phylum.genus",
+        "superkingdom,phylum,genus",
     ]
 
     assert node_class.render_command(

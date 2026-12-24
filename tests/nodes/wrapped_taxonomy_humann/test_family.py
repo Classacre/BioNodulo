@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,7 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.base import BaseNode
+from bionodulo.nodes.command_node import CommandNode
 from bionodulo.nodes.builtin.taxonomy_family.contracts import (
     NODE_EVIDENCE,
     TOOLS_IUC_GIT_COMMIT,
@@ -40,11 +42,7 @@ EXPECTED_OUTPUTS = {
     "krakentools_alpha_diversity": ("alpha_diversity.txt",),
     "krakentools_beta_diversity": ("beta_diversity.tsv",),
     "krakentools_combine_kreports": ("combined_kreport.tsv",),
-    "krakentools_extract_kraken_reads": (
-        "output_1.fasta.gz",
-        "output_2.fasta.gz",
-        "paired_reads",
-    ),
+    "krakentools_extract_kraken_reads": ("output_1.fasta.gz",),
     "krakentools_kreport2krona": ("krona_text.tsv",),
     "krakentools_kreport2mpa": ("metaphlan_profile.tsv",),
     "magicblast": ("output.bam",),
@@ -126,7 +124,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
             "paired_reverse": "/inputs/reads_2.fastq",
             "sample_name": "sample",
         },
-        "krakentools_extract_kraken_reads": {"taxid": "9606"},
+        "krakentools_extract_kraken_reads": {"taxid": "9606", "input_1": "/inputs/reads.fastq"},
         "magicblast": {"db_opts_selector": "histdb", "histdb": "/db/reference"},
         "taxonkit_name2taxid": {
             "data_source": "history",
@@ -347,3 +345,41 @@ def test_wrapper_declared_environment_conflicts_remain_explicit() -> None:
     magicblast = _node_classes()["magicblast"]
     assert "samtools==1.18" in magicblast.PACKAGE_CONSTRAINTS
     assert _node_classes()["taxonkit_name2taxid"].PACKAGE_CONSTRAINTS == ("taxonkit==0.20.0",)
+
+
+@pytest.mark.parametrize(
+    ("library_type", "files", "ports"),
+    [
+        ("single", ("output_1.fasta.gz",), ["forward_reads"]),
+        (
+            "paired",
+            ("output_1.fasta.gz", "output_2.fasta.gz", "paired_reads"),
+            ["forward_reads", "reverse_reads", "paired_reads"],
+        ),
+    ],
+)
+def test_extract_kraken_reads_gives_each_result_to_the_port_of_its_name(
+    library_type: str,
+    files: tuple[str, ...],
+    ports: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node_class = _node_classes()["krakentools_extract_kraken_reads"]
+    planned = node_class.PLAN_OUTPUTS({"library_type": library_type}, tmp_path)
+
+    async def finished(self: CommandNode, **kwargs: Any) -> tuple[str, ...]:
+        return tuple(str(path) for path in planned)
+
+    monkeypatch.setattr(CommandNode, "run", finished)
+    result = asyncio.run(node_class().run(library_type=library_type))
+
+    assert list(result["outputs"]) == ports
+    assert tuple(Path(path).name for path in result["outputs"].values()) == files
+
+
+def test_extract_kraken_reads_says_what_max_reads_and_the_pair_folder_mean() -> None:
+    inputs = _node_classes()["krakentools_extract_kraken_reads"].INPUT_TYPES()["optional"]
+
+    assert "in total" in inputs["max_reads"][1]["description"]
+    assert "named forward and reverse" in inputs["paired_collection"][1]["description"]
