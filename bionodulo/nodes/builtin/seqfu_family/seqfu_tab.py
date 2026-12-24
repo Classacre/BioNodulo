@@ -41,8 +41,8 @@ class SeqfuTabNode(SeqfuBase):
             "optional": {
                 "interleaved": ('BOOLEAN', {'description': 'Input is interleaved (paired-end)', 'default': False}),
                 "detabulate": ('BOOLEAN', {'description': 'Convert TSV to FASTQ (if reading from file is autodetected)', 'default': False}),
-                "comment_sep": ('STRING', {'description': 'Separator between name and comment', 'default': 'tab'}),
-                "field_sep": ('STRING', {'description': 'Field separator when deinterleaving', 'default': 'tab'}),
+                "comment_sep": ('STRING', {'description': 'Text between name and comment when a table is turned back into FASTA or FASTQ', 'default': 'tab'}),
+                "field_sep": ('STRING', {'description': 'Column separator of the table, in both directions', 'default': 'tab'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

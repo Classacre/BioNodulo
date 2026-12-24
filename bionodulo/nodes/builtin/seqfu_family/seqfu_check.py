@@ -38,7 +38,7 @@ class SeqfuCheckNode(SeqfuBase):
 
             },
             "optional": {
-                "deep": ('BOOLEAN', {'description': 'Perform a deep check of the file and will not lsupport multiline Sanger FASTQ', 'default': False}),
+                "deep": ('BOOLEAN', {'description': 'Check every record line by line; wrapped FASTQ is not supported. This mode reports 0 reads and 0 bases and does not compare the number of reads of a pair', 'default': False}),
                 "no_paired": ('BOOLEAN', {'description': 'Disable autodetection of second pair', 'default': False}),
                 "safe_exit": ('BOOLEAN', {'description': 'Exit with 0 even if errors are found', 'default': False}),
                 "thousands": ('BOOLEAN', {'description': 'Print numbers with thousands separator', 'default': False}),

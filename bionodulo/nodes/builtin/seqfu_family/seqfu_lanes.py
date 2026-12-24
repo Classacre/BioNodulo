@@ -38,12 +38,25 @@ class SeqfuLanesNode(SeqfuBase):
 
             },
             "optional": {
-                "extension": ('STRING', {'description': 'File extension', 'default': '.fastq'}),
-                "file_separator": ('STRING', {'description': 'Field separator in filenames', 'default': '_'}),
+                "extension": ('STRING', {'description': 'Ending of the output files, which are not compressed', 'default': '.fastq'}),
+                "file_separator": ('STRING', {'description': "Separator between sample name and R1 or R2 in the output names; the input names are always split at '_'", 'default': '_'}),
                 "comment_separator": ('STRING', {'description': 'String separating sequence name and its comment', 'default': 'TAB'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        extension = str(inputs.get("extension") or "")
+        if extension.lower().endswith((".gz", ".bz2", ".xz", ".zst")):
+            return (
+                f"Input 'extension' is {extension!r}, but seqfu lanes writes uncompressed files; "
+                "use an ending such as .fastq"
+            )
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

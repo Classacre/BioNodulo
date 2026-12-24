@@ -390,7 +390,7 @@
     {
       "node_id": "seqfu_rc",
       "subcommand": "rc",
-      "description": "Print the reverse complementary of sequences in files or sequences given as parameters. Can read FASTA/FASTQ also from STDIN, but not naked strings.",
+      "description": "Reverse complement the sequences of a FASTA or FASTQ file",
       "flags_total": 5,
       "flags_exposed": [
         "seq-name",
@@ -433,7 +433,7 @@
     {
       "node_id": "seqfu_shred",
       "subcommand": "shred",
-      "description": "Systematically produce a \"shotgun\" of input sequences. Can read from standard input.",
+      "description": "Cut simulated paired-end reads from sequences, into an R1 and an R2 file",
       "flags_total": 11,
       "flags_exposed": [
         "length",
@@ -460,7 +460,7 @@
     {
       "node_id": "seqfu_sort",
       "subcommand": "sort",
-      "description": "Sort sequences by size printing only unique sequences",
+      "description": "Sort distinct sequences by size; writes FASTA without comments or qualities",
       "flags_total": 5,
       "flags_exposed": [
         "prefix",

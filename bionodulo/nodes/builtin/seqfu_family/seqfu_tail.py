@@ -43,9 +43,9 @@ class SeqfuTailNode(SeqfuBase):
             "optional": {
                 "num": ('FLOAT', {'description': 'Print the last NUM sequences', 'default': 10.0, 'min': 0}),
                 "skip": ('STRING', {'description': 'Print one sequence every SKIP (0 to disable)', 'default': '0'}),
-                "prefix": ('STRING', {'description': 'Rename sequences with prefix + incremental number', 'default': ''}),
+                "prefix": ('STRING', {'description': 'Rename sequences to this prefix, the separator and their position in the input file; not used with basename', 'default': ''}),
                 "strip_comments": ('BOOLEAN', {'description': 'Remove comments', 'default': False}),
-                "basename": ('BOOLEAN', {'description': 'Prepend basename to sequence name', 'default': False}),
+                "basename": ('BOOLEAN', {'description': 'Name each sequence by file name, separator and original name; prefix is then not used', 'default': False}),
                 "fasta": ('BOOLEAN', {'description': 'Force FASTA output', 'default': False}),
                 "fastq": ('BOOLEAN', {'description': 'Force FASTQ output', 'default': False}),
                 "sep": ('STRING', {'description': 'Sequence name fields separator', 'default': '_'}),
