@@ -228,7 +228,7 @@ def test_ucsc_netfilter_renders_synteny_filters_and_output(tmp_path: Path) -> No
         {
             "in_net": "target query.ucsc.net",
             "syn_filter": "filtersyn",
-            "syntype": "-chimpSyn",
+            "syntype": "-syn",
             "minSynScore": 200000,
             "minSynSize": 20000,
             "minSynAli": 10000,
@@ -236,7 +236,7 @@ def test_ucsc_netfilter_renders_synteny_filters_and_output(tmp_path: Path) -> No
             "output": "/work/ucsc_netfilter",
         }
     ) == (
-        "netFilter 'target query.ucsc.net' -chimpSyn -minSynScore=200000 -minSynSize=20000 "
+        "netFilter 'target query.ucsc.net' -syn -minSynScore=200000 -minSynSize=20000 "
         "-minSynAli=10000 -minGap=300 > /work/ucsc_netfilter/out.ucsc.net"
     )
     assert node_class.render_command(
@@ -506,8 +506,10 @@ def test_ucsc_twobittofa_validates_required_input_coordinates_and_region_sources
         "end must be greater than or equal to 0"
     )
     assert node_class.VALIDATE_INPUTS({"twobit_input": "input.2bit", "start": 250, "end": 100}) == (
-        "end must be greater than or equal to start"
+        "end must be greater than start, but the range is 250 to 100"
     )
+    # A start of 0 without an end asks for the whole sequence, which the tool gives.
+    assert node_class.VALIDATE_INPUTS({"twobit_input": "input.2bit", "seq": "chr1", "start": 0}) is True
     assert node_class.VALIDATE_INPUTS({"twobit_input": "input.2bit", "seq": "chr1", "seqList": "regions.txt"}) == (
         "seq and seqList cannot both be set"
     )
@@ -560,7 +562,7 @@ def test_ucsc_wigtobigwig_renders_history_full_and_indexed_preset_commands(tmp_p
     assert history_command.startswith(
         "mkdir -p /work/ucsc_wigtobigwig && "
         "grep -v '^track' 'signal track.wig' > /work/ucsc_wigtobigwig/trackless && "
-        "wigToBigWig /work/ucsc_wigtobigwig/trackless 'hg17 lengths.len' "
+        "{ wigToBigWig /work/ucsc_wigtobigwig/trackless 'hg17 lengths.len' "
         "/work/ucsc_wigtobigwig/out_file1.bw -blockSize=256 -itemsPerSlot=1024 -clip"
     )
     assert "needLargeMem: trying to allocate 0 bytes|^Error" in history_command
@@ -576,7 +578,7 @@ def test_ucsc_wigtobigwig_renders_history_full_and_indexed_preset_commands(tmp_p
     assert indexed_command.startswith(
         "mkdir -p /work/ucsc_wigtobigwig && "
         "grep -v '^track' signal.bedgraph > /work/ucsc_wigtobigwig/trackless && "
-        "wigToBigWig /work/ucsc_wigtobigwig/trackless /indexes/hg17.len "
+        "{ wigToBigWig /work/ucsc_wigtobigwig/trackless /indexes/hg17.len "
         "/work/ucsc_wigtobigwig/out_file1.bw -clip"
     )
     assert "needLargeMem: trying to allocate 0 bytes|^Error" in indexed_command
@@ -1022,7 +1024,7 @@ def test_fasplit_renders_galaxy_modes_advanced_options_and_output_directory(tmp_
     ) == (
         "mkdir -p /work/fasplit/output_list && faSplit -maxN=900 -oneFile "
         "-lift=/work/fasplit/fasplit.lft -minGapSize=1000 -noGapDrops gap chr1.fa 20000 "
-        "/work/fasplit/output_list/"
+        "/work/fasplit/output_list/ && mv /work/fasplit/output_list/.fa /work/fasplit/output_list/pieces.fa"
     )
     assert node_class.render_command(
         {
@@ -1286,9 +1288,8 @@ def test_ucsc_maffilter_validates_required_input_thresholds_and_score_modes() ->
     assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "factor_enabled": "yes", "minScore": 500}) == (
         "minScore cannot be used when factor_enabled is yes"
     )
-    assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "minScore": -1}) == (
-        "minScore must be greater than or equal to 0"
-    )
+    # Block scores are signed, so a negative threshold is a normal request.
+    assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "minScore": -1}) is True
     assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf"}) is True
     assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "factor_enabled": "yes", "minFactor": 5}) is True
 
@@ -1714,13 +1715,15 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
     ))
     assert "ln -s 'reference genome.2bit' /work/ucsc_mafgene/input.2bit" in single_command
     assert "ln -s 'alignment big maf.bigMaf' /work/ucsc_mafgene/input.bigMaf" in single_command
-    assert "ln -s 'known genes.gp' /work/ucsc_mafgene/input.gp" in single_command
+    assert "-v want=TP53 " in single_command
+    assert "'known genes.gp' > /work/ucsc_mafgene/input.gp" in single_command
+    assert "-geneName" not in single_command
     _assert_staged_ucsc_command(single_command, "/work/ucsc_mafgene", "mafGene")
     assert "cp 'custom hg.conf' /work/ucsc_mafgene/ucsc-home/.hg.conf" in single_command
     assert single_command.endswith(
         "mafGene -twoBit=/work/ucsc_mafgene/input.2bit hg38 /work/ucsc_mafgene/input.bigMaf "
         "/work/ucsc_mafgene/input.gp 'species order.txt' /work/ucsc_mafgene/output.fasta "
-        "-geneName=TP53 -exons -noTrans -uniqAA -includeUtr -noDash -useFile -delay=2"
+        "-exons -noTrans -uniqAA -includeUtr -noDash -useFile -delay=2"
     )
     bed_command = posix_command(node_class.render_command(
         {
@@ -1737,9 +1740,10 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
     _assert_staged_ucsc_command(bed_command, "/work/ucsc_mafgene", "mafGene")
     assert bed_command.endswith(
         "mafGene -twoBit=/work/ucsc_mafgene/input.2bit hg38 /work/ucsc_mafgene/input.bigMaf "
-        "/work/ucsc_mafgene/input.gp species.lst /work/ucsc_mafgene/output.fasta "
-        "'-geneBeds=genes regions.bed' -useFile"
+        "/work/ucsc_mafgene/input.gp species.lst /work/ucsc_mafgene/output.fasta -useFile"
     )
+    assert "'genes regions.bed' knownGene > /work/ucsc_mafgene/input.gp" in bed_command
+    assert "-geneBeds" not in bed_command
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "ucsc_mafgene" / "output.fasta",
@@ -1829,7 +1833,6 @@ def test_gtftobed12_renders_default_and_advanced_commands_and_outputs(tmp_path: 
             "advanced_options_selector": "advanced",
             "sourcePrefixes": ["hav", "ens gene"],
             "ignoreGroupsWithoutExons": True,
-            "simple": True,
             "allErrors": True,
             "impliedStopAfterCds": True,
             "includeVersion": True,
@@ -1837,7 +1840,7 @@ def test_gtftobed12_renders_default_and_advanced_commands_and_outputs(tmp_path: 
             "output": "/work/gtftobed12",
         }
     ) == (
-        "gtfToGenePred -ignoreGroupsWithoutExons -simple -allErrors -impliedStopAfterCds "
+        "gtfToGenePred -ignoreGroupsWithoutExons -allErrors -impliedStopAfterCds "
         "-includeVersion -infoOut=/work/gtftobed12/transcript_info.tsv -sourcePrefix=hav "
         "'-sourcePrefix=ens gene' 'annotation file.gtf' /work/gtftobed12/temp.genePred && "
         "genePredToBed /work/gtftobed12/temp.genePred /work/gtftobed12/converted.bed"

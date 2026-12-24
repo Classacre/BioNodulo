@@ -31,10 +31,10 @@ def test_ucsc_genome_browser_is_registered_for_frontend_discovery(builtin_regist
         "STRING",
         {"default": "sequence", "options": ["sequence", "genes_in_region", "dna_sequence", "tracks"]},
     )
-    assert info["ucsc_genome_browser"]["input"]["optional"]["track"] == (
-        "STRING",
-        {"default": "", "options": ["", "refGene", "knownGene", "snp151"]},
-    )
+    track_type, track = info["ucsc_genome_browser"]["input"]["optional"]["track"]
+    assert track_type == "STRING"
+    assert track["default"] == ""
+    assert track["options"] == ["", "refGene", "knownGene", "snp151", "ncbiRefSeq"]
 
 
 @pytest.mark.asyncio
@@ -346,3 +346,46 @@ async def test_ucsc_genome_browser_rejects_invalid_inputs() -> None:
             query_type="genes_in_region",
             track="ucscGenes",
         )
+
+
+@pytest.mark.parametrize(
+    "genome,expected",
+    [("hg38", "knownGene"), ("mm10", "knownGene"), ("rn7", "ncbiRefSeq"), ("sacCer3", "ncbiRefSeq")],
+)
+@pytest.mark.asyncio
+async def test_ucsc_empty_track_is_a_gene_track_the_genome_has(
+    genome: str,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    node_class = builtin_node_class("ucsc_genome_browser")
+    module = importlib.import_module(node_class.__module__)
+    tracks: list[str] = []
+
+    async def fake_json(endpoint: str, params: dict[str, Any], **_: Any) -> dict[str, Any]:
+        tracks.append(params["track"])
+        return {"itemsReturned": 0}
+
+    monkeypatch.setattr(module, "_request_json", fake_json)
+
+    await node_class().run(
+        coordinates="chrI:1-1000",
+        genome=genome,
+        query_type="genes_in_region",
+        track="",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    assert tracks == [expected]
+
+
+@pytest.mark.parametrize("genome,track", [("sacCer3", "refGene"), ("mm10", "snp151"), ("ce11", "knownGene")])
+def test_ucsc_refuses_a_track_the_genome_does_not_have(genome: str, track: str) -> None:
+    node_class = builtin_node_class("ucsc_genome_browser")
+
+    answer = node_class.VALIDATE_INPUTS(
+        {"coordinates": "chrI:1-1000", "genome": genome, "query_type": "genes_in_region", "track": track}
+    )
+
+    assert answer == f"UCSC has no {track} track for {genome}; leave track empty or choose ncbiRefSeq"
