@@ -14,6 +14,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from bionodulo.nodes._fsutil import sha256_file
+
 
 ArtifactFormat = Literal["bed", "gff3", "gtf"]
 CoordinateSystem = Literal["zero_based_half_open", "one_based_closed"]
@@ -98,11 +100,7 @@ class ArtifactValidationResult:
 
 
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path).removeprefix("sha256:")
 
 
 def _integer(text: str, *, field: str, line_number: int) -> int:

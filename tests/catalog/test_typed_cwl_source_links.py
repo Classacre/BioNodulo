@@ -120,24 +120,24 @@ def test_network_refuses_redirects_and_private_dns(tmp_path, monkeypatch):
     raw, receipt = source_links._retrieve("https://example.org/tool.cwl", timeout=1)
     assert raw is None and receipt["status"] == "private_target_refused"
 
-    monkeypatch.setattr(source_links, "_public_address", lambda _host: "93.184.215.14")
+    monkeypatch.setattr(source_links, "public_address", lambda _host: "93.184.215.14")
     response = _Response(302)
     connection = _Connection(response)
-    monkeypatch.setattr(source_links, "_connect_pinned", lambda *_args: connection)
+    monkeypatch.setattr(source_links, "connect_pinned", lambda *_args: connection)
     raw, receipt = source_links._retrieve("https://example.org/tool.cwl", timeout=1)
     assert raw is None and receipt == {"status": "redirect_refused", "http_status": 302}
     assert response.read_calls == 0 and connection.closed
 
 
 def test_oversize_and_failed_http_receipts(monkeypatch):
-    monkeypatch.setattr(source_links, "_public_address", lambda _host: "93.184.215.14")
+    monkeypatch.setattr(source_links, "public_address", lambda _host: "93.184.215.14")
     for response, expected in [
         (_Response(200, length=str(source_links.MAX_SOURCE_BYTES + 1)), "too_large"),
         (_Response(200, payload=b"x" * (source_links.MAX_SOURCE_BYTES + 1)), "too_large"),
         (_Response(404), "http_error"),
     ]:
         connection = _Connection(response)
-        monkeypatch.setattr(source_links, "_connect_pinned", lambda *_args: connection)
+        monkeypatch.setattr(source_links, "connect_pinned", lambda *_args: connection)
         raw, receipt = source_links._retrieve("https://example.org/tool.cwl", timeout=1)
         assert raw is None and receipt["status"] == expected
         assert connection.closed

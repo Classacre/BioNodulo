@@ -20,7 +20,7 @@ evidence that the command installs, runs, or produces correct science. Only a
 real queued run with an independent oracle establishes that.
 
 Usage:
-    python scripts/generate_emboss_nodes.py \
+    python -m scripts.generate_emboss_nodes \
         --acd-dir artifacts/emboss-acd \
         --nodes-dir bionodulo/nodes/builtin/emboss_family \
         --manifest reports/node-expansion/emboss-generated.json \

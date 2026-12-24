@@ -16,19 +16,25 @@ in bionodulo/environments/platform_support.py. Manifest rendering then reads
 that recorded answer, which keeps it a pure function of the package set while
 making the answer a proven one.
 
+Every solve happens in a temporary copy of the lock bundle, so a report, a
+check or an interrupted run leaves the committed manifests and locks alone.
 Run after changing any pinned version:
 
-    ./.venv/bin/python scripts/solve_macos_locks.py            # report only
-    ./.venv/bin/python scripts/solve_macos_locks.py --write    # update table
+    python -m scripts.solve_macos_locks            # report only
+    python -m scripts.solve_macos_locks --check    # fail if the table is out of date
+    python -m scripts.solve_macos_locks --write    # update the table and the bundles
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import subprocess
-import sys
+import tempfile
 from pathlib import Path
+
+from bionodulo.environments.pixi import get_pixi_path
 
 REPO = Path(__file__).resolve().parents[1]
 LOCKS = REPO / "bionodulo" / "environments" / "locks"
@@ -42,9 +48,6 @@ _PLATFORMS_LINE = re.compile(r"^platforms = \[.*?\]$", re.M)
 
 
 def _pixi() -> str:
-    sys.path.insert(0, str(REPO))
-    from bionodulo.manager.runtime_installer import get_pixi_path
-
     pixi = get_pixi_path()
     if pixi is None:
         raise SystemExit("pixi executable not found; install it first")
@@ -55,7 +58,7 @@ def _set_platforms(manifest: Path, platforms: list[str]) -> None:
     text = manifest.read_text(encoding="utf-8")
     rendered = ", ".join(f'"{p}"' for p in platforms)
     manifest.write_text(
-        _PLATFORMS_LINE.sub(f"platforms = [{rendered}]", text, count=1), encoding="utf-8"
+        _PLATFORMS_LINE.sub(f"platforms = [{rendered}]", text, count=1), encoding="utf-8", newline="\n"
     )
 
 
@@ -103,6 +106,18 @@ def _supported_platforms(pixi: str, manifest: Path) -> list[str]:
     return result
 
 
+def _solve_bundle(pixi: str, bundle: Path, *, write: bool) -> list[str]:
+    """The platforms of one lock bundle; with *write*, the bundle solved for them replaces it."""
+    with tempfile.TemporaryDirectory(prefix="macos-lock-", ignore_cleanup_errors=True) as scratch:
+        copy = Path(scratch) / bundle.name
+        shutil.copytree(bundle, copy)
+        platforms = _supported_platforms(pixi, copy / "pixi.toml")
+        if write:
+            for name in ("pixi.toml", "pixi.lock"):
+                shutil.copyfile(copy / name, bundle / name)
+    return platforms
+
+
 def _render_table(support: dict[str, list[str]]) -> str:
     lines = [
         '"""Platforms each committed environment is proven to solve for.',
@@ -125,10 +140,12 @@ def _render_table(support: dict[str, list[str]]) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="update the generated table")
-    args = parser.parse_args()
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="update the generated table and the lock bundles")
+    mode.add_argument("--check", action="store_true", help="exit 1 if the generated table is out of date")
+    args = parser.parse_args(argv)
 
     pixi = _pixi()
     manifests = sorted(LOCKS.glob("*/pixi.toml"))
@@ -138,16 +155,8 @@ def main() -> int:
     support: dict[str, list[str]] = {}
     for manifest in manifests:
         env_id = manifest.parent.name
-        original = manifest.read_text(encoding="utf-8")
-        try:
-            platforms = _supported_platforms(pixi, manifest)
-        except Exception:
-            manifest.write_text(original, encoding="utf-8")
-            raise
-        support[env_id] = platforms
-        if not args.write:
-            manifest.write_text(original, encoding="utf-8")
-        print(f"{env_id}  {', '.join(platforms)}", flush=True)
+        support[env_id] = _solve_bundle(pixi, manifest.parent, write=args.write)
+        print(f"{env_id}  {', '.join(support[env_id])}", flush=True)
 
     both = sum(1 for p in support.values() if len(p) == 3)
     intel = sum(1 for p in support.values() if p == [BASE, "osx-64"])
@@ -157,8 +166,11 @@ def main() -> int:
     )
 
     if args.write:
-        TABLE.write_text(_render_table(support), encoding="utf-8")
-        print(f"wrote {TABLE.relative_to(REPO)}")
+        TABLE.write_text(_render_table(support), encoding="utf-8", newline="\n")
+        print(f"wrote {TABLE.name}")
+    elif args.check and TABLE.read_text(encoding="utf-8") != _render_table(support):
+        print(f"{TABLE.name} is out of date. Run: python -m scripts.solve_macos_locks --write")
+        return 1
     return 0
 
 

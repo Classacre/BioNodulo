@@ -11,7 +11,7 @@ from typing import Annotated, Self
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from bionodulo.nodes.contract._common import canonical_json_bytes, first_duplicate
-from bionodulo.nodes.contract.artifacts import ArtifactId, ArtifactPort, Cardinality, _StrictFrozenModel
+from bionodulo.nodes.contract.artifacts import ArtifactId, ArtifactPort, Cardinality, StrictFrozenModel
 from bionodulo.nodes.contract.cwl import (
     CWL_ADAPTER_RESERVED_INPUT_IDS,
     CwlInputKind,
@@ -98,7 +98,7 @@ class ExecutionKind(StrEnum):
     CONTAINER = "container"
 
 
-class RuntimeBinding(_StrictFrozenModel):
+class RuntimeBinding(StrictFrozenModel):
     tool_id: ArtifactId
     tool_version: ExactVersion
     execution_kind: ExecutionKind
@@ -146,7 +146,7 @@ class PortAliasScope(StrEnum):
     OUTPUT = "output"
 
 
-class PortAlias(_StrictFrozenModel):
+class PortAlias(StrictFrozenModel):
     scope: PortAliasScope
     old_id: ArtifactId
     canonical_id: ArtifactId
@@ -158,7 +158,7 @@ class PortAlias(_StrictFrozenModel):
         return self
 
 
-class NodeIdentity(_StrictFrozenModel):
+class NodeIdentity(StrictFrozenModel):
     stable_id: StableId
     machine_id: MachineId
     contract_version: SemVer
@@ -226,7 +226,7 @@ class NodeIdentity(_StrictFrozenModel):
         return self
 
 
-class NodePresentation(_StrictFrozenModel):
+class NodePresentation(StrictFrozenModel):
     display_name: Annotated[str, StringConstraints(min_length=1, max_length=256)]
     description: PresentationText
     palette_path: Annotated[
@@ -278,7 +278,7 @@ class NodePresentation(_StrictFrozenModel):
         return self
 
 
-class NodeSpec(_StrictFrozenModel):
+class NodeSpec(StrictFrozenModel):
     """The typed contract of one node imported from a CWL descriptor."""
 
     identity: NodeIdentity

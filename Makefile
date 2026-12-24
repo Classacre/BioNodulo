@@ -59,8 +59,8 @@ test-web: ## Run the frontend unit tests (CI: npm test)
 
 lint: lint-py lint-web ## Lint backend + frontend
 
-lint-py: ## Ruff lint (CI: ruff check bionodulo tests server.py main.py)
-	$(PY) -m ruff check bionodulo tests server.py main.py
+lint-py: ## Ruff lint (CI: ruff check bionodulo scripts tests server.py main.py)
+	$(PY) -m ruff check bionodulo scripts tests server.py main.py
 
 lint-web: ## ESLint the web sources (CI: npm run lint)
 	cd $(WEB) && npm run lint
@@ -82,7 +82,7 @@ e2e-ci: ## Run browser tests with CI settings
 verify: lint typecheck test build ## Local lint, type-check ratchet, unit tests and frontend build
 
 ci: ## The checks of CI's Python quality, Python and Frontend jobs, in that order
-	$(PY) -m ruff check bionodulo tests server.py main.py
+	$(PY) -m ruff check bionodulo scripts tests server.py main.py
 	$(PY) scripts/mypy_ratchet.py
 	$(MAKE) catalog-check locks-check PY="$(PY)"
 	$(PY) -m compileall -q bionodulo server.py main.py

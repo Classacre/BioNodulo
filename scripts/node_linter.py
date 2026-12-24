@@ -1,9 +1,9 @@
 """Static node-conformance linter — the node standard, enforced without running tools.
 
-Instant (no pixi, no installs). Runs in CI, the editor, and at template-save so
-BOTH built-in and USER-authored nodes are held to the same contract. It cannot
-prove a tool exits 0 (that's the smoke harness's job), but it catches the whole
-class of *structural* violations that caused the template failures in practice:
+Instant (no pixi, no installs). The test suite runs it over every builtin node;
+nothing in the app runs it over custom nodes. It cannot prove a tool exits 0
+(only a real run does), but it catches the whole class of *structural*
+violations that caused the template failures in practice:
 
   L1  render_command references a shell operator while SHELL is False and the
       command is a list (the operator becomes a literal argv token, not a redirect).
@@ -22,31 +22,33 @@ class of *structural* violations that caused the template failures in practice:
 Exit non-zero if any ERROR-level finding. WARN findings don't fail CI but are
 surfaced. Designed to be extended: add tool rules to the tables below.
 
+``--bypass`` is a report, not a check: it lists the nodes whose bypass looks as
+if it hands the wrong data on, for a person to read and decide (the fix is a
+``BYPASS`` map on the node class).
+
 Usage:
-    python node_linter.py                 # lint all registered nodes
-    python node_linter.py <node_id> ...   # lint specific nodes
-    python node_linter.py --json          # machine-readable
+    python -m scripts.node_linter                 # lint all builtin nodes
+    python -m scripts.node_linter <node_id> ...   # lint specific nodes
+    python -m scripts.node_linter --json          # machine-readable
+    python -m scripts.node_linter --bypass        # what bypassing a node passes on
 """
 from __future__ import annotations
 
 import ast
 import inspect
 import json
+import re
 import sys
-from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-from bionodulo.nodes.command_node import CommandNode, _SHELL_METACHARS  # noqa: E402
+from bionodulo.nodes.command_node import CommandNode, _SHELL_METACHARS
+from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.ui_nodes import bypass_assignment, bypass_ports
 
 # Modules guaranteed present in the worker base env (pixi.toml [pypi-dependencies]
 # + Python stdlib). An in-process node importing anything else must declare it.
 WORKER_BASE_MODULES = {
     "yaml", "httpx", "diskcache", "Bio",  # base pypi-deps (biopython = Bio)
-    "matplotlib",  # base viz lib for in-process renderers
     "bionodulo",
 }
 # Tools whose CLI writes results to STDOUT (need a redirect + PLAN_OUTPUTS).
@@ -236,21 +238,126 @@ def lint_node(node_id: str, node_cls: Any) -> list[Finding]:
     return findings
 
 
-def main() -> int:
-    as_json = "--json" in sys.argv
-    ids = [a for a in sys.argv[1:] if not a.startswith("--")]
+# --- Bypass -------------------------------------------------------------
+# A bypassed node passes its main input on. Nothing a node declares says whether
+# an output is still "the same data" as that input, so this judges by the port
+# names and lists what looks wrong.
+
+# Words in a port name that say nothing about what it holds.
+_PLAIN_WORDS = frozenset({
+    "output", "out", "input", "in", "file", "files", "path", "fp", "a", "b", "the", "inputa", "inputb", "infile",
+    "outfile", "data", "table", "default", "result", "results", "value", "list", "dir", "directory", "folder",
+    "1", "2", "0", "f1", "f3", "first", "second", "input1", "input2", "file1", "file2", "json", "tsv", "txt",
+    "tabular", "passthrough", "object",
+})
+# Names of inputs that serve a step and are not what it works on.
+_AUXILIARY = re.compile(
+    r"(^|_)(ref|reference|refsequence|refgene|genome|genomes|index|indexes|indices|idx|db|database|regions?|"
+    r"intervals?|targets?|targetfile|adapters?|whitelist|blacklist|known|dbsnp|germline|panel|pon|gtf|gff|"
+    r"annotation|annotations|config|params|template|model|chrom|sizes|lengths|map|exclude|tx2gene|limits|jar|"
+    r"script|metadata|taxonomy|taxdump|header|barcode|barcodes|bcfile|primers?|gold|mask|masksites|tree|"
+    r"userinputtree|train|hints|hintsfile|extra|weights|repository|temp|tmp|he|image|transcriptome|connection|"
+    r"candidate|trusted|vectorsfile|codonfile|pepstatsfile|dendfile|aadata|componentfilter|stepfile|cat|phasing|"
+    r"groupby|score|node|restriction|minimizer|usher|interactions|pathways|contig2bin|remove|binning|proteins?|"
+    r"prodigal|replicons|abdfile|mqpar|bgzf|control|normal|background|samplesheet|design)(_|$)",
+    re.IGNORECASE,
+)
+# (input words, output words) that name the same data before and after a step.
+_SAME_DATA = (
+    ({"reads", "read1", "read", "fastq", "reads1", "forward"},
+     {"reads", "trimmed", "cleaned", "filtered", "fq", "filt", "normalised", "merged", "unmerged", "unmatched",
+      "truncated", "good", "assembled", "unassembled", "subsampled", "paired", "single"}),
+    ({"bam", "alignment", "alignments", "reads", "input"},
+     {"bam", "alignment", "alignments", "sorted", "realigned", "clipped", "marked", "filtered", "trimmed",
+      "indexed", "reheadered", "sliced", "collated", "fixmate", "calmd", "tagged", "annotated", "reads"}),
+    ({"vcf", "invcf", "vcfs", "gvcf", "variants"}, {"vcf", "variants", "annotated", "filtered", "merged"}),
+    ({"fasta", "fa", "sequence", "sequences", "contigs", "infile"},
+     {"fasta", "sequences", "masked", "trimmed", "sorted", "shuffled", "dereplicated", "cleaned", "mutated",
+      "unambiguous", "outseq", "reverse", "complement"}),
+    ({"table", "tables", "tabular", "tsv"},
+     {"table", "tabular", "tsv", "filtered", "sorted", "merged", "extracted", "deduplicated", "transposed",
+      "updated", "selected"}),
+)
+
+# Nodes that hand the wrong file on when bypassed, or nothing although the route
+# is plain, and that the names above cannot tell apart from correct ones. Each
+# entry is the map its class would declare; {} passes nothing.
+NEEDS_BYPASS_MAP: dict[str, dict[str, str]] = {
+    "barcode_splitter": {},
+    "bbtools_bbmerge": {},
+    "bcftools_consensus": {"consensus_fasta": "reference"},
+    "bedtools_maskfastabed": {"masked_fasta": "fasta"},
+    "bmtagger": {},
+    "fastspar_pvalues": {},
+    "flash": {},
+    "iuc_pear": {},
+    "medaka": {"polished_assembly": "draft"},
+    "prinseq": {},
+    "proteinmpnn_design": {},
+    "samtools_ampliconclip": {"clipped_bam": "input_bam"},
+    "samtools_reheader": {"reheadered_bam": "input_file"},
+    "spaceranger": {},
+    "spaceranger_count": {},
+    "starsolo_count": {},
+    "tximport_stringtie": {},
+    "ucsc_maffrag": {},
+    "vsearch_chimera_detection": {},
+}
+
+
+def _words(name: str) -> set[str]:
+    return {word for word in re.split(r"[_\W]+|(?<=\D)(?=\d)", name.lower()) if word}
+
+
+def suspicious_pairing(output: str, source: str) -> str | None:
+    """Why passing input *source* on as *output* looks wrong by their names, or None."""
+    out_words, source_words = _words(output), _words(source)
+    if output.lower() == source.lower() or (out_words - _PLAIN_WORDS) & (source_words - _PLAIN_WORDS):
+        return None
+    auxiliary = bool(_AUXILIARY.search(source))
+    if not auxiliary and any(source_words & inputs and out_words & outputs for inputs, outputs in _SAME_DATA):
+        return None
+    if auxiliary:
+        return "auxiliary input"
+    if not out_words - _PLAIN_WORDS:
+        # "output" or "file" alone: the name cannot say what it holds.
+        return None
+    return "another kind of data"
+
+
+def bypass_findings(node_id: str, node_cls: Any) -> list[Finding]:
+    """What bypassing this node passes on that a person should look at.
+
+    Every data port counts as connected. A class that declares ``BYPASS`` has
+    been decided and is not listed.
+    """
+    if isinstance(getattr(node_cls, "BYPASS", None), dict):
+        return []
+    if node_id in NEEDS_BYPASS_MAP:
+        return [("WARN", node_id, f"declares no BYPASS; it should declare {NEEDS_BYPASS_MAP[node_id]}")]
+    ports = bypass_ports({}, node_cls, node_cls.INPUT_TYPES())
+    passed = bypass_assignment(ports, [name for name in ports.inputs if name not in ports.parameters])
+    return [("WARN", node_id, f"passes {source} on as {output}: {reason}")
+            for output, source in passed.items() if (reason := suspicious_pairing(output, source))]
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    as_json = "--json" in argv
+    check = bypass_findings if "--bypass" in argv else lint_node
+    ids = [a for a in argv if not a.startswith("--")]
     registry = NodeRegistry()
     if ids:
         targets = {i: registry.get(i) for i in ids}
     else:
         registry.load_builtin_nodes()
-        targets = dict(registry._nodes) if hasattr(registry, "_nodes") else {}
+        targets = registry.all()
 
     all_findings: list[Finding] = []
     for nid, cls in sorted(targets.items()):
         if cls is None:
             continue
-        all_findings.extend(lint_node(nid, cls))
+        all_findings.extend(check(nid, cls))
 
     errors = [f for f in all_findings if f[0] == "ERROR"]
     warns = [f for f in all_findings if f[0] == "WARN"]

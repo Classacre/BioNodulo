@@ -113,7 +113,7 @@ jobs:
           python -m pip install -e ".[dev]" "$PYDANTIC_PIN"
 
       - name: Ruff lint
-        run: python -m ruff check bionodulo tests server.py main.py
+        run: python -m ruff check bionodulo scripts tests server.py main.py
 
       # Fail if the error count grows; lower the baseline when it improves.
       - name: Mypy ratchet

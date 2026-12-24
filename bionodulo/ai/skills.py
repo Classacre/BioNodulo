@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 from bionodulo.ai.tool_types import ToolDefinition, ToolParameter
 from bionodulo.ai.tool_types import workspace_root as _workspace_root
 from bionodulo.core.config import editor_mode_from_env
+from bionodulo.core.paths import resolve_inside
 
 if TYPE_CHECKING:
     from bionodulo.ai.tools import ToolContext
@@ -322,12 +323,8 @@ def _import_skills(ctx: ToolContext, path: str, overwrite: bool | None = False, 
     holds exactly that skill.
     """
     workspace = _workspace_root(ctx).resolve()
-    source = Path(path).expanduser()
-    if not source.is_absolute():
-        source = workspace / source
     try:
-        source = source.resolve()
-        source.relative_to(workspace)
+        source = resolve_inside(Path(path).expanduser(), workspace)
     except (OSError, ValueError):
         return {"error": f"Skills can only be imported from inside the workspace ({workspace})."}
     if not source.exists():

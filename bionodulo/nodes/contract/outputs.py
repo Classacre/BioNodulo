@@ -18,11 +18,11 @@ from bionodulo.nodes.contract.artifacts import (
     ArtifactContainer,
     ArtifactId,
     Cardinality,
-    _StrictFrozenModel,
+    StrictFrozenModel,
 )
 
 
-class _CheckedFrozenModel(_StrictFrozenModel):
+class _CheckedFrozenModel(StrictFrozenModel):
     # The collector works on files a tool wrote and validates every spec and
     # collected record it is handed again, so an instance made around the
     # validators cannot steer it. These models are small, so unlike the rest of
