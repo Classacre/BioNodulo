@@ -953,16 +953,16 @@ def _read_manhattan_points(
 
     if not found:
         raise ValueError(f"No numeric rows found for columns '{pos_column}' and '{pvalue_column}'")
-    # A p-value of 0 has underflowed: draw it a tenth below the smallest one that
-    # did not, as the volcano plot does.
+    # A p-value of 0 has underflowed: draw it one unit above the strongest point
+    # that did not, so that it stays the highest.
     positive = [pvalue for _, _, pvalue, _ in found if pvalue > 0]
-    floor = max(min(positive) * 0.1, 1e-300) if positive else 1e-300
+    zero_height = 1 - math.log10(min(positive)) if positive else 300.0
     return [
         ManhattanPoint(
             chromosome=chromosome,
             position=position,
             pvalue=pvalue,
-            neg_log_p=-math.log10(pvalue if pvalue > 0 else floor),
+            neg_log_p=-math.log10(pvalue) if pvalue > 0 else zero_height,
             snp=snp,
         )
         for chromosome, position, pvalue, snp in found

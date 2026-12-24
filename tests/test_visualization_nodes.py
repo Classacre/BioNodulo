@@ -1807,6 +1807,16 @@ async def test_manhattan_plot_keeps_p_values_of_zero_and_refuses_negative_ones(t
     picture = await _draw("manhattan_plot", tmp_path / "a", results_table=table, format="svg")
 
     assert picture.read_text(encoding="utf-8").count("<circle") == 3
+
+    tiny = _write(tmp_path / "s.tsv", "CHR\tBP\tP\tSNP\n1\t10\t1e-305\ttiny\n1\t20\t0\tzero\n1\t30\t0.5\tweak\n")
+    picture = await _draw(
+        "manhattan_plot", tmp_path / "c", results_table=tiny, snp_column="SNP", label_top_n=1, format="svg"
+    )
+    drawn = picture.read_text(encoding="utf-8")
+    tiny_y, zero_y, weak_y = (float(y) for y in re.findall(r'<circle[^>]*\bcy="([^"]+)"', drawn))
+    assert zero_y < tiny_y < weak_y
+    assert ">zero</text>" in drawn and ">tiny</text>" not in drawn
+
     with pytest.raises(ValueError, match="not negative"):
         await _draw("manhattan_plot", tmp_path / "b", results_table=negative)
 
