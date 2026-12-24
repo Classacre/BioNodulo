@@ -348,8 +348,8 @@ def _check_level(
             output_names = _subgraph_port_names(nodes[src], "output_ports") | {"subgraph_dir"}
         else:
             output_names = getattr(graph.node_class(src), "RETURN_NAMES", ()) or ()
-            if output_names:
-                output_names = {*output_names, *error_output_ports(nodes[src])}
+        if output_names:
+            output_names = {*output_names, *error_output_ports(nodes[src])}
         # Loop control nodes drive their body through a virtual ``iteration``
         # output the executor provides at run time; it is not part of the
         # node's declared RETURN_NAMES, so exempt it here.

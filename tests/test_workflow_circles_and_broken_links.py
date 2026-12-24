@@ -381,6 +381,14 @@ def test_an_error_output_can_be_linked_where_the_run_hands_it_on(workflow: dict[
     assert [entry["code"] for entry in result.node_errors.get("risky", [])] == ([] if valid else ["unknown_port"])
 
 
+@pytest.mark.parametrize("goes_on", [True, False])
+def test_a_subgraph_that_continues_on_failure_hands_on_the_reason_too(goes_on: bool) -> None:
+    risky = {**_subgraph("risky", {"nodes": [_step("inner", "fails")], "edges": []}), "continueOnFail": goes_on}
+    workflow = {"nodes": [risky, _step("report", "reads")], "edges": [_link("risky", "report", "error_message")]}
+
+    assert validate_workflow(workflow, Stubs()).valid is goes_on
+
+
 @pytest.mark.asyncio
 async def test_a_step_behind_a_failed_one_reads_the_reason(tmp_path: Path) -> None:
     executor = WorkflowExecutor(workspace_dir=tmp_path, registry=Stubs())
