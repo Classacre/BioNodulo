@@ -54,9 +54,15 @@ CORRECTIONS: dict[str, dict] = {
         },
     },
     "emboss_sirna": {
+        # The program's own switch is called context, the name the engine hands
+        # every node's run, so a node that declares it cannot start at all. It
+        # runs under another name and still writes -context on the command.
+        "cache": "context",
         "inputs": {
             "sequence": {"description": "mRNA sequence to scan, one record per file: with more "
                                         "than one the program stops after the first"},
+            "context": {"rename": "show_context",
+                        "note": "The program calls this option -context"},
         },
     },
     "emboss_splitsource": {

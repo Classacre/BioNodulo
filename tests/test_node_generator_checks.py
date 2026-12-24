@@ -435,6 +435,92 @@ def test_the_pattern_field_of_dreg_and_preg_asks_for_a_file() -> None:
         assert description.startswith("File holding the regular expression")
 
 
+# A program whose own parameter carries a name the engine hands the node: the
+# input is renamed and keeps the program's qualifier.
+EMBOSS_FAMILY = BUILTIN / "emboss_family"
+EMBOSS_MARKER = "Generated from the suite's own ACD definition"
+# sirna's shape: a sequence, a report, and the boolean the engine's own argument
+# is named after, declared in the output section as the real ACD declares it.
+SIRNA_LIKE = "\n".join([
+    "application: sirnalike [", '  documentation: "Find siRNA duplexes in mRNA"', "]",
+    "section: input [", '  type: "page"', "]",
+    "  seqall: sequence [", '    parameter: "Y"', "  ]",
+    "endsection: input",
+    "section: output [", '  type: "page"', "]",
+    "  report: outfile [", '    parameter: "Y"', "  ]",
+    "  boolean: context [", '    default: "N"', '    information: "Show the two bases"', "  ]",
+    "endsection: output"])
+
+
+def test_no_generated_emboss_node_declares_a_name_the_engine_hands_it() -> None:
+    """The executor calls run(context=ctx, **values): such an input ends every run in a TypeError."""
+    from bionodulo.execution.engine.node_policy import RUN_PLUMBING
+
+    clashing = {}
+    for path in sorted(EMBOSS_FAMILY.glob("emboss_*.py")):
+        if EMBOSS_MARKER not in _text(path):
+            continue
+        declared = {name for section in _node(path.stem).INPUT_TYPES().values()  # type: ignore[attr-defined]
+                    for name in section}
+        if declared & RUN_PLUMBING:
+            clashing[path.stem] = sorted(declared & RUN_PLUMBING)
+
+    assert clashing == {}
+
+
+def test_a_renamed_setting_keeps_the_programs_own_qualifier() -> None:
+    """sirna: the node calls the switch show_context, the command still says -context."""
+    sirna = _node("emboss_sirna")
+    optional = sirna.INPUT_TYPES()["optional"]  # type: ignore[attr-defined]
+
+    assert "context" not in optional and "show_context" in optional
+    assert sirna.OPTION_NAMES == {"show_context": "context"}  # type: ignore[attr-defined]
+    # No run of this node ever produced a result, so the cache must not replay one.
+    assert sirna.CACHE_VERSION == "6.6.0-context"  # type: ignore[attr-defined]
+    command = sirna.render_command({"sequence": "mrna.fa", "show_context": True, "output": "out"})  # type: ignore[attr-defined]
+
+    assert command[-3:] == ["-context", "Y", "-auto"]
+
+
+@pytest.mark.parametrize(("entry", "says"), [
+    ({}, "declares ['context']"),
+    ({"inputs": {"context": {"rename": "output_dir"}}}, "hands the node itself"),
+    ({"inputs": {"context": {"rename": "sequence"}}}, "already has an input"),
+    ({"inputs": {"sequence": {"rename": "mrna"}}}, "is not a setting"),
+])
+def test_an_input_named_after_the_engines_own_argument_stops_the_generator(
+    entry: dict[str, object], says: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a rename the generator refuses the node, and a rename that solves nothing too."""
+    generator = _emboss()
+    monkeypatch.setitem(generator.CORRECTIONS, "emboss_sirnalike", entry)  # type: ignore[attr-defined]
+    program = generator.parse_acd(SIRNA_LIKE)  # type: ignore[attr-defined]
+
+    with pytest.raises(SystemExit) as refusal:
+        generator.generate("sirnalike", program, set(), set(), "0" * 64, "emboss 6.6.0")  # type: ignore[attr-defined]
+
+    assert says in str(refusal.value)
+
+
+@pytest.mark.parametrize(("correction", "says"), [
+    ({"rename": "show context"}, "a name a workflow can store"),
+    ({"rename": "show_context", "no_effect": "nothing reads it"}, "not for no_effect"),
+])
+def test_a_rename_is_only_for_a_setting_the_program_takes(
+    correction: dict[str, object], says: str
+) -> None:
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        import emboss_corrections
+    finally:
+        sys.path.remove(str(SCRIPTS))
+
+    with pytest.raises(SystemExit) as refusal:
+        emboss_corrections._check_entry("emboss_sirna", {"inputs": {"context": correction}})  # type: ignore[attr-defined]
+
+    assert says in str(refusal.value)
+
+
 def test_a_correction_reaches_the_node_it_names() -> None:
     """The three worked examples: a text, a limit and an input the tool does not need."""
     cai = _node("emboss_cai").INPUT_TYPES()["optional"]["cfile"][1]  # type: ignore[attr-defined]

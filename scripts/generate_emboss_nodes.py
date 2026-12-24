@@ -87,6 +87,13 @@ PATTERN_FILE_TYPES = {"regexp"}
 # (receipts: fuzznuc/fuzzpro/fuzztran "Too short (pattern)", syco "Codon file is
 # required"). Other kinds accept an empty value, so they stay optional.
 REQUIRED_WITHOUT_DEFAULT_TYPES = {"pattern", "codon"}
+# The names the engine hands a node's ``run`` itself (RUN_PLUMBING in
+# bionodulo/execution/engine/node_policy.py). A node that declares an input of
+# one of these names cannot run at all: the executor calls
+# ``run(context=ctx, **values)`` and Python refuses two values for the same
+# argument. A program whose own parameter carries such a name (sirna's
+# ``context``) needs a ``rename`` correction, which keeps the tool's qualifier.
+ENGINE_OWN_ARGUMENTS = ("context", "output_dir")
 
 EDAM = re.compile(r"EDAM_(topic|operation|data|format|identifier):(\d+)\s*(.*)")
 # Present in every file this generator writes, and in no hand-written node. Used
@@ -470,6 +477,37 @@ def generate(program_name: str, program: dict, existing: set[str],
     # shell script that exports its own.
     data_files = {name: asked["data_file"] for name, asked in input_corrections.items()
                   if asked.get("data_file")}
+    # A setting whose ACD name the engine uses for its own argument is carried on
+    # the node under another name and keeps the program's own qualifier; the node
+    # maps the one to the other in ``OPTION_NAMES``.
+    tunable_names = {param["name"] for _kind, param in tunables}
+    renamed: dict[str, str] = {}
+    for name, asked in input_corrections.items():
+        new_name = asked.get("rename")
+        if not new_name:
+            continue
+        if name not in tunable_names:
+            raise SystemExit(f"emboss_corrections: {node_id}: {name} is not a setting of "
+                             f"{program_name}, so it cannot be renamed")
+        if new_name in declared_names or new_name in new_inputs or new_name in renamed.values():
+            raise SystemExit(f"emboss_corrections: {node_id}: {program_name} already has "
+                             f"an input {new_name!r}")
+        if new_name in ENGINE_OWN_ARGUMENTS:
+            raise SystemExit(f"emboss_corrections: {node_id}: {new_name!r} is a name the engine "
+                             "hands the node itself, so no input may carry it")
+        renamed[name] = new_name
+    # The manifest records the mapping, as it does for the other generators, so
+    # tests/test_generated_manifests.py holds the node's inputs against the ACD.
+    if renamed:
+        info["flags_renamed"] = dict(renamed)
+    # The same rule for every input that reaches the node, so a program the suite
+    # adds later cannot bring this fault back unnoticed.
+    on_the_node = ({renamed.get(name, name) for name in tunable_names}
+                   | {param["name"] for param in input_files} | set(new_inputs))
+    clashing = sorted(on_the_node.intersection(ENGINE_OWN_ARGUMENTS))
+    if clashing:
+        raise SystemExit(f"emboss_corrections: {node_id}: {program_name} declares {clashing}, "
+                         "which the engine hands the node itself; rename it in the corrections")
 
     executable = correction.get("program") or program_name
 
@@ -569,6 +607,7 @@ def generate(program_name: str, program: dict, existing: set[str],
     value_lists: dict[str, tuple[str, ...]] = {}
     for kind, param in tunables:
         name = param["name"]
+        node_name = renamed.get(name, name)
         asked = input_corrections.get(name) or {}
         declared, meta = frontend_type(kind, param)
         # A correction that names the values makes the input one choice again: the
@@ -588,7 +627,7 @@ def generate(program_name: str, program: dict, existing: set[str],
         if kind == "list" and how_many > 1 and not asked.get("no_effect"):
             vocabulary = tuple(value for value, _label in acd_values(param))
             if vocabulary:
-                value_lists[name] = vocabulary
+                value_lists[node_name] = vocabulary
         if asked.get("note"):
             description = f"{description.rstrip('.')}. {asked['note']}"
         if asked.get("no_effect"):
@@ -603,7 +642,7 @@ def generate(program_name: str, program: dict, existing: set[str],
         if default is not None:
             meta["default"] = default
         meta["description"] = description.replace('"', "'")[:300]
-        line = f'                "{name}": ({declared!r}, {meta!r}),'
+        line = f'                "{node_name}": ({declared!r}, {meta!r}),'
         if name in required_input_names or str(param.get("parameter", "")).upper() == "Y":
             req_lines.append(line)
         else:
@@ -683,6 +722,13 @@ def generate(program_name: str, program: dict, existing: set[str],
         return [path for path in outputs if path.name not in {not_required_names!r}]
 '''
     value_lists_line = "" if not value_lists else f"    VALUE_LISTS = {value_lists!r}\n"
+    # The input's name on the node to the program's own qualifier, for a setting
+    # the corrections renamed.
+    qualifiers = {new_name: name for name, new_name in renamed.items()}
+    option_names_line = "" if not qualifiers else f"    OPTION_NAMES = {qualifiers!r}\n"
+    # The rendered command then asks the table for the word; without a rename the
+    # loop writes the input's own name, as every other node in the family does.
+    flag_word = "cls.OPTION_NAMES.get(name, name)" if qualifiers else "name"
     list_check = [] if not value_lists else [
         "for name, choices in cls.VALUE_LISTS.items():",
         "    given = inputs.get(name)",
@@ -819,7 +865,7 @@ class {class_name}(EmbossBase):
 {cache_line}    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{executable}.html"
     PATH_INPUTS = {all_paths}
     REQUIRED_PATH_INPUTS = {required_paths}
-{value_lists_line}{data_attrs}{chr(10).join(knowledge)}
+{option_names_line}{value_lists_line}{data_attrs}{chr(10).join(knowledge)}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -867,11 +913,11 @@ class {class_name}(EmbossBase):
                     continue
                 default = spec[1].get("default") if isinstance(spec, tuple) and len(spec) > 1 else None
                 if declared == "BOOLEAN":
-                    command.extend([f"-{{name}}", "Y" if value else "N"])
+                    command.extend([f"-{{{flag_word}}}", "Y" if value else "N"])
                     continue
                 if value == default:
                     continue
-                command.extend([f"-{{name}}", str(value)])
+                command.extend([f"-{{{flag_word}}}", str(value)])
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")

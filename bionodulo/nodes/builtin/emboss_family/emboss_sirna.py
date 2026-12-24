@@ -28,9 +28,11 @@ class EmbossSirnaNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['sirna']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-context'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/sirna.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
+    OPTION_NAMES = {'show_context': 'context'}
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/sirna',
@@ -50,7 +52,7 @@ class EmbossSirnaNode(EmbossBase):
                 "aa": ('BOOLEAN', {'default': False, 'description': 'Select only regions that start with AA'}),
                 "tt": ('BOOLEAN', {'default': False, 'description': 'Select only regions that end with TT'}),
                 "polybase": ('BOOLEAN', {'default': True, 'description': 'Allow regions with 4 repeats of a base'}),
-                "context": ('BOOLEAN', {'default': False, 'description': 'Show the two bases before the output 21 base probe'}),
+                "show_context": ('BOOLEAN', {'default': False, 'description': 'Show the two bases before the output 21 base probe. The program calls this option -context'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -94,11 +96,11 @@ class EmbossSirnaNode(EmbossBase):
                     continue
                 default = spec[1].get("default") if isinstance(spec, tuple) and len(spec) > 1 else None
                 if declared == "BOOLEAN":
-                    command.extend([f"-{name}", "Y" if value else "N"])
+                    command.extend([f"-{cls.OPTION_NAMES.get(name, name)}", "Y" if value else "N"])
                     continue
                 if value == default:
                     continue
-                command.extend([f"-{name}", str(value)])
+                command.extend([f"-{cls.OPTION_NAMES.get(name, name)}", str(value)])
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")

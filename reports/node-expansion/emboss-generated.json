@@ -9449,6 +9449,9 @@
       },
       "source_sha256": "ef3397485b3a5685219ef1da8eecf5017fa3eaba839c4eeb5d288cfbd9a447f8",
       "stdout_only": false,
+      "flags_renamed": {
+        "context": "show_context"
+      },
       "status": "generated"
     },
     {

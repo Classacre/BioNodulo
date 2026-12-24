@@ -44,7 +44,15 @@ Entries of a node:
                   run, for example ``"REBASE/embossre.enz"``. The value is put
                   there before the command, and the command runs in the step's
                   own folder, where EMBOSS looks first. Without it, ``members``
-                  say what the port does.
+                  say what the port does;
+                  ``rename`` the name the input carries on the node, where the
+                  program's own name is one the engine hands the node itself
+                  (``context``, ``output_dir``): a node that declares such an
+                  input cannot run at all, because the executor calls
+                  ``run(context=ctx, **values)``. The tool still gets its own
+                  qualifier, through the node's ``OPTION_NAMES``. A value a
+                  workflow saved under the old name is dropped with a line in
+                  the run's log, so the node needs a ``cache`` word too.
 ``outputs``       name of a declared output to ``{"file": ...}`` (its file name)
                   or ``{"required": False}`` (returned when it exists). A plot's
                   file name ends in ``.1.png``; the part before it is where
@@ -79,7 +87,7 @@ from . import emboss_1, emboss_2, emboss_3, emboss_4
 ENTRY_KEYS = {"description", "program", "cache", "inputs", "outputs", "more_outputs",
               "check", "command", "members"}
 INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default",
-              "required", "type", "data_file"}
+              "required", "type", "data_file", "rename"}
 OUTPUT_KEYS = {"file", "required"}
 MORE_OUTPUT_KEYS = {"name", "file", "required", "type", "made_before_run"}
 PORT_TYPES = {"FILE", "DIRECTORY"}
@@ -106,6 +114,12 @@ def _check_entry(node_id: str, entry: dict) -> None:
             _fault(f"{node_id}.{name}", f"unknown entries {sorted(unknown)}; known are {sorted(INPUT_KEYS)}")
         if "type" in correction and correction["type"] not in PORT_TYPES:
             _fault(f"{node_id}.{name}", f"type must be one of {sorted(PORT_TYPES)}")
+        if "rename" in correction:
+            if not isinstance(correction["rename"], str) or not correction["rename"].isidentifier():
+                _fault(f"{node_id}.{name}", "rename must be a name a workflow can store")
+            for other in ("no_effect", "type", "data_file"):
+                if correction.get(other):
+                    _fault(f"{node_id}.{name}", f"rename is for a setting the program takes, not for {other}")
     for name, correction in (entry.get("outputs") or {}).items():
         unknown = set(correction) - OUTPUT_KEYS
         if unknown:

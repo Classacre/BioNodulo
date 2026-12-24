@@ -52,5 +52,15 @@
     "make": {"dna.fasta": ">one\nACGTACGTACGTACGTACGT\n"},
     "inputs": {"sequence": "{tmp}/dna.fasta"},
     "refuses": "looks like a plain FASTA file"
+  },
+  {
+    "finding": "cp6-591",
+    "node": "emboss_sirna",
+    "why": "sirna calls its switch -context, the name the engine hands every node's run, so the node carries it as show_context and writes the program's own word.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/sirna.acd",
+    "make": {"mrna.fa": ">one\nACGTACGTACGTACGTACGTACGTACGT\n"},
+    "inputs": {"sequence": "{tmp}/mrna.fa", "show_context": true},
+    "has": ["-context\nY"],
+    "lacks": ["-show_context"]
   }
 ]
