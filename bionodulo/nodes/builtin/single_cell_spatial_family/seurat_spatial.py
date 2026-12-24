@@ -21,8 +21,9 @@ class SeuratSpatialNode(PreparedRScriptNode):
     SEARCH_ALIASES = ["BioNodulo builtin", "Seurat", "Visium", "spatial clustering", "markers"]
     RETURN_TYPES = ("CSV", "CSV", "IMAGE")
     RETURN_NAMES = ("clusters", "markers", "spatial_plot")
-    REQUIRED_CONDA_PACKAGES = ["r-base", "r-seurat", "r-ggplot2"]
-    CONDA_PACKAGE_CONSTRAINTS = {"r-base": "4.5.3", "r-seurat": "5.3.1", "r-ggplot2": "4.0.3"}
+    # r-hdf5r: Seurat reads the 10x matrix file with it but does not depend on it.
+    REQUIRED_CONDA_PACKAGES = ["r-base", "r-seurat", "r-ggplot2", "r-hdf5r"]
+    CONDA_PACKAGE_CONSTRAINTS = {"r-base": "4.5.3", "r-seurat": "5.3.1", "r-ggplot2": "4.0.3", "r-hdf5r": "1.3.16"}
     VERSION = "5.3.1"
     GIT_URL = "https://github.com/satijalab/seurat.git"
     GIT_COMMIT = "ca0ab0f9dd6863fac4a6af87280d48c8f9cc9b95"

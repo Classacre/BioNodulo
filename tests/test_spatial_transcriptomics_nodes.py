@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -322,6 +325,52 @@ def test_baysor_exposes_parquet_input_and_conditional_polygon_outputs(tmp_path: 
         tmp_path / "baysor" / "segmentation_polygons_2d.json",
         tmp_path / "baysor" / "segmentation_polygons_3d.json",
     ]
+
+
+def _baysor_run(folder: Path, written: list[str], **inputs: Any) -> dict[str, str]:
+    """A Baysor step whose stand-in tool writes *written*; the files the step returns, by output."""
+    node_class = _node_class("baysor")
+
+    async def run_command(_command: Any, **_streams: Any) -> dict[str, Any]:
+        for name in written:
+            (folder / "baysor" / name).write_text("x", encoding="utf-8")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    context = SimpleNamespace(node_dir=folder, run_command=run_command)
+    given = {"transcript_data": "molecules.csv", "x_col": "x", "y_col": "y", "gene_col": "gene", "scale": 5.0, **inputs}
+    result = asyncio.run(node_class().run(context=context, **given))
+    outputs = result["outputs"] if isinstance(result, dict) else dict(zip(node_class.RETURN_NAMES, result))
+    return {name: Path(path).name for name, path in outputs.items()}
+
+
+BAYSOR_2D_FILES = [
+    "segmentation.csv", "segmentation_cell_stats.csv", "segmentation_counts.loom", "segmentation_polygons_2d.json",
+]
+
+
+@pytest.mark.parametrize("z_col", ["", "z_location"])
+def test_baysor_returns_the_3d_polygons_exactly_when_it_wrote_them(tmp_path: Path, z_col: str) -> None:
+    # Baysor segments in 3D when the depth column (by default one named 'z') has two or more values.
+    three_d = _baysor_run(tmp_path / "a", [*BAYSOR_2D_FILES, "segmentation_polygons_3d.json"], z_col=z_col)
+    flat = _baysor_run(tmp_path / "b", BAYSOR_2D_FILES, z_col=z_col)
+
+    assert three_d["polygons_3d"] == "segmentation_polygons_3d.json"
+    assert "polygons_3d" not in flat
+    assert flat["polygons_2d"] == "segmentation_polygons_2d.json"
+
+
+def test_baysor_does_not_return_3d_polygons_of_an_earlier_run(tmp_path: Path) -> None:
+    (tmp_path / "baysor").mkdir()
+    (tmp_path / "baysor" / "segmentation_polygons_3d.json").write_text("old", encoding="utf-8")
+
+    assert "polygons_3d" not in _baysor_run(tmp_path, BAYSOR_2D_FILES)
+
+
+def test_seurat_spatial_installs_the_reader_of_the_10x_matrix() -> None:
+    # Load10X_Spatial reads filtered_feature_bc_matrix.h5 through hdf5r, which r-seurat does not depend on.
+    node_class = _node_class("seurat_spatial")
+    assert "r-hdf5r" in node_class.REQUIRED_CONDA_PACKAGES
+    assert node_class.CONDA_PACKAGE_CONSTRAINTS["r-hdf5r"]
 
 
 def test_squidpy_alias_preserves_id_specific_outputs(tmp_path: Path) -> None:
