@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error, hyphy_start
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error
 
 class HyPhyBGMNode(ToolsIUCCommandContract):
     """Detect coevolving sites with HyPhy Bayesian graphical models."""
@@ -63,6 +63,7 @@ class HyPhyBGMNode(ToolsIUCCommandContract):
 
         datatype = str(inputs.get("datatype", "codon") or "codon")
         cmd = [
+            "ENV=TOLERATE_NUMERICAL_ERRORS=1;",
             f"CPU={inputs.get('threads', 4)}",
             "bgm",
             "--alignment",
@@ -95,7 +96,7 @@ class HyPhyBGMNode(ToolsIUCCommandContract):
                 f"{out}/bgm_stdout.md",
             ]
         )
-        commands.append(f"{hyphy_start(launcher='TOLERATE_NUMERICAL_ERRORS=1 ')} {_shell_join(cmd)}")
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod
@@ -137,13 +138,20 @@ class HyPhyBGMNode(ToolsIUCCommandContract):
         for key, default, low, high, label in [
             ("chain_length", 100000, 0, 1000000000, "chain length"),
             ("burn_in", 10000, 0, 1000000000, "burn-in"),
-            ("samples", 100, 1, 100000, "samples"),
+            ("samples", 100, 100, 100000, "samples"),
             ("parents", 1, 1, 3, "maximum parents"),
             ("min_subs", 1, 1, 1000, "minimum substitutions"),
         ]:
             message = cls._validate_int_range(inputs, key, default, low, high, label)
             if message:
                 return message
+        samples = int(inputs.get("samples", 100))
+        left = int(inputs.get("chain_length", 100000)) - int(inputs.get("burn_in", 10000))
+        if samples > left:
+            return (
+                f"HyPhy-BGM samples {samples} is more than the {left} steps of chain_length minus burn_in; "
+                "HyPhy takes at least 100 samples and no more than those steps"
+            )
         try:
             threads = int(inputs.get("threads", 4))
         except (TypeError, ValueError):
@@ -209,7 +217,12 @@ class HyPhyBGMNode(ToolsIUCCommandContract):
                 ),
                 "samples": (
                     "INT",
-                    {"default": 100, "min": 1, "max": 100000, "description": "Samples to extract from the chain"},
+                    {
+                        "default": 100,
+                        "min": 100,
+                        "max": 100000,
+                        "description": "Samples to extract from the chain, at most chain_length minus burn_in",
+                    },
                 ),
                 "parents": (
                     "INT",

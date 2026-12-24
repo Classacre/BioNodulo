@@ -602,7 +602,7 @@ def test_hyphy_bgm_renders_default_codon_command_and_outputs(tmp_path: Path) -> 
     ) == _hyphy_started(
         "ln -s bgm-in1.nhx input.nhx && "
         "ln -s bgm-in1.fa input.fasta && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=4 bgm --alignment ./input.fasta "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=4 bgm --alignment ./input.fasta "
         "--tree input.nhx --type codon --code Universal --branches All --steps 100000 "
         "--burn-in 10000 --samples 100 --max-parents 1 --min-subs 1 "
         "--output /work/hyphy_bgm/bgm_output.json > /work/hyphy_bgm/bgm_stdout.md"
@@ -637,7 +637,7 @@ def test_hyphy_bgm_renders_amino_acid_command_with_custom_branch_without_tree() 
 
     assert command == _hyphy_started(
         "ln -s 'protein alignment.fasta' input.fasta && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=8 bgm --alignment ./input.fasta "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=8 bgm --alignment ./input.fasta "
         "--type amino-acid --baseline_model WAG --branches 'Compensatory clade' "
         "--steps 250000 --burn-in 50000 --samples 250 --max-parents 2 --min-subs 3 "
         "--output /work/hyphy_bgm/bgm_output.json > /work/hyphy_bgm/bgm_stdout.md"
@@ -672,7 +672,7 @@ def test_hyphy_bgm_validates_wrapper_inputs() -> None:
         "HyPhy-BGM burn-in must be between 0 and 1000000000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "samples": 0}) == (
-        "HyPhy-BGM samples must be between 1 and 100000"
+        "HyPhy-BGM samples must be between 100 and 100000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "parents": 4}) == (
         "HyPhy-BGM maximum parents must be between 1 and 3"
@@ -2720,7 +2720,7 @@ def test_hyphy_busted_renders_default_command_and_outputs(tmp_path: Path) -> Non
     ) == _hyphy_started(
         "ln -s absrel-in1.nhx input.nhx && "
         "ln -s absrel-in1.fa input.fasta && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=4 busted --alignment ./input.fasta "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=4 busted --alignment ./input.fasta "
         "--tree input.nhx --code Universal --branches All --output /work/hyphy_busted/busted_output.json "
         "--syn-rates 3 --rates 3 --grid-size 250 --starting-points 1 --error-sink Yes "
         "--kill-zero-lengths Yes > /work/hyphy_busted/busted_stdout.md"
@@ -2733,7 +2733,7 @@ def test_hyphy_busted_renders_default_command_and_outputs(tmp_path: Path) -> Non
     assert node_class.PLAN_OUTPUTS({"save_alternative_model": True}, tmp_path) == [
         tmp_path / "hyphy_busted" / "busted_output.json",
         tmp_path / "hyphy_busted" / "busted_stdout.md",
-        tmp_path / "hyphy_busted" / "alternative_model.nhx",
+        tmp_path / "hyphy_busted" / "alternative_model.nex",
     ]
 
 
@@ -2766,10 +2766,10 @@ def test_hyphy_busted_renders_advanced_command_with_saved_model_and_mss() -> Non
 
     assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=8 busted --alignment ./input.nex "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=8 busted --alignment ./input.nex "
         "--code Vertebrate-mtDNA --branches 'Foreground clade' "
         "--output /work/hyphy_busted/busted_output.json --syn-rates 5 --rates 4 "
-        "--grid-size 500 --starting-points 10 --save-fit /work/hyphy_busted/alternative_model.nhx "
+        "--grid-size 500 --starting-points 10 --save-fit /work/hyphy_busted/alternative_model.nex "
         "--mss Yes --mss-type Codon-file --mss-file 'mss partitions.tsv' --mss-neutral NEUTRAL "
         "--kill-zero-lengths Constrain > /work/hyphy_busted/busted_stdout.md"
     )
@@ -2798,7 +2798,7 @@ def test_hyphy_busted_validates_wrapper_inputs() -> None:
         "HyPhy-BUSTED non-synonymous rate classes must be between 2 and 10"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "grid_size": 0}) == (
-        "HyPhy-BUSTED grid size must be between 1 and 5000"
+        "HyPhy-BUSTED grid size must be between 10 and 5000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "starting_points": 0}) == (
         "HyPhy-BUSTED starting points must be between 1 and 1000"
@@ -2822,7 +2822,7 @@ def test_hyphy_busted_validates_wrapper_inputs() -> None:
             "mss_type": "Random",
             "mss_classes": 0,
         }
-    ) == "HyPhy-BUSTED MSS classes must be a positive integer"
+    ) == "HyPhy-BUSTED MSS classes must be between 2 and 10, not 0"
     assert node_class.VALIDATE_INPUTS(
         {
             "input_file": "alignment.fa",
@@ -3063,7 +3063,7 @@ def test_hyphy_conv_renders_default_command_and_outputs(tmp_path: Path) -> None:
         }
     ) == _hyphy_started(
         "cp conv-in1.fa conv_input.fa && "
-        "ENV='TOLERATE_NUMERICAL_ERRORS=1;' hyphy conv Universal 'Skip Deletions' "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' conv Universal 'Skip Deletions' "
         "conv_input.fa /work/hyphy_conv/proteins.nex"
     )
 
@@ -3084,7 +3084,7 @@ def test_hyphy_conv_renders_keep_deletions_command() -> None:
         }
     ) == _hyphy_started(
         "cp 'codon alignment.fa' conv_input.fa && "
-        "ENV='TOLERATE_NUMERICAL_ERRORS=1;' hyphy conv Vertebrate-mtDNA 'Keep Deletions' "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' conv Vertebrate-mtDNA 'Keep Deletions' "
         "conv_input.fa /work/hyphy_conv/proteins.nex"
     )
 

@@ -75,16 +75,16 @@ def _node(nodes: NodeRegistry, node_id: str) -> Any:
 # --- HyPhy ------------------------------------------------------------------------------------------------------------
 
 _MPIRUN = '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
-_TOLERATE = "TOLERATE_NUMERICAL_ERRORS=1 "
+_TOLERATE = "'ENV=TOLERATE_NUMERICAL_ERRORS=1;' "
 
 # node type: (what goes right before the program, the program, the first words HyPhy gets after the library)
 HYPHY_TYPES: dict[str, tuple[str, str, str]] = {
     "hyphy_annotate": ("", "hyphy", "label-tree --tree input.nhx"),
     "hyphy_b_still": ("", "hyphy", "b-still --alignment ./input.fasta"),
-    "hyphy_bgm": (_TOLERATE, "hyphy", "CPU=4 bgm --alignment ./input.fasta"),
-    "hyphy_busted": (_TOLERATE, "hyphy", "CPU=4 busted --alignment ./input.fasta"),
+    "hyphy_bgm": ("", "hyphy", _TOLERATE + "CPU=4 bgm --alignment ./input.fasta"),
+    "hyphy_busted": ("", "hyphy", _TOLERATE + "CPU=4 busted --alignment ./input.fasta"),
     "hyphy_cln": ("", "hyphy", "CPU=4 cln --alignment input.fasta"),
-    "hyphy_conv": ("ENV='TOLERATE_NUMERICAL_ERRORS=1;' ", "hyphy", "conv Universal 'Skip Deletions' conv_input.fa"),
+    "hyphy_conv": ("", "hyphy", _TOLERATE + "conv Universal 'Skip Deletions' conv_input.fa"),
     "hyphy_fade": ("", "hyphy", "fade --alignment input.fasta"),
     "hyphy_fubar": ("", "hyphy", "fubar --alignment ./input.fasta"),
     "hyphy_sm19": ("", "hyphy", "CPU=4 sm --tree ./sm19_input.nhx"),
