@@ -51,7 +51,8 @@ CORRECTIONS: dict[str, dict] = {
     "emboss_aaindexextract": {
         "description": "Split an AAINDEX database into one file per index, returned in the folder 'indices'",
         "cache": "folder",
-        "more_outputs": [{"name": "indices", "file": "AAINDEX", "type": "DIRECTORY"}],
+        "more_outputs": [{"name": "indices", "file": "AAINDEX", "type": "DIRECTORY",
+                          "made_before_run": True}],
         "members": _INTO_DATA_FOLDER,
         "command": _into_data_folder("AAINDEX"),
     },
@@ -116,7 +117,8 @@ CORRECTIONS: dict[str, dict] = {
                 "description": "Full path of the folder that holds the CUTG *.codon files (a folder, not a file)",
             },
         },
-        "more_outputs": [{"name": "tables", "file": "CODONS", "type": "DIRECTORY"}],
+        "more_outputs": [{"name": "tables", "file": "CODONS", "type": "DIRECTORY",
+                          "made_before_run": True}],
         "check": (
             "import os",
             'directory = str(inputs.get("directory") or "")',

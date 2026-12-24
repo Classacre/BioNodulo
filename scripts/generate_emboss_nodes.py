@@ -304,8 +304,15 @@ def acd_how_many(param: dict) -> int:
         return 1
 
 
-def value_sentence(param: dict, budget: int, how_many: int | None = None) -> str:
-    """One sentence naming the values of a list, so a bare code is not left to guess."""
+def value_sentence(param: dict, budget: int, how_many: int | None = None,
+                   sentence_room: int | None = None) -> str:
+    """One sentence naming the values of a list, so a bare code is not left to guess.
+
+    ``budget`` is what the values themselves may take. ``sentence_room``, where it
+    is given, is what the whole sentence may take in the finished description: the
+    sentence then gives up whole values until it fits, because a text cut at a
+    fixed length ends mid-word in front of the person reading it.
+    """
     pairs = acd_values(param)
     named = any(label and label != value for value, label in pairs)
     if how_many is None:
@@ -322,10 +329,20 @@ def value_sentence(param: dict, budget: int, how_many: int | None = None) -> str
             parts.append("...")
             break
         parts.append(part)
-    sentence = "Values: " + ", ".join(parts)
-    if how_many > 1:
-        sentence += f"; up to {how_many}, comma separated"
-    return sentence
+
+    def written(shown: list[str]) -> str:
+        sentence = "Values: " + ", ".join(shown)
+        return sentence + (f"; up to {how_many}, comma separated" if how_many > 1 else "")
+
+    # The tail and the separators can still take the sentence past the room the
+    # description has: showseq and taxgetrank once ended in "comma separat" and
+    # "up to 28, c". One whole value less is readable; half a word is not.
+    while sentence_room is not None and len(written(parts)) > sentence_room:
+        named_values = [part for part in parts if part != "..."]
+        if not named_values:
+            return ""
+        parts = [*named_values[:-1], "..."]
+    return written(parts)
 
 
 def frontend_type(kind: str, param: dict) -> tuple[str, dict]:
@@ -561,9 +578,13 @@ def generate(program_name: str, program: dict, existing: set[str],
         description = (asked.get("description")
                        or param.get("information") or name).replace('"', "'")[:150]
         if kind == "list" and not asked.get("description"):
-            values = value_sentence(param, 300 - len(description) - 20, how_many)
+            head = description.rstrip(".")
+            # The room left for the sentence is what the 300 characters of the
+            # finished description hold beside the text and its ". ".
+            values = value_sentence(param, 300 - len(description) - 20, how_many,
+                                    sentence_room=300 - len(head) - 2)
             if values:
-                description = f"{description.rstrip('.')}. {values}"
+                description = f"{head}. {values}"
         if kind == "list" and how_many > 1 and not asked.get("no_effect"):
             vocabulary = tuple(value for value, _label in acd_values(param))
             if vocabulary:
@@ -682,9 +703,12 @@ def generate(program_name: str, program: dict, existing: set[str],
         ["", *(f"    {line}".rstrip() for line in correction["members"]), ""])
     command_lines = "".join(f"        {line}\n" for line in correction.get("command") or ())
     # Folders the tool writes into but does not create itself: a plot collected
-    # in one folder, and a folder output of its own.
+    # in one folder, and a folder output that says it is made before the run.
+    # A folder that is filled after the run (the pages a plot drew beside the
+    # step's own files) is deliberately not made here: an output that is not
+    # made has to be absent, not an empty folder handed to the next node.
     made_folders = [extra["file"] for extra in correction.get("more_outputs") or ()
-                    if extra.get("type") == "DIRECTORY"]
+                    if extra.get("made_before_run")]
     made_folders += [filename.rsplit("/", 1)[0] for _name, filename in output_specs
                      if "/" in filename]
     # The step's own folder is already there; only a folder below it is made.

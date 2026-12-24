@@ -360,6 +360,62 @@ def test_a_list_of_several_values_holds_each_value_against_the_acd() -> None:
         "things: 'Z' is not one of: S, B, 1, 2, 3, -1, -2, -3, T, N, C, F, R, -R, A")
 
 
+@pytest.mark.parametrize(("node_id", "name", "ends_with"), [
+    ("emboss_showseq", "things", "T = Ticks line, ...; up to 100, comma separated"),
+    ("emboss_taxgetrank", "rank", "no rank = None, ...; up to 28, comma separated"),
+])
+def test_a_long_list_of_values_breaks_off_after_a_whole_value(
+    node_id: str, name: str, ends_with: str
+) -> None:
+    """A description holds 300 characters; cut there, these two ended "comma separat" and "up to 28, c"."""
+    specification = _node(node_id).INPUT_TYPES()  # type: ignore[attr-defined]
+    group = specification["required"] if name in specification["required"] else specification["optional"]
+    description = group[name][1]["description"]
+
+    assert len(description) <= 300
+    assert description.endswith(ends_with)
+
+
+@pytest.mark.parametrize(("node_id", "folders"), [
+    # The pages of these six are copied into graph_pages after the run; the
+    # program writes graph.1.png beside them and never into that folder, so
+    # making it first handed the next node an empty folder.
+    ("emboss_abiview", ()),
+    ("emboss_banana", ()),
+    ("emboss_charge", ()),
+    ("emboss_cpgplot", ()),
+    ("emboss_dan", ()),
+    ("emboss_density", ()),
+    # These the program is pointed into: -goutfile pages/graph, and the data
+    # folder the extracting programs write their files in.
+    ("emboss_pepinfo", ("pages",)),
+    ("emboss_prettyplot", ("pages",)),
+    ("emboss_aaindexextract", ("AAINDEX",)),
+    ("emboss_cutgextract", ("CODONS",)),
+])
+def test_only_a_folder_the_program_writes_into_is_made_before_the_run(
+    node_id: str, folders: tuple[str, ...]
+) -> None:
+    node = _node(node_id)
+
+    assert getattr(node, "OUTPUT_FOLDERS", ()) == folders
+    assert ("PREPARE_EXECUTION" in vars(node)) is bool(folders)
+
+
+def test_a_folder_made_before_the_run_has_to_say_it_is_a_folder() -> None:
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        import emboss_corrections
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    entry = {"more_outputs": [{"name": "pages", "file": "pages", "made_before_run": True}]}
+
+    with pytest.raises(SystemExit) as refusal:
+        emboss_corrections._check_entry("emboss_pepinfo", entry)  # type: ignore[attr-defined]
+
+    assert "needs type 'DIRECTORY'" in str(refusal.value)
+
+
 def test_a_correction_that_names_the_values_makes_the_input_one_choice_again() -> None:
     """eprimer32 and pepdigest write the range of their values as a number of selections."""
     scorrection = _node("emboss_eprimer32").INPUT_TYPES()["optional"]["scorrection"][1]  # type: ignore[attr-defined]

@@ -53,7 +53,11 @@ Entries of a node:
 ``more_outputs``  further outputs, each ``{"name", "file"}`` and optionally
                   ``"required": False`` or ``"type": "DIRECTORY"`` for a folder.
                   They come after the ones the ACD gives, so a link in a saved
-                  workflow keeps its port.
+                  workflow keeps its port. ``"made_before_run": True`` on a
+                  folder makes it before the command, for a program that writes
+                  into it but does not create it. Leave it out where something
+                  after the run fills the folder: an output that is not made has
+                  to be absent, not an empty folder handed to the next node.
 ``check``         lines of Python at the start of ``VALIDATE_INPUTS``; return a
                   sentence to refuse, naming the value and what to use instead.
                   The inputs arrive with the declared defaults already filled, as
@@ -77,7 +81,7 @@ ENTRY_KEYS = {"description", "program", "cache", "inputs", "outputs", "more_outp
 INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default",
               "required", "type", "data_file"}
 OUTPUT_KEYS = {"file", "required"}
-MORE_OUTPUT_KEYS = {"name", "file", "required", "type"}
+MORE_OUTPUT_KEYS = {"name", "file", "required", "type", "made_before_run"}
 PORT_TYPES = {"FILE", "DIRECTORY"}
 
 PORTIONS = {
@@ -114,6 +118,8 @@ def _check_entry(node_id: str, entry: dict) -> None:
             _fault(node_id, "an output of more_outputs needs a name and a file")
         if "type" in correction and correction["type"] not in PORT_TYPES:
             _fault(node_id, f"type must be one of {sorted(PORT_TYPES)} in more_outputs")
+        if correction.get("made_before_run") and correction.get("type") != "DIRECTORY":
+            _fault(node_id, "made_before_run belongs to a folder output, so it needs type 'DIRECTORY'")
 
 
 def _merged() -> dict[str, dict]:

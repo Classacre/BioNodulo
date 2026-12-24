@@ -48,7 +48,7 @@ class EmbossShowseqNode(EmbossBase):
             },
             "optional": {
                 "format": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '7', '8'], 'default': '2', 'description': 'Display format. Values: 0 = Enter your own list of things to display, 1 = Sequence only, 2 = Default sequence with features, 3 = Pretty sequence, 4 = One frame translation, 5 = Three frame translations, 6 = Six frame translations, 7 = Restriction enzyme map, 8 = Baroque'}),
-                "things": ('STRING', {'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display. Values: S = Sequence, B = Blank line, 1 = Frame1 translation, 2 = Frame2 translation, 3 = Frame3 translation, -1 = CompFrame1 translation, -2 = CompFrame2 translation, -3 = CompFrame3 translation, T = Ticks line, N = Number ticks line, ...; up to 100, comma separat'}),
+                "things": ('STRING', {'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display. Values: S = Sequence, B = Blank line, 1 = Frame1 translation, 2 = Frame2 translation, 3 = Frame3 translation, -1 = CompFrame1 translation, -2 = CompFrame2 translation, -3 = CompFrame3 translation, T = Ticks line, ...; up to 100, comma separated'}),
                 "translate": ('STRING', {'description': 'Regions to translate (eg: 4-57,78-94)'}),
                 "revtranslate": ('STRING', {'description': 'Regions to translate in reverse direction (eg: 78-94,4-57)'}),
                 "uppercase": ('STRING', {'description': 'Regions to put in uppercase (eg: 4-57,78-94)'}),
