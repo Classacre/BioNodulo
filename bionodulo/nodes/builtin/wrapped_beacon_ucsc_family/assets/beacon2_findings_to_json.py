@@ -12,6 +12,7 @@ import datetime
 import json
 import math
 import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -41,24 +42,43 @@ def _value(node: ast.expr) -> Any:
     return ast.unparse(node)
 
 
-def records(printed: str) -> list[Any]:
-    # The sequence query first prints the query it built, on one line.
-    if printed.startswith("Constructed query:"):
-        printed = printed.partition("\n")[2]
-    if printed.startswith("No records found"):
-        return []
-    found = [_value(statement.value) for statement in ast.parse(printed).body]  # type: ignore[attr-defined]
-    if not found:
+def records(printed: Iterable[str]) -> Iterator[Any]:
+    """Read one record at a time: a query can print far more than fits in memory once parsed."""
+    lines: list[str] = []
+    for number, line in enumerate(printed):
+        # The sequence query first prints the query it built, on one line.
+        if number == 0 and line.startswith("Constructed query:"):
+            continue
+        if not lines and line.startswith("No records found"):
+            return
+        # pprint indents every line of a record but the first.
+        if line.startswith("{") and lines:
+            yield _record(lines)
+            lines = []
+        if lines or line.strip():
+            lines.append(line)
+    if not lines:
         raise SystemExit("beacon2-search printed neither records nor its 'No records found' line; see its messages")
-    return found
+    yield _record(lines)
+
+
+def _record(lines: list[str]) -> Any:
+    return _value(ast.parse("".join(lines).strip(), mode="eval").body)
 
 
 def main() -> int:
     path = Path(sys.argv[1])
-    found = records(path.read_text(encoding="utf-8"))
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(found, handle, indent=2, ensure_ascii=False)
-        handle.write("\n")
+    rewritten = path.with_name(path.name + ".part")
+    try:
+        with path.open(encoding="utf-8") as printed, rewritten.open("w", encoding="utf-8", newline="\n") as handle:
+            start = "[\n  "
+            for record in records(printed):
+                handle.write(start + json.dumps(record, indent=2, ensure_ascii=False).replace("\n", "\n  "))
+                start = ",\n  "
+            handle.write("[]\n" if start.startswith("[") else "\n]\n")
+        rewritten.replace(path)
+    finally:
+        rewritten.unlink(missing_ok=True)
     return 0
 
 

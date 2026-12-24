@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import pprint
+import runpy
 import shlex
 import shutil
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -1160,6 +1162,54 @@ def test_beacon2_search_findings_become_a_json_array(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     expected = [{**record, "_id": "66bf2f3c0db372483f7bd37b"} for record in records]
     assert json.loads((tmp_path / "findings.json").read_text(encoding="utf-8")) == expected
+
+
+def test_beacon2_search_findings_keep_wrapped_texts_and_texts_with_braces(tmp_path: Path) -> None:
+    records = [
+        {"id": "a", "note": "{word} " * 40},
+        {"id": "b", "note": "first line\n{'id': 'not a record'}\n{", "nested": [{"label": "{"}] * 30},
+        {"id": "c"},
+    ]
+    printed = "".join(pprint.pformat(record) + "\n" for record in records)
+    assert "\n         '{word}" in printed
+
+    done = _findings_as_json(tmp_path, printed)
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads((tmp_path / "findings.json").read_text(encoding="utf-8")) == records
+    assert [path.name for path in tmp_path.iterdir()] == ["findings.json"]
+
+
+def test_beacon2_search_findings_that_cannot_be_read_stay_as_printed(tmp_path: Path) -> None:
+    printed = "{'id': 'a'}\n{'id': \n"
+
+    done = _findings_as_json(tmp_path, printed)
+
+    assert done.returncode != 0
+    assert (tmp_path / "findings.json").read_text(encoding="utf-8") == printed
+    assert [path.name for path in tmp_path.iterdir()] == ["findings.json"]
+
+
+def test_beacon2_search_findings_are_not_held_in_memory_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    findings = tmp_path / "findings.json"
+    record = {"id": "a", "caseLevelData": [{"biosampleId": f"sample-{number}"} for number in range(20)]}
+    findings.write_text((pprint.pformat(record) + "\n") * 1000, encoding="utf-8")
+    size = findings.stat().st_size
+    script = asset_path("beacon2_findings_to_json.py")
+    main = runpy.run_path(script)["main"]
+    monkeypatch.setattr(sys, "argv", [script, str(findings)])
+
+    tracemalloc.start()
+    try:
+        assert main() == 0
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert peak < size
+    assert json.loads(findings.read_text(encoding="utf-8")) == [record] * 1000
 
 
 def test_beacon2_search_without_matches_gives_an_empty_json_array(tmp_path: Path) -> None:
