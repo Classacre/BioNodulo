@@ -2125,7 +2125,7 @@ class _BUSCOContract(ToolsIUCCommandContract):
             "--contig_break",
             str(inputs.get("contig_break", 10)),
         ]
-        if inputs.get("offline", True):
+        if inputs.get("offline", False):
             cmd.append("--offline")
         _add_if_value(cmd, "--download_path", inputs.get("download_path"))
 
@@ -2138,10 +2138,48 @@ class _BUSCOContract(ToolsIUCCommandContract):
         predictor = str(inputs.get("gene_predictor", "miniprot"))
         if galaxy_mode == "genome" and predictor in {"miniprot", "augustus", "metaeuk"}:
             cmd.append(f"--{predictor}")
-        _add_if_value(cmd, "--augustus_species", inputs.get("augustus_species"))
-        if inputs.get("long"):
-            cmd.append("--long")
-        return cmd
+            if predictor == "augustus":
+                _add_if_value(cmd, "--augustus_species", inputs.get("augustus_species"))
+                if inputs.get("long"):
+                    cmd.append("--long")
+
+        # BUSCO writes into <out>/busco_galaxy; the flat files and the figure are made as the Galaxy wrapper does.
+        out = shlex.quote(_out(inputs))
+        found = f"{out}/busco_galaxy"
+        return [
+            "bash",
+            "-c",
+            " && ".join(
+                [
+                    _shell_join(cmd),
+                    f"summary=$(ls {found}/short_summary.specific.*.txt | head -n 1)",
+                    'lineage=$(basename "$summary" .busco_galaxy.txt)',
+                    "lineage=${lineage#short_summary.specific.}",
+                    f'cp "$summary" {out}/short_summary.txt',
+                    f'cp {found}/run_"$lineage"/full_table.tsv {out}/full_table.tsv',
+                    f'cp {found}/run_"$lineage"/missing_busco_list.tsv {out}/missing_buscos.tsv',
+                    f"mkdir -p {out}/BUSCO_summaries",
+                    f'cp "$summary" {out}/BUSCO_summaries/',
+                    f"generate_plot.py -wd {out}/BUSCO_summaries -rt specific",
+                    f"cp {out}/BUSCO_summaries/busco_figure.png {out}/summary.png",
+                ]
+            ),
+        ]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        answer = super().VALIDATE_INPUTS(inputs)
+        if answer is not True:
+            return answer
+        limit = inputs.get("limit")
+        if limit not in (None, "") and not 1 <= int(limit) <= 20:
+            return f"limit is {limit}, but BUSCO accepts only whole numbers between 1 and 20: use one of those."
+        if inputs.get("offline") and not str(inputs.get("download_path") or "").strip():
+            return (
+                "offline needs download_path, the folder that holds the BUSCO lineage data: "
+                "give that folder, or turn offline off so BUSCO downloads the lineage."
+            )
+        return True
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -2167,13 +2205,13 @@ class _BUSCOContract(ToolsIUCCommandContract):
                 "lineage_dataset": ("STRING", {"default": "bacteria_odb10", "description": "BUSCO lineage dataset such as bacteria_odb10"}),
                 "auto_lineage": ("STRING", {"default": "--auto-lineage", "options": ["--auto-lineage", "--auto-lineage-prok", "--auto-lineage-euk"]}),
                 "gene_predictor": ("STRING", {"default": "miniprot", "options": ["miniprot", "augustus", "metaeuk"], "advanced": True}),
-                "augustus_species": ("STRING", {"default": "", "advanced": True}),
+                "augustus_species": ("STRING", {"default": "", "description": "Augustus species; used only when gene_predictor is augustus", "advanced": True}),
                 "download_path": ("DIRECTORY", {"description": "Cached BUSCO download directory", "advanced": True}),
-                "offline": ("BOOLEAN", {"default": True, "advanced": True}),
+                "offline": ("BOOLEAN", {"default": False, "description": "Use only lineage data already in download_path; needs download_path", "advanced": True}),
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0, "max": 1, "advanced": True}),
-                "limit": ("INT", {"default": 3, "min": 1, "advanced": True}),
+                "limit": ("INT", {"default": 3, "min": 1, "max": 20, "advanced": True}),
                 "contig_break": ("INT", {"default": 10, "min": 1, "advanced": True}),
-                "long": ("BOOLEAN", {"default": False, "description": "Enable Augustus self-training optimization", "advanced": True}),
+                "long": ("BOOLEAN", {"default": False, "description": "Enable Augustus self-training optimization; used only when gene_predictor is augustus", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }

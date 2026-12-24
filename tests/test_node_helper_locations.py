@@ -108,7 +108,6 @@ SCRIPT_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
         "exonerate", {"query": "q.fa", "target": "t.fa", "outformat": "targetgff"}, "gff3_converter",
         "exonerategff_to_gff3.py"),
     "fasta_regex_finder": ("fasta_regex_finder", {"input": "a.fa"}, "script_path", "fastaregexfinder.py"),
-    "gfa_to_fa": ("gfa_to_fa", {"in_gfa": "a.gfa"}, "script_path", "gfa_to_fa.py"),
     "modify_loom (manipulate)": (
         "modify_loom", {"operation": "manipulate", "loom": "a.loom", "add_type": "cols", "cols": "c.tsv"},
         "modify_loom_script", "modify_loom.py"),
@@ -325,7 +324,7 @@ class _RecordingContext:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case_id", ["anndata2ri", "bam_to_scidx", "cemitool", "gfa_to_fa", "bigwig_outlier_bed"])
+@pytest.mark.parametrize("case_id", ["anndata2ri", "bam_to_scidx", "cemitool", "bigwig_outlier_bed"])
 async def test_a_run_without_a_helper_starts_no_command(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:
@@ -635,5 +634,5 @@ def test_a_helper_set_up_for_a_search_path_node_is_started_by_its_absolute_path(
 def test_the_cases_cover_every_node_type_of_the_package(registry: NodeRegistry) -> None:
     covered = {case[0] for case in (*SCRIPT_CASES.values(), *COMMAND_CASES.values())}
 
-    assert len(covered) == 39 - 1  # som.py takes a choice of two names and is tested apart
+    assert len(covered) == 38 - 1  # som.py takes a choice of two names and is tested apart
     assert all(registry.get(node_id) is not None for node_id in covered)

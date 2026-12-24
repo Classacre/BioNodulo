@@ -65,7 +65,7 @@ class AssemblyStatsNode(CommandNode):
         if cls._output_format(inputs) == "json":
             return f"asm2stats.minmaxgc.pl {input_fasta} > {shlex.quote(f'{out}/output.json')}"
 
-        output_files = f"{out}/output_files"
+        output_files = out
         json_dir = f"{output_files}/json"
         tool_directory = cls._tool_directory(inputs)
         page = str(tool_directory / "assembly-stats.html")
@@ -76,7 +76,6 @@ class AssemblyStatsNode(CommandNode):
             f'cp -r "$SRC/js/" {shlex.quote(output_files)}',
             _shell_join(["cp", str(tool_directory / "d3-tip.js"), f"{output_files}/js/d3-tip.js"]),
             _shell_join(["cp", page, f"{out}/output.html"]),
-            _shell_join(["cp", page, output_files]),
             f"asm2stats.minmaxgc.pl {input_fasta} > {shlex.quote(f'{json_dir}/output.assembly-stats.json')}",
         ]
         return " && ".join(parts)

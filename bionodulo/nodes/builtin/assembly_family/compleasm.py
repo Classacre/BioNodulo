@@ -29,9 +29,9 @@ class CompleasmNode(CommandNode):
     RETURN_NAMES = ("full_table_busco", "full_table", "miniprot", "translated_protein", "summary")
     REQUIRED_EXECUTABLES = ["compleasm"]
     DOCUMENTATION_URL = "https://github.com/huangnengCSU/compleasm"
-    CITATION_DOIS = ["10.1101/2023.06.03.543588"]
-    CITATION_URLS = [f"{DOI_URL}10.1101/2023.06.03.543588"]
-    CITATION_TEXT = "Compleasm: a faster and more accurate reimplementation of the BUSCO lineage assessment."
+    CITATION_DOIS = ["10.1093/bioinformatics/btad595"]
+    CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btad595"]
+    CITATION_TEXT = "compleasm: a faster and more accurate reimplementation of BUSCO."
     VERSION = "0.2.6"
     SHELL = True
 

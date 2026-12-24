@@ -128,6 +128,8 @@ class BiSCoTNode(CommandNode):
             return "secondary_map_xmap_2 is required when secondary_map_cmap_2 is provided"
         if secondary_xmap and not secondary_cmap:
             return "secondary_map_cmap_2 is required when secondary_map_xmap_2 is provided"
+        if inputs.get("only_confirmed_pos") and not str(inputs.get("xmap_2enz") or "").strip():
+            return "only_confirmed_pos needs xmap_2enz: give the two-enzyme XMAP file, or turn only_confirmed_pos off"
         return super().VALIDATE_INPUTS(inputs)
 
 pin_contract(BiSCoTNode)

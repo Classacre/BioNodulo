@@ -448,8 +448,8 @@ class _ShovillContract(ShovillContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        # Shovill makes this folder itself and stops when it already exists.
         out = Path(output_dir) / cls.NODE_ID / "out"
-        out.mkdir(parents=True, exist_ok=True)
         outputs: list[Path] = []
         if inputs.get("log", True):
             outputs.append(out / "shovill.log")
