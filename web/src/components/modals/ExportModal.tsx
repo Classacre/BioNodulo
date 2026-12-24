@@ -172,12 +172,14 @@ export default function ExportModal({ workflow, objectInfo, onExported, onClose 
         {referencesEmpty && <div className="export-placeholder">{t('exportModal.references.empty')}</div>}
 
         {content?.kind === 'image' && (
-          <img
-            className={`export-image${options.transparent ? ' transparent' : ''}`}
-            src={content.dataUrl}
-            alt={t('exportModal.thumbnailAlt')}
-            onLoad={({ currentTarget }) => setPictureSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
-          />
+          <div className="export-image-frame">
+            <img
+              className={`export-image${options.transparent ? ' transparent' : ''}`}
+              src={content.dataUrl}
+              alt={t('exportModal.thumbnailAlt')}
+              onLoad={({ currentTarget }) => setPictureSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
+            />
+          </div>
         )}
 
         {text ? (

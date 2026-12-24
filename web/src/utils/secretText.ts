@@ -40,7 +40,9 @@ const ASSIGNED = String.raw`(?:${SECRET_NAME}${NAME_QUOTE}[ \t]*[=:][ \t]*`
 // Quoted up to the closing quote; bare up to a blank, ";", "&", a quote or the comma in front of the next pair.
 const VALUE = String.raw`"(?=${DOUBLE_QUOTED}*?[A-Za-z0-9])${DOUBLE_QUOTED}+`
   + String.raw`|'(?:(?=[^'\n]*?[A-Za-z0-9])|(?=[^'\n]*${QUOTE_BREAK}))${SINGLE_QUOTED}+`
-  + String.raw`|(?=[^\s;&'"]*?[A-Za-z0-9])(?:[^\s;&'",]|,(?![A-Za-z_][A-Za-z0-9_.-]*=))+(?:${QUOTE_BREAK}${SINGLE_QUOTED}*)?`;
+  // The header of a YAML block is none (maskNamedLines).
+  + String.raw`|(?![|>][-+0-9]{1,2}(?:[ \t]+#|[ \t]*\r?\n))`
+  + String.raw`(?=[^\s;&'"]*?[A-Za-z0-9])(?:[^\s;&'",]|,(?![A-Za-z_][A-Za-z0-9_.-]*=))+(?:${QUOTE_BREAK}${SINGLE_QUOTED}*)?`;
 
 const SECRET_SHAPE = new RegExp(SECRET_SHAPE_PATTERN, 'g');
 const BASIC_AUTHORIZATION = /(\bAuthorization\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=._~-]+/gi;
@@ -57,6 +59,26 @@ const BARE_MEMBER = new RegExp(String.raw`${BEFORE}(?<name>${SECRET_NAME}\\+["']
 const QUOTED_OPTIONS = [[OPTION, 'gi'], [CAMEL_CASE_OPTION, 'g']].map(([option, flags]) => new RegExp(
   String.raw`${BEFORE}(?:(?<single>'${option}=)(?<singleValue>${SINGLE_QUOTED}+)`
   + String.raw`|(?<double>"${option}=)(?<doubleValue>${DOUBLE_QUOTED}+))`, flags));
+// "pass" and "pwd" on their own name a password as a quoted member ({'pass': 'x'}), in a form body (user=a&pass=x, a
+// name without "?" or "&" in front only when "&" follows) and beside a user name (maskNamedLines), and never with such a
+// value: a yes, a result or a count of a quality report, or the working directory.
+const NO_PASSWORD = new RegExp(String.raw`^(?:yes|no|true|false|none|null|ok|passed|fail|failed|[0-9][0-9.,:/%+-]*`
+  + String.raw`|(?:[/~]|\.\.?[/\\]|[A-Za-z]:[/\\]|\\\\)[^\n]*)$`, 'i');
+const QUOTED_PASS = new RegExp(String.raw`(?<before>^|[^\\])(?<name>\\*["'](?:pass|pwd)\\*["']\]?[ \t]*(?:=>|[:=])[ \t]*)`
+  + String.raw`(?<esc>\\{0,31})(?<quote>["'])(?<value>${IN_QUOTES}+)${QUOTES_END}`, 'gi');
+const FORM_PASS = new RegExp(
+  String.raw`(?:(?<mark>[?&])|${BEFORE})(?<name>(?:pass|pwd)=)(?<value>[^\s&"'#;<>\\]+)(?=(?<more>&)?)`, 'gi');
+// A line that ends behind a secret's name, with the header of a YAML block or with nothing; the lines "name: value"; and
+// one word or one string in quotes, with a comma or semicolon and a comment behind it.
+const LINE_START = String.raw`^(?<column>[ \t]*(?:-[ \t]+)*)`;
+const NAMED_LINE = new RegExp(String.raw`${LINE_START}(?<quote>["']?)(?<name>${SECRET_NAME}|pass|pwd)\k<quote>[ \t]*:`
+  + String.raw`(?<block>[ \t]*[|>][-+0-9]{0,2})?(?:[ \t]+#[^\n]*)?[ \t]*\r?$`, 'i');
+const PAIR_LINE = new RegExp(String.raw`${LINE_START}(?:(?:export|set)[ \t]+)?(?<quote>["']?)(?<name>[A-Za-z_][A-Za-z0-9_.-]*)\k<quote>`
+  + String.raw`[ \t]*[:=][ \t]*(?<value>[^\n]*)$`, 'i');
+const LONE_VALUE = new RegExp(String.raw`(?:"(?<double>${DOUBLE_QUOTED}+)"|'(?<single>(?:[^'\n]|'')+)'|(?<word>[^ \t\r\f\v]+?))`
+  + String.raw`[,;]?(?:[ \t]+#[^\n]*)?[ \t]*\r?$`, 'y');
+const USER_NAME_LINE = /^(?:user(?:_?name)?|login)$/i;
+const PASS_NAME = /^(?:pass|pwd)$/i;
 // What a parser met after "token:", and a yes or no after any name, are no secrets.
 const TOKEN_COLON = /^token(?:\\*["'])?[ \t]*:[ \t]+$/i;
 const PLAIN_WORD = /^["']?(?:[A-Z]?[a-z]+|[A-Z]+)[.,:!?)\]]*$/;
@@ -80,19 +102,23 @@ const HEADER_VALUE = String.raw`(?:${REFERENCE}(?=[\s"'\\&;,.)\]}]|$)`
 const BARE_AUTHORIZATION = new RegExp(
   String.raw`${BEFORE_HEADER}(?<head>${AUTHORIZATION}(?:\\*["'])?\]?[ \t]*[:=][ \t]*)`
   + String.raw`(?<first>${HEADER_VALUE})(?:(?<gap>[ \t]+)(?:(?<second>${HEADER_VALUE})|(?=\\*["'])))?`, 'gi');
+// The scheme bare and its credential in quotes: Authorization: Token "x".
+const QUOTED_CREDENTIAL = new RegExp(
+  String.raw`${BEFORE_HEADER}(?<head>${AUTHORIZATION}(?:\\*["'])?\]?[ \t]*[:=][ \t]*${SCHEME}[ \t]+(?<open>\\*["']))`
+  + String.raw`(?<value>[A-Za-z0-9][^\s"'\\]*)(?=\k<open>)`, 'gi');
 // What stands there and is no credential: a reference, a word of a sentence, a status code, code, an address.
 const PLAIN_HEADER_WORDS = [
   new RegExp(String.raw`^${REFERENCE}[\\.,:;!?)\]}]*$`),
   /^(?:[A-Z]?[a-z]+|[A-Z]+|[0-9]{1,3})[.,:;!?)\]}]*$/,
   /^[a-z_]+(?:\.[a-z_]+)+\[?$|\(|:\/\//,
 ];
-// The names of the cookies and the attributes of Set-Cookie stay, and so does a sentence after "Cookie:".
-const COOKIE_NAME = String.raw`[^\s=;,:"'\\]+`;
-const COOKIE_VALUE = String.raw`="?(?:${REFERENCE}(?=[\s;"'\\]|$)|[^\s;"'\\]*)`;
-const COOKIE = new RegExp(
-  String.raw`${BEFORE_HEADER}(?<head>(?<set>Set-)?Cookie(?:\\*["'])?[ \t]*:[ \t]*(?:\\*["'])?)`
-  + String.raw`(?<pairs>${COOKIE_NAME}${COOKIE_VALUE}(?:;[ \t]*${COOKIE_NAME}(?:${COOKIE_VALUE}|(?![^\s=;,"'\\])))*)`, 'gi');
-const COOKIE_PAIR = `(${COOKIE_NAME})(${COOKIE_VALUE})`;
+// The names of the cookies stay, and so do the attributes of Set-Cookie, an entry that is no pair and a sentence after
+// "Cookie:". A value may stand in quotes; the rest of an entry behind it (name=John Smith) is stepped over.
+const COOKIE_HEAD = new RegExp(
+  String.raw`${BEFORE_HEADER}(?<set>Set-)?Cookie(?:\\*["'])?[ \t]*:[ \t]*(?:\\*["'])?`, 'gi');
+const COOKIE_VALUE = String.raw`(?:${REFERENCE}(?=[\s;"'\\]|$)|[^\s;"'\\]*)`;
+const COOKIE_ENTRY = new RegExp(String.raw`(?:(?<name>[ \t]*(?:(?!://)[^\s=;,"'\\])+=)`
+  + String.raw`(?:(?<open>\\*")(?<quoted>${COOKIE_VALUE})\k<open>|(?<quote>"?)(?<bare>${COOKIE_VALUE})))?[^;\n"'\\]*(?<more>;)?`, 'y');
 
 const GAP = String.raw`(?:[ \t]|\\\r?\n)`;
 const SHELL_WORD = String.raw`(?:[^\s"'\\]|\\[^\n]|"${DOUBLE_QUOTED}*"|'[^'\n]*')+`;
@@ -136,15 +162,44 @@ const SIGNATURE_PARTS: ReadonlySet<string> = new Set(URL_SIGNATURE_PARTS);
 const JSON_MAX_DEPTH = 100;
 
 /**
- * A text value as a reader without the right to its credentials sees it; JSON text is masked member by member. `levels`
- * is given for a text inside a JSON text only: how many brackets deep it may still be. JSON that needs more reads `***`.
+ * A text value as a reader without the right to its credentials sees it; JSON text is masked member by member, and reads
+ * `***` as a whole when it names a member twice and holds a credential: written anew it would lose a member. `levels` is
+ * given for a text inside a JSON text only: how many brackets deep it may still be. JSON that needs more reads `***`.
  */
 export function redactSecretText(text: string, levels?: number): string {
   const parsed = parseContainer(text);
   if (levels !== undefined && (parsed ? isNestedDeeper(parsed, levels) : isJson(text))) return REDACTED;
   if (!parsed) return maskText(text);
-  const masked = JSON.stringify(redactInlineSecrets(redactSecrets(parsed), levels ?? JSON_MAX_DEPTH));
+  const every = readEveryMember(text);
+  const masked = JSON.stringify(redactInlineSecrets(redactSecrets(every ?? parsed), levels ?? JSON_MAX_DEPTH));
+  if (every) return masked === JSON.stringify(every) && maskText(text) === text ? text : REDACTED;
   return masked === JSON.stringify(parsed) ? text : masked;
+}
+
+/**
+ * A JSON text (one that parseContainer reads) with every member of its objects, or undefined when no object in it names
+ * a member twice. JSON.parse keeps the last member of a name only, so nothing would look at the one in front of it. An
+ * object that names a member twice is read as a list with one object for each member, which also holds the first name of
+ * the object that makes its `value` a secret.
+ */
+export function readEveryMember(text: string): object | undefined {
+  const names: string[] = [];
+  // Each member goes by its number, so that none takes the place of another one.
+  const numbered = text.replace(/("[^"\\]*(?:\\.[^"\\]*)*")(\s*:)?/g, (written, name: string, colon?: string) => (
+    colon ? `"${names.push(JSON.parse(name) as string) - 1}":` : written));
+  if (new Set(names).size === names.length) return undefined;
+  let namedTwice = false;
+  const read = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(read);
+    if (!value || typeof value !== 'object') return value;
+    const members = Object.entries(value).map(([number, item]) => [names[Number(number)], read(item)] as const);
+    if (new Set(members.map(([name]) => name)).size === members.length) return Object.fromEntries(members);
+    namedTwice = true;
+    const pairName = members.find(([name, item]) => /^(?:name|key)$/i.test(name) && typeof item === 'string' && isSecretKey(item));
+    return members.map(member => Object.fromEntries(pairName ? [pairName, member] : [member]));
+  };
+  const every = read(JSON.parse(numbered)) as object;
+  return namedTwice ? every : undefined;
 }
 
 /**
@@ -225,13 +280,123 @@ function maskText(text: string): string {
   // Last, because these mask a whole word or header, and with it what the rules above go by.
   if (/authorization/i.test(masked)) {
     for (const quoted of QUOTED_AUTHORIZATIONS) masked = maskMatches(masked, quoted, maskQuotedAuthorization);
+    masked = maskMatches(masked, QUOTED_CREDENTIAL, ({ head, value = '' }) => (isHeaderCredential(value) ? head + REDACTED : undefined));
     masked = maskMatches(masked, BARE_AUTHORIZATION, maskBareAuthorization);
   }
-  if (/cookie/i.test(masked)) {
-    masked = maskMatches(masked, COOKIE, ({ head = '', set, pairs = '' }) => (
-      head + pairs.replace(new RegExp(COOKIE_PAIR, set ? '' : 'g'), maskCookie)));
+  if (/cookie/i.test(masked)) masked = maskCookies(masked);
+  masked = maskProgramPasswords(masked);
+  if (/pass|pwd/i.test(masked)) {
+    masked = maskMatches(masked, QUOTED_PASS, ({ name, esc, quote, value = '' }) => (
+      isPassword(value) ? `${name}${esc}${quote}${REDACTED}` : undefined));
+    masked = maskMatches(masked, FORM_PASS, ({ mark = '', name, value = '', more }) => (
+      (mark || more) && isPassword(value) ? mark + name + REDACTED : undefined));
   }
-  return maskProgramPasswords(masked);
+  return masked.includes('\n') ? maskNamedLines(masked) : masked;
+}
+
+/** Whether the value behind "pass" or "pwd" is one, where a user name, quotes or a form body say that it may be. */
+function isPassword(value: string): boolean {
+  return isCredential(value) && !NO_PASSWORD.test(value);
+}
+
+/** The lines "name: value" below each other in one column, and those of them that may hold a password. */
+interface Run { column: number; namesAUser: boolean; passwords: [index: number, masked: string][] }
+
+const isBlank = (line: string) => /^[ \t\r]*$/.test(line);
+const indentation = (line: string) => /^[ \t]*/.exec(line)?.[0].length ?? 0;
+
+/** What stands in a line from `start` on, where it is one value, and the line with that value masked. */
+function loneValue(line: string, start: number): { value: string; masked: string } | undefined {
+  const { double, single, word } = matchAt(LONE_VALUE, line, start)?.groups ?? {};
+  const value = double ?? single ?? word;
+  if (value === undefined) return undefined;
+  const begins = start + (word === undefined ? 1 : 0);
+  return { value, masked: line.slice(0, begins) + REDACTED + line.slice(begins + value.length) };
+}
+
+/**
+ * Masks the values that only the lines around them tell: a YAML block and a value on a line of its own below a secret's
+ * name, and "pass" beside a user name. The lines are read once, from the first to the last.
+ */
+function maskNamedLines(text: string): string {
+  const lines = text.split('\n');
+  // Undefined where a line belongs to a block that is masked as a whole.
+  const shown: (string | undefined)[] = [...lines];
+  const mayNameAUser = /pass|pwd/i.test(text) && /user|login/i.test(text);
+  // The runs that go on, each deeper than the one before it.
+  const runs: Run[] = [];
+
+  /** Masks the block, or the one value, below the name on line `index`. Returns the line to read on from. */
+  const maskBelow = (index: number, { column = '', name = '', block }: Groups): number => {
+    let first = 0;
+    let last = 0;
+    let below = index + 1;
+    for (; below < lines.length; below += 1) {
+      if (isBlank(lines[below])) continue;
+      if (indentation(lines[below]) <= column.length || (first && block === undefined)) break;
+      first ||= below;
+      last = below;
+    }
+    if (!first) return index + 1;
+    const line = lines[first];
+    const start = indentation(line);
+    const holdsOne = PASS_NAME.test(name) ? isPassword : isCredential;
+    if (block !== undefined) {
+      const value = lines.slice(first, last + 1).join('\n');
+      if (holdsOne(value.slice(start, lengthWithout(value, ' \t\r\n')))) {
+        shown[first] = line.slice(0, start) + REDACTED + (line.endsWith('\r') ? '\r' : '');
+        shown.fill(undefined, first + 1, last + 1);
+      }
+      return last + 1;
+    }
+    // Another line as deep as this one is a value of more than one line, or no value; and so is a list, an object, an
+    // alias, a tag, a block or an option.
+    const goesOn = below < lines.length && indentation(lines[below]) > column.length;
+    const lone = goesOn || /[#[{&*!|>-]/.test(line[start]) ? undefined : loneValue(line, start);
+    if (lone && !lone.value.endsWith(':') && !isNoSecret(`${name}: `, lone.value) && holdsOne(lone.value)) shown[first] = lone.masked;
+    return index + 1;
+  };
+
+  /** Ends the runs that stand deeper than `column`: what follows does not belong to them. */
+  const endRuns = (column: number) => {
+    while (runs.length && runs[runs.length - 1].column > column) {
+      const run = runs.pop();
+      if (run?.namesAUser) for (const [index, masked] of run.passwords) shown[index] = masked;
+    }
+  };
+
+  /** Takes a line into the run it belongs to, and ends the runs that end with it. */
+  const readPair = (index: number, line: string, hasAValue: boolean) => {
+    if (isBlank(line)) {
+      endRuns(-1);
+      return;
+    }
+    const start = indentation(line);
+    if (line[start] === '#') return;
+    const pair = PAIR_LINE.exec(line)?.groups;
+    // A deeper line, a list or a text below one of the names of a run, does not end it.
+    if (!pair || line[start] === '-') endRuns(start - 1);
+    if (!pair) return;
+    const column = pair.column.length;
+    endRuns(column);
+    if (!runs.length || runs[runs.length - 1].column < column) runs.push({ column, namesAUser: false, passwords: [] });
+    const run = runs[runs.length - 1];
+    if (USER_NAME_LINE.test(pair.name) && !isBlank(pair.value) && !pair.value.startsWith('#')) run.namesAUser = true;
+    else if (PASS_NAME.test(pair.name) && hasAValue) {
+      const lone = loneValue(line, line.length - pair.value.length);
+      if (lone && isPassword(lone.value)) run.passwords.push([index, lone.masked]);
+    }
+  };
+
+  let readFrom = 0;
+  lines.forEach((line, index) => {
+    if (index < readFrom) return;
+    const named = line.includes(':') ? NAMED_LINE.exec(line)?.groups : undefined;
+    if (named) readFrom = maskBelow(index, named);
+    if (mayNameAUser) readPair(index, line, !named);
+  });
+  endRuns(-1);
+  return shown.filter(line => line !== undefined).join('\n');
 }
 
 /** Masks what stands after a secret's name. */
@@ -288,9 +453,32 @@ function maskBareAuthorization({ head = '', first = '', gap = '', second }: Grou
   return head + maskWord(first) + gap + (hidesSecond ? maskWord(second) : second ?? '');
 }
 
-function maskCookie(pair: string, name: string, value: string): string {
-  const quote = value.startsWith('="') ? '="' : '=';
-  return isCredential(value.slice(quote.length)) ? name + quote + REDACTED : pair;
+/** Masks the value of each cookie of a Cookie header, and the first one of Set-Cookie. */
+function maskCookies(text: string): string {
+  const heads: { start: number; end: number; set: boolean }[] = [];
+  for (let head = matchAt(COOKIE_HEAD, text, 0); head; head = COOKIE_HEAD.exec(text)) {
+    const { before = '', set } = head.groups as Groups;
+    heads.push({ start: head.index + before.length, end: COOKIE_HEAD.lastIndex, set: set !== undefined });
+    // The last character of a header may be the one in front of the next.
+    COOKIE_HEAD.lastIndex -= 1;
+  }
+  let masked = '';
+  let copied = 0;
+  heads.forEach(({ end: position, set }, index) => {
+    // The entries of a header end with its line, with the quote around it, or where the next header begins.
+    const entries = text.slice(position, heads[index + 1]?.start);
+    for (let entry = matchAt(COOKIE_ENTRY, entries, 0); entry; entry = COOKIE_ENTRY.exec(entries)) {
+      const { name = '', open = '', quoted, quote = '', bare = '', more } = entry.groups as Groups;
+      const value = quoted ?? bare;
+      const start = position + entry.index + name.length + open.length + quote.length;
+      if (isCredential(value)) {
+        masked += text.slice(copied, start) + REDACTED;
+        copied = start + value.length;
+      }
+      if (set || !more) break;
+    }
+  });
+  return masked + text.slice(copied);
 }
 
 /** The match with the password at its end masked: the last group that took part, if any. */
@@ -342,12 +530,23 @@ function maskCurlPasswords(text: string): string {
   for (let flag = commands.length ? matchAt(CURL_FLAG, text, 0) : null; flag; flag = CURL_FLAG.exec(text)) {
     for (; next < commands.length && commands[next].start < flag.index; next += 1) reach = Math.max(reach, commands[next].end);
     const user = flag.index < reach ? matchAt(CURL_USER, text, flag.index) : null;
-    if (!user || (user.groups?.escaped !== undefined && !isCredential(user.groups.escaped))) continue;
+    if (!user || (user.groups?.escaped !== undefined && !isQuotedPassword(user.groups, text, CURL_USER.lastIndex))) continue;
     masked += text.slice(copied, flag.index) + maskEnd(user[0], user.slice(1));
     copied = CURL_USER.lastIndex;
     CURL_FLAG.lastIndex = copied;
   }
   return masked + text.slice(copied);
+}
+
+/**
+ * Whether curl's value in escaped quotes, which ends at `end`, is a password. It is none where the quote that seems to
+ * close it opens the password of sshpass: grep 'curl -u \"a:' f; sshpass -p \"x\" ssh h.
+ */
+function isQuotedPassword({ esc = '', quote = '', escaped = '' }: Groups, text: string, end: number): boolean {
+  const behind = text.charAt(end + esc.length + quote.length);
+  const opensAWord = behind !== '' && !`"' \t\r\n);&|`.includes(behind);
+  if (opensAWord && escaped.slice(0, lengthWithout(escaped, ' \t')).endsWith('-p') && /\bsshpass\b/.test(escaped)) return false;
+  return isCredential(escaped);
 }
 
 // An argument list as Python or JSON prints it, which a script or an error text may quote: ['curl', '-u', 'a:b'].
@@ -543,6 +742,13 @@ const SCRIPT_DEPTH = 3;
 // What may stand in front of a command: a prompt, a trace mark, the mark of a list, a word of the shell or a Dockerfile.
 const BEFORE_A_COMMAND: ReadonlySet<string> = new Set(
   '$ # % ! { - + ++ +++ then do else elif if while until exec command eval RUN'.split(' '));
+// In a log or a copied terminal also: the level or what the program does, a time or the number in a history, a tag or an
+// environment in brackets, and a prompt (that of a folder, C:\Users\ada>, ends in front of its ">").
+const BEFORE_A_LOGGED_COMMAND = new RegExp('^(?:debug|info|notice|warn|warning|error|critical|fatal|trace|running|executing'
+  + String.raw`|launching|starting|calling|invoking|ps|[0-9][0-9:.,/tz+-]*|\[[^\n]*|[^\n]*[\])]|[^$\n][^\n]*[$#%>])$`, 'i');
+const PROMPT_FOLDER = /^[A-Za-z]:\\[^\n]*$/;
+// A program by its Windows path, whose backslashes are no escapes.
+const WINDOWS_PATH = /^(?:[A-Za-z]:|\.{1,2})(?:\\{1,2}[^\n\\"']+)+$/;
 const LAUNCHER = new RegExp('^(?:env|sudo|doas|time|nice|nohup|setsid|timeout|stdbuf|xargs|ssh|sshpass|wsl|docker|podman|nerdctl'
   + '|kubectl|oc|apptainer|singularity|conda|mamba|micromamba|pixi)$');
 
@@ -570,8 +776,11 @@ function maskProgramPasswords(text: string): string {
 function findProgramPasswords(text: string, script: string, offset: number, depth: number, found: FoundPassword[]): void {
   let words: Word[] = [];
   let commandStart = 0;
+  let inBrackets = false;
   let word: Word = { start: 0, end: 0, quotedStart: -1, quotedEnd: -1 };
-  const endWord = (end: number, next: number) => {
+  const endWord = (partEnd: number, next: number) => {
+    // Not the first word: (base) in a prompt opens in the same way.
+    const end = inBrackets && words.length ? beforeClosingBrackets(script, word.start, partEnd) : partEnd;
     if (end > word.start) words.push({ ...word, end });
     word = { start: next, end: next, quotedStart: -1, quotedEnd: -1 };
   };
@@ -590,10 +799,19 @@ function findProgramPasswords(text: string, script: string, offset: number, dept
       if (end === undefined) continue;
       endCommand(part.index);
       commandStart = next;
+      inBrackets = end === '(';
     }
   }
   endWord(script.length, script.length);
   endCommand(script.length);
+}
+
+/** Where a word of a command in brackets ends, without the brackets that close behind it. */
+function beforeClosingBrackets(script: string, start: number, end: number): number {
+  const written = script.slice(start, end);
+  const word = written.slice(0, lengthWithout(written, '\0'));
+  const kept = lengthWithout(word, ')');
+  return kept === word.length ? end : start + kept + (word[kept - 1] === '\\' ? 1 : 0);
 }
 
 /**
@@ -608,13 +826,30 @@ function readProgramCommand(text: string, script: string, words: Word[], offset:
   let findsFiles = false;
   let htpasswd = -1;
   let expected: Expected = '';
+  // Whether a log word or a Windows path stands in front, which leaves open what a colon ends:
+  // "INFO mysql started: docker login -p x".
+  let inALog = false;
   const values = words.map(({ start, end }) => wordValue(script.slice(start, end)));
+  const startAnew = (goesOnInALog: boolean) => {
+    [flags, login, program, findsFiles, htpasswd, expected] = [new Set<PasswordFlag>(), false, '', false, -1, ''];
+    inALog = goesOnInALog;
+  };
+  const maskHtpasswd = (end: number) => {
+    const password = htpasswd < 0 ? -1 : htpasswdPassword(values.slice(htpasswd, end));
+    if (password >= 0) addPassword(text, script, words[htpasswd + password], 0, offset, found);
+  };
   words.forEach((word, position) => {
     const value = values[position];
+    const path = windowsPath(script.slice(word.start, word.end));
     const launched = LAUNCHER.test(program);
     // A log line names what follows: "Command failed: mysql -px".
-    if ((!program && BEFORE_A_COMMAND.has(value)) || (value.endsWith(':') && !launched && !PASSWORD_PROGRAM.test(program))) {
-      [flags, login, program, findsFiles, htpasswd, expected] = [new Set<PasswordFlag>(), false, '', false, -1, ''];
+    const namesWhatFollows = value.endsWith(':');
+    if (namesWhatFollows && !launched && !takesAPassword(program)) {
+      startAnew(false);
+      return;
+    }
+    if (!program && (BEFORE_A_COMMAND.has(value) || standsBeforeALoggedCommand(script, word, value))) {
+      startAnew(inALog || !BEFORE_A_COMMAND.has(value));
       return;
     }
     const valueOf = expected;
@@ -623,10 +858,13 @@ function readProgramCommand(text: string, script: string, words: Word[], offset:
     const flag = valueOf ? null : maskPasswordFlag(flags, login, value);
     if (flag) [shown, expected] = [flag.shown, flag.next];
     login ||= value === 'login';
-    const mayBeProgram = /[/\\]bin[/\\][^/\\]+$/.test(value) || (!/[:=]/.test(value) && !(findsFiles && /[/\\]/.test(value)));
-    if (program ? launched && mayBeProgram : !/^[A-Za-z_][A-Za-z0-9_]*=/.test(value)) {
-      const name = programName(value);
+    const typed = path || value;
+    const mayBeProgram = /[/\\]bin[/\\]{1,4}[^/\\]+$/.test(typed)
+      || ((path !== '' || !/[:=]/.test(value)) && !(findsFiles && /[/\\]/.test(typed)));
+    if (program ? launched && mayBeProgram : !/^[A-Za-z_][A-Za-z0-9_]*=/.test(typed)) {
+      const name = programName(typed);
       findsFiles ||= name === 'find';
+      if (path && !program && name !== programName(value)) inALog = true;
       program ||= name || value;
       // The password of curl is maskCurlPasswords' to find.
       const named = PASSWORD_FLAGS.slice(1).filter(({ programs }) => programs.test(name));
@@ -641,9 +879,30 @@ function readProgramCommand(text: string, script: string, words: Word[], offset:
       const view = scriptView(script.slice(word.quotedStart, goesOn ? word.end : word.quotedEnd));
       findProgramPasswords(text, view, offset + word.quotedStart, depth + 1, found);
     }
+    if (namesWhatFollows && inALog) {
+      maskHtpasswd(position + 1);
+      startAnew(false);
+    }
   });
-  const password = htpasswd < 0 ? -1 : htpasswdPassword(values.slice(htpasswd));
-  if (password >= 0) addPassword(text, script, words[htpasswd + password], 0, offset, found);
+  maskHtpasswd(values.length);
+}
+
+/** Whether a program of this name takes a password on a flag of its own; the password of curl is maskCurlPasswords' to find. */
+function takesAPassword(name: string): boolean {
+  return name === 'htpasswd' || PASSWORD_FLAGS.slice(1).some(({ programs }) => programs.test(name));
+}
+
+function standsBeforeALoggedCommand(script: string, word: Word, value: string): boolean {
+  // A word in quotes is a script to read, and 7z is no time.
+  if (word.quotedStart >= 0 || takesAPassword(programName(value))) return false;
+  return BEFORE_A_LOGGED_COMMAND.test(value) || (script[word.end] === '>' && PROMPT_FOLDER.test(script.slice(word.start, word.end)));
+}
+
+/** The word as it stands where it is a program by its Windows path, else an empty text. */
+function windowsPath(word: string): string {
+  const path = word.replace(/\0/g, '');
+  if (!path.includes('\\') || /["']/.test(path)) return '';
+  return /\.(?:exe|cmd|bat)$/i.test(path) || WINDOWS_PATH.test(path) ? path : '';
 }
 
 /** What the program gets of a word, its quoting removed. */
@@ -658,7 +917,8 @@ function partValue({ escaped, single, double, character }: Groups): string {
 /** Adds what the program gets of a word behind its first `kept` characters, unless it is no credential. */
 function addPassword(text: string, script: string, word: Word, kept: number, offset: number, found: FoundPassword[]): void {
   const written = script.slice(word.start, word.end);
-  if (!isCredential(wordValue(written).slice(kept))) return;
+  const password = wordValue(written).slice(kept);
+  if (!isCredential(password) && !(LETTER_OR_DIGIT.test(password) && hasTwoParts(written, kept))) return;
   const end = offset + word.start + lengthWithout(written, '\0');
   let seen = 0;
   let read = 0;
@@ -689,6 +949,37 @@ function addPassword(text: string, script: string, word: Word, kept: number, off
     read = part.index + part[0].length;
   }
   found.push({ start: offset + word.start + read + kept - seen, end, closing: '' });
+}
+
+/**
+ * Whether what a word gives the program behind its first `kept` characters comes from two of its parts: a quoted text, or
+ * the text between two of them. $PRE"x" reads like one variable and is a variable with a text behind it.
+ */
+function hasTwoParts(word: string, kept: number): boolean {
+  let parts = 0;
+  let seen = 0;
+  let read = 0;
+  // Whether the part before is a text without quotes, which goes on behind a backslash.
+  let goesOn = false;
+  const readBare = (length: number) => {
+    seen += length;
+    if (!length || seen <= kept || goesOn) return;
+    parts += 1;
+    goesOn = true;
+  };
+  for (const part of word.matchAll(WORD_PART)) {
+    const groups = part.groups as Groups;
+    const quoted = groups.double ?? groups.single ?? groups.escaped;
+    readBare(part.index - read + (groups.character === undefined ? 0 : 1));
+    read = part.index + part[0].length;
+    if (quoted === undefined) continue;
+    const { length } = partValue(groups).replace(/\0/g, '');
+    seen += length;
+    if (length && seen > kept) parts += 1;
+    goesOn = false;
+  }
+  readBare(word.length - read);
+  return parts > 1;
 }
 
 /**

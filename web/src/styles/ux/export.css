@@ -62,7 +62,8 @@
   gap: 8px;
   font-size: 12px;
 }
-.export-option input[type="range"] { width: 160px; }
+/* The margin keeps the slider's focus ring, which stands 8px out, clear of the words beside it. */
+.export-option input[type="range"] { width: 160px; margin: 0 6px; }
 .export-option-value {
   min-width: 40px;
   color: var(--muted);
@@ -93,17 +94,21 @@
   color: var(--danger);
 }
 /* The whole image stays in sight above the buttons, also in a short window:
-   it fills what the panel has left at its own 8:5 shape, centred. The picture
-   carries its own canvas colour and border, so the box adds neither. */
-.export-image {
-  display: block;
-  flex: 1 1 auto;
-  align-self: center;
-  width: auto;
-  max-width: 100%;
+   the frame is what the panel has left, and the picture is as large as it fits
+   there at its own 8:5 shape, centred, however tall the panel is dragged. The
+   picture carries its own canvas colour and border, so its box adds neither. */
+.export-image-frame {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
   min-height: 0;
+  container-type: size;
+}
+.export-image {
+  flex: none;
+  width: min(100cqw, 160cqh);
   aspect-ratio: 8 / 5;
-  object-fit: contain;
   border-radius: 8px;
 }
 /* A checkerboard shows which parts of a transparent image are see-through. */

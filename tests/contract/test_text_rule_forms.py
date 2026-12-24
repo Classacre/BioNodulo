@@ -52,6 +52,7 @@ IN_QUOTES = (
     r"""awk -F'password=\"' '{print $2}' conf; API_KEY="SECRET" tool""",
     r"""cut -d'token: \"' x; curl --token "SECRET" y""",
     r"""grep 'curl -u \"a:' f; API_KEY="SECRET" x""",
+    r"""grep 'curl -u \"a:' f; sshpass -p \"SECRET\" ssh h""",
     # An authorization header with any scheme, or none.
     'curl -H "Authorization: Token SECRET" https://x',
     "curl -H 'Authorization: ApiKey SECRET' https://x",
@@ -83,6 +84,18 @@ BARE = (
     'curl -H "Cookie: sid=SECRET; lang=SECRET" https://x',
     "Cookie: sid=SECRET",
     "{'Cookie': 'sid=SECRET'}",
+    # An authorization header with its credential in quotes of its own.
+    'Authorization: Token "SECRET"',
+    'Authorization: Basic "SECRET"',
+    'Authorization: Bearer "SECRET"',
+    "Authorization: ApiKey 'SECRET'",
+    r"Authorization: Token \"SECRET\" x",
+    # A cookie behind an entry that is none, with a colon in its name, or in quotes.
+    "Cookie: flag; sid=SECRET",
+    "Cookie: a:b=SECRET",
+    'Cookie: a="SECRET"; sid=SECRET',
+    r'curl -H "Cookie: a=\"SECRET\"; sid=SECRET" https://x',
+    "Cookie: Cookie: sid=SECRET",
     "Set-Cookie: sid=SECRET; Path=/; HttpOnly",
     "mysql -h db -u root -pSECRET reads",
     "mysql -pSECRET<dump.sql",
@@ -114,6 +127,33 @@ BARE = (
     "+ mysql -pSECRET reads",
     "- run: docker login -p SECRET",
     'os.system("mysql -pSECRET reads")',
+    # Behind a log word, a time, a prompt or a history number.
+    "INFO mysql -pSECRET reads",
+    "Running mysql -pSECRET reads",
+    "2026-12-01 10:00:00 INFO mysql -pSECRET",
+    "2026-12-01T10:00:00.123Z [mysql-1] Executing docker login -p SECRET quay.io",
+    "[INFO] mysql -pSECRET",
+    "ada@host:~$ mysql -pSECRET reads",
+    "[ada@host ~]$ mysql -pSECRET",
+    "(base) ada@host:~$ mysql -pSECRET",
+    "root@host:/# mysql -pSECRET",
+    "PS C:\\> mysql -pSECRET",
+    "C:\\Users\\ada> mysql -pSECRET",
+    "  501  mysql -pSECRET",
+    "INFO mysql started: docker login -p SECRET quay.io",
+    "Running .\\mysql.exe, then: docker login -p SECRET quay.io",
+    # A program by its Windows path.
+    "C:\\mysql\\bin\\mysql.exe -pSECRET reads",
+    "C:\\\\mysql\\\\bin\\\\mysql.exe -pSECRET reads",
+    ".\\mysql.exe -pSECRET",
+    "..\\bin\\mysql -pSECRET",
+    "tools\\mysql.EXE -pSECRET",
+    'cmd /c "C:\\mysql\\bin\\mysql.exe -pSECRET"',
+    # The brackets around a command stay.
+    "(mysql -pSECRET)",
+    "x=$(echo $(mysql -pSECRET))",
+    "(mysql -p'SECRET') > f",
+    'bash -c "(mysql -pSECRET)"',
 )
 FORMS = [
     *((form, secret) for form in IN_QUOTES for secret in (WORD, WORDS)),
@@ -147,6 +187,19 @@ WHOLE = {
     # A text cut off behind an escaped quote without its partner.
     f"grep 'sshpass -p \\\"' f; API_KEY=\"{WORD}": "grep 'sshpass -p ***' f; API_KEY=\"***",
     f'bash -c "tool --password \\"$(get --token {WORD})\\""': 'bash -c "tool --password \\"***\\""',
+    # A variable with more of the password beside it.
+    f'mysql -p$PRE"{WORD}" reads': "mysql -p*** reads",
+    f'mysql -p"$PRE"{WORD} reads': 'mysql -p"***" reads',
+    f"bash -c 'mysql -p$PRE\"{WORD}\" reads'": "bash -c 'mysql -p*** reads'",
+    # The quoted word behind a credential is left as it stands.
+    f'Authorization: {WORD} "GET"': 'Authorization: *** "GET"',
+    f"Cookie: name=John Smith; sid={WORD}": "Cookie: name=*** Smith; sid=***",
+    f"Cookie: a=b;; sid={WORD}": "Cookie: a=***;; sid=***",
+    f"Cookie: a:b=1; sid={WORD}": "Cookie: a:b=***; sid=***",
+    f"Set-Cookie: sid={WORD}; Path=/\nCookie: a={WORD}; b={WORD}": "Set-Cookie: sid=***; Path=/\nCookie: a=***; b=***",
+    # A password that ends as sshpass's flag does.
+    f'bash -c "curl -u \\"a:{WORD}-p\\" h"': 'bash -c "curl -u \\"a:***\\" h"',
+    'bash -c "curl -u \\"a:my sshpass -p\\" h"': 'bash -c "curl -u \\"a:***\\" h"',
 }
 STAY = (
     # A variable or a placeholder where the credential would be.
@@ -179,6 +232,18 @@ STAY = (
     "ssh mysql -p22",
     "docker login --password-stdin",
     "Use docker login -p to sign in",
+    "nextflow run main.nf -profile docker",
+    "Running mkdir -p out",
+    "Running mysql -h db -p reads",
+    "INFO unzip -p a.zip x",
+    "INFO mysql started",
+    "run mysql -p4",
+    "C:\\tools\\cp.exe -p x",
+    "'[INFO] cp -p x'",
+    "(mysql -p$DB)",
+    '(mysql -p"$DB" reads)',
+    'bash -c "mysql -p\\$DB_PASS"',
+    'mysql -p"$DB_PASS""" reads',
     "mongosh -p --quiet",
     # A sentence, a status, code.
     "Authorization: required",
@@ -189,7 +254,13 @@ STAY = (
     'the header "Authorization:" is missing in "run 12"',
     "authorization: request.headers.get('x')",
     "Authorization: see https://example.org/auth2",
+    'Authorization: Token "expired"',
+    'Authorization: Token "$TOKEN"',
+    'curl -H "Authorization: Token "$TOKEN"" u',
+    'x = "Authorization: Token " "a1b2"',
     "Cookie: a small text the browser keeps",
+    "Cookie: a small text; the browser keeps",
+    "Cookie: see https://example.org/c?a=b1",
     "name\ttoken\tn\nS1\tATG\t12",
     r'parse error: unexpected token: \"EOF\"',
     # An "@" that ends no user info, and a list of hosts.

@@ -26,7 +26,7 @@ import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidat
 import i18n from '../../i18n';
 import { isCuratedTemplateInputArtifact } from '../../localTemplates';
 import { getSetting } from '../../settings/store';
-import { computeSpecAtom } from '../../state/appAtoms';
+import { computeRatesAtom, computeSpecAtom } from '../../state/appAtoms';
 import { confirmDialog, promptDialog } from '../../state/dialogs';
 import { appendLog } from '../../state/logs';
 import { toast } from '../../state/notifications';
@@ -358,7 +358,7 @@ function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inp
     ...(request.mode === 'cloud' ? { forceCloud: true } : { no_cache: !getSetting('bionodulo.cacheEnabled') }),
     ...(request.targetNodes ? { target_nodes: request.targetNodes } : {}),
     ...(kind === 'run' ? { dry_run: request.dryRun, resume_checkpoint: request.resumeCheckpoint } : {}),
-    ...(wholeWorkflow ? { compute: specToRunBody(store.get(computeSpecAtom)), inputs } : {}),
+    ...(wholeWorkflow ? { compute: specToRunBody(store.get(computeSpecAtom), store.get(computeRatesAtom)), inputs } : {}),
   };
 }
 

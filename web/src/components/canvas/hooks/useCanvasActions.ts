@@ -18,7 +18,7 @@ import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../..
 import type { Box } from '../../../utils/cameraPolicy';
 import { GROUP_DEFAULT_COLOR } from '../../../utils/nodeColor';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
-import { boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
+import { ADD_PORT_HANDLE, boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, wirePort, writeViewBack } from '../../../utils/subgraphView';
 import type { CanvasActions, FlowPoint } from '../canvasModel';
 import { startTitleEdit } from '../InlineTitle';
 import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
@@ -196,24 +196,29 @@ export function useCanvasActions({
 
   // The node chosen in Quick Add, at the level on screen: where it was asked
   // for, in the frame it lands in, and wired to the link it was opened from,
-  // node and link one undo step.
+  // node and link one undo step. A boundary panel's link is a port of the host
+  // node, wired first: folding the level back drops ports that lead nowhere.
   const addFromQuickAdd = useCallback((meta: NodeMetadata, request: QuickAddRequest) => {
-    const { node, edges, port } = nodeForLink(meta, request.flow, request.pending, {
-      prefix: viewPrefix(refs.path.current), edges: refs.edges.current,
-    });
+    const { pending } = request;
+    const { path: { current: path }, root: { current: root } } = refs;
+    const prefix = viewPrefix(path);
+    const { node, edges, port } = nodeForLink(meta, request.flow, pending, { prefix, edges: refs.edges.current });
+    const nodes = settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id)));
     let taken = false;
     onBeginHistory();
     try {
-      emitView(settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id))), edges);
+      if (pending && port && isIOPanelNodeId(pending.nodeId, prefix)) {
+        const wired = wirePort(root.nodes, root.edges, path, pending.handleType === 'source' ? 'input' : 'output',
+          pending.handleId === ADD_PORT_HANDLE ? null : pending.handleId, node.id.slice(prefix.length), port.name, port.type || '*');
+        emitRoot(writeViewBack(wired.nodes, wired.edges, path, nodes, refs.edges.current));
+      } else emitView(nodes, edges);
     } finally {
       taken = onEndHistory() !== false;
     }
     if (!taken) return;
     requestNodeSelection([node.id]);
-    if (request.pending && !port) {
-      toast.info(tRef.current('quickAdd.noPort', { title: meta.display_name, type: request.pending.dataType || '*' }));
-    }
-  }, [refs, emitView, onBeginHistory, onEndHistory]);
+    if (pending && !port) toast.info(tRef.current('quickAdd.noPort', { title: meta.display_name, type: pending.dataType || '*' }));
+  }, [refs, emitView, emitRoot, onBeginHistory, onEndHistory]);
 
   const actions = useMemo<CanvasActions>(() => {
     const nodes = () => refs.nodes.current;

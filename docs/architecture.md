@@ -680,8 +680,10 @@ reopen and retry it; the credential store (`credential://`) keeps it out.
 
 The mask recognises a secret for certain: token shapes, an `Authorization`
 or `Proxy-Authorization` header with any scheme or none (the scheme stays,
-except Bearer; also in a printed Python dict), the values of a `Cookie`
-header and the first one of `Set-Cookie`, a value after a secret keyword
+except Bearer; also in a printed Python dict, and with the credential in quotes
+of its own: `Authorization: Token "x"`), the values of a `Cookie` header, also
+behind an entry that is no pair (`Cookie: flag; sid=x`), and the first one of
+`Set-Cookie`, a value after a secret keyword
 (`--password x`, `DB_PASSWORD=x`,
 `PGPASSWORD=x`, `DB_PWD=x`, a connection string's `Pwd=x`, `--passphrase x`,
 `--pass x` and openssl's `-pass pass:x`, `DB_PASS=x`, `ASPERA_SCP_PASS=x`,
@@ -694,10 +696,22 @@ listed below (`mysql -px`, `docker login -p x`), URL user info (it ends at
 the last `@` in front of the path) and the query of a signed URL. A bare
 value ends at a comma that begins the next pair
 (`user=alice,password=x,host=db`). A value may stand in escaped quotes, as a
-request body does in a double-quoted command (`{\"password\": \"x\"}`). In
-escaped quotes (except after sshpass), behind an authorization scheme, in a
-cookie and on the flag of a program in a text, a variable or a placeholder
-stays readable (`-p"$DB_PASS"`, `Authorization: Token $TOKEN`): it is no
+request body does in a double-quoted command (`{\"password\": \"x\"}`).
+
+A text is also read by its lines (`_mask_named_lines`). A YAML block below a
+secret's name (`password: |`) is masked as a whole and reads as one line `***`,
+and so is one word or one quoted string on the line below its name. `pass` and
+`pwd` alone name a password beside a `user`, `username`, `user_name` or `login`
+line: in the lines `name: value` or `name = value` of one column above and
+below it, also behind `export` or `set`, with comments and deeper lines between
+them, up to a blank line or a line without a name. They do too as a quoted
+member (`{'pass': 'x'}`) and in a form body (`user=a&pass=x`). A yes or no, a
+result (`passed`), a number and a path stay behind them.
+
+In escaped quotes (except after sshpass), behind an authorization scheme, in a
+cookie, on the flag of a program in a text, and in the forms of the last
+paragraph a variable or a placeholder stays readable (`-p"$DB_PASS"`,
+`Authorization: Token $TOKEN`): it is no
 password, and the assistant can go on editing the script. The older forms
 hide one as well (`API_KEY=$KEY`). An argument list that the text quotes as
 Python prints it (the message of `CalledProcessError` and `TimeoutExpired`,
@@ -803,7 +817,13 @@ program with a password flag is read as a script in the same way, and such a
 flag counts only where its program is the command, found with the launchers
 listed above. In front of a command stand assignments, a prompt or trace mark
 (`$`, `+`), a word of the shell (`then`, `exec`) or a word that ends in a
-colon (`Command failed: mysql -px`). Every exit that shows a
+colon (`Command failed: mysql -px`), and in a log or a copied terminal a level
+or what the program does (`INFO`, `Running`), a time, a tag in brackets, the
+number of a history and a prompt (`ada@host:~$`, `PS C:\>`, `C:\Users\ada>`).
+Such a word hides nothing by itself, but a sentence that begins with one and
+then names a command loses the word behind its flag, as the command alone does
+(`Error docker login -p to sign in`). A program may be named by its Windows path
+(`C:\mysql\bin\mysql.exe -px`). Every exit that shows a
 command reads the shown line with the text rules again (the runner, the
 failure reason, the run's reason), so a line shown for an argument list is
 one that the text rules leave as it is. Known limits of the text rules,
@@ -842,14 +862,32 @@ which hold for a shell string and for the text inside one argument:
   name, SQL (`PASSWORD 'x'`), a password in the source text of a script, a
   name in camelCase in front of `=` or `:` (`accessToken: x`; as an option it
   is masked), a name that ends in `pass` without a separator (`PGPASS=x`,
-  other than `SSHPASS`), `pass: x` in a text that is no JSON (a quality
-  report counts with it), a YAML block or a value on the line below its name,
-  the first value of a JSON member written twice, an XML element, a `netrc`
-  file, a password as a positional argument of a call, `http -a user:x`,
+  other than `SSHPASS`), `pass: x` with no user on a line beside it (a quality
+  report counts with it), with one on the same line (`user=ada pass=x`,
+  `{user: ada, pass: x}`), with a number (`pass: 123456`) or several words behind
+  it, and as PowerShell, Perl and PHP write it (`$pass = "x"`), an XML element, a
+  `netrc` file, a password as a positional argument of a call, `http -a user:x`,
   curl's `--cookie x`, a vendor's header whose name has no secret word
   (`Ocp-Apim-Subscription-Key`), the password that `smbclient` takes as its
   second word (`smbclient //srv/share x`), and a raw `/`, `?` or `#` in the
-  password of a URL inside a text.
+  password of a URL inside a text;
+- a value below its name is not masked when it goes on over several lines or
+  words without quotes, begins on the line of its name, stands in the column of
+  the name, is an item of a list, or has a tag or an anchor in front of its block
+  (`password: !!str |`); nor is an `Authorization:` header with its value in a
+  block, or a name/value pair in YAML text (`- name: DB_PASSWORD` with `value: x`
+  below it);
+- a text whose line ends are written as `\n`, as Python prints a text inside an
+  error, is read as one line;
+- a program is not found behind a logger's name or another word that is not
+  listed (`INFO:root:mysql -px`, `Failed to run mysql -px`), nor behind a prompt
+  whose folder holds a blank;
+- in a search pattern with an unpaired escaped quote
+  (`grep 'curl -u \"a:' f; mysql -p\"x\"`, `grep 'sshpass -p \"' f; echo
+  \"{password: x}\"`) that quote pairs up with the one of the next command, whose
+  password is shown (except sshpass's behind curl);
+- of two addresses joined by `|` in one word the second keeps its password, and so
+  does a cookie behind one whose value in quotes holds a blank (`a="x y"; sid=x`).
 
 Limits in an argument list: the argument after a secret option is left alone
 when it reads as the next option (`--verbose`, `-v`) or is yes, no, true,
@@ -882,6 +920,20 @@ the editor still follows and the snapshot does not list is read once with
 the final state of every step. The editor never works out by itself how a step
 ended while that record can be read. A finished run's log is read when it is
 looked at (`runLogs.ts`); at start only the end of the newest one is.
+
+A cloud run ends in the same state through the same reducer
+(`bindRunEvents.ts`), but its events are polled: the website keeps what the
+worker posts, and the editor asks `GET /api/runs/{id}/events` for what follows
+the last event it has (`web/src/features/cloudRuns/cloudRunEvents.ts`). How the
+run itself ends is read from the run (`GET /api/runs/{id}?logs=none`), not from
+its events, because its outputs are stored after the engine is done. Text of
+the run's stored log is read only until the first step event, and to the end
+for a run of a worker that posts none (`pollCloudRun.ts`). Some later lines are
+only in that text, so the console does not show them for a run followed by its
+events: that a long step is still running and how much memory it uses, saving
+the last checkpoint, uploading and verifying the outputs and cleaning up, and
+the installation a worker repeats when it was relaunched after a preemption.
+The worker has to post a line as a `log` event for it to be shown there.
 
 The engine's check of a workflow (`POST /api/workflow/validate`) and its
 refusal of a run (422) name the errors by node; the editor lists them in Issues
@@ -1199,9 +1251,13 @@ query parameters are masked one by one, and the Notification node's
 `secret_key` shows the name of the stored secret it refers to. Then
 `redact_value_tree` masks a credential inside a larger value: every text goes
 through `redact_error_text` (above), JSON text member by member with the name
-rule as well, a list of texts as an argument list. JSON texts inside each other
-are read 100 brackets deep in all; one inside another that goes deeper reads
-`***` as a whole. So
+rule as well, a list of texts as an argument list. A JSON text that names a
+member twice (`{"password": "x", "password": ""}`) reads `***` as a whole when any
+of its members holds a credential (`read_every_member`): a parser keeps only the
+last one, and written anew the text would lose the other. JSON texts inside each
+other are read 100 brackets deep in all; one inside another that goes deeper
+reads `***` as a whole. Under an ordinary name such a `***` is not among the
+values a run refuses (`is_only_a_mask`). So
 `https://user:x@host/v1?api_key=y` reads `https://***@host/v1?***`, and a plain
 query and a checksum stay readable. The text rule also masks what only looks
 like a value (`API_KEY=$KEY`). A secret of the open workflow is hidden too
@@ -1274,7 +1330,9 @@ moved and changed in one call, are saved with the warning, and a call that
 deletes a node with an `api_key` (or gives it a new one) while a copy of another
 node gets `***` there is refused: two calls work. An entry added with `***` to a
 list, or a node copied inside a subgraph, is refused when the parameter it
-stands in hides a credential. A host checks the copy it reads: `validate_workflow`,
+stands in hides a credential. A masked YAML block copied to another node counts as
+a line with a mask, so a call that also deletes the node it was read from is
+refused: two calls work here too. A host checks the copy it reads: `validate_workflow`,
 `desktop_validate_workflow` and a dry run of `desktop_submit_run` send the word
 `masked` for each `***`, so the check above does not refuse it.
 
@@ -1379,7 +1437,7 @@ room) and a **question**. By role:
 | anyone who may write | the room is empty, someone else is in it | wait up to 3 seconds for what they put in, then decide by the rows for a room with content; without any, the two rows below |
 | guest | the room is still empty after that, someone else is in it, the tab holds nothing of the guest's own | adopt |
 | anyone else | the room is still empty after that, someone else is in it | question: put mine into the session, or take the session's (mine stays as a copy) |
-| a viewer | a room with content | adopt |
+| a viewer | a room with content | adopt; on the app's backend, with changes of their own in the tab: adopt, and what the tab held stays as a copy in a tab of its own |
 | team member | the room is at the tab's revision or a later one | adopt; with unsaved edits in the tab: merge |
 | team member | the room is exactly a saved revision older than the tab's row | push (an emptied and saved tab: the question of the row below) |
 | team member | the room holds unsaved edits on an older revision, nobody is in it | question: keep the saved version, use the session's, or keep both |
@@ -1389,7 +1447,8 @@ room) and a **question**. By role:
 | guest of a cloud room | any other room | adopt; edits typed before the sync: merge |
 | host or guest (app's backend) | the tab is empty, or still holds what it held when it last matched the room | adopt |
 | host or guest | the tab was edited since the room was opened on a tab the room shared | merge |
-| host | the tab was changed outside the room, nobody is in the room | push |
+| host | the tab was changed outside the room, nobody is in the room, and the room is as this tab left it or was never shared from this browser | push |
+| host | the same, but the room holds something else than this tab left in it | question: put mine into the session, or take the session's (mine stays as a copy) |
 | host or guest | the tab was changed outside the room, otherwise | question: put mine into the session, or take the session's (mine stays as a copy) |
 
 That someone else is in a room says that the room is in use, not that it is
@@ -1405,6 +1464,11 @@ was there counts as someone in it, also when they have left by then: their
 content was not left behind by an old session. When such content, or its stamp,
 comes while the question is open and settles it, the question closes by itself
 and the tab goes on as the table says.
+
+A question often follows a link that was just made, whose dialog (Share, or the
+invite dialog in the hosted editor) opens by itself. While a question is open
+that dialog is put aside, and it comes back once the question is gone
+(`roomQuestions.ts`).
 
 A merge that finds an entry changed on both sides, differently, asks "keep
 mine" or "keep theirs" for those entries; everything else is combined without
@@ -1441,11 +1505,18 @@ stamps the room once it is confirmed.
 Revisions are compared as instants. The stamp is
 ordinary room data: the Worker and the website know nothing of it, and a room
 written by an editor that sets none takes the "no stamp" rows. On the app's
-backend there are no revisions: the editor remembers, per workflow, the
-content its tab and its room last agreed on (`RoomDocs.matched`, kept in this
-browser under `bionodulo.collab.roomMatch.v1` for the person signed in), and
-nothing when the tab left the room with edits the room had not confirmed. So a
-tab that comes back after a reload unchanged is still the room's tab. Who else
+backend there are no revisions: the editor remembers, per workflow, what its
+tab last held in the room (`RoomDocs`, kept in this browser under
+`bionodulo.collab.roomMatch.v1` for the person signed in, the newest 200). It is
+noted when the two are bound, so a page that is killed leaves a note too, and
+again when the tab leaves the room or the page goes away. There are two lists:
+`matched`, which the room is known to hold as well, and `unconfirmed`, where the
+room had not confirmed the last edit. The room settles the second kind at the
+next session: one that holds exactly that content had got the edit after all.
+So a tab that comes back after a reload unchanged is still the room's tab, and
+a host who comes back alone is asked before anything a guest did since is
+replaced. The windows of one browser share the lists: each reads them again
+before it uses or changes them. Who else
 is in a room comes from the room's awareness in the cloud
 (the Worker sends it before the content) and from `GET /api/collab/presence`
 on the app's backend (which sends a newcomer nobody until they move).
@@ -1457,10 +1528,24 @@ in order and answers a state request (sync step 1) only to the one who sent
 it, so the answer to a request sent after an edit shows that the room holds
 the edit (`roomDelivery.ts`). The editor asks 250 ms after an edit, when the
 room has synced on a connection, and every 10 seconds. An edit that was not
-confirmed when the page closed or the session ended is not forgotten: at the
-next session the tab counts as changed outside the room, and the table above
-applies. What a viewer writes is never confirmed: the backend refuses it and
-answers all the same. A cloud room sent every answer to every socket in it
+confirmed when the page closed or the session ended is not forgotten: unless
+the room turns out to hold it, the tab counts as changed outside the room at
+the next session, and the table above applies. What a viewer writes is never
+confirmed: the backend refuses it and answers all the same.
+
+Who may write. The host can change a guest's role at any time. The backend
+closes the guest's socket for that when it is open, and says nothing when the
+guest is on another tab. So the editor asks for the role at every connection
+(`askRoomRole`, without the invitation, which would raise a lowered role again)
+and keeps it in the session (`joined.role`), the one place that says it. The
+room does not count as synced before the answer, 3 seconds at most, so the
+first sync knows the role; without an answer the role known so far stands, and
+nothing written on that connection counts as confirmed. When somebody is found
+to be a viewer now and the document holds something the room is not known to
+have, or the first sync has run already, the document is dropped and the room
+met anew: the tab takes the room, and what was theirs stays as a copy.
+
+A cloud room sent every answer to every socket in it
 until the Worker answered only the one who asked. The Worker is deployed apart
 from the editor, so the editor still takes no answer there for a sign that the
 room holds an edit. Nothing in the cloud needs to know: a team member's tab is

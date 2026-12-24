@@ -76,6 +76,12 @@ export function getRuns(): RunRecord[] {
   return store.get(runsAtom);
 }
 
+/** Whether the run with this id ran on the website's workers; the local engine knows nothing of it. */
+export function isCloudRun(runId: string): boolean {
+  const run = getRuns().find(candidate => candidate.run_id === runId);
+  return run?.options?.cloud === true || run?.cloud_workflow_context !== undefined;
+}
+
 export function setRuns(update: SetStateAction<RunRecord[]>): void {
   store.set(runsAtom, update);
 }

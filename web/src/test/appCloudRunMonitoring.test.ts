@@ -24,6 +24,7 @@ import { CLOUD_RUN_POLL_VISIBLE_MS } from '../utils/pollingPolicy';
 const mocks = vi.hoisted(() => ({
   listCloudRunSummaries: vi.fn(),
   getCloudRunForPolling: vi.fn(),
+  getRunEventPage: vi.fn(),
   call: vi.fn(),
   getCloudCredits: vi.fn(),
 }));
@@ -31,6 +32,7 @@ vi.mock('../api/website', async importOriginal => ({
   ...await importOriginal<typeof import('../api/website')>(),
   listCloudRunSummaries: mocks.listCloudRunSummaries,
   getCloudRunForPolling: mocks.getCloudRunForPolling,
+  getRunEventPage: mocks.getRunEventPage,
   call: mocks.call,
   getCloudCredits: mocks.getCloudCredits,
 }));
@@ -82,6 +84,8 @@ beforeEach(() => {
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   mocks.listCloudRunSummaries.mockReset().mockResolvedValue([]);
   mocks.getCloudRunForPolling.mockReset().mockImplementation(async (runId: string) => snapshot(runId));
+  // The event log of a worker older than step events: the run is followed by its log text.
+  mocks.getRunEventPage.mockReset().mockResolvedValue({ events: [] });
   mocks.call.mockReset().mockResolvedValue({ outputs: [] });
   mocks.getCloudCredits.mockReset().mockResolvedValue(null);
 });
@@ -178,16 +182,40 @@ describe('restoring the team\'s cloud runs', () => {
 });
 
 describe('a run this session submitted', () => {
+  it('is followed once, by its events, and not after the account it was followed for is gone', async () => {
+    mocks.getRunEventPage.mockImplementation(async (_runId: string, afterSeq: number) => ({
+      events: afterSeq === 0 ? [{ seq: 4, type: 'node_start', payload: { node_id: 'reads' }, createdAt: new Date(now).toISOString() }] : [],
+    }));
+    const view = monitor();
+    act(() => {
+      view.result.current.poll('sent', { workflow_id: 'wf-cloud' });
+      view.result.current.poll('sent', { workflow_id: 'wf-cloud' });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS); });
+    expect(mocks.getCloudRunForPolling.mock.calls.map(([runId, , logs]) => [runId, logs])).toEqual([['sent', 'none'], ['sent', 'none']]);
+    expect(mocks.getRunEventPage.mock.calls.map(([, afterSeq]) => afterSeq)).toEqual([0, 4, 4]);
+    expect(getRuns()[0].node_statuses).toEqual([{ node_id: 'reads', status: 'running', started_at: new Date(now).toISOString() }]);
+
+    act(() => { view.result.current.poll('late'); });
+    view.unmount();
+    await vi.advanceTimersByTimeAsync(CLOUD_RUN_POLL_VISIBLE_MS);
+    expect(polled()).toEqual(['sent', 'sent']);
+  });
+
   it('keeps the "submitted" line when polling starts', async () => {
     const view = monitor({ editorMode: false, cloudConfig: desktopConfig, cloudLogsKey: null });
     setLogs([
       { run_id: 'sent', node_id: 'engine', level: 'info', message: 'Run submitted to the cloud', timestamp: '' },
       { run_id: 'sent', node_id: 'cloud', level: 'info', message: 'old worker line', timestamp: '' },
     ]);
+    // The website has not answered yet: only what starting to follow the run does is looked at.
+    mocks.getCloudRunForPolling.mockReturnValue(new Promise(() => {}));
     act(() => { view.result.current.rememberSource('sent', workflow); });
     act(() => { view.result.current.poll('sent', { workflow_id: 'wf-cloud' }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
     expect(logLines().map(line => line.message)).toEqual(['Run submitted to the cloud']);
+    expect(polled()).toEqual(['sent']);
     expect(view.result.current.canvasSources.has('sent')).toBe(true);
     view.unmount();
   });

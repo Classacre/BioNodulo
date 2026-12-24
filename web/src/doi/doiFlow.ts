@@ -30,9 +30,14 @@ export interface DoiAnalysis {
   paper?: DoiAnalysisPaper;
 }
 
+/** The largest PDF the website analyses; it answers a larger one with 413 and the text of doiFlow.pdfTooLarge. */
+export const MAX_PDF_BYTES = 4 * 1024 * 1024;
+
 export interface DoiUploadRequest {
   doi: string;
   paperTitle: string;
+  /** Why the file chosen before was not taken. */
+  refusal?: string;
   onFile: (file: File) => void;
   onCancel: () => void;
 }
@@ -313,10 +318,15 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
   if (outcome.kind === 'needsUpload') {
     progress('doiFlow.stepNeedPdf');
     const uploaded = await new Promise<AnalyzeOutcome>((resolve) => {
-      deps.setUploadRequest({
+      const request: DoiUploadRequest = {
         doi,
         paperTitle: outcome.kind === 'needsUpload' ? outcome.paper.title ?? doi : doi,
         onFile: (file) => {
+          if (file.size > MAX_PDF_BYTES) {
+            // Nothing was sent: another file can still be chosen.
+            deps.setUploadRequest({ ...request, refusal: t('doiFlow.pdfTooLarge') });
+            return;
+          }
           deps.setUploadRequest(null);
           progress('doiFlow.stepAnalyzeUpload');
           void callUpload(fetchImpl, doi, file).then(resolve);
@@ -325,7 +335,8 @@ export async function runDoiFlow(doi: string, deps: DoiFlowDeps): Promise<void> 
           deps.setUploadRequest(null);
           resolve({ kind: 'fail', message: 'upload-cancelled' });
         },
-      });
+      };
+      deps.setUploadRequest(request);
     });
     outcome = uploaded;
   }

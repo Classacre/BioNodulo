@@ -17,7 +17,9 @@ vi.mock('../api/website', () => websiteMocks);
 vi.mock('../api/client', () => clientMocks);
 vi.mock('../state/transfers', () => transferMocks);
 
-import { localFileSize, uploadWorkspaceFileToCloud } from '../api/cloudFiles';
+import i18n from '../i18n';
+import es from '../i18n/locales/es';
+import { localFileSize, startCloudDownload, uploadWorkspaceFileToCloud } from '../api/cloudFiles';
 
 const KEY = 'uploads/team/id__reads.fastq';
 
@@ -64,5 +66,22 @@ describe('a workspace file the desktop sends to the cloud through its backend', 
 
     clientMocks.apiRequest.mockResolvedValue(new Response(null, { headers: { 'content-length': '1024' } }));
     await expect(localFileSize('data/reads.fastq')).resolves.toBe(1024);
+  });
+});
+
+describe('a cloud file the desktop saves through its backend', () => {
+  it('says so, in the language of the editor, when the file came without a link', async () => {
+    vi.clearAllMocks();
+    i18n.addResourceBundle('es', 'translation', es);
+    await i18n.changeLanguage('es');
+    try {
+      await startCloudDownload({ key: KEY, name: 'reads.fastq', size: 944, updatedAt: '' });
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+    expect(clientMocks.apiPost).not.toHaveBeenCalled();
+    expect(transferMocks.updateTransfer).toHaveBeenLastCalledWith('transfer-1', {
+      status: 'error', error: 'No hay un enlace de descarga disponible para este archivo.',
+    });
   });
 });

@@ -78,5 +78,13 @@ export default addSurfaceStrings({
     openPreviewTitle: 'Open in new window',
     openSavedWorkflow: 'Open workflow',
     resizeTitle: 'Drag to resize',
+    actions: {
+      cloudRunAwaitingProgress: 'Cloud run accepted. Waiting for the first worker progress update; startup can take several minutes.',
+      cloudRunAwaitingProgressWait: 'Waiting for the first cloud worker progress update… ({{elapsed}} elapsed)',
+      cloudOutputsUnverified: 'Run completed, but output verification is not available yet. Refresh the cloud files view to retry.',
+      cloudRunStreaming: 'Cloud runner is up — streaming live progress.',
+      cloudStartupDelayed: 'Cloud startup has exceeded 10 minutes without a worker progress update. Last confirmed status: Queued. We are still checking; avoid starting a duplicate run.',
+      cloudStatusRecovered: 'Cloud status updates have resumed. Latest server status: {{status}}.',
+    },
   },
 });

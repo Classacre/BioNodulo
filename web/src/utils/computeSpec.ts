@@ -1,139 +1,98 @@
-// Client-side mirror of the cloud compute pricing model (kept in lockstep with
-// bionodulo-website apps/web/lib/resource-profiles.ts). Used by the editor's
-// Compute panel to show slider bounds, a live credit/hr quote, and a
-// workflow-derived size recommendation without a round-trip. The server
-// re-validates + re-prices on submit, so this is purely for UX — never trusted
-// for billing.
+// What a cloud run's machine costs and how large it may be, for the editor's
+// Compute panel: slider bounds, a live credits/hour quote and a size
+// recommended for the workflow. The website prices and checks every run again
+// when it is submitted. Its rates and limits come with its answer to POST
+// /api/billing/estimate (features/cloudRuns/computeRates.ts).
 
-import type { RunCompute } from '@bionodulo/contract';
-
-export type ResourceProfile =
-  | 'micro' | 'small' | 'medium' | 'large' | 'gpu' | 'xlarge' | 'extreme';
-
-// Published customer sell-rates (credits/second). 1 credit = $0.01. Mirror of
-// the server's VCPU_CREDIT_RATE / RAM_GB_CREDIT_RATE.
-// Repriced 2026-08-01. Mirror of the server's rates in
-// bionodulo-website apps/web/lib/resource-profiles.ts -- the server re-prices on
-// submit, so these exist only to quote the same number in the Compute panel.
-export const VCPU_CREDIT_RATE = 0.00127;
-export const RAM_GB_CREDIT_RATE = 0.000195;
-export const MIN_GB_PER_VCPU = 4;
+import type { ComputeCaps, ComputeRates, RunCompute } from '@bionodulo/contract';
 
 /**
- * Per-A10-GPU sell-rate (credits/second), mirror of the server's
- * GPU_A10_CREDIT_PER_SECOND. The GPU base is priced from OCI's A10 (its
- * primary accelerator), not the old AWS T4 pin; the user's chosen vCPU/RAM is
- * billed on top via the regular formula.
+ * The website's rates (credits per second; 1 credit = $0.01) and GPU limits as
+ * they were when this editor was built: for when it cannot be asked.
  */
-export const GPU_A10_CREDIT_PER_SECOND = 0.025;
+export const OFFLINE_RATES: ComputeRates = {
+  creditPerVcpuSecond: 0.00127,
+  creditPerGbSecond: 0.000195,
+  gpu: { creditPerSecondPerGpu: 0.025, minVcpu: 4, maxVcpu: 64, minRamGb: 16, maxRamGb: 256, maxGpuCount: 4 },
+};
+export const MIN_GB_PER_VCPU = 4;
 
-/** GPU worker sizing bounds + count bounds (mirror of the server). */
-export const GPU_MIN_VCPU = 4;
-export const GPU_MAX_VCPU = 64;
-export const GPU_MIN_RAM_GB = 16;
-export const GPU_MAX_RAM_GB = 256;
-export const GPU_MIN_COUNT = 1;
-export const GPU_MAX_COUNT = 4;
+/** The size of a GPU worker nobody resized: a request without a size gets it. */
 export const GPU_BASE_VCPU = 4;
 export const GPU_BASE_RAM_GB = 16;
 
-/** Credits/second for a GPU worker: A10 base per GPU + the CPU/RAM formula. */
-export function gpuComputeRate(vcpu: number, ramGb: number, gpuCount = 1): number {
-  const gpus = Math.max(GPU_MIN_COUNT, Math.min(GPU_MAX_COUNT, Math.round(gpuCount)));
-  return gpus * GPU_A10_CREDIT_PER_SECOND + customComputeRate(vcpu, ramGb);
+const within = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
+
+/** Credits/second for a GPU worker: the accelerators plus the machine around them. */
+export function gpuComputeRate(vcpu: number, ramGb: number, gpuCount = 1, rates = OFFLINE_RATES): number {
+  return within(gpuCount, 1, rates.gpu.maxGpuCount) * rates.gpu.creditPerSecondPerGpu + customComputeRate(vcpu, ramGb, rates);
 }
 
 /** Credits/second for an arbitrary spec (max of CPU- and RAM-derived). */
-export function customComputeRate(vcpu: number, ramGb: number): number {
+export function customComputeRate(vcpu: number, ramGb: number, rates = OFFLINE_RATES): number {
   return Math.max(
-    Math.max(0, vcpu) * VCPU_CREDIT_RATE,
-    Math.max(0, ramGb) * RAM_GB_CREDIT_RATE,
+    Math.max(0, vcpu) * rates.creditPerVcpuSecond,
+    Math.max(0, ramGb) * rates.creditPerGbSecond,
   );
 }
 
-/**
- * A run's compute size. The editor emits a custom {vcpu, ramGb} for CPU-only
- * sizes and a GPU spec (dims + A10 count) for GPU workers; the `profile`
- * variant is retained only for backward-compat deserialization of old
- * localStorage values — the UI no longer offers named presets.
- */
+/** A run's compute size: a CPU machine, or a GPU worker with its A10 count. */
 export type ComputeSpec =
-  | { kind: 'profile'; profile: ResourceProfile }
   | { kind: 'gpu'; vcpu: number; ramGb: number; gpuCount?: number }
   | { kind: 'custom'; vcpu: number; ramGb: number };
 
-/** True when the spec runs on the GPU worker (A10, auto-matched instance). */
-export function isGpuSpec(spec: ComputeSpec): boolean {
-  return spec.kind === 'gpu' || (spec.kind === 'profile' && spec.profile === 'gpu');
+/** vCPU and GB RAM the website runs each retired preset name as. */
+const RETIRED_PRESETS = new Map<unknown, readonly [number, number]>([
+  ['micro', [1, 4]], ['small', [2, 16]], ['medium', [8, 64]], ['large', [16, 128]], ['xlarge', [32, 256]], ['extreme', [64, 1024]],
+]);
+
+/** The size an earlier session stored, or null when it is none; an older editor stored a preset by its name. */
+export function storedComputeSpec(value: unknown): ComputeSpec | null {
+  const stored = value as Partial<Record<'kind' | 'profile' | 'vcpu' | 'ramGb', unknown>> | null;
+  if (stored?.kind === 'custom' || stored?.kind === 'gpu') {
+    return Number.isFinite(stored.vcpu) && Number.isFinite(stored.ramGb) ? stored as ComputeSpec : null;
+  }
+  if (stored?.kind !== 'profile') return null;
+  if (stored.profile === 'gpu') return { kind: 'gpu', vcpu: GPU_BASE_VCPU, ramGb: GPU_BASE_RAM_GB };
+  const size = RETIRED_PRESETS.get(stored.profile);
+  return size ? { kind: 'custom', vcpu: size[0], ramGb: size[1] } : null;
 }
 
 /** GPU count of a spec (0 for CPU-only). */
-export function specGpuCount(spec: ComputeSpec): number {
-  if (spec.kind === 'gpu') {
-    return Math.max(GPU_MIN_COUNT, Math.min(GPU_MAX_COUNT, Math.round(spec.gpuCount ?? 1)));
-  }
-  return 0;
-}
-
-/** Coerce any spec into concrete vCPU/RAM (legacy profiles map to a size). */
-export function specDims(spec: ComputeSpec): { vcpu: number; ramGb: number } {
-  if (spec.kind === 'custom' || spec.kind === 'gpu') {
-    return { vcpu: spec.vcpu, ramGb: spec.ramGb };
-  }
-  const map: Record<ResourceProfile, { vcpu: number; ramGb: number }> = {
-    micro: { vcpu: 1, ramGb: 4 },
-    small: { vcpu: 2, ramGb: 16 },
-    medium: { vcpu: 8, ramGb: 64 },
-    large: { vcpu: 16, ramGb: 128 },
-    gpu: { vcpu: GPU_BASE_VCPU, ramGb: GPU_BASE_RAM_GB },
-    xlarge: { vcpu: 32, ramGb: 256 },
-    extreme: { vcpu: 64, ramGb: 512 },
-  };
-  return map[spec.profile] ?? { vcpu: 2, ramGb: 16 };
+export function specGpuCount(spec: ComputeSpec, rates = OFFLINE_RATES): number {
+  return spec.kind === 'gpu' ? within(spec.gpuCount ?? 1, 1, rates.gpu.maxGpuCount) : 0;
 }
 
 /** Clamp a GPU selection into the server's GPU bounds. */
 export function clampGpuSpec(
   vcpu: number,
   ramGb: number,
-  gpuCount = GPU_MIN_COUNT,
+  gpuCount = 1,
+  { gpu } = OFFLINE_RATES,
 ): { vcpu: number; ramGb: number; gpuCount: number } {
   return {
-    vcpu: Math.min(GPU_MAX_VCPU, Math.max(GPU_MIN_VCPU, Math.round(vcpu))),
-    ramGb: Math.min(GPU_MAX_RAM_GB, Math.max(GPU_MIN_RAM_GB, Math.round(ramGb))),
-    gpuCount: Math.min(GPU_MAX_COUNT, Math.max(GPU_MIN_COUNT, Math.round(gpuCount))),
+    vcpu: within(vcpu, gpu.minVcpu, gpu.maxVcpu),
+    ramGb: within(ramGb, gpu.minRamGb, gpu.maxRamGb),
+    gpuCount: within(gpuCount, 1, gpu.maxGpuCount),
   };
 }
 
-export function specCreditPerSecond(spec: ComputeSpec): number {
-  // GPU workers are priced by accelerator + the CPU/RAM formula.
-  if (isGpuSpec(spec)) {
-    const { vcpu, ramGb } = specDims(spec);
-    return gpuComputeRate(vcpu, ramGb, specGpuCount(spec));
-  }
-  const dims = specDims(spec);
-  return customComputeRate(dims.vcpu, dims.ramGb);
+export function specCreditsPerHour(spec: ComputeSpec, rates = OFFLINE_RATES): number {
+  const { vcpu, ramGb } = spec;
+  return Math.round((spec.kind === 'gpu'
+    ? gpuComputeRate(vcpu, ramGb, spec.gpuCount, rates)
+    : customComputeRate(vcpu, ramGb, rates)) * 3600);
 }
 
-export function specCreditsPerHour(spec: ComputeSpec): number {
-  return Math.round(specCreditPerSecond(spec) * 3600);
+export function specLabel(spec: ComputeSpec, rates = OFFLINE_RATES): string {
+  const size = `${spec.vcpu} vCPU / ${spec.ramGb} GB`;
+  if (spec.kind !== 'gpu') return size;
+  const gpus = specGpuCount(spec, rates);
+  return `${size} · ${gpus > 1 ? `A10 ×${gpus}` : 'A10'} (auto-matched)`;
 }
 
-export function specLabel(spec: ComputeSpec): string {
-  const { vcpu, ramGb } = specDims(spec);
-  if (isGpuSpec(spec)) {
-    const gpus = specGpuCount(spec);
-    return `${vcpu} vCPU / ${ramGb} GB · ${gpus > 1 ? `A10 ×${gpus}` : 'A10'} (auto-matched)`;
-  }
-  return `${vcpu} vCPU / ${ramGb} GB`;
-}
-
-export interface ComputeCaps {
-  maxRamGb: number;
-  maxVcpu: number;
-  /** Free is capped; everyone can pick custom (no locked-preset tier anymore). */
-  allowsCustom: boolean;
-}
+/** The largest machine a plan may ask for. */
+export type PlanCaps = Omit<ComputeCaps, 'allowedProfiles'>;
 
 /**
  * Per-plan max RAM (GB), mirroring the server. 0 = unlimited (paid plans let the
@@ -148,7 +107,7 @@ export const PLAN_MAX_RAM_GB: Record<string, number> = {
 };
 
 /** Per-plan caps (mirror of the server computeCapsForPlan). */
-export function computeCapsForPlan(plan: string | null, maxRamGb: number): ComputeCaps {
+export function computeCapsForPlan(plan: string | null, maxRamGb: number): PlanCaps {
   if (!plan || plan === 'free') {
     return { maxRamGb: 16, maxVcpu: 4, allowsCustom: true };
   }
@@ -161,12 +120,12 @@ export function computeCapsForPlan(plan: string | null, maxRamGb: number): Compu
 }
 
 /** Caps for a plan name, looking up its RAM limit from PLAN_MAX_RAM_GB. */
-export function capsForPlanName(plan: string | null): ComputeCaps {
+export function capsForPlanName(plan: string | null): PlanCaps {
   return computeCapsForPlan(plan, PLAN_MAX_RAM_GB[plan ?? 'free'] ?? 16);
 }
 
 /** Whether a size is within a plan's caps. */
-export function sizeAllowed(caps: ComputeCaps, vcpu: number, ramGb: number): boolean {
+export function sizeAllowed(caps: PlanCaps, vcpu: number, ramGb: number): boolean {
   return vcpu <= caps.maxVcpu && ramGb <= caps.maxRamGb;
 }
 
@@ -174,26 +133,19 @@ export function sizeAllowed(caps: ComputeCaps, vcpu: number, ramGb: number): boo
  * Serialize a ComputeSpec into the /api/runs request shape. CPU sizes go as a
  * custom {vcpu, ramGb}; GPU workers go as `resourceProfile: 'gpu'` (the
  * accelerator cannot be expressed as CPU/RAM) with gpuCount and the worker's
- * customVcpu/customMemoryGb when it differs from the base. Legacy CPU profile
- * specs still map to their custom dims for backward compatibility.
+ * customVcpu/customMemoryGb when it differs from the base.
  */
-export function specToRunBody(spec: ComputeSpec): RunCompute {
-  if (spec.kind === 'gpu') {
-    const { vcpu, ramGb, gpuCount } = clampGpuSpec(spec.vcpu, spec.ramGb, spec.gpuCount ?? 1);
-    const body: RunCompute = { resourceProfile: 'gpu' };
-    // The GPU BASE dims need no override; anything else sizes the worker.
-    if (vcpu !== GPU_BASE_VCPU || ramGb !== GPU_BASE_RAM_GB) {
-      body.customVcpu = vcpu;
-      body.customMemoryGb = ramGb;
-    }
-    if (gpuCount > GPU_MIN_COUNT) body.gpuCount = gpuCount;
-    return body;
+export function specToRunBody(spec: ComputeSpec, rates = OFFLINE_RATES): RunCompute {
+  if (spec.kind === 'custom') return { compute: { vcpu: spec.vcpu, ramGb: spec.ramGb } };
+  const { vcpu, ramGb, gpuCount } = clampGpuSpec(spec.vcpu, spec.ramGb, spec.gpuCount, rates);
+  const body: RunCompute = { resourceProfile: 'gpu' };
+  // The GPU BASE dims need no override; anything else sizes the worker.
+  if (vcpu !== GPU_BASE_VCPU || ramGb !== GPU_BASE_RAM_GB) {
+    body.customVcpu = vcpu;
+    body.customMemoryGb = ramGb;
   }
-  if (spec.kind === 'profile' && spec.profile === 'gpu') {
-    return { resourceProfile: 'gpu' };
-  }
-  const { vcpu, ramGb } = specDims(spec);
-  return { compute: { vcpu, ramGb } };
+  if (gpuCount > 1) body.gpuCount = gpuCount;
+  return body;
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +247,7 @@ export function recommendComputeSpec(
   nodes: RecommenderNode[],
   edges: RecommenderEdge[],
   objectInfo: Record<string, RecommenderMeta | undefined>,
+  { gpu } = OFFLINE_RATES,
 ): RecommendedSpec {
   if (nodes.length === 0) {
     return { vcpu: 2, ramGb: 8, gpuCount: 0, basis: 'empty workflow' };
@@ -342,11 +295,10 @@ export function recommendComputeSpec(
   peak = Math.max(peak, 2);
 
   if (gpuCount > 0) {
-    const vcpu = Math.max(GPU_MIN_VCPU, Math.min(GPU_MAX_VCPU, peak));
-    const ramGb = Math.max(GPU_MIN_RAM_GB, vcpu * MIN_GB_PER_VCPU);
+    const vcpu = within(peak, gpu.minVcpu, gpu.maxVcpu);
     return {
       vcpu,
-      ramGb: Math.min(GPU_MAX_RAM_GB, ramGb),
+      ramGb: within(vcpu * MIN_GB_PER_VCPU, gpu.minRamGb, gpu.maxRamGb),
       gpuCount,
       basis: `GPU node in graph · busiest stage ${peak} threads`,
     };
@@ -371,17 +323,11 @@ export function computeAutoNote(rec: RecommendedSpec): string {
 /** Clamp a recommendation into a plan's caps (and GPU bounds when GPU). */
 export function specFromRecommendation(
   rec: RecommendedSpec,
-  caps: ComputeCaps,
+  caps: Pick<PlanCaps, 'maxVcpu' | 'maxRamGb'>,
+  rates = OFFLINE_RATES,
 ): ComputeSpec {
   if (rec.gpuCount > 0) {
-    const gpuMaxVcpu = Math.min(GPU_MAX_VCPU, caps.maxVcpu);
-    const gpuMaxRam = Math.min(GPU_MAX_RAM_GB, caps.maxRamGb);
-    const clamped = clampGpuSpec(
-      Math.min(gpuMaxVcpu, rec.vcpu),
-      Math.min(gpuMaxRam, rec.ramGb),
-      1,
-    );
-    return { kind: 'gpu', ...clamped };
+    return { kind: 'gpu', ...clampGpuSpec(Math.min(caps.maxVcpu, rec.vcpu), Math.min(caps.maxRamGb, rec.ramGb), 1, rates) };
   }
   const vcpu = Math.min(caps.maxVcpu, Math.max(1, rec.vcpu));
   const ramGb = Math.min(caps.maxRamGb, Math.max(vcpu * MIN_GB_PER_VCPU, rec.ramGb));

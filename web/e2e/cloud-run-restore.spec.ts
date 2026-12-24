@@ -141,6 +141,46 @@ test('legacy cloud progress uses observed IDs without loading the current saved 
   expect(savedGraphFetches).toBe(0);
 });
 
+test('a run whose worker reports its steps is followed by its event log, never by its log text', async ({ editorHost, page }) => {
+  editorHost.beforeLoad(target => target.clock.install());
+  const asked: string[] = [];
+  const events: Array<{ seq: number; type: string; payload: unknown; createdAt: string }> = [];
+  const post = (type: string, payload: unknown) => events.push({ seq: events.length + 1, type, payload, createdAt: new Date().toISOString() });
+  let ended = false;
+  post('node_start', { node_id: 'run-second', node_type: 'input_file', progress: '1/1', scope: 'outer' });
+  editorHost.api({
+    ...signedIn,
+    '/runs': { success: true, data: [{
+      id: 'step-run', workflowId: focused.id, workflowName: 'Focused workflow', status: 'running', mine: true,
+      createdAt: '2026-10-14T00:00:00Z', startedAt: null, completedAt: null, durationMs: null, creditsUsed: null,
+    }] },
+    '/runs/step-run/events': (request: Request) => {
+      const { search, searchParams } = new URL(request.url());
+      asked.push(search);
+      const following = events.filter(event => event.seq > Number(searchParams.get('after_seq')));
+      return { success: true, data: { events: following, nextAfterSeq: events.length, truncated: false } };
+    },
+    '/runs/step-run': (request: Request) => {
+      asked.push(new URL(request.url()).search);
+      return { id: 'step-run', workflowId: focused.id, status: ended ? 'failed' : 'running', logsLength: 5_000_000,
+        workflowContext: { schemaVersion: 1, workflowName: 'Focused workflow', executionNodeIds: ['run-second'] },
+        errorMessage: ended ? 'no such file' : null, creditsUsed: null, durationMs: null, completedAt: null };
+    },
+  });
+  await editorHost.open();
+  // The open tab's run is this person's, so its Run button starts as Stop.
+  await expect(page.locator('button.run-split-main')).toHaveText('Stop', { timeout: 20_000 });
+  await expect.poll(() => asked).toEqual(['?after_seq=0&limit=500', '?logs=none', '?after_seq=1&limit=500']);
+
+  post('node_error', { node_id: 'run-second', error: 'no such file', scope: 'outer' });
+  ended = true;
+  asked.length = 0;
+  await page.clock.fastForward(10_001);
+  await expect(page.locator('.island-peek-title')).toContainText('failed: no such file');
+  await expect(page.locator('button.run-split-main')).toHaveText('Run');
+  expect(asked).toEqual(['?logs=none', '?after_seq=1&limit=500']);
+});
+
 test('does not request team run summaries before a signed-in team identity exists', async ({ editorHost, page }) => {
   editorHost.beforeLoad(target => target.addInitScript(() => {
     const log = [{ run_id: 'previous-team-run', node_id: 'old-node', level: 'info',

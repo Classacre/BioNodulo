@@ -10,6 +10,7 @@ import type * as Y from 'yjs';
 import { apiGet } from '../api/client';
 import { isTunnelGuest, useEditorIdentity } from '../auth/identity';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
+import { toast } from '../components/ui';
 import { foreignContent, noteForeignContent } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
 import { useCollabPolling } from '../hooks/collab/useCollabPolling';
@@ -33,10 +34,10 @@ import { RoomDocs } from './roomDocs';
 import { askRoomQuestion } from './roomQuestions';
 import { isBlank, RoomSync, rowBase, workflowOfSaveKey, type RoomHost } from './roomSync';
 import { openCopyTab, openRoomTab, type TabShell } from './roomTab';
-import { useCollabSession } from './session/useCollabSession';
-import type { SessionShell } from './session/transports';
+import { noteRoomRole, useCollabSession } from './session/useCollabSession';
+import { askRoomRole, type SessionShell } from './session/transports';
 import type { LivePresenceUser } from './types';
-import { useCollab } from './useCollab';
+import { useCollab, type AskRole } from './useCollab';
 import { docContentId, readRoomStamp, roomContentId, workflowToDoc, writeRoomStamp } from './yjsDoc';
 import '../features/workflow/roomSteps';
 import '../i18n/locales/en-surfaces/collab';
@@ -56,8 +57,8 @@ export interface CollabLayerProps {
    * person's. `change` is applied to the tab as it is when it lands.
    */
   applyRemoteTab: (workflowId: string, change: (tab: Workflow) => Partial<Workflow>) => void;
-  /** Adds a blank tab after the last one and shows it. */
-  addTab: () => void;
+  /** Adds a blank tab after the last one, and shows it unless told not to. */
+  addTab: TabShell['addTab'];
   showTab: (index: number) => void;
   openCloudWorkflow: (id: string) => Promise<boolean>;
   /** Tells the save queue which workflow a live room of several people is writing (null: none). */
@@ -70,6 +71,30 @@ export interface CollabLayerProps {
 
 /** The roles that may change a room. */
 const WRITE_ROLES = new Set(['owner', 'editor']);
+
+/** The room this person joined as a guest, as the session holds it now, also where it is not drawn yet. */
+const joinedRoom = () => getDefaultStore().get(collabSessionAtom).joined;
+
+/**
+ * Asks the backend at a new connection which role this person has in the room
+ * they joined, keeps the session's word on it current, and tells the person
+ * when they may no longer edit, or may again. Nothing is asked for a cloud
+ * room, whose token says it, nor for a room of one's own.
+ */
+const askRole: AskRole = (workflowId, stillOpen) => {
+  if (COLLAB_TRANSPORT === 'cloud' || joinedRoom()?.workflowId !== workflowId) return null;
+  return askRoomRole(workflowId, getDefaultStore().get(collabSessionAtom).host).then(role => {
+    const before = joinedRoom();
+    // An answer that comes after its connection closed may be older than the one of the next.
+    if (!stillOpen() || before?.workflowId !== workflowId) return null;
+    noteRoomRole(workflowId, role);
+    const could = WRITE_ROLES.has(before.role);
+    const canWrite = WRITE_ROLES.has(role);
+    if (could && !canWrite) toast.info(i18n.t('collab.nowViewerTitle'), { message: i18n.t('collab.nowViewerMessage') });
+    if (!could && canWrite) toast.info(i18n.t('collab.nowEditorTitle'));
+    return { canWrite, lowered: could && !canWrite };
+  });
+};
 
 function CollabLayer({
   workflowId, workflowName, openWorkflowIds, getTabs, updateTab, applyRemoteTab, addTab, showTab,
@@ -170,7 +195,7 @@ function CollabLayer({
   ) ? workflowId : null;
   const {
     room, localSessionId, connected, connecting, synced, offline, error, reconnectAttempt, endedByHost,
-  } = useCollab(roomId, identity, docs, person);
+  } = useCollab(roomId, identity, docs, person, askRole);
   // The host ended the session: this person's goes too, and the workflow stays in its tab.
   useEffect(() => {
     if (endedByHost) requestCollab({ type: 'leave', endedByHost: true });
@@ -200,6 +225,11 @@ function CollabLayer({
       if (COLLAB_TRANSPORT === 'cloud') return guestOf() ? 'cloudGuest' : 'cloudMember';
       return who.current.session.joined?.workflowId === id || isTunnelGuest() ? 'localGuest' : 'localHost';
     };
+    const canWrite = () => {
+      if (COLLAB_TRANSPORT === 'cloud') return guestOf()?.role !== 'viewer';
+      const joined = joinedRoom();
+      return joined?.workflowId === id ? WRITE_ROLES.has(joined.role) : true;
+    };
     return {
       getWorkflow: () => tabOf(id),
       openedWith: () => {
@@ -210,11 +240,7 @@ function CollabLayer({
       applyRemote: change => shellRef.current.applyRemoteTab(id, change),
       onRemoteFill: () => shellRef.current.frameWorkflow(id),
       role,
-      canWrite: () => {
-        const joined = who.current.session.joined;
-        if (COLLAB_TRANSPORT === 'cloud') return guestOf()?.role !== 'viewer';
-        return joined?.workflowId === id ? WRITE_ROLES.has(joined.role) : true;
-      },
+      canWrite,
       countOthers: () => {
         // The cloud room sends who is in it before its content. The app's
         // backend sends a newcomer nobody until they move, so it is asked.
@@ -230,7 +256,8 @@ function CollabLayer({
       },
       savedBase: () => rowBase(workflowDocuments, id, tabOf(id)),
       matched: () => docs.matchedContent(id),
-      noteMatched: content => docs.noteMatched(id, content),
+      leftUnconfirmed: () => docs.leftUnconfirmed(id),
+      noteMatched: (content, confirmed) => docs.noteMatched(id, content, confirmed),
       beforeReplace: () => workflowDocuments.contentReplaced(id, tabOf(id) ?? undefined),
       ask: askRoomQuestion,
       onUnanswered: waiting => {
@@ -249,6 +276,8 @@ function CollabLayer({
         if (of === 'mine') foreignContent.copy(id, copy.id);
         else noteForeignContent(null, copy);
         openCopyTab(shellRef.current, copy);
+        // A viewer was not asked, so they are told.
+        if (of === 'mine' && !canWrite()) toast.info(i18n.t('collab.viewerCopyKept'), { message: copy.name });
       },
       onBound: () => {
         stampRef.current(id, 'bound');
@@ -326,14 +355,10 @@ function CollabLayer({
     const entry = docs.entry(room.workflowId, () => room.doc);
     if (entry.doc !== room.doc || entry.sync) return;
     const host = hostOf(room.workflowId);
-    // The room's server refuses what a viewer writes and answers their state
-    // requests all the same. Read now: once the session has ended, canWrite no
-    // longer knows who was a viewer.
-    const mayWrite = host.canWrite();
     const { delivery } = entry;
-    entry.sync = new RoomSync(room.doc, room.workflowId, {
-      ...host, delivered: () => (mayWrite ? delivery.settled : delivery.untouched),
-    });
+    // Until a connection says otherwise.
+    if (!host.canWrite()) delivery.accepted = false;
+    entry.sync = new RoomSync(room.doc, room.workflowId, { ...host, delivered: () => delivery.settled });
     entry.sync.start(syncedRef.current);
   }, [docs, hostOf, room]);
   useEffect(() => {
@@ -388,7 +413,7 @@ function CollabLayer({
       // The session says who this person joined it as. An invitation is known
       // beyond the session it opened, and speaks of its own workflow only.
       viewerOfSession: () => {
-        const { joined } = who.current.session;
+        const joined = joinedRoom();
         return !hostOf(roomId).canWrite() || Boolean(joined && !WRITE_ROLES.has(joined.role));
       },
       othersPresent: () => getRoster().length > 0,
