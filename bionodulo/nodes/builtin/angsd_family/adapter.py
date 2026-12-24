@@ -28,7 +28,7 @@ class ANGSDNode(CommandNode):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("internal_counts",)
     REQUIRED_EXECUTABLES = ["angsd", "samtools"]
-    DOCUMENTATION_URL = "http://www.popgen.dk/angsd/index.php/ANGSD"
+    DOCUMENTATION_URL = "https://github.com/ANGSD/angsd"
     CITATION_DOIS = ANGSD_CITATION_DOIS
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in ANGSD_CITATION_DOIS]
     CITATION_TEXT = ANGSD_CITATION_TEXT
@@ -99,6 +99,11 @@ class ANGSDNode(CommandNode):
         bam_indices = cls._bam_indices(inputs)
         if bam_indices and len(bam_indices) != len(input_bams):
             return "bam_indices must be empty or match input_bams length"
+        if len(input_bams) > 1:
+            return (
+                f"input_bams holds {len(input_bams)} BAM files, but ANGSD internal counts (-iCounts) works on "
+                "a single sample; give one BAM file"
+            )
         for name, default, minimum in (
             ("min_mapq", 20, 0),
             ("min_q", 20, 0),
@@ -119,7 +124,7 @@ class ANGSDNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_bams": ("BAM", {"multiple": True, "description": "Coordinate-sorted BAM files"}),
+                "input_bams": ("BAM", {"multiple": True, "description": "One coordinate-sorted BAM file (ANGSD internal counts accept a single sample)"}),
                 "region": (
                     "STRING",
                     {

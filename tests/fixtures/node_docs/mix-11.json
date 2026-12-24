@@ -84,5 +84,19 @@
     "has": [
       "cp target_file_fixed.fasta hybpiper.ctl fix_targetfile_report.tsv"
     ]
+  },
+  {
+    "finding": "N1201",
+    "node": "angsd",
+    "why": "ANGSD stops with 'iCounts only for single chromosomes and single samples' when -iCounts is used with more than one BAM, and it exits without an error code, so the run only failed later on the missing output.",
+    "source": "https://github.com/ANGSD/angsd/blob/0.940/abcCounts.cpp",
+    "inputs": {
+      "input_bams": [
+        "{tmp}/a.bam",
+        "{tmp}/b.bam"
+      ],
+      "region": "chr1"
+    },
+    "refuses": "single sample"
   }
 ]
