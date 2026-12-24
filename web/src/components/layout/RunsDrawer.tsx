@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 import type { RunOutput, RunOutputs } from '@bionodulo/contract';
 import type { RunRecord, ObjectInfo } from '../../types';
 import { openModal } from '../../features/modals/modalRegistry';
-import { useOlderRuns } from '../../features/runs/olderRuns';
+import { useOlderRuns } from '../../features/runs/useOlderRuns';
 import { loadRunDetail, openRunIdAtom, revealRunAtom } from '../../features/runs/runDetail';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';

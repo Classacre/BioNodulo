@@ -13,7 +13,7 @@ import { browserStorageScopeAtom } from '../../state/ownership';
 import type { ObjectInfo, Workflow } from '../../types';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { locateNode } from '../issues/locateNode';
-import { useOlderRuns } from '../runs/olderRuns';
+import { useOlderRuns } from '../runs/useOlderRuns';
 import { closeModal, MODALS, type ModalArgs, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
 import { useRestoreVersion } from './useRestoreVersion';

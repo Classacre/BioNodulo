@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { logIndexAtom, logSeqAtom, storedLogRunsAtom } from '../../state/logs';
 import { useRuns } from '../../state/runs';
-import { useOlderRuns } from '../../features/runs/olderRuns';
+import { useOlderRuns } from '../../features/runs/useOlderRuns';
 import { consoleFocusAtom, useRunDetail } from '../../features/runs/runDetail';
 import { ensureRunLog, loadRunLog, storedLogStatesAtom } from '../../features/runs/runLogs';
 import type { ObjectInfo } from '../../types';

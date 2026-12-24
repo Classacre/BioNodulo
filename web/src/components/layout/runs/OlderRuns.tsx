@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
-import {
-  hasOlderRuns, isFinishedLocalRun, readOlderRuns, readRunById, useOlderRuns,
-} from '../../../features/runs/olderRuns';
+import { hasOlderRuns, isFinishedLocalRun, readOlderRuns, readRunById } from '../../../features/runs/olderRuns';
 import type { RevealRunRequest } from '../../../features/runs/runDetail';
+import { useOlderRuns } from '../../../features/runs/useOlderRuns';
 import { logError } from '../../../state/logging';
 import { toast } from '../../../state/notifications';
 import { useRuns } from '../../../state/runs';

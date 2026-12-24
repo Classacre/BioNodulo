@@ -3,14 +3,13 @@
 // the editor lists from the start are those that finished last, so the runs
 // listed are not the first rows of the store: a page is asked for by how many
 // of the rows read so far are still there, and what is listed already is left
-// out of it. Loaded with the surfaces that list these runs, not at the start.
+// out of it. Loaded with the Runs panel, not at the start.
 
-import { useMemo } from 'react';
-import { getDefaultStore, useAtomValue } from 'jotai';
+import { getDefaultStore } from 'jotai';
 import { ApiError, apiGet } from '../../api/client';
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
-import { getRuns, isActiveRun, olderRunsAtom, useRuns } from '../../state/runs';
+import { getRuns, isActiveRun, olderRunsAtom } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { runRecordsFromQueueAndHistory } from './runActions';
 
@@ -145,14 +144,4 @@ export async function readRunById(runId: string): Promise<'shown' | 'gone' | 'fa
     logError('runs.older.readOne', err);
     return 'failed';
   }
-}
-
-/** The older runs read so far, without those the run list has as well. */
-export function useOlderRuns(): RunRecord[] {
-  const runs = useRuns();
-  const older = useAtomValue(olderRunsAtom);
-  return useMemo(() => {
-    const listed = new Set(runs.map(run => run.run_id));
-    return older.some(run => listed.has(run.run_id)) ? older.filter(run => !listed.has(run.run_id)) : older;
-  }, [runs, older]);
 }
