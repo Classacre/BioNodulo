@@ -91,7 +91,8 @@ class BWAMem2Node(BwaMem2CommandNode):
     def _reads(cls, inputs: dict[str, Any]) -> list[str]:
         mode = str(inputs.get("fastq_input_selector", "paired") or "paired")
         if mode == "paired":
-            return path_list([inputs.get("fastq_input1"), inputs.get("fastq_input2")])
+            # Each side on its own: Input FASTQ hands a list on even for one file.
+            return [*path_list(inputs.get("fastq_input1")), *path_list(inputs.get("fastq_input2"))]
         if mode == "paired_collection":
             return path_list(inputs.get("fastq_input1"), mapping_keys=("forward", "reverse"))
         return path_list(inputs.get("fastq_input1"))
@@ -128,6 +129,14 @@ class BWAMem2Node(BwaMem2CommandNode):
         mode = str(inputs.get("fastq_input_selector", "paired") or "paired")
         if mode not in cls.INPUT_MODES:
             return f"fastq_input_selector must be one of: {', '.join(cls.INPUT_MODES)}"
+        if mode == "paired":
+            for name in ("fastq_input1", "fastq_input2"):
+                given = path_list(inputs.get(name))
+                if len(given) > 1:
+                    return (
+                        f"{name} holds {len(given)} read files, and paired mode aligns one pair: "
+                        "give one file on each side, or use paired_collection"
+                    )
         reads = cls._reads(inputs)
         expected = 2 if mode in {"paired", "paired_collection"} else 1
         if len(reads) != expected:
