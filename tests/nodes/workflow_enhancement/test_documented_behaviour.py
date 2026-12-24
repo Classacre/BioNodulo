@@ -1,0 +1,831 @@
+"""The workflow control nodes do what their descriptions and the documents behind them say."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import smtplib
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from bionodulo.execution.executor import WorkflowExecutor
+from bionodulo.nodes.artifact_semantics import ArtifactValidationError, validate_artifact_semantics
+from bionodulo.workflow.trigger_runner import WorkflowTriggerRunner
+from tests.support.builtin_registry import builtin_node_class
+
+
+def _context(tmp_path: Path, node_id: str = "node", run_id: str = "run-1", **extra: Any) -> SimpleNamespace:
+    node_dir = tmp_path / "runs" / run_id / node_id
+    node_dir.mkdir(parents=True, exist_ok=True)
+    logs: list[tuple[str, str]] = []
+    values: dict[str, Any] = {
+        "run_id": run_id,
+        "node_id": node_id,
+        "node_dir": node_dir,
+        "workspace_dir": tmp_path,
+        "run_metadata": {},
+        "scope_tags": {},
+        "emit": lambda event, payload: None,
+        "log": lambda level, message: logs.append((level, message)),
+        "logs": logs,
+    }
+    return SimpleNamespace(**{**values, **extra})
+
+
+async def _run(node_id: str, **inputs: Any) -> Any:
+    return await builtin_node_class(node_id)().run(**inputs)
+
+
+def _description(node_id: str, name: str) -> str:
+    sections = builtin_node_class(node_id).INPUT_TYPES()
+    spec = {**sections.get("required", {}), **sections.get("optional", {})}[name]
+    return str(spec[1].get("description", ""))
+
+
+@pytest.mark.parametrize(
+    "node_id",
+    ["notification", "provenance", "resource_monitor", "timer", "workflow_trigger"],
+)
+def test_nodes_that_act_or_measure_are_never_replayed_from_the_cache(node_id: str) -> None:
+    assert getattr(builtin_node_class(node_id), "EXECUTOR_CACHE_POLICY", "cacheable") == "always_run"
+
+
+@pytest.mark.parametrize("node_id", ["compare_results", "data_validator", "validate_semantic_artifact"])
+def test_nodes_whose_answer_changed_do_not_replay_old_results(node_id: str) -> None:
+    node_class = builtin_node_class(node_id)
+    assert str(getattr(node_class, "CACHE_VERSION", "")).startswith(f"{node_class.VERSION}-")
+
+
+# --- descriptions say what the node does ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("node_id", "said", "not_said"),
+    [
+        ("batch_submitter", "Nothing is submitted", "Submit array jobs"),
+        ("memoize", "saves no work", "expensive operations"),
+        ("cache_control", "finished without a failed step", "only on cache miss"),
+        ("checkpoint", "as its path", "workflow state snapshot"),
+        ("provenance", "you type in", "including tool versions"),
+        ("notification", "whenever this step is reached", "on error, or always"),
+        ("workflow_trigger", "Nothing starts by itself", "cron-like scheduling"),
+    ],
+)
+def test_description_says_what_the_node_does(node_id: str, said: str, not_said: str) -> None:
+    description = builtin_node_class(node_id).DESCRIPTION
+    assert said in description
+    assert not_said not in description
+
+
+@pytest.mark.parametrize(
+    ("node_id", "name", "said"),
+    [
+        ("batch_submitter", "scheduler", "changes nothing in the files"),
+        ("batch_submitter", "array_size", "changes nothing in the files"),
+        ("batch_submitter", "partition", "changes nothing in the files"),
+        ("batch_submitter", "memory_per_job", "changes nothing in the files"),
+        ("batch_submitter", "walltime", "changes nothing in the files"),
+        ("batch_submitter", "poll_interval_seconds", "Has no effect"),
+        ("batch_submitter", "max_wait_seconds", "Has no effect"),
+        ("cache_control", "cache_scope", "'user' works like 'global'"),
+        ("cache_control", "cache_dir", "not a path"),
+        ("memoize", "cache_dir", "not a path"),
+        ("notification", "trigger", "Does not hold the message back"),
+        ("provenance", "standard", "not a CWLProv research object"),
+        ("provenance", "tool_name", "unknown"),
+        ("sub_workflow", "inputs", "{{name}}"),
+        ("sub_workflow", "workflow_path", "bundled template"),
+        ("workflow_trigger", "target_workflow", "starts nothing"),
+        ("resource_monitor", "max_wait_seconds", "0 checks once"),
+        ("resource_monitor", "check_interval_seconds", "max_wait_seconds"),
+        ("pause_resume", "timeout_seconds", "default_action"),
+        ("compare_results", "comparison_method", "numbers"),
+    ],
+)
+def test_input_description_says_what_the_input_does(node_id: str, name: str, said: str) -> None:
+    assert said in _description(node_id, name)
+
+
+# --- cache control and memoize ------------------------------------------------
+
+
+class _Step:
+    """A step behind the node under test; it fails while ``fail`` is set."""
+
+    NODE_ID = "step"
+    RETURN_NAMES = ("out",)
+    RETURN_TYPES = ("ANY",)
+    EXECUTOR_CACHE_POLICY = "always_run"
+    calls: list[str] = []
+    fail = False
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {"value": ("ANY", {})}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any, value: Any) -> dict[str, Any]:
+        type(self).calls.append(context.run_id)
+        if type(self).fail:
+            raise RuntimeError("the step failed")
+        return {"outputs": {"out": value}}
+
+
+class _Secrets:
+    NODE_ID = "secrets"
+    RETURN_NAMES = ("out",)
+    RETURN_TYPES = ("ANY",)
+    EXECUTOR_CACHE_POLICY = "always_run"
+    seen: list[dict[str, str]] = []
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {}, "hidden": {}}
+
+    async def run(self, context: Any) -> dict[str, Any]:
+        type(self).seen.append(dict(context.api_secrets))
+        return {"outputs": {"out": "x"}}
+
+
+class _Registry:
+    def get(self, node_type: str) -> type | None:
+        if node_type in {"step", "secrets"}:
+            return {"step": _Step, "secrets": _Secrets}[node_type]
+        return builtin_node_class(node_type)
+
+
+def _gate_workflow() -> dict[str, Any]:
+    return {
+        "nodes": [
+            {
+                "id": "gate",
+                "type": "cache_control",
+                "inputs": {
+                    "input": {"value": "S1"},
+                    "cache_key": {"value": "sample-s1"},
+                    "cache_scope": {"value": "global"},
+                },
+                "outputs": {"output": {}, "cache_hit": {}, "cache_info": {}},
+            },
+            {"id": "after", "type": "step", "outputs": {"out": {}}},
+        ],
+        "edges": [{"source_node": "gate", "source_output": "output", "target_node": "after", "target_input": "value"}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_cache_control_runs_the_branch_again_after_it_failed(tmp_path: Path) -> None:
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry())
+    _Step.calls, _Step.fail = [], True
+    first = await executor.execute("first", _gate_workflow())
+    _Step.fail = False
+    second = await executor.execute("second", _gate_workflow())
+    third = await executor.execute("third", _gate_workflow())
+
+    assert first["status"] == "failed"
+    assert second["outputs"]["gate"]["cache_hit"] is False
+    assert third["outputs"]["gate"]["cache_hit"] is True
+    assert _Step.calls == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_cache_control_does_not_count_a_run_to_a_chosen_step(tmp_path: Path) -> None:
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry())
+    _Step.calls, _Step.fail = [], False
+    first = await executor.execute("first", _gate_workflow(), options={"target_nodes": ["gate"]})
+    second = await executor.execute("second", _gate_workflow())
+
+    assert first["status"] == "completed"
+    assert second["outputs"]["gate"]["cache_hit"] is False
+    assert _Step.calls == ["second"]
+
+
+def _finished(tmp_path: Path, run_id: str) -> None:
+    record = tmp_path / "runs" / run_id / "run_metadata.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"status": "completed", "failed_nodes": [], "target_nodes": []}), encoding="utf-8")
+
+
+async def _hit(tmp_path: Path, run_id: str, **inputs: Any) -> bool:
+    result = await _run("cache_control", context=_context(tmp_path, "gate", run_id), **inputs)
+    _finished(tmp_path, run_id)
+    return bool(result["outputs"]["cache_hit"])
+
+
+@pytest.mark.asyncio
+async def test_cache_control_automatic_key_follows_the_contents_of_a_file(tmp_path: Path) -> None:
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("first", encoding="utf-8")
+    inputs = {"input": str(reads), "cache_key": "", "cache_scope": "global"}
+
+    assert await _hit(tmp_path, "run-1", **inputs) is False
+    assert await _hit(tmp_path, "run-2", **inputs) is True
+    reads.write_text("second", encoding="utf-8")
+    assert await _hit(tmp_path, "run-3", **inputs) is False
+
+
+@pytest.mark.asyncio
+async def test_cache_control_run_scope_stays_within_the_run_in_a_named_cache(tmp_path: Path) -> None:
+    inputs = {"input": "S1", "cache_key": "k", "cache_scope": "run", "cache_dir": "project"}
+
+    assert await _hit(tmp_path, "run-1", **inputs) is False
+    assert await _hit(tmp_path, "run-2", **inputs) is False
+
+
+@pytest.mark.asyncio
+async def test_memoize_hash_follows_the_contents_of_a_file(tmp_path: Path) -> None:
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("first", encoding="utf-8")
+    _, first, _ = await _run("memoize", input=str(reads), context=_context(tmp_path))
+    reads.write_text("second", encoding="utf-8")
+    _, second, info = await _run("memoize", input=str(reads), context=_context(tmp_path))
+
+    assert first != second
+    assert json.loads(info)["status"] == "miss"
+
+
+# --- compare results ----------------------------------------------------------
+
+
+def _tree(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+async def _compare(a: Any, b: Any, **inputs: Any) -> tuple[dict[str, Any], bool, str]:
+    report, match, diff_file = await _run("compare_results", result_a=a, result_b=b, **inputs)
+    return json.loads(report), match, diff_file
+
+
+@pytest.mark.asyncio
+async def test_exact_compares_the_contents_of_two_files(tmp_path: Path) -> None:
+    _tree(tmp_path, {"a/r.txt": "same", "b/r.txt": "same", "c/r.txt": "other"})
+
+    _, same, _ = await _compare(str(tmp_path / "a" / "r.txt"), str(tmp_path / "b" / "r.txt"), comparison_method="exact")
+    _, other, _ = await _compare(str(tmp_path / "a" / "r.txt"), str(tmp_path / "c" / "r.txt"), comparison_method="exact")
+
+    assert (same, other) == (True, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["checksum", "exact", "diff", "size"])
+async def test_folders_and_lists_of_files_are_compared_by_content(tmp_path: Path, method: str) -> None:
+    files = {"x.tsv": "1\t2\n", "deep/y.tsv": "3\n"}
+    left = _tree(tmp_path / "left", files)
+    right = _tree(tmp_path / "right_with_a_longer_name", files)
+
+    _, folders, _ = await _compare(str(left), str(right), comparison_method=method)
+    _, lists, _ = await _compare(
+        [str(left / "x.tsv"), str(left / "deep" / "y.tsv")],
+        [str(right / "x.tsv"), str(right / "deep" / "y.tsv")],
+        comparison_method=method,
+    )
+    (right / "x.tsv").write_text("1\t2\t9\n", encoding="utf-8")
+    _, changed, _ = await _compare(str(left), str(right), comparison_method=method)
+
+    assert (folders, lists, changed) == (True, True, False)
+
+
+@pytest.mark.asyncio
+async def test_a_path_that_does_not_exist_is_not_compared_as_text(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="result_b"):
+        await _compare(str(tmp_path), str(tmp_path / "missing.tsv"))
+
+
+@pytest.mark.asyncio
+async def test_statistical_pairs_named_numbers_by_name() -> None:
+    _, reordered, _ = await _compare({"a": 1, "b": 2}, {"b": 2, "a": 1}, comparison_method="statistical")
+    report, renamed, _ = await _compare({"a": 1}, {"b": 1}, comparison_method="statistical")
+
+    assert (reordered, renamed) == (True, False)
+    assert "a" in report["shape_mismatch"] and "b" in report["shape_mismatch"]
+
+
+@pytest.mark.asyncio
+async def test_statistical_reads_numbers_from_json_text_and_files(tmp_path: Path) -> None:
+    numbers = tmp_path / "metrics.json"
+    numbers.write_text('{"mean": 1.0, "max": 3}', encoding="utf-8")
+
+    _, match, _ = await _compare(str(numbers), '{"max": 3, "mean": 1.05}', comparison_method="statistical", tolerance=0.1)
+
+    assert match is True
+
+
+@pytest.mark.asyncio
+async def test_statistical_refuses_text_without_numbers() -> None:
+    with pytest.raises(ValueError, match="result_a"):
+        await _compare("not numbers", "1", comparison_method="statistical")
+
+
+@pytest.mark.asyncio
+async def test_json_report_is_written_and_lists_only_patterns_that_were_applied(tmp_path: Path) -> None:
+    report, _, diff_file = await _compare("A", "A", ignore_patterns="^#", context=_context(tmp_path))
+
+    assert Path(diff_file).name == "comparison_report.json"
+    assert json.loads(Path(diff_file).read_text(encoding="utf-8")) == report
+    assert "ignored_patterns" not in report
+
+
+# --- data validator -----------------------------------------------------------
+
+
+async def _validate(tmp_path: Path, name: str, text: str) -> dict[str, Any]:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    _, _, report, _, _ = await _run("data_validator", input=str(path), fail_on_error=False)
+    return json.loads(report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("x.bam.csv", "csv"),
+        ("x.vcf.stats.tsv", "tsv"),
+        ("x.fasta.fai", "text"),
+        ("x.faa", "fasta"),
+        ("x.fas", "fasta"),
+        ("x.ffn", "fasta"),
+    ],
+)
+async def test_automatic_format_goes_by_the_last_ending(tmp_path: Path, name: str, expected: str) -> None:
+    report = await _validate(tmp_path, name, ">a\nACGT\n")
+
+    assert report["checks"]["detected_format"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", [">a\n>b\nACGT\n", "junk\n>a\nACGT\n", ">a\nACGT\n>b\n"])
+async def test_fasta_needs_a_sequence_in_every_record_and_nothing_before_the_first(
+    tmp_path: Path, text: str
+) -> None:
+    assert (await _validate(tmp_path, "x.fasta", text))["passed"] is False
+
+
+@pytest.mark.asyncio
+async def test_fasta_with_comment_lines_and_a_byte_order_mark_passes(tmp_path: Path) -> None:
+    report = await _validate(tmp_path, "x.fasta", "\ufeff;made by hand\n>a\nACGT\n\n>b\nAC\n")
+
+    assert report["passed"] is True
+    assert report["checks"]["record_count"] == 2
+
+
+# --- notification -------------------------------------------------------------
+
+
+@pytest.fixture
+def posted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    sent: list[dict[str, Any]] = []
+
+    async def post(self: Any, url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        sent.append(payload)
+        return {"status_code": 204, "body": ""}
+
+    monkeypatch.setattr(builtin_node_class("notification"), "_post_json", post)
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_notification_is_sent_on_every_run(tmp_path: Path, posted: list[dict[str, Any]]) -> None:
+    workflow = {
+        "nodes": [
+            {
+                "id": "tell",
+                "type": "notification",
+                "inputs": {"trigger": {"value": "always"}, "channel": {"value": "slack"},
+                           "webhook_url": {"value": "https://hooks.example.test/x"}},
+                "outputs": {"success": {}, "delivery_info": {}},
+            }
+        ],
+        "edges": [],
+    }
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry())
+    await executor.execute("first", workflow)
+    await executor.execute("second", workflow)
+
+    assert len(posted) == 2
+
+
+@pytest.mark.asyncio
+async def test_discord_colour_says_failed_only_when_a_step_failed(
+    tmp_path: Path, posted: list[dict[str, Any]]
+) -> None:
+    send = {"channel": "discord", "webhook_url": "https://hooks.example.test/x"}
+    await _run("notification", context=_context(tmp_path), **send)
+    failed = _context(tmp_path, run_metadata={"nodes": {"align": {"status": "failed"}}})
+    await _run("notification", context=failed, **send)
+    caught = _context(tmp_path, scope_tags={"scope": "try_catch", "branch": "catch"})
+    await _run("notification", context=caught, **send)
+
+    colours = [payload["embeds"][0]["color"] for payload in posted]
+    assert colours == [0x6B7280, 0xEF4444, 0xEF4444]
+
+
+@pytest.mark.asyncio
+async def test_webhook_says_failed_after_a_failed_step(tmp_path: Path, posted: list[dict[str, Any]]) -> None:
+    context = _context(tmp_path, run_metadata={"nodes": {"align": {"status": "failed"}}})
+
+    await _run("notification", channel="webhook", webhook_url="https://hooks.example.test/x", context=context)
+
+    assert posted[0]["status"] == "failed"
+
+
+class _Smtp:
+    """Records what a mail server would be told."""
+
+    said: list[tuple[str, Any]] = []
+
+    def __init__(self, host: str, port: int, timeout: float) -> None:
+        self.said.append(("host", host))
+
+    def __enter__(self) -> "_Smtp":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        return None
+
+    def starttls(self) -> None:
+        self.said.append(("tls", True))
+
+    def login(self, username: str, password: str) -> None:
+        self.said.append(("login", (username, password)))
+
+    def send_message(self, message: Any) -> dict[str, Any]:
+        self.said.append(("body", message.get_content()))
+        return {}
+
+
+@pytest.fixture
+def mail_server(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    async def no_lookup(host: str, port: int, **_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(smtplib, "SMTP", _Smtp)
+    monkeypatch.setattr(
+        "bionodulo.nodes.builtin.workflow_enhancement_family.adapter.assert_safe_host_async", no_lookup
+    )
+    monkeypatch.setenv("BIONODULO_SMTP_HOST", "relay.lab.test")
+    monkeypatch.setenv("BIONODULO_SMTP_USERNAME", "operator")
+    monkeypatch.setenv("BIONODULO_SMTP_PASSWORD", "operator-password")
+    monkeypatch.setenv("BIONODULO_SMTP_FROM", "lab@relay.lab.test")
+    monkeypatch.delenv("BIONODULO_SMTP_PORT", raising=False)
+    monkeypatch.delenv("BIONODULO_SMTP_USE_TLS", raising=False)
+    _Smtp.said = []
+    return _Smtp.said
+
+
+@pytest.mark.asyncio
+async def test_the_operators_mail_login_is_not_used_for_a_server_the_workflow_names(
+    mail_server: list[tuple[str, Any]],
+) -> None:
+    await _run("notification", channel="email", smtp_host="smtp.elsewhere.test", smtp_to="a@b.test",
+               smtp_from="me@b.test")
+
+    assert [name for name, _ in mail_server if name == "login"] == []
+
+    await _run("notification", channel="email", smtp_to="a@b.test")
+
+    assert ("login", ("operator", "operator-password")) in mail_server
+
+
+@pytest.mark.asyncio
+async def test_the_operator_decides_about_tls_for_the_operators_server(
+    mail_server: list[tuple[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BIONODULO_SMTP_USE_TLS", "false")
+    await _run("notification", channel="email", smtp_to="a@b.test", smtp_use_tls=True)
+
+    assert ("tls", True) not in mail_server
+
+    await _run("notification", channel="email", smtp_host="smtp.elsewhere.test", smtp_to="a@b.test",
+               smtp_from="me@b.test", smtp_use_tls=True)
+
+    assert ("tls", True) in mail_server
+
+
+@pytest.mark.asyncio
+async def test_email_holds_the_run_results_when_asked_without_secrets(
+    mail_server: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    context = _context(tmp_path, run_metadata={"workflow_parameters": {"sample": "S1", "api_key": "s3cret"}})
+
+    await _run("notification", channel="email", smtp_to="a@b.test", include_results=True, context=context)
+
+    body = next(value for name, value in mail_server if name == "body")
+    assert '"sample": "S1"' in body
+    assert "s3cret" not in body
+
+
+# --- pause / resume -----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_waits_before_it_applies_the_default_action(tmp_path: Path) -> None:
+    context = _context(tmp_path, "review")
+    task = asyncio.create_task(
+        _run("pause_resume", input="x", timeout_seconds=1, default_action="approve", context=context)
+    )
+    await asyncio.sleep(0.3)
+    pause_file = tmp_path / "pause_requests" / "run-1__review.json"
+    waiting = json.loads(pause_file.read_text(encoding="utf-8"))
+
+    assert not task.done()
+    assert (waiting["status"], waiting["approved"]) == ("waiting", False)
+    _, approved, info = await asyncio.wait_for(task, timeout=3)
+    assert approved is True
+    assert json.loads(info)["status"] == "timeout_approved"
+    assert json.loads(pause_file.read_text(encoding="utf-8"))["status"] == "timeout_approved"
+
+
+@pytest.mark.asyncio
+async def test_a_reviewer_can_still_reject_before_the_timeout(tmp_path: Path) -> None:
+    node_class = builtin_node_class("pause_resume")
+    context = _context(tmp_path, "review")
+    task = asyncio.create_task(
+        _run("pause_resume", input="x", timeout_seconds=30, default_action="approve", context=context)
+    )
+    await asyncio.sleep(0.2)
+    node_class.resolve_pause_request(tmp_path / "pause_requests" / "run-1__review.json", action="reject")
+
+    with pytest.raises(RuntimeError, match="Pause request rejected"):
+        await asyncio.wait_for(task, timeout=3)
+
+
+# --- provenance ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("standard", ["w3c", "cwlprov"])
+async def test_provenance_records_the_machine_in_every_kind_of_record(standard: str) -> None:
+    _, with_it, _ = await _run("provenance", input="x", standard=standard)
+    _, without, _ = await _run("provenance", input="x", standard=standard, include_system_info=False)
+
+    assert json.loads(with_it)["system"]["hostname"] is not None
+    assert "system" not in json.loads(without)
+
+
+@pytest.mark.asyncio
+async def test_provenance_w3c_context_needs_no_download_and_names_prov_terms() -> None:
+    _, record, _ = await _run("provenance", input="x", tool_name="BWA MEM")
+
+    record = json.loads(record)
+    assert record["@context"]["@vocab"] == "http://www.w3.org/ns/prov#"
+    for key in record:
+        assert key.startswith("@") or key in {"startedAtTime", "endedAtTime", "used", "wasAssociatedWith"} or (
+            key in record["@context"]
+        )
+    assert " " not in record["wasAssociatedWith"]["@id"]
+
+
+@pytest.mark.asyncio
+async def test_provenance_does_not_name_itself_as_the_tool(tmp_path: Path) -> None:
+    context = _context(tmp_path, node_type="provenance", params={})
+
+    _, record, _ = await _run("provenance", input="x", context=context)
+
+    assert json.loads(record)["wasAssociatedWith"]["name"] == "unknown"
+
+
+# --- resource monitor and timer -----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_resource_monitor_measures_load_over_a_stretch_and_the_workspace_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    psutil = pytest.importorskip("psutil")
+    asked: dict[str, Any] = {}
+    real_disk_usage = psutil.disk_usage
+
+    def cpu_percent(interval: float | None = None) -> float:
+        asked["interval"] = interval
+        return 1.0
+
+    def disk_usage(path: str) -> Any:
+        asked["path"] = Path(path)
+        return real_disk_usage(path)
+
+    monkeypatch.setattr(psutil, "cpu_percent", cpu_percent)
+    monkeypatch.setattr(psutil, "disk_usage", disk_usage)
+
+    await _run("resource_monitor", input="x", context=_context(tmp_path))
+
+    assert asked["interval"] > 0
+    assert asked["path"] == tmp_path
+
+
+@pytest.mark.asyncio
+async def test_resource_monitor_waits_when_only_the_longest_wait_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = builtin_node_class("resource_monitor")()
+    free = iter([0.0, 100.0])
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(
+        node,
+        "_get_resource_stats",
+        lambda: {"free_memory_gb": next(free), "free_disk_gb": 100.0, "cpu_percent": 1.0},
+    )
+    monkeypatch.setattr("bionodulo.nodes.builtin.workflow_enhancement_family.adapter.asyncio.sleep", sleep)
+
+    _, ok, _ = await node.run(input="x", max_wait_seconds=60)
+
+    assert ok is True
+    assert slept == [5]
+
+
+@pytest.mark.asyncio
+async def test_timer_measures_from_the_start_of_an_earlier_timer() -> None:
+    _, _, start, _ = await _run("timer", input="x")
+    earlier = {**json.loads(start), "timestamp": json.loads(start)["timestamp"] - 90}
+
+    _, elapsed, began, ended = await _run("timer", input="x", start_time=json.dumps(earlier))
+
+    assert 90 <= elapsed < 100
+    assert json.loads(began)["timestamp"] == earlier["timestamp"]
+    assert json.loads(ended)["timestamp"] - earlier["timestamp"] == pytest.approx(elapsed)
+
+
+@pytest.mark.asyncio
+async def test_timer_refuses_a_start_time_that_is_none_of_a_timers() -> None:
+    with pytest.raises(ValueError, match="start_time"):
+        await _run("timer", input="x", start_time="yesterday")
+
+
+@pytest.mark.asyncio
+async def test_two_linked_timers_run_in_a_workflow(tmp_path: Path) -> None:
+    workflow = {
+        "nodes": [
+            {"id": "before", "type": "timer", "inputs": {"input": {"value": "x"}},
+             "outputs": {"passthrough": {}, "start_time": {}}},
+            {"id": "after", "type": "timer", "outputs": {"elapsed_seconds": {}}},
+        ],
+        "edges": [
+            {"source_node": "before", "source_output": "passthrough", "target_node": "after", "target_input": "input"},
+            {"source_node": "before", "source_output": "start_time", "target_node": "after",
+             "target_input": "start_time"},
+        ],
+    }
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry())
+    result = await executor.execute("timed", workflow)
+
+    assert result["status"] == "completed", result
+    assert result["outputs"]["after"]["elapsed_seconds"] > 0
+
+
+# --- sub-workflow -------------------------------------------------------------
+
+
+def _write(path: Path, workflow: dict[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(workflow), encoding="utf-8")
+    return path
+
+
+class _FakeExecutor:
+    def __init__(self, result: dict[str, Any]) -> None:
+        self.result = result
+        self.calls: list[dict[str, Any]] = []
+
+    async def execute(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        return self.result
+
+
+async def _sub(tmp_path: Path, executor: Any, **inputs: Any) -> Any:
+    context = _context(tmp_path, "sub", executor=executor, cancel_event=asyncio.Event(), api_secrets={})
+    return await _run("sub_workflow", context=context, **inputs)
+
+
+@pytest.mark.asyncio
+async def test_sub_workflow_fails_when_the_inner_run_fails(tmp_path: Path) -> None:
+    path = _write(tmp_path / "inner.json", {"nodes": [], "edges": []})
+    executor = _FakeExecutor({"status": "failed", "error": "Missing required workflow parameter: sample"})
+
+    with pytest.raises(RuntimeError, match="Missing required workflow parameter: sample"):
+        await _sub(tmp_path, executor, workflow_path=str(path))
+
+
+@pytest.mark.asyncio
+async def test_sub_workflow_sets_the_parameters_and_keeps_their_types(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "inner.json",
+        {"nodes": [{"id": "a", "type": "noop", "params": {"n": "{{threads}}", "m": "{{ threads }}",
+                                                          "t": "run {{my sample}}"}}], "edges": []},
+    )
+    executor = _FakeExecutor({"status": "completed", "outputs": {}})
+
+    await _sub(tmp_path, executor, workflow_path=str(path), inputs={"threads": 4, "my sample": "S1"})
+
+    call = executor.calls[0]
+    assert call["options"]["parameters"] == {"threads": 4, "my sample": "S1"}
+    assert call["workflow"]["nodes"][0]["params"] == {"n": 4, "m": 4, "t": "run S1"}
+
+
+@pytest.mark.asyncio
+async def test_sub_workflow_without_inherited_secrets_runs_without_them(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path / "inner.json", {"nodes": [{"id": "s", "type": "secrets", "outputs": {"out": {}}}], "edges": []}
+    )
+    settings = SimpleNamespace(api_secrets={"token": "s3cret"}, execution=SimpleNamespace(env_isolation="off"))
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry(), settings=settings
+    )
+    _Secrets.seen = []
+
+    await _sub(tmp_path, executor, workflow_path=str(path), inherit_secrets=False)
+    await _sub(tmp_path, executor, workflow_path=str(path), inherit_secrets=True)
+
+    assert _Secrets.seen == [{}, {"token": "s3cret"}]
+    assert settings.api_secrets == {"token": "s3cret"}
+
+
+@pytest.mark.asyncio
+async def test_sub_workflow_finds_a_bundled_template_by_name(tmp_path: Path) -> None:
+    from bionodulo.core.paths import TEMPLATES_DIR
+
+    name = sorted(TEMPLATES_DIR.glob("*.json"))[0].stem
+    executor = _FakeExecutor({"status": "completed", "outputs": {}})
+
+    await _sub(tmp_path, executor, workflow_path=name)
+
+    assert len(executor.calls) == 1
+
+
+# --- triggers and validation of files -----------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_looking_at_due_triggers_does_not_use_the_file_event_up(tmp_path: Path) -> None:
+    watched = tmp_path / "inbox"
+    watched.mkdir()
+    triggers = tmp_path / "workflow_triggers"
+    _write(
+        triggers / "file_watch_inbox.json",
+        {"trigger_type": "file_watch", "watch_path": str(watched), "watch_event": "create", "baseline_snapshot": {}},
+    )
+    (watched / "new.fastq").write_text("@r\nA\n+\n!\n", encoding="utf-8")
+    runner = WorkflowTriggerRunner(trigger_dir=triggers, queue=None)
+
+    looked = await runner.evaluate(submit_runs=False)
+    again = await runner.evaluate(submit_runs=False)
+
+    assert looked["due_file_watch_count"] == 1
+    assert again["due_file_watch_count"] == 1
+
+
+def _artifact(tmp_path: Path, name: str, text: str) -> Path:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def _gff(*records: str) -> str:
+    return "\n".join(["##gff-version 3", "##sequence-region chr 1 100", *records]) + "\n"
+
+
+def test_a_gene_over_the_origin_of_a_circular_sequence_is_valid(tmp_path: Path) -> None:
+    landmark = "chr\t.\tregion\t1\t100\t.\t+\t.\tID=chr;Is_circular=true"
+    path = _artifact(tmp_path, "c.gff3", _gff(landmark, "chr\t.\tgene\t90\t110\t.\t+\t.\tID=g"))
+
+    validate_artifact_semantics(path, artifact_format="gff3")
+
+    for records in (["chr\t.\tgene\t90\t110\t.\t+\t.\tID=g"], [landmark, "chr\t.\tgene\t90\t201\t.\t+\t.\tID=g"],
+                    [landmark, "chr\t.\tgene\t101\t110\t.\t+\t.\tID=g"]):
+        bad = _artifact(tmp_path, "bad.gff3", _gff(*records))
+        with pytest.raises(ArtifactValidationError, match="sequence-region"):
+            validate_artifact_semantics(bad, artifact_format="gff3")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\t".join(["chr1", "0", "10"] + ["x"] * 12) + "\n",
+        "chr1\t0\t10\t" + "\t".join(["a custom note with many words in it, one two three four"] * 2) + "\n",
+        "chr1 0 10 name\n",
+        "chr1 0 10\tname\n",
+    ],
+)
+def test_bed_with_custom_fields_is_valid(tmp_path: Path, text: str) -> None:
+    result = validate_artifact_semantics(_artifact(tmp_path, "c.bed", text), artifact_format="bed")
+
+    assert [(seen.seqid, seen.maximum_end) for seen in result.sequence_observations] == [("chr1", 10)]
+
+
+def test_gff3_cds_needs_a_phase(tmp_path: Path) -> None:
+    path = _artifact(tmp_path, "c.gff3", _gff("chr\t.\tCDS\t1\t9\t.\t+\t.\tID=c"))
+
+    with pytest.raises(ArtifactValidationError, match="phase"):
+        validate_artifact_semantics(path, artifact_format="gff3")
+
+
+def test_gtf_track_lines_are_skipped(tmp_path: Path) -> None:
+    path = _artifact(tmp_path, "c.gtf", 'track name=genes\nchr1\t.\texon\t1\t9\t.\t+\t.\tgene_id "g";\n')
+
+    assert validate_artifact_semantics(path, artifact_format="gtf").records_scanned == 1

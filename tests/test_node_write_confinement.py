@@ -1210,7 +1210,9 @@ def test_a_named_cache_lives_in_bionodulos_own_cache_folder(registry: NodeRegist
 
     assert json.loads(first[2])["cache_dir"] == str(app_cache / "named" / cache_dir)
     assert json.loads(second[2])["status"] == "hit"
-    assert json.loads(control["outputs"]["cache_info"])["cache_dir"] == str(app_cache / "named" / cache_dir)
+    # The default scope "run" keeps its entries in a folder of the run inside the named cache.
+    run_folder = app_cache / "named" / cache_dir / "run" / "run1"
+    assert json.loads(control["outputs"]["cache_info"])["cache_dir"] == str(run_folder)
 
 
 def test_without_a_name_the_caches_keep_their_places(registry: NodeRegistry, place: Place) -> None:
