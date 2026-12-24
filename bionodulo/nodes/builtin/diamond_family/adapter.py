@@ -4,10 +4,32 @@ from __future__ import annotations
 
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin.taxonomy_family.protein_contracts import ValidatedCommandContract
+from bionodulo.nodes.command_node import NodeConfigError
 
 
 DIAMOND_GIT_COMMIT = "4c026eae71032c8e71fd1b647086296562892e4a"
 TOOLS_IUC_GIT_COMMIT = "8eb66da1f6f16fde92688ee6c500d2bcdc924a47"
+# Need the taxonomy of the database, which a DAA file does not hold.
+TAXONOMY_FIELDS = ("staxids", "sscinames", "sskingdoms", "skingdoms", "sphylums", "slineages")
+
+
+def _above_zero(value: Any) -> bool:
+    try:
+        return value not in (None, "") and float(value) > 0
+    except (TypeError, ValueError):
+        return True
+
+
+def _taxon_ids_from_file(path: str, name: str) -> str:
+    """The taxon numbers of a list file, one per line, as DIAMOND takes them: joined by commas."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        raise NodeConfigError(f"{name}: the list of taxon numbers {path} cannot be read") from exc
+    numbers = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    if not numbers or not all(number.isdigit() for number in numbers):
+        raise NodeConfigError(f"{name}: the file {path} must hold one taxon number on each line")
+    return ",".join(numbers)
 
 
 class DiamondContractNode(ValidatedCommandContract):
@@ -138,6 +160,15 @@ class _DiamondAlignContract(DiamondContractNode):
         return [out / "matches.tsv"]
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("method") == "blastx" and inputs.get("no_self_hits"):
+            return "no_self_hits works only with method blastp; switch it off for blastx"
+        outfmt = str(inputs.get("outfmt", "")).split()
+        if outfmt[:1] in (["100"], ["daa"]):
+            return f"outfmt {outfmt[0]} (DAA) is not possible in this node; use the node Diamond (bg_diamond) for a DAA file"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -151,11 +182,35 @@ class _DiamondAlignContract(DiamondContractNode):
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0}),
                 "max_target_seqs": ("INT", {"default": 25, "min": 1}),
                 "matrix": ("STRING", {"default": "BLOSUM62", "advanced": True}),
-                "outfmt": ("STRING", {"default": "6 qseqid sseqid pident length evalue bitscore", "advanced": True}),
+                "outfmt": (
+                    "STRING",
+                    {
+                        "default": "6 qseqid sseqid pident length evalue bitscore",
+                        "description": (
+                            "Table format 6 with its fields; the result is typed as a table, "
+                            "so use the node Diamond (bg_diamond) for XML, SAM, JSON or DAA"
+                        ),
+                        "advanced": True,
+                    },
+                ),
                 "query_gencode": ("INT", {"default": 1, "advanced": True}),
                 "query_strand": ("STRING", {"default": "both", "options": ["both", "plus", "minus"], "advanced": True}),
-                "min_orf": ("INT", {"default": 20, "min": 1, "advanced": True}),
-                "no_self_hits": ("BOOLEAN", {"default": False, "advanced": True}),
+                "min_orf": (
+                    "INT",
+                    {
+                        "default": 20,
+                        "min": 1,
+                        "description": (
+                            "blastx: shortest open reading frame to search; DIAMOND itself would take 40 "
+                            "for queries of 100 letters and more"
+                        ),
+                        "advanced": True,
+                    },
+                ),
+                "no_self_hits": (
+                    "BOOLEAN",
+                    {"default": False, "description": "blastp only: leave out identical self hits", "advanced": True},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -201,14 +256,16 @@ class _DiamondGalaxyMixin:
     @classmethod
     def _add_hit_filter_args(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         if str(inputs.get("hit_filter_select", "max") or "max") == "max":
-            cmd.extend(["--max-target-seqs", str(inputs.get("max_target_seqs", 25) or 25)])
+            max_target_seqs = inputs.get("max_target_seqs")
+            cmd.extend(["--max-target-seqs", str(25 if max_target_seqs in (None, "") else max_target_seqs)])
         else:
             cmd.extend(["--top", str(inputs.get("top", 0) or 0)])
 
     @classmethod
     def _add_identity_filter_args(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
-        _add_if_value(cmd, "--id", inputs.get("id", 0))
-        _add_if_value(cmd, "--approx-id", inputs.get("approx_id", 0))
+        for flag, name in (("--id", "id"), ("--approx-id", "approx_id")):
+            if _above_zero(inputs.get(name)):
+                cmd.extend([flag, str(inputs[name])])
         _add_if_value(cmd, "--query-cover", inputs.get("query_cover", 0))
         _add_if_value(cmd, "--subject-cover", inputs.get("subject_cover", 0))
 
@@ -224,9 +281,12 @@ class _DiamondGalaxyMixin:
         selector_key = "tax_exclude_select" if prefix == "tax_exclude_" else "tax_select"
         selector = str(inputs.get(selector_key, "no") or "no")
         key = "taxon_exclude" if prefix == "tax_exclude_" else "taxonlist"
-        flag = "--taxon_exclude" if prefix == "tax_exclude_" else "--taxonlist"
+        flag = "--taxon-exclude" if prefix == "tax_exclude_" else "--taxonlist"
+        value = inputs.get(key)
+        if selector == "file" and value:
+            value = _taxon_ids_from_file(str(value), key)
         if selector in {"list", "file"}:
-            _add_if_value(cmd, flag, inputs.get(key))
+            _add_if_value(cmd, flag, value)
 
     @classmethod
     def _selected_optional_query_outputs(cls, inputs: dict[str, Any]) -> list[str]:
@@ -381,7 +441,7 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
     )
 
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+    def render_command(cls, inputs: dict[str, Any]) -> str | list[str]:
         method = str(inputs.get("method", "blastp") or "blastp")
         cmd = [
             "diamond",
@@ -437,7 +497,7 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
         _add_if_value(cmd, "--seed-cut", inputs.get("seed_cut"))
         if inputs.get("freq_masking"):
             cmd.append("--freq-masking")
-        _add_if_value(cmd, "--motif-masking", inputs.get("motif_masking", "0"))
+        _add_if_value(cmd, "--motif-masking", inputs.get("motif_masking"))
         _add_if_value(cmd, "--soft-masking", inputs.get("soft_masking", "0"))
         if inputs.get("iterate"):
             cmd.append("--iterate")
@@ -455,6 +515,9 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
         )
         if inputs.get("log"):
             cmd.append("--log")
+            # DIAMOND writes the log to stderr only.
+            log = shlex.quote(f"{_out(inputs)}/diamond.log")
+            return f"set -o pipefail && {_shell_join(cmd)} 2>&1 | tee {log} >&2"
         return cmd
 
     @classmethod
@@ -473,6 +536,20 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
         common_validation = cls._validate_common(inputs)
         if common_validation is not True:
             return common_validation
+        if _above_zero(inputs.get("id")) and _above_zero(inputs.get("approx_id")):
+            return "id and approx_id cannot both be set; DIAMOND filters by one of them, set the other to 0"
+        if all(
+            str(inputs.get(selector, "no") or "no") != "no" and inputs.get(name)
+            for selector, name in (("tax_select", "taxonlist"), ("tax_exclude_select", "taxon_exclude"))
+        ):
+            return "taxonlist and taxon_exclude cannot both be used; set tax_select or tax_exclude_select to no"
+        comp_based_stats = str(inputs.get("comp_based_stats", "1") or "1")
+        if method == "blastx" and comp_based_stats not in {"0", "1"}:
+            return f"comp_based_stats {comp_based_stats} is not possible with method blastx; use 0 or 1"
+        if inputs.get("swipe") and str(inputs.get("motif_masking", "")) == "1":
+            return "motif_masking 1 cannot be used with swipe; leave motif_masking empty or set it to 0"
+        if inputs.get("freq_masking") and _above_zero(inputs.get("seed_cut")):
+            return "freq_masking and seed_cut cannot both be used; switch freq_masking off or leave seed_cut empty"
         return True
 
     @classmethod
@@ -496,16 +573,30 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0}),
                 "min_score": ("INT", {"default": 0, "min": 0}),
                 "hit_filter_select": ("STRING", {"default": "max", "options": ["max", "top"]}),
-                "max_target_seqs": ("INT", {"default": 25, "min": 0}),
+                "max_target_seqs": ("INT", {"default": 25, "min": 0, "description": "Targets to report per query; 0 for all"}),
                 "top": ("INT", {"default": 0, "min": 0, "max": 100}),
-                "id": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
-                "approx_id": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
+                "id": (
+                    "FLOAT",
+                    {"default": 0, "min": 0, "max": 100, "description": "Minimum identity in percent; not with approx_id"},
+                ),
+                "approx_id": (
+                    "FLOAT",
+                    {"default": 0, "min": 0, "max": 100, "description": "Minimum approximate identity in percent; not with id"},
+                ),
                 "query_cover": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
                 "subject_cover": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
                 "matrix": ("STRING", {"default": "BLOSUM62", "advanced": True}),
                 "gapopen": ("INT", {"default": "", "advanced": True}),
                 "gapextend": ("INT", {"default": "", "advanced": True}),
-                "comp_based_stats": ("STRING", {"default": "1", "options": ["0", "1", "2", "3", "4", "5"], "advanced": True}),
+                "comp_based_stats": (
+                    "STRING",
+                    {
+                        "default": "1",
+                        "options": ["0", "1", "2", "3", "4", "5"],
+                        "description": "Composition based statistics; blastx takes only 0 and 1",
+                        "advanced": True,
+                    },
+                ),
                 "masking": ("STRING", {"default": "tantan", "options": ["none", "tantan", "seg"], "advanced": True}),
                 "query_gencode": ("INT", {"default": 1, "min": 1, "advanced": True}),
                 "query_strand": ("STRING", {"default": "both", "options": ["both", "plus", "minus"], "advanced": True}),
@@ -513,9 +604,23 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
                 "frameshift": ("INT", {"default": "", "advanced": True}),
                 "range_culling": ("BOOLEAN", {"default": False, "advanced": True}),
                 "tax_select": ("STRING", {"default": "no", "options": ["no", "list", "file"], "advanced": True}),
-                "taxonlist": ("STRING", {"default": "", "advanced": True}),
+                "taxonlist": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Taxon numbers separated by commas, or in file mode the path of a list with one per line",
+                        "advanced": True,
+                    },
+                ),
                 "tax_exclude_select": ("STRING", {"default": "no", "options": ["no", "list", "file"], "advanced": True}),
-                "taxon_exclude": ("STRING", {"default": "", "advanced": True}),
+                "taxon_exclude": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": "Taxon numbers separated by commas, or in file mode the path of a list with one per line",
+                        "advanced": True,
+                    },
+                ),
                 "output_unal": (
                     "STRING_LIST",
                     {"default": [], "multiple": True, "options": ["--un", "--al"], "description": "Optional query FASTA/FASTQ outputs"},
@@ -524,13 +629,29 @@ class _GalaxyDiamondContract(_DiamondGalaxyMixin, DiamondContractNode):
                 "max_hsps": ("INT", {"default": "", "min": 0, "advanced": True}),
                 "seed_cut": ("FLOAT", {"default": "", "min": 0, "advanced": True}),
                 "freq_masking": ("BOOLEAN", {"default": False, "advanced": True}),
-                "motif_masking": ("STRING", {"default": "1", "options": ["0", "1"], "advanced": True}),
+                "motif_masking": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "0", "1"],
+                        "description": "Mask abundant motifs: 1 on, 0 off; empty leaves it to DIAMOND, which has it on up to --sensitive",
+                        "advanced": True,
+                    },
+                ),
                 "soft_masking": ("STRING", {"default": "0", "options": ["0", "seg", "tantan"], "advanced": True}),
                 "iterate": ("BOOLEAN", {"default": False, "advanced": True}),
                 "swipe": ("BOOLEAN", {"default": False, "advanced": True}),
                 "algo": ("STRING", {"default": "0", "options": ["0", "1", "ctg"], "advanced": True}),
                 "global_ranking": ("INT", {"default": "", "min": 0, "advanced": True}),
-                "block_size": ("FLOAT", {"default": 2, "min": 0, "advanced": True}),
+                "block_size": (
+                    "FLOAT",
+                    {
+                        "default": 2,
+                        "min": 0,
+                        "description": "Billions of letters per block; DIAMOND itself takes 0.4 with --very-sensitive and --ultra-sensitive",
+                        "advanced": True,
+                    },
+                ),
                 "index_chunks": ("INT", {"default": 4, "min": 1, "advanced": True}),
                 "file_buffer_size": ("INT", {"default": 67108864, "min": 1, "advanced": True}),
                 "include_lineage": ("BOOLEAN", {"default": False, "advanced": True}),
@@ -559,21 +680,29 @@ class _GalaxyDiamondViewContract(_DiamondGalaxyMixin, DiamondContractNode):
     RETURN_TYPES = tuple(value[0] for value in DIAMOND_OUTPUT_FORMATS.values())
     RETURN_NAMES = tuple(value[1] for value in DIAMOND_OUTPUT_FORMATS.values())
 
+    OUTPUT_FORMATS = [outfmt for outfmt in DIAMOND_OUTPUT_FORMATS if outfmt != "102"]
+    FIELDS = [field for field in DIAMOND_FIELD_OPTIONS if field not in TAXONOMY_FIELDS]
+    SEARCH_FILTERS = ("id", "approx_id", "query_cover", "subject_cover")
+
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+    def render_command(cls, inputs: dict[str, Any]) -> str | list[str]:
+        daa = str(inputs.get("daa", ""))
+        # diamond view adds .daa to a name that ends otherwise.
+        linked = daa if daa.endswith(".daa") else f"{_out(inputs)}/input.daa"
         cmd = [
             "diamond",
             "view",
             "--threads",
             str(inputs.get("threads", 1)),
             "--daa",
-            str(inputs.get("daa", "")),
+            linked,
         ]
         cls._add_output_args(cmd, inputs)
         cls._add_hit_filter_args(cmd, inputs)
-        cls._add_identity_filter_args(cmd, inputs)
         if inputs.get("forwardonly"):
             cmd.append("--forwardonly")
+        if linked != daa:
+            return f"{_shell_join(['ln', '-sf', daa, linked])} && {_shell_join(cmd)}"
         return cmd
 
     @classmethod
@@ -589,6 +718,18 @@ class _GalaxyDiamondViewContract(_DiamondGalaxyMixin, DiamondContractNode):
         common_validation = cls._validate_common(inputs)
         if common_validation is not True:
             return common_validation
+        outfmt = cls._outfmt(inputs)
+        if outfmt == "102":
+            return "outfmt 102 is not possible here, a DAA file holds no taxonomy; choose it in the node Diamond (bg_diamond)"
+        taxonomy = [field for field in cls._selected_fields(inputs) if field in TAXONOMY_FIELDS]
+        if outfmt in {"6", "104"} and taxonomy:
+            return (
+                f"fields cannot hold {', '.join(taxonomy)}, a DAA file holds no taxonomy; "
+                "choose them in the node Diamond (bg_diamond)"
+            )
+        for name in cls.SEARCH_FILTERS:
+            if _above_zero(inputs.get(name)):
+                return f"{name} cannot filter a DAA file; set it to 0 here and use it in the node Diamond (bg_diamond)"
         return True
 
     @classmethod
@@ -599,20 +740,35 @@ class _GalaxyDiamondViewContract(_DiamondGalaxyMixin, DiamondContractNode):
             },
             "optional": {
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
-                "outfmt": ("STRING", {"default": "6", "options": list(DIAMOND_OUTPUT_FORMATS), "description": "DIAMOND output format"}),
+                "outfmt": ("STRING", {"default": "6", "options": cls.OUTPUT_FORMATS, "description": "DIAMOND output format"}),
                 "fields": (
                     "STRING_LIST",
-                    {"default": DIAMOND_DEFAULT_FIELDS.copy(), "multiple": True, "options": DIAMOND_FIELD_OPTIONS},
+                    {"default": DIAMOND_DEFAULT_FIELDS.copy(), "multiple": True, "options": cls.FIELDS},
                 ),
                 "header": ("STRING", {"default": "0", "options": ["0", "simple", "verbose"], "advanced": True}),
                 "hit_filter_select": ("STRING", {"default": "max", "options": ["max", "top"]}),
-                "max_target_seqs": ("INT", {"default": 25, "min": 0}),
+                "max_target_seqs": ("INT", {"default": 25, "min": 0, "description": "Targets to report per query; 0 for all"}),
                 "top": ("INT", {"default": 0, "min": 0, "max": 100}),
-                "id": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
-                "approx_id": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
-                "query_cover": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
-                "subject_cover": ("FLOAT", {"default": 0, "min": 0, "max": 100}),
-                "include_lineage": ("BOOLEAN", {"default": False, "advanced": True}),
+                "id": (
+                    "FLOAT",
+                    {"default": 0, "min": 0, "max": 100, "description": "Leave at 0: diamond view cannot filter by it", "advanced": True},
+                ),
+                "approx_id": (
+                    "FLOAT",
+                    {"default": 0, "min": 0, "max": 100, "description": "Leave at 0: diamond view cannot filter by it", "advanced": True},
+                ),
+                "query_cover": (
+                    "FLOAT",
+                    {"default": 0, "min": 0, "max": 100, "description": "Leave at 0: diamond view cannot filter by it", "advanced": True},
+                ),
+                "subject_cover": (
+                    "FLOAT",
+                    {"default": 0, "min": 0, "max": 100, "description": "Leave at 0: diamond view cannot filter by it", "advanced": True},
+                ),
+                "include_lineage": (
+                    "BOOLEAN",
+                    {"default": False, "description": "No effect: a DAA file holds no taxonomy", "advanced": True},
+                ),
                 "forwardonly": ("BOOLEAN", {"default": False, "description": "Only show alignments of the forward strand"}),
             },
             "hidden": {"output": ("STRING", {})},
