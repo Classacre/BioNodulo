@@ -14,9 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from bionodulo.environments.constants import (
-    EXECUTABLE_TO_CONDA_PACKAGE,
-)
+from bionodulo.environments.constants import conda_package_for_program
 from bionodulo.environments.lockfiles import is_env_ready
 from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
 from bionodulo.environments.store import get_env_dir
@@ -527,7 +525,7 @@ async def _resolve_node_type(
         if conda_packages:
             conda_pkg = conda_packages[0]
         else:
-            conda_pkg = EXECUTABLE_TO_CONDA_PACKAGE.get(exe, exe)
+            conda_pkg = conda_package_for_program(exe)
 
         required_executables.append(
             MissingExecutable(

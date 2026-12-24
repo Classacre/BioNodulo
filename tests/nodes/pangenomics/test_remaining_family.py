@@ -587,4 +587,4 @@ def test_cactus_export_validation_fails_closed() -> None:
     assert CactusExportNode.VALIDATE_INPUTS({"hal_file": "a.hal", "format": "maf_selector"}) == (
         "ref_level is required for MAF and VG export"
     )
-    assert CactusExportNode.PACKAGE_CONSTRAINTS == ("cactus==2.9.9", "tar>=1.34")
+    assert CactusExportNode.PACKAGE_CONSTRAINTS == ("cactus==2.9.9", "hal2vg==1.1.8", "tar>=1.34")

@@ -13,9 +13,12 @@ vi.mock('../api/client', async importOriginal => ({
   apiGet: mocks.apiGet,
 }));
 vi.mock('../utils/links', () => ({ openExternal: mocks.openExternal }));
+vi.mock('../hooks/cloud/desktopSignInCode', async importOriginal => ({
+  ...(await importOriginal<typeof import('../hooks/cloud/desktopSignInCode')>()),
+  exchangeCode: mocks.exchangeCode,
+}));
 vi.mock('../hooks/cloud/desktopOAuth', async importOriginal => ({
   ...(await importOriginal<typeof import('../hooks/cloud/desktopOAuth')>()),
-  exchangeCode: mocks.exchangeCode,
   applyTokens: mocks.applyTokens,
 }));
 

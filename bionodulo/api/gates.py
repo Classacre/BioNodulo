@@ -396,6 +396,18 @@ def is_tunnel_request(connection: HTTPConnection) -> bool:
     return _is_tunnel_scope(connection.scope)
 
 
+def opened_on_this_computer(connection: HTTPConnection) -> bool:
+    """Whether the page was opened as localhost or 127.0.0.1, the names the website's CORS rule accepts.
+
+    X-Forwarded-Host counts too: a reverse proxy that rewrites Host to the
+    loopback name still says there which name the person opened.
+    """
+    host = _header(connection.scope, b"host")
+    forwarded = _header(connection.scope, b"x-forwarded-host")
+    names = [host or "", *([] if forwarded is None else [forwarded])]
+    return all(_split_host(name)[1] in ("localhost", "127.0.0.1") for name in names)
+
+
 class TunnelExposureGuard:
     """Limit requests from the app's collaboration quick tunnel to the guest surface.
 
