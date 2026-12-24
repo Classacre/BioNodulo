@@ -529,9 +529,18 @@ class _Strelka2Contract(VariantEvidenceContract):
     RETURN_TYPES = ("VCF_GZ", "VCF_GZ")
     RETURN_NAMES = ("snv_vcf", "indel_vcf")
     REQUIRED_EXECUTABLES = ["configureStrelkaGermlineWorkflow.py"]
-    REQUIRED_CONDA_PACKAGES = ["strelka"]
+    REQUIRED_CONDA_PACKAGES = ["strelka", "bcftools"]
     DOCUMENTATION_URL = "https://github.com/Illumina/strelka"
     VERSION = "2.9.10"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        if str(inputs.get("mode", "") or "").lower() == "somatic" and not str(inputs.get("normal_bam", "") or "").strip():
+            return "Somatic mode needs a matched normal BAM: connect normal_bam or set mode to germline"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -553,8 +562,6 @@ class _Strelka2Contract(VariantEvidenceContract):
                 "--referenceFasta", reference,
                 "--runDir", run_dir_q,
             ]
-            snv_source = f"{run_dir}/results/variants/somatic.snvs.vcf.gz"
-            indel_source = f"{run_dir}/results/variants/somatic.indels.vcf.gz"
         else:
             configure = [
                 "configureStrelkaGermlineWorkflow.py",
@@ -562,18 +569,23 @@ class _Strelka2Contract(VariantEvidenceContract):
                 "--referenceFasta", reference,
                 "--runDir", run_dir_q,
             ]
-            snv_source = f"{run_dir}/results/variants/variants.vcf.gz"
-            indel_source = f"{run_dir}/results/variants/indels.vcf.gz"
 
         if inputs.get("exome"):
             configure.append("--exome")
         if inputs.get("call_regions"):
             configure.extend(["--callRegions", shlex.quote(str(inputs["call_regions"]))])
 
-        script = " ".join(configure)
+        script = "set -euo pipefail\n" + " ".join(configure)
         script += f"\n{shlex.quote(run_dir)}/runWorkflow.py -m local -j {threads}"
-        script += f"\ncp {shlex.quote(snv_source)} {output_q}/snv_vcf.vcf.gz"
-        script += f"\ncp {shlex.quote(indel_source)} {output_q}/indel_vcf.vcf.gz"
+        for kind, types in (("snv", "snps"), ("indel", "indels")):
+            target = f"{output_q}/{kind}_vcf.vcf.gz"
+            if mode == "somatic":
+                source = shlex.quote(f"{run_dir}/results/variants/somatic.{kind}s.vcf.gz")
+                script += f"\ncp {source} {target}"
+            else:
+                # The germline workflow writes one file with every type of variant.
+                source = shlex.quote(f"{run_dir}/results/variants/variants.vcf.gz")
+                script += f"\nbcftools view -v {types} -Oz -o {target} {source}"
         return ["bash", "-c", script]
 
     @classmethod
