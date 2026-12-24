@@ -208,6 +208,9 @@ def _install_fake_pysam(
         def pileup(self, *_args: Any, **_kwargs: Any) -> tuple[()]:
             return ()
 
+        def count_coverage(self, _chromosome: str, start: int, end: int, **_kwargs: Any) -> tuple[list[int], ...]:
+            return tuple([0] * max(0, end - start) for _ in range(4))
+
     fake_pysam = ModuleType("pysam")
 
     def alignment_file(path: str, mode: str, **kwargs: Any) -> FakeAlignment:

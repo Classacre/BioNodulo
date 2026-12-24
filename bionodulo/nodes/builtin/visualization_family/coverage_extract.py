@@ -13,6 +13,7 @@ from pathlib import Path
 
 
 def _parse_region(value: str) -> tuple[str, int, int]:
+    """chrom:start-end counting from zero: the caller has already converted it."""
     chromosome, span = value.strip().replace(",", "").split(":", 1)
     start_text, end_text = span.split("-", 1)
     start, end = int(start_text), int(end_text)
@@ -42,9 +43,10 @@ def _bam_bins(
     with pysam.AlignmentFile(str(path), "rb", **kwargs) as alignment:
         for start in range(region_start, region_end, max(window_size, 1)):
             end = min(start + max(window_size, 1), region_end)
-            total = 0
-            for pileup in alignment.pileup(chromosome, start, end, truncate=True):
-                total += pileup.nsegments
+            # The bases the reads really carry: an intron or a deletion does not
+            # count as covered, and deep data is not capped.
+            counts = alignment.count_coverage(chromosome, start, end, quality_threshold=0)
+            total = sum(sum(per_base) for per_base in counts)
             rows.append(
                 {
                     "chromosome": chromosome,
@@ -87,7 +89,9 @@ def _bigwig_bins(
         region_end = min(region_end, contig_length)
         for start in range(region_start, region_end, max(window_size, 1)):
             end = min(start + max(window_size, 1), region_end)
-            value = handle.stats(chromosome, start, end, type="mean")[0]
+            # Without exact the answer comes from the zoom levels, which
+            # pyBigWig documents as approximate.
+            value = handle.stats(chromosome, start, end, type="mean", exact=True)[0]
             rows.append(
                 {
                     "chromosome": chromosome,

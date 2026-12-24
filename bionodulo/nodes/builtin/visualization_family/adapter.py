@@ -1767,9 +1767,11 @@ def _read_bam_coverage(
     with pysam.AlignmentFile(str(path), "rb", **alignment_kwargs) as alignment:
         for start in range(region_start, region_end, window):
             end = min(start + window, region_end)
-            total = 0
-            for pileup in alignment.pileup(chromosome, start, end, truncate=True):
-                total += pileup.nsegments
+            # count_coverage counts the bases a read really carries, so an
+            # intron or a deletion is not counted as covered and deep data is
+            # not capped, as a pileup column count would be.
+            counts = alignment.count_coverage(chromosome, start, end, quality_threshold=0)
+            total = sum(sum(per_base) for per_base in counts)
             bins.append(
                 CoverageBin(
                     chromosome=chromosome,
@@ -1794,7 +1796,9 @@ def _read_bigwig_coverage(path: Path, *, region: tuple[str, int, int], window_si
     try:
         for start in range(region_start, region_end, window):
             end = min(start + window, region_end)
-            value = handle.stats(chromosome, start, end, type="mean")[0]
+            # Without exact the answer comes from the zoom levels, which pyBigWig
+            # documents as approximate.
+            value = handle.stats(chromosome, start, end, type="mean", exact=True)[0]
             bins.append(
                 CoverageBin(
                     chromosome=chromosome,
@@ -4643,6 +4647,7 @@ def _render_coverage_png(
     bounds: PlotBounds,
     layout: PlotLayout,
     fill_color: str,
+    title: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -4669,6 +4674,18 @@ def _render_coverage_png(
         for y in range(max(y0, y_value), y1 + 1):
             for x in range(max(x0, x_start), min(x1, max(x_start, x_end)) + 1):
                 _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+
+    _draw_xy_labels(
+        pixels,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=0.0,
+        y_max=bounds.y_max,
+        title=title,
+        x_label=bins[0].chromosome if bins else "",
+        y_label="coverage",
+    )
 
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -7916,7 +7933,15 @@ class _CoveragePlotContract(VisualizationNode):
         return {
             "required": {
                 "alignment": ("FILE", {"description": "BAM/CRAM, BigWig, bedGraph, or coverage table"}),
-                "region": ("STRING", {"default": "chr1:1-1000"}),
+                "region": (
+                    "STRING",
+                    {
+                        "default": "chr1:1-1000",
+                        "description": (
+                            "chrom:start-end, counting from 1 and including both ends, as samtools and IGV write it"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "alignment_index": (
@@ -7949,7 +7974,10 @@ class _CoveragePlotContract(VisualizationNode):
         if output_format not in COVERAGE_OUTPUT_FORMATS:
             raise ValueError(f"Unsupported coverage plot format: {output_format}")
 
-        region = _parse_region(str(kwargs.get("region", "") or ""))
+        chromosome, region_start, region_end = _parse_region(str(kwargs.get("region", "") or ""))
+        # chrom:start-end counts from one and includes both ends, as samtools
+        # and IGV write it; everything below counts from zero.
+        region = (chromosome, max(0, region_start - 1), region_end)
         window_size = max(_coerce_int(kwargs.get("window_size", 50), 50), 1)
         alignment_path = Path(str(kwargs["alignment"]))
         alignment_suffix = alignment_path.suffix.lower()
@@ -8037,6 +8065,7 @@ class _CoveragePlotContract(VisualizationNode):
                 bounds=bounds,
                 layout=layout,
                 fill_color=fill_color,
+                title=title,
             )
 
         if context is not None and hasattr(context, "register_preview"):

@@ -1055,9 +1055,118 @@ async def test_coverage_plot_writes_svg_from_bedgraph_and_registers_preview(tmp_
     assert "Coverage chr1" in svg
     assert 'data-chromosome="chr1"' in svg
     assert 'class="coverage-segment"' in svg
-    assert 'data-start="100"' in svg
-    assert 'data-end="110"' in svg
+    # chr1:100-130 counts from one and includes both ends, so the first base of
+    # the window is the 0-based 99 the bedGraph rows are written in.
+    assert 'data-start="99"' in svg
+    assert 'data-end="109"' in svg
     assert previews == [(str(svg_path), "Coverage Plot")]
+
+
+@pytest.mark.asyncio
+async def test_coverage_plot_counts_the_bases_the_reads_carry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from types import ModuleType
+
+    class FakeAlignment:
+        def __enter__(self) -> "FakeAlignment":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def pileup(self, *_args: object, **_kwargs: object) -> tuple[()]:
+            raise AssertionError("depth must not come from pileup column counts")
+
+        def count_coverage(self, _chromosome: str, start: int, end: int, **kwargs: object):
+            assert kwargs == {"quality_threshold": 0}
+            return tuple([2] * (end - start) for _ in range(4))
+
+    fake_pysam = ModuleType("pysam")
+    fake_pysam.AlignmentFile = lambda *_args, **_kwargs: FakeAlignment()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pysam", fake_pysam)
+
+    alignment = tmp_path / "sample.bam"
+    alignment.write_bytes(b"BAM\1")
+    index = tmp_path / "sample.bam.bai"
+    index.write_bytes(b"BAI\1")
+
+    result = await builtin_node_class("coverage_plot")().run(
+        alignment=str(alignment),
+        alignment_index=str(index),
+        region="chr1:1-20",
+        window_size=10,
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["coverage_image"]).read_text(encoding="utf-8")
+    assert 'data-coverage="8"' in svg
+    assert 'data-start="0"' in svg
+
+
+@pytest.mark.asyncio
+async def test_coverage_plot_asks_bigwig_for_exact_statistics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from types import ModuleType
+
+    asked: list[dict[str, object]] = []
+
+    class FakeBigWig:
+        def chroms(self) -> dict[str, int]:
+            return {"chr1": 1000}
+
+        def stats(self, _chromosome: str, _start: int, _end: int, **kwargs: object) -> list[float]:
+            asked.append(kwargs)
+            return [4.0]
+
+        def close(self) -> None:
+            return None
+
+    fake_pybigwig = ModuleType("pyBigWig")
+    fake_pybigwig.open = lambda *_args, **_kwargs: FakeBigWig()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pyBigWig", fake_pybigwig)
+
+    signal = tmp_path / "signal.bw"
+    signal.write_bytes(b"bigwig")
+
+    await builtin_node_class("coverage_plot")().run(
+        alignment=str(signal),
+        region="chr1:1-20",
+        window_size=10,
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    assert asked and all(entry == {"type": "mean", "exact": True} for entry in asked)
+
+
+@pytest.mark.asyncio
+async def test_coverage_plot_png_carries_its_title(tmp_path: Path) -> None:
+    node_class = builtin_node_class("coverage_plot")
+    coverage = tmp_path / "sample.bedgraph"
+    coverage.write_text("chr1\t100\t110\t5\nchr1\t110\t120\t8\n", encoding="utf-8")
+
+    async def chart(folder: str, title: str) -> bytes:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await node_class().run(
+            alignment=str(coverage),
+            region="chr1:101-120",
+            window_size=10,
+            title=title,
+            context=SimpleNamespace(node_dir=node_dir),
+        )
+        return Path(result["outputs"]["coverage_image"]).read_bytes()
+
+    titled = await chart("titled", "Depth of chr1")
+    untitled = await chart("untitled", "")
+
+    assert titled.startswith(b"\x89PNG\r\n\x1a\n")
+    assert titled != untitled
 
 
 @pytest.mark.asyncio
@@ -1096,9 +1205,9 @@ async def test_coverage_plot_writes_interactive_html_and_registers_preview(tmp_p
     assert "Plotly.newPlot" in document
     assert "Coverage chr1" in document
     assert '"type": "bar"' in document
-    assert '"chr1:100-110"' in document
-    assert '"chr1:110-120"' in document
-    assert '"customdata": [["chr1", 100, 110, 5.0]' in document
+    assert '"chr1:99-109"' in document
+    assert '"chr1:109-119"' in document
+    assert '"customdata": [["chr1", 99, 109, 5.0]' in document
     assert previews == [(str(html_path), "Coverage Plot")]
 
 
