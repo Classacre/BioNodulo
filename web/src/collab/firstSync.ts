@@ -14,6 +14,7 @@
 //          then are applied onto the room's
 //   ask    nothing says which is newer: the person is asked (see RoomQuestion)
 
+import { newestOf } from '../features/workflow/newest';
 import { stableJson } from '../features/workflow/openWorkflow';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import {
@@ -81,7 +82,8 @@ export interface FirstSyncFacts {
  * week's room. So presence never decides which side wins, only whether a tab
  * may be written into the room without a question.
  *
- * A team member compares the room's stamp with the tab's row revision:
+ * A team member compares the room's stamp with the tab's row revision
+ * (newestOf, the one rule for which of a room and a row is newer):
  * 1. the stamp is at the tab's revision or a later one: the room is that
  *    revision plus what was done since, the newer side. A tab without work of
  *    its own takes the room, a tab with unsaved work has that work applied
@@ -119,12 +121,12 @@ export interface FirstSyncFacts {
  */
 export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
   const takeRoom = (): FirstSyncOutcome => (!facts.tabChanged ? 'adopt' : facts.hasBase ? 'merge' : 'askSession');
-  // The stamp of a room a team member can compare with a row: at the tab's revision or later, or older.
+  // The stamp of a room a team member can compare with a row, and what the comparison says.
   const stamp = facts.role === 'cloudMember' && facts.tabRevision !== undefined ? facts.stamp : null;
-  const roomIsNewer = stamp !== null && Date.parse(stamp.revision) >= Date.parse(facts.tabRevision as string);
+  const newest = newestOf(facts.tabRevision, stamp, facts.roomContent);
   if (facts.roomEmpty) {
     if (facts.tabBlank || !facts.canWrite) return 'bind';
-    if (roomIsNewer) return takeRoom();
+    if (newest === 'room') return takeRoom();
     if (facts.others === 0) return 'push';
     if (!facts.waited) return 'wait';
     const guest = facts.role === 'cloudGuest' || facts.role === 'localGuest';
@@ -134,8 +136,8 @@ export function decideFirstSync(facts: FirstSyncFacts): FirstSyncOutcome {
   if (!facts.canWrite) return facts.role === 'localGuest' && !facts.tabBlank && facts.tabChanged ? 'adoptKeepMine' : 'adopt';
   switch (facts.role) {
     case 'cloudMember':
-      if (roomIsNewer) return takeRoom();
-      if (stamp?.content === facts.roomContent) return facts.tabBlank ? 'askSaved' : 'push';
+      if (newest === 'room') return takeRoom();
+      if (newest === 'row') return facts.tabBlank ? 'askSaved' : 'push';
       if (facts.others > 0) return facts.tabBlank ? takeRoom() : 'askSession';
       if (stamp) return 'askSaved';
       return facts.tabBlank ? 'adopt' : 'push';
