@@ -299,6 +299,7 @@
     "r-data.table",
     "r-getopt",
     "r-ggplot2",
+    "r-hdf5r",
     "r-jsonlite",
     "r-matrix",
     "r-optparse",

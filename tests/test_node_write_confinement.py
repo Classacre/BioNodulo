@@ -502,8 +502,8 @@ def test_an_honest_generic_flag_runs_as_before_inside_the_step_folder(
     flag = "--" + name.replace("_", "-") if node_id in GENERIC_NAMES else flag
     node_class = _node(registry, node_id)
     inputs = _generic_inputs(place, node_id, name, value)
-    # A file the node returns stands in the node's own folder, any other name in the folder the step runs in.
-    returned = name in getattr(node_class, "EXTRA_FILES", ())
+    # A file or folder the node returns stands in the node's own folder, any other name in the folder the step runs in.
+    returned = name in getattr(node_class, "EXTRA_FILES", ()) or node_id == "taxonkit_create_taxdump"
     folder = Path(inputs["output"]) if returned else place.step
     if kind == "place" and "/" in value:
         (folder / Path(value).parent).mkdir(parents=True, exist_ok=True)

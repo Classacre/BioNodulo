@@ -25,9 +25,9 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
     SUBCOMMAND = 'create-taxdump'
     DESCRIPTION = 'Create NCBI-style taxdump files for custom taxonomy, e.g., GTDB and ICTV'
     SEARCH_ALIASES = ['taxonkit', 'create-taxdump']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('taxonkit_create_taxdump.out',)
+    RETURN_TYPES = ("FILE", "DIRECTORY")
+    RETURN_NAMES = ("output", "taxdump")
+    OUTPUT_FILENAMES = ('taxdump/nodes.dmp', 'taxdump')
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -49,9 +49,9 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
                 "line_chunk_size": ('INT', {'description': 'number of lines to process for each thread, and 4 threads is fast enough.', 'default': 5000}),
                 "null": ('STRING', {'description': 'null value of taxa', 'default': ',NULL,NA'}),
                 "old_taxdump_dir": ('STRING', {'description': 'taxdump directory of the previous version, for generating merged.dmp and delnodes.dmp', 'default': ''}),
-                "out_dir": ('STRING', {'description': 'output directory', 'default': ''}),
+                "out_dir": ('STRING', {'description': "name of the folder the taxonomy is written to, inside the step's own folder. Empty means taxdump", 'default': ''}),
                 "rank_names": ('STRING', {'description': 'names of all ranks, leave it empty to use the (lowercase) first row of input as rank names', 'default': ''}),
-                "data_dir": ('STRING', {'description': 'directory containing nodes.dmp and names.dmp'}),
+                "data_dir": ('STRING', {'description': 'directory containing nodes.dmp and names.dmp. No effect: create-taxdump does not read a data directory; name the previous taxonomy in old_taxdump_dir.'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -89,7 +89,7 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'out_dir', 'data_dir'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -104,6 +104,13 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        command.extend(['--out-dir', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        command[-1] = str(output_dir / str(inputs.get("out_dir") or "taxdump"))
         command.append(str(inputs.get('input', "")))
         return command
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        folder = Path(output_dir) / cls.NODE_ID / str(inputs.get("out_dir") or "taxdump")
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        return [folder / "nodes.dmp", folder]

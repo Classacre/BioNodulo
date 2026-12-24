@@ -1286,6 +1286,11 @@ class _TaxonKitProfile2CamiContract(ToolsIUCCommandContract):
     SHELL = True
     RANKS = ["superkingdom", "phylum", "class", "order", "family", "genus", "species", "strain"]
 
+    @staticmethod
+    def _ranks(value: Any) -> list[str]:
+        """The ranks of a list or of a text that separates them with commas."""
+        return [rank.strip() for item in _as_list(value) for rank in item.split(",") if rank.strip()]
+
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
@@ -1309,7 +1314,7 @@ class _TaxonKitProfile2CamiContract(ToolsIUCCommandContract):
                 cmd.append(flag)
         _add_if_value(cmd, "-s", inputs.get("sample_id"))
         _add_if_value(cmd, "-t", inputs.get("taxonomy_id"))
-        ranks = _as_list(inputs.get("ranks"))
+        ranks = cls._ranks(inputs.get("ranks"))
         if ranks:
             cmd.extend(["--show-rank", ",".join(ranks)])
         cmd.append(str(inputs.get("input_file", "")))
@@ -1337,7 +1342,7 @@ class _TaxonKitProfile2CamiContract(ToolsIUCCommandContract):
                 return f"{name} must be an integer"
             if value < 1:
                 return f"{name} must be >= 1"
-        unsupported_ranks = [rank for rank in _as_list(inputs.get("ranks")) if rank not in cls.RANKS]
+        unsupported_ranks = [rank for rank in cls._ranks(inputs.get("ranks")) if rank not in cls.RANKS]
         if unsupported_ranks:
             return f"ranks contains unsupported values: {', '.join(unsupported_ranks)}"
         return super().VALIDATE_INPUTS(inputs)
@@ -1366,8 +1371,7 @@ class _TaxonKitProfile2CamiContract(ToolsIUCCommandContract):
                     {
                         "default": [],
                         "multiple": True,
-                        "options": cls.RANKS,
-                        "description": "Ranks to show in the CAMI output",
+                        "description": f"Ranks to show, separated by commas: {', '.join(cls.RANKS)}. Empty shows all",
                     },
                 ),
             },

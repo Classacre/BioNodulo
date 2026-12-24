@@ -40,7 +40,7 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
             },
             "optional": {
                 "field_percentage": ('INT', {'description': 'field index of PERCENTAGE', 'default': 5}),
-                "field_rank": ('INT', {'description': 'field index of taxid', 'default': 2}),
+                "field_rank": ('INT', {'description': 'field index of RANK', 'default': 2}),
                 "field_taxid": ('INT', {'description': 'field index of taxid', 'default': 1}),
                 "field_taxpath": ('INT', {'description': 'field index of TAXPATH', 'default': 3}),
                 "field_taxpathsn": ('INT', {'description': 'field index of TAXPATHSN', 'default': 4}),

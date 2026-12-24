@@ -26,6 +26,7 @@ class TaxonkitReformatNode(TaxonkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('taxonkit_reformat.out',)
+    CACHE_VERSION = '0.20.0-none'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -43,8 +44,8 @@ class TaxonkitReformatNode(TaxonkitBase):
                 "format": ('STRING', {'description': 'output format, placeholders of rank are needed', 'default': '{k};{p};{c};{o};{f};{g};{s}'}),
                 "lineage_field": ('INT', {'description': 'field index of lineage. data should be tab-separated', 'default': 2}),
                 "miss_rank_repl": ('STRING', {'description': 'replacement string for missing rank', 'default': ''}),
-                "miss_rank_repl_prefix": ('STRING', {'description': 'prefix for estimated taxon names', 'default': 'unclassified '}),
-                "miss_rank_repl_suffix": ('STRING', {'description': 'suffix for estimated taxon names. "rank" for rank name, "" for no suffix', 'default': 'rank'}),
+                "miss_rank_repl_prefix": ('STRING', {'description': "prefix for estimated taxon names; empty means 'unclassified ', none means no prefix", 'default': 'unclassified '}),
+                "miss_rank_repl_suffix": ('STRING', {'description': 'suffix for estimated taxon names; empty means rank, which adds the name of the rank. none means no suffix', 'default': 'rank'}),
                 "miss_taxid_repl": ('STRING', {'description': 'replacement string for missing taxid', 'default': ''}),
                 "output_ambiguous_result": ('BOOLEAN', {'description': 'output one of the ambigous result', 'default': False}),
                 "prefix_C": ('STRING', {'description': 'prefix for cellular root, used along with flag -P/--add-prefix', 'default': 'd__'}),
@@ -80,7 +81,7 @@ class TaxonkitReformatNode(TaxonkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'miss_rank_repl_prefix', 'miss_rank_repl_suffix'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -96,5 +97,9 @@ class TaxonkitReformatNode(TaxonkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        for name, default in (("miss_rank_repl_prefix", "unclassified "), ("miss_rank_repl_suffix", "rank")):
+            value = inputs.get(name)
+            if value not in (None, "", default):
+                command.extend([f"--{name.replace('_', '-')}", "" if value == "none" else str(value)])
         command.append(str(inputs.get('input', "")))
         return command
