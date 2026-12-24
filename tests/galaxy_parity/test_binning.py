@@ -1107,16 +1107,19 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
     assert node_class.render_command(
         {
             "inFile": "assembly.fa.gz",
+            "base_coverage_depth": "yes",
+            "abdFile": "depth.tsv",
             "seed": 345678,
             "extra_outputs": ["lowDepth", "tooShort", "unbinned", "log"],
             "threads": 12,
             "output": "/work/metabat2",
         }
     ) == (
-        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa.gz --outFile bins/bin --minContig 2500 "
+        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa.gz --outFile bins/bin --abdFile depth.tsv --minContig 2500 "
         "--minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --minRecruitingSize 10 --minCV 1.0 "
         "--minCVSum 1.0 --seed 345678 --minClsSize 200000 --numThreads ${GALAXY_SLOTS:-12} --unbinned "
-        "> process_log.txt && mv process_log.txt /work/metabat2/process_log.txt && cp -r bins /work/metabat2/bins && "
+        "> process_log.txt && mv process_log.txt /work/metabat2/process_log.txt && "
+        "for bin in bins/bin.[0-9]*.fa; do [ ! -e \"$bin\" ] || cp \"$bin\" /work/metabat2/bins/ || exit 1; done && "
         "cp bins/bin.lowDepth.fa /work/metabat2/bin.lowDepth.fa && cp bins/bin.tooShort.fa /work/metabat2/bin.tooShort.fa && "
         "cp bins/bin.unbinned.fa /work/metabat2/bin.unbinned.fa"
     )
@@ -1135,7 +1138,7 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
         "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa --outFile bins/bin --abdFile 'depth matrix.tsv' "
         "--minContig 2500 --minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --minRecruitingSize 10 "
         "--minCV 0.1 --minCVSum 0.2 --seed 0 --minClsSize 200000 --numThreads ${GALAXY_SLOTS:-4} --fullHeader "
-        "--noBinOut > process_log.txt && cp bins/bin.MemberMatrix.txt /work/metabat2/bin.MemberMatrix.txt"
+        "--saveCls --noBinOut > process_log.txt && cp bins/bin.MemberMatrix.txt /work/metabat2/bin.MemberMatrix.txt"
     )
     assert node_class.render_command(
         {
@@ -1147,7 +1150,7 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
             "output": "/work/metabat2",
         }
     ).startswith(
-        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa --outFile bins/bin --cvExt coverage.tsv "
+        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa --outFile bins/bin --abdFile coverage.tsv --cvExt "
         "--minContig 2500 --minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --noAdd"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -1174,7 +1177,7 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
         "saveCls and onlyLabel cannot both be enabled"
     )
     assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa", "minContig": 1000}) == "minContig must be >= 1500"
-    assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa", "maxP": 101}) == "maxP must be between 1 and 100"
+    assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa", "maxP": 101}) == "maxP must be between 1 and 99"
     assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa"}) is True
 
 
@@ -1182,8 +1185,10 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
     node_class = _node_class("metabat2_jgi_summarize_bam_contig_depths")
     info = shared_builtin_registry().object_info()["metabat2_jgi_summarize_bam_contig_depths"]
 
-    assert info["output"] == ["TSV", "FASTA", "TSV", "TSV", "TSV"]
-    assert info["output_name"] == ["outputDepth", "outputPairedContigs", "outputGC", "outputReadStats", "outputKmers"]
+    assert info["output"] == ["TSV", "FASTA", "TSV", "TSV", "TSV", "DIRECTORY"]
+    assert info["output_name"] == [
+        "outputDepth", "outputPairedContigs", "outputGC", "outputReadStats", "outputKmers", "depthFiles",
+    ]
     assert info["input"]["required"]["mode_type"][1]["options"] == ["individual", "co"]
     assert info["input"]["optional"]["use_reference"][1]["options"] == ["no", "yes"]
     assert "10.7717/peerj.7359" in info["citation_dois"]
@@ -1210,12 +1215,15 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
             "output": "/work/metabat2_depths",
         }
     ) == (
-        "mkdir -p /work/metabat2_depths && jgi_summarize_bam_contig_depths --outputDepth /work/metabat2_depths/outputDepth.tsv "
-        "--percentIdentity 95 --pairedContigs /work/metabat2_depths/outputPairedContigs.fa --noIntraDepthVariance --showDepth "
+        "mkdir -p /work/metabat2_depths && mkdir -p /work/metabat2_depths/bam/1 && "
+        "ln -s sample.bam /work/metabat2_depths/bam/1/sample.bam && "
+        "jgi_summarize_bam_contig_depths --outputDepth /work/metabat2_depths/outputDepth.tsv "
+        "--percentIdentity 95 --pairedContigs /work/metabat2_depths/outputPairedContigs.tsv --noIntraDepthVariance --showDepth "
         "--minMapQual 20 --weightMapQual 0.5 --includeEdgeBases --maxEdgeBases 100 --referenceFasta reference.fa "
         "--outputGC /work/metabat2_depths/outputGC.tsv --gcWindow 250 --outputReadStats /work/metabat2_depths/outputReadStats.tsv "
         "--outputKmers /work/metabat2_depths/outputKmers.tsv --shredLength 12000 --shredDepth 8 --minContigLength 1000 "
-        "--minContigDepth 0.2 sample.bam"
+        "--minContigDepth 0.2 /work/metabat2_depths/bam/1/sample.bam && "
+        "mv /work/metabat2_depths/bam/1/sample.bam.depth /work/metabat2_depths/per_base_depth/1_sample.bam.depth"
     )
     assert node_class.render_command(
         {
@@ -1238,7 +1246,7 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
     ]
     assert node_class.PLAN_OUTPUTS({"output_paired_contigs": True, "use_reference": "yes"}, tmp_path) == [
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputDepth.tsv",
-        tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputPairedContigs.fa",
+        tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputPairedContigs.tsv",
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputGC.tsv",
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputReadStats.tsv",
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputKmers.tsv",
