@@ -14,8 +14,10 @@ paths = [
   # Masking tests: made-up credentials in every form the redaction handles.
   '''^tests/test_secret_text_masking\.py$''',
   '''^tests/test_command_mask_third_pass\.py$''',
-  '''^tests/ai/test_assistant_secret_masking\.py$''',
-  '''^tests/ai/test_assistant_inline_secret_masking\.py$''',
+  # These two moved into tests/ai. The scan reads commits, not only the current
+  # files, so each entry matches the old place and the new one.
+  '''^tests/(ai/)?test_assistant_secret_masking\.py$''',
+  '''^tests/(ai/)?test_assistant_inline_secret_masking\.py$''',
   '''^tests/execution/test_command_text_masking\.py$''',
   '''^tests/execution/test_node_policy\.py$''',
   '''^tests/execution/test_node_runner\.py$''',
