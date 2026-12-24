@@ -84,6 +84,7 @@ class AnnDataInspectNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{ANNDATA_SCANPY_CITATION_DOI}"]
     CITATION_TEXT = ANNDATA_SCANPY_CITATION_TEXT
     VERSION = "0.11.4+galaxy3"
+    CACHE_VERSION = "0.11.4-sparse"
     SHELL = True
 
     INFO_OPTIONS = ["general", "obs", "var", "X", "chunk_X", "uns", "obsm", "varm"]
@@ -130,7 +131,8 @@ class AnnDataInspectNode(CommandNode):
                 "    print(adata, file=f)",
             ]
         if info == "X":
-            return [f"adata.to_df().to_csv({cls._path(inputs, 'X.tsv')!r}, sep='\\t')"]
+            # to_df cannot read a sparse matrix that is still in the file.
+            return [f"adata.to_memory().to_df().to_csv({cls._path(inputs, 'X.tsv')!r}, sep='\\t')"]
         if info == "obs":
             return [f"adata.obs.to_csv({cls._path(inputs, 'obs.tsv')!r}, sep='\\t')"]
         if info == "var":

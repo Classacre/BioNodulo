@@ -354,6 +354,7 @@ def test_the_older_interpreter_is_older_than_3_11() -> None:
 PYTHONSAFEPATH_FILES = {
     "_annotation_sequence_adapter.py": "first entry off",  # amrfinderplus
     "amas_family/adapter.py": "first entry off",  # amas_concat, amas_remove, amas_replicate, amas_split, amas_summary
+    "anndata_family/anndata2ri.py": "own folder",
     "anndata_family/anndata_inspect.py": "own folder",
     "anndata_family/anndata_manipulate.py": "own folder",
     "anndata_family/io_adapter.py": "own folder",  # anndata_export, anndata_import
@@ -601,6 +602,10 @@ def _anndata_inspect_inputs(out: Path) -> dict[str, Any]:
     return {"input": "data.h5ad", "inspect": "general", "output": _posix(out)}
 
 
+def _anndata2ri_inputs(out: Path) -> dict[str, Any]:
+    return {"input_object": "data.rds", "output": _posix(out)}
+
+
 def _celltypist_inputs(out: Path) -> dict[str, Any]:
     return {"adata": "data.h5ad", "model_source": "cached", "cached_model": "Immune_All_High_v1",
             "dotplot_generate": "no", "output": _posix(out)}
@@ -611,6 +616,7 @@ def _modify_loom_inputs(out: Path) -> dict[str, Any]:
 
 
 HEREDOC_CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], str]] = {
+    "anndata2ri": (_anndata2ri_inputs, "anndata2ri_convert.py"),
     "anndata_export": (_anndata_export_inputs, "anndata_export.py"),
     "anndata_import": (_anndata_import_inputs, "anndata_import.py"),
     "anndata_inspect": (_anndata_inspect_inputs, "anndata_inspect.py"),
