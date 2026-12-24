@@ -104,8 +104,6 @@ class UcscMafFilterNode(CommandNode):
                 return "minFactor must be greater than or equal to 0"
             if str(inputs.get("minScore", "")) != "":
                 return "minScore cannot be used when factor_enabled is yes"
-        if str(inputs.get("minScore", "")) != "" and float(inputs.get("minScore")) < 0:
-            return "minScore must be greater than or equal to 0"
         return True
 
     @classmethod
@@ -129,7 +127,7 @@ class UcscMafFilterNode(CommandNode):
                 ),
                 "maxRow": (
                     "INT",
-                    {"default": 100, "min": 1, "description": "Filter out blocks with at least this many rows"},
+                    {"default": 100, "min": 1, "description": "Filter out blocks with more than this many rows"},
                 ),
                 "factor_enabled": (
                     "STRING",
@@ -145,7 +143,7 @@ class UcscMafFilterNode(CommandNode):
                 ),
                 "minScore": (
                     "FLOAT",
-                    {"default": "", "min": 0, "description": "Minimum allowed MAF block score"},
+                    {"default": "", "description": "Minimum allowed MAF block score; may be negative"},
                 ),
                 "reject": (
                     "BOOLEAN",
@@ -161,11 +159,11 @@ class UcscMafFilterNode(CommandNode):
                 ),
                 "componentFilter": (
                     "FILE",
-                    {"description": "File listing components required for a block to pass"},
+                    {"description": "Keep blocks that contain at least one of the components listed in this file"},
                 ),
                 "speciesFilter": (
                     "FILE",
-                    {"description": "File listing species required for a block to pass"},
+                    {"description": "Keep blocks that contain at least one of the species listed in this file"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -460,7 +458,7 @@ class UcscMafFragNode(CommandNode):
                 "track": ("STRING", {"description": "UCSC MAF table name, such as multiz46way"}),
                 "chrom": ("STRING", {"description": "Chromosome or sequence name to extract"}),
                 "start": ("INT", {"min": 0, "description": "0-based start coordinate"}),
-                "end": ("INT", {"min": 1, "description": "0-based end coordinate"}),
+                "end": ("INT", {"min": 1, "description": "0-based, exclusive end coordinate"}),
                 "strand": (
                     "STRING",
                     {
@@ -525,6 +523,10 @@ class UcscMafFragsNode(CommandNode):
             str(inputs.get("bed_file", "")),
         ]
         for flag in ("bed12", "thickOnly", "meFirst", "txStarts", "refCoords"):
+            # With refCoords alone the reference already comes first, and -meFirst
+            # would look for a component named like the BED row and abort.
+            if flag == "meFirst" and inputs.get("refCoords") and not inputs.get("txStarts"):
+                continue
             if inputs.get(flag):
                 cmd.append(f"-{flag}")
         if str(inputs.get("orgs", "")) != "":

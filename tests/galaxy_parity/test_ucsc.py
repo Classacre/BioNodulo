@@ -1288,9 +1288,8 @@ def test_ucsc_maffilter_validates_required_input_thresholds_and_score_modes() ->
     assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "factor_enabled": "yes", "minScore": 500}) == (
         "minScore cannot be used when factor_enabled is yes"
     )
-    assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "minScore": -1}) == (
-        "minScore must be greater than or equal to 0"
-    )
+    # Block scores are signed, so a negative threshold is a normal request.
+    assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "minScore": -1}) is True
     assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf"}) is True
     assert node_class.VALIDATE_INPUTS({"input_maf": "input.maf", "factor_enabled": "yes", "minFactor": 5}) is True
 
