@@ -76,7 +76,10 @@ class _Sniffles2Contract(VariantEvidenceContract):
             "optional": {
                 "tandem_repeats": ("BED", {"description": "Tandem repeat annotations", "advanced": True}),
                 "minsvlen": ("INT", {"default": 50, "min": 20, "label": "Min SV Length"}),
-                "minsupport": ("INT", {"default": 10, "min": 1, "label": "Min Supporting Reads"}),
+                "minsupport": ("INT", {
+                    "default": 0, "min": 0, "label": "Min Supporting Reads",
+                    "description": "0 = automatic, from coverage",
+                }),
                 "phase": ("BOOLEAN", {"default": False, "description": "Output phased SVs"}),
             },
             "hidden": {
@@ -912,7 +915,7 @@ class _SVIMContract(VariantEvidenceContract):
     LEGACY_NODE_ID = "svim"
     DISPLAY_NAME = "SVIM SV Caller"
     CATEGORY = "variant"
-    DESCRIPTION = "Long-read SV caller optimized for Oxford Nanopore data."
+    DESCRIPTION = "Long-read SV caller for PacBio and Oxford Nanopore reads."
     SEARCH_ALIASES = ["svim", "long-read sv", "nanopore sv", "structural variant"]
     RETURN_TYPES = ("VCF",)
     RETURN_NAMES = ("sv_vcf",)
@@ -934,9 +937,8 @@ class _SVIMContract(VariantEvidenceContract):
             cmd.extend(["--min_sv_size", str(inputs["min_sv_size"])])
         if inputs.get("max_sv_size"):
             cmd.extend(["--max_sv_size", str(inputs["max_sv_size"])])
-        if inputs.get("sequence_alleles"):
-            cmd.append("--sequence_alleles")
-        if inputs.get("symbolic_alleles"):
+        # Sequence alleles are SVIM's normal output: there is only the flag that turns them off.
+        if inputs.get("symbolic_alleles") or inputs.get("sequence_alleles") is False:
             cmd.append("--symbolic_alleles")
         cmd.extend([
             "--interspersed_duplications_as_insertions",
@@ -948,6 +950,12 @@ class _SVIMContract(VariantEvidenceContract):
         return cmd
 
     @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / "variants.vcf"]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -956,9 +964,17 @@ class _SVIMContract(VariantEvidenceContract):
                 "sample_name": ("STRING", {"default": "sample"}),
             },
             "optional": {
-                "min_sv_size": ("INT", {"default": 50, "min": 20}),
-                "max_sv_size": ("INT", {"default": 50000, "min": 1000}),
-                "sequence_alleles": ("BOOLEAN", {"default": True}),
+                "min_sv_size": ("INT", {"default": 50, "min": 20, "description": "SVIM's own default is 40"}),
+                "max_sv_size": ("INT", {
+                    "default": 50000, "min": 1000,
+                    "description": (
+                        "Longer deletions and inversions are called as translocations. SVIM's own default is 100000"
+                    ),
+                }),
+                "sequence_alleles": ("BOOLEAN", {
+                    "default": True,
+                    "description": "Turn off to write symbolic alleles such as <DEL>, as symbolic_alleles does",
+                }),
                 "symbolic_alleles": ("BOOLEAN", {"default": False}),
             },
             "hidden": {
@@ -991,11 +1007,24 @@ class _SmooveContract(VariantEvidenceContract):
         return file_name_refusal("sample_name", str(inputs.get("sample_name", "sample"))) or True
 
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+    def _checked_sample_name(cls, inputs: dict[str, Any]) -> str:
         sample_name = str(inputs.get("sample_name", "sample"))
         refusal = file_name_refusal("sample_name", sample_name)
         if refusal is not None:
             raise NodeConfigError(refusal)
+        return sample_name
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        suffix = "genotyped.vcf.gz" if inputs.get("genotype") else "vcf.gz"
+        name = f"{cls._checked_sample_name(inputs)}-smoove.{suffix}"
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / name]
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        sample_name = cls._checked_sample_name(inputs)
         cmd = [
             "smoove",
             "call",
