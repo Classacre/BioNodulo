@@ -433,6 +433,16 @@ def test_reheader_split_and_slice_keep_outputs_inside_declared_paths(tmp_path: P
         kept = slice_node.render_command({**slice_inputs, "regions": [unreadable_with_m, "chr2:20-30"]})
         assert "-M" not in kept, unreadable_with_m
         assert unreadable_with_m in kept
+    # -M cuts these contig names at the colon; the chromosomes method must pass them whole and without it.
+    named_like_regions = ["chr1:100-200", "chr1:500-600"]
+    by_name = slice_node.render_command(
+        {**slice_inputs, "slice_method": "chromosomes", "regions": [], "refs": named_like_regions}
+    )
+    assert "-M" not in by_name
+    assert by_name[by_name.index("/indexes/a.bai") + 1 : by_name.index("|")] == named_like_regions
+    regions_text = slice_node.INPUT_TYPES()["optional"]["regions"][1]["description"]
+    assert "chr1:100-200 is not found" in regions_text
+    assert "slice_method=chromosomes" in regions_text
     for text, expected in (
         ("chr1:1-10,chr2:20-30", ["chr1:1-10", "chr2:20-30"]),
         ("chr1:1000-2000,100", ["chr1:1000-2000", "100"]),

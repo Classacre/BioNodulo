@@ -176,8 +176,9 @@ class SamtoolsSliceBamNode(SamtoolsCommandNode):
                         "default": [],
                         "description": (
                             "Manual regions such as chrM:1-1000 or chr7:55,019,017-55,211,628. A read that overlaps "
-                            "two of them is written once. It can be written twice if a contig name holds a colon "
-                            "or a region is not a name, name:start or name:start-end"
+                            "two of them is written once. It can be written twice if a region is not a name, "
+                            "name:start or name:start-end. With several regions, a contig whose own name looks like "
+                            "chr1:100-200 is not found and its reads are missing: use slice_method=chromosomes for it"
                         ),
                         "advanced": True,
                     },
