@@ -169,6 +169,15 @@ export class RoomSync {
    * behind, also when they have gone by the time it is looked at.
    */
   private foundEmpty = false;
+  /**
+   * The tab was bound to an empty room that this person cannot write. What it
+   * shows came from the invitation, not from their own editing, and nothing
+   * would take away what the room does not hold: everything later arrives as a
+   * patch of single entries. So the first content the room gets replaces it.
+   */
+  private boundToEmptyRoom = false;
+  /** Takes the listener for that content off again. */
+  private endEmptyRoomWatch: (() => void) | null = null;
   private endHold: (() => void) | null = null;
   /** Closes the question that is open. */
   private question: AbortController | null = null;
@@ -199,8 +208,11 @@ export class RoomSync {
   markSynced(): void {
     this.here = true;
     if (this.state === 'waiting') this.decide();
-    else if (this.state === 'bound') this.host.onRoomSeen?.();
-    else this.lookAgain?.();
+    else if (this.state === 'bound') {
+      this.host.onRoomSeen?.();
+      // A viewer who was away while the room was filled.
+      this.takeFilledRoom();
+    } else this.lookAgain?.();
   }
 
   /**
@@ -259,6 +271,7 @@ export class RoomSync {
   stop(): void {
     if (this.state === 'stopped') return;
     this.setUnanswered(false);
+    this.endEmptyRoomWatch?.();
     this.endHold?.();
     this.remember();
     this.state = 'stopped';
@@ -330,6 +343,7 @@ export class RoomSync {
       case 'wait':
         return this.holdForContent();
       case 'bind':
+        if (facts.roomEmpty && !facts.canWrite) this.watchEmptyRoom();
         return this.bind();
       case 'push':
         return this.push(tab);
@@ -346,6 +360,45 @@ export class RoomSync {
         if (this.foundEmpty) return this.askWhileFilling(tab);
         return this.answer('session', await this.ask({ kind: 'session', workflowName: tab.name }));
     }
+  }
+
+  /**
+   * Watches an empty room this person cannot write for its first content. The
+   * connection's own sync flag does not turn true again while a connected
+   * viewer watches a member fill the room, so the document itself is listened
+   * to, with the same settle as the hold above: a room that arrives entry by
+   * entry is taken once and not per entry.
+   */
+  private watchEmptyRoom(): void {
+    this.boundToEmptyRoom = true;
+    if (this.endEmptyRoomWatch) return;
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      settling = undefined;
+      this.takeFilledRoom();
+    };
+    const onUpdate = () => { settling ??= setTimeout(look, FILL_SETTLE_MS); };
+    this.doc.on('update', onUpdate);
+    this.endEmptyRoomWatch = () => {
+      clearTimeout(settling);
+      this.doc.off('update', onUpdate);
+      this.endEmptyRoomWatch = null;
+    };
+  }
+
+  /**
+   * Shows what the room holds, once, in a tab that was bound to it while it was
+   * empty. The bridge that bind() made stays: adopt() would bind a second one
+   * over the same document. The person is asked nothing - what the tab showed
+   * came from the invitation, not from their own editing.
+   */
+  private takeFilledRoom(): void {
+    if (!this.boundToEmptyRoom || this.state !== 'bound' || isRoomEmpty(this.doc)) return;
+    const tab = this.host.getWorkflow();
+    if (!tab) return;
+    this.boundToEmptyRoom = false;
+    this.endEmptyRoomWatch?.();
+    this.replaceTab(tab, this.roomContent(tab));
   }
 
   /** Leaves the empty room to whoever else is in it, for a moment, and decides anew. */
