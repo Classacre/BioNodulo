@@ -6,7 +6,7 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, NamedTuple
@@ -413,6 +413,49 @@ def _is_text_list(value: Any) -> bool:
 def read_view(value: Any, key: Any) -> Any:
     """What a reader sees of the value of the parameter ``key``: the name rule, then the text rule."""
     return redact_value_tree(redact_tree(value, parent_key=key, keep_empty=True))
+
+
+# The first and the last line of a private key, as _SECRET_SHAPE_RE knows them.
+_KEY_BEGIN_RE = re.compile("-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_KEY_END_RE = re.compile("-----END [A-Z ]*PRIVATE KEY-----")
+
+
+def redact_log_lines(lines: Sequence[str]) -> list[str]:
+    """The lines of one stream, masked as the one text they are; as many as came in, in their order.
+
+    Line by line a password on the line below its name, a YAML block and the
+    body of a private key say nothing about themselves. A log is read from its
+    end or in pages, so a key may begin before the first line: when a key ends
+    here that did not begin here, everything up to its last line reads ``***``.
+
+    Every line of the answer is a line of the masked text, or ``***`` where
+    the text has fewer lines than came in. A line that holds a mask may stand
+    a line or two earlier than it was; every other line keeps its place.
+    """
+    text = "\n".join(lines)
+    given = text.split("\n")
+    end = _KEY_END_RE.search(text)
+    if end and not _KEY_BEGIN_RE.search(text, 0, end.start()):
+        text = REDACTED + text[end.end() :]
+    shown = [REDACTED] * len(given)
+    place = 0
+    for line in redact_value_text(text).split("\n"):
+        if REDACTED not in line:
+            # The text rule leaves this line as it was: its place is the next one that holds it.
+            while place < len(given) and given[place] != line:
+                place += 1
+        if place == len(given):
+            break
+        shown[place] = line
+        place += 1
+    # An entry may itself hold line breaks.
+    answer = []
+    place = 0
+    for entry in lines:
+        after = place + entry.count("\n") + 1
+        answer.append("\n".join(shown[place:after]))
+        place = after
+    return answer
 
 
 # A bearer or basic credential masked together with its scheme.

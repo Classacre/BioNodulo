@@ -13,9 +13,9 @@ import stat
 import tempfile
 import unicodedata
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, Protocol
 
 from bionodulo.core.workspace import project_root, resolve_workspace_root
@@ -107,6 +107,41 @@ def ensure_within(path: Path, root: Path) -> Path:
         ) from exc
 
     return resolved_path
+
+
+def on_another_share(place: PurePath, roots: Iterable[PurePath]) -> bool:
+    r"""Whether *place* starts on a share or device (``\\host\share``, ``\\?\``, ``\\.\``) none of *roots* starts on.
+
+    Read from the text alone: the disk is not asked. A drive letter is no
+    share here: it stands for a disk or a share the person connected, so
+    whoever wrote the path cannot choose a server with it.
+    """
+    drive = place.drive.lower()
+    return drive.startswith("\\\\") and drive not in {root.drive.lower() for root in roots}
+
+
+def resolve_inside(path: str | Path, root: Path) -> Path:
+    r"""The real place of a *path* somebody else wrote, when it lies in *root*; else ValueError.
+
+    For a path out of a workflow, a web page or a model's answer, relative to
+    *root* or absolute. It is judged by its text before anything is looked up:
+    on Windows a mere look at ``\\host\share\x`` makes the system sign in to that
+    host with the person's account, so whoever wrote the path would learn of
+    the person and be offered the sign-in. The desktop shell has the same rule
+    for the places it shows (``resolve_inside`` in
+    ``desktop/src-tauri/src/security.rs``). It also refuses another drive
+    letter by its text; here a letter is resolved first, because the settings
+    hold the resolved root (``\\nas\lab\ws``) while a step may hand on the same
+    place as the person typed it (``Z:\ws\plot.png``).
+    """
+    place = root / path
+    real_root = root.resolve()
+    if on_another_share(place, (root, real_root)):
+        raise ValueError(f"Path '{path}' is on another share than '{root}'")
+    real_place = place.resolve()
+    if not real_place.is_relative_to(real_root):
+        raise ValueError(f"Path '{path}' is outside '{root}'")
+    return real_place
 
 
 def safe_segment(name: str) -> str:

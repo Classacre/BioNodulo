@@ -17,6 +17,7 @@ import sys
 import tempfile
 import uuid
 from collections.abc import Callable
+from itertools import groupby
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -37,6 +38,7 @@ from bionodulo.core.credentials import (
     parse_json_container,
     read_every_member,
     redact_error_text,
+    redact_log_lines,
     redact_tree,
     redact_value_text,
     redact_value_tree,
@@ -49,6 +51,7 @@ from bionodulo.core.paths import (
     is_sensitive_workspace_path,
     new_run_id,
     plain_name_problem,
+    resolve_inside,
     safe_run_dir,
 )
 from bionodulo.execution.events import SCOPE_OUTER
@@ -333,9 +336,40 @@ def tool_result_for_model(name: str, result: dict[str, Any], ctx: ToolContext) -
     say whether a value is set without seeing it. A credential inside a URL, a
     request body or a command reads as ``***`` in its place. A secret of the
     open workflow, as applied or as this turn drafted it, is hidden too where
-    it turns up elsewhere in the answer: a log line, an error, a title.
+    it turns up elsewhere in the answer: a log line, an error, a title. The
+    lines of a log are read as the one text they are.
     """
-    return result if name in TOOL_RESULTS_READ_AS_IS else _as_the_model_reads(result, ctx)
+    return result if name in TOOL_RESULTS_READ_AS_IS else _as_the_model_reads(_with_masked_log(result), ctx)
+
+
+#: What stands in front of a line in a ``log_tail``: the step and the stream. A step's name holds no ``/``.
+_LOG_LINE_SOURCE_RE = re.compile(r"\[[^/\n]+/std(?:out|err)\] ")
+
+
+def _with_masked_log(answer: Any) -> Any:
+    """A tool's answer with the lines of each stream of its ``log_tail`` masked together (see redact_log_lines)."""
+    if not isinstance(answer, dict):
+        return answer
+    return {
+        key: _masked_log_tail(value) if key == "log_tail" and _is_a_list_of_texts(value) else _with_masked_log(value)
+        for key, value in answer.items()
+    }
+
+
+def _is_a_list_of_texts(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _masked_log_tail(lines: list[str]) -> list[str]:
+    def source_of(line: str) -> str:
+        found = _LOG_LINE_SOURCE_RE.match(line)
+        return found.group() if found else ""
+
+    return [
+        source + line
+        for source, stream in groupby(lines, source_of)
+        for line in redact_log_lines([line[len(source) :] for line in stream])
+    ]
 
 
 def _as_the_model_reads(value: Any, ctx: ToolContext) -> Any:
@@ -2677,8 +2711,8 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
     """
     root = _workspace_root(ctx).resolve()
     try:
-        target = (root / path).resolve()
-        target.relative_to(root)
+        # The model chooses the path, and a note in a foreign workflow can steer the model.
+        target = resolve_inside(path, root)
     except (ValueError, OSError):
         return {"error": "Path escapes the workspace root."}
     # File contents go to a third-party model and the model can be steered by
