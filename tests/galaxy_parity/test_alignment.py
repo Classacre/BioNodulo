@@ -1575,13 +1575,13 @@ def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(
     assert "--taxon-list" not in command_without_tax_filters
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "mmseqs2_easy_taxonomy" / "result_lca.tsv",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_report.txt",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_report",
     ]
     assert node_class.PLAN_OUTPUTS({"output_selection": ["report", "tophit_aln", "tophit_report"]}, tmp_path) == [
         tmp_path / "mmseqs2_easy_taxonomy" / "result_lca.tsv",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_report.txt",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_aln.tsv",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_report.txt",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_report",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_aln",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_report",
     ]
     assert node_class.PLAN_OUTPUTS({"output_selection": []}, tmp_path) == [
         tmp_path / "mmseqs2_easy_taxonomy" / "result_lca.tsv",
@@ -1706,8 +1706,8 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
             "output": "/work/mmseqs_taxonomy_assignment",
         }
     ) == (
-        "ln -s -f mystery.fastq.gz input && "
-        "mmseqs createdb input /work/mmseqs_taxonomy_assignment/sequenceDB --dbtype 1 --shuffle 0 && "
+        "ln -s -f mystery.fastq.gz input.gz && "
+        "mmseqs createdb input.gz /work/mmseqs_taxonomy_assignment/sequenceDB --dbtype 1 --shuffle 0 && "
         "cp -r /indexes/uniprot/database* . && "
         "mmseqs createtaxdb database /work/mmseqs_taxonomy_assignment/tmp && "
         "mmseqs filtertaxseqdb database /work/mmseqs_taxonomy_assignment/database_filtered --taxon-list 2,2157 && "
@@ -1723,9 +1723,9 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
         "--filter-msa 0 --filter-min-enable 10 --max-seq-id 0.85 --qid 0.15,0.30 --qsc -10 --cov 0.2 "
         "--diff 500 --pseudo-cnt-mode 1 --exhaustive-search 1 --lca-search 1 --orf-filter-e 50 "
         "--orf-filter-s 3 --lca-mode 1 --majority 0.7 --vote-mode 2 --tax-lineage 1 --blacklist 12908,28384 "
-        "--taxon-list '!9606' --rescore-mode 2 --allow-deletion 1 --min-length 45 --max-length 10000 "
+        "--taxon-list '!9606' --allow-deletion 1 --min-length 45 --max-length 10000 "
         "--max-gaps 5 --contig-start-mode 1 --contig-end-mode 0 --orf-start-mode 2 --forward-frames 1,3 "
-        "--reverse-frames 2 --translation-table 11 --translate 1 --use-all-table-starts 1 --id-offset 10 "
+        "--reverse-frames 2 --translation-table 11 --use-all-table-starts 1 --id-offset 10 "
         "--sequence-overlap 3 --sequence-split-mode 0 --headers-split-mode 1 --search-type 2 --prefilter-mode 1 "
         "--threads 12 --max-seq-len 50000 --filter-hits 1 --sort-results 1 --chain-alignments 1 --merge-query 0 && "
         "mmseqs createtsv /work/mmseqs_taxonomy_assignment/sequenceDB /work/mmseqs_taxonomy_assignment/output_taxonomy "

@@ -59,7 +59,7 @@ EXPECTED_OUTPUTS = {
     "mmseqs2_easy_linsearch": ("search_results.tsv",),
     "mmseqs2_easy_rbh": ("search_results.tsv",),
     "mmseqs2_easy_search": ("search_results",),
-    "mmseqs2_easy_taxonomy": ("result_lca.tsv", "result_report.txt"),
+    "mmseqs2_easy_taxonomy": ("result_lca.tsv", "result_report"),
     "mmseqs2_taxonomy_assignment": ("taxo_result.tsv", "taxo_result.txt", "taxo_result.html"),
 }
 

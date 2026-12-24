@@ -74,6 +74,26 @@ _FORMAT_FIELDS = (
 ).split()
 
 
+def _taxonomy_search_type(inputs: dict[str, Any]) -> str:
+    search_type = str(inputs.get("search_type", 0))
+    # MMseqs2 refuses automatic search type for nucleotides against a nucleotide database.
+    if search_type == "0" and inputs.get("database_type") == "nucleotides_tax":
+        return "3"
+    return search_type
+
+
+def _validate_ungapped_taxonomy(inputs: dict[str, Any]) -> bool | str:
+    if str(inputs.get("alignment_mode", "")) != "4":
+        return True
+    if str(inputs.get("lca_search", 0)) == "1":
+        return "alignment_mode 4 (ungapped) cannot be used with lca_search 1; use alignment_mode 0 to 3 or lca_search 0."
+    # Nucleotides against nucleotides replace lca_mode 3 with the top hit.
+    nucleotides = inputs.get("database_type") == "nucleotides_tax" and _taxonomy_search_type(inputs) == "3"
+    if str(inputs.get("lca_mode", "3")) == "3" and not nucleotides:
+        return "alignment_mode 4 (ungapped) cannot be used with lca_mode 3; use alignment_mode 0 to 3 or lca_mode 1 or 4."
+    return True
+
+
 def _validate_target_source(inputs: dict[str, Any]) -> bool | str:
     source = str(inputs.get("target_source", "history") or "history")
     if source == "history" and not str(inputs.get("target_fasta", "")).strip():
@@ -1066,12 +1086,10 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
 
     @classmethod
     def _add_prefilter_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        cmd.extend(["--add-self-matches", str(inputs.get("add_self_matches", 0))])
+        _add_kmer_length(cmd, inputs)
         cmd.extend(
             [
-                "--add-self-matches",
-                str(inputs.get("add_self_matches", 0)),
-                "-k",
-                str(inputs.get("kmer_length", 0)),
                 "--mask",
                 str(inputs.get("mask", 1)),
                 "--mask-prob",
@@ -1323,6 +1341,7 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btab184"]
     CITATION_TEXT = "Fast and sensitive taxonomic assignment to metagenomic contigs."
     VERSION = _MMseqs2EasySearchContract.VERSION
+    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod
@@ -1343,7 +1362,7 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
             return validation
         if not str(inputs.get("target_database", "")).strip():
             return "target_database is required"
-        return True
+        return _validate_ungapped_taxonomy(inputs)
 
     @classmethod
     def _add_profile_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -1444,7 +1463,7 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
         _MMseqs2EasyClusterContract._add_align_options(cmd, effective_inputs)
         cls._add_profile_options(cmd, effective_inputs)
         cls._add_taxonomy_options(cmd, effective_inputs)
-        cmd.extend(["--search-type", str(effective_inputs.get("search_type", 0))])
+        cmd.extend(["--search-type", _taxonomy_search_type(effective_inputs)])
         _MMseqs2EasyRBHContract._add_common_options(cmd, effective_inputs)
         cls._add_expert_options(cmd, effective_inputs)
         return f"{' && '.join(prelude)} && {shlex.join(cmd)}"
@@ -1458,11 +1477,11 @@ class _MMseqs2EasyTaxonomyContract(MMseqs2ContractNode):
         if "output_selection" not in inputs:
             selected = {"report"}
         if "report" in selected:
-            outputs.append(out / "result_report.txt")
+            outputs.append(out / "result_report")
         if "tophit_aln" in selected:
-            outputs.append(out / "result_tophit_aln.tsv")
+            outputs.append(out / "result_tophit_aln")
         if "tophit_report" in selected:
-            outputs.append(out / "result_tophit_report.txt")
+            outputs.append(out / "result_tophit_report")
         return outputs
 
     @classmethod
@@ -1615,6 +1634,7 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btab184"]
     CITATION_TEXT = "Fast and sensitive taxonomic assignment to metagenomic contigs."
     VERSION = _MMseqs2EasySearchContract.VERSION
+    CACHE_VERSION = "17-b804f-tooldefaults"
     SHELL = True
 
     @classmethod
@@ -1631,7 +1651,7 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
             return validation
         if not str(inputs.get("target_database", "")).strip():
             return "target_database is required"
-        return True
+        return _validate_ungapped_taxonomy(inputs)
 
     @classmethod
     def _add_prefilter_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -1641,8 +1661,11 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 str(inputs.get("add_self_matches", 0)),
                 "-s",
                 str(inputs.get("sensitivity", 2)),
-                "-k",
-                str(inputs.get("kmer_length", 0)),
+            ]
+        )
+        _add_kmer_length(cmd, inputs)
+        cmd.extend(
+            [
                 "--target-search-mode",
                 str(inputs.get("target_search_mode", 0)),
                 "--max-seqs",
@@ -1720,8 +1743,6 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
         _MMseqs2EasyTaxonomyContract._add_taxonomy_options(cmd, inputs)
         cmd.extend(
             [
-                "--rescore-mode",
-                str(inputs.get("rescore_mode", 0)),
                 "--allow-deletion",
                 str(inputs.get("allow_deletion", 0)),
                 "--min-length",
@@ -1742,8 +1763,6 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 str(inputs.get("reverse_frames", "1,2,3")),
                 "--translation-table",
                 str(inputs.get("translation_table", 1)),
-                "--translate",
-                str(inputs.get("translate", 0)),
                 "--use-all-table-starts",
                 str(inputs.get("use_all_table_starts", 0)),
                 "--id-offset",
@@ -1755,7 +1774,7 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 "--headers-split-mode",
                 str(inputs.get("headers_split_mode", 0)),
                 "--search-type",
-                str(inputs.get("search_type", 3 if inputs.get("database_type") == "nucleotides_tax" else 0)),
+                _taxonomy_search_type(inputs),
                 "--prefilter-mode",
                 str(inputs.get("prefilter_mode", 0)),
             ]
@@ -1806,13 +1825,16 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_fasta = str(inputs.get("input_fasta", ""))
+        # createdb reads gzip and bzip2 only when the name says so.
+        compression = Path(input_fasta).suffix.lower()
+        linked_input = f"input{compression}" if compression in {".gz", ".bz2"} else "input"
         commands = [
-            shlex.join(["ln", "-s", "-f", input_fasta, "input"]),
+            shlex.join(["ln", "-s", "-f", input_fasta, linked_input]),
             shlex.join(
                 [
                     "mmseqs",
                     "createdb",
-                    "input",
+                    linked_input,
                     f"{out}/sequenceDB",
                     "--dbtype",
                     str(inputs.get("dbtype", 0)),
@@ -1944,7 +1966,12 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                 ),
                 "rescore_mode": (
                     "STRING",
-                    {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True},
+                    {
+                        "default": "0",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "No effect: MMseqs2 taxonomy sets the rescore mode itself",
+                    },
                 ),
                 "allow_deletion": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
                 "min_length": ("INT", {"default": 30, "min": 1, "advanced": True}),
@@ -1998,7 +2025,16 @@ class _MMseqs2TaxonomyAssignmentContract(MMseqs2ContractNode):
                         "advanced": True,
                     },
                 ),
-                "translate": ("INT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "translate": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 1,
+                        "advanced": True,
+                        "description": "No effect: MMseqs2 translates by itself where a search needs it",
+                    },
+                ),
                 "use_all_table_starts": (
                     "INT",
                     {"default": 0, "min": 0, "max": 1, "advanced": True},
