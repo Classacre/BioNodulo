@@ -11,7 +11,9 @@ class BiSCoTNode(CommandNode):
 
     NODE_ID = "biscot"
     DISPLAY_NAME = "BiSCoT"
-    REQUIRED_CONDA_PACKAGES = ["biscot", "blat", "ucsc-pslsort", "ucsc-pslreps"]
+    # BiSCoT asks for argparse, which channels only have for Python 3.6 and older.
+    REQUIRED_CONDA_PACKAGES = ["biscot", "argparse", "blat", "ucsc-pslsort", "ucsc-pslreps"]
+    ENVIRONMENT = {"type": "pixi", "name": "biscot"}
     CATEGORY = "assembly"
     DESCRIPTION = "Correct Bionano optical-map scaffolds by merging contigs, re-estimating gaps, and writing FASTA and AGP scaffolds."
     SEARCH_ALIASES = [

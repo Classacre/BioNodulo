@@ -44,7 +44,7 @@ class BayeScanNode(CommandNode):
         "pilot_runs",
         "allele_frequencies",
     )
-    REQUIRED_EXECUTABLES = ["bayescan2"]
+    REQUIRED_EXECUTABLES = ["bayescan_2.1"]
     DOCUMENTATION_URL = "http://cmpg.unibe.ch/software/BayeScan/"
     CITATION_DOIS = ["10.1534/genetics.108.092221"]
     CITATION_URLS = [f"{DOI_URL}10.1534/genetics.108.092221"]
@@ -96,7 +96,7 @@ class BayeScanNode(CommandNode):
             "-p",
             discovered_dir,
             "&&",
-            "bayescan2",
+            "bayescan_2.1",
             str(inputs.get("input", "")),
             "-od",
             discovered_dir,

@@ -26,7 +26,7 @@ class EmbossEprimer3Node(EmbossBase):
     RETURN_NAMES = ('outfile',)
     OUTPUT_FILENAMES = ('outfile.out',)
     REQUIRED_EXECUTABLES = ['eprimer3']
-    REQUIRED_CONDA_PACKAGES = ["emboss"]
+    REQUIRED_CONDA_PACKAGES = ["emboss", "primer3"]
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/eprimer3.html"
     PATH_INPUTS = ('sequence', 'mishyblibraryfile', 'mispriminglibraryfile')
