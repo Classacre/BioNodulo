@@ -1,18 +1,21 @@
 """POD5 Subset reads and writes in the workflow's environment, not in the backend's process.
 
 The backend's Python has no pod5, so the step hands a small program to the
-environment's Python. A stand-in takes the place of the library and of the
-environment (tests/support/pod5_stand_in.py); the one test with the real library
-is in tests/nodes/long_read/test_modkit_extract_pod5_subset.py.
+environment's Python. Most tests put a stand-in in the place of the library and of
+the environment (tests/support/pod5_stand_in.py). The tests at the end copy real
+files with the real library, where it is installed.
 """
 
 from __future__ import annotations
 
 import ast
 import asyncio
+import datetime
 import hashlib
 import json
+import subprocess
 import sys
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +42,7 @@ from bionodulo.nodes.registry import NodeRegistry
 from tests.support.pod5_stand_in import (
     POD5_MODULE_WITHOUT_COUNT,
     SLOW_READS,
+    install_bioconda_types,
     install_pod5_stand_in,
     stand_in_environment,
     step_context,
@@ -269,7 +273,7 @@ async def test_stop_ends_the_step_while_it_reads(place: Path, monkeypatch: pytes
     ticks = place / "ticks"
     monkeypatch.setenv(SLOW_READS, str(ticks))
     context = stand_in_environment(place, monkeypatch)
-    step = asyncio.create_task(_subset(_reads_file(place, 100_000), context, num_reads=3, seed=7))
+    step = asyncio.create_task(_subset(_reads_file(place, 100_000), context, num_reads=100_000, seed=7))
     while not ticks.exists():
         assert not step.done(), step.exception()
         await asyncio.sleep(0.02)
@@ -300,4 +304,124 @@ def test_the_program_needs_nothing_the_environment_lacks() -> None:
         )
     }
     assert "pod5" in imported
-    assert imported - sys.stdlib_module_names == set(Pod5SubsetNode.REQUIRED_CONDA_PACKAGES)
+    # The pod5 package brings numpy: the library itself is built on it.
+    assert imported - sys.stdlib_module_names == {"numpy", *Pod5SubsetNode.REQUIRED_CONDA_PACKAGES}
+
+
+# More than one batch: the library puts 1000 reads into each.
+MANY_READS = 2300
+
+
+def _write_pod5(path: Path, count: int, *, compressed: bool = True) -> Path:
+    """A real POD5 file whose reads all differ; some have no signal, one has several pieces of it."""
+    np = pytest.importorskip("numpy")
+    pod5 = pytest.importorskip("pod5", reason="the pod5 library is not installed here")
+    start = datetime.datetime(2026, 1, 2, tzinfo=datetime.timezone.utc)
+    runs = [
+        pod5.RunInfo(
+            acquisition_id=f"acquisition-{number}",
+            acquisition_start_time=start,
+            adc_max=4095,
+            adc_min=-4096,
+            context_tags={"tag": str(number)},
+            experiment_name="experiment",
+            flow_cell_id="cell",
+            flow_cell_product_code="FLO",
+            protocol_name="protocol",
+            protocol_run_id="protocol run",
+            protocol_start_time=start,
+            sample_id=f"sample-{number}",
+            sample_rate=4000,
+            sequencing_kit="kit",
+            sequencer_position="position",
+            sequencer_position_type="type",
+            software="software",
+            system_name="system",
+            system_type="grid",
+            tracking_id={"id": str(number)},
+        )
+        for number in range(2)
+    ]
+    random = np.random.default_rng(3)
+    reasons = [pod5.EndReasonEnum.SIGNAL_POSITIVE, pod5.EndReasonEnum.MUX_CHANGE]
+    signal_type = pod5.writer.SignalType.VbzSignal if compressed else pod5.writer.SignalType.UncompressedSignal
+    with pod5.Writer(path, signal_compression_type=signal_type) as writer:
+        for index in range(count):
+            samples = 250_000 if index == 1 else index % 40
+            writer.add_read(
+                pod5.Read(
+                    read_id=uuid.UUID(int=(index * 7919) % 100_003),
+                    pore=pod5.Pore(channel=index % 500 + 1, well=index % 4 + 1, pore_type=f"pore-{index % 3}"),
+                    calibration=pod5.Calibration(offset=float(index % 9), scale=0.5 + index % 5),
+                    read_number=index,
+                    start_sample=index * 11,
+                    median_before=180.0 + index % 6,
+                    end_reason=pod5.EndReason(reason=reasons[index % 2], forced=index % 3 == 0),
+                    run_info=runs[index // 1500],
+                    num_minknow_events=index % 13,
+                    tracked_scaling=pod5.pod5_types.ShiftScalePair(shift=1.0 + index % 2, scale=2.0),
+                    predicted_scaling=pod5.pod5_types.ShiftScalePair(shift=3.0, scale=4.0 + index % 2),
+                    num_reads_since_mux_change=index % 17,
+                    time_since_mux_change=float(index % 19),
+                    signal=random.integers(-500, 1500, samples, dtype=np.int16),
+                )
+            )
+    return path
+
+
+def _content(path: str | Path) -> list[str]:
+    """Everything the library knows about each read, in the order of the file."""
+    import pod5
+
+    with pod5.Reader(path) as reader:
+        return [
+            repr({**vars(record.to_read()), "signal": hashlib.sha256(record.signal.tobytes()).hexdigest()})
+            for record in reader.reads()
+        ]
+
+
+def _chosen(count: int, num_reads: int, seed: int) -> list[int]:
+    program: dict[str, Any] = {"__name__": "subset_program"}
+    exec(pod5_subset.SUBSET_PROGRAM, program)
+    return program["selected_indices"](count, num_reads, seed)
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize("build", ["pypi", "bioconda"])
+@pytest.mark.asyncio
+async def test_a_file_of_several_batches_keeps_reads_order_signals_and_metadata(
+    place: Path, monkeypatch: pytest.MonkeyPatch, build: str
+) -> None:
+    source = _write_pod5(place / "reads.pod5", MANY_READS)
+    if build == "bioconda":
+        install_bioconda_types(place, monkeypatch)
+        # The library sees the type that it cannot decode in that build.
+        look = "import pod5, sys; print(pod5.Reader(sys.argv[1]).signal_table.schema.field('signal').type)"
+        seen = subprocess.run([sys.executable, "-c", look, str(source)], capture_output=True, text=True, check=True)
+        assert seen.stdout.startswith("extension<minknow.vbz")
+    reads = _content(source)
+    assert len(set(reads)) == MANY_READS
+
+    for num_reads in (MANY_READS, 700, 1):
+        subset, summary = await Pod5SubsetNode().run(
+            pod5_path=str(source), num_reads=num_reads, seed=7, context=step_context(place / "step")
+        )
+
+        assert _content(subset) == [reads[index] for index in _chosen(MANY_READS, num_reads, 7)]
+        said = json.loads(Path(summary).read_text(encoding="utf-8"))
+        assert (said["n_input_reads"], said["n_output_reads"]) == (MANY_READS, num_reads)
+        assert said["counted_from_footer"] is True
+        assert said["sha256"] == hashlib.sha256(Path(subset).read_bytes()).hexdigest()
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.asyncio
+async def test_a_file_with_uncompressed_signals_is_copied_too(place: Path) -> None:
+    source = _write_pod5(place / "reads.pod5", 50, compressed=False)
+    reads = _content(source)
+
+    subset, _ = await Pod5SubsetNode().run(
+        pod5_path=str(source), num_reads=20, seed=7, context=step_context(place / "step")
+    )
+
+    assert _content(subset) == [reads[index] for index in _chosen(50, 20, 7)]
