@@ -82,13 +82,13 @@ export class Sim {
     const who = this.clients.find(c => c.key === headers['x-client']);
     await new Promise(resolve => setTimeout(resolve, this.lag()));
     if (who && !who.online) throw new TypeError('Failed to fetch');
-    const answer = this.route(path, init.method ?? 'GET', init.body ? JSON.parse(String(init.body)) : null, headers, who);
+    const answer = this.route(path, init.method ?? 'GET', init.body ? JSON.parse(String(init.body)) : null, who);
     await new Promise(resolve => setTimeout(resolve, this.lag()));
     if (who && !who.online) throw new TypeError('Failed to fetch');
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   };
 
-  private route(path: string, method: string, body: Record<string, unknown> | null, headers: Record<string, string>, who?: Client): { status: number; body: unknown } {
+  private route(path: string, method: string, body: Record<string, unknown> | null, who?: Client): { status: number; body: unknown } {
     const ok = (data: unknown) => ({ status: 200, body: { success: true, data } });
     const no = (status: number, error: string) => ({ status, body: { success: false, error } });
     const guest = who?.kind === 'guest' || who?.kind === 'viewer';
