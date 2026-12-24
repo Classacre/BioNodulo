@@ -1404,6 +1404,7 @@ class _Clair3Contract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = ["clair3"]
     DOCUMENTATION_URL = "https://github.com/HKU-BAL/Clair3"
     VERSION = "2.0.1"
+    CACHE_VERSION = "2.0.1-phased"
 
     _PLATFORMS = {"ont", "hifi", "ilmn"}
 
@@ -1462,7 +1463,28 @@ class _Clair3Contract(VariantEvidenceContract):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         node_out = Path(output_dir) / cls.NODE_ID
         node_out.mkdir(parents=True, exist_ok=True)
+        if inputs.get("pileup_only"):
+            return [node_out / "pileup.vcf.gz"]
+        if inputs.get("enable_phasing"):
+            return [node_out / "phased_merge_output.vcf.gz"]
         return [node_out / "merge_output.vcf.gz"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # With no calls to phase, Clair3 ends without a phased file; the empty call set stands for it.
+        import gzip
+        import shutil
+
+        phased = outputs[0]
+        merged = phased.with_name("merge_output.vcf.gz")
+        if phased.name.startswith("phased_") and not phased.exists() and merged.is_file():
+            with gzip.open(merged, "rt", encoding="utf-8", errors="replace") as handle:
+                no_calls = all(line.startswith("#") for line in handle)
+            if no_calls:
+                shutil.copyfile(merged, phased)
+                if Path(f"{merged}.tbi").is_file():
+                    shutil.copyfile(f"{merged}.tbi", f"{phased}.tbi")
+        return outputs
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1482,8 +1504,8 @@ class _Clair3Contract(VariantEvidenceContract):
                 "qual": ("INT", {"default": 2, "min": 0, "advanced": True}),
                 "chunk_size": ("INT", {"default": 5000000, "min": 1, "advanced": True}),
                 "include_all_ctgs": ("BOOLEAN", {"default": False, "advanced": True}),
-                "pileup_only": ("BOOLEAN", {"default": False, "advanced": True}),
-                "enable_phasing": ("BOOLEAN", {"default": False, "advanced": True}),
+                "pileup_only": ("BOOLEAN", {"default": False, "description": "Stop after the pileup model and return its calls", "advanced": True}),
+                "enable_phasing": ("BOOLEAN", {"default": False, "description": "Phase the calls with WhatsHap and return the phased VCF; no effect with pileup_only", "advanced": True}),
                 "haploid_precise": ("BOOLEAN", {"default": False, "advanced": True}),
                 "haploid_sensitive": ("BOOLEAN", {"default": False, "advanced": True}),
                 "enable_dwell_time": ("BOOLEAN", {"default": False, "advanced": True}),
