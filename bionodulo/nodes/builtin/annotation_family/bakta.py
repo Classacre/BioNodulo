@@ -137,9 +137,7 @@ class BaktaNode(CommandNode):
                     {
                         "default": 1,
                         "min": 0,
-                        "description": (
-                            "Minimum contig size; Galaxy uses 200 in compliant mode when unset"
-                        ),
+                        "description": "Minimum contig size; compliant mode always uses 200",
                     },
                 ),
                 "genus": ("STRING", {"default": ""}),
@@ -189,7 +187,15 @@ class BaktaNode(CommandNode):
 
     @classmethod
     def _output_selection(cls, inputs: dict[str, Any]) -> list[str]:
-        return cls._as_list(inputs.get("output_selection"), cls.DEFAULT_OUTPUT_SELECTION)
+        """The selected outputs that Bakta writes with these settings."""
+        selected = cls._as_list(inputs.get("output_selection"), cls.DEFAULT_OUTPUT_SELECTION)
+        skipped = cls._as_list(inputs.get("skip_analysis"))
+        not_written: set[str] = set()
+        if inputs.get("meta") or "--skip-plot" in skipped:
+            not_written.add("file_plot")
+        if "--skip-cds" in skipped:
+            not_written.update({"hypo_tsv", "hypo_fa"})
+        return [name for name in selected if name not in not_written]
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -219,6 +225,11 @@ class BaktaNode(CommandNode):
             return (
                 "output_selection entries must be one of: "
                 f"{', '.join(cls.OUTPUT_SELECTION_OPTIONS)}"
+            )
+        if not cls._output_selection(inputs):
+            return (
+                "Bakta writes none of the selected output_selection files with meta or these skip_analysis "
+                "entries; select another output, for example file_tsv"
             )
         return True
 
@@ -274,8 +285,11 @@ class BaktaNode(CommandNode):
         )
 
         commands = [
-            _shell_join(["mkdir", "-p", "./database_path/amrfinderplus-db", out_dir]),
+            _shell_join(["mkdir", "-p", "./database_path", out_dir]),
             f"ln -s {_shell_join([str(inputs.get('bakta_db', ''))])}/* database_path",
+            # The database may bring its own amrfinderplus-db; the amrfinder_db input replaces it.
+            "rm -f database_path/amrfinderplus-db",
+            "mkdir -p database_path/amrfinderplus-db",
             _shell_join(
                 [
                     "ln",

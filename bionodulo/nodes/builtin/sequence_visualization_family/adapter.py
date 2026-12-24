@@ -165,6 +165,8 @@ class _BarrnapContract(_MappedOutputContract):
             validation = cls._validate_float_range(inputs, key, default)
             if validation is not True:
                 return validation
+            if float(inputs.get(key, default)) == 0:
+                return f"{key} must be greater than 0 and at most 1; barrnap stops at 0"
         validation = cls._validate_float(inputs, "evalue", "1e-06")
         if validation is not True:
             return validation
@@ -191,7 +193,7 @@ class _BarrnapContract(_MappedOutputContract):
                         "default": 0.5,
                         "min": 0,
                         "max": 1,
-                        "description": "Proportional length threshold below which predictions are rejected",
+                        "description": "Proportional length threshold below which predictions are rejected; greater than 0",
                     },
                 ),
                 "lencutoff": (
@@ -200,7 +202,7 @@ class _BarrnapContract(_MappedOutputContract):
                         "default": 0.8,
                         "min": 0,
                         "max": 1,
-                        "description": "Proportional length threshold below which predictions are tagged as pseudo",
+                        "description": "Proportional length threshold below which predictions are tagged as pseudo; greater than 0",
                     },
                 ),
                 "evalue": ("FLOAT", {"default": 1e-6, "min": 0, "description": "Similarity e-value cutoff"}),
