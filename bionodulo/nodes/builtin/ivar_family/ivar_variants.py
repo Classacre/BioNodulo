@@ -9,5 +9,4 @@ class IVarVariantsNode(_NodeContract):
         "variants.tsv": "variants_tsv",
         "variants.vcf": "variants_vcf",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "IVarVariantsNode"
