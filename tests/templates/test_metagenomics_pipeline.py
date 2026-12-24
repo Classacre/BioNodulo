@@ -28,6 +28,7 @@ NODES = {
     "render_humann_tab_0": "table_preview",
     "render_humann_tab_1": "table_preview",
     "render_humann_tab_2": "table_preview",
+    "krona_001": "krona",
     "humann_profile_001": "input_file",
 }
 WIRING = [

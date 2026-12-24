@@ -1,29 +1,11 @@
-"""Tests for the domain gold-standard viz nodes (Krona, Scanpy) and their
-wiring into the metagenomics / single-cell templates."""
+"""Tests for the domain gold-standard viz nodes (Krona, Scanpy)."""
 
 from __future__ import annotations
-
-import json
-from pathlib import Path
 
 from bionodulo.nodes.builtin.metagenomics_family.krona import KronaTaxonomyNode
 from bionodulo.nodes.builtin.single_cell_spatial_family.scanpy_umap import ScanpyUmapNode
 from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.paths import posix
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def _template(name: str) -> dict:
-    return json.loads((ROOT / "templates" / name).read_text(encoding="utf-8"))
-
-
-def _has_edge(wf: dict, src: str, out: str, dst: str, inp: str) -> bool:
-    return any(
-        e.get("from") == {"node": src, "output": out} and e.get("to") == {"node": dst, "input": inp}
-        for e in wf["edges"]
-    )
-
 
 def test_krona_and_scanpy_nodes_registered_for_discovery() -> None:
     info = shared_builtin_registry().object_info()
@@ -76,27 +58,3 @@ def test_scanpy_script_runs_standard_pipeline() -> None:
         "qc.png",
     ):
         assert needle in script
-
-
-def test_metagenomics_template_wires_krona_from_kraken() -> None:
-    wf = _template("metagenomics_pipeline.json")
-    types = {n["id"]: n["type"] for n in wf["nodes"]}
-    assert types["krona_001"] == "krona"
-    # Krona is inline-previewable, so it renders on the node — no separate sink.
-    assert "render_krona_html_1" not in types
-    assert _has_edge(wf, "kraken2_001", "classification", "krona_001", "classification")
-    # taxonomy.tab is built in-workflow from the NCBI taxdump: KronaTools
-    # publishes no prebuilt database, only updateTaxonomy.sh.
-    assert _has_edge(wf, "krona_build_taxonomy_001", "taxonomy", "krona_001", "taxonomy")
-
-
-def test_single_cell_template_wires_scanpy_umap() -> None:
-    wf = _template("single_cell_pipeline.json")
-    types = {n["id"]: n["type"] for n in wf["nodes"]}
-    assert types["scanpy_umap_001"] == "scanpy_umap"
-    assert types["render_umap_ima_1"] == "image_preview"
-    # Cell Ranger is BYOL and unusable unattended; STARsolo feeds the same
-    # matrix, as a Matrix-Market directory rather than an HDF5.
-    assert _has_edge(wf, "starsolo_001", "filtered_matrix", "scanpy_umap_001", "matrix_h5")
-    assert _has_edge(wf, "scanpy_umap_001", "umap_png", "render_umap_ima_1", "file")
-    assert _has_edge(wf, "scanpy_umap_001", "qc_violin_png", "render_qc_violin_ima_2", "file")

@@ -22,6 +22,8 @@ NODES = {
     "starsolo_001": "starsolo_count",
     "qc_dashboard_001": "qc_dashboard",
     "qc_dashboard_preview_001": "html_preview",
+    "scanpy_umap_001": "scanpy_umap",
+    "render_umap_ima_1": "image_preview",
 }
 WIRING = [
     "genome_fasta_001.reference -> star_index_001.reference",
@@ -29,6 +31,9 @@ WIRING = [
     "star_index_001.index -> starsolo_001.genome_dir",
     "r2_001.read1 -> starsolo_001.cdna_fastq",
     "r1_001.read1 -> starsolo_001.barcode_fastq",
+    "starsolo_001.filtered_matrix -> scanpy_umap_001.matrix_h5",
+    "scanpy_umap_001.umap_png -> render_umap_ima_1.file",
+    "scanpy_umap_001.qc_violin_png -> render_qc_violin_ima_2.file",
     "qc_dashboard_001.qc_dashboard -> qc_dashboard_preview_001.file",
 ]
 OUTPUTS = {
