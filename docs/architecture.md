@@ -921,6 +921,14 @@ the final state of every step. The editor never works out by itself how a step
 ended while that record can be read. A finished run's log is read when it is
 looked at (`runLogs.ts`); at start only the end of the newest one is.
 
+At start the editor lists the finished runs the engine holds in memory, the
+last to finish. The run store (`runs/runs.db`) keeps them all, unless a limit is
+set; the Runs panel reads the others on request with `GET /api/runs`, page by
+page, and opens one from its record (`web/src/features/runs/olderRuns.ts`). They
+are in a list of their own (`olderRunsAtom`), which the canvas does not read. The
+store is sorted by when a run was created and memory by when it finished, so an
+offset is never the number of runs listed.
+
 A cloud run ends in the same state through the same reducer
 (`bindRunEvents.ts`), but its events are polled: the website keeps what the
 worker posts, and the editor asks `GET /api/runs/{id}/events` for what follows

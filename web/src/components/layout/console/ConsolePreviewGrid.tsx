@@ -23,6 +23,11 @@ function hasExtension(path: string, extensions: string[]): boolean {
   return extensions.some(ext => lower.endsWith(ext));
 }
 
+/** The file's name; the engine writes its paths as its system does, on Windows with backslashes. */
+function fileName(path: string): string | undefined {
+  return path.split(/[\\/]/).pop();
+}
+
 /** Image and HTML outputs of local runs, served by the host from the run directory. */
 export function derivePreviews(history: RunRecord[], t: TFunction): ConsolePreviews {
   const images: ImagePreview[] = [];
@@ -34,12 +39,12 @@ export function derivePreviews(history: RunRecord[], t: TFunction): ConsolePrevi
         images.push({
           src,
           alt: t('console.previewImageAlt', { node: nodeId }),
-          filename: path.split('/').pop() || `${nodeId}.png`,
+          filename: fileName(path) || `${nodeId}.png`,
           runId: run.run_id,
           nodeId,
         });
       } else if (hasExtension(path, HTML_EXTS)) {
-        html.push({ src, filename: path.split('/').pop() || `${nodeId}.html`, runId: run.run_id, nodeId });
+        html.push({ src, filename: fileName(path) || `${nodeId}.html`, runId: run.run_id, nodeId });
       }
     }
   }
