@@ -11,7 +11,7 @@ class FargeneNode(CommandNode):
 
     NODE_ID = "fargene"
     DISPLAY_NAME = "fargene"
-    REQUIRED_CONDA_PACKAGES = ["fargene", "tar"]
+    REQUIRED_CONDA_PACKAGES = ["fargene", "tar", "gzip"]
     CATEGORY = "annotation"
     DESCRIPTION = "Identify and reconstruct antibiotic resistance genes from metagenomic reads or contigs with fARGene."
     SEARCH_ALIASES = [
@@ -32,7 +32,7 @@ class FargeneNode(CommandNode):
         "predictedGenes": "predicted_genes",
     }
     CACHE_VERSION = "outputs-by-name"
-    REQUIRED_EXECUTABLES = ["fargene", "tar"]
+    REQUIRED_EXECUTABLES = ["fargene", "tar", "gzip"]
     DOCUMENTATION_URL = "https://github.com/fannyhb/fargene"
     CITATION_DOIS = ["10.1186/s40168-019-0670-1"]
     CITATION_URLS = [f"{DOI_URL}10.1186/s40168-019-0670-1"]
@@ -41,29 +41,47 @@ class FargeneNode(CommandNode):
     SHELL = True
 
     INPUT_TYPES_ALLOWED = ["paired", "collection", "sequence"]
-    MODELS = ["class_a", "class_b_1_2", "class_b_3", "class_c", "class_d_1", "class_d_2", "qnr"]
+    MODELS = [
+        "class_a",
+        "class_b_1_2",
+        "class_b_3",
+        "class_c",
+        "class_d_1",
+        "class_d_2",
+        "qnr",
+        "b1",
+        "tet_efflux",
+        "tet_rpg",
+        "tet_enzyme",
+    ]
 
     @classmethod
     def _input_type(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("input_type", "") or "")
 
     @classmethod
-    def _identifier(cls, inputs: dict[str, Any], path_key: str, identifier_key: str) -> str:
-        identifier = str(inputs.get(identifier_key, "") or "")
-        if identifier:
-            return _safe_identifier(identifier)
-        return _safe_identifier(Path(str(inputs.get(path_key, ""))).name)
-
-    @classmethod
     def _sequence_identifiers(cls, inputs: dict[str, Any], sequences: list[str]) -> list[str]:
         identifiers = _as_list(inputs.get("sequence_identifiers", inputs.get("element_identifiers")))
-        if not identifiers:
-            identifiers = [Path(path).name for path in sequences]
-        identifiers.extend(Path(path).name for path in sequences[len(identifiers) :])
+        identifiers.extend(cls._unpacked_name(path) for path in sequences[len(identifiers) :])
         return [_safe_identifier(identifier) for identifier in identifiers[: len(sequences)]]
 
     @classmethod
+    def _unpacked_name(cls, path: str) -> str:
+        return Path(path).name.removesuffix(".gz").removesuffix(".bgz")
+
+    @classmethod
+    def _collection_files(cls, inputs: dict[str, Any]) -> list[str]:
+        """The files of a collection given as a plain list, forward and reverse in turn; else empty."""
+        value = inputs.get("input_collection") or []
+        items = [value] if isinstance(value, (str, Path)) else list(value)
+        return [str(item) for item in items] if all(isinstance(item, (str, Path)) for item in items) else []
+
+    @classmethod
     def _collection_entries(cls, inputs: dict[str, Any]) -> list[tuple[str, str, str]]:
+        files = cls._collection_files(inputs)
+        if files:
+            pairs = zip(files[::2], files[1::2], strict=False)
+            return [(forward, reverse, f"pair_{number}") for number, (forward, reverse) in enumerate(pairs, start=1)]
         entries = []
         for index, item in enumerate(inputs.get("input_collection") or []):
             if isinstance(item, dict):
@@ -74,6 +92,29 @@ class FargeneNode(CommandNode):
         return entries
 
     @classmethod
+    def _staged_files(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
+        """Each input file with the name fargene reads it under."""
+        input_type = cls._input_type(inputs)
+        if input_type == "paired":
+            staged = []
+            for key in ("R1", "R2"):
+                path = str(inputs.get(key, ""))
+                identifier = str(inputs.get(f"{key}_identifier", "") or "") or cls._unpacked_name(path)
+                staged.append((path, f"{_safe_identifier(identifier)}.fastq"))
+            return staged
+        if input_type == "collection":
+            return [
+                (path, f"{identifier}_{read}.fastq")
+                for forward, reverse, identifier in cls._collection_entries(inputs)
+                for read, path in ((1, forward), (2, reverse))
+            ]
+        sequences = _as_list(inputs.get("input_sequence"))
+        return [
+            (path, f"{identifier}.fasta")
+            for path, identifier in zip(sequences, cls._sequence_identifiers(inputs, sequences), strict=False)
+        ]
+
+    @classmethod
     def _add_optional_flags(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         if float(inputs.get("meta_score", 0.0) or 0.0) != 0.0:
             cmd.extend(["--meta-score", str(inputs.get("meta_score"))])
@@ -81,7 +122,7 @@ class FargeneNode(CommandNode):
             cmd.extend(["--score", str(inputs.get("score"))])
         if inputs.get("protein"):
             cmd.append("--protein")
-        if int(inputs.get("min_orf_length", 90) or 90) != 90:
+        if inputs.get("min_orf_length") not in (None, ""):
             cmd.extend(["--min-orf-length", str(inputs.get("min_orf_length"))])
         for key, flag in [
             ("retrieve_whole", "--retrieve-whole"),
@@ -99,25 +140,17 @@ class FargeneNode(CommandNode):
         out = _out(inputs)
         commands = [_shell_join(["mkdir", "-p", out])]
         input_type = cls._input_type(inputs)
-        if input_type == "paired":
-            r1_name = f"{cls._identifier(inputs, 'R1', 'R1_identifier')}.fastq"
-            r2_name = f"{cls._identifier(inputs, 'R2', 'R2_identifier')}.fastq"
-            commands.append(_shell_join(["ln", "-fs", str(inputs.get("R1", "")), r1_name]))
-            commands.append(_shell_join(["ln", "-fs", str(inputs.get("R2", "")), r2_name]))
-        elif input_type == "collection":
-            for forward, reverse, identifier in cls._collection_entries(inputs):
-                commands.append(_shell_join(["ln", "-fs", forward, f"{identifier}_1.fastq"]))
-                commands.append(_shell_join(["ln", "-fs", reverse, f"{identifier}_2.fastq"]))
-        elif input_type == "sequence":
-            sequences = _as_list(inputs.get("input_sequence"))
-            for path, identifier in zip(sequences, cls._sequence_identifiers(inputs, sequences), strict=False):
-                commands.append(_shell_join(["ln", "-fs", path, f"{identifier}.fasta"]))
+        staged = cls._staged_files(inputs)
+        for path, name in staged:
+            # fargene reads its inputs as plain text.
+            if path.endswith((".gz", ".bgz")):
+                commands.append(_shell_join(["gzip", "-dc", path, ">", name]))
+            else:
+                commands.append(_shell_join(["ln", "-fs", path, name]))
 
-        cmd = ["fargene", "--infiles"]
+        cmd = ["fargene", "--infiles", *(name for _, name in staged)]
         if input_type in {"paired", "collection"}:
-            cmd.extend(["*.fastq", "--meta"])
-        else:
-            cmd.append("*.fasta")
+            cmd.append("--meta")
         cmd.extend(
             [
                 "--hmm-model",
@@ -140,8 +173,9 @@ class FargeneNode(CommandNode):
         if input_type in {"paired", "collection"}:
             commands.append(_shell_join(["cp", "retrievedFragments.tar.gz", f"{out}/retrievedFragments.tar.gz"]))
         commands.append(_shell_join(["cp", "fargene_analysis.log", f"{out}/fargene_analysis.log"]))
-        commands.append(_shell_join(["cp", "-r", "fargene_output/hmmsearchresults", f"{out}/hmmsearchresults"]))
-        commands.append(_shell_join(["cp", "-r", "fargene_output/predictedGenes", f"{out}/predictedGenes"]))
+        # "/." copies the files themselves, also when the folder is already there.
+        commands.append(_shell_join(["cp", "-r", "fargene_output/hmmsearchresults/.", f"{out}/hmmsearchresults"]))
+        commands.append(_shell_join(["cp", "-r", "fargene_output/predictedGenes/.", f"{out}/predictedGenes"]))
         return " && ".join(commands)
 
     @classmethod
@@ -167,7 +201,10 @@ class FargeneNode(CommandNode):
                 "R2": ("FASTQ", {"default": "", "description": "Reverse reads for paired input"}),
                 "R1_identifier": ("STRING", {"default": "", "advanced": True, "description": "Galaxy element identifier for R1"}),
                 "R2_identifier": ("STRING", {"default": "", "advanced": True, "description": "Galaxy element identifier for R2"}),
-                "input_collection": ("FASTQ_LIST", {"default": [], "multiple": True, "description": "Paired read collection"}),
+                "input_collection": (
+                    "FASTQ_LIST",
+                    {"default": [], "multiple": True, "description": "Paired reads: forward and reverse files in turn"},
+                ),
                 "input_sequence": ("FASTA", {"default": [], "multiple": True, "description": "Input contigs or genomes"}),
                 "sequence_identifiers": (
                     "STRING",
@@ -176,7 +213,10 @@ class FargeneNode(CommandNode):
                 "score": ("FLOAT", {"default": 0.0, "min": 0, "description": "Threshold for classifying nearly complete genes"}),
                 "meta_score": ("FLOAT", {"default": 0.0, "min": 0, "description": "Fragment score per amino acid"}),
                 "protein": ("BOOLEAN", {"default": False, "description": "Use protein mode"}),
-                "min_orf_length": ("INT", {"default": 90, "min": 1, "description": "Minimum predicted ORF length"}),
+                "min_orf_length": (
+                    "INT",
+                    {"min": 1, "description": "Minimum predicted ORF length in nt; empty uses 90% of the model length"},
+                ),
                 "retrieve_whole": ("BOOLEAN", {"default": False, "description": "Retrieve whole sequence where a hit is detected"}),
                 "no_orf_predict": ("BOOLEAN", {"default": False, "description": "Disable ORF prediction"}),
                 "no_quality_filtering": ("BOOLEAN", {"default": False, "description": "Disable metagenomic quality filtering"}),
@@ -195,13 +235,19 @@ class FargeneNode(CommandNode):
             return "input_type must be one of: paired, collection, sequence"
         if input_type == "paired" and (not str(inputs.get("R1", "")).strip() or not str(inputs.get("R2", "")).strip()):
             return "R1 and R2 are required for paired input"
+        files = cls._collection_files(inputs)
+        if input_type == "collection" and len(files) % 2:
+            return (
+                f"input_collection holds {len(files)} files; paired reads need an even number, "
+                "forward and reverse in turn"
+            )
         if input_type == "collection" and not cls._collection_entries(inputs):
             return "input_collection is required for collection input"
         if input_type == "sequence" and not _as_list(inputs.get("input_sequence")):
             return "input_sequence is required for sequence input"
         model = str(inputs.get("models", "class_a") or "class_a")
         if model not in cls.MODELS:
-            return "models must be one of: class_a, class_b_1_2, class_b_3, class_c, class_d_1, class_d_2, qnr"
+            return f"models must be one of: {', '.join(cls.MODELS)}"
         for name, minimum in {"score": 0, "meta_score": 0, "min_orf_length": 1, "threads": 1}.items():
             raw = inputs.get(name)
             if raw is None or str(raw) == "":
@@ -212,6 +258,13 @@ class FargeneNode(CommandNode):
                 return f"{name} must be a number" if name in {"score", "meta_score"} else f"{name} must be an integer"
             if value < minimum:
                 return f"{name} must be >= {minimum}"
+        names = [name for _, name in cls._staged_files(inputs)]
+        twice = sorted({name for name in names if names.count(name) > 1})
+        if twice:
+            return (
+                f"two inputs would be read under the same name {', '.join(twice)}; "
+                "rename the files or give each its own identifier"
+            )
         return super().VALIDATE_INPUTS(inputs)
 
 pin_contract(FargeneNode)

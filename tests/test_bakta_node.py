@@ -133,8 +133,10 @@ def test_bakta_renders_galaxy_command_outputs_and_validation(tmp_path: Path) -> 
 
     assert node_class.SHELL is True
     assert command == (
-        "mkdir -p ./database_path/amrfinderplus-db /work/bakta && "
+        "mkdir -p ./database_path /work/bakta && "
         "ln -s '/refs/bakta db'/* database_path && "
+        "rm -f database_path/amrfinderplus-db && "
+        "mkdir -p database_path/amrfinderplus-db && "
         "ln -s /refs/amrfinder/ database_path/amrfinderplus-db/latest && "
         "bakta --verbose --threads 6 --db ./database_path --output bakta_output "
         "--min-contig-length 250 --prefix bakta_output --genus Escherichia "
@@ -144,8 +146,7 @@ def test_bakta_renders_galaxy_command_outputs_and_validation(tmp_path: Path) -> 
         "--skip-trna --skip-plot 'assembly with spaces.fna' 2>&1 | tee /work/bakta/logfile.txt && "
         "cp bakta_output/bakta_output.tsv /work/bakta/annotation_tsv.tsv && "
         "cp bakta_output/bakta_output.gff3 /work/bakta/annotation_gff3.gff3 && "
-        "cp bakta_output/bakta_output.ffn /work/bakta/annotation_ffn.fasta && "
-        "cp bakta_output/bakta_output.svg /work/bakta/annotation_plot.svg"
+        "cp bakta_output/bakta_output.ffn /work/bakta/annotation_ffn.fasta"
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [

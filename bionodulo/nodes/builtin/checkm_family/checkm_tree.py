@@ -17,5 +17,4 @@ class CheckMTreeNode(_CheckMTreeContract):
         "genes_faa": "genes_faa",
         "genes_gff": "genes_gff",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "CheckMTreeNode"

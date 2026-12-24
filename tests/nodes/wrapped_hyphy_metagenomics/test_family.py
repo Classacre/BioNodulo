@@ -199,7 +199,7 @@ def test_all_nodes_validate_and_plan_documented_outputs(node_id: str, tmp_path: 
     ("node_id", "inputs", "expected"),
     [
         ("hyphy_busted", {}, ("busted_output.json", "busted_stdout.md")),
-        ("hyphy_busted", {"save_alternative_model": True}, ("busted_output.json", "busted_stdout.md", "alternative_model.nhx")),
+        ("hyphy_busted", {"save_alternative_model": True}, ("busted_output.json", "busted_stdout.md", "alternative_model.nex")),
         ("hyphy_prime", {}, ("prime_output.json", "prime_stdout.md")),
         ("hyphy_prime", {"save_intermediate": True}, ("prime_output.json", "prime_stdout.md", "intermediate_fits.json")),
         ("fastani", {}, ("fastani.tsv",)),

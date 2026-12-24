@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import gzip
 import shlex
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from bionodulo.nodes.types import file_extension_for
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class, _script_in_its_own_folder
 from tests.support.builtin_registry import shared_builtin_registry
+from tests.test_node_working_folder_code import BASH, _in_a_shell, _stand_in_bin
 
 
 def test_celltypist_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -63,11 +66,11 @@ def test_celltypist_renders_cached_model_png_dotplot_command_and_outputs(tmp_pat
         "import celltypist\n"
         "from celltypist import models\n"
         "adata = sc.read_h5ad('demo 500 cells.h5ad')\n"
-        "model = models.Model.load(model='Immune_All_High_v1')\n"
+        "adata = adata.transpose()\n"
+        "model = models.Model.load(model='Immune_All_High.pkl')\n"
         "predictions = celltypist.annotate(adata,\n"
         "                model=model,\n"
         "                majority_voting=True,\n"
-        "                transpose_input=True,\n"
         "                mode='best match',\n"
         "                p_thres=0.5,\n"
         "                min_prop=0.05)\n"
@@ -80,7 +83,7 @@ def test_celltypist_renders_cached_model_png_dotplot_command_and_outputs(tmp_pat
     )
     assert node_class.PLAN_OUTPUTS({"dotplot_generate": "yes", "dotplot_prediction": "majority_voting"}, tmp_path) == [
         tmp_path / "celltypist" / "anndata.h5ad",
-        tmp_path / "celltypist" / "figures" / "majority_voting.png",
+        tmp_path / "celltypist" / "figures" / "CellTypist_dotplot_.png",
     ]
 
 
@@ -173,7 +176,7 @@ def test_celltypist_renders_training_model_pdf_dotplot_command_and_validates(tmp
         tmp_path,
     ) == [
         tmp_path / "celltypist" / "anndata.h5ad",
-        tmp_path / "celltypist" / "figures" / "predicted_labels.pdf",
+        tmp_path / "celltypist" / "figures" / "CellTypist_dotplot_.pdf",
     ]
 
     assert node_class.VALIDATE_INPUTS({}) == "adata is required"
@@ -239,6 +242,23 @@ def test_celltypist_renders_training_model_pdf_dotplot_command_and_validates(tmp
         "top_genes must be greater than or equal to 1"
     )
     assert node_class.VALIDATE_INPUTS({"adata": "query.h5ad"}) is True
+
+
+def test_celltypist_accepts_batch_number_0_where_no_batches_are_used() -> None:
+    node_class = _node_class("celltypist")
+    training = {
+        "adata": "query.h5ad",
+        "model_source": "history",
+        "history_model_select": "train_model",
+        "train_anndata": "training.h5ad",
+        "labels": "cell_type",
+        "batch_number": 0,
+    }
+
+    assert node_class.VALIDATE_INPUTS(training) is True
+    assert node_class.VALIDATE_INPUTS({**training, "mini_batch": False}) is True
+    assert node_class.VALIDATE_INPUTS({**training, "model_source": "cached", "mini_batch": True}) is True
+    assert node_class.VALIDATE_INPUTS({**training, "mini_batch": True, "batch_number": 1}) is True
 
 
 def test_modify_loom_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -452,10 +472,10 @@ def test_baredsc_1d_renders_tabular_command_outputs_and_validates(tmp_path: Path
         "--minScale 0.2 --seed 13 --nnorm 1 --nsampMCMC 20000 --title 'first gene 1 gauss' "
         "--removeFirstSamples 500 --nsampInPlot 12000 --prettyBins 200 --osampx 12 "
         "--osampxpdf 6 --coviscale 1.5 --nis 900 --nsampBurnMCMC 4000 --T0BurnMCMC 120 "
-        "--output output --figure baredSC.pdf --logevidence logevidence.txt && mkdir QC output && "
+        "--output output --figure baredSC.pdf --logevidence logevidence.txt && mkdir -p QC output other_outputs && "
         "mv baredSC_convergence.* QC && mv baredSC_p.pdf QC && mv baredSC_corner.* QC && "
-        "mv baredSC_neff.txt output && mv baredSC_pdf.txt output && mv baredSC.pdf baredSC && "
-        "gunzip baredSC_means.txt.gz"
+        "mv baredSC_neff.txt output && mv baredSC_pdf.txt output && gunzip baredSC_means.txt.gz && "
+        "mv baredSC_* other_outputs"
     )
     assert node_class.PLAN_OUTPUTS({"image_file_format": "pdf"}, tmp_path) == [
         tmp_path / "baredsc_1d" / "output.npz",
@@ -514,9 +534,9 @@ def test_baredsc_1d_renders_anndata_minimal_seurat_command() -> None:
         "--xscale Seurat --targetSum 0 --nx 100 --minScale 0.1 --seed 1 --nnorm 2 "
         "--nsampMCMC 100000 --minNeff 400 --nsampInPlot 100000 --osampx 10 --osampxpdf 5 "
         "--coviscale 1 --nis 1000 --output output --figure baredSC.png --logevidence logevidence.txt && "
-        "mkdir QC output && mv baredSC_convergence.* QC && mv baredSC_p.png QC && "
+        "mkdir -p QC output other_outputs && mv baredSC_convergence.* QC && mv baredSC_p.png QC && "
         "mv baredSC_corner.* QC && mv baredSC_neff.txt output && mv baredSC_pdf.txt output && "
-        "mv baredSC.png baredSC && gunzip baredSC_means.txt.gz"
+        "gunzip baredSC_means.txt.gz && mv baredSC_* other_outputs"
     )
 
 
@@ -604,14 +624,12 @@ def test_baredsc_2d_renders_command_outputs_and_validates(tmp_path: Path) -> Non
         "--metadata1ColName cluster --metadata1Values 1.0 --xmin -12 --xmax -7 --nx 25 "
         "--minScalex 0.2 --ymin -11 --ymax -6 --ny 30 --minScaley 0.25 --scale log --seed 3 "
         "--nnorm 2 --nsampMCMC 10000 --minNeff 300 --title TEST2 --removeFirstSamples 250 "
-        "--nsampInPlot 8000 --prettyBinsx 50 --prettyBinsy 60 --splity '-10.5 -9.5' "
+        "--nsampInPlot 8000 --prettyBinsx 50 --prettyBinsy 60 --splity -10.5 -9.5 "
         "--log1pColorScale --osampx 12 --osampxpdf 4 --osampy 13 --osampypdf 5 --coviscale 1.2 "
         "--nis 700 --scalePrior 0.4 --T0BurnMCMC 110 --output output --figure baredSC.pdf "
-        "--logevidence logevidence.txt && mkdir QC && mv baredSC_convergence.* QC && "
-        "mv baredSC_p.pdf QC && mv baredSC_corner.* QC && mkdir output && mv baredSC_neff.txt output && "
-        "mv baredSC_pdf2d.txt output && mv baredSC_pdf2d_flat.txt output && mv baredSC.pdf baredSC && "
-        "mv baredSC_split-10.5.txt baredSC_split-10.5_pdf.txt && "
-        "mv baredSC_split-9.5.txt baredSC_split-9.5_pdf.txt"
+        "--logevidence logevidence.txt && mkdir -p QC output other_outputs && mv baredSC_convergence.* QC && "
+        "mv baredSC_p.pdf QC && mv baredSC_corner.* QC && mv baredSC_neff.txt output && "
+        "mv baredSC_pdf2d.txt output && mv baredSC_pdf2d_flat.txt output && mv baredSC_* other_outputs"
     )
     assert node_class.PLAN_OUTPUTS({"image_file_format": "pdf"}, tmp_path) == [
         tmp_path / "baredsc_2d" / "output.npz",
@@ -660,9 +678,9 @@ def test_baredsc_2d_renders_anndata_minimal_seurat_command() -> None:
         "--minScaley 0.1 --scale Seurat --targetSum 0 --seed 1 --nnorm 2 --nsampMCMC 100000 "
         "--nsampInPlot 100000 --osampx 10 --osampxpdf 4 --osampy 10 --osampypdf 4 "
         "--coviscale 1 --nis 1000 --scalePrior 0.3 --output output --figure baredSC.png "
-        "--logevidence logevidence.txt && mkdir QC && mv baredSC_convergence.* QC && "
-        "mv baredSC_p.png QC && mv baredSC_corner.* QC && mkdir output && mv baredSC_neff.txt output && "
-        "mv baredSC_pdf2d.txt output && mv baredSC_pdf2d_flat.txt output && mv baredSC.png baredSC"
+        "--logevidence logevidence.txt && mkdir -p QC output other_outputs && mv baredSC_convergence.* QC && "
+        "mv baredSC_p.png QC && mv baredSC_corner.* QC && mv baredSC_neff.txt output && "
+        "mv baredSC_pdf2d.txt output && mv baredSC_pdf2d_flat.txt output && mv baredSC_* other_outputs"
     )
 
 
@@ -718,14 +736,14 @@ def test_baredsc_combine_1d_renders_command_outputs_and_validates(tmp_path: Path
             "output": "/work/baredsc_combine_1d",
         }
     ) == (
-        "ln -s 'small 1gauss.npz' 0.npz && ln -s small_2gauss.npz 1.npz && "
+        "ln -sf 'small 1gauss.npz' 0.npz && ln -sf small_2gauss.npz 1.npz && "
         "combineMultipleModels_1d --input counts.tsv --geneColName 'Gene A' "
         "--metadata1ColName cluster --metadata1Values A,B --outputs 0 1 --xmin -2 --xmax 3 "
         "--xscale Seurat --targetSum 0 --nx 10 --minScale 0.3 --seed 5 "
         "--title 'combine 1 and 2 gauss' --removeFirstSamples 25 --nsampInPlot 4000 "
         "--prettyBins 100 --osampx 12 --osampxpdf 6 --coviscale 1.5 --nis 900 "
-        "--figure baredSC.svg && mkdir output && mv baredSC_pdf.txt output && "
-        "mv baredSC.svg baredSC && gunzip baredSC_means.txt.gz"
+        "--figure baredSC.svg && mkdir -p output other_outputs && mv baredSC_pdf.txt output && "
+        "gunzip baredSC_means.txt.gz && mv baredSC_* other_outputs"
     )
     assert node_class.PLAN_OUTPUTS({"image_file_format": "svg"}, tmp_path) == [
         tmp_path / "baredsc_combine_1d" / "output" / "baredSC_pdf.txt",
@@ -815,16 +833,15 @@ def test_baredsc_combine_2d_renders_command_outputs_and_validates(tmp_path: Path
             "output": "/work/baredsc_combine_2d",
         }
     ) == (
-        "ln -s '2d small 1gauss.npz' 0.npz && ln -s 2d_small_2gauss.npz 1.npz && "
+        "ln -sf '2d small 1gauss.npz' 0.npz && ln -sf 2d_small_2gauss.npz 1.npz && "
         "combineMultipleModels_2d --input counts.tsv --geneXColName 'Gene X' --geneYColName 'Gene Y' "
         "--metadata1ColName cluster --metadata1Values A,B --outputs 0 1 --xmin -2 --xmax 3 --nx 10 "
         "--minScalex 0.3 --ymin -1 --ymax 4 --ny 12 --minScaley 0.4 --scale Seurat --targetSum 0 "
         "--seed 5 --title 'combine 2d models' --removeFirstSamples 25 --nsampInPlot 4000 "
-        "--prettyBinsx 20 --prettyBinsy 30 --splity '1 2' --log1pColorScale --osampx 12 "
+        "--prettyBinsx 20 --prettyBinsy 30 --splity 1 2 --log1pColorScale --osampx 12 "
         "--osampxpdf 4 --osampy 13 --osampypdf 5 --coviscale 1.5 --nis 900 --scalePrior 0.4 "
-        "--getPVal --figure baredSC.pdf && mkdir output && mv baredSC_pdf2d.txt output && "
-        "mv baredSC_pdf2d_flat.txt output && mv baredSC.pdf baredSC && "
-        "mv baredSC_split1.txt baredSC_split1_pdf.txt && mv baredSC_split2.txt baredSC_split2_pdf.txt"
+        "--getPVal --figure baredSC.pdf && mkdir -p output other_outputs && mv baredSC_pdf2d.txt output && "
+        "mv baredSC_pdf2d_flat.txt output && mv baredSC_* other_outputs"
     )
     assert node_class.PLAN_OUTPUTS({"image_file_format": "pdf"}, tmp_path) == [
         tmp_path / "baredsc_combine_2d" / "output" / "baredSC_pdf2d.txt",
@@ -855,12 +872,103 @@ def test_baredsc_combine_2d_renders_command_outputs_and_validates(tmp_path: Path
     )
 
 
+class _ShellContext:
+    """A run's context that starts each command in the shell, in the folder the node asks for."""
+
+    def __init__(self, node_dir: Path, bin_folder: Path) -> None:
+        self.node_dir = node_dir
+        self.bin_folder = bin_folder
+
+    async def run_command(self, command: str, *, cwd: str, **_kwargs: Any) -> dict[str, Any]:
+        ran = _in_a_shell(command, Path(cwd), self.bin_folder)
+        return {"returncode": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
+
+
+# What each tool writes beside its figure baredSC.png (oned.py, twod.py and common.py of baredSC 1.1.3).
+_QC_FILES = ["baredSC_convergence.png", "baredSC_neff.txt", "baredSC_p.png", "baredSC_p.txt", "baredSC_corner.png"]
+_FILES_1D = ["baredSC_with_posterior.png", "baredSC_pdf.txt", "baredSC_individuals.png", "baredSC_means.txt.gz"]
+_FILES_2D = ["baredSC_median.png", "baredSC_individuals.png", "baredSC_corr.txt", "baredSC_pdf2d.txt",
+             "baredSC_pdf2d_flat.txt", "baredSC_split1.0.png", "baredSC_split1.0_renorm.png", "baredSC_split1.0.txt"]
+_OTHER_1D = {"baredSC_with_posterior.png", "baredSC_individuals.png", "baredSC_means.txt"}
+_OTHER_2D = set(_FILES_2D) - {"baredSC_pdf2d.txt", "baredSC_pdf2d_flat.txt"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize(
+    ("node_id", "program", "written", "other"),
+    [
+        ("baredsc_1d", "baredSC_1d", [*_QC_FILES, *_FILES_1D, "output.npz", "logevidence.txt"],
+         {*_OTHER_1D, "baredSC_p.txt"}),
+        ("baredsc_2d", "baredSC_2d", [*_QC_FILES, *_FILES_2D, "output.npz", "logevidence.txt"],
+         {*_OTHER_2D, "baredSC_p.txt"}),
+        ("baredsc_combine_1d", "combineMultipleModels_1d", _FILES_1D, _OTHER_1D),
+        ("baredsc_combine_2d", "combineMultipleModels_2d", _FILES_2D, _OTHER_2D),
+    ],
+)
+async def test_baredsc_run_gives_out_every_file_the_tool_writes(
+    tmp_path: Path, node_id: str, program: str, written: list[str], other: set[str],
+) -> None:
+    ready = tmp_path / "ready"
+    ready.mkdir()
+    for name in ["baredSC.png", *written]:
+        (ready / name).write_bytes(gzip.compress(b"1\n") if name.endswith(".gz") else b"x")
+    counts, model = tmp_path / "counts.tsv", tmp_path / "model.npz"
+    counts.write_text("x", encoding="utf-8")
+    model.write_text("x", encoding="utf-8")
+    step = tmp_path / "step"
+    step.mkdir()
+    context = _ShellContext(step, _stand_in_bin(tmp_path, {program: f"cp {shlex.quote(ready.as_posix())}/* .\n"}))
+    inputs = {"input": counts.as_posix(), "geneColName": "A"}
+    if node_id.endswith("2d"):
+        inputs = {"input": counts.as_posix(), "geneXColName": "A", "geneYColName": "B", "splity": "1"}
+    if "combine" in node_id:
+        inputs["outputs"] = [model.as_posix()]
+    node_class = _node_class(node_id)
+
+    result = await node_class().run(context=context, **inputs)
+
+    assert [Path(path) for path in result] == node_class._output_paths({}, step)
+    assert all(Path(path).exists() for path in result)
+    assert {path.name for path in (step / node_id / "other_outputs").iterdir()} == other
+
+
+@pytest.mark.parametrize("node_id", ["baredsc_combine_1d", "baredsc_combine_2d"])
+def test_baredsc_combine_says_which_inputs_have_no_effect(node_id: str) -> None:
+    node_class = _node_class(node_id)
+    optional = node_class.INPUT_TYPES()["optional"]
+    unused = [name for name, (_kind, options) in optional.items() if "no effect" in options.get("description", "")]
+    assert unused == [
+        "nnorm", "nsampMCMC", "automatic_restart", "minNeff", "burn_custom", "nsampBurnMCMC", "T0BurnMCMC",
+    ]
+    gene = {"geneColName": "A"} if node_id.endswith("1d") else {"geneXColName": "A", "geneYColName": "B"}
+    given = {"outputs": ["m.npz"], "input": "c.tsv", **gene, "output": "/work/x"}
+    changed = {"nnorm": 3, "nsampMCMC": 5, "automatic_restart": "no", "minNeff": 7, "burn_custom": "yes",
+               "nsampBurnMCMC": 9, "T0BurnMCMC": 11}
+    assert node_class.render_command({**given, **changed}) == node_class.render_command(given)
+
+
+def test_cite_seq_count_names_the_unmapped_tags_with_and_without_the_dense_table(tmp_path: Path) -> None:
+    node_class = _node_class("cite_seq_count")
+    for dense in (False, True):
+        mapped = node_class.MAP_PLANNED_OUTPUTS(
+            node_class.PLAN_OUTPUTS({"dense": dense, "unknown_tags_output": True}, tmp_path)
+        )
+        assert mapped["unmapped_tags"] == tmp_path / "cite_seq_count" / "unmapped.csv"
+        assert ("dense_output_matrix" in mapped) is dense
+    mapped = node_class.MAP_PLANNED_OUTPUTS(node_class.PLAN_OUTPUTS({"dense": True}, tmp_path))
+    assert tuple(mapped) == node_class.RETURN_NAMES[:-1]
+
+
 def test_cite_seq_count_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
     node_info = shared_builtin_registry().object_info()["cite_seq_count"]
 
     assert node_info["display_name"] == "CITE-seq-Count"
     assert node_info["category"] == "single_cell"
-    assert node_info["description"] == "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads."
+    assert node_info["description"] == (
+        "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads. "
+        "The outputs named 'filtered' count UMIs and the others count reads, for the same cells."
+    )
     assert node_info["input"]["required"]["input_type"][0] == "STRING"
     assert node_info["input"]["required"]["input_type"][1]["default"] == "repeat"
     assert node_info["input"]["required"]["input_type"][1]["options"] == ["repeat", "list_paired"]
@@ -890,7 +998,7 @@ def test_cite_seq_count_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None
     assert node_info["input"]["optional"]["unknown_tags_output"][1]["default"] is False
     assert node_info["input"]["optional"]["unknown_top_tags"][1]["default"] == 100
     assert node_info["input"]["optional"]["threads"][1]["default"] == 4
-    assert node_info["output"] == ["YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV"]
+    assert node_info["output"] == ["YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV", "CSV"]
     assert node_info["output_name"] == [
         "report",
         "output_features",
@@ -900,6 +1008,7 @@ def test_cite_seq_count_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None
         "output_barcodes_filtered",
         "output_matrix_filtered",
         "dense_output_matrix",
+        "unmapped_tags",
     ]
     assert node_info["required_executables"] == ["CITE-seq-Count", "gunzip"]
     assert node_info["required_conda_packages"] == [
@@ -964,7 +1073,8 @@ def test_cite_seq_count_renders_commands_outputs_and_validation(tmp_path: Path) 
         "mv Results/read_count/matrix.mtx read_count_matrix.mtx && "
         "mv Results/umi_count/features.tsv umi_count_features.tsv && "
         "mv Results/umi_count/barcodes.tsv umi_count_barcodes.tsv && "
-        "mv Results/umi_count/matrix.mtx umi_count_matrix.mtx && mv Results/dense_umis.tsv dense_umis.tsv"
+        "mv Results/umi_count/matrix.mtx umi_count_matrix.mtx && mv Results/dense_umis.tsv dense_umis.tsv && "
+        "mv Results/unmapped.csv unmapped.csv"
     )
     assert node_class.render_command(
         {

@@ -60,9 +60,9 @@ def test_humann_join_tables_renders_join_command_and_outputs(tmp_path: Path) -> 
         }
     ) == (
         "mkdir tmp_dir && "
-        "ln -s 'demo pathabundance.tsv' tmp_dir/humann_Abundance && "
-        "ln -s demo/pathcoverage.tsv tmp_dir/humann_Coverage && "
-        "ln -s demo/metaphlan.tsv tmp_dir/MetaPhlAn_taxonomy && "
+        "ln -s 'demo pathabundance.tsv' tmp_dir/humann_Abundance.tsv && "
+        "ln -s demo/pathcoverage.tsv tmp_dir/humann_Coverage.tsv && "
+        "ln -s demo/metaphlan.tsv tmp_dir/MetaPhlAn_taxonomy.tsv && "
         "humann_join_tables -i tmp_dir -o /work/humann_join_tables/joined_tables.tsv"
     )
 
@@ -810,8 +810,8 @@ def test_humann_barplot_exposes_galaxy_aligned_inputs_outputs_and_citation() -> 
     ]
     assert info["input"]["optional"]["scaling"][1]["options"] == ["original", "logstack", "totalsum"]
     assert info["input"]["optional"]["no_grid"][1]["default"] is True
-    assert info["input"]["optional"]["height"][1]["default"] == 11.0
-    assert info["input"]["optional"]["width"][1]["default"] == 6.0
+    assert info["input"]["optional"]["height"][1]["default"] == 6.0
+    assert info["input"]["optional"]["width"][1]["default"] == 11.0
     assert info["input"]["optional"]["format"][1]["default"] == "pdf"
     assert info["input"]["optional"]["format"][1]["options"] == ["pdf", "png", "svg"]
     assert info["input"]["hidden"]["output"][0] == "STRING"
@@ -865,7 +865,7 @@ def test_humann_barplot_renders_default_and_configured_commands(tmp_path: Path) 
         "--focal-feature ANAGLYCOLYSIS-PWY --top-taxa 12 --as-genera "
         "--exclude-unclassified --remove-zeros --sort braycurtis metadata "
         "--taxa-colormap tab20 --focal-metadata STSite --meta-colormap Set2 "
-        "--max-metalevels 5 --scaling logstack --ylims 0 100 --dimensions 8 4 "
+        "--max-metalevels 5 --scaling logstack --ylims 0 100 --dimensions 4 8 "
         "--units CPM --legend-cols 2 --legend-rows 8 --legend-height 0.75 "
         "--output /work/humann_barplot/output.svg"
     )

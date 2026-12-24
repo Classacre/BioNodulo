@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, hyphy_start
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error
 
 class HyPhyBUSTEDNode(ToolsIUCCommandContract):
     """Detect gene-wide episodic diversifying selection with HyPhy BUSTED."""
@@ -84,6 +84,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
         commands.append(_shell_join(["ln", "-s", str(inputs.get("input_file", "")), input_name]))
 
         cmd = [
+            "ENV=TOLERATE_NUMERICAL_ERRORS=1;",
             f"CPU={inputs.get('threads', 4)}",
             "busted",
             "--alignment",
@@ -115,7 +116,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
         if cls._bool_value(inputs.get("error_sink", True)):
             cmd.extend(["--error-sink", "Yes"])
         if cls._bool_value(inputs.get("save_alternative_model", False)):
-            cmd.extend(["--save-fit", f"{out}/alternative_model.nhx"])
+            cmd.extend(["--save-fit", f"{out}/alternative_model.nex"])
         if cls._bool_value(inputs.get("mss_enabled", False)):
             mss_type = str(inputs.get("mss_type", "Full") or "Full")
             cmd.extend(["--mss", "Yes", "--mss-type", mss_type])
@@ -133,7 +134,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                 f"{out}/busted_stdout.md",
             ]
         )
-        commands.append(f"{hyphy_start(launcher='TOLERATE_NUMERICAL_ERRORS=1 ')} {_shell_join(cmd)}")
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod
@@ -142,7 +143,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
         out.mkdir(parents=True, exist_ok=True)
         outputs = [out / "busted_output.json", out / "busted_stdout.md"]
         if cls._bool_value(inputs.get("save_alternative_model", False)):
-            outputs.append(out / "alternative_model.nhx")
+            outputs.append(out / "alternative_model.nex")
         return outputs
 
     @classmethod
@@ -155,14 +156,6 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
             return f"HyPhy-BUSTED {label} must be between {low} and {high}"
         return None
 
-    @staticmethod
-    def _validate_positive_int(value: Any, message: str) -> str | None:
-        try:
-            parsed = int(value)
-        except (TypeError, ValueError):
-            return message
-        return message if parsed < 1 else None
-
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("input_file", "")).strip():
@@ -172,18 +165,24 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-BUSTED branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-BUSTED", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-BUSTED custom branch selection requires a branch label"
         for key, default, low, high, label in [
             ("syn_rates", 3, 1, 10, "synonymous rate classes"),
             ("rates", 3, 2, 10, "non-synonymous rate classes"),
-            ("grid_size", 250, 1, 5000, "grid size"),
+            ("grid_size", 250, 10, 5000, "grid size"),
             ("starting_points", 1, 1, 1000, "starting points"),
         ]:
             message = cls._validate_int_range(inputs, key, default, low, high, label)
             if message:
                 return message
+        grid_size, starting_points = int(inputs.get("grid_size", 250)), int(inputs.get("starting_points", 1))
+        if starting_points > grid_size // 10:
+            return (
+                f"HyPhy-BUSTED starting points {starting_points} is too many for a grid size of {grid_size}: "
+                f"use at most {grid_size // 10}, one tenth of the grid"
+            )
         multiple_hits = str(inputs.get("multiple_hits", "None") or "None")
         if multiple_hits not in cls.MULTIPLE_HITS:
             return f"Unsupported HyPhy-BUSTED multiple-hits mode: {multiple_hits}"
@@ -197,11 +196,9 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
             if mss_type not in cls.MSS_TYPES:
                 return f"Unsupported HyPhy-BUSTED MSS type: {mss_type}"
             if mss_type == "Random":
-                message = cls._validate_positive_int(
-                    inputs.get("mss_classes", 2), "HyPhy-BUSTED MSS classes must be a positive integer"
-                )
+                message = cls._validate_int_range(inputs, "mss_classes", 2, 2, 10, "MSS classes")
                 if message:
-                    return message
+                    return f"{message}, not {inputs.get('mss_classes')}"
             if mss_type in cls.MSS_FILE_TYPES and not str(inputs.get("mss_file", "")).strip():
                 return f"HyPhy-BUSTED MSS file is required for {mss_type}"
             if mss_type in cls.MSS_NEUTRAL_TYPES and not str(inputs.get("mss_neutral", "neutral") or "").strip():
@@ -261,7 +258,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                     "INT",
                     {
                         "default": 250,
-                        "min": 1,
+                        "min": 10,
                         "max": 5000,
                         "description": "Points in the initial distributional guess",
                     },
@@ -272,7 +269,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                         "default": 1,
                         "min": 1,
                         "max": 1000,
-                        "description": "Initial random guesses for rate optimization",
+                        "description": "Initial random guesses for rate optimization, at most one tenth of grid_size",
                     },
                 ),
                 "multiple_hits": (
@@ -288,13 +285,20 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                     "BOOLEAN",
                     {
                         "default": True,
-                        "description": "Include a rate class for misalignment artifacts",
+                        "description": (
+                            "Experimental, and off in HyPhy itself: add a rate class that absorbs alignment errors"
+                        ),
                         "advanced": True,
                     },
                 ),
                 "save_alternative_model": (
                     "BOOLEAN",
-                    {"default": False, "description": "Save the alternative BUSTED model fit"},
+                    {
+                        "default": False,
+                        "description": (
+                            "Save the alternative BUSTED model fit, a NEXUS file with a HyPhy block (not a Newick tree)"
+                        ),
+                    },
                 ),
                 "mss_enabled": (
                     "BOOLEAN",
@@ -315,7 +319,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                 ),
                 "mss_classes": (
                     "INT",
-                    {"default": 2, "min": 1, "description": "Number of codon rate classes for Random MSS"},
+                    {"default": 2, "min": 2, "max": 10, "description": "Number of codon rate classes for Random MSS"},
                 ),
                 "mss_file": (
                     "FILE",

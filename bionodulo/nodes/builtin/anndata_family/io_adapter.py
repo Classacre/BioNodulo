@@ -44,7 +44,7 @@ class AnnDataExportNode(CommandNode):
         return "\n".join(
             [
                 "import anndata as ad",
-                f"adata = ad.read_h5ad({input_path!r}, backed='r')",
+                f"adata = ad.read_h5ad({input_path!r})",
                 'adata.write_csvs(\'.\', sep="\\t", skip_data=False)',
             ]
         )
@@ -141,8 +141,14 @@ class AnnDataImportNode(CommandNode):
     def _delimiter(cls, inputs: dict[str, Any]) -> str:
         delimiter = str(inputs.get("delimiter", "\\t") or "\\t")
         if delimiter.lower() in {"tab", "tabular", "tsv", "\\t"}:
-            return "\\t"
+            return "\t"
         return delimiter
+
+    @classmethod
+    def _tenx_var_names(cls, inputs: dict[str, Any]) -> str:
+        # 'Gene' is the default of the input, made for loom files; 10x imports have no such name.
+        var_names = str(inputs.get("var_names", "") or "Gene")
+        return "gene_symbols" if var_names == "Gene" else var_names
 
     @classmethod
     def _script_body(cls, inputs: dict[str, Any]) -> str:
@@ -184,7 +190,7 @@ class AnnDataImportNode(CommandNode):
                         "import scanpy as sc",
                         (
                             "adata = sc.read_10x_mtx('mtx', "
-                            f"var_names={str(inputs.get('var_names', 'gene_symbols'))!r}, "
+                            f"var_names={cls._tenx_var_names(inputs)!r}, "
                             f"make_unique={cls._bool_text(inputs, 'make_unique', True)}, "
                             "cache=False, "
                             f"gex_only={cls._bool_text(inputs, 'gex_only', True)})"
@@ -287,6 +293,8 @@ class AnnDataImportNode(CommandNode):
                     return "features is required when tenx_use is v3_10x"
                 if not str(inputs.get("barcodes", "")).strip():
                     return "barcodes is required when tenx_use is v3_10x"
+            if tenx_use != "no" and cls._tenx_var_names(inputs) not in cls.VAR_NAMES:
+                return f"var_names is {str(inputs['var_names'])!r}, but a 10x import takes only gene_symbols or gene_ids"
         if adata_format == "custom":
             for key in ("mtx", "obs", "var"):
                 if not str(inputs.get(key, "")).strip():
@@ -303,7 +311,15 @@ class AnnDataImportNode(CommandNode):
                 "cleanup": ("BOOLEAN", {"default": False}),
                 "x_name": ("STRING", {"default": "spliced"}),
                 "obs_names": ("STRING", {"default": "CellID"}),
-                "var_names": ("STRING", {"default": "Gene", "options": ["Gene", *cls.VAR_NAMES]}),
+                "var_names": (
+                    "STRING",
+                    {
+                        "default": "Gene",
+                        "options": ["Gene", *cls.VAR_NAMES],
+                        "description": "Loom: the row attribute with the gene names. "
+                        "10x: gene_symbols or gene_ids; Gene means gene_symbols",
+                    },
+                ),
                 "delimiter": ("STRING", {"default": "\\t", "options": ["\\t", ","]}),
                 "first_column_names": ("BOOLEAN", {"default": True}),
                 "matrix": ("FILE", {"default": "", "description": "Matrix Market file for MTX import"}),

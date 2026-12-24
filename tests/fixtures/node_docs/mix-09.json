@@ -1,0 +1,790 @@
+[
+  {
+    "finding": "N1116",
+    "node": "bin_refiner",
+    "why": "Each folder under -i is one bin set, and a contig is kept only when it occurs once per folder. All bins went into one folder, so what two tools shared was dropped.",
+    "source": "https://files.pythonhosted.org/packages/source/B/Binning_refiner/Binning_refiner-1.4.3.tar.gz",
+    "inputs": {
+      "input_bins": [
+        "{tmp}/metabat/bin.1.fa",
+        "{tmp}/metabat/bin.2.fa.gz"
+      ],
+      "input_bins_2": [
+        "{tmp}/maxbin/maxbin.001.fasta"
+      ]
+    },
+    "has": [
+      "input_bin_dir/bins_1/bin.1.fasta",
+      "{tmp}/metabat/bin.2.fa.gz > ",
+      "input_bin_dir/bins_1/bin.2.fasta",
+      "input_bin_dir/bins_2/maxbin.001.fasta"
+    ],
+    "lacks": [
+      ".fa.gz.",
+      "input_bin_dir/bins/"
+    ]
+  },
+  {
+    "finding": "N1116",
+    "node": "bin_refiner",
+    "why": "The bins of one tool alone cannot be refined.",
+    "source": "https://files.pythonhosted.org/packages/source/B/Binning_refiner/Binning_refiner-1.4.3.tar.gz",
+    "inputs": {
+      "input_bins": [
+        "a.fa",
+        "b.fa"
+      ]
+    },
+    "refuses": "input_bins_2"
+  },
+  {
+    "finding": "N1116",
+    "node": "bin_refiner",
+    "why": "The tool splits joined bin names at three underscores, so a bin name may not hold them.",
+    "source": "https://files.pythonhosted.org/packages/source/B/Binning_refiner/Binning_refiner-1.4.3.tar.gz",
+    "inputs": {
+      "input_bins": [
+        "{tmp}/A & B.fa"
+      ],
+      "input_bins_2": [
+        "{tmp}/c.fa"
+      ]
+    },
+    "has": [
+      "bins_1/A__B.fasta"
+    ],
+    "lacks": [
+      "A___B"
+    ]
+  },
+  {
+    "finding": "N1117",
+    "node": "binette",
+    "why": "The contamination weight is a decimal number.",
+    "source": "https://github.com/genotoul-bioinfo/Binette/blob/v1.2.1/binette/main.py",
+    "inputs": {
+      "contig2bin_tables": [
+        "a.tsv",
+        "b.tsv"
+      ],
+      "contigs": "c.fa",
+      "checkm2_db_path": "db.dmnd",
+      "contamination_weight": 0.5
+    },
+    "has": [
+      "-w 0.5 "
+    ]
+  },
+  {
+    "finding": "N1119",
+    "node": "das_tool",
+    "why": "With --proteins the given file is used and no protein file is written.",
+    "source": "https://github.com/cmks/DAS_Tool/blob/1.1.7/src/DAS_Tool.R",
+    "inputs": {
+      "contigs": "c.fa",
+      "bins": [
+        "a.tsv"
+      ],
+      "output_proteins": true,
+      "proteins": "p.faa"
+    },
+    "files": [
+      "outputs_DASTool_summary.tsv",
+      "outputs_DASTool_contig2bin.tsv",
+      "outputs_DASTool.log",
+      "outputs_DASTool_bins"
+    ]
+  },
+  {
+    "finding": "N1121",
+    "node": "eukrep",
+    "why": "With --seq_names both files are lists of names, not FASTA.",
+    "source": "https://files.pythonhosted.org/packages/source/E/EukRep/EukRep-0.6.7.tar.gz",
+    "inputs": {
+      "input": "c.fa",
+      "prokarya": true,
+      "seq_names": true
+    },
+    "files": [
+      "eukaryote_names.txt",
+      "prokaryote_names.txt"
+    ],
+    "has": [
+      "/eukaryote_names.txt",
+      "/prokaryote_names.txt"
+    ],
+    "lacks": [
+      "output.fa"
+    ]
+  },
+  {
+    "finding": "N1120",
+    "node": "eukrep",
+    "why": "EukRep opens its input as plain text.",
+    "source": "https://files.pythonhosted.org/packages/source/E/EukRep/EukRep-0.6.7.tar.gz",
+    "inputs": {
+      "input": "{tmp}/c.fna.gz"
+    },
+    "has": [
+      "gunzip -c {tmp}/c.fna.gz > input.fna",
+      "-i input.fna "
+    ],
+    "lacks": [
+      "ln -s"
+    ]
+  },
+  {
+    "finding": "N1122",
+    "node": "eukrep",
+    "why": "Sequences are cut into pieces of 5000 bases: with a higher minimum nothing is classified.",
+    "source": "https://files.pythonhosted.org/packages/source/E/EukRep/EukRep-0.6.7.tar.gz",
+    "inputs": {
+      "input": "c.fa",
+      "min": 6000
+    },
+    "refuses": "5000"
+  },
+  {
+    "finding": "N1122",
+    "node": "eukrep",
+    "why": "With a minimum of 0 EukRep never ends.",
+    "source": "https://files.pythonhosted.org/packages/source/E/EukRep/EukRep-0.6.7.tar.gz",
+    "inputs": {
+      "input": "c.fa",
+      "min": 0
+    },
+    "refuses": "between 1 and 5000"
+  },
+  {
+    "finding": "N1098",
+    "node": "humann_barplot",
+    "why": "--dimensions takes the width first, then the height.",
+    "source": "https://github.com/biobakery/humann/blob/9c6dfef/humann/tools/humann_barplot.py",
+    "inputs": {
+      "input": "t.tsv",
+      "focal_feature": "PWY",
+      "height": 8,
+      "width": 4
+    },
+    "has": [
+      "--dimensions 4 8"
+    ]
+  },
+  {
+    "finding": "N1099",
+    "node": "humann_barplot",
+    "why": "The metadata sort needs the row named in --focal-metadata.",
+    "source": "https://github.com/biobakery/humann/blob/9c6dfef/humann/tools/humann_barplot.py",
+    "inputs": {
+      "input": "t.tsv",
+      "focal_feature": "PWY",
+      "sort": [
+        "metadata"
+      ]
+    },
+    "refuses": "focal_metadata"
+  },
+  {
+    "finding": "N1097",
+    "node": "humann_join_tables",
+    "why": "The sample name is the file name without its last dot part.",
+    "source": "https://github.com/biobakery/humann/blob/9c6dfef/humann/tools/join_tables.py",
+    "inputs": {
+      "inputs": [
+        "{tmp}/a.tsv",
+        "{tmp}/b.tsv",
+        "{tmp}/c.biom"
+      ],
+      "element_identifiers": [
+        "sampleA",
+        "S1.rep2",
+        "S3"
+      ]
+    },
+    "has": [
+      "tmp_dir/sampleA.tsv",
+      "tmp_dir/S1.rep2.tsv",
+      "tmp_dir/S3.biom"
+    ]
+  },
+  {
+    "finding": "N1100",
+    "node": "kraken",
+    "why": "With a format given, kraken does not look for compression itself.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/scripts/kraken",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "single",
+      "input_format": "fastq",
+      "input_sequences": "r.fastq.gz"
+    },
+    "has": [
+      "--fastq-input --gzip-compressed r.fastq.gz"
+    ]
+  },
+  {
+    "finding": "N1100",
+    "node": "kraken",
+    "why": "Pairs packed with bzip2 need --bzip2-compressed.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/scripts/kraken",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "paired",
+      "forward_input": "r1.fq.bz2",
+      "reverse_input": "r2.fq.bz2"
+    },
+    "has": [
+      "--bzip2-compressed r1.fq.bz2 r2.fq.bz2 --paired"
+    ]
+  },
+  {
+    "finding": "N1100",
+    "node": "kraken",
+    "why": "One compression flag holds for both files of a pair.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/scripts/kraken",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "paired",
+      "forward_input": "r1.fq.gz",
+      "reverse_input": "r2.fq"
+    },
+    "refuses": "r2.fq"
+  },
+  {
+    "finding": "N1102",
+    "node": "kraken",
+    "why": "Kraken writes these reads as FASTA, whatever the input was.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/src/classify.cpp",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "single",
+      "input_sequences": "r.fastq",
+      "split_reads": true
+    },
+    "has": [
+      "classified_reads.fasta",
+      "unclassified_reads.fasta"
+    ],
+    "lacks": [
+      "reads.fastq"
+    ],
+    "files": [
+      "classification.kraken",
+      "classified_reads.fasta",
+      "unclassified_reads.fasta"
+    ]
+  },
+  {
+    "finding": "N1101",
+    "node": "kraken",
+    "why": "FASTA reads were announced as FASTQ, which gives an empty result.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/src/seqreader.cpp",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "single",
+      "input_sequences": "c.fasta.gz"
+    },
+    "has": [
+      "--fasta-input --gzip-compressed"
+    ],
+    "lacks": [
+      "--fastq-input"
+    ]
+  },
+  {
+    "finding": "N1101",
+    "node": "kraken",
+    "why": "Without a known file name kraken finds the format itself.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/scripts/kraken",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "single",
+      "input_sequences": "reads"
+    },
+    "lacks": [
+      "-input"
+    ]
+  },
+  {
+    "finding": "N1101",
+    "node": "kraken",
+    "why": "A FASTA file read as FASTQ gives an empty result without an error.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/src/seqreader.cpp",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "single",
+      "input_format": "fastq",
+      "input_sequences": "c.fasta"
+    },
+    "refuses": "input_format is fastq, but c.fasta is named as FASTA: set input_format to fasta or auto"
+  },
+  {
+    "finding": "N1101",
+    "node": "kraken",
+    "why": "Kraken reads both files of a pair in one format, so no setting fits a FASTA and a FASTQ file.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/src/seqreader.cpp",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "paired",
+      "input_format": "auto",
+      "forward_input": "r1.fa",
+      "reverse_input": "r2.fq"
+    },
+    "refuses": "both files of a pair must have the same format"
+  },
+  {
+    "finding": "N1101",
+    "node": "kraken",
+    "why": "Kraken reads both files of a pair in one format, so no setting fits a FASTA and a FASTQ file.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/src/seqreader.cpp",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "paired",
+      "input_format": "fastq",
+      "forward_input": "r1.fa",
+      "reverse_input": "r2.fq"
+    },
+    "refuses": "both files of a pair must have the same format"
+  },
+  {
+    "finding": "N1124",
+    "node": "kraken2_build",
+    "why": "Protein databases have their own lengths, used only when none is given.",
+    "source": "https://github.com/DerrickWood/kraken2/blob/5e2aa928d00b96d61f204d517437637863da1d8c/scripts/kraken2-build",
+    "inputs": {
+      "operation": "build",
+      "database": "{tmp}/db",
+      "protein": true
+    },
+    "has": [
+      "--protein"
+    ],
+    "lacks": [
+      "--kmer-len",
+      "--minimizer-len",
+      "--minimizer-spaces"
+    ]
+  },
+  {
+    "finding": "N1124",
+    "node": "kraken2_build",
+    "why": "A minimizer of a protein database has at most 15 letters.",
+    "source": "https://github.com/DerrickWood/kraken2/blob/5e2aa928d00b96d61f204d517437637863da1d8c/src/mmscanner.cc",
+    "inputs": {
+      "operation": "build",
+      "database": "{tmp}/db",
+      "protein": true,
+      "kmer_len": 20,
+      "minimizer_len": 16,
+      "minimizer_spaces": 0
+    },
+    "refuses": "15"
+  },
+  {
+    "finding": "N1125",
+    "node": "kraken2_build",
+    "why": "The RDP download address no longer works.",
+    "source": "https://github.com/DerrickWood/kraken2/blob/5e2aa928d00b96d61f204d517437637863da1d8c/docs/MANUAL.markdown",
+    "inputs": {
+      "operation": "special",
+      "special_database": "rdp"
+    },
+    "refuses": "silva"
+  },
+  {
+    "finding": "N1126",
+    "node": "kraken2_build",
+    "why": "The minimizer has at most 31 letters.",
+    "source": "https://github.com/DerrickWood/kraken2/blob/5e2aa928d00b96d61f204d517437637863da1d8c/scripts/kraken2-build",
+    "inputs": {
+      "operation": "build",
+      "database": "{tmp}/db",
+      "minimizer_len": 32
+    },
+    "refuses": "31"
+  },
+  {
+    "finding": "N1126",
+    "node": "kraken2_build",
+    "why": "At most a quarter of the minimizer may be spaces.",
+    "source": "https://github.com/DerrickWood/kraken2/blob/5e2aa928d00b96d61f204d517437637863da1d8c/scripts/kraken2-build",
+    "inputs": {
+      "operation": "build",
+      "database": "{tmp}/db",
+      "minimizer_len": 20,
+      "minimizer_spaces": 7
+    },
+    "refuses": "minimizer_spaces 7"
+  },
+  {
+    "finding": "N1126",
+    "node": "kraken2_build",
+    "why": "The load factor must be above 0.",
+    "source": "https://github.com/DerrickWood/kraken2/blob/5e2aa928d00b96d61f204d517437637863da1d8c/scripts/kraken2-build",
+    "inputs": {
+      "operation": "build",
+      "database": "{tmp}/db",
+      "load_factor": 0.0
+    },
+    "refuses": "load_factor"
+  },
+  {
+    "finding": "N1127",
+    "node": "maxbin",
+    "why": "The script names the archive marker_of_each_bin.",
+    "source": "https://sourceforge.net/projects/maxbin2/files/MaxBin-2.2.7.tar.gz",
+    "inputs": {
+      "contigs": "c.fa",
+      "reads": [
+        "r.fq"
+      ]
+    },
+    "files": [
+      "maxbin",
+      "maxbin.summary",
+      "maxbin.log",
+      "maxbin.marker",
+      "maxbin.noclass",
+      "maxbin.tooshort",
+      "maxbin.marker_of_each_bin.tar.gz"
+    ]
+  },
+  {
+    "finding": "N1105",
+    "node": "metabat2",
+    "why": "The folder for the bins exists already, so a copied folder landed inside it. Only the numbered bins belong there.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa"
+    },
+    "has": [
+      "for bin in bins/bin.[0-9]*.fa;",
+      "/metabat2/bins/"
+    ],
+    "lacks": [
+      "cp -r"
+    ]
+  },
+  {
+    "finding": "N1105",
+    "node": "metabat2",
+    "why": "Label files are named bin.<number>, without an extension.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "onlyLabel": true
+    },
+    "has": [
+      "for bin in bins/bin.[0-9]*;",
+      "/bin_onlyLabel/"
+    ],
+    "lacks": [
+      "cp -r"
+    ]
+  },
+  {
+    "finding": "N1106",
+    "node": "metabat2",
+    "why": "The matrix is written only with --saveCls.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "saveCls": true
+    },
+    "has": [
+      "--saveCls --noBinOut"
+    ]
+  },
+  {
+    "finding": "N1107",
+    "node": "metabat2",
+    "why": "--cvExt takes no value; the depth file belongs to --abdFile.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "base_coverage_depth": "yes",
+      "cvExt": "cov.tsv"
+    },
+    "has": [
+      "--abdFile cov.tsv --cvExt --minContig"
+    ]
+  },
+  {
+    "finding": "N1109",
+    "node": "metabat2",
+    "why": "All three extra FASTA files are written only with --unbinned.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "extra_outputs": [
+        "tooShort"
+      ]
+    },
+    "has": [
+      "--unbinned",
+      "bin.tooShort.fa"
+    ]
+  },
+  {
+    "finding": "N1109",
+    "node": "metabat2",
+    "why": "Without a depth file no contig has a low depth.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "extra_outputs": [
+        "lowDepth"
+      ]
+    },
+    "refuses": "lowDepth"
+  },
+  {
+    "finding": "N1110",
+    "node": "metabat2",
+    "why": "maxP must be below 100.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "maxP": 100
+    },
+    "refuses": "between 1 and 99"
+  },
+  {
+    "finding": "N1110",
+    "node": "metabat2",
+    "why": "minS must be above 1.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "minS": 1
+    },
+    "refuses": "minS must be >= 2"
+  },
+  {
+    "finding": "N1110",
+    "node": "metabat2",
+    "why": "pTNF must be below 100.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/metabat2.cpp",
+    "inputs": {
+      "inFile": "c.fa",
+      "pTNF": 100
+    },
+    "refuses": "between 0 and 99"
+  },
+  {
+    "finding": "N1112",
+    "node": "metabat2_jgi_summarize_bam_contig_depths",
+    "why": "The paired contigs are a table, not FASTA.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/jgi_summarize_bam_contig_depths.cpp",
+    "inputs": {
+      "mode_type": "co",
+      "bam_co_inputs": [
+        "{tmp}/a/x.bam",
+        "{tmp}/b/x.bam"
+      ],
+      "output_paired_contigs": true
+    },
+    "files": [
+      "outputDepth.tsv",
+      "outputPairedContigs.tsv"
+    ],
+    "has": [
+      "/outputPairedContigs.tsv"
+    ],
+    "lacks": [
+      "PairedContigs.fa"
+    ]
+  },
+  {
+    "finding": "N1113",
+    "node": "metabat2_jgi_summarize_bam_contig_depths",
+    "why": "The per-base files are written beside the BAM files, which belong to another step.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/jgi_summarize_bam_contig_depths.cpp",
+    "inputs": {
+      "mode_type": "co",
+      "bam_co_inputs": [
+        "{tmp}/a/x.bam",
+        "{tmp}/b/x.bam"
+      ],
+      "showDepth": true
+    },
+    "files": [
+      "outputDepth.tsv",
+      "per_base_depth"
+    ],
+    "has": [
+      "ln -s {tmp}/a/x.bam ",
+      "/bam/1/x.bam",
+      "/bam/2/x.bam",
+      "per_base_depth/1_x.bam.depth",
+      "per_base_depth/2_x.bam.depth"
+    ],
+    "lacks": [
+      "0.0 {tmp}/a/x.bam"
+    ]
+  },
+  {
+    "finding": "N1113",
+    "node": "metabat2_jgi_summarize_bam_contig_depths",
+    "why": "Without variance and without a reference no per-base file is written.",
+    "source": "https://bitbucket.org/berkeleylab/metabat/src/c869c524/src/jgi_summarize_bam_contig_depths.cpp",
+    "inputs": {
+      "mode_type": "co",
+      "bam_co_inputs": [
+        "{tmp}/a/x.bam",
+        "{tmp}/b/x.bam"
+      ],
+      "showDepth": true,
+      "noIntraDepthVariance": true
+    },
+    "refuses": "noIntraDepthVariance"
+  },
+  {
+    "finding": "N1129",
+    "node": "nonpareil",
+    "why": "Nonpareil unpacks only files whose name ends in .gz.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "{tmp}/r.fastq.gz",
+      "sim_thres": 0.95,
+      "proba": 0.0
+    },
+    "has": [
+      "/nonpareil/input.gz"
+    ],
+    "lacks": [
+      "/nonpareil/input ",
+      "/nonpareil/input'"
+    ]
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for subsampling 1.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 0.0,
+      "subsampling": 1
+    },
+    "refuses": "below 1"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for max_sampling_portion 1.5.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 0.0,
+      "max_sampling_portion": 1.5
+    },
+    "refuses": "between 0 and 1"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for min_sampling_portion 2.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 0.0,
+      "min_sampling_portion": 2
+    },
+    "refuses": "between 0 and 1"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for sampling_portion_interval 0.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 0.0,
+      "sampling_portion_interval": 0
+    },
+    "refuses": "above 0"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for min_overlapping 0.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 0.0,
+      "min_overlapping": 0
+    },
+    "refuses": "between 1 and 100"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for kmer_size 33.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 0.0,
+      "kmer_size": 33
+    },
+    "refuses": "between 1 and 32"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for sim_thres 0.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0,
+      "proba": 0.0
+    },
+    "refuses": "above 0"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for proba 1.1.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 1.1
+    },
+    "refuses": "between 0 and 1"
+  },
+  {
+    "finding": "N1130",
+    "node": "nonpareil",
+    "why": "Nonpareil stops for subsample_per_point 0.",
+    "source": "https://github.com/lmrodriguezr/nonpareil/blob/v3.5.5/nonpareil.cpp",
+    "inputs": {
+      "input": "r.fastq",
+      "sim_thres": 0.95,
+      "proba": 0.0,
+      "subsample_per_point": 0
+    },
+    "refuses": "at least 1"
+  },
+  {
+    "finding": "N1132",
+    "node": "plasflow",
+    "why": "PlasFlow cannot read a packed file, whatever its first extension is.",
+    "source": "https://github.com/smaegol/PlasFlow/blob/v1.1/PlasFlow.py",
+    "inputs": {
+      "read_file": "{tmp}/c.fna.gz"
+    },
+    "has": [
+      "gunzip -c {tmp}/c.fna.gz > reads.fasta"
+    ],
+    "lacks": [
+      "ln -s"
+    ]
+  }
+]

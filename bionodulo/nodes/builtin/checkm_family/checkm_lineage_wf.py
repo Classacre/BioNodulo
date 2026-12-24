@@ -25,5 +25,4 @@ class CheckMLineageWFNode(_CheckMLineageWFContract):
         "bin_stats_ext.tsv": "bin_stats_ext",
         "marker_gene_stats.tsv": "marker_gene_stats",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "CheckMLineageWFNode"

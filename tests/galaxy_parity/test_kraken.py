@@ -34,7 +34,7 @@ def test_kraken_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
     assert info["input"]["required"]["input_type"][1]["options"] == ["single", "paired", "paired_collection"]
     assert info["input"]["required"]["db"][0] == "DIRECTORY"
     assert info["input"]["required"]["input_sequences"][0] == "FASTQ"
-    assert info["input"]["optional"]["input_format"][1]["options"] == ["fastq", "fasta"]
+    assert info["input"]["optional"]["input_format"][1]["options"] == ["auto", "fastq", "fasta"]
     assert info["input"]["optional"]["split_reads"][1]["default"] is False
     assert info["input"]["optional"]["only_classified_output"][1]["default"] is False
     assert info["input"]["optional"]["quick"][1]["default"] == "no"
@@ -84,15 +84,15 @@ def test_kraken_renders_paired_quick_split_command_and_outputs(tmp_path: Path) -
     ) == (
         "kraken --threads 8 --db '/db/kraken legacy' --quick --min-hits 3 --fastq-input "
         "'sample R1.fastq' 'sample R2.fastq' --paired --check-names "
-        "--classified-out /work/kraken/classified_reads.fastq "
-        "--unclassified-out /work/kraken/unclassified_reads.fastq "
+        "--classified-out /work/kraken/classified_reads.fasta "
+        "--unclassified-out /work/kraken/unclassified_reads.fasta "
         "> /work/kraken/classification.kraken"
     )
 
     assert node_class.PLAN_OUTPUTS({"split_reads": True, "input_format": "fastq"}, tmp_path) == [
         tmp_path / "kraken" / "classification.kraken",
-        tmp_path / "kraken" / "classified_reads.fastq",
-        tmp_path / "kraken" / "unclassified_reads.fastq",
+        tmp_path / "kraken" / "classified_reads.fasta",
+        tmp_path / "kraken" / "unclassified_reads.fasta",
     ]
 
 
@@ -513,7 +513,7 @@ def test_krakentools_beta_diversity_renders_distance_matrix_command_and_outputs(
     assert info["input"]["required"]["taxonomy_files"][0] == "TSV"
     assert info["input"]["required"]["taxonomy_files"][1]["multiple"] is True
     assert info["input"]["optional"]["sample_type"][1]["default"] == "single"
-    assert info["input"]["optional"]["sample_type"][1]["options"] == ["single", "simple", "bracken", "kreport", "krona"]
+    assert info["input"]["optional"]["sample_type"][1]["options"] == ["single", "bracken", "kreport", "krona"]
     assert info["input"]["optional"]["level"][1]["default"] == "all"
     assert info["input"]["optional"]["level"][1]["options"] == ["all", "S", "G", "F", "O"]
 
@@ -670,7 +670,7 @@ def test_mothur_taxonomy_to_krona_exposes_galaxy_metadata_inputs_outputs_and_cit
     assert info["output_name"] == ["outputfile"]
     assert info["required_executables"] == ["cat", "tail", "cut", "sed"]
     assert info["required_conda_packages"] == []
-    assert info["documentation_url"] == "https://marbl.github.io/Krona/Documentation/"
+    assert info["documentation_url"] == "https://github.com/marbl/Krona/wiki"
     assert info["citation_dois"] == ["10.1128/AEM.01541-09", "10.1186/1471-2105-12-385"]
     assert info["citation_urls"] == [
         "https://doi.org/10.1128/AEM.01541-09",
@@ -810,10 +810,16 @@ def test_krakentools_extract_kraken_reads_renders_extraction_commands_and_output
         "--taxid 11176 --max 100000000 --include-children -s2 input_2.gz "
         "-o2 output_2.fasta --report kraken2.report && "
         "gzip -cvf output_1.fasta > /work/krakentools_extract/output_1.fasta.gz && "
-        "gzip -cvf output_2.fasta > /work/krakentools_extract/output_2.fasta.gz"
+        "gzip -cvf output_2.fasta > /work/krakentools_extract/output_2.fasta.gz && "
+        "mkdir -p /work/krakentools_extract/paired_reads && "
+        "cp /work/krakentools_extract/output_1.fasta.gz /work/krakentools_extract/paired_reads/forward.fasta.gz && "
+        "cp /work/krakentools_extract/output_2.fasta.gz /work/krakentools_extract/paired_reads/reverse.fasta.gz"
     )
 
     assert node_class.PLAN_OUTPUTS({"fastq_output": True}, tmp_path) == [
+        tmp_path / "krakentools_extract_kraken_reads" / "output_1.fastq.gz",
+    ]
+    assert node_class.PLAN_OUTPUTS({"library_type": "paired", "fastq_output": True}, tmp_path) == [
         tmp_path / "krakentools_extract_kraken_reads" / "output_1.fastq.gz",
         tmp_path / "krakentools_extract_kraken_reads" / "output_2.fastq.gz",
         tmp_path / "krakentools_extract_kraken_reads" / "paired_reads",

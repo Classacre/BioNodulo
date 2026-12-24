@@ -9,6 +9,7 @@ class _HUMAnNJoinTablesContract(ToolsIUCCommandContract):
     """Join HUMAnN and MetaPhlAn tables into a multi-sample table."""
 
     LEGACY_NODE_ID = "humann_join_tables"
+    CACHE_VERSION = "3.9-names"
     DISPLAY_NAME = "HUMAnN Join Tables"
     REQUIRED_CONDA_PACKAGES = ["humann"]
     CATEGORY = "metagenomics"
@@ -39,8 +40,13 @@ class _HUMAnNJoinTablesContract(ToolsIUCCommandContract):
         labels = _as_list(inputs.get("element_identifiers"))
         names: list[str] = []
         for index, table in enumerate(tables):
-            label = labels[index] if index < len(labels) and labels[index] else table
-            names.append(_safe_identifier(label))
+            if index < len(labels) and labels[index]:
+                # The tool takes the sample name from the file name without its last dot part.
+                suffix = Path(table).suffix or ".tsv"
+                name = _safe_identifier(labels[index])
+                names.append(name if name.endswith(suffix) else f"{name}{suffix}")
+            else:
+                names.append(_safe_identifier(table))
         return names
 
     @classmethod
@@ -891,6 +897,7 @@ class _HUMAnNBarplotContract(ToolsIUCCommandContract):
     """Plot one stratified HUMAnN feature across samples."""
 
     LEGACY_NODE_ID = "humann_barplot"
+    CACHE_VERSION = "3.9-size"
     DISPLAY_NAME = "HUMAnN Barplot"
     REQUIRED_CONDA_PACKAGES = ["humann"]
     CATEGORY = "metagenomics"
@@ -926,8 +933,8 @@ class _HUMAnNBarplotContract(ToolsIUCCommandContract):
         "legend_rows": 10,
     }
     FLOAT_DEFAULTS = {
-        "height": 11.0,
-        "width": 6.0,
+        "height": 6.0,
+        "width": 11.0,
         "legend_height": 1.0,
     }
 
@@ -1003,8 +1010,8 @@ class _HUMAnNBarplotContract(ToolsIUCCommandContract):
         cmd.extend(
             [
                 "--dimensions",
-                str(inputs.get("height", 11.0)),
-                str(inputs.get("width", 6.0)),
+                str(inputs.get("width", 11.0)),
+                str(inputs.get("height", 6.0)),
             ]
         )
         units = str(inputs.get("units", "")).strip()
@@ -1072,6 +1079,8 @@ class _HUMAnNBarplotContract(ToolsIUCCommandContract):
             "remove_zeros", False
         ):
             return "HUMAnN Bray-Curtis sorting requires remove_zeros"
+        if "metadata" in sort_values and not str(inputs.get("focal_metadata") or "").strip():
+            return "sort 'metadata' needs focal_metadata: name the metadata row to sort by, or leave 'metadata' out of sort"
         scaling = str(inputs.get("scaling", "original"))
         if scaling not in cls.SCALING_OPTIONS:
             return f"Unsupported HUMAnN barplot scaling: {scaling}"
@@ -1140,7 +1149,7 @@ class _HUMAnNBarplotContract(ToolsIUCCommandContract):
                         "default": ["none"],
                         "multiple": True,
                         "options": cls.SORT_OPTIONS,
-                        "description": "Sample sorting methods evaluated in order",
+                        "description": "Sample sorting methods evaluated in order; metadata needs focal_metadata",
                     },
                 ),
                 "taxa_colormap": (
@@ -1170,8 +1179,8 @@ class _HUMAnNBarplotContract(ToolsIUCCommandContract):
                 "ymin": ("FLOAT", {"default": "", "description": "Minimum y-axis limit"}),
                 "ymax": ("FLOAT", {"default": "", "description": "Maximum y-axis limit"}),
                 "no_grid": ("BOOLEAN", {"default": True, "description": "Hide y-axis grid lines"}),
-                "height": ("FLOAT", {"default": 11.0, "min": 0, "description": "Image height in inches"}),
-                "width": ("FLOAT", {"default": 6.0, "min": 0, "description": "Image width in inches"}),
+                "height": ("FLOAT", {"default": 6.0, "min": 0, "description": "Image height in inches"}),
+                "width": ("FLOAT", {"default": 11.0, "min": 0, "description": "Image width in inches"}),
                 "units": ("STRING", {"default": "", "description": "Y-axis abundance units"}),
                 "legend_cols": ("INT", {"default": 3, "min": 0, "description": "Legend columns"}),
                 "legend_rows": ("INT", {"default": 10, "min": 0, "description": "Legend rows"}),
