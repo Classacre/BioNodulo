@@ -480,8 +480,9 @@ class WorkflowGraph:
     def values(self, node_id: str) -> dict[str, Any]:
         """The node's params, with its widgets over them.
 
-        Only those two: the values a node holds under ``inputs`` are
-        :meth:`literal_inputs`.
+        What a FIELD of the node holds, which is not always what the run hands
+        the step: for that, ask :meth:`run_values`. Only those two keys: the
+        values a node holds under ``inputs`` are :meth:`literal_inputs`.
         """
         node = self.nodes.get(node_id, {})
         values: dict[str, Any] = {}
@@ -490,10 +491,40 @@ class WorkflowGraph:
                 values.update(node[key])
         return values
 
+    def run_values(self, node_id: str) -> dict[str, Any]:
+        """The values a run hands the step where no link feeds it, by the engine's own rule.
+
+        The engine (``resolve_inputs`` and ``with_defaults`` in
+        execution/engine/inputs.py) reads a node this way:
+
+        * every entry of the ``inputs`` object counts, ``{"value": X}``
+          unwrapped to ``X``. ``None`` and a dict without ``value`` (the type
+          description ``{"type": "FILE"}`` an importer writes, or a plain JSON
+          object) are values the step receives, not the absence of one;
+        * with a non-empty ``inputs`` object the widgets beat the params for
+          every other name; without one the params beat the widgets, because
+          the engine then starts from the params and lays them over everything.
+
+        So a workflow file can hold two different values for one input, and
+        this is the one that is used. The checks follow it, so that they judge
+        what a run really does.
+        """
+        node = self.nodes.get(node_id, {})
+        params = node.get("params") if isinstance(node.get("params"), dict) else {}
+        widgets = node.get("widgets") if isinstance(node.get("widgets"), dict) else {}
+        raw = node.get("inputs")
+        held = (
+            {str(name): entry.get("value") if isinstance(entry, dict) and "value" in entry else entry
+             for name, entry in raw.items()}
+            if isinstance(raw, dict) else {}
+        )
+        if not held:
+            return {**widgets, **params}
+        return {**params, **widgets, **held}
+
     def values_with_defaults(self, node_id: str) -> dict[str, Any]:
-        """What the node runs on where no link feeds it: :meth:`literal_inputs`, then :meth:`values`, then the defaults
-        its class declares."""
-        values = {**self.values(node_id), **self.literal_inputs(node_id)}
+        """What the node runs on where no link feeds it: :meth:`run_values`, then the defaults its class declares."""
+        values = self.run_values(node_id)
         for section in (self.input_types(node_id) or {}).values():
             if not isinstance(section, dict):
                 continue
