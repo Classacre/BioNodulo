@@ -61,6 +61,14 @@ def hyphy_start(program: str = "hyphy", *, launcher: str = "") -> str:
 
 HYPHY = hyphy_start()
 
+
+def branch_selection_error(node_name: str, branch_sel: str) -> str:
+    """The refusal of a branch choice that is not offered."""
+    if branch_sel == "Unlabeled-branches":
+        return "HyPhy has no branch choice 'Unlabeled-branches'; use 'Unlabeled branches' (with a space)"
+    return f"Unsupported {node_name} branch selection: {branch_sel}"
+
+
 class HyPhyABSRELNode(ToolsIUCCommandContract):
     """Detect episodic diversifying selection with HyPhy aBSREL."""
 
@@ -111,7 +119,7 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
         "Peritrich-Nuclear",
         "Cephalodiscidae-mtDNA",
     ]
-    BRANCH_SELECTIONS = ["All", "Internal", "Leaves", "Unlabeled-branches", "specify"]
+    BRANCH_SELECTIONS = ["All", "Internal", "Leaves", "Unlabeled branches", "specify"]
     MULTIPLE_HITS = ["None", "Double", "Double+Triple"]
     KILL_ZERO_LENGTHS = ["Yes", "Constrain", "No"]
     INPUT_EXTENSIONS = ["fasta", "fasta.gz", "nex"]
@@ -195,7 +203,7 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-aBSREL branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-aBSREL", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-aBSREL custom branch selection requires a branch label"
         multiple_hits = str(inputs.get("multiple_hits", "None") or "None")
@@ -220,9 +228,9 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
         try:
             blb = float(inputs.get("blb", 1.0))
         except (TypeError, ValueError):
-            return "HyPhy-aBSREL BLB resampling value must be non-negative"
-        if blb < 0:
-            return "HyPhy-aBSREL BLB resampling value must be non-negative"
+            return "HyPhy-aBSREL BLB resampling value must be between 0.01 and 1"
+        if not 0.01 <= blb <= 1:
+            return f"HyPhy-aBSREL BLB resampling value must be between 0.01 and 1 (1 is no resampling), not {blb:g}"
         return True
 
     @classmethod
@@ -271,7 +279,12 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
                 ),
                 "blb": (
                     "FLOAT",
-                    {"default": 1.0, "min": 0, "description": "Bag of little bootstrap resampling rate"},
+                    {
+                        "default": 1.0,
+                        "min": 0.01,
+                        "max": 1,
+                        "description": "Bag of little bootstrap resampling rate (1 is no resampling)",
+                    },
                 ),
                 "srv_enabled": (
                     "BOOLEAN",

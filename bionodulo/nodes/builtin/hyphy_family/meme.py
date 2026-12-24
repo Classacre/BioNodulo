@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode, hyphy_library, hyphy_start
+from .absrel import HyPhyABSRELNode, branch_selection_error, hyphy_library, hyphy_start
 
 class HyPhyMEMENode(ToolsIUCCommandContract):
     """Detect pervasive or episodic site-level diversifying selection with HyPhy MEME."""
@@ -176,7 +176,7 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-MEME branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-MEME", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-MEME custom branch selection requires a branch label"
         message = cls._validate_float_range(

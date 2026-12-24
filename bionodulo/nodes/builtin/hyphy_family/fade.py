@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error
 from .b_still import HyPhyBStillNode
 from .bgm import HyPhyBGMNode
 
@@ -134,7 +134,7 @@ class HyPhyFADENode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy-FADE input extension: {input_ext}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-FADE branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-FADE", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-FADE custom branch selection requires a branch label"
         model = str(inputs.get("model", "GTR") or "GTR")

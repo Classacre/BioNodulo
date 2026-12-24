@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, hyphy_start
+from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error, hyphy_start
 
 class HyPhyBGMNode(ToolsIUCCommandContract):
     """Detect coevolving sites with HyPhy Bayesian graphical models."""
@@ -131,7 +131,7 @@ class HyPhyBGMNode(ToolsIUCCommandContract):
                 return f"Unsupported HyPhy-BGM amino-acid substitution model: {baseline_model}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-BGM branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-BGM", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-BGM custom branch selection requires a branch label"
         for key, default, low, high, label in [

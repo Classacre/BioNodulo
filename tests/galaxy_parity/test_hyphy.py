@@ -78,7 +78,7 @@ def test_hyphy_absrel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> No
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["multiple_hits"][1]["default"] == "None"
@@ -180,7 +180,7 @@ def test_hyphy_absrel_validates_wrapper_inputs() -> None:
         "HyPhy-aBSREL threads must be a positive integer"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "blb": -0.1}) == (
-        "HyPhy-aBSREL BLB resampling value must be non-negative"
+        "HyPhy-aBSREL BLB resampling value must be between 0.01 and 1 (1 is no resampling), not -0.1"
     )
     assert node_class.VALIDATE_INPUTS(
         {
@@ -578,7 +578,7 @@ def test_hyphy_bgm_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["chain_length"][1]["default"] == 100000
@@ -743,7 +743,7 @@ def test_hyphy_fade_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["model"][1]["default"] == "GTR"
@@ -927,7 +927,7 @@ def test_hyphy_fel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["multiple_hits"][1]["default"] == "None"
@@ -1609,7 +1609,7 @@ def test_hyphy_meme_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["p_value"][1]["default"] == 0.1
@@ -1809,7 +1809,7 @@ def test_hyphy_prime_exposes_galaxy_aligned_inputs_outputs_and_citation() -> Non
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["prop_source_type"][1]["default"] == "builtin"
@@ -2231,7 +2231,7 @@ def test_hyphy_slac_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["p_value"][1]["default"] == 0.1
@@ -2675,7 +2675,7 @@ def test_hyphy_busted_exposes_galaxy_aligned_inputs_outputs_and_citation() -> No
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["syn_rates"][1]["default"] == 3

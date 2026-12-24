@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, hyphy_start
+from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error, hyphy_start
 
 class HyPhyBUSTEDNode(ToolsIUCCommandContract):
     """Detect gene-wide episodic diversifying selection with HyPhy BUSTED."""
@@ -172,7 +172,7 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-BUSTED branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-BUSTED", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-BUSTED custom branch selection requires a branch label"
         for key, default, low, high, label in [

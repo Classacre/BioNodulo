@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode, hyphy_library, hyphy_start
+from .absrel import HyPhyABSRELNode, branch_selection_error, hyphy_library, hyphy_start
 
 class HyPhyFELNode(ToolsIUCCommandContract):
     """Detect pervasive site-level selection with HyPhy FEL."""
@@ -163,7 +163,7 @@ class HyPhyFELNode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-FEL branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-FEL", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-FEL custom branch selection requires a branch label"
         multiple_hits = str(inputs.get("multiple_hits", "None") or "None")
