@@ -41,6 +41,14 @@ export default addSurfaceStrings({
       switchedOn: 'Shown because of {{params}}',
       usedWhen: 'Used only when {{conditions}}',
       condition: '{{param}} is {{values}}',
+      severalLinks_one: 'Set by {{count}} link, listed above',
+      severalLinks_other: 'Set by {{count}} links, listed above',
+    },
+    links: {
+      into: 'Links into {{input}}',
+      moveUp: 'Move {{node}} up in the list',
+      moveDown: 'Move {{node}} down in the list',
+      remove: 'Remove the link from {{node}}',
     },
     info: {
       noDescription: 'No description.',

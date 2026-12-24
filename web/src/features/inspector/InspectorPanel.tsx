@@ -2,6 +2,8 @@
 // title (renamed in place), what it is and how its last run went, and three
 // tabs: every parameter with its description (InspectorParams), what the tool
 // does and needs (InspectorInfo) and what its last run did (InspectorRun).
+// Above the parameters stand the links into each input that gathers several
+// values, in the order the run uses them (InputLinks).
 // For several nodes: how many, and the commands that act on all of them. For
 // one frame, and with nothing selected: the nodes as a table of contents
 // (WorkflowOutline). It reads the level of the workflow the canvas shows and
@@ -32,6 +34,7 @@ import { INSPECTOR_MIN_WIDTH, INSPECTOR_WIDTH } from '../layout/dockLayout';
 import { setInspectorWidth } from '../layout/layoutActions';
 import { shellLayoutAtom } from '../layout/shellLayout';
 import { nodeResultAtomFamily } from '../runFeedback/runResults';
+import InputLinks from './InputLinks';
 import InspectorInfo from './InspectorInfo';
 import InspectorParams, { type ParamLink } from './InspectorParams';
 import InspectorRun, { RunStatus } from './InspectorRun';
@@ -175,21 +178,28 @@ function NodeView({ node, nodes, edges, host, onClose }: {
   const meta = nodeMeta(node, host.objectInfo);
   const title = nodeTitle(node, host.objectInfo);
   const color = node.ui?.color && parseColor(node.ui.color) ? node.ui.color : nodeColor(meta);
-  // The links that set a parameter, with the title and output label of where they come from.
+  // The links that set a parameter, with the title and output label of where
+  // they come from, and how many there are where the input gathers them.
   const linkSignature = JSON.stringify(edges
     .filter(edge => edge.to.node === node.id)
     .map(edge => {
       const source = nodes.find(other => other.id === edge.from.node);
       return [edge.to.input, source ? nodeTitle(source, host.objectInfo) : edge.from.node, paramLabel(edge.from.output)];
     }));
-  const links = useMemo(() => new Map<string, ParamLink>(
-    (JSON.parse(linkSignature) as [string, string, string][]).map(([input, source, output]) => [input, { node: source, output }]),
-  ), [linkSignature]);
+  const links = useMemo(() => {
+    const byInput = new Map<string, ParamLink>();
+    for (const [input, source, output] of JSON.parse(linkSignature) as [string, string, string][]) {
+      byInput.set(input, { node: source, output, count: (byInput.get(input)?.count ?? 0) + 1 });
+    }
+    return byInput;
+  }, [linkSignature]);
   const keptSignature = keptParams(node).join('\n');
   const kept = useMemo(() => (keptSignature ? keptSignature.split('\n') : []), [keptSignature]);
   // The parameter list is memoised: it is drawn again only when the node itself changes.
   const nodeId = node.id;
   const onParam = useCallback((key: string, value: unknown) => canvasActions()?.setParam(nodeId, key, value), [nodeId]);
+  const onOrder = useCallback((linkIds: string[]) => canvasActions()?.orderLinks(linkIds), []);
+  const onRemoveLink = useCallback((linkId: string) => canvasActions()?.removeEdge(linkId), []);
   const onShowOnNode = useCallback((key: string, shown: boolean) => canvasActions()?.setShownParam(nodeId, key, shown), [nodeId]);
 
   const choose = (next: InspectorTab) => {
@@ -243,15 +253,27 @@ function NodeView({ node, nodes, edges, host, onClose }: {
       </div>
       <div className="inspector-tabpanel" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${tab}`}>
         {tab === 'parameters' && (
-          <InspectorParams
-            key={node.id}
-            meta={meta}
-            params={node.params ?? NO_PARAMS}
-            links={links}
-            kept={kept}
-            onParam={onParam}
-            onShowOnNode={onShowOnNode}
-          />
+          <>
+            <InputLinks
+              key={`links-${node.id}`}
+              node={node}
+              meta={meta}
+              nodes={nodes}
+              edges={edges}
+              objectInfo={host.objectInfo}
+              onOrder={onOrder}
+              onRemove={onRemoveLink}
+            />
+            <InspectorParams
+              key={node.id}
+              meta={meta}
+              params={node.params ?? NO_PARAMS}
+              links={links}
+              kept={kept}
+              onParam={onParam}
+              onShowOnNode={onShowOnNode}
+            />
+          </>
         )}
         {tab === 'info' && <InspectorInfo node={node} meta={meta} resolveReport={engine.report} />}
         {tab === 'run' && <InspectorRun key={node.id} nodeId={node.id} localEngine={engine.local} />}
