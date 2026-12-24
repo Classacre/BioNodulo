@@ -1,0 +1,357 @@
+[
+  {
+    "finding": "N0441",
+    "node": "cactus_cactus",
+    "inputs": {
+      "in_seqs": [
+        "/d/ref.fa",
+        "/d/pat.fa",
+        "/d/mat.fa"
+      ],
+      "labels": [
+        "ref",
+        "s1",
+        "s2"
+      ],
+      "aln_mode_select": "intraspecies",
+      "ref_level": "ref"
+    },
+    "has": [
+      "gzip -dc alignment.gfa.gz > alignment.gfa"
+    ],
+    "files": [
+      "alignment.full.hal",
+      "alignment.gfa"
+    ],
+    "why": "cactus-pangenome writes a compressed graph; the GFA output promises plain text, which odgi and others read without unpacking.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/cactus/cactus_cactus.xml"
+  },
+  {
+    "finding": "N0449",
+    "node": "cactus_cactus",
+    "inputs": {
+      "in_seqs": [
+        "/d/a.fa",
+        "/d/b.fa"
+      ],
+      "labels": [
+        "A",
+        "B"
+      ],
+      "in_tree": "/d/tree.nwk"
+    },
+    "has": [
+      "printf '\n' >> "
+    ],
+    "why": "A tree file without a final newline got the first genome on the line of the tree, and Cactus could not read the tree.",
+    "source": "https://github.com/ComparativeGenomicsToolkit/cactus/blob/3147387e9ca6ad9710b3cdebf029c5c2574e8367/src/cactus/progressive/seqFile.py"
+  },
+  {
+    "finding": "N0456",
+    "node": "cactus_cactus",
+    "inputs": {
+      "in_seqs": [
+        "/d/ref.fa",
+        "/d/pat.fa",
+        "/d/mat.fa"
+      ],
+      "labels": [
+        "CHM13",
+        "HG002.1",
+        "HG002.2"
+      ],
+      "aln_mode_select": "intraspecies",
+      "ref_level": "CHM13"
+    },
+    "has": [
+      "HG002.1",
+      "HG002.2"
+    ],
+    "why": "The two haplotypes of a sample are named SAMPLE.1 and SAMPLE.2; the dot was refused.",
+    "source": "https://github.com/ComparativeGenomicsToolkit/cactus/blob/3147387e9ca6ad9710b3cdebf029c5c2574e8367/doc/pangenome.md"
+  },
+  {
+    "finding": "N0456",
+    "node": "cactus_cactus",
+    "inputs": {
+      "in_seqs": [
+        "/d/ref.fa",
+        "/d/pat.fa",
+        "/d/mat.fa"
+      ],
+      "labels": [
+        "CHM13",
+        "HG002.pat",
+        "HG002.mat"
+      ],
+      "aln_mode_select": "intraspecies",
+      "ref_level": "CHM13"
+    },
+    "refuses": "HG002.pat",
+    "why": "Cactus takes only a number behind the dot of a sample name.",
+    "source": "https://github.com/ComparativeGenomicsToolkit/cactus/blob/3147387e9ca6ad9710b3cdebf029c5c2574e8367/src/cactus/refmap/cactus_minigraph.py"
+  },
+  {
+    "finding": "N0442",
+    "node": "cactus_export",
+    "inputs": {
+      "hal_file": "/d/a.hal",
+      "format": "vg_selector",
+      "ref_level": "hg38"
+    },
+    "has": [
+      "hal2vg alignment.hal --refGenomes hg38"
+    ],
+    "why": "The reference genome was asked for and then left out of the command.",
+    "source": "https://github.com/ComparativeGenomicsToolkit/hal2vg/blob/v1.1.8/hal2vg.cpp"
+  },
+  {
+    "finding": "N0442",
+    "node": "cactus_export",
+    "inputs": {
+      "hal_file": "/d/a.hal",
+      "format": "vg_selector",
+      "ref_level": "hg38"
+    },
+    "has": [
+      "halStats --genomes alignment.hal",
+      "is not a genome of this HAL file",
+      "check_reference hg38 && hal2vg alignment.hal"
+    ],
+    "why": "hal2vg does not check the name of the reference: with a name the HAL does not hold, the graph had no reference path and the run was green.",
+    "source": "https://github.com/ComparativeGenomicsToolkit/hal2vg/blob/v1.1.8/hal2vg.cpp"
+  },
+  {
+    "finding": "N0436",
+    "node": "minigraph",
+    "inputs": {
+      "mode": "align",
+      "graph_gfa": "/d/g.gfa",
+      "query_fasta": "/d/q.fa"
+    },
+    "has": [
+      "minigraph -c -x asm"
+    ],
+    "why": "The default preset is for building a graph, so mapping with the defaults was refused.",
+    "source": "https://github.com/lh3/minigraph/blob/7e3e65c5e55a10e2968f32cef5c04eee9330521b/main.c"
+  },
+  {
+    "finding": "N0451",
+    "node": "minigraph_cactus",
+    "inputs": {
+      "seq_file": "/d/s.txt",
+      "assemblies": [
+        "/d/r.fa",
+        "/d/a.fa"
+      ],
+      "reference": "r",
+      "out_name": "hprc.v1.1"
+    },
+    "has": [
+      "--outName\nhprc.v1.1\n"
+    ],
+    "files": [
+      "hprc.v1.1.gbz",
+      "hprc.v1.1.vcf.gz",
+      "hprc.v1.1.vcf.gz.tbi",
+      "hprc.v1.1.gfa.gz"
+    ],
+    "why": "The part of the name behind the last dot was cut off.",
+    "source": "https://github.com/ComparativeGenomicsToolkit/cactus/blob/3147387e9ca6ad9710b3cdebf029c5c2574e8367/src/cactus/refmap/cactus_pangenome.py"
+  },
+  {
+    "finding": "N0438",
+    "node": "pangenome_gene",
+    "inputs": {
+      "annotations": [
+        "/d/one.gff"
+      ]
+    },
+    "refuses": "at least two",
+    "why": "Panaroo reads a single input as a list of paths, so one annotation alone cannot run.",
+    "source": "https://github.com/gtonkinhill/panaroo/blob/a79bb11f1d61f58cd367e1be52f2e0120b8934cb/panaroo/__main__.py"
+  },
+  {
+    "finding": "N0455",
+    "node": "pangenome_gene",
+    "inputs": {
+      "annotations": [
+        "/run1/prokka/genome.gff",
+        "/run2/prokka/genome.gff"
+      ]
+    },
+    "refuses": "genome",
+    "why": "Panaroo names each column after the file, so two files of one name gave two columns nobody can tell apart.",
+    "source": "https://github.com/gtonkinhill/panaroo/blob/a79bb11f1d61f58cd367e1be52f2e0120b8934cb/panaroo/__main__.py"
+  },
+  {
+    "finding": "N0424",
+    "node": "pangenome_stats",
+    "inputs": {
+      "graph": "/d/g.gfa"
+    },
+    "has": [
+      "--hist"
+    ],
+    "why": "Core, shell and cloud come from the coverage histogram, which panacus adds only when it is asked.",
+    "source": "https://github.com/marschall-lab/panacus/blob/f70f563c62029589bb79fd2c85821fcfa2ef33f9/src/commands/histgrowth.rs"
+  },
+  {
+    "finding": "N0453",
+    "node": "pangenome_sv",
+    "inputs": {
+      "graph_gfa": "/d/g.gfa",
+      "ref_path": "GRCh38"
+    },
+    "has": [
+      "set -o pipefail && vg convert"
+    ],
+    "why": "A failure of vg deconstruct was hidden by the programs behind it and gave an empty VCF.",
+    "source": "https://github.com/vgteam/vg/blob/1859bc3225bc32c64ebdff2530c68857b11beae7/src/subcommand/deconstruct_main.cpp"
+  },
+  {
+    "finding": "N0439",
+    "node": "pangenome_sv",
+    "inputs": {
+      "graph_gfa": "/d/g.gfa",
+      "ref_path": "GRCh38",
+      "min_sv_length": 50
+    },
+    "has": [
+      "|| (strlen(REF)>=50 && strlen(ALT)>=50)"
+    ],
+    "why": "An inversion has REF and ALT of the same length and was dropped however long it is.",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/filter.c"
+  },
+  {
+    "finding": "N0426",
+    "node": "roary",
+    "inputs": {
+      "gffs": [
+        "/run1/prokka/genome.gff",
+        "/run2/prokka/genome.gff"
+      ]
+    },
+    "refuses": "genome",
+    "why": "Both files were copied to one name, so one isolate replaced the other.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/roary/roary.xml"
+  },
+  {
+    "finding": "N0434",
+    "node": "vcf_decompose",
+    "inputs": {
+      "vcf": "/d/x.vcf.gz"
+    },
+    "has": [
+      "bgzip -dc /d/x.vcf.gz | vcfwave --threads 1 |"
+    ],
+    "why": "vcflib opens a .gz file only with an index beside it; without one the node gave an empty VCF.",
+    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/Variant.h"
+  },
+  {
+    "finding": "N0434",
+    "node": "vcf_decompose",
+    "inputs": {
+      "vcf": "/d/x.vcf.gz",
+      "mode": "decompose"
+    },
+    "has": [
+      "bgzip -dc /d/x.vcf.gz | vcfallelicprimitives |"
+    ],
+    "why": "vcflib opens a .gz file only with an index beside it; without one the node gave an empty VCF.",
+    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/Variant.h"
+  },
+  {
+    "finding": "N0454",
+    "node": "vcf_decompose",
+    "inputs": {
+      "vcf": "/d/x.vcf"
+    },
+    "has": [
+      "set -o pipefail && vcfwave --threads 1 /d/x.vcf |"
+    ],
+    "why": "vcfwave stops at a record without INFO AC, AF, AN or AT; the VCF was cut short there and passed as complete.",
+    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/vcfwave.cpp"
+  },
+  {
+    "finding": "N0433",
+    "node": "vcf_decompose",
+    "inputs": {
+      "vcf": "/d/x.vcf"
+    },
+    "has": [
+      "-k1,1n -k3,3n | cut -f2-' | bgzip"
+    ],
+    "lacks": [
+      "bcftools"
+    ],
+    "why": "The pieces of one record can lie behind the start of the next, and tabix refuses a VCF that is not sorted.",
+    "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/vcfwave.cpp"
+  },
+  {
+    "finding": "N0452",
+    "node": "vg_construct",
+    "inputs": {
+      "reference": "/d/r.fa",
+      "vcf": "/d/v.vcf",
+      "region": "chr1:1-1000"
+    },
+    "refuses": "bgzip-compressed",
+    "why": "vg takes a region only from an indexed VCF and stopped with an error.",
+    "source": "https://github.com/vgteam/vg/blob/1859bc3225bc32c64ebdff2530c68857b11beae7/src/constructor.cpp"
+  },
+  {
+    "finding": "N0450",
+    "node": "vg_index",
+    "inputs": {
+      "graph_gfa": "/d/g.gfa",
+      "output_prefix": "hg38.v2"
+    },
+    "has": [
+      "/vg_index/hg38.v2.giraffe.gbz"
+    ],
+    "files": [
+      "hg38.v2.giraffe.gbz",
+      "hg38.v2.shortread.withzip.min",
+      "hg38.v2.shortread.zipcodes",
+      "hg38.v2.dist",
+      "hg38.v2.xg"
+    ],
+    "why": "The part of the name behind the last dot was cut off.",
+    "source": "https://github.com/vgteam/vg/blob/1859bc3225bc32c64ebdff2530c68857b11beae7/src/subcommand/autoindex_main.cpp"
+  },
+  {
+    "finding": "N0432",
+    "node": "vg_map",
+    "inputs": {
+      "reads": "/d/r1.fq",
+      "reads2": "/d/r2.fq",
+      "mapper": "map",
+      "xg_index": "/d/g.xg",
+      "gcsa_index": "/d/g.gcsa",
+      "gcsa_lcp": "/d/g.gcsa.lcp",
+      "progress": true
+    },
+    "lacks": [
+      " -p "
+    ],
+    "why": "In vg map -p prints the fragment model in place of the alignments; it shows progress only in vg giraffe.",
+    "source": "https://github.com/vgteam/vg/blob/1859bc3225bc32c64ebdff2530c68857b11beae7/src/subcommand/map_main.cpp"
+  },
+  {
+    "finding": "N0435",
+    "node": "vg_map",
+    "inputs": {
+      "reads": "/d/r1.fq",
+      "reads2": "/d/r2.fq",
+      "mapper": "giraffe",
+      "gbz_index": "/d/g.gbz",
+      "minimizer_index": "/d/g.min",
+      "distance_index": "/d/g.dist",
+      "min_identity": 0.9
+    },
+    "refuses": "min_identity",
+    "why": "vg giraffe has no identity filter; the value was dropped without a word.",
+    "source": "https://github.com/vgteam/vg/blob/1859bc3225bc32c64ebdff2530c68857b11beae7/src/subcommand/giraffe_main.cpp"
+  }
+]

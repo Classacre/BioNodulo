@@ -202,7 +202,9 @@ def test_scanpy_umap_writes_pinned_pipeline_with_explicit_determinism(tmp_path: 
     # directory, Cell Ranger a single HDF5, and one node serves both.
     assert "_source = pathlib.Path('/data/filtered_feature_bc_matrix.h5')" in script
     assert "sc.read_10x_h5(_source, gex_only=True)" in script
-    assert "sc.read_10x_mtx(_source" in script
+    assert "sc.read_10x_mtx(" in script
+    # Scanpy looks for the gzipped names by default; STARsolo writes them bare.
+    assert 'compressed=(_source / "matrix.mtx.gz").is_file()' in script
     assert "sc.pp.filter_cells(adata, min_genes=250)" in script
     assert "sc.pp.filter_genes(adata, min_cells=4)" in script
     assert "flavor=\"igraph\"" in script

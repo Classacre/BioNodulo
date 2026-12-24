@@ -231,6 +231,20 @@ def test_snpeff_captures_stdout_without_shell_redirection(tmp_path: Path) -> Non
     assert all(token not in {">", "|", "&&"} for token in SnpEffNode.render_command(inputs))
 
 
+def test_snpeff_config_declares_the_codon_tables_and_the_mitochondrion(tmp_path: Path) -> None:
+    inputs = _snpeff_inputs(tmp_path)
+    outputs = SnpEffNode.PLAN_OUTPUTS(inputs, tmp_path / "runs")
+    SnpEffNode.PREPARE_EXECUTION(inputs, outputs)
+    config = (outputs[0].parent / "snpeff_data" / "snpEff.config").read_text(encoding="utf-8")
+
+    assert "codon.Vertebrate_Mitochondrial : TTT/F" in config
+    assert "TGA/W" in config
+    assert "GRCh38.105.MT.codonTable : Vertebrate_Mitochondrial" in config
+    assert "GRCh38.105.M.codonTable : Vertebrate_Mitochondrial" in config
+    assert config.startswith("data.dir = ")
+    assert "GRCh38.105.genome : GRCh38.105" in config
+
+
 def test_snpeff_requires_materialized_inputs_and_stages_a_separate_predictor(tmp_path: Path) -> None:
     inputs = _snpeff_inputs(tmp_path)
     assert SnpEffNode.VALIDATE_INPUTS(inputs) is True

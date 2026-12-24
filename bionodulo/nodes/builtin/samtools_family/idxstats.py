@@ -1,4 +1,4 @@
-"""Focused Samtools 1.23.1 owner: Report alignment counts per reference sequence from a BAM/CRAM index."""
+"""Focused Samtools 1.23.1 owner: Report alignment counts per reference sequence from a BAM index."""
 
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ from .adapter import (
 
 
 class SamtoolsIdxstatsNode(SamtoolsCommandNode):
-    """Report alignment counts per reference sequence from a BAM/CRAM index."""
+    """Report alignment counts per reference sequence from a BAM index."""
 
     NODE_ID = "samtools_idxstats"
     DISPLAY_NAME = "Samtools Idxstats"
     REQUIRED_CONDA_PACKAGES = ["samtools"]
     CATEGORY = "samtools"
-    DESCRIPTION = "Report mapped and unmapped read counts per reference sequence from a BAM or CRAM index."
+    DESCRIPTION = "Report mapped and unmapped read counts per reference sequence from a BAM index."
     SEARCH_ALIASES = [GALAXY_ALIAS, "samtools", "idxstats", "index stats", "BAM index", "MultiQC"]
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("idxstats",)

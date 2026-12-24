@@ -13,8 +13,9 @@ class STARAlignNode(STARCommandNode):
     DISPLAY_NAME = "STAR Align"
     DESCRIPTION = "Align single-end or paired-end RNA-seq reads with coordinate-sorted BAM output"
     SEARCH_ALIASES = ["star", "align", "rna-seq", "two-pass"]
-    RETURN_TYPES = ("BAM",)
-    RETURN_NAMES = ("alignment",)
+    RETURN_TYPES = ("BAM", "TSV")
+    RETURN_NAMES = ("alignment", "chimeric_junctions")
+    CACHE_VERSION = "2.7.11b-junctions"
     UPSTREAM_SOURCE = "source/Parameters.cpp"
 
     @classmethod
@@ -27,7 +28,15 @@ class STARAlignNode(STARCommandNode):
             },
             "optional": {
                 "two_pass": ("BOOLEAN", {"default": True, "advanced": True}),
-                "chim_segment_min": ("INT", {"default": 0, "min": 0, "advanced": True}),
+                "chim_segment_min": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "advanced": True,
+                        "description": "0: off. Above 0 STAR also writes chimeric_junctions, its table of chimeric reads",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -36,7 +45,10 @@ class STARAlignNode(STARCommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         node_out = Path(output_dir) / cls.NODE_ID
         node_out.mkdir(parents=True, exist_ok=True)
-        return [node_out / "Aligned.sortedByCoord.out.bam"]
+        outputs = [node_out / "Aligned.sortedByCoord.out.bam"]
+        if inputs.get("chim_segment_min", 0):
+            outputs.append(node_out / "Chimeric.out.junction")
+        return outputs
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

@@ -2475,8 +2475,10 @@ class _RoaryContract(ToolsIUCCommandContract):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID
-        out.mkdir(parents=True, exist_ok=True)
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        # Roary makes this folder itself, and writes to another one when it is already there.
+        out = node_out / "out"
         outputs = [
             out / "summary_statistics.txt",
             out / "core_gene_alignment.aln",
@@ -2492,6 +2494,13 @@ class _RoaryContract(ToolsIUCCommandContract):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if len(_as_list(inputs.get("gffs"))) < 2:
             return "at least two gffs are required"
+        staged_names = [cls._staged_gff_name(gff) for gff in _as_list(inputs.get("gffs"))]
+        repeated = sorted({Path(name).stem for name in staged_names if staged_names.count(name) > 1})
+        if repeated:
+            return (
+                f"gffs holds more than one file named {', '.join(repeated)}, and Roary names each isolate "
+                "after its file; give every annotation its own file name (in Prokka: its own prefix)"
+            )
         gff_input_selector = str(inputs.get("gff_input_selector", "individual"))
         if gff_input_selector not in cls.GFF_INPUT_OPTIONS:
             return f"gff_input_selector must be one of: {', '.join(cls.GFF_INPUT_OPTIONS)}"
@@ -2531,7 +2540,11 @@ class _RoaryContract(ToolsIUCCommandContract):
             "optional": {
                 "gff_input_selector": (
                     "STRING",
-                    {"default": "individual", "options": cls.GFF_INPUT_OPTIONS},
+                    {
+                        "default": "individual",
+                        "options": cls.GFF_INPUT_OPTIONS,
+                        "description": "No effect: both choices take the files of gffs",
+                    },
                 ),
                 "percent_ident": (
                     "INT",

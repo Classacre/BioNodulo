@@ -60,7 +60,16 @@ class DeepToolsBamCoverageNode(DeepToolsCommandNode):
                     "INT",
                     {"default": None, "min": 1, "description": "Required for RPGC normalization"},
                 ),
-                "center_reads": ("BOOLEAN", {"default": False}),
+                "center_reads": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Centre each read on its fragment; needs extend_reads, because the fragment "
+                            "length comes from it"
+                        ),
+                    },
+                ),
                 "ignore_duplicates": ("BOOLEAN", {"default": False}),
                 "extend_reads": (
                     "STRING",
@@ -133,9 +142,13 @@ class DeepToolsBamCoverageNode(DeepToolsCommandNode):
         if normalization == "RPGC" and not isinstance(effective_size, int):
             return "RPGC normalization requires a positive effective_genome_size"
         try:
-            cls._extend_reads_value(inputs.get("extend_reads", ""))
+            extend_reads = cls._extend_reads_value(inputs.get("extend_reads", ""))
         except ValueError as exc:
             return str(exc)
+        if inputs.get("center_reads") and extend_reads is None:
+            # Centring uses the fragment length, and without --extendReads
+            # deepTools returns the aligned blocks before it ever centres them.
+            return "center_reads needs extend_reads: set it to auto for paired-end reads or to a fragment length"
         return True
 
     @classmethod

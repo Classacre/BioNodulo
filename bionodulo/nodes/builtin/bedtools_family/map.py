@@ -17,6 +17,7 @@ class BEDToolsMapNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("mapped.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/map.html"
     UPSTREAM_SOURCE = "src/mapFile/mapFile.cpp"
+    CACHE_VERSION = "2.31.1-eitherfraction"
     REQUIRED_PATH_INPUTS = ("inputA", "inputB")
 
     @classmethod

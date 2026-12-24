@@ -8,6 +8,15 @@ from typing import Any
 from .common import _non_negative_int, _path_value, _positive_int
 from .evidence import PangenomicsCommandContract
 
+# bcftools sort stops on a contig, filter or field the header does not declare; vcflib and tabix do not need those lines.
+# Contigs keep the order in which they first appear.
+_SORT_RECORDS = r"""while IFS= read -r line; do
+  printf "%s\n" "$line"
+  [[ $line == "#CHROM"* ]] && break
+done
+awk -F "\t" -v OFS="\t" "!(\$1 in rank) { rank[\$1] = ++contigs } { print rank[\$1], \$0 }" |
+  LC_ALL=C sort -s -t $'\t' -k1,1n -k3,3n | cut -f2-"""
+
 
 class VCFDecomposeNode(PangenomicsCommandContract):
     """Decompose complex pangenome VCF records into primitive alleles."""
@@ -15,7 +24,7 @@ class VCFDecomposeNode(PangenomicsCommandContract):
     NODE_ID = "vcf_decompose"
     DISPLAY_NAME = "VCF Decompose"
     CATEGORY = "pangenomics"
-    DESCRIPTION = "Decompose complex variants in a pangenome VCF into primitive, normalized records."
+    DESCRIPTION = "Decompose complex variants in a pangenome VCF into sorted primitive records."
     SEARCH_ALIASES = ["vcf", "decompose", "pangenome vcf", "primitive variants", "vcflib", "normalize"]
     RETURN_TYPES = ("VCF_GZ", "VCF_INDEX")
     RETURN_NAMES = ("decomposed_vcf", "decomposed_vcf_index")
@@ -23,6 +32,7 @@ class VCFDecomposeNode(PangenomicsCommandContract):
     REQUIRED_CONDA_PACKAGES = ["vcflib", "htslib"]
     DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
     VERSION = "1.0.9"
+    CACHE_VERSION = "1.0.9-sorted"
     SHELL = True
 
     _MODES = {"decompose", "normalize"}
@@ -57,20 +67,26 @@ class VCFDecomposeNode(PangenomicsCommandContract):
         threads = int(inputs.get("threads", 1) or 1)
         max_length = int(inputs.get("max_length", 0) or 0)
 
+        vcf = str(inputs.get("vcf", ""))
+        # vcflib opens a compressed file only with a .tbi beside it, but reads any VCF from a pipe.
+        compressed = vcf.lower().endswith((".gz", ".bgz"))
+        cmd = ["set", "-o", "pipefail", "&&"]
+        if compressed:
+            cmd.extend(["bgzip", "-dc", vcf, "|"])
         if mode == "normalize":
-            cmd = ["vcfwave", "--threads", str(threads)]
+            cmd.extend(["vcfwave", "--threads", str(threads)])
             if max_length:
                 cmd.extend(["--max-length", str(max_length)])
-            cmd.append(str(inputs.get("vcf", "")))
         else:
-            cmd = ["vcfallelicprimitives"]
+            cmd.append("vcfallelicprimitives")
             if inputs.get("keep_info"):
                 cmd.append("--keep-info")
             if max_length:
                 cmd.extend(["--max-length", str(max_length)])
-            cmd.append(str(inputs.get("vcf", "")))
+        if not compressed:
+            cmd.append(vcf)
 
-        cmd.extend(["|", "bgzip"])
+        cmd.extend(["|", "bash", "-o", "pipefail", "-c", _SORT_RECORDS, "|", "bgzip"])
         cmd.extend(["--threads", str(threads)])
         cmd.extend([
             "-c",
@@ -96,7 +112,7 @@ class VCFDecomposeNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "vcf": ("FILE", {"description": "Plain or compressed complex-variant VCF"}),
+                "vcf": ("FILE", {"description": "Plain or compressed complex-variant VCF; mode normalize needs INFO AC, AF, AN and AT, as vg deconstruct writes them"}),
             },
             "optional": {
                 "mode": (
@@ -104,7 +120,7 @@ class VCFDecomposeNode(PangenomicsCommandContract):
                     {
                         "default": "normalize",
                         "options": ["decompose", "normalize"],
-                        "description": "normalize uses recommended vcfwave; decompose uses legacy vcfallelicprimitives",
+                        "description": "normalize uses recommended vcfwave (run bcftools norm afterwards for normalized records); decompose uses legacy vcfallelicprimitives",
                     },
                 ),
                 "keep_info": (

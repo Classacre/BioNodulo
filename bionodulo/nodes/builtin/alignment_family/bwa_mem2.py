@@ -38,7 +38,7 @@ class BWAMem2Node(BwaMem2CommandNode):
     SHELL = True
     INPUT_MODES = ("single", "paired", "paired_collection", "paired_iv")
     REFERENCE_SOURCES = ("history", "cached")
-    ANALYSIS_TYPES = ("illumina", "pacbio", "pbref", "ont2d", "intractg", "full")
+    ANALYSIS_TYPES = ("illumina", "pacbio", "pbref", "ont2d", "intractg")
     OUTPUT_SORTS = ("coordinate", "name", "unsorted")
 
     @classmethod
@@ -60,14 +60,18 @@ class BWAMem2Node(BwaMem2CommandNode):
                 "fastq_input2": ("FASTQ", {"default": "", "description": "Reverse reads for paired mode"}),
                 "reference_source_selector": (
                     "STRING",
-                    {"default": "history", "options": list(cls.REFERENCE_SOURCES)},
+                    {
+                        "default": "history",
+                        "options": list(cls.REFERENCE_SOURCES),
+                        "description": "cached: ref_file is a ready index folder; a folder is always used as one",
+                    },
                 ),
                 "ref_file_type": (
                     "STRING",
                     {
                         "default": "fasta",
                         "options": ["fasta", "fasta.gz", "bwa_mem2_index"],
-                        "description": "Declare whether ref_file is a native index directory or a FASTA to index",
+                        "description": "Whether ref_file is an index folder or a FASTA to index; a folder is an index",
                     },
                 ),
                 "analysis_type_selector": (
@@ -87,10 +91,20 @@ class BWAMem2Node(BwaMem2CommandNode):
     def _reads(cls, inputs: dict[str, Any]) -> list[str]:
         mode = str(inputs.get("fastq_input_selector", "paired") or "paired")
         if mode == "paired":
-            return path_list([inputs.get("fastq_input1"), inputs.get("fastq_input2")])
+            # Each side on its own: Input FASTQ hands a list on even for one file.
+            return [*path_list(inputs.get("fastq_input1")), *path_list(inputs.get("fastq_input2"))]
         if mode == "paired_collection":
             return path_list(inputs.get("fastq_input1"), mapping_keys=("forward", "reverse"))
         return path_list(inputs.get("fastq_input1"))
+
+    @classmethod
+    def _ready_index(cls, inputs: dict[str, Any]) -> bool:
+        """Whether ref_file is an index to use as it is, not a FASTA file to index."""
+        if str(inputs.get("ref_file_type", "fasta") or "fasta") == "bwa_mem2_index":
+            return True
+        reference = Path(str(inputs.get("ref_file", "")))
+        cached = str(inputs.get("reference_source_selector", "history") or "history") == "cached"
+        return reference.is_dir() or (cached and not reference.is_file())
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -115,6 +129,14 @@ class BWAMem2Node(BwaMem2CommandNode):
         mode = str(inputs.get("fastq_input_selector", "paired") or "paired")
         if mode not in cls.INPUT_MODES:
             return f"fastq_input_selector must be one of: {', '.join(cls.INPUT_MODES)}"
+        if mode == "paired":
+            for name in ("fastq_input1", "fastq_input2"):
+                given = path_list(inputs.get(name))
+                if len(given) > 1:
+                    return (
+                        f"{name} holds {len(given)} read files, and paired mode aligns one pair: "
+                        "give one file on each side, or use paired_collection"
+                    )
         reads = cls._reads(inputs)
         expected = 2 if mode in {"paired", "paired_collection"} else 1
         if len(reads) != expected:
@@ -125,13 +147,14 @@ class BWAMem2Node(BwaMem2CommandNode):
         ref_type = str(inputs.get("ref_file_type", "fasta") or "fasta")
         if ref_type not in {"fasta", "fasta.gz", "bwa_mem2_index"}:
             return "ref_file_type must be one of: fasta, fasta.gz, bwa_mem2_index"
-        if ref_type == "bwa_mem2_index":
+        if cls._ready_index(inputs):
             try:
                 find_index_prefix(str(inputs["ref_file"]))
             except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
                 return str(exc)
         analysis_type = str(inputs.get("analysis_type_selector", "illumina") or "illumina")
-        if analysis_type not in cls.ANALYSIS_TYPES:
+        # "full" is no longer offered; a stored one still runs, as illumina does.
+        if analysis_type not in (*cls.ANALYSIS_TYPES, "full"):
             return f"analysis_type_selector must be one of: {', '.join(cls.ANALYSIS_TYPES)}"
         output_sort = str(inputs.get("output_sort", "coordinate") or "coordinate")
         if output_sort not in cls.OUTPUT_SORTS:
@@ -150,7 +173,7 @@ class BWAMem2Node(BwaMem2CommandNode):
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
-        if str(inputs.get("ref_file_type", "fasta") or "fasta") == "bwa_mem2_index":
+        if cls._ready_index(inputs):
             return
         index_dir = outputs[0].parent / "reference_index"
         index_dir.mkdir(parents=True, exist_ok=True)
@@ -163,8 +186,7 @@ class BWAMem2Node(BwaMem2CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         node_out = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         command = ["set", "-o", "pipefail", "&&"]
-        ref_type = str(inputs.get("ref_file_type", "fasta") or "fasta")
-        if ref_type == "bwa_mem2_index":
+        if cls._ready_index(inputs):
             prefix = planned_or_index_prefix(str(inputs.get("ref_file", "")))
         else:
             prefix = Path(str(inputs.get("prepared_index_prefix", node_out / "reference_index" / BWA_MEM2_PREFIX)))

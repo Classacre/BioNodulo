@@ -110,3 +110,4 @@ def test_pangenome_gene_plot_escapes_gene_names(tmp_path: Path) -> None:
     labels = [element.text for element in ElementTree.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")]
     assert "rpoB&<script>alert(1)</s" in labels
     assert "plain_gene" in labels
+    assert "Isolates per gene cluster (first 2 of 2 clusters)" in labels

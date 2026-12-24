@@ -13,10 +13,16 @@ from bionodulo.nodes.builtin.protein_database_family import uniprot, uniprot_ada
     ("database", "output_format", "is_valid"),
     [
         ("uniprotkb", "gff", True),
-        ("uniref", "rdf", True),
+        ("uniparc", "xml", True),
         ("uniparc", "fasta", True),
         ("uniref", "gff", False),
         ("uniparc", "gff", False),
+        # The search endpoints answer "format not accepted" for RDF, and UniRef
+        # also for XML.
+        ("uniref", "rdf", False),
+        ("uniref", "xml", False),
+        ("uniprotkb", "rdf", False),
+        ("uniparc", "rdf", False),
     ],
 )
 def test_search_formats_are_database_specific(

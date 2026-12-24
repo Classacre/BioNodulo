@@ -185,6 +185,7 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
     STDOUT_OUTPUT_INDEX = 0
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#consensus"
     UPSTREAM_SOURCE = "consensus.c"
+    CACHE_VERSION = "1.24-iupac-optin"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -200,7 +201,15 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
                 "samples": ("STRING", {"default": ""}),
                 "samples_file": ("FILE", {"default": ""}),
                 "haplotype": ("STRING", {"default": ""}),
-                "iupac_codes": ("BOOLEAN", {"default": True}),
+                "iupac_codes": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Write ambiguity codes (-I); cannot be combined with haplotype unless it is I, 1pIu or 2pIu"
+                        ),
+                    },
+                ),
                 "masks": ("FILE", {"default": [], "multiple": True}),
                 "mask_with": (
                     "STRING_LIST",
@@ -237,6 +246,17 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
         validation = validate_data_index(inputs)
         if validation is not True:
             return validation
+        haplotype = str(inputs.get("haplotype") or "")
+        if (
+            inputs.get("iupac_codes")
+            and haplotype
+            and haplotype.lower() != "i"
+            and not haplotype.lower().endswith("piu")
+        ):
+            return (
+                f"iupac_codes cannot be combined with haplotype '{haplotype}': bcftools would write ambiguity codes "
+                "and ignore the haplotype, so turn iupac_codes off"
+            )
         masks = as_list(inputs.get("masks"))
         replacements = _mask_replacements(inputs.get("mask_with"))
         if replacements and not masks:
@@ -265,7 +285,7 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
         if validation is not True:
             raise ValueError(str(validation))
         command = ["bcftools", "consensus", "--fasta-ref", str(inputs["reference"])]
-        if inputs.get("iupac_codes", True):
+        if inputs.get("iupac_codes"):
             command.append("-I")
         add_value(command, "--include", inputs.get("include"))
         add_value(command, "--exclude", inputs.get("exclude"))
@@ -305,12 +325,23 @@ class BCFtoolsQueryNode(CoreBCFtoolsCommandNode):
     OUTPUT_FILENAMES = ("query.tsv",)
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#query"
     UPSTREAM_SOURCE = "vcfquery.c"
+    CACHE_VERSION = "1.24-vcflist"
+    LIST_FILENAME = "vcf_list.txt"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_files": ("VCF_LIST", {"multiple": True, "description": "One or more VCF or BCF inputs"}),
+                "input_files": (
+                    "VCF_LIST",
+                    {
+                        "multiple": True,
+                        "description": (
+                            "One or more VCF or BCF inputs; several are listed one after another in one table "
+                            "and must have the same samples in the same order"
+                        ),
+                    },
+                ),
                 "format": ("STRING", {"description": "bcftools query format string"}),
             },
             "optional": {
@@ -349,12 +380,23 @@ class BCFtoolsQueryNode(CoreBCFtoolsCommandNode):
             return validation
         if not str(inputs.get("format", "")).strip():
             return "format must be non-empty"
-        if len(cls._inputs(inputs)) > 1 or uses_regions(inputs):
+        if len(cls._inputs(inputs)) > 1:
+            for key in ("regions_overlap", "targets_overlap"):
+                if inputs.get(key) not in (None, ""):
+                    return f"{key}='{inputs[key]}' works with one input file only: leave it empty for several files"
+        if uses_regions(inputs):
             normalized["input_indexes"] = inputs.get("input_indexes")
             validation = validate_data_indexes(normalized, data_key="input_files", index_key="input_indexes")
             if validation is not True:
                 return validation
         return True
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        files = cls._inputs(inputs)
+        if len(files) > 1:
+            listing = "".join(f"{path}\n" for path in files)
+            (outputs[0].parent / cls.LIST_FILENAME).write_text(listing, encoding="utf-8", newline="\n")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -379,7 +421,12 @@ class BCFtoolsQueryNode(CoreBCFtoolsCommandNode):
         ):
             add_value(command, flag, inputs.get(key))
         command.extend(["-o", str(cls.output_dir(inputs) / "query.tsv")])
-        command.extend(cls._inputs(inputs))
+        files = cls._inputs(inputs)
+        if len(files) > 1:
+            # Files given by position after the first add no records; only --vcf-list reads each one.
+            command.extend(["--vcf-list", str(cls.output_dir(inputs) / cls.LIST_FILENAME)])
+        else:
+            command.extend(files)
         return command
 
 
@@ -393,6 +440,7 @@ class BCFtoolsQueryListSamplesNode(CoreBCFtoolsCommandNode):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("samples",)
     OUTPUT_FILENAMES = ("samples.tsv",)
+    STDOUT_OUTPUT_INDEX = 0
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#query"
     UPSTREAM_SOURCE = "vcfquery.c"
 
@@ -416,7 +464,8 @@ class BCFtoolsQueryListSamplesNode(CoreBCFtoolsCommandNode):
         validation = cls.VALIDATE_INPUTS(inputs)
         if validation is not True:
             raise ValueError(str(validation))
-        return ["bcftools", "query", "-l", "-o", str(cls.output_dir(inputs) / "samples.tsv"), str(inputs["input_file"])]
+        # query -l prints to standard output and never opens an -o file.
+        return ["bcftools", "query", "-l", str(inputs["input_file"])]
 
 
 class BCFtoolsGTcheckNode(CoreBCFtoolsCommandNode):
@@ -453,7 +502,16 @@ class BCFtoolsGTcheckNode(CoreBCFtoolsCommandNode):
                         "description": "Apply the staged sample file to the query or genotype VCF",
                     },
                 ),
-                "use": ("STRING", {"default": "", "description": "Ordered GT,PL tag preference"}),
+                "use": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Tag for the query file, then for the genotype file, for example PL,GT; "
+                            "a single tag is used for both"
+                        ),
+                    },
+                ),
                 "include": COMMON_FILTER_INPUTS["include"],
                 "exclude": COMMON_FILTER_INPUTS["exclude"],
                 "regions": COMMON_FILTER_INPUTS["regions"],
@@ -560,6 +618,7 @@ class BCFtoolsROHNode(CoreBCFtoolsCommandNode):
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#roh"
     UPSTREAM_SOURCE = "vcfroh.c"
     OUTPUT_TYPES = ("s", "r", "sr")
+    CACHE_VERSION = "1.24-afindex"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -569,7 +628,20 @@ class BCFtoolsROHNode(CoreBCFtoolsCommandNode):
                 "input_index": COMMON_FILTER_INPUTS["input_index"],
                 "af_default": ("FLOAT", {"default": None, "min": 0, "max": 1}),
                 "af_tag": ("STRING", {"default": ""}),
-                "af_file": ("FILE", {"default": ""}),
+                "af_file": (
+                    "FILE",
+                    {
+                        "default": "",
+                        "description": (
+                            "Allele frequencies, tab-separated CHROM, POS, REF,ALT, AF; "
+                            "compressed with bgzip and indexed with tabix -s1 -b2 -e2"
+                        ),
+                    },
+                ),
+                "af_file_index": (
+                    "VCF_INDEX",
+                    {"default": "", "description": "Tabix index of af_file; may be left empty if it lies beside the file"},
+                ),
                 "estimate_af": ("STRING", {"default": ""}),
                 "samples": ("STRING", {"default": ""}),
                 "samples_file": ("FILE", {"default": ""}),
@@ -615,6 +687,20 @@ class BCFtoolsROHNode(CoreBCFtoolsCommandNode):
             return "af_tag, af_file, and estimate_af are mutually exclusive"
         if inputs.get("af_file") and (inputs.get("targets") or inputs.get("targets_file")):
             return "af_file cannot be combined with targets or targets_file"
+        af_file = inputs.get("af_file")
+        if af_file:
+            # Without the index roh stops reading at the first site and still exits 0 with an empty table.
+            if inputs.get("af_file_index"):
+                validation = validate_data_index(inputs, data_key="af_file", index_key="af_file_index")
+                if validation is not True:
+                    return validation
+            elif not any(Path(f"{af_file}{suffix}").is_file() for suffix in (".tbi", ".csi")):
+                return (
+                    f"af_file '{af_file}' has no tabix index: compress it with bgzip, run tabix -s1 -b2 -e2 on it "
+                    "and connect the index to af_file_index"
+                )
+        elif inputs.get("af_file_index"):
+            return "af_file_index requires af_file"
         if uses_regions(inputs):
             validation = validate_data_index(inputs)
             if validation is not True:
