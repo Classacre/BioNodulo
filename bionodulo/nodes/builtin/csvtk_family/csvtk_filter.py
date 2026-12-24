@@ -48,7 +48,7 @@ class CsvtkFilterNode(CsvtkBase):
                         "description": "Input delimiter",
                     },
                 ),
-                "any": ('BOOLEAN', {'description': 'print record if any of the field satisfy the condition', 'default': False}),
+                "any": ('BOOLEAN', {'description': 'print record if any of the field satisfy the condition. csvtk 0.31.0 drops a row when a selected cell that is not a number comes before the first cell that meets the condition.', 'default': False}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "line_number": ('BOOLEAN', {'description': 'print line number as the first column ("n")', 'default': False}),
                 "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),

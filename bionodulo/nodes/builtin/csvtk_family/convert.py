@@ -64,6 +64,7 @@ class CsvtkConvertNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("converted",)
     OUTPUT_FILENAMES = ("converted.tsv",)
+    CACHE_VERSION = "0.31.0-delimiter"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/"
 
     @classmethod
@@ -114,6 +115,10 @@ class CsvtkConvertNode(CsvtkBase):
         target = str(inputs.get("to", "tab") or "tab")
         if target not in CONVERSIONS:
             return f"Input 'to' must be one of: {', '.join(CONVERSIONS)}"
+        if cls.commas_read_as_tabs(inputs):
+            if target == "comma":
+                return "Input 'table' is already separated by commas; tab2csv reads tabs only, so there is nothing to convert"
+            return "Input 'delimiter' is tab, but the table is separated by commas; set delimiter to comma"
         # csvtk has no comma-to-comma converter: ``tab2csv`` reads tab by design.
         if target == "comma" and str(inputs.get("delimiter", "tab") or "tab") != "tab":
             return "Converting to comma requires a tab-delimited input (csvtk has no csv2csv)"

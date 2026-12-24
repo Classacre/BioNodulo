@@ -12,6 +12,7 @@ in/out. This was verified against the pinned image, not assumed.
 
 from __future__ import annotations
 
+import gzip
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -171,6 +172,31 @@ class CsvtkBase(CommandNode):
         if path == "-":
             return f"Input '{key}' must be a file path; this node has no stdin port"
         return True
+
+    @classmethod
+    def header_line(cls, inputs: Mapping[str, Any]) -> str | None:
+        """The first line csvtk reads of the table, or None when it cannot be read as text here."""
+        path = cls.path_value(inputs.get("table"))
+        comment = str(inputs.get("comment_char") or "#")
+        try:
+            opener = gzip.open if path.endswith(".gz") else open
+            with opener(path, "rt", encoding="utf-8-sig", errors="replace") as handle:
+                for line in handle:
+                    if line.strip("\r\n") and not line.startswith(comment):
+                        return None if "\ufffd" in line or "\x00" in line else line.rstrip("\r\n")
+        except (OSError, EOFError):
+            return None
+        return None
+
+    @classmethod
+    def commas_read_as_tabs(cls, inputs: Mapping[str, Any]) -> bool:
+        """Whether a .csv file that is separated by commas would be read with tabs, each line as one field."""
+        if (inputs.get("delimiter") or "tab") != "tab":
+            return False
+        if not cls.path_value(inputs.get("table")).lower().endswith((".csv", ".csv.gz")):
+            return False
+        line = cls.header_line(inputs) or ""
+        return "," in line and "\t" not in line
 
     @classmethod
     def delimiter_flags(cls, inputs: Mapping[str, Any]) -> list[str]:
