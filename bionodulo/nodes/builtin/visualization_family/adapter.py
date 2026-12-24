@@ -3947,6 +3947,7 @@ def _render_line_png(
             _draw_line(pixels, layout.width, layout.height, x0, y, x1, y, grid)
 
     marker_name = str(marker or "none").strip()
+    drawn: list[tuple[int, int]] = []
     for series_index, item in enumerate(series):
         colour = _hex_to_rgb(_line_colour(palette, series_index))
         ordered_points = sorted(item.points, key=lambda point: point[0])
@@ -3957,6 +3958,7 @@ def _render_line_png(
             )
             for x, y in ordered_points
         ]
+        drawn.extend(projected)
         _draw_dashed_path(pixels, layout, projected, dashes, colour)
         if marker_name != "none":
             for x, y in projected:
@@ -3973,7 +3975,7 @@ def _render_line_png(
         x_label=x_label,
         y_label=y_label,
     )
-    _draw_line_legend(pixels, layout, series, palette, dashes, marker_name)
+    _draw_line_legend(pixels, layout, series, palette, dashes, marker_name, drawn)
 
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -4034,14 +4036,22 @@ def _draw_line_legend(
     palette: str,
     dashes: tuple[int, ...],
     marker: str,
+    points: list[tuple[int, int]],
 ) -> None:
-    """Name the first eight series beside a piece of their line, in the top right corner."""
+    """Name the first eight series beside a piece of their line, in the emptier top corner."""
     from bionodulo.nodes.builtin import _bitmap_font as font
 
     names = [_cut(item.name, 24) for item in series[:8]]
     if not names:
         return
-    left = layout.width - layout.right - max(font.text_width(name, 1) for name in names) - 40
+    wide = max(font.text_width(name, 1) for name in names) + 40
+    low = layout.top + 12 + len(names) * 15
+
+    def covered(left: int) -> int:
+        return sum(left - 6 <= x <= left + wide and y <= low for x, y in points)
+
+    # On a tie the right corner, where the SVG has it.
+    left = min(layout.width - layout.right - wide, layout.left + 10, key=covered)
     for index, name in enumerate(names):
         colour = _hex_to_rgb(_line_colour(palette, index))
         y = layout.top + 12 + index * 15
