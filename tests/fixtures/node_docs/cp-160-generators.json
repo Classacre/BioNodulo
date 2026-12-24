@@ -1337,7 +1337,9 @@
   ],
   "files": [
    "seqfu_trim.out",
-   "s.json"
+   "s.json",
+   "trimmed_R1.fastq",
+   "trimmed_R2.fastq"
   ],
   "why": "The statistics file was not an output.",
   "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
