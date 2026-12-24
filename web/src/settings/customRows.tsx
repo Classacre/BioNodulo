@@ -19,7 +19,7 @@ import {
 } from '../state/telemetry';
 import { contrastRatio } from '../utils/typeColors';
 import { Switch } from '../components/ui/Switch';
-import type { CustomRowId, SettingRowDefinition } from './schema';
+import type { CustomRowId, SettingRowDefinition } from './settingRows';
 import { SettingRowFrame, settingLabelId } from './SettingControl';
 import '../i18n/locales/en-surfaces/settings';
 
