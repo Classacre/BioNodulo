@@ -27,7 +27,7 @@ TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJl"
 
 
 @pytest.fixture
-def captured() -> Iterator[dict[str, io.StringIO]]:
+def captured(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, io.StringIO]]:
     """uvicorn's own formatters on its request loggers, as its default log config sets them up."""
     streams: dict[str, io.StringIO] = {}
     handlers: list[tuple[logging.Logger, logging.Handler, int]] = []
@@ -36,6 +36,9 @@ def captured() -> Iterator[dict[str, io.StringIO]]:
         ("uvicorn.access", AccessFormatter('%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False)),
     ):
         logger = logging.getLogger(name)
+        # Importing litellm puts its own redaction on these loggers, which would rewrite a line
+        # before BioNodulo's filter sees it. Whether an earlier test imported it must not matter.
+        monkeypatch.setattr(logger, "filters", [])
         stream = io.StringIO()
         handler = logging.StreamHandler(stream)
         handler.setFormatter(formatter)
@@ -117,9 +120,6 @@ def test_a_real_server_built_by_create_app_logs_no_token(
     for name in ("BIONODULO_EDITOR_MODE", "BIONODULO_ALLOWED_HOSTS", "BIONODULO_CORS_ORIGINS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path / "workspace"))
-    for name in REQUEST_LOGGERS:
-        for existing in [f for f in logging.getLogger(name).filters if isinstance(f, QuerySecretFilter)]:
-            logging.getLogger(name).removeFilter(existing)
 
     app = server.create_app()
 
