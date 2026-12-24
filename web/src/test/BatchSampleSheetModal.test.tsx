@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow, WorkflowNode } from '../types';
 import type { SampleSheetRun } from '../components/modals/BatchSampleSheetModal';
 
@@ -178,5 +179,71 @@ describe('BatchSampleSheetModal i18n', () => {
     expect(submittedRun.workflow.nodes[0].params.sample).toBe('{{sample_id}}');
     expect(submittedRun.workflow.nodes[0].params.threads).toBe(8);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('the machine of the rows', () => {
+  const answered = vi.fn();
+  const machineLine = () => screen.queryByText(/credits per hour|créditos por hora/)?.textContent;
+
+  async function open(language: string, rows: number, editorMode = true) {
+    const { default: BatchSampleSheetModal } = await import('../components/modals/BatchSampleSheetModal');
+    const { setLanguage } = await import('../i18n');
+    const { forgetComputeTerms } = await import('../features/cloudRuns/computeRates');
+    const { cloudConfigAtom, computeSpecAtom } = await import('../state/appAtoms');
+    const store = createStore();
+    forgetComputeTerms();
+    answered.mockReset().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal('fetch', answered);
+    await setLanguage(language);
+    store.set(cloudConfigAtom, {
+      editorMode, user: { id: 'u', name: 'A', email: 'a@example.test' }, team: { id: 't', name: 'A' },
+      accountUrl: null, clerkPublishableKey: null, oauth: null,
+    });
+    store.set(computeSpecAtom, { kind: 'custom', vcpu: 2, ramGb: 16 });
+    render(
+      <Provider store={store}>
+        <BatchSampleSheetModal
+          workflow={workflow({ nodes: [node({ id: 'align', type: 'bwa_align', params: { threads: 4 } })] })}
+          onClose={vi.fn()}
+          onSubmit={vi.fn(async () => [])}
+        />
+      </Provider>,
+    );
+    fireEvent.change(document.querySelector('textarea')!, {
+      target: { value: ['sample,threads', ...Array.from({ length: rows }, (_, index) => `s${index},${index}`)].join('\n') },
+    });
+    return { choose: (vcpu: number, ramGb: number) => act(() => store.set(computeSpecAtom, { kind: 'custom', vcpu, ramGb })) };
+  }
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+  });
+
+  it('says what one run and all of them cost per hour, and follows a change of the machine', async () => {
+    const { choose } = await open('en', 3);
+    expect(machineLine()).toBe('Machine for each run: 2 vCPU / 16 GB, 11 credits per hour. If all 3 run at once: 33 credits per hour.');
+    choose(8, 64);
+    expect(machineLine()).toBe('Machine for each run: 8 vCPU / 64 GB, 45 credits per hour. If all 3 run at once: 135 credits per hour.');
+  });
+
+  it('says it in Spanish', async () => {
+    await open('es', 3);
+    expect(machineLine()).toBe('Máquina para cada ejecución: 2 vCPU / 16 GB, 11 créditos por hora. Si las 3 se ejecutan a la vez: 33 créditos por hora.');
+  });
+
+  it('names one rate for one row, and none before the sheet has rows', async () => {
+    await open('en', 1);
+    expect(machineLine()).toBe('Machine for the run: 2 vCPU / 16 GB, 11 credits per hour.');
+    fireEvent.change(document.querySelector('textarea')!, { target: { value: 'sample,threads' } });
+    expect(machineLine()).toBeUndefined();
+  });
+
+  it('says nothing on the desktop, whose engine runs the sheet, and does not ask the website', async () => {
+    await open('en', 3, false);
+    expect(machineLine()).toBeUndefined();
+    expect(answered).not.toHaveBeenCalled();
   });
 });
