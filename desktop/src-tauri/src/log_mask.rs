@@ -808,8 +808,9 @@ fn value_after_keyword(bytes: &[u8], name_start: usize, end: usize) -> Option<us
 }
 
 /// The range to mask for the value starting at `start`: up to the closing
-/// quote (which stays) when quoted, also in escaped quotes, otherwise up to a blank or separator.
-/// A value with no letter or digit is no secret ("Unexpected token: '}'").
+/// quote (which stays) when quoted, also in escaped quotes, otherwise up to a
+/// blank or separator. A value with no letter or digit is no secret
+/// ("Unexpected token: '}'").
 fn value_range(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     let (from, end) = match quote_at(bytes, start) {
         Some(open) => (open.after, end_of_quoted(bytes, open).0),
