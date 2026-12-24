@@ -232,14 +232,14 @@ class Bowtie2Node(Bowtie2CommandNode):
             (
                 inputs.get("unaligned_file", False),
                 "unaligned_reads",
-                {"": "--un", "gz": "--un-gz", "bz2": "--un-bz2"},
-                {"": "--un-conc", "gz": "--un-conc-gz", "bz2": "--un-conc-bz2"},
+                {"": "--un", "gz": "--un-gz", "bz2": "--un-bz2", "lz4": "--un-lz4"},
+                {"": "--un-conc", "gz": "--un-conc-gz", "bz2": "--un-conc-bz2", "lz4": "--un-conc-lz4"},
             ),
             (
                 inputs.get("aligned_file", False),
                 "aligned_reads",
-                {"": "--al", "gz": "--al-gz", "bz2": "--al-bz2"},
-                {"": "--al-conc", "gz": "--al-conc-gz", "bz2": "--al-conc-bz2"},
+                {"": "--al", "gz": "--al-gz", "bz2": "--al-bz2", "lz4": "--al-lz4"},
+                {"": "--al-conc", "gz": "--al-conc-gz", "bz2": "--al-conc-bz2", "lz4": "--al-conc-lz4"},
             ),
         ):
             if not enabled:
