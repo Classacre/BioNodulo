@@ -253,7 +253,9 @@ def check_workflow_semantics(
     *graph* is the workflow already read (validation passes the one it
     built); without it the workflow is read here, with *registry*. A muted
     node and what it feeds are unknown. A bypassed node is checked as the
-    engine runs it: see :func:`_bypassed_output_states`. A link from a loop
+    engine runs it: see :func:`_bypassed_output_states`. A parameter that a
+    link feeds has no known value here, whatever its field or its default
+    says: the run replaces both with what the link delivers. A link from a loop
     or try/catch body back into its control node is the next round's state,
     not a cycle.
     """
@@ -309,6 +311,8 @@ def check_workflow_semantics(
         if muted or bypassed:
             contract = None
         params = graph.values_with_defaults(node_id) if contract is not None else graph.values(node_id)
+        linked = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
+        params = {name: value for name, value in params.items() if name not in linked}
 
         # Resolve inbound states from predecessors that have been processed.
         # An edge whose source is not yet processed (cycle), whose output port

@@ -15,7 +15,7 @@ import { activeModalAtom, closeModal, openModal } from '../features/modals/modal
 import { SAVED } from '../features/workflow/saveState';
 import { setLanguage } from '../i18n';
 import { CUSTOM_ROWS } from '../settings/customRows';
-import { SETTINGS, type SettingRowDefinition } from '../settings/schema';
+import { SETTING_ROWS, type SettingRowDefinition } from '../settings/settingRows';
 import { hasOpenModalLayer } from '../state/dialogStack';
 import { setKeybinding } from '../state/keybindings';
 import { cloudPreviewSelectionAtom, type CloudPreviewSelection } from '../state/cloudPreview';
@@ -308,7 +308,7 @@ describe('the theme maker', () => {
 
   it('says when the accent is hard to see on the surface, and still saves', () => {
     const Row = CUSTOM_ROWS.paletteMaker;
-    const row = SETTINGS.find(entry => entry.key === 'appearance.paletteMaker') as SettingRowDefinition;
+    const row = SETTING_ROWS.find(entry => entry.key === 'appearance.paletteMaker') as SettingRowDefinition;
     const active = getActivePaletteId();
     render(<Row row={row} collab={{}} />);
     // There from the start: a live region is read out when its text changes.

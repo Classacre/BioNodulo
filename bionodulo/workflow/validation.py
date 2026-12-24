@@ -28,7 +28,8 @@ invalid_type               a node whose type is not text
 invalid_node_values        a node whose params, widgets or inputs is not an object
 unknown_parameter          a ``{{name}}`` no workflow parameter defines
 cycle                      a cycle, in the graph or inside a control node's body (``node_ids``
-                           names the nodes of one circle, in link order)
+                           names the nodes of one circle, in link order), or a step inside a loop
+                           that reads the results of that loop (without ``node_ids``)
 missing_subgraph_workflow  a subgraph node without its embedded workflow
 invalid_subgraph_port      a subgraph port list that is malformed or names a missing node
 semantic_violation         a link that breaks a declared data contract
@@ -57,7 +58,7 @@ from typing import Any, NamedTuple
 
 from bionodulo.core.credentials import is_only_a_mask
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs
+from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs, own_result_text
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
@@ -67,6 +68,7 @@ from bionodulo.workflow.graph import (
     edge_ref,
     edge_source,
     edge_target,
+    listed_edges,
     topological_order,
     cycle_nodes,
     upstream_nodes,
@@ -416,6 +418,11 @@ def _check_level(
             f"Cycle detected: {cycle_message(control.circled)}",
             node_ids=cycle_path([nid for nid in nodes if nid in control.circled], runs),
         )
+
+    # Not inside a subgraph that does not run: the engine never plans that level.
+    if fed_inputs is not None:
+        for read in control.own_results:
+            report.node(read.reader, "cycle", own_result_text(read))
 
     # The list of steps starts with the nodes no control node reaches by
     # itself. A provider a loop pulled into its body is one of them: it is
@@ -1056,7 +1063,8 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
 
     The same part the executor plans (``bionodulo.execution.engine.plan.upstream_closure``).
     A target the workflow does not have refuses the run there, and here
-    (ValueError).
+    (ValueError). An ``edges`` that is no list stays as it is, for the check
+    of the part to refuse.
     """
     targets = [str(node_id) for node_id in target_nodes]
     raw = workflow.get("nodes", [])
@@ -1073,10 +1081,9 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
         if isinstance(raw, dict)
         else [node for node in raw or [] if isinstance(node, dict) and str(node.get("id")) in scope]
     )
-    edges = [
-        edge for edge in workflow.get("edges", []) or []
-        if edge_source(edge) in scope and edge_target(edge) in scope
-    ]
+    edges: Any = workflow.get("edges") or []
+    if isinstance(edges, list):
+        edges = [edge for edge in edges if edge_source(edge) in scope and edge_target(edge) in scope]
     return {**workflow, "nodes": nodes, "edges": edges}
 
 
@@ -1089,7 +1096,7 @@ def _broken_links_of_selection(workflow: dict[str, Any], scope: dict[str, Any]) 
     part = WorkflowGraph.read(scope).nodes
     return [
         Issue(None, "invalid_edge", broken_link_text(position, edge))
-        for position, edge in enumerate(workflow.get("edges") or [], 1)
+        for position, edge in enumerate(listed_edges(workflow), 1)
         if edge_ref(edge) is None and (not edge_target(edge) or edge_target(edge) in part)
     ]
 
@@ -1246,7 +1253,7 @@ def preflight_facts(
 
     def visit(level: dict[str, Any], prefix: str, depth: int) -> None:
         graph = WorkflowGraph.read(level, registry)
-        edges = level.get("edges", [])
+        edges = listed_edges(level)
         for node_id, node in graph.nodes.items():
             if graph.is_ui_only(node_id) or _does_not_run(node):
                 continue

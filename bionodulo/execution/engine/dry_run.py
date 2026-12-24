@@ -60,7 +60,7 @@ from bionodulo.execution.engine.subgraph import dry_run_subgraph, is_subgraph_no
 from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
 from bionodulo.execution.events import SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
 from bionodulo.nodes.planned_outputs import outputs_by_name, planned_output_paths
-from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port, listed_edges
 from bionodulo.workflow.ui_nodes import node_flag
 
 if TYPE_CHECKING:
@@ -367,7 +367,7 @@ async def preview_run(
             node_executables = list(getattr(node_class, "REQUIRED_EXECUTABLES", []) or []) if node_class else []
             node_requires_gpu = bool(getattr(node_class, "REQUIRES_GPU", False)) if node_class else False
             if node_requires_gpu and explicit_dorado_cpu_mode(
-                node, workflow.get("edges", []), nested=nested, node_id=node_id
+                node, listed_edges(workflow), nested=nested, node_id=node_id
             ):
                 node_requires_gpu = False
             executables.update(str(item) for item in node_executables)

@@ -30,23 +30,18 @@ export function isPngFile(file: Pick<File, 'name' | 'type'>): boolean {
   return file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
 }
 
-/** `value` when it is a BioNodulo workflow: nodes with an id of their own and a type, and links between them. */
+/**
+ * `value` when it is a BioNodulo workflow: nodes with an id of their own and a
+ * type, and a list of links. The links themselves are read on opening, which
+ * leaves out what it cannot use and says so (withReadableLinks).
+ */
 export function asWorkflow(value: unknown): Workflow | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const candidate = value as Record<string, unknown>;
   if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return null;
   if (!candidate.nodes.every(node => node && typeof node === 'object'
     && typeof node.id === 'string' && typeof node.type === 'string')) return null;
-  const ids = new Set(candidate.nodes.map(node => node.id as string));
-  if (ids.size !== candidate.nodes.length) return null;
-  if (!candidate.edges.every(edge => {
-    if (!edge || typeof edge !== 'object') return false;
-    const from = edge.from;
-    const to = edge.to;
-    return from && typeof from === 'object' && typeof from.node === 'string'
-      && to && typeof to === 'object' && typeof to.node === 'string'
-      && ids.has(from.node) && ids.has(to.node);
-  })) return null;
+  if (new Set(candidate.nodes.map(node => node.id as string)).size !== candidate.nodes.length) return null;
   return candidate as unknown as Workflow;
 }
 

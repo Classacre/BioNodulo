@@ -32,7 +32,7 @@ from bionodulo.execution.engine.plan import PlanError, build_execution_plan, nod
 from bionodulo.execution.engine.run_state import finish_run, start_run
 from bionodulo.execution.engine.scheduler import drive_node_scheduler, max_parallel_nodes
 from bionodulo.execution.events import RUN_ERROR
-from bionodulo.workflow.graph import edge_source, edge_target
+from bionodulo.workflow.graph import edge_source, edge_target, listed_edges
 from bionodulo.workflow.validation import node_id_errors
 
 __all__ = ["ExecutionContext", "WorkflowEnv", "WorkflowExecutor"]
@@ -102,7 +102,7 @@ class WorkflowExecutor:
         return check_workflow_semantics(
             {
                 **workflow, "nodes": checked_nodes,
-                "edges": [edge for edge in workflow.get("edges", []) if edge_source(edge) in nodes and edge_target(edge) in nodes],
+                "edges": [edge for edge in listed_edges(workflow) if edge_source(edge) in nodes and edge_target(edge) in nodes],
             },
             registry=self.registry,
         )

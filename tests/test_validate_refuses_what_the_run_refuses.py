@@ -279,7 +279,6 @@ async def test_a_step_behind_an_inner_loop_that_hands_the_outer_loop_its_result_
             _edge("L", "iteration", "w"),
             _edge("w", "out", "L", "body_result"),
             _edge("L", "results", "x", "ref"),
-            _edge("O", "results", "x"),
             _edge("x", "out", "O", "body_result"),
         ],
     }
