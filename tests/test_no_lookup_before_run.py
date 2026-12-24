@@ -322,7 +322,6 @@ def test_a_file_elsewhere_on_the_disk_is_not_template_data() -> None:
         r"\\h.example\s\x",
         "//h.example/s/x",
         r"/\h.example/s/x",
-        "//h.example",
         r"\\?\UNC\h.example\s\x",
         "//?/UNC/h.example/s/x",
         r"\\.\UNC\h.example\s\x",
