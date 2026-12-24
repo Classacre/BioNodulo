@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -39,14 +40,17 @@ class CometNode(ProteomicsCommandNode):
     CITATION_DOIS = ["10.1007/s13361-015-1179-x"]
     CITATION_URLS = ["https://doi.org/10.1007/s13361-015-1179-x"]
     CITATION_TEXT = "Comet: an open-source MS/MS sequence database search tool."
-    PARAMETER_HEADER = "# comet_version 2024.01 rev. 1"
+    PARAMETER_HEADER = "# comet_version 2024.01"
     RUN_IN_NODE_OUTPUT_DIR = True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "spectra_file": ("FILE", {"description": "One mzML, mzXML, MGF, RAW, or MS2 file"}),
+                "spectra_file": (
+                    "FILE",
+                    {"description": "One mzML, mzXML, MGF, or MS2 file; Thermo RAW only on Windows"},
+                ),
                 "fasta_db": ("FASTA", {"description": "Protein sequence database"}),
                 "params_template": (
                     "FILE",
@@ -82,6 +86,12 @@ class CometNode(ProteomicsCommandNode):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
+        spectra = path_value(inputs.get("spectra_file"))
+        if spectra.lower().endswith(".raw") and sys.platform != "win32":
+            return (
+                f"Input 'spectra_file' is a Thermo RAW file ({Path(spectra).name}), which Comet reads only on "
+                "Windows: convert it to mzML first, for example with ProteoWizard msconvert"
+            )
         for key, default, minimum, maximum in (
             ("threads", 4, 0, 128),
             ("peptide_mass_units", 2, 0, 2),
@@ -119,7 +129,8 @@ class CometNode(ProteomicsCommandNode):
         template = require_file(inputs["params_template"], "params_template")
         text = template.read_text(encoding="utf-8")
         first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
-        if first_line != cls.PARAMETER_HEADER:
+        # A build of Comet writes "rev. 1 (commit)" after the version, and the site's examples "rev. 0".
+        if first_line != cls.PARAMETER_HEADER and not first_line.startswith(cls.PARAMETER_HEADER + " "):
             raise ValueError(f"Comet parameter template must start with '{cls.PARAMETER_HEADER}'")
         rendered = replace_assignments(
             text,
