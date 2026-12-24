@@ -2229,5 +2229,25 @@
   ],
   "why": "The tool refuses only an empty pattern; a space is one.",
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/replace.go"
+ },
+ {
+  "finding": "N0578",
+  "node": "seqkit_sample",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: number, proportion",
+  "why": "The number has the default 0, so only the check before the start notices that neither is given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample.go"
+ },
+ {
+  "finding": "N0581",
+  "node": "seqkit_sample2",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: number, proportion",
+  "why": "The number has the default 0, so only the check before the start notices that neither is given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sample2.go"
  }
 ]
