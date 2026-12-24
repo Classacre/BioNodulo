@@ -50,6 +50,8 @@ const catalogue = {
     display_name: 'S3 Download', category: 'tools',
     input_types: { required: {}, optional: { secret_key: { type: 'STRING' }, url: { type: 'STRING' } } },
   },
+  index_reads: { display_name: 'Index Reads', category: 'tools', input_types: { required: { reads: { type: 'DIRECTORY' } } } },
+  either_way: { display_name: 'Either Way', category: 'tools', input_types: { required: { source: { type: 'FILE|DIRECTORY' } } } },
 } as unknown as ObjectInfo;
 const input = (id: string, file: string): WorkflowNode => ({ id, type: 'input_file', position: [0, 0], params: { file } });
 const secret: WorkflowNode = { id: 's3', type: 's3_download', position: [0, 0], params: { secret_key: 'hunter2-hunter2' } };
@@ -58,6 +60,8 @@ interface Sent { method: string; path: string; site: 'app' | 'website' | 'storag
 let sent: Sent[] = [];
 /** The files of the workspace, by path, with their sizes. */
 let workspace: Record<string, number> = {};
+/** The folders of the workspace. */
+let folders: string[] = [];
 /** What stands in the cloud, by key. */
 let cloudKeys: string[] = [];
 /** Answers that replace the usual one, by "METHOD path". */
@@ -80,6 +84,11 @@ function answerApp(method: string, path: string, query: URLSearchParams, body: R
     const size = workspace[query.get('path') ?? ''];
     return size === undefined ? Response.json({ detail: 'File not found' }, { status: 404 })
       : new Response(null, { headers: { 'Content-Length': String(size) } });
+  }
+  if (path === '/api/workspace/files') {
+    const at = query.get('path') ?? '';
+    return at in workspace || folders.includes(at) ? Response.json({ path: at, entries: [] })
+      : Response.json({ detail: `Path not found: '${at}'` }, { status: 404 });
   }
   if (path === '/api/workflow/validate') return Response.json({ valid: true, errors: [], preflight: { cloud_missing_files: [] } });
   if (path === '/api/workspace/cloud-upload') return Response.json({ transfer_id: 'up', total: body.expected_size });
@@ -208,6 +217,7 @@ beforeEach(async () => {
   sent = [];
   answers = {};
   workspace = {};
+  folders = [];
   cloudKeys = [];
   runStatus = 'running';
   transferStatus = 'done';
@@ -298,6 +308,23 @@ describe('before anything leaves this computer', () => {
     await answer(true);
     await until(() => getRuns().length > 0, 'the run');
     expect(askedFor('POST /api/files/presign')).toEqual([]);
+  });
+
+  it('names a password in the parameters of a workflow inside subgraphs, at every depth', async () => {
+    const key: WorkflowNode = { id: 's3', type: 's3_download', position: [0, 0], params: { secret_key: '{{aws_secret_key}}' } };
+    const subgraph = (id: string, title: string, nodes: WorkflowNode[], parameters: unknown): WorkflowNode => (
+      { id, type: 'subgraph', position: [0, 0], ui: { title }, params: { workflow: { nodes, edges: [], parameters } } } as WorkflowNode
+    );
+    const inner = subgraph('in', 'Fetch', [key], [{ name: 'aws_secret_key', type: 'STRING', default: 'hunter2-hunter2' }]);
+    await open([subgraph('out', 'Prepare', [inner], [
+      { name: 'db_password', type: 'STRING', value: 'hunter3-hunter3' }, { name: 'api_token', type: 'STRING', default: '' }, { name: 'threads', type: 'INT', default: 4 },
+    ])]);
+    press();
+    await until(question, 'the question');
+    const text = questionText().join();
+    expect(text).toContain('(Prepare / Fetch: Aws secret key, Prepare: Db password)');
+    expect(text).not.toMatch(/hunter/);
+    expect(leaving()).toEqual([]);
   });
 
   it('starts a run without files and passwords at once', async () => {
@@ -400,6 +427,25 @@ describe('a cloud file on the canvas', () => {
       act(() => { void editor.current.runs.runSelected(['there']).then(ids => { started = ids; }); });
       await until(() => started, 'the refusal');
       expect(started).toEqual([]);
+    });
+
+    it.each([['index_reads', 'reads'], ['either_way', 'source'], ['input_file', 'file']])(
+      'runs with a folder that is in the workspace, and is refused when nothing is there (%s)', async (type, name) => {
+        const FOLDER = 'uploads/run1/sampleA__fastq';
+        folders = [FOLDER];
+        await open([{ id: 'a', type, position: [0, 0], params: { [name]: FOLDER } }]);
+        expect(await run()).toEqual(['local-1']);
+        expect(said().filter(([tone]) => tone === 'error')).toEqual([]);
+        folders = [];
+        expect(await run()).toEqual([]);
+        expect(askedFor('POST /api/runs')).toHaveLength(1);
+        expect(said().filter(([tone]) => tone === 'error').map(([, title]) => title)).toEqual(['This run needs a file that is in the cloud']);
+      });
+
+    it('leaves it to the engine when the listing refuses to say', async () => {
+      answers['GET /api/workspace/files'] = () => Response.json({ detail: 'Permission denied' }, { status: 403 });
+      await open([input('a', KEY)]);
+      expect(await run()).toEqual(['local-1']);
     });
 
     it('is refused without a word when a queue mode started it', async () => {

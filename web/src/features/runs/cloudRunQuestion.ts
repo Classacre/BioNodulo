@@ -13,7 +13,7 @@ import '../../i18n/locales/en-surfaces/cloudRunQuestion';
 import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
 import { confirmDialog } from '../../state/dialogs';
 import { runQuestionOpenAtom } from '../../state/runAtoms';
-import type { InputSpec, ObjectInfo, Workflow, WorkflowNode } from '../../types';
+import type { InputSpec, ObjectInfo, Workflow } from '../../types';
 import { specCreditsPerHour, specLabel, specToRunBody } from '../../utils/computeSpec';
 import { accountUrlFrom } from '../../utils/accountUrl';
 import { formatBytes } from '../../utils/formatBytes';
@@ -42,25 +42,27 @@ const isRecord = (value: unknown): value is Values => Boolean(value) && typeof v
 /** A value that only names a run parameter; whether that one is a password is asked of the parameter. */
 const isReference = (value: unknown) => typeof value === 'string' && /^\s*\{\{[^{}]*\}\}\s*$/.test(value);
 
-/** What a subgraph node holds beside values: its steps are read one by one, and its ports hold names. */
+/** What a subgraph node holds beside values: its steps and its own parameters are read one by one, and its ports hold names. */
 const SUBGRAPH_STRUCTURE: ReadonlySet<string> = new Set(['workflow', 'input_ports', 'output_ports']);
 
 /**
  * Where the workflow or the run's parameters hold a password, by the rule that
  * masks them elsewhere (utils/redaction), as "S3 Download: Secret key". Steps
- * that are switched off count: the whole workflow is stored.
+ * that are switched off count: the whole workflow is stored. A subgraph's own
+ * workflow may declare parameters too, which an imported one does.
  */
 export function passwordPlaces(workflow: Workflow, parameters: Values, objectInfo: ObjectInfo): string[] {
   const places = new Set<string>();
   const add = (step: string, name: string, spec?: InputSpec) => {
     places.add(i18n.t('cloudRunQuestion.place', { step, field: paramLabel(name, spec) }));
   };
-  const read = (nodes: readonly WorkflowNode[], around: readonly string[]) => {
-    for (const node of nodes) {
+  const read = ({ nodes, parameters: declared }: Partial<Workflow>, around: readonly string[], given: Values) => {
+    for (const node of nodes ?? []) {
       const meta = objectInfo[node.type] ?? node.node_info ?? null;
       const titles = [...around, nodeTitleOf(node, meta)];
       const inner = node.type === 'subgraph' ? getInnerWorkflow(node) : null;
-      if (inner) read(inner.nodes, titles);
+      // The parameters of a run reach the top level only.
+      if (inner) read({ ...inner, parameters: (node.params.workflow as Partial<Workflow>).parameters }, titles, {});
       // An importer may write a node's values under inputs or widgets.
       for (const values of [node.params, (node as unknown as Values).inputs, (node as unknown as Values).widgets]) {
         if (!isRecord(values)) continue;
@@ -72,13 +74,14 @@ export function passwordPlaces(workflow: Workflow, parameters: Values, objectInf
         }
       }
     }
+    for (const parameter of Array.isArray(declared) ? declared : []) {
+      if (!parameter?.name) continue;
+      const held = [given[parameter.name], parameter.value, parameter.default];
+      const masked = held.map(value => redactSecrets(value, parameter.name));
+      if (JSON.stringify(masked) !== JSON.stringify(held)) add(around.join(' / ') || i18n.t('parameters.runPromptTitle'), parameter.name);
+    }
   };
-  read(workflow.nodes ?? [], []);
-  for (const parameter of workflow.parameters ?? []) {
-    const held = [parameters[parameter.name], parameter.value, parameter.default];
-    const masked = held.map(value => redactSecrets(value, parameter.name));
-    if (JSON.stringify(masked) !== JSON.stringify(held)) add(i18n.t('parameters.runPromptTitle'), parameter.name);
-  }
+  read(workflow, [], parameters);
   return [...places];
 }
 

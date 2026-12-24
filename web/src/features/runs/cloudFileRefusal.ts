@@ -6,7 +6,7 @@
 // Loaded with the first run it concerns, not when the editor starts.
 
 import type { CloudMissingFile } from '@bionodulo/contract';
-import { ApiError } from '../../api/client';
+import { ApiError, apiGet } from '../../api/client';
 import { localFileSize } from '../../api/cloudFiles';
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import i18n from '../../i18n';
@@ -148,6 +148,18 @@ export class FilesRefusedError extends Error {
 const CLOUD_KEY = /^uploads\/[^/]+\/[^/]*__/;
 
 /**
+ * Whether nothing is in the workspace under this key. The file route answers
+ * 404 for a folder too, so the listing is asked before the key is taken for a
+ * cloud file: it answers 404 only for a path that is not there. Any other
+ * failure says nothing about the file: the engine then tells what is wrong.
+ */
+async function isNotHere(key: string): Promise<boolean> {
+  const notFound = (err: unknown) => err instanceof ApiError && err.status === 404;
+  return await localFileSize(key).then(() => false, notFound)
+    && await apiGet(`/workspace/files?path=${encodeURIComponent(key)}`).then(() => false, notFound);
+}
+
+/**
  * Whether a run on this computer reads no file that is only in the cloud. A
  * step holds the key of such a file after it was dragged here from the Cloud
  * tab of Files, or when the workflow comes from the hosted editor. Otherwise a
@@ -167,8 +179,7 @@ export async function hasNoCloudOnlyFile(
     for (const { path } of collectLocalInputArtifacts(workflow, parameters, objectInfo, { includeCloudUploads: true })) {
       const key = path.trim();
       if (!CLOUD_KEY.test(key)) continue;
-      // Any other failure says nothing about the file: the engine then tells what is wrong.
-      if (!onlyThere.has(key)) onlyThere.set(key, localFileSize(key).then(() => false, err => err instanceof ApiError && err.status === 404));
+      if (!onlyThere.has(key)) onlyThere.set(key, isNotHere(key));
       if (await onlyThere.get(key)) paths.push(path);
     }
     places.push(...unsentPlaces(paths, workflow, parameters, objectInfo, true));
