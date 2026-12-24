@@ -39,6 +39,11 @@ def _open(path: Path) -> IO[str]:
     """The text of a table, packed or not. latin-1 keeps every byte as it is."""
     with path.open("rb") as handle:
         start = handle.read(6)
+    if start.startswith(b"\x28\xb5\x2f\xfd"):
+        raise RuntimeError(
+            "This table is zstd-compressed, which csvtk round cannot be checked on for cells it turns into 0; "
+            "unpack it first"
+        )
     opener: Any = next((opener for magic, opener in _PACKED if start.startswith(magic)), open)
     return opener(path, "rt", encoding="latin-1", newline="")
 

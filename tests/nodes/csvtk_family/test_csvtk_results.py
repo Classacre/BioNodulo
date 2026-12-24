@@ -55,6 +55,15 @@ def test_round_reads_another_comment_character_and_a_gzipped_table(builtin_regis
         builtin_registry.get("csvtk_round").VERIFY_OUTPUTS({"table": str(table), "comment_char": "$"}, [output])
 
 
+def test_round_does_not_pass_on_a_table_it_cannot_look_into(builtin_registry: Any, tmp_path: Path) -> None:
+    table = tmp_path / "table.tsv.zst"
+    table.write_bytes(b"\x28\xb5\x2f\xfd\x00\x00\x00")
+    output = tmp_path / "csvtk_round.out"
+    output.write_text("id\tscore\n", encoding="utf-8", newline="\n")
+    with pytest.raises(RuntimeError, match="zstd"):
+        builtin_registry.get("csvtk_round").VERIFY_OUTPUTS({"table": str(table)}, [output])
+
+
 def test_round_results_made_before_the_check_are_not_replayed(builtin_registry: Any) -> None:
     assert builtin_registry.get("csvtk_round").CACHE_VERSION == "0.31.0-missing"
 
