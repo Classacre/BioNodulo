@@ -62,6 +62,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "input": {"description": "Input sequence file with two or more records, or a table to turn back; a file with "
                                      "one record is taken for a table"},
         },
+        "cache": "1.28.0-tab",
     },
     "seqfu_tabcheck": {
         "description": "Inspect TSV and CSV files for valid columns",

@@ -26,6 +26,7 @@ class SeqfuTabNode(SeqfuBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqfu_tab.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.28.0-tab'
     DOCUMENTATION_URL = 'https://telatin.github.io/seqfu2/'
     REQUIRED_EXECUTABLES = ['seqfu']
     REQUIRED_CONDA_PACKAGES = ['seqfu']

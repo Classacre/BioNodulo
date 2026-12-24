@@ -34,7 +34,7 @@ class CsvtkSpace2tabNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -47,6 +47,7 @@ class CsvtkSpace2tabNode(CsvtkBase):
                     },
                 ),
                 "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported', 'default': '1G'}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one no line starts with, such as $, to keep the lines that start with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

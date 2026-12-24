@@ -66,7 +66,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {"input": _KMERS},
     },
     "unikmer_grep": {
-        "inputs": {"input": _KMERS},
+        "inputs": {"input": _KMERS, "query": {"required": False}},
+        "rules": (("any_of", "query", "query_file", "query_unik_file"),),
         # The default --out-prefix is "-", which streams to stdout even when a folder is given.
         "not_offered": ("out-prefix",),
         "extra": 'command.extend(["--out-prefix", str(output_dir / "output")])',

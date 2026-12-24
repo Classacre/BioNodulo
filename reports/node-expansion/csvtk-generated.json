@@ -1385,11 +1385,11 @@
       "description": "convert space delimited format to TSV",
       "flags_total": 17,
       "flags_exposed": [
-        "buffer-size"
+        "buffer-size",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",

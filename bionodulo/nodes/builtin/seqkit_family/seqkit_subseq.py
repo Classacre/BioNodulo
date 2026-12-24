@@ -28,6 +28,7 @@ class SeqkitSubseqNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_subseq.out',)
+    INPUT_RULES = (('any_of', 'region', 'bed', 'gtf'), ('only_one', 'region', 'bed', 'gtf'), ('only_one', 'region', 'up_stream'), ('only_one', 'region', 'down_stream'), ('only_one', 'region', 'only_flank'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -37,7 +38,7 @@ class SeqkitSubseqNode(SeqkitBase):
         return {
             "required": {
                 'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
-                "region": ('STRING', {'description': 'by region. e.g 1:12 for first 12 bases, -12:-1 for last 12 bases, 13:-1 for cutting first 12 bases. type "seqkit subseq -h" for more examples', 'default': ''}),
+
             },
             "optional": {
                 "bed": ('STRING', {'description': 'by tab-delimited BED file. Give the full path of the file.', 'default': ''}),
@@ -47,6 +48,7 @@ class SeqkitSubseqNode(SeqkitBase):
                 "gtf": ('STRING', {'description': 'by GTF (version 2.2) file. Give the full path of the file.', 'default': ''}),
                 "gtf_tag": ('STRING', {'description': 'output this tag as sequence comment', 'default': 'gene_id'}),
                 "only_flank": ('BOOLEAN', {'description': 'only return up/down stream sequence', 'default': False}),
+                "region": ('STRING', {'description': 'by region. e.g 1:12 for first 12 bases, -12:-1 for last 12 bases, 13:-1 for cutting first 12 bases. type "seqkit subseq -h" for more examples', 'default': ''}),
                 "region_coord": ('BOOLEAN', {'description': 'append coordinates to sequence ID for -r/--region', 'default': False}),
                 "up_stream": ('INT', {'description': 'up stream length'}),
                 "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),

@@ -39,7 +39,12 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "rules": _TWO_PASS_ONLY,
     },
     "seqkit_subseq": {
-        "inputs": {"bed": {"path": "file"}, "gtf": {"path": "file"}},
+        "inputs": {"region": {"required": False}, "bed": {"path": "file"}, "gtf": {"path": "file"}},
+        "rules": (
+            ("any_of", "region", "bed", "gtf"), ("only_one", "region", "bed", "gtf"),
+            ("only_one", "region", "up_stream"), ("only_one", "region", "down_stream"),
+            ("only_one", "region", "only_flank"),
+        ),
     },
     "seqkit_sum": {
         "cache": "2.13.0-gaps",

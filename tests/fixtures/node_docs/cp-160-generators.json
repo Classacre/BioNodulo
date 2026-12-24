@@ -2016,5 +2016,159 @@
   "refuses": "use 1 or more",
   "why": "The tool refuses 0.",
   "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fu_orf.nim"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "",
+   "bed": "{tmp}/r.bed"
+  },
+  "has": [
+   "--bed\n{tmp}/r.bed"
+  ],
+  "lacks": [
+   "--region"
+  ],
+  "why": "One of region, bed and gtf is needed; region may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "",
+   "gtf": "{tmp}/r.gtf",
+   "up_stream": 5
+  },
+  "has": [
+   "--gtf\n{tmp}/r.gtf",
+   "--up-stream\n5"
+  ],
+  "lacks": [
+   "--region"
+  ],
+  "why": "One of region, bed and gtf is needed; region may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "One of these inputs is needed: region, bed, gtf",
+  "why": "The tool stops without region, bed or gtf.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "1:12",
+   "gtf": "{tmp}/r.gtf"
+  },
+  "refuses": "Inputs region and gtf cannot be used together",
+  "why": "With a region the tool does not read the GTF file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "bed": "{tmp}/r.bed",
+   "gtf": "{tmp}/r.gtf"
+  },
+  "refuses": "Inputs bed and gtf cannot be used together",
+  "why": "With a GTF file the tool does not read the BED file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0603",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "region": "1:12",
+   "up_stream": 5
+  },
+  "refuses": "Inputs region and up_stream cannot be used together",
+  "why": "The tool stops when a region comes with up_stream, down_stream or only_flank.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "review",
+  "node": "unikmer_grep",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "query": "",
+   "query_file": "{tmp}/q.txt"
+  },
+  "has": [
+   "--query-file\n{tmp}/q.txt"
+  ],
+  "lacks": [
+   "--query\n"
+  ],
+  "why": "One of query, query_file and query_unik_file is needed; query may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/grep.go"
+ },
+ {
+  "finding": "review",
+  "node": "unikmer_grep",
+  "inputs": {
+   "input": "{tmp}/a.unik",
+   "query": "",
+   "query_unik_file": "{tmp}/q.unik"
+  },
+  "has": [
+   "--query-unik-file\n{tmp}/q.unik"
+  ],
+  "lacks": [
+   "--query\n"
+  ],
+  "why": "One of query, query_file and query_unik_file is needed; query may stay empty.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/grep.go"
+ },
+ {
+  "finding": "review",
+  "node": "unikmer_grep",
+  "inputs": {
+   "input": "{tmp}/a.unik"
+  },
+  "refuses": "One of these inputs is needed: query, query_file, query_unik_file",
+  "why": "The tool stops without any query.",
+  "source": "https://raw.githubusercontent.com/shenwei356/unikmer/v0.20.0/unikmer/cmd/grep.go"
+ },
+ {
+  "finding": "N0265",
+  "node": "csvtk_space2tab",
+  "inputs": {
+   "table": "{tmp}/t.txt",
+   "comment_char": "$"
+  },
+  "has": [
+   "--comment-char\n$"
+  ],
+  "why": "A line that starts with '#' is skipped unless another character is given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/space2tab.go"
+ },
+ {
+  "finding": "N0480",
+  "node": "seqfu_tab",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "comment_sep": "tab",
+   "field_sep": "tab"
+  },
+  "lacks": [
+   "--comment-sep",
+   "--field-sep"
+  ],
+  "why": "The tool takes the word tab as three letters; it uses a real tab when the option is left out.",
+  "source": "https://raw.githubusercontent.com/telatin/seqfu2/v1.28.0/src/fastx_tabulate.nim"
  }
 ]

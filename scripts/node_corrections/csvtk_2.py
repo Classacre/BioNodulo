@@ -29,7 +29,14 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "csvtk_space2tab": {
         "delimited": False,
-        "inputs": {"delimiter": {"no_effect": "every line is split at spaces and tabs, and the output has tabs"}},
+        "inputs": {
+            "table": {"note": "Lines that start with '#' are skipped, a header too; see comment_char"},
+            "delimiter": {"no_effect": "every line is split at spaces and tabs, and the output has tabs"},
+            "comment_char": {
+                "description": "character that marks a line to skip. Give one no line starts with, such as $, to keep "
+                               "the lines that start with '#'",
+            },
+        },
     },
     "csvtk_splitxlsx": {
         "delimited": False,

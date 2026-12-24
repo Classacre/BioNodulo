@@ -28,6 +28,7 @@ class UnikmerGrepNode(UnikmerBase):
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("output_dir",)
     OUTPUT_FILENAMES = ()
+    INPUT_RULES = (('any_of', 'query', 'query_file', 'query_unik_file'),)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -37,7 +38,7 @@ class UnikmerGrepNode(UnikmerBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input k-mer file (.unik)'}),
-                "query": ('STRING', {'description': 'query k-mers/taxids (multiple values delimted by comma supported)', 'default': ''}),
+
             },
             "optional": {
                 "degenerate": ('BOOLEAN', {'description': 'query k-mers contains degenerate base', 'default': False}),
@@ -45,6 +46,7 @@ class UnikmerGrepNode(UnikmerBase):
                 "invert_match": ('BOOLEAN', {'description': 'invert the sense of matching, to select non-matching records', 'default': False}),
                 "multiple_outfiles": ('BOOLEAN', {'description': 'write results into separated files for multiple input files', 'default': False}),
                 "out_suffix": ('STRING', {'description': 'output suffix', 'default': '.grep'}),
+                "query": ('STRING', {'description': 'query k-mers/taxids (multiple values delimted by comma supported)', 'default': ''}),
                 "query_file": ('STRING', {'description': 'query file (one k-mer/taxid per line)', 'default': ''}),
                 "query_is_taxid": ('BOOLEAN', {'description': 'queries are taxids', 'default': False}),
                 "query_unik_file": ('STRING', {'description': 'query file in .unik format', 'default': ''}),
