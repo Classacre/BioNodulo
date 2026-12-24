@@ -43,14 +43,13 @@ class FalcoNode(CommandNode):
         compressed_or_aligned = str(inputs.get("input_file", "")).lower().endswith((".gz", ".bam", ".sam"))
         if explicit and not (explicit == "fastq" and compressed_or_aligned):
             return explicit
-        suffixes = [suffix.lower() for suffix in Path(str(inputs.get("input_file", ""))).suffixes]
-        if ".bam" in suffixes:
+        name = str(inputs.get("input_file", "")).lower()
+        stem = name.removesuffix(".gz")
+        if stem.endswith(".bam"):
             return "bam"
-        if ".sam" in suffixes:
+        if stem.endswith(".sam"):
             return "sam"
-        if ".gz" in suffixes:
-            return "fastq.gz"
-        return "fastq"
+        return "fastq.gz" if name.endswith(".gz") else "fastq"
 
     @staticmethod
     def _input_symlink_name(input_file: Any) -> str:

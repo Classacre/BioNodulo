@@ -35,6 +35,33 @@
     "has": ["-f fastq "]
   },
   {
+    "finding": "N1212",
+    "node": "falco",
+    "why": "Falco looks only at the end of the name: FASTQ made from a BAM file is FASTQ.",
+    "source": "https://github.com/smithlabcode/falco/blob/v1.3.2/src/FalcoConfig.cpp",
+    "inputs": {"input_file": "{tmp}/s.bam.fastq"},
+    "has": ["-f fastq "],
+    "lacks": ["-f bam "]
+  },
+  {
+    "finding": "N1212",
+    "node": "falco",
+    "why": "Gzipped FASTQ made from a BAM file is gzipped FASTQ.",
+    "source": "https://github.com/smithlabcode/falco/blob/v1.3.2/src/FalcoConfig.cpp",
+    "inputs": {"input_file": "{tmp}/s.bam.fastq.gz"},
+    "has": ["-f fastq.gz "],
+    "lacks": ["-f bam "]
+  },
+  {
+    "finding": "N1212",
+    "node": "falco",
+    "why": "The same with the old default 'fastq' in a saved workflow.",
+    "source": "https://github.com/smithlabcode/falco/blob/v1.3.2/src/FalcoConfig.cpp",
+    "inputs": {"input_file": "{tmp}/s.bam.fq.gz", "input_ext": "fastq"},
+    "has": ["-f fastq.gz "],
+    "lacks": ["-f bam "]
+  },
+  {
     "finding": "N1221",
     "node": "msfragger",
     "why": "Without a heap size the package starts Java with 1 GB, too little for a standard search.",
