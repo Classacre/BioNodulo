@@ -10,6 +10,7 @@ from bionodulo.nodes.builtin.samtools_family.adapter import (
     TOOLS_IUC_GIT_COMMIT,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 REMAINING_IDS = (
@@ -70,7 +71,7 @@ def test_galaxy_aliases_pin_wrapper_and_runtime_authorities() -> None:
 
 def test_merge_stats_and_idxstats_commands_are_deterministic(tmp_path: Path) -> None:
     merge = _node("samtools_merge")
-    assert merge.render_command({"bams": ["a.bam", "b.bam"], "threads": 4, "output": "/work/merge"}) == [
+    assert posix(merge.render_command({"bams": ["a.bam", "b.bam"], "threads": 4, "output": "/work/merge"})) == [
         "samtools",
         "merge",
         "-@",
@@ -148,7 +149,7 @@ def test_depth_coverage_and_bedcov_use_explicit_index_contracts() -> None:
         "output": "/work/coverage",
     }
     assert coverage.VALIDATE_INPUTS(coverage_inputs) is True
-    coverage_command = coverage.render_command(coverage_inputs)
+    coverage_command = posix(coverage.render_command(coverage_inputs))
     assert coverage_command[-4:] == [
         "-o",
         "/work/coverage/coverage.txt",
@@ -194,7 +195,7 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
         "output": "/work/calmd",
     }
     assert calmd.VALIDATE_INPUTS(inputs) is True
-    assert calmd.render_command(inputs) == [
+    assert posix(calmd.render_command(inputs)) == [
         "samtools",
         "calmd",
         "-r",
@@ -224,7 +225,7 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
         "strand": True,
     }
     assert clip.VALIDATE_INPUTS(invalid_clip) is not True
-    command = clip.render_command(
+    command = posix(clip.render_command(
         {
             "input_bed": "primers.bed",
             "input_bam": "a.bam",
@@ -233,7 +234,7 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
             "no_pg": True,
             "output": "/work/clip",
         }
-    )
+    ))
     assert "--primer-counts" in command
     assert "/work/clip/primer_counts.bedgraph" in command
     assert "--strand" in command
@@ -333,7 +334,7 @@ def test_mpileup_places_options_before_explicit_bam_index_pairs() -> None:
         "output": "/work/mpileup",
     }
     assert mpileup.VALIDATE_INPUTS(inputs) is True
-    command = mpileup.render_command(inputs)
+    command = posix(mpileup.render_command(inputs))
     assert command[:4] == ["samtools", "mpileup", "-f", "ref.fa"]
     assert command.index("-r") < command.index("a.bam")
     assert command[-5:] == [
@@ -362,14 +363,14 @@ def test_mpileup_places_options_before_explicit_bam_index_pairs() -> None:
 
 def test_reheader_split_and_slice_keep_outputs_inside_declared_paths(tmp_path: Path) -> None:
     reheader = _node("samtools_reheader")
-    assert reheader.render_command(
+    assert posix(reheader.render_command(
         {
             "input_header": "header.sam",
             "input_file": "a.bam",
             "no_pg": True,
             "output": "/work/reheader",
         }
-    ) == [
+    )) == [
         "samtools",
         "reheader",
         "--no-PG",
@@ -517,7 +518,7 @@ def test_sam_bam_aliases_preserve_ports_but_use_explicit_fai_inputs() -> None:
         "-H",
         "a.bam",
     ]
-    assert alias_bam_to_sam.render_command({"input1": "a.bam", "header": "-h", "output": "/work/alias"}) == [
+    assert posix(alias_bam_to_sam.render_command({"input1": "a.bam", "header": "-h", "output": "/work/alias"})) == [
         "samtools",
         "view",
         "-o",

@@ -10,6 +10,7 @@ from bionodulo.nodes.builtin.variant_family.delly_call import DellyCallNode
 from bionodulo.nodes.builtin.variant_family.freebayes import FreeBayesNode
 from bionodulo.nodes.builtin.variant_family.manta import MantaNode
 from bionodulo.nodes.builtin.variant_family.manta_call import MantaCallNode
+from tests.support.paths import posix
 
 
 FREEBAYES_COMMIT = "b0d8efd9fa7f6612c883ec5ff79e4d17a0c29993"
@@ -208,9 +209,9 @@ def test_delly_somatic_call_appends_matched_control_bam_after_tumor(
 def test_delly_normal_bam_index_is_an_explicit_colocated_sidecar() -> None:
     inputs = _indexed_inputs()
 
-    assert "/data/normal.bam.bai" in str(
+    assert "/data/normal.bam.bai" in posix(str(
         DellyNode.VALIDATE_INPUTS({**inputs, "normal_bam": "/data/normal.bam"})
-    )
+    ))
     assert (
         DellyNode.VALIDATE_INPUTS(
             {**inputs, "normal_bam_index": "/data/normal.bam.bai"}
@@ -498,9 +499,9 @@ def test_indexed_callers_reject_non_exact_primary_sidecars(node: type) -> None:
 def test_manta_normal_index_and_rna_mode_fail_closed() -> None:
     inputs = _indexed_inputs(threads=4)
 
-    assert "expected '/data/normal.bam.bai'" in str(
+    assert f"expected '{Path('/data/normal.bam.bai').absolute().as_posix()}'" in posix(str(
         MantaNode.VALIDATE_INPUTS({**inputs, "normal_bam": "/data/normal.bam"})
-    )
+    ))
     assert (
         MantaNode.VALIDATE_INPUTS(
             {**inputs, "normal_bam_index": "/data/normal.bam.bai"}

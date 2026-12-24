@@ -7,6 +7,7 @@ import pytest
 from bionodulo.nodes.builtin.rna_seq import StringTieNode as LegacyStringTieNode
 from bionodulo.nodes.builtin.rna_seq_family.stringtie import StringTieNode
 from scripts.gen_node_index import build_index
+from tests.support.paths import posix
 
 
 def test_stringtie_has_one_source_pinned_owner() -> None:
@@ -33,7 +34,7 @@ def test_stringtie_renders_documented_outputs_and_flags(tmp_path: Path) -> None:
         "output": "/work/stringtie",
     }
     assert StringTieNode.VALIDATE_INPUTS(inputs) is True
-    assert StringTieNode.render_command(inputs) == [
+    assert posix(StringTieNode.render_command(inputs)) == posix([
         "stringtie",
         str(bam),
         "-G",
@@ -47,7 +48,7 @@ def test_stringtie_renders_documented_outputs_and_flags(tmp_path: Path) -> None:
         "--fr",
         "-f",
         "0.05",
-    ]
+    ])
     assert StringTieNode.PLAN_OUTPUTS(inputs, tmp_path) == [
         tmp_path / "stringtie" / "transcripts.gtf",
         tmp_path / "stringtie" / "gene_abundance.tsv",

@@ -21,6 +21,7 @@ from bionodulo.nodes.builtin.synthetic_biology_family.sbol_design_import import 
 )
 from bionodulo.execution.external_binary import spec_for
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 def test_focused_synthetic_biology_nodes_are_source_pinned_and_discoverable() -> None:
@@ -89,9 +90,9 @@ def test_sbol_uses_official_format_constants_and_plans_native_files(tmp_path: Pa
         "output_format": "json-ld",
         "output": "/work/sbol_design_import",
     }
-    command = SBOLDesignImportNode.render_command(inputs)
+    command = posix(SBOLDesignImportNode.render_command(inputs))
 
-    assert command[:2] == ["python", "-c"]
+    assert command[:3] == ["python", "-u", "-c"]
     assert command[-6:] == [
         "design.ttl",
         "/work/sbol_design_import/normalized.json",
@@ -100,8 +101,8 @@ def test_sbol_uses_official_format_constants_and_plans_native_files(tmp_path: Pa
         "https://example.org/designs",
         "true",
     ]
-    assert "document.validate()" in command[2]
-    assert "document.write(output_path, file_format=output_format)" in command[2]
+    assert "document.validate()" in command[3]
+    assert "document.write(output_path, file_format=output_format)" in command[3]
     assert SBOLDesignImportNode.PLAN_OUTPUTS(inputs, tmp_path) == [
         tmp_path / "sbol_design_import" / "normalized.json",
         tmp_path / "sbol_design_import" / "summary.json",
@@ -139,7 +140,7 @@ def test_copasi_renders_cps_task_override_and_required_outputs(tmp_path: Path) -
         "max_time": 600,
         "output": "/work/copasi_simulation",
     }
-    assert COPASISimulationNode.render_command(inputs) == [
+    assert posix(COPASISimulationNode.render_command(inputs)) == [
         "CopasiSE",
         "--nologo",
         "--verbose",
@@ -218,7 +219,7 @@ def test_ibiosim_uses_case_sensitive_official_wrapper_and_native_directory(tmp_p
         "debug": True,
         "output": "/work/ibiosim_model",
     }
-    assert iBioSimModelNode.render_command(inputs) == [
+    assert posix(iBioSimModelNode.render_command(inputs)) == [
         "iBioSim",
         "-d",
         "-q",
@@ -252,7 +253,7 @@ def test_cello_renders_official_dna_compiler_artifact_contract(tmp_path: Path) -
         "python_executable": "python3",
         "output": "/work/cello_circuit_design",
     }
-    assert CelloCircuitDesignNode.render_command(inputs) == [
+    assert posix(CelloCircuitDesignNode.render_command(inputs)) == [
         "java",
         "-classpath",
         "cello-dnacompiler.jar",

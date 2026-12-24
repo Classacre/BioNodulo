@@ -12,6 +12,7 @@ from bionodulo.nodes.builtin.taxonomy_family.contracts import (
     TOOLS_IUC_GIT_COMMIT,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 EXPECTED_OUTPUTS = {
@@ -168,7 +169,7 @@ def test_each_contract_validates_renders_and_plans_declared_outputs(node_id: str
     command = _command_text(node_class.render_command(inputs))
     assert command
     assert any(executable in command for executable in node_class.REQUIRED_EXECUTABLES)
-    assert _planned_relatives(node_class, inputs, tmp_path) == EXPECTED_OUTPUTS[node_id]
+    assert posix(_planned_relatives(node_class, inputs, tmp_path)) == EXPECTED_OUTPUTS[node_id]
 
 
 @pytest.mark.parametrize("node_id", sorted(NODE_EVIDENCE))
