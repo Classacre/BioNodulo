@@ -34,6 +34,7 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-columns"
     OUTPUT_FILENAMES = ("depth.tsv",)
     STDOUT_OUTPUT_INDEX = 0
     UPSTREAM_MANPAGE = "doc/samtools-depth.1"
@@ -71,7 +72,9 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
         if inputs.get("header"):
             cmd.append("-H")
         bams = _as_list(inputs.get("input_bams", inputs.get("bam")))
-        indexes = _as_list(inputs.get("bam_indexes"))
+        # samtools loads an index only for a region, and with -X its header names
+        # the columns after the index files.
+        indexes = _as_list(inputs.get("bam_indexes")) if inputs.get("region") else []
         if indexes:
             cmd.append("-X")
         cmd.extend(bams)
@@ -150,7 +153,13 @@ class SamtoolsDepthNode(SamtoolsCommandNode):
                     "BOOLEAN",
                     {"default": False, "description": "Count only one read in overlapping pairs"},
                 ),
-                "header": ("BOOLEAN", {"default": False, "description": "Print a file header"}),
+                "header": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Print a file header. With a region, its columns are named after the index files",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

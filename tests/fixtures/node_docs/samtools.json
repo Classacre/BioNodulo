@@ -124,6 +124,117 @@
     ]
   },
   {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "A preset sets neither the cutoff nor the priors, yet changing one of them was refused as overridden.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "hifi",
+      "cutoff": 20,
+      "use_mq": true,
+      "adjust_mq": false,
+      "nm_halo": 40,
+      "high_mq": 50,
+      "p_het": 0.01,
+      "p_indel": 0.001
+    },
+    "has": [
+      "--config\nhifi\n-C\n20\n--no-adj-MQ\n--NM-halo\n40\n--high-MQ\n50\n--P-het\n0.01\n--P-indel\n0.001\n"
+    ],
+    "lacks": [
+      "--low-MQ",
+      "--scale-MQ",
+      "--het-scale"
+    ]
+  },
+  {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "A preset sets neither the cutoff nor the priors, yet changing one of them was refused as overridden.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "ultima",
+      "cutoff": 20,
+      "use_mq": true,
+      "adjust_mq": false,
+      "nm_halo": 40,
+      "high_mq": 50,
+      "p_het": 0.01,
+      "p_indel": 0.001
+    },
+    "has": [
+      "--config\nultima\n-C\n20\n--no-adj-MQ\n--NM-halo\n40\n--high-MQ\n50\n--P-het\n0.01\n--P-indel\n0.001\n"
+    ],
+    "lacks": [
+      "--low-MQ",
+      "--scale-MQ",
+      "--het-scale"
+    ]
+  },
+  {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "Mapping qualities can be switched off with a preset too.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "hiseq",
+      "use_mq": false
+    },
+    "has": [
+      "--config\nhiseq\n--no-use-MQ\n"
+    ]
+  },
+  {
+    "finding": "N0464",
+    "node": "samtools_consensus",
+    "why": "The hiseq preset leaves the low MQ cap, the scales and the homopolymer correction alone, so they can be changed too.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_consensus.c",
+    "inputs": {
+      "input": "/d/a.bam",
+      "config": "hiseq",
+      "low_mq": 3,
+      "scale_mq": 2.0,
+      "het_scale": 0.5,
+      "homopoly_fix": true
+    },
+    "has": [
+      "--config\nhiseq\n--low-MQ\n3\n--scale-MQ\n2.0\n--het-scale\n0.5\n-p\n"
+    ]
+  },
+  {
+    "finding": "N0459",
+    "node": "samtools_coverage",
+    "why": "0 switches the default read filter off, but nothing was sent and the filter stayed.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/coverage.c",
+    "inputs": {
+      "input_bams": [
+        "/d/a.bam"
+      ],
+      "skipped_flags": "0"
+    },
+    "has": [
+      "--ff\n0\n"
+    ]
+  },
+  {
+    "finding": "N0460",
+    "node": "samtools_mpileup",
+    "why": "0 switches the default read filter off, but nothing was sent and the filter stayed.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/doc/samtools-mpileup.1",
+    "inputs": {
+      "input_bams": [
+        "/d/a.bam"
+      ],
+      "skipped_flags": "0"
+    },
+    "has": [
+      "--ff\n0\n"
+    ]
+  },
+  {
     "finding": "N0462",
     "node": "samtools_ampliconclip",
     "why": "samtools applies --strand with --both-ends too, but the two were refused together.",
@@ -137,6 +248,30 @@
     "has": [
       "--strand ",
       "--both-ends "
+    ]
+  },
+  {
+    "finding": "N0468",
+    "node": "samtools_depth",
+    "why": "With -X and no region the header named the columns after the index files.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam2depth.c",
+    "inputs": {
+      "input_bams": [
+        "/d/a.bam",
+        "/d/b.bam"
+      ],
+      "bam_indexes": [
+        "/d/a.bam.bai",
+        "/d/b.bam.bai"
+      ],
+      "header": true
+    },
+    "has": [
+      "-H\n/d/a.bam\n/d/b.bam"
+    ],
+    "lacks": [
+      "-X",
+      ".bai"
     ]
   }
 ]

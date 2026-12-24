@@ -15,6 +15,7 @@ from .adapter import (
     SAMTOOLS_GALAXY_CITATION_TEXT,
     SAMTOOLS_GALAXY_CITATION_URLS,
     _add_if_value,
+    _as_csv_list,
     _as_list,
     _flag_sum,
     TOOLS_IUC_GIT_COMMIT,
@@ -39,6 +40,7 @@ class SamtoolsMpileupNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_GALAXY_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_GALAXY_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-ff0"
     OUTPUT_FILENAMES = ("pileup.pileup",)
     UPSTREAM_MANPAGE = "doc/samtools-mpileup.1"
     UPSTREAM_SOURCE = "bam_plcmd.c"
@@ -54,7 +56,8 @@ class SamtoolsMpileupNode(SamtoolsCommandNode):
         skipped_flags = _flag_sum(inputs.get("skipped_flags"))
         if required_flags:
             cmd.extend(["--rf", str(required_flags)])
-        if skipped_flags:
+        # --ff replaces the default filter, so 0 has to be sent too.
+        if _as_csv_list(inputs.get("skipped_flags")):
             cmd.extend(["--ff", str(skipped_flags)])
         _add_if_value(cmd, "-r", inputs.get("region"))
         _add_if_value(cmd, "-l", inputs.get("positions_bed"))
@@ -147,7 +150,14 @@ class SamtoolsMpileupNode(SamtoolsCommandNode):
                 ),
                 "skipped_flags": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated SAM flags to exclude", "advanced": True},
+                    {
+                        "default": "",
+                        "description": (
+                            "Comma-separated SAM flags to exclude. The list replaces the default "
+                            "SECONDARY,QCFAIL,DUP; empty keeps the default and 0 excludes no flag. Unmapped reads are always left out"
+                        ),
+                        "advanced": True,
+                    },
                 ),
                 "region": ("STRING", {"default": "", "description": "Region such as chr17:100-150"}),
                 "positions_bed": ("BED", {"description": "BED or positions file restricting pileup positions"}),
