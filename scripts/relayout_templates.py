@@ -16,7 +16,7 @@ web/src/utils/nodeLayout.ts, under the same names, and the parameters a node
 shows by default follow ``partitionParams`` in web/src/utils/paramVisibility.ts
 (required, changed and linked ones, and those a changed one switches on; all
 of them on a node with ``ALWAYS_SHOWN_PARAMS`` or fewer).
-tests/test_template_thumbnails.py fails when
+tests/templates/test_thumbnails.py fails when
 a constant here and there differ.
 
 Usage:

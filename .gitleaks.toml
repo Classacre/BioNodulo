@@ -29,21 +29,22 @@ paths = [
   # Fixed signing secrets that only exist inside a test process.
   '''^tests/api/test_blocking_work_off_loop\.py$''',
   '''^tests/api/test_environment_routes\.py$''',
-  # Values a generic rule reads as keys: content hashes, a commit id, cache
-  # keys and a database name.
+  # Values a generic rule reads as keys: content hashes, a commit id and cache
+  # keys.
   '''^tests/nodes/protein_database/test_alphafold_db_contract\.py$''',
   '''^tests/nodes/services/test_remaining_services\.py$''',
   '''^tests/test_run_report_null_cache_key\.py$''',
-  '''^tests/test_galaxy_parity_nodes\.py$''',
 ]
 regexes = [
   '''=\s*(<redacted>|placeholder|changeme|your-[a-z-]+|xxx+)''',
   # The example room token of the contract: base64 of {"invite":"example"} and
   # of the word "signature". The website carries the same generated copies.
   '''^bns_eyJpbnZpdGUiOiJleGFtcGxlIn0\.c2lnbmF0dXJl$''',
-  # Names, not keys: an AnnData column and a browser storage key.
+  # Names, not keys: an AnnData column, a browser storage key and a MetaPhlAn
+  # database.
   '''^q05_cell_abundance_w_sf$''',
   '''^bionodulo\.banner\.dismissed\.v1$''',
+  '''^mpa_vJun23_CHOCOPhlAnSGB_202403$''',
 ]
 
 # The lines below add exceptions to two default rules; they do not replace them.
