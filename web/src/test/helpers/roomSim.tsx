@@ -7,6 +7,7 @@ import { act, render } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
+import { setTimeout as realTimeout } from 'node:timers';
 import { vi } from 'vitest';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
@@ -16,6 +17,12 @@ import type { Editor } from './editorWithRoom';
 
 const realImmediate = setImmediate;
 export const tickReal = () => new Promise<void>(resolve => realImmediate(resolve));
+/**
+ * Gives the parts the editor loads on first use the real time they need, while
+ * the clock of the test stands still: how long a module takes to load must not
+ * decide what happens when.
+ */
+const loaded = () => new Promise<void>(resolve => realTimeout(resolve, 25));
 
 export function rng(seed: number) {
   let a = seed >>> 0;
@@ -408,6 +415,7 @@ export class Client {
     this.api = { current: null };
     const { EditorWithRoom } = this.m.editor;
     await act(async () => { this.view = render(<EditorWithRoom api={this.api} />); });
+    await act(loaded);
     this.alive = true;
     this.sim.say(`${this.key} booted`);
   }
@@ -422,6 +430,8 @@ export class Client {
   get save() { return this.api.current?.cloudSaveStates['wf']; }
 
   share() { act(() => this.m.session.requestCollab({ type: 'create' })); this.sim.say(`${this.key} opens the session`); }
+  /** After share(), or anything else that makes the editor load a part of itself. */
+  settled() { return act(loaded); }
   leave() { act(() => this.m.session.requestCollab({ type: 'leave' })); this.sim.say(`${this.key} leaves the session`); }
 
   private hand(patch: Partial<Workflow>) {
