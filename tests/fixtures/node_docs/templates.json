@@ -106,7 +106,7 @@
       "-wc"
     ],
     "why": "CRISPResso documents a comma-separated centre per guide, but argparse reads a separate value starting with a minus sign that is not a plain number as another option and stops.",
-    "source": "https://raw.githubusercontent.com/pinellolab/CRISPResso2/master/CRISPResso2/CRISPRessoShared.py"
+    "source": "https://raw.githubusercontent.com/pinellolab/CRISPResso2/1fc4b629e5400a48d6569b0ab4b8d1766f33636f/CRISPResso2/CRISPRessoShared.py"
   },
   {
     "finding": "N1096",

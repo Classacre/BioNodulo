@@ -275,8 +275,10 @@ class HUMAnNNode(MetagenomicsCommandNode):
             # (humann/search/prescreen.py) adds every file of the ChocoPhlAn
             # directory and never reads the species of the profile, so the
             # required profile and prescreen_threshold would do nothing. HUMAnN
-            # version-checks MetaPhlAn instead, which needs a MetaPhlAn below
-            # 4.1.2 in the environment, as the bioconda humann 3.9 build asks for.
+            # version-checks MetaPhlAn instead by the last line of
+            # `metaphlan --version`, which is only the version below 4.1.2, so
+            # the environment needs such a MetaPhlAn. Build 2 of the bioconda
+            # humann 3.9 package asks for it; build 0 takes any from 4.0.
             "--nucleotide-database",
             path_value(inputs.get("nucleotide_database")),
             "--protein-database",
