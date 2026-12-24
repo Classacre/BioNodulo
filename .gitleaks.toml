@@ -47,6 +47,14 @@ regexes = [
   '''^q05_cell_abundance_w_sf$''',
   '''^bionodulo\.banner\.dismissed\.v1$''',
   '''^mpa_vJun23_CHOCOPhlAnSGB_202403$''',
+  # Cache keys, which are content hashes: the one a step without inputs had
+  # before the environment became part of it, and an example in a masking test.
+  '''^7ecee88bda8da642657964ff73bce56a7d0eb7a2894b6f84c7a060c371fc8324$''',
+  '''^4db0d9e7ed0a503d972df385d04e255a89848ca70ee16c431dc749749c6c0011$''',
+  # Made-up sign-ins of the masking tests: "ada" with a password that says it
+  # is fake, and base64 of "user:pas".
+  '''^ada:Eq7fakeErr$''',
+  '''^dXNlcjpwYXN=$''',
 ]
 
 # The lines below add exceptions to two default rules; they do not replace them.

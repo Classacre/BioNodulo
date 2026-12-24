@@ -1,0 +1,3 @@
+# Type errors tolerated in the tests by scripts/test-types.mjs.
+# The number only goes down: fix errors and run it with --update, never raise it.
+189

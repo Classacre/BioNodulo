@@ -5,6 +5,9 @@ export default defineConfig({
   // The MCP workbench runs only against the production build it is about:
   // e2e/mcp-workbench.config.ts serves web/dist and a separate asset origin.
   testIgnore: 'mcp-workbench.spec.ts',
+  // Vite compiles the editor when it is first opened. That is done here, once the
+  // server below is up, so that it does not count against the first test's time.
+  globalSetup: './e2e/warmUp.ts',
   timeout: 30_000,
   fullyParallel: true,
   retries: 0,
