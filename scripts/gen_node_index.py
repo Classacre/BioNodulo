@@ -238,8 +238,9 @@ def main() -> int:
         print(f"node index + metadata + deferred imports are up to date ({len(index)} nodes).")
         return 0
 
-    INDEX_PATH.write_text(index_payload)
-    # Write LF on every host so a regeneration on Windows leaves no diff.
+    # Write LF on every host so a regeneration on Windows leaves no diff, and the
+    # website, which hashes these bytes, sees the same ones.
+    INDEX_PATH.write_text(index_payload, encoding="utf-8", newline="\n")
     METADATA_PATH.write_text(metadata_payload, encoding="utf-8", newline="\n")
     DEFERRED_IMPORTS_PATH.write_text(deferred_payload, encoding="utf-8", newline="\n")
     print(
