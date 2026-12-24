@@ -27,7 +27,7 @@ class BpGenbank2Gff3Node(CommandNode):
     ]
     RETURN_TYPES = ("GFF3",)
     RETURN_NAMES = ("gff3",)
-    REQUIRED_EXECUTABLES = ["bp_genbank2gff3.pl"]
+    REQUIRED_EXECUTABLES = ["bp_genbank2gff3"]
     DOCUMENTATION_URL = "https://bioperl.org/"
     CITATION_DOIS = [BP_GENBANK2GFF3_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{BP_GENBANK2GFF3_CITATION_DOI}"]
@@ -64,7 +64,7 @@ class BpGenbank2Gff3Node(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        cmd = ["bp_genbank2gff3.pl"]
+        cmd = ["bp_genbank2gff3"]
         if inputs.get("infer_subfeatures", True) is False:
             cmd.append("--noinfer")
         sofile = cls._sofile(inputs)

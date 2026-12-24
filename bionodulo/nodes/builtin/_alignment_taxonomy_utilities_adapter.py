@@ -1201,6 +1201,7 @@ class _CoverageReportContract(ToolsIUCCommandContract):
         "libcurl",
         "openssl",
     ]
+    ENVIRONMENT = {"type": "pixi", "name": "coverage-report"}
     CATEGORY = "qc"
     DESCRIPTION = "Create a PDF panel coverage report with mapping and target-region statistics."
     SEARCH_ALIASES = [

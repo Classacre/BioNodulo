@@ -13,8 +13,8 @@ import { authUserAtom, cloudConfigAtom } from '../state/appAtoms';
  *
  * Clerk's modal has never worked in EITHER place it can run: the desktop CSP
  * blocks its UI fetch, and the browser bundle ships clerk-js without the UI
- * chunks. The first link fallback was gated on `BIONODULO_ACCOUNT_URL`, which no
- * environment sets, so it rendered nothing. Every action is now a link to the
+ * chunks. The first link fallback waited for a configured address, which the
+ * hosted editor does not have, so it rendered nothing. Every action is now a link to the
  * website with a derived destination.
  */
 vi.mock('../hooks/cloud/useDesktopAuth', () => ({

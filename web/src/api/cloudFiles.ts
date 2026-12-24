@@ -1,9 +1,9 @@
 // Cloud file transfer engine — BACKEND RELAY variant.
 //
-// Browser origins can't PUT/GET directly to S3 (the uploads bucket's CORS only
-// allows the bionodulo.com origins, and the locally-run app is a loopback
-// origin). So the local backend performs the S3 transfer server-side and we
-// poll its progress registry. Uploads: presign against the cloud (Clerk-authed)
+// The uploads bucket lets a page of any origin put a file with a presigned
+// address (uploadBrowserFileToCloud), but only the website's own origins read
+// one, and a page has no path to a workspace file. So the local backend
+// performs these transfers server-side and we poll its progress registry. Uploads: presign against the cloud (Clerk-authed)
 // -> hand the URL + local path to the backend -> it streams the file to S3
 // -> the cloud marks the upload ready (finishUpload), as for a browser upload.
 // Downloads: hand the presigned GET URL to the backend -> it saves under
@@ -25,6 +25,8 @@ interface BackendTransfer {
   total: number;
   status: 'active' | 'done' | 'error';
   error?: string | null;
+  /** Where a download is saved, relative to the workspace; final once it is done. */
+  save_path?: string;
 }
 
 interface BackendTransferStart {
@@ -69,6 +71,9 @@ export function finishUpload(key: string): Promise<UploadKey> {
   return call<UploadKey>('/files/complete', { method: 'POST', body: JSON.stringify({ key }) });
 }
 
+/** The storage gave no answer to a file this page sent it: no connection, or its rules do not let this page in. */
+export class StorageUnreachableError extends Error {}
+
 /** Upload browser-selected bytes directly, then verify them before exposing the key. */
 export async function uploadBrowserFileToCloud(file: File): Promise<string> {
   const contentType = file.type || 'application/octet-stream';
@@ -82,7 +87,7 @@ export async function uploadBrowserFileToCloud(file: File): Promise<string> {
   const response = await fetch(url, {
     method: 'PUT', headers: { 'Content-Type': contentType }, body: file,
     credentials: 'omit', redirect: 'error',
-  });
+  }).catch(error => { throw new StorageUnreachableError(errMsg(error)); });
   if (!response.ok) throw new Error(`Upload failed (${response.status}). The file has not been marked ready.`);
   await finishUpload(presign.key);
   return presign.key;
@@ -120,7 +125,13 @@ async function pollBackendTransfer(backendId: string, storeId: string, fallbackT
     }
     const total = p.total || fallbackTotal;
     updateTransfer(storeId, { loaded: p.loaded, total, speedBps: speed(p.loaded) });
-    if (p.status === 'done') { updateTransfer(storeId, { status: 'done', loaded: total || p.loaded }); return true; }
+    if (p.status === 'done') {
+      updateTransfer(storeId, {
+        status: 'done', loaded: total || p.loaded,
+        ...(p.save_path ? { note: i18n.t('transfers.savedAs', { path: p.save_path }) } : {}),
+      });
+      return true;
+    }
     if (p.status === 'error') { updateTransfer(storeId, { status: 'error', error: p.error || 'Transfer failed' }); return false; }
     await sleep(500);
   }
@@ -252,7 +263,8 @@ export async function uploadWorkspaceDirectoryToCloud(
 
 /**
  * Download a cloud file to the local workspace (workspace/cloud-downloads/) via
- * the backend relay. Resolves when saved (or failed).
+ * the backend relay, which never replaces a file there: the finished transfer
+ * says where this one was saved. Resolves when saved (or failed).
  */
 export async function startCloudDownload(file: CloudFile): Promise<void> {
   const id = newTransferId();

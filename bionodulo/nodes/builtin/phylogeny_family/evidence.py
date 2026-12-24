@@ -29,7 +29,7 @@ NODE_EVIDENCE = {
             "f20adc69b0802d4b7795f0928f786eac1f21a033"
         ),
         source_paths=("src/clustal-omega.c", "src/mymain.c"),
-        package_constraints=("clustal-omega==1.2.4",),
+        package_constraints=("clustalo==1.2.4",),
     ),
     "muscle": PhylogenyEvidence(
         version="5.3",

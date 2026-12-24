@@ -5,10 +5,11 @@
 //   - bearer: the desktop app, on another origin. The page sends the account's
 //     short-lived token (a Clerk session token or an OAuth access token, both
 //     kept by auth/authStorage) and no cookie, and asks for a new token once
-//     when the website answers 401.
+//     when the website answers 401. Only an account has one: for a guest, or
+//     with nobody signed in, no request leaves (api/website.ts).
 //   - none: inside an MCP host, which relays every request and signs it
 //     itself. The page holds no account credential.
-import { getToken } from '../auth/authStorage';
+import { accountToken } from '../auth/authStorage';
 import { getMcpRuntime } from '../mcp/runtime';
 
 export type CloudSessionKind = 'cookie' | 'bearer' | 'none';
@@ -43,7 +44,7 @@ const HOST_SESSION: CloudSession = { kind: 'none', authHeader: noCredential };
 const BEARER_SESSION: CloudSession = {
   kind: 'bearer',
   async authHeader(): Promise<Record<string, string>> {
-    const token = getToken();
+    const token = accountToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
   },
 };
