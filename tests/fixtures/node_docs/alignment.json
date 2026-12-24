@@ -1,0 +1,247 @@
+[
+  {
+    "finding": "N0001",
+    "node": "bowtie2",
+    "why": "Two read files with library_type single were cut to the first one, so the second was never aligned.",
+    "source": "https://raw.githubusercontent.com/BenLangmead/bowtie2/0c6a1c75e047ad8bf70c178fa3cb1528fba6adc2/MANUAL.markdown",
+    "inputs": {"ref_file": "/data/ref.fa", "reference_source_selector": "history", "input_1": ["/data/R1.fq", "/data/R2.fq"]},
+    "refuses": "paired_collection"
+  },
+  {
+    "finding": "N0024",
+    "node": "bowtie2",
+    "why": "bowtie2 compresses read files by piping to an lz4 program that the node's packages do not install.",
+    "source": "https://raw.githubusercontent.com/BenLangmead/bowtie2/0c6a1c75e047ad8bf70c178fa3cb1528fba6adc2/bowtie2",
+    "inputs": {"ref_file": "/data/ref.fa", "reference_source_selector": "history", "input_1": "/data/R1.fq", "unaligned_file": true, "reads_compression": "lz4"},
+    "refuses": "lz4"
+  },
+  {
+    "finding": "N0023",
+    "node": "bwa",
+    "why": "An index folder with reference_source_selector history was staged as if it were a FASTA file and failed with a file error.",
+    "source": "https://raw.githubusercontent.com/lh3/bwa/b92993c1161e73167181558856567ef2f367e3f0/bwa.1",
+    "make": {"idx/reference.fa.bwt": "x"},
+    "inputs": {"ref_file": "{tmp}/idx", "input_type_selector": "single", "fastq_input1": "/data/R1.fq"},
+    "refuses": "cached"
+  },
+  {
+    "finding": "N0021",
+    "node": "bwa_mem2",
+    "why": "The output of the BWA-MEM2 Indexer, a folder, was indexed again as a FASTA file unless ref_file_type was set too.",
+    "source": "https://raw.githubusercontent.com/bwa-mem2/bwa-mem2/7aa5ff6c3330490e5629ab9b7327683d2dce02d6/README.md",
+    "make": {"idx/reference.0123": "x", "idx/reference.amb": "x", "idx/reference.ann": "x", "idx/reference.bwt.2bit.64": "x", "idx/reference.pac": "x"},
+    "inputs": {"ref_file": "{tmp}/idx", "fastq_input1": "/data/R1.fq", "fastq_input2": "/data/R2.fq"},
+    "has": ["/idx/reference", "/data/R1.fq /data/R2.fq"],
+    "lacks": ["bwa-mem2 index"]
+  },
+  {
+    "finding": "N0021",
+    "node": "bwa_mem2",
+    "why": "A folder without a complete index must be refused, not handed to bwa-mem2 index as a FASTA file.",
+    "source": "https://raw.githubusercontent.com/bwa-mem2/bwa-mem2/7aa5ff6c3330490e5629ab9b7327683d2dce02d6/README.md",
+    "make": {"idx/reference.fa": ">a\nACGT\n"},
+    "inputs": {"ref_file": "{tmp}/idx", "reference_source_selector": "cached", "fastq_input1": "/data/R1.fq", "fastq_input2": "/data/R2.fq"},
+    "refuses": "no complete prefix"
+  },
+  {
+    "finding": "N0027",
+    "node": "cawlign",
+    "why": "cawlign stops when a reverse complement option is given for protein data.",
+    "source": "https://raw.githubusercontent.com/veg/cawlign/0.1.15/src/cawlign.cpp",
+    "inputs": {"fasta": "/data/q.fa", "datatype": "protein", "reference_source": "history", "reference_history": "/data/protein.fa", "scoring_matrix_source": "history", "scoring_matrix": "/data/m.txt", "reverse_complement": "silent"},
+    "refuses": "reverse_complement"
+  },
+  {
+    "finding": "N0033",
+    "node": "cawlign",
+    "why": "The built-in references are nucleotide sequences, which protein mode reads as amino acids without a word.",
+    "source": "https://raw.githubusercontent.com/veg/cawlign/0.1.15/src/cawlign.cpp",
+    "inputs": {"fasta": "/data/q.fa", "datatype": "protein", "scoring_matrix_source": "history", "scoring_matrix": "/data/m.txt"},
+    "refuses": "HXB2_pol"
+  },
+  {
+    "finding": "N0002",
+    "node": "chromap",
+    "why": "Single-end files after one -1 as separate words: chromap read the first and left the others out.",
+    "source": "https://raw.githubusercontent.com/haowenz/chromap/v0.3.2/src/chromap_driver.cc",
+    "inputs": {"ref": "/data/ref.fa", "single_reads": ["/data/a.fq", "/data/b.fq", "/data/c.fq"]},
+    "has": ["-1 /data/a.fq,/data/b.fq,/data/c.fq -r /data/ref.fa"]
+  },
+  {
+    "finding": "N0002",
+    "node": "chromap",
+    "why": "chromap opens one barcode file per read file without comparing the counts, so one barcode file for two read files makes it read past the end of its list.",
+    "source": "https://raw.githubusercontent.com/haowenz/chromap/v0.3.2/src/chromap.h",
+    "inputs": {"ref": "/data/ref.fa", "single_reads": ["/data/a.fq", "/data/b.fq"], "barcode": "/data/bc.fq"},
+    "refuses": "single_reads"
+  },
+  {
+    "finding": "N0006",
+    "node": "chromap",
+    "why": "The node's own values overrode the hic preset: MAPQ 30 and BEDPE in place of MAPQ 1 and pairs.",
+    "source": "https://raw.githubusercontent.com/haowenz/chromap/v0.3.2/src/chromap_driver.cc",
+    "inputs": {"ref": "/data/ref.fa", "read_type": "paired", "paired_collection": {"forward": "/data/R1.fq", "reverse": "/data/R2.fq"}, "preset": "hic"},
+    "has": ["--preset hic", "mapping.pairs"],
+    "lacks": ["--error-threshold", "--MAPQ-threshold", "--max-insert-size", "--BED"],
+    "files": ["mapping.pairs", "summary.txt"]
+  },
+  {
+    "finding": "N0006",
+    "node": "chromap",
+    "why": "The atac and chip presets allow inserts of 2000 bp; the node's own value cut them to 1000.",
+    "source": "https://raw.githubusercontent.com/haowenz/chromap/v0.3.2/src/chromap_driver.cc",
+    "inputs": {"ref": "/data/ref.fa", "read_type": "paired", "paired_collection": {"forward": "/data/R1.fq", "reverse": "/data/R2.fq"}, "preset": "chip"},
+    "has": ["--preset chip", "mapping.bed"],
+    "lacks": ["--max-insert-size", "--MAPQ-threshold", "--error-threshold"],
+    "files": ["mapping.bed", "summary.txt"]
+  },
+  {
+    "finding": "N0006",
+    "node": "chromap",
+    "why": "chromap stops when pairs are asked for single-end reads.",
+    "source": "https://raw.githubusercontent.com/haowenz/chromap/v0.3.2/src/chromap_driver.cc",
+    "inputs": {"ref": "/data/ref.fa", "single_reads": ["/data/a.fq"], "out_format": "--pairs"},
+    "refuses": "--pairs"
+  },
+  {
+    "finding": "N0008",
+    "node": "chromap",
+    "why": "-k and -w were always given and overwrite what --min-frag-length chooses, so that input did nothing.",
+    "source": "https://raw.githubusercontent.com/haowenz/chromap/v0.3.2/src/chromap_driver.cc",
+    "inputs": {"ref": "/data/ref.fa", "single_reads": ["/data/a.fq"], "min_frag_length": 100},
+    "has": ["-o chromap_index --min-frag-length 100 &&"],
+    "lacks": [" -k ", " -w "]
+  },
+  {
+    "finding": "N0004",
+    "node": "cialign",
+    "why": "CIAlign writes the statistics plots as files in its working folder and makes no plot folders.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/runCIAlign.py",
+    "inputs": {"input": "/data/a.fa", "plot_stats_input": true},
+    "has": [
+      "mkdir -p input_stats_plots",
+      "mv output_input_coverage.png output_input_information_content.png output_input_shannon_entropy.png output_input_resfreq.png input_stats_plots/",
+      "mv output_input_changefreq.png input_stats_plots/"
+    ],
+    "lacks": ["output_stats_plots"],
+    "files": ["output_cleaned.fasta", "output_removed.txt", "input_stats_plots"]
+  },
+  {
+    "finding": "N0004",
+    "node": "cialign",
+    "why": "interpret draws the statistics plots of both alignments, so both folders must be filled.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/runCIAlign.py",
+    "inputs": {"input": "/data/a.fa", "interpret": true},
+    "has": [
+      "mkdir -p input_stats_plots",
+      "output_input_resfreq.png input_stats_plots/",
+      "mkdir -p output_stats_plots",
+      "output_output_resfreq.png output_stats_plots/",
+      "mv output_output_changefreq.png output_stats_plots/"
+    ]
+  },
+  {
+    "finding": "N0005",
+    "node": "cialign",
+    "why": "--all draws no consensus identity plot, so expecting one failed every such run.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/runCIAlign.py",
+    "inputs": {"input": "/data/a.fa", "all": true},
+    "files": [
+      "output_cleaned.fasta", "output_removed.txt", "output_input.png", "output_output.png", "output_markup.png",
+      "output_markup_legend.png", "input_stats_plots", "output_stats_plots", "output_consensus.fasta",
+      "output_with_consensus.fasta", "output_input_similarity.tsv", "output_output_similarity.tsv",
+      "output_output_column_stats.tsv", "output_input_column_stats.tsv"
+    ]
+  },
+  {
+    "finding": "N0010",
+    "node": "cialign",
+    "why": "The width of the statistics plots was passed as their height and the height as their width.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/argP.py",
+    "inputs": {"input": "/data/a.fa", "plot_stats_output": true, "plot_stats_width": 7, "plot_stats_height": 4},
+    "has": ["--plot_stats_height 4 --plot_stats_width 7"]
+  },
+  {
+    "finding": "N0011",
+    "node": "cialign",
+    "why": "Section columns are counted from 0, and the node refused the first column.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/argP.py",
+    "inputs": {"input": "/data/a.fa", "get_section": true, "section_start": 0, "section_end": 20},
+    "has": ["--section_start 0 --section_end 20"]
+  },
+  {
+    "finding": "N0011",
+    "node": "cialign",
+    "why": "CIAlign ignores a matrix window unless both ends are given.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/runCIAlign.py",
+    "inputs": {"input": "/data/a.fa", "pwm_input": true, "pwm_start": 0},
+    "refuses": "pwm_end"
+  },
+  {
+    "finding": "N0011",
+    "node": "cialign",
+    "why": "An empty logo end counts as 0, and CIAlign stops when the end lies before the start.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/runCIAlign.py",
+    "inputs": {"input": "/data/a.fa", "make_sequence_logo": true, "logo_start": 10},
+    "refuses": "logo_end"
+  },
+  {
+    "finding": "N0011",
+    "node": "cialign",
+    "why": "A logo that ends where it starts has no columns, and CIAlign divides by zero.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/consensusSeq.py",
+    "inputs": {"input": "/data/a.fa", "make_sequence_logo": true, "logo_start": 10, "logo_end": 10},
+    "refuses": "logo_end"
+  },
+  {
+    "finding": "N0012",
+    "node": "cialign",
+    "why": "CIAlign 1.1.4 does not recognise the frequency type user.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/matrices.py",
+    "inputs": {"input": "/data/a.fa", "pwm_input": true, "pwm_freqtype": "user"},
+    "refuses": "'user'"
+  },
+  {
+    "finding": "N0032",
+    "node": "cialign",
+    "why": "The frequency type calc2 ends in an AttributeError in CIAlign 1.1.4.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/runCIAlign.py",
+    "inputs": {"input": "/data/a.fa", "pwm_output": true, "pwm_freqtype": "calc2"},
+    "refuses": "'calc2'"
+  },
+  {
+    "finding": "N0013",
+    "node": "cialign",
+    "why": "NUC.4.4 was passed for protein alignments too, which CIAlign refuses; its default picks by alignment type.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/consensusSeq.py",
+    "inputs": {"input": "/data/a.fa", "output_settings": true, "plot_consensus_similarity": true},
+    "has": ["--plot_sub_matrix_name default"]
+  },
+  {
+    "finding": "N0014",
+    "node": "cialign",
+    "why": "CIAlign has a second palette, bright.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/argP.py",
+    "inputs": {"input": "/data/a.fa", "output_settings": true, "palette": "bright"},
+    "has": ["--palette bright"]
+  },
+  {
+    "finding": "N0028",
+    "node": "exonerate",
+    "why": "Without the converter script, which the node does not ship, not even the raw GFF could be had.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/exonerate/exonerate.xml",
+    "inputs": {"query": "/data/q.fa", "target": "/data/t.fa", "minintron": 20, "maxintron": 200000},
+    "has": ["--showtargetgff yes", "/run/exonerate/output.gff"],
+    "lacks": ["exonerategff_to_gff3", "output.gff3"],
+    "files": ["output.gff"]
+  },
+  {
+    "finding": "N0020",
+    "node": "star_align",
+    "why": "STAR writes chimeric junctions to their own file, which no output returned.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/parametersDefault",
+    "inputs": {"reads": ["/data/R1.fq"], "index": "/data/star", "chim_segment_min": 15},
+    "has": ["--chimSegmentMin\n15"],
+    "files": ["Aligned.sortedByCoord.out.bam", "Chimeric.out.junction"]
+  }
+]

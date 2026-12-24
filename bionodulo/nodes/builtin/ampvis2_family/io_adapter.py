@@ -2,6 +2,7 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import re
 from typing import ClassVar
 
 from bionodulo.core.r_formula import r_name_problem, r_number, r_number_literal, r_string_literal
@@ -35,14 +36,41 @@ def _given(inputs: dict[str, Any], name: str, default: Any) -> Any:
     return default if value in (None, "") else value
 
 
+_UNUSED_METADATA_LIST = "Has no effect: the step reads the sample metadata from the data set itself"
+_UNUSED_TAXONOMY_LIST = "Has no effect: the step reads the taxonomy from the data set itself"
+
+# ggsave refuses a side of 50 inches or more.
+_PLOT_SIDE_LIMIT_CM = 127
+
+
 def _ggsave_options(inputs: dict[str, Any], out_format: str) -> list[str]:
-    """The device and the optional plot size of a ggsave call."""
+    """The device and the optional plot size in centimetres of a ggsave call."""
     options = [f"    device = {_r_text(out_format)}"]
-    for name, option in (("plot_width", "width"), ("plot_height", "height")):
-        value = inputs.get(name)
-        if value not in (None, ""):
-            options.append(f"    {option} = {_r_num(value, name)}")
+    sizes = [
+        f"    {option} = {_r_num(inputs.get(name), name)}"
+        for name, option in (("plot_width", "width"), ("plot_height", "height"))
+        if inputs.get(name) not in (None, "")
+    ]
+    if sizes:
+        options.extend([*sizes, '    units = "cm"'])
     return options
+
+
+def _taxon_names(value: Any) -> list[str]:
+    """The taxa named in tax_show: a list as it is, or a typed text split at its commas."""
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return _as_list(value)
+
+
+def _r_taxa(value: Any) -> str:
+    """The R vector of taxon names that the plots match against their row labels."""
+    # ampvis2 cuts prefixes such as p__ off the taxonomy before it matches, but the labels it makes itself for
+    # unassigned ranks keep theirs, so a prefixed name is given both ways.
+    names: list[str] = []
+    for name in _taxon_names(value):
+        names.extend([name, re.sub(r"(^|; )[dkpcofgs]_+", r"\1", name)])
+    return _r_texts(dict.fromkeys(names))
 
 
 def _number(raw: Any) -> float:
@@ -91,6 +119,19 @@ class Ampvis2Script:
     """
 
     SCRIPT_NAME: ClassVar[str] = ""
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        # Table output draws no plot, so its size does not matter.
+        if str(inputs.get("out_format", "") or "") != "tabular":
+            for name in ("plot_width", "plot_height"):
+                side = r_number(inputs.get(name))
+                if side is not None and side >= _PLOT_SIDE_LIMIT_CM:
+                    return (
+                        f"{name} {inputs.get(name)} is too large: a plot side is in centimetres "
+                        f"and must be below {_PLOT_SIDE_LIMIT_CM}"
+                    )
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def _script_body(cls, inputs: dict[str, Any], out: str) -> str:
@@ -215,6 +256,7 @@ class Ampvis2ExportOtuNode(Ampvis2Script, CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-taxonomy"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
     SCRIPT_NAME = "export_otu.R"
@@ -262,8 +304,7 @@ class Ampvis2ExportOtuNode(Ampvis2Script, CommandNode):
                 'amp_export_otutable(data, filename = "tmp_otu", sep = "\\t", extension = "tsv", normalise = '
                 f"{norm})",
                 "",
-                "tax_table <- data$tax",
-                "tax_table <- tax_table[,c(8,(ncol(tax_table)-6):(ncol(tax_table) - 1))]",
+                'tax_table <- data$tax[, c("OTU", colnames(data$tax)[1:7])]',
                 f'write.table(tax_table, {_r_text(cls._path(inputs, "tax"))}, sep = "\\t", row.names=FALSE, quote = FALSE)',
                 "",
                 *norm_lines,
@@ -274,10 +315,10 @@ class Ampvis2ExportOtuNode(Ampvis2Script, CommandNode):
                 "meta_data = data$metadata",
                 f'write.table(meta_data, {_r_text(cls._path(inputs, "meta"))}, sep = "\\t", row.names = FALSE, quote = FALSE)',
                 "",
-                "otu_table <- apply(otu_table, 2, as.numeric)",
                 "meta_data[] <- lapply(meta_data, as.character)",
-                "OTU <- otu_table(otu_table, taxa_are_rows = TRUE)",
-                "TAX <- tax_table(tax_table)",
+                # phyloseq joins the two tables by their row names, the OTU names.
+                f"OTU <- otu_table(as.matrix({otu_source}), taxa_are_rows = TRUE)",
+                "TAX <- tax_table(as.matrix(data$tax[, 1:7]))",
                 "META <- sample_data(meta_data)",
                 'colnames(TAX) <- c("Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species")',
                 "physeq <- phyloseq(OTU, TAX, META)",
@@ -368,6 +409,7 @@ class Ampvis2LoadNode(Ampvis2Script, CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-sampleids"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
     SCRIPT_NAME = "load.R"
@@ -426,7 +468,16 @@ class Ampvis2LoadNode(Ampvis2Script, CommandNode):
         if not metadata:
             return []
         return [
-            f'metadata <- read.table({_r_text(metadata)}, header = TRUE, sep = "\\t", colClasses = "character", check.names=F)',
+            f"metadata_text <- readLines({_r_text(metadata)})",
+            # A header may start with # (#SampleID), so read.table must not take # for a comment. Comment lines
+            # (a # and a space, or no tab, and any # line under the header) are taken out here.
+            'comment_line <- grepl("^#", metadata_text) & (grepl("^#[ #]", metadata_text) | !grepl("\\t", metadata_text))',
+            "header_line <- which(!comment_line & nzchar(trimws(metadata_text)))[1]",
+            'if(is.na(header_line)) stop("The metadata file has no header line")',
+            "sample_lines <- metadata_text[-seq_len(header_line)]",
+            'metadata_text <- c(metadata_text[header_line], sample_lines[!startsWith(sample_lines, "#")])',
+            'metadata <- read.table(text = metadata_text, header = TRUE, sep = "\\t", colClasses = "character", '
+            'check.names=F, comment.char = "", quote = "\\"")',
             'if(colnames(metadata)[1] == ""){',
             '    colnames(metadata)[1] <- "SampleID"',
             "}",
@@ -481,6 +532,8 @@ class Ampvis2LoadNode(Ampvis2Script, CommandNode):
             "",
             "library(ape, quietly = TRUE)",
             "",
+            # amp_load keeps the order of the taxonomy file; matchOTUs writes one set of names onto both tables.
+            "data$tax <- data$tax[intersect(rownames(data$abund), rownames(data$tax)), , drop = FALSE]",
             'seq <- as.DNAbin(strsplit(rownames(data$abund), ""))',
             'names(seq) <- paste0("ASV", seq_along(seq))',
             "data$refseq <- seq",
@@ -490,15 +543,18 @@ class Ampvis2LoadNode(Ampvis2Script, CommandNode):
     @classmethod
     def _metadata_list_lines(cls, out: str) -> list[str]:
         return [
-            "classes <- sapply(data$metadata, class)",
-            'data$metadata[is.na(data$metadata)] <- "NA"',
-            "for(name in names(data$metadata)){",
-            '    if(classes[[name]] == "character" && all(data$metadata[[name]] == rownames(data$metadata))){',
+            # A date-time column has two classes, and "NA" cannot be written into a date column: list a text copy.
+            "classes <- sapply(data$metadata, function(x) class(x)[1])",
+            "listed <- data$metadata",
+            "listed[] <- lapply(listed, as.character)",
+            'listed[is.na(listed)] <- "NA"',
+            "for(name in names(listed)){",
+            '    if(classes[[name]] == "character" && all(listed[[name]] == rownames(listed))){',
             "        sample_names <- TRUE;",
             "    }else{",
             "        sample_names <- FALSE;",
             "    }",
-            "    for(m in unique(data$metadata[[name]])){",
+            "    for(m in unique(listed[[name]])){",
             f'        write(paste(name, m, sample_names, classes[[name]], sep="\\t"), file={_r_text(f"{out}/metadata_list.tsv")}, append=T);',
             "    }",
             "}",
@@ -536,7 +592,10 @@ class Ampvis2LoadNode(Ampvis2Script, CommandNode):
             lines.extend(
                 [
                     "",
+                    # ampvis2 looks samples up by name; a number there would be taken as a position.
+                    "sample_ids <- data$metadata[[1]]",
                     "data$metadata <- readr::type_convert(data$metadata, guess_integer=TRUE)",
+                    "data$metadata[[1]] <- sample_ids",
                 ]
             )
         lines.extend(
@@ -769,6 +828,7 @@ class Ampvis2MergeReplicatesNode(Ampvis2Script, CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-metadatalist"
     SHELL = True
     SCRIPT_NAME = "mergereplicates.R"
 
@@ -806,8 +866,6 @@ class Ampvis2MergeReplicatesNode(Ampvis2Script, CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
-        if not str(inputs.get("metadata_list", "")).strip():
-            return "metadata_list is required"
         if not str(inputs.get("merge_var", "")).strip():
             return "merge_var is required"
         name_problem = _metadata_name_problem(inputs, ("merge_var",))
@@ -826,10 +884,10 @@ class Ampvis2MergeReplicatesNode(Ampvis2Script, CommandNode):
         return {
             "required": {
                 "data": ("FILE", {"description": "Ampvis2 RDS dataset generated with ampvis2: load"}),
-                "metadata_list": ("TSV", {"description": "Metadata list generated by ampvis2: load"}),
                 "merge_var": ("STRING", {"description": "Discrete metadata variable defining replicate sample groups"}),
             },
             "optional": {
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "round": (
                     "STRING",
                     {
@@ -869,6 +927,7 @@ class Ampvis2SetMetadataNode(Ampvis2Script, CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-metadatalist"
     SHELL = True
     SCRIPT_NAME = "setmetadata.R"
 
@@ -917,8 +976,6 @@ class Ampvis2SetMetadataNode(Ampvis2Script, CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
-        if not str(inputs.get("metadata_list", "")).strip():
-            return "metadata_list is required"
         raw_values = [column for name in cls.TYPE_INPUTS for column in cls._raw_column_names(inputs.get(name))]
         if any(not column for column in raw_values):
             return "metadata column names must be non-empty"
@@ -940,9 +997,9 @@ class Ampvis2SetMetadataNode(Ampvis2Script, CommandNode):
         return {
             "required": {
                 "data": ("FILE", {"description": "Ampvis2 RDS dataset generated with ampvis2: load"}),
-                "metadata_list": ("TSV", {"description": "Metadata list generated by ampvis2: load"}),
             },
             "optional": {
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "character": (
                     "STRING_LIST",
                     {

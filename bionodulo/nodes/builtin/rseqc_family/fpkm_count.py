@@ -42,7 +42,15 @@ class RSeQCFPKMCountNode(RSeQCCommandNode):
                 ),
                 "skip_multi_hits": ("BOOLEAN", {"default": False}),
                 "only_exonic": ("BOOLEAN", {"default": False}),
-                "mapq": ("INT", {"default": 30, "min": 0, "max": 255}),
+                "mapq": (
+                    "INT",
+                    {
+                        "default": 30,
+                        "min": 0,
+                        "max": 255,
+                        "description": "Used only with skip_multi_hits: reads below this mapping quality are skipped",
+                    },
+                ),
                 "single_read": (
                     "FLOAT",
                     {"default": 1, "min": 0.0, "max": 1.0, "description": "Weight for one-end-mapped pairs"},

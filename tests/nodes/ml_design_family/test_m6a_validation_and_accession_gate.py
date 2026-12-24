@@ -295,6 +295,48 @@ def test_parse_gtf_builds_regions_from_feature_ranges(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_m6a_metagene_only_uses_transcripts_on_the_site_strand(tmp_path: Path) -> None:
+    sites = _write(
+        tmp_path / "sites.tsv",
+        "chrom\tpos\tstrand\tvalid_coverage\tpercent_modified\tcanonical_base\nchr2\t1100\t+\t50\t50\tA\n",
+    )
+    glori = _write(
+        tmp_path / "glori.csv",
+        GLORI_HEADER + "\n1,500,+,G,T,0,50,50,1.0,0.8,0.8,0.01,0.01,S\n",
+    )
+    gtf = _write(tmp_path / "anno.gtf", _gtf_text())
+
+    result = await M6AValidationMetricsNode().run(
+        sites_tsv=sites, glori_csv=glori, gtf=gtf, context=_context(tmp_path)
+    )
+
+    summary = _summary(result)
+    # The only transcript over chr2:1100 is transcribed from the minus strand.
+    assert summary["metagene"]["n_annotated"] == 0
+    assert summary["metagene"]["n_unassigned"] == 1
+    assert _rows(result[1])[0]["region"] == ""
+
+
+def test_fractional_position_counts_exons_only(tmp_path: Path) -> None:
+    gtf_path = tmp_path / "spliced.gtf"
+    gtf_path.write_text(
+        "\n".join(
+            [
+                '3\tannotation\ttranscript\t1\t1000\t.\t+\t.\ttranscript_id "ENST3";',
+                '3\tannotation\texon\t1\t100\t.\t+\t.\ttranscript_id "ENST3";',
+                '3\tannotation\texon\t901\t1000\t.\t+\t.\ttranscript_id "ENST3";',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    spliced = {record.transcript_id: record for record in parse_gtf(gtf_path)}["ENST3"]
+
+    assert spliced.fractional_position(51) == pytest.approx(50.0 / 200.0)
+    assert spliced.fractional_position(951) == pytest.approx(150.0 / 200.0)
+
+
+@pytest.mark.asyncio
 async def test_m6a_metrics_metagene_classifies_regions_and_bins(tmp_path: Path) -> None:
     sites = _write(
         tmp_path / "sites.tsv",
@@ -304,8 +346,8 @@ async def test_m6a_metrics_metagene_classifies_regions_and_bins(tmp_path: Path) 
                 "chr1\t150\t+\t50\t50\tA",
                 "chr1\t500\t+\t50\t50\tA",
                 "chr1\t800\t+\t50\t50\tA",
-                "chr2\t1100\t+\t50\t50\tA",
-                "chr2\t1800\t+\t50\t50\tA",
+                "chr2\t1100\t-\t50\t50\tA",
+                "chr2\t1800\t-\t50\t50\tA",
             ]
         )
         + "\n",

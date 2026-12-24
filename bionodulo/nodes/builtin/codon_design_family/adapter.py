@@ -12,7 +12,7 @@ from bionodulo.nodes.base import BaseNode, path_probe_is_file
 
 
 CODON_USAGE_SOURCE = (
-    "Rounded relative synonymous usage frequencies for Homo sapiens from the "
+    "Relative synonymous usage fractions for Homo sapiens [gbpri] (93,487 CDS) as published by the "
     "Kazusa Codon Usage Database (Nakamura et al. 2000, doi:10.1093/nar/28.1.292)"
 )
 KAZUSA_URL = "https://www.kazusa.or.jp/codon/cgi-bin/showcods.cgi?species=Homo+sapiens+%5B9606%5D"
@@ -52,26 +52,28 @@ DNA_CODON_TABLE: dict[str, str] = _codon_table(
     )
 )
 
+# The fractions of the cited Kazusa table, as published: a family does not
+# always sum to 1.00 there, and the rounding is theirs.
 HUMAN_CODON_USAGE: dict[str, float] = {
     "TTT": 0.46, "TTC": 0.54,
-    "TTA": 0.08, "TTG": 0.13, "CTT": 0.13, "CTC": 0.20, "CTA": 0.08, "CTG": 0.38,
+    "TTA": 0.08, "TTG": 0.13, "CTT": 0.13, "CTC": 0.20, "CTA": 0.07, "CTG": 0.40,
     "ATT": 0.36, "ATC": 0.47, "ATA": 0.17, "ATG": 1.00,
-    "GTT": 0.19, "GTC": 0.26, "GTA": 0.12, "GTG": 0.43,
-    "TCT": 0.19, "TCC": 0.23, "TCA": 0.15, "TCG": 0.05, "AGT": 0.15, "AGC": 0.23,
-    "CCT": 0.29, "CCC": 0.33, "CCA": 0.26, "CCG": 0.12,
-    "ACT": 0.25, "ACC": 0.36, "ACA": 0.27, "ACG": 0.12,
-    "GCT": 0.27, "GCC": 0.39, "GCA": 0.24, "GCG": 0.11,
-    "TAT": 0.45, "TAC": 0.55,
-    "CAT": 0.43, "CAC": 0.57,
-    "CAA": 0.26, "CAG": 0.74,
+    "GTT": 0.18, "GTC": 0.24, "GTA": 0.12, "GTG": 0.46,
+    "TCT": 0.19, "TCC": 0.22, "TCA": 0.15, "TCG": 0.05, "AGT": 0.15, "AGC": 0.24,
+    "CCT": 0.29, "CCC": 0.32, "CCA": 0.28, "CCG": 0.11,
+    "ACT": 0.25, "ACC": 0.36, "ACA": 0.28, "ACG": 0.11,
+    "GCT": 0.27, "GCC": 0.40, "GCA": 0.23, "GCG": 0.11,
+    "TAT": 0.44, "TAC": 0.56,
+    "CAT": 0.42, "CAC": 0.58,
+    "CAA": 0.27, "CAG": 0.73,
     "AAT": 0.47, "AAC": 0.53,
     "AAA": 0.43, "AAG": 0.57,
-    "GAT": 0.47, "GAC": 0.53,
+    "GAT": 0.46, "GAC": 0.54,
     "GAA": 0.42, "GAG": 0.58,
-    "TGT": 0.45, "TGC": 0.55,
+    "TGT": 0.46, "TGC": 0.54,
     "TGG": 1.00,
-    "CGT": 0.09, "CGC": 0.19, "CGA": 0.11, "CGG": 0.20, "AGA": 0.21, "AGG": 0.20,
-    "GGT": 0.17, "GGC": 0.34, "GGA": 0.25, "GGG": 0.24,
+    "CGT": 0.08, "CGC": 0.18, "CGA": 0.11, "CGG": 0.20, "AGA": 0.21, "AGG": 0.21,
+    "GGT": 0.16, "GGC": 0.34, "GGA": 0.25, "GGG": 0.25,
 }
 
 STOP_CODONS = frozenset({"TAA", "TAG", "TGA"})

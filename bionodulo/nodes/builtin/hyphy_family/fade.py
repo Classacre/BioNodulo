@@ -5,8 +5,8 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
-from .b_still import HyPhyBStillNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error
+from .b_still import HyPhyBStillNode, mcmc_settings_error
 from .bgm import HyPhyBGMNode
 
 class HyPhyFADENode(ToolsIUCCommandContract):
@@ -81,11 +81,11 @@ class HyPhyFADENode(ToolsIUCCommandContract):
                 method,
             ]
         )
+        if method == "Metropolis-Hastings":
+            cmd.extend(["--chains", str(inputs.get("chains", 5))])
         if method != "Variational-Bayes":
             cmd.extend(
                 [
-                    "--chains",
-                    str(inputs.get("chains", 5)),
                     "--chain-length",
                     str(inputs.get("chain_length", 2000000)),
                     "--burn-in",
@@ -134,7 +134,7 @@ class HyPhyFADENode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy-FADE input extension: {input_ext}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-FADE branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-FADE", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-FADE custom branch selection requires a branch label"
         model = str(inputs.get("model", "GTR") or "GTR")
@@ -153,15 +153,9 @@ class HyPhyFADENode(ToolsIUCCommandContract):
         if concentration < 0.001 or concentration > 1:
             return "HyPhy-FADE concentration parameter must be between 0.001 and 1"
         if method != "Variational-Bayes":
-            for key, default, label, low, high in [
-                ("chains", 5, "chains", 2, 20),
-                ("chain_length", 2000000, "chain length", 500000, 50000000),
-                ("burn_in", 1000000, "burn-in samples", 100000, 1900000),
-                ("samples", 100, "samples per chain", 50, 1000000),
-            ]:
-                message = cls._validate_int_range(inputs.get(key, default), label, low, high)
-                if message:
-                    return message
+            message = mcmc_settings_error("HyPhy-FADE", inputs)
+            if message:
+                return message
         return True
 
     @classmethod
@@ -222,7 +216,13 @@ class HyPhyFADENode(ToolsIUCCommandContract):
                 ),
                 "chains": (
                     "INT",
-                    {"default": 5, "min": 2, "max": 20, "description": "Number of MCMC chains", "advanced": True},
+                    {
+                        "default": 5,
+                        "min": 2,
+                        "max": 20,
+                        "description": "Number of MCMC chains for Metropolis-Hastings (Collapsed-Gibbs runs one)",
+                        "advanced": True,
+                    },
                 ),
                 "chain_length": (
                     "INT",
@@ -238,9 +238,9 @@ class HyPhyFADENode(ToolsIUCCommandContract):
                     "INT",
                     {
                         "default": 1000000,
-                        "min": 100000,
-                        "max": 1900000,
-                        "description": "Samples to use for burn-in",
+                        "min": 25000,
+                        "max": 47500000,
+                        "description": "Chain steps discarded as burn-in: 5 to 95 percent of chain_length",
                         "advanced": True,
                     },
                 ),
@@ -250,7 +250,7 @@ class HyPhyFADENode(ToolsIUCCommandContract):
                         "default": 100,
                         "min": 50,
                         "max": 1000000,
-                        "description": "Samples to draw from each chain",
+                        "description": "Samples to draw from each chain, at most chain_length minus burn_in",
                         "advanced": True,
                     },
                 ),

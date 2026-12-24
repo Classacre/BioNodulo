@@ -5,6 +5,8 @@ import copy
 import importlib
 import inspect
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ from bionodulo.nodes.builtin._alignment_taxonomy_contracts import (
     TOOLS_IUC_GIT_COMMIT,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.validation import validate_workflow
 
 
 EXPECTED_OUTPUTS = {
@@ -132,12 +135,18 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     inputs["output"] = f"/work/{node_class.NODE_ID}"
     overrides = {
         "som.py": {"reference_source": "history", "history_item": "/inputs/reference.fa"},
-        "bwameth": {"reference_source": "history", "reference": "/inputs/reference.fa"},
+        "bwameth": {
+            "reference_source": "history",
+            "reference": "/inputs/reference.fa",
+            "input_singles": "/inputs/reads.fastq",
+        },
         "barcode_splitter": {
             "run_type": "single",
             "snglinput": "/inputs/reads.fastq",
             "idxfiles": ["/inputs/index.fastq"],
         },
+        "bctools_extract_barcodes": {"barcode_pattern": "XXXNNXXX"},
+        "bctools_remove_tail": {"length": 7},
         "calculate_numeric_param": {
             "components": [
                 {"component_value": 2, "arith": "+"},
@@ -147,6 +156,8 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
         "compose_text_param": {
             "components": [{"select_param_type": "text", "component_value": "sample"}]
         },
+        "cat_bins": {"database_folder": "/inputs/CAT_database", "taxonomy_folder": "/inputs/taxonomy"},
+        "cat_contigs": {"database_folder": "/inputs/CAT_database", "taxonomy_folder": "/inputs/taxonomy"},
         "collection_column_join": {
             "input_tabular": [
                 {"element_identifier": "sample_a", "path": "/inputs/a.tsv"},
@@ -353,7 +364,7 @@ def test_representative_commands_preserve_documented_argument_order(tmp_path: Pa
         {"alignments_bed": "events.bed", "barcode_library": "barcodes.fastq", "output": "/work/bctools"}
     ) == "merge_pcr_duplicates.py events.bed barcodes.fastq --outfile /work/bctools/events.bed"
 
-    assert classes["cat_add_names"].render_command(
+    add_names = classes["cat_add_names"].render_command(
         {
             "input": "classification.tsv",
             "taxonomy_folder": "taxonomy",
@@ -362,11 +373,12 @@ def test_representative_commands_preserve_documented_argument_order(tmp_path: Pa
             "tabpad_path": "tabpad.py",
             "output": "/work/cat_add_names",
         }
-    ) == (
-        "CAT add_names -i classification.tsv --taxonomy_folder taxonomy --exclude_scores "
-        "-o /work/cat_add_names/output_names.txt && tabpad.py -i /work/cat_add_names/output_names.txt "
-        "-o /work/cat_add_names/output.tsv"
     )
+    assert add_names.startswith(
+        "CAT add_names -i classification.tsv --taxonomy_folder taxonomy --exclude_scores "
+        "-o /work/cat_add_names/output_names.txt && python -I -c "
+    )
+    assert add_names.endswith(" -i /work/cat_add_names/output_names.txt -o /work/cat_add_names/output.tsv")
 
 
 def test_source_conflicts_and_implicit_runtime_dependencies_remain_explicit() -> None:
@@ -376,3 +388,45 @@ def test_source_conflicts_and_implicit_runtime_dependencies_remain_explicit() ->
     for node_id in ("som.py", "bwameth"):
         assert "samtools" in classes[node_id].REQUIRED_CONDA_PACKAGES
         assert all(not constraint.startswith("samtools==") for constraint in classes[node_id].PACKAGE_CONSTRAINTS)
+
+
+@pytest.mark.parametrize("by_name", [False, True])
+def test_the_built_in_cat_padding_writes_what_tabpad_wrote(by_name: bool, tmp_path: Path) -> None:
+    """As many columns in every row as in the widest one; of the leading "#" lines only the last is padded."""
+    command = _node_classes()["cat_add_names"].render_command(
+        {"input": "c.tsv", "taxonomy_folder": "tax", "output": "/work/cat_add_names"}
+    )
+    words = shlex.split(command)
+    code = words[words.index("-c", words.index("python")) + 1]
+    table = tmp_path / "names.txt"
+    table.write_text("# made by CAT\n# contig\tlineage\nc1\t1\t2\t3\nc2\n", encoding="utf-8", newline="\n")
+    target = tmp_path / ("names.tsv" if by_name else "padded.tsv")
+    arguments = [str(table)] if by_name else ["-i", str(table), "-o", str(target)]
+
+    subprocess.run([sys.executable, "-I", "-c", code, *arguments], cwd=tmp_path, check=True, timeout=60)
+
+    assert target.read_text(encoding="utf-8") == (
+        "# made by CAT\n# contig\tlineage\t\t\nc1\t1\t2\t3\nc2\t\t\t\n"
+    )
+
+
+def test_cat_takes_the_database_from_a_connected_cat_prepare_in_the_run_check() -> None:
+    registry = NodeRegistry.create_isolated()
+    workflow = {
+        "nodes": [
+            {"id": "prepare", "type": "cat_prepare", "params": {}},
+            {"id": "cat", "type": "cat_contigs", "params": {"contigs_fasta": "contigs.fa", "db_src": "history"}},
+        ],
+        "edges": [{"from": {"node": "prepare", "output": "cat_db"}, "to": {"node": "cat", "input": "cat_db"}}],
+    }
+
+    result = validate_workflow(workflow, registry)
+
+    assert result.valid, result.errors
+
+
+def test_a_paired_bwameth_workflow_needs_no_single_end_file(builtin_registry: Any) -> None:
+    params = {"single_or_paired_opts": "paired", "reference": "r.fa", "input_mate1": "1.fq", "input_mate2": "2.fq"}
+    workflow = {"nodes": [{"id": "align", "type": "bwameth", "params": params}], "edges": []}
+
+    assert validate_workflow(workflow, builtin_registry).errors == []

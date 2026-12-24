@@ -34,16 +34,24 @@ class BiGSCAPENode(CommandNode):
         "network_files": "network_files",
         "bigscape.log": "logfile",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["bigscape", "hmmpress"]
     DOCUMENTATION_URL = "https://github.com/medema-group/BiG-SCAPE"
     CITATION_DOIS = ["10.1038/s41589-019-0400-9"]
     CITATION_URLS = [f"{DOI_URL}10.1038/s41589-019-0400-9"]
     CITATION_TEXT = "BiG-SCAPE and CORASON identify biosynthetic gene cluster families."
     VERSION = "1.1.9"
+    CACHE_VERSION = "1.1.9-tables"
     SHELL = True
 
     MIBIG_OPTIONS = ["", "--mibig", "--mibig21", "--mibig14", "--mibig13"]
+
+    # Output folder and the files of <result>/network_files/<run> that go into it.
+    NETWORK_FILES = (
+        ("network_annotations", "Network_Annotations_*.tsv"),
+        ("clan_tables", "*_clans_*.tsv"),
+        ("clustering_tables", "*_clustering_*.tsv"),
+        ("network_files", "*.network"),
+    )
 
     @classmethod
     def _inputs(cls, inputs: dict[str, Any]) -> list[str]:
@@ -64,10 +72,11 @@ class BiGSCAPENode(CommandNode):
 
     @classmethod
     def _clan_cutoff(cls, inputs: dict[str, Any]) -> list[str]:
-        raw = _as_list(inputs.get("clan_cutoff", inputs.get("clan_cutoffs")))
-        if len(raw) >= 2:
-            return raw[:2]
-        return []
+        return _as_list(inputs.get("clan_cutoff", inputs.get("clan_cutoffs")))
+
+    @classmethod
+    def _network_folders(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
+        return [item for item in cls.NETWORK_FILES if item[0] != "clan_tables" or not inputs.get("clans_off")]
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -75,15 +84,15 @@ class BiGSCAPENode(CommandNode):
         input_dir = f"{out}/input"
         result_dir = f"{out}/result"
         pfam_dir = f"{out}/pfam"
-        html_files = f"{out}/html_extra_files"
-        cmd = ["mkdir", "-p", html_files, result_dir, input_dir, pfam_dir]
+        folders = [(f"{out}/{name}", pattern) for name, pattern in cls._network_folders(inputs)]
+        cmd = ["mkdir", "-p", result_dir, input_dir, pfam_dir, *(folder for folder, _pattern in folders)]
         input_files = cls._inputs(inputs)
         for path, identifier in zip(input_files, cls._identifiers(inputs, input_files), strict=False):
             cmd.extend(["&&", "ln", "-s", path, f"{input_dir}/region.{identifier}.gbk"])
         cmd.extend(["&&", "ln", "-s", str(inputs.get("pfam_dir", "")), f"{pfam_dir}/Pfam-A.hmm"])
         cmd.extend(["&&", "hmmpress", f"{pfam_dir}/Pfam-A.hmm"])
         anchorfile = str(inputs.get("anchorfile", "") or "")
-        anchor_identifier = _safe_identifier(str(inputs.get("anchor_identifier", Path(anchorfile).name or "anchorfile.txt")))
+        anchor_identifier = _safe_identifier(str(inputs.get("anchor_identifier") or Path(anchorfile).name))
         if anchorfile:
             cmd.extend(["&&", "ln", "-s", anchorfile, f"{out}/{anchor_identifier}"])
         cmd.extend(
@@ -132,11 +141,9 @@ class BiGSCAPENode(CommandNode):
             cmd.append("--hybrids-off")
         cmd.extend(["--mode", str(inputs.get("mode", "glocal"))])
         if anchorfile:
-            cmd.extend(["--anchorfile", anchor_identifier])
+            cmd.extend(["--anchorfile", f"{out}/{anchor_identifier}"])
         if inputs.get("force_hmmscan"):
             cmd.append("--force_hmmscan")
-        if inputs.get("domain_includelist"):
-            cmd.append("--domain_includelist")
         if inputs.get("log"):
             cmd.extend([">", f"{out}/log.txt"])
         cmd.extend(
@@ -149,9 +156,13 @@ class BiGSCAPENode(CommandNode):
                 "cp",
                 "-r",
                 f"{result_dir}/html_content",
-                html_files,
+                out,
             ]
         )
+        for folder, pattern in folders:
+            cmd.extend(["&&", "find", f"{result_dir}/network_files", "-type", "f", "-name", pattern])
+            cmd.extend(["-exec", "sh", "-c", 'cp "$@" "$0"', folder, "{}", "+"])
+        cmd.extend(["&&", "test", "-f", f"{out}/network_annotations/Network_Annotations_Full.tsv"])
         if inputs.get("log"):
             cmd.extend(["&&", "cp", f"{out}/log.txt", f"{out}/bigscape.log"])
         return cmd
@@ -194,13 +205,21 @@ class BiGSCAPENode(CommandNode):
                 "banned_classes": ("STRING_LIST", {"default": [], "options": class_options, "description": "Classes excluded from classification"}),
                 "cutoffs": ("FLOAT_LIST", {"default": [0.3], "description": "Raw distance cutoff values"}),
                 "clans_off": ("BOOLEAN", {"default": False, "description": "Turn off second-layer GCF-to-GCC clustering"}),
-                "clan_cutoff": ("FLOAT_LIST", {"default": [], "description": "Optional GCF and GCC clan cutoff values"}),
+                "clan_cutoff": ("FLOAT_LIST", {"default": [], "description": "Two values: the GCF cutoff, then the GCC (clan) cutoff"}),
                 "hybrids_off": ("BOOLEAN", {"default": False, "description": "Exclude hybrid predicted products"}),
                 "mode": ("STRING", {"default": "glocal", "options": ["glocal", "global", "auto"], "description": "Alignment mode"}),
                 "anchorfile": ("FILE", {"default": "", "description": "Optional custom anchor domain file"}),
                 "anchor_identifier": ("STRING", {"default": "", "advanced": True, "description": "Safe filename for the staged anchor file"}),
                 "force_hmmscan": ("BOOLEAN", {"default": False, "description": "Force hmmscan domain prediction"}),
-                "domain_includelist": ("FILE", {"default": "", "description": "Optional domain include list"}),
+                "domain_includelist": (
+                    "FILE",
+                    {
+                        "default": "",
+                        "description": (
+                            "Cannot be used: BiG-SCAPE reads its include list only from its own program folder. Leave empty"
+                        ),
+                    },
+                ),
                 "threads": ("INT", {"default": 8, "min": 1, "max": 128, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -227,6 +246,13 @@ class BiGSCAPENode(CommandNode):
                 value = float(cutoff)
                 if value < 0.1 or value > 1.0:
                     return "clan_cutoff values must be between 0.1 and 1.0"
+            if float(clan_cutoff[0]) > float(clan_cutoff[1]):
+                return "the first value of clan_cutoff must not be above the second"
+        if inputs.get("domain_includelist"):
+            return (
+                "domain_includelist cannot be used: BiG-SCAPE reads its include list only from its own program folder, "
+                "so this file would filter nothing; leave the input empty"
+            )
         return super().VALIDATE_INPUTS(inputs)
 
 pin_contract(BiGSCAPENode)

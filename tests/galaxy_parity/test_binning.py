@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import shlex
 from pathlib import Path
 
+from bionodulo.nodes.builtin._alignment_taxonomy_taxonomy_adapter import _CAT_TABPAD_CODE
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+
+# The padding the node runs itself, as the shell text holds it.
+PAD = "python -I -c " + shlex.quote(_CAT_TABPAD_CODE)
 
 
 def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata_and_dois() -> None:
@@ -41,8 +46,8 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert contigs["category"] == "taxonomy"
     assert contigs["description"] == "Classify metagenomic contigs with CAT taxonomic assignments."
     assert contigs["input"]["required"]["contigs_fasta"][0] == "FASTA"
-    assert contigs["input"]["required"]["database_folder"][0] == "DIRECTORY"
-    assert contigs["input"]["required"]["taxonomy_folder"][0] == "DIRECTORY"
+    assert contigs["input"]["optional"]["database_folder"][0] == "DIRECTORY"
+    assert contigs["input"]["optional"]["taxonomy_folder"][0] == "DIRECTORY"
     assert contigs["input"]["optional"]["range"][1]["default"] == 10
     assert contigs["input"]["optional"]["fraction"][1]["default"] == 0.5
     assert contigs["input"]["optional"]["use_previous"][1]["options"] == ["no", "yes"]
@@ -77,7 +82,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
         "classification_names",
         "classification_summary",
     ]
-    assert contigs["required_executables"] == ["CAT", "tabpad.py"]
+    assert contigs["required_executables"] == ["CAT", "python"]
     assert contigs["required_conda_packages"] == ["cat"]
     assert contigs["documentation_url"] == "https://github.com/dutilh/CAT"
     assert contigs["citation_dois"] == prepare["citation_dois"]
@@ -90,8 +95,8 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert bins["description"] == "Classify metagenome-assembled genome bins with BAT taxonomic assignments."
     assert bins["input"]["required"]["mags"][0] == "FASTA"
     assert bins["input"]["required"]["mags"][1]["multiple"] is True
-    assert bins["input"]["required"]["database_folder"][0] == "DIRECTORY"
-    assert bins["input"]["required"]["taxonomy_folder"][0] == "DIRECTORY"
+    assert bins["input"]["optional"]["database_folder"][0] == "DIRECTORY"
+    assert bins["input"]["optional"]["taxonomy_folder"][0] == "DIRECTORY"
     assert bins["input"]["optional"]["range"][1]["default"] == 5
     assert bins["input"]["optional"]["fraction"][1]["default"] == 0.3
     assert bins["input"]["optional"]["use_previous"][1]["options"] == ["no", "yes"]
@@ -126,7 +131,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
         "classification_names",
         "classification_summary",
     ]
-    assert bins["required_executables"] == ["CAT", "tabpad.py"]
+    assert bins["required_executables"] == ["CAT", "python"]
     assert bins["required_conda_packages"] == ["cat"]
     assert bins["documentation_url"] == "https://github.com/dutilh/CAT"
     assert bins["citation_dois"] == prepare["citation_dois"]
@@ -145,7 +150,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert add_names["input"]["optional"]["tabpad_path"][1]["default"] == "tabpad.py"
     assert add_names["output"] == ["TSV"]
     assert add_names["output_name"] == ["output"]
-    assert add_names["required_executables"] == ["CAT", "tabpad.py"]
+    assert add_names["required_executables"] == ["CAT", "python"]
     assert add_names["required_conda_packages"] == ["cat"]
     assert add_names["documentation_url"] == "https://github.com/dutilh/CAT"
     assert add_names["citation_dois"] == [
@@ -173,7 +178,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert summarise["input"]["optional"]["tabpad_path"][1]["default"] == "tabpad.py"
     assert summarise["output"] == ["TSV"]
     assert summarise["output_name"] == ["output"]
-    assert summarise["required_executables"] == ["CAT", "tabpad.py"]
+    assert summarise["required_executables"] == ["CAT", "python"]
     assert summarise["required_conda_packages"] == ["cat"]
     assert summarise["documentation_url"] == "https://github.com/dutilh/CAT"
     assert summarise["citation_dois"] == add_names["citation_dois"]
@@ -230,7 +235,7 @@ def test_cat_contigs_renders_default_cached_database_command_outputs_and_validat
     ) == (
         "CAT contigs -c contigs.fasta --database_folder '/data/CAT db' --taxonomy_folder /data/taxonomy "
         "--out_prefix cat_output --range 10 --fraction 0.5 && "
-        "tabpad.py cat_output.ORF2LCA.txt cat_output.contig2classification.txt && "
+        f"{PAD} cat_output.ORF2LCA.txt cat_output.contig2classification.txt && "
         "cp cat_output.log /work/cat_contigs/log.txt && "
         "cp cat_output.predicted_proteins.faa /work/cat_contigs/predicted_proteins.faa && "
         "cp cat_output.ORF2LCA.tsv /work/cat_contigs/ORF2LCA.tsv && "
@@ -332,7 +337,7 @@ def test_cat_contigs_validates_modes_ranges_and_previous_inputs() -> None:
     assert node_class.VALIDATE_INPUTS({**base, "db_src": "bad"}) == "db_src must be one of: cached, history"
     assert node_class.VALIDATE_INPUTS(
         {"contigs_fasta": "contigs.fasta", "db_src": "history", "cat_db_extra_files_path": ""}
-    ) == "cat_db_extra_files_path is required when db_src is history"
+    ) == "cat_db_extra_files_path is required when db_src is history and no cat_db is connected"
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "maybe"}) == "use_previous must be one of: no, yes"
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "yes", "proteins_fasta": "proteins.faa"}) == (
         "diamond_alignment is required when use_previous is yes"
@@ -368,7 +373,7 @@ def test_cat_bins_renders_single_cached_database_command_outputs_and_validates(t
         "ln -s 'genome 2.fna' 'genome 2_fna' && "
         "CAT bin -b 'genome 2_fna' --database_folder '/data/CAT db' --taxonomy_folder /data/taxonomy "
         "--out_prefix cat_output --range 5 --fraction 0.3 && "
-        "tabpad.py cat_output.ORF2LCA.txt cat_output.bin2classification.txt && "
+        f"{PAD} cat_output.ORF2LCA.txt cat_output.bin2classification.txt && "
         "cp cat_output.log /work/cat_bins/log.txt && "
         "cp cat_output.predicted_proteins.faa /work/cat_bins/predicted_proteins.faa && "
         "cp cat_output.ORF2LCA.tsv /work/cat_bins/ORF2LCA.tsv && "
@@ -475,7 +480,7 @@ def test_cat_bins_validates_modes_ranges_and_previous_inputs() -> None:
 
     assert node_class.VALIDATE_INPUTS({**base, "db_src": "bad"}) == "db_src must be one of: cached, history"
     assert node_class.VALIDATE_INPUTS({"mags": ["genome.fna"], "db_src": "history", "cat_db_extra_files_path": ""}) == (
-        "cat_db_extra_files_path is required when db_src is history"
+        "cat_db_extra_files_path is required when db_src is history and no cat_db is connected"
     )
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "maybe"}) == "use_previous must be one of: no, yes"
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "yes", "diamond_alignment": "alignment.diamond"}) == (
@@ -512,7 +517,7 @@ def test_cat_add_names_renders_command_outputs_and_validates(tmp_path: Path) -> 
         "CAT add_names -i test_contig.contig2classification.txt "
         "--taxonomy_folder '/data/CAT taxonomy' --only_official --exclude_scores "
         "-o /work/cat_add_names/output_names.txt && "
-        "tabpad.py -i /work/cat_add_names/output_names.txt -o /work/cat_add_names/output.tsv"
+        f"{PAD} -i /work/cat_add_names/output_names.txt -o /work/cat_add_names/output.tsv"
     )
 
     assert node_class.render_command(
@@ -551,7 +556,7 @@ def test_cat_summarise_renders_command_outputs_and_validates(tmp_path: Path) -> 
     ) == (
         "CAT summarise -c contigs.fasta -i test_contig.contig2classification.names.txt "
         "-o /work/cat_summarise/output_names_summary.txt && "
-        "tabpad.py -i /work/cat_summarise/output_names_summary.txt -o /work/cat_summarise/output.tsv"
+        f"{PAD} -i /work/cat_summarise/output_names_summary.txt -o /work/cat_summarise/output.tsv"
     )
 
     assert node_class.render_command(
@@ -602,7 +607,7 @@ def test_comebin_renders_binning_command_outputs_and_validation(tmp_path: Path) 
         "mkdir -p /work/comebin outputs bam_files && ln -s 'assembly file.fa' Sample_Assembly_1.fasta && "
         "ln -s 'sample A.bam' ./bam_files/sample_A.bam && ln -s sample/B.bam ./bam_files/sample_B.bam && "
         "run_comebin.sh -a Sample_Assembly_1.fasta -o outputs -p bam_files -t ${GALAXY_SLOTS:-10} "
-        "-l 0.07 -n 8 -e 1024 -c 512 -b 256 && cp -r outputs/comebin_res/comebin_res_bins /work/comebin/bins"
+        "-l 0.07 -n 8 -e 1024 -c 512 -b 256 && cp -r outputs/comebin_res/comebin_res_bins/. /work/comebin/bins"
     )
     assert node_class.render_command(
         {
@@ -614,7 +619,7 @@ def test_comebin_renders_binning_command_outputs_and_validation(tmp_path: Path) 
         "mkdir -p /work/comebin outputs bam_files && ln -s assembly.fa assembly.fa.fasta && "
         "ln -s sample.bam ./bam_files/sample.bam && run_comebin.sh -a assembly.fa.fasta -o outputs -p bam_files "
         "-t ${GALAXY_SLOTS:-12} -l 0.15 -n 6 -e 2048 -c 2048 -b 1024 && "
-        "cp -r outputs/comebin_res/comebin_res_bins /work/comebin/bins"
+        "cp -r outputs/comebin_res/comebin_res_bins/. /work/comebin/bins"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "comebin" / "bins",
@@ -650,9 +655,8 @@ def test_comebin_bam_renders_coverage_bam_command_outputs_and_validation(tmp_pat
             "output": "/work/comebin_bam",
         }
     ) == (
-        "mkdir -p outputs /work/comebin_bam && ln -s assembly.fa.gz assembly.fasta.gz && gunzip assembly.fasta.gz && "
-        "ln -s 'reads R1.fastq.gz' read_1.fastq.gz && ln -s 'reads R2.fastq.gz' read_2.fastq.gz && "
-        "gunzip read_1.fastq.gz && gunzip read_2.fastq.gz && gen_cov_file.sh -a assembly.fasta -o outputs "
+        "mkdir -p outputs /work/comebin_bam && gunzip -c assembly.fa.gz > assembly.fasta && "
+        "gunzip -c 'reads R1.fastq.gz' > read_1.fastq && gunzip -c 'reads R2.fastq.gz' > read_2.fastq && gen_cov_file.sh -a assembly.fasta -o outputs "
         "-t ${GALAXY_SLOTS:-4} -l 1500 read_1.fastq read_2.fastq && "
         "mv outputs/work_files/read.bam /work/comebin_bam/bam_file.bam"
     )
@@ -680,7 +684,7 @@ def test_comebin_bam_renders_coverage_bam_command_outputs_and_validation(tmp_pat
         }
     ) == (
         "mkdir -p outputs /work/comebin_bam && ln -s assembly.fa assembly.fasta && "
-        "ln -s single.fastq.gz read.fastq.gz && gunzip read.fastq.gz && "
+        "gunzip -c single.fastq.gz > read.fastq && "
         "gen_cov_file.sh -a assembly.fasta -o outputs -t ${GALAXY_SLOTS:-1} -l 1000 --single-end read.fastq && "
         "mv outputs/work_files/read.bam /work/comebin_bam/bam_file.bam"
     )
@@ -746,7 +750,6 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
             "S_algorithm": "fastANI",
             "greedy_secondary_clustering": True,
             "clusterAlg": "single",
-            "run_tertiary_clustering": True,
             "warn_dist": 0.2,
             "warn_sim": 0.97,
             "warn_aln": 0.3,
@@ -756,7 +759,7 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
     ) == (
         "mkdir -p /work/drep_compare && ln -s 001 001.fasta && ln -s 002 002.fasta && ln -s 003 003.fasta && "
         "dRep compare outdir -g 001.fasta 002.fasta 003.fasta --SkipMash --S_algorithm fastANI "
-        "--greedy_secondary_clustering --S_ani 0.99 --cov_thresh 0.1 --clusterAlg single --run_tertiary_clustering "
+        "--greedy_secondary_clustering --S_ani 0.99 --cov_thresh 0.1 --clusterAlg single "
         "--warn_dist 0.2 --warn_sim 0.97 --warn_aln 0.3 --processors ${GALAXY_SLOTS:-1} && "
         "cp outdir/log/logger.log /work/drep_compare/log.txt && "
         "cp outdir/data_tables/Cdb.csv /work/drep_compare/Cdb.csv && cp outdir/data_tables/Ndb.csv /work/drep_compare/Ndb.csv"
@@ -773,8 +776,8 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
             "output": "/work/drep_compare",
         }
     ) == (
-        "mkdir -p /work/drep_compare && ln -s a.fa a.fa.fasta && ln -s b.fa b.fa.fasta && "
-        "dRep compare outdir -g a.fa.fasta b.fa.fasta --MASH_sketch 2000 --P_ani 0.85 "
+        "mkdir -p /work/drep_compare && ln -s a.fa a.fa && ln -s b.fa b.fa && "
+        "dRep compare outdir -g a.fa b.fa --MASH_sketch 2000 --P_ani 0.85 "
         "--multiround_primary_clustering --primary_chunksize 200 --SkipSecondary --clusterAlg average "
         "--warn_dist 0.25 --warn_sim 0.98 --warn_aln 0.25 --processors ${GALAXY_SLOTS:-1} && "
         "cp outdir/log/logger.log /work/drep_compare/log.txt && cp outdir/data_tables/Mdb.csv /work/drep_compare/Mdb.csv"
@@ -795,7 +798,7 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
         "comparison_steps must be one of: default, SkipMash, SkipSecondary"
     )
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"], "S_algorithm": "bad"}) == (
-        "S_algorithm must be one of: fastANI, ANImf, ANIn, gANI, goANI"
+        "S_algorithm must be one of: fastANI, ANImf, ANIn, skani"
     )
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"], "P_ani": 1.2}) == "P_ani must be between 0 and 1"
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"], "MASH_sketch": -1}) == "MASH_sketch must be >= 0"
@@ -844,12 +847,12 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
     ) == (
         "mkdir -p /work/drep_dereplicate && ln -s 'Genome A.fa' Genome_A.fasta && ln -s sample/B.fna sample_B.fasta && "
         "dRep dereplicate outdir -g Genome_A.fasta sample_B.fasta --length 60000 --completeness 80 --contamination 10 "
-        "--checkM_method taxonomy_wf --set_recurison 2000 --checkm_group_size 2000 --MASH_sketch 1000 --P_ani 0.9 "
+        "--checkM_method taxonomy_wf --set_recursion 2000 --checkm_group_size 2000 --MASH_sketch 1000 --P_ani 0.9 "
         "--primary_chunksize 5000 --S_algorithm ANImf --n_PRESET normal --coverage_method larger --S_ani 0.99 --cov_thresh 0.1 "
         "--clusterAlg average --completeness_weight 1 --contamination_weight 5 --strain_heterogeneity_weight 1 --N50_weight 0.5 "
-        "--size_weight 0 --centrality_weight 1 --warn_dist 0.25 --warn_sim 0.98 --warn_aln 0.25 --processors ${GALAXY_SLOTS:-8} "
+        "--size_weight 0 --centrality_weight 1 --gen_warnings --warn_dist 0.25 --warn_sim 0.98 --warn_aln 0.25 --processors ${GALAXY_SLOTS:-8} "
         "|| (rc=$?; ls -ltr `find outdir -type f`; cat outdir/data/checkM/checkM_outdir/checkm.log; "
-        "cat outdir/log/logger.log; exit $rc) && cp -r outdir/dereplicated_genomes /work/drep_dereplicate/dereplicated_genomes && "
+        "cat outdir/log/logger.log; exit $rc) && cp -r outdir/dereplicated_genomes/. /work/drep_dereplicate/dereplicated_genomes && "
         "cp outdir/log/logger.log /work/drep_dereplicate/log.txt && cp outdir/log/warnings.txt /work/drep_dereplicate/warnings.txt && "
         "cp outdir/figures/Primary_clustering_dendrogram.pdf /work/drep_dereplicate/Primary_clustering_dendrogram.pdf && "
         "cp outdir/figures/Clustering_scatterplots.pdf /work/drep_dereplicate/Clustering_scatterplots.pdf && "
@@ -881,7 +884,7 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
         "--size_weight 0.1 --centrality_weight 2 --extra_weight_table weights.tsv --warn_dist 0.25 --warn_sim 0.98 "
         "--warn_aln 0.25 --processors ${GALAXY_SLOTS:-1} || (rc=$?; ls -ltr `find outdir -type f`; "
         "cat outdir/data/checkM/checkM_outdir/checkm.log; cat outdir/log/logger.log; exit $rc) && "
-        "cp -r outdir/dereplicated_genomes /work/drep_dereplicate/dereplicated_genomes && "
+        "cp -r outdir/dereplicated_genomes/. /work/drep_dereplicate/dereplicated_genomes && "
         "cp outdir/log/logger.log /work/drep_dereplicate/log.txt && "
         "cp outdir/data/checkM/checkM_outdir/Chdb.tsv /work/drep_dereplicate/Chdb.tsv"
     )
@@ -893,8 +896,8 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
             "output": "/work/drep_dereplicate",
         }
     ).startswith(
-        "mkdir -p /work/drep_dereplicate && ln -s a.fa a.fa.fasta && ln -s b.fa b.fa.fasta && "
-        "dRep dereplicate outdir -g a.fa.fasta b.fa.fasta --length 50000 --completeness 75 --contamination 25 "
+        "mkdir -p /work/drep_dereplicate && ln -s a.fa a.fa && ln -s b.fa b.fa && "
+        "dRep dereplicate outdir -g a.fa b.fa --length 50000 --completeness 75 --contamination 25 "
         "--ignoreGenomeQuality"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -923,6 +926,49 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
         "strain_heterogeneity_weight must be between 0 and 1"
     )
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"]}) is True
+
+
+def test_drep_outputs_are_named_after_the_selected_files(tmp_path: Path) -> None:
+    for node_id in ("drep_compare", "drep_dereplicate"):
+        node_class = _node_class(node_id)
+        every = {"select_outputs": list(node_class.OUTPUTS)}
+        mapped = node_class.MAP_PLANNED_OUTPUTS(node_class.PLAN_OUTPUTS(every, tmp_path))
+        assert set(mapped) == set(node_class.RETURN_NAMES)
+
+        mapped = node_class.MAP_PLANNED_OUTPUTS(node_class.PLAN_OUTPUTS({}, tmp_path))
+        assert mapped["clustering_scatterplots"].name == "Clustering_scatterplots.pdf"
+        assert "secondary_clustering_dendrograms" not in mapped
+
+
+def test_drep_tables_are_described_with_the_names_drep_sees() -> None:
+    node_class = _node_class("drep_dereplicate")
+    assert node_class._genome_names({"genome_identifiers": ["s1", "s2.fna"]}, ["a.fa", "b.fa"]) == ["s1.fasta", "s2.fna"]
+    assert node_class._genome_names({}, ["in/bin 1.fa", "in/s+a(2).fna"]) == ["bin_1.fa", "s_a_2_.fna"]
+    for name in ("genomeInfo", "extra_weight_table"):
+        text = node_class.INPUT_TYPES()["optional"][name][1]["description"]
+        assert ".fasta is added to a name that does not end in .fasta, .fa or .fna" in text
+        assert "every character other than a letter, a digit, _, - or . becomes _" in text
+
+
+def test_drep_compare_returns_its_files_by_name(tmp_path: Path) -> None:
+    node_class = _node_class("drep_compare")
+
+    class Context:
+        async def run_command(self, _command: str, **_kwargs: object) -> dict[str, object]:
+            for path in node_class.PLAN_OUTPUTS({}, tmp_path):
+                path.write_text("", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    result = asyncio.run(
+        node_class().run(genomes=["a.fa", "b.fa"], context=Context(), output_dir=str(tmp_path))
+    )
+
+    assert {name: Path(path).name for name, path in result["outputs"].items()} == {
+        "log": "log.txt",
+        "warnings": "warnings.txt",
+        "primary_clustering_dendrogram": "Primary_clustering_dendrogram.pdf",
+        "clustering_scatterplots": "Clustering_scatterplots.pdf",
+    }
 
 
 def test_cami_amber_renders_evaluation_command_outputs_and_validation(tmp_path: Path) -> None:
@@ -1107,16 +1153,20 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
     assert node_class.render_command(
         {
             "inFile": "assembly.fa.gz",
+            "base_coverage_depth": "yes",
+            "abdFile": "depth.tsv",
             "seed": 345678,
             "extra_outputs": ["lowDepth", "tooShort", "unbinned", "log"],
             "threads": 12,
             "output": "/work/metabat2",
         }
     ) == (
-        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa.gz --outFile bins/bin --minContig 2500 "
+        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa.gz --outFile bins/bin --abdFile depth.tsv --minContig 2500 "
         "--minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --minRecruitingSize 10 --minCV 1.0 "
         "--minCVSum 1.0 --seed 345678 --minClsSize 200000 --numThreads ${GALAXY_SLOTS:-12} --unbinned "
-        "> process_log.txt && mv process_log.txt /work/metabat2/process_log.txt && cp -r bins /work/metabat2/bins && "
+        "> process_log.txt && mv process_log.txt /work/metabat2/process_log.txt && "
+        "mkdir -p /work/metabat2/bins && "
+        "for bin in bins/bin.[0-9]*.fa; do [ ! -e \"$bin\" ] || cp \"$bin\" /work/metabat2/bins/ || exit 1; done && "
         "cp bins/bin.lowDepth.fa /work/metabat2/bin.lowDepth.fa && cp bins/bin.tooShort.fa /work/metabat2/bin.tooShort.fa && "
         "cp bins/bin.unbinned.fa /work/metabat2/bin.unbinned.fa"
     )
@@ -1135,9 +1185,9 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
         "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa --outFile bins/bin --abdFile 'depth matrix.tsv' "
         "--minContig 2500 --minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --minRecruitingSize 10 "
         "--minCV 0.1 --minCVSum 0.2 --seed 0 --minClsSize 200000 --numThreads ${GALAXY_SLOTS:-4} --fullHeader "
-        "--noBinOut > process_log.txt && cp bins/bin.MemberMatrix.txt /work/metabat2/bin.MemberMatrix.txt"
+        "--saveCls --noBinOut > process_log.txt && cp bins/bin.MemberMatrix.txt /work/metabat2/bin.MemberMatrix.txt"
     )
-    assert node_class.render_command(
+    only_label = node_class.render_command(
         {
             "inFile": "assembly.fa",
             "base_coverage_depth": "yes",
@@ -1146,9 +1196,15 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
             "noAdd": True,
             "output": "/work/metabat2",
         }
-    ).startswith(
-        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa --outFile bins/bin --cvExt coverage.tsv "
+    )
+    assert only_label.startswith(
+        "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa --outFile bins/bin --abdFile coverage.tsv --cvExt "
         "--minContig 2500 --minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --noAdd"
+    )
+    # PLAN_OUTPUTS makes the node folder and nothing below it, so the copy makes the bin folder itself.
+    assert only_label.endswith(
+        "mkdir -p /work/metabat2/bin_onlyLabel && "
+        "for bin in bins/bin.[0-9]*; do [ ! -e \"$bin\" ] || cp \"$bin\" /work/metabat2/bin_onlyLabel/ || exit 1; done"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "metabat2" / "bins",
@@ -1174,7 +1230,7 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
         "saveCls and onlyLabel cannot both be enabled"
     )
     assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa", "minContig": 1000}) == "minContig must be >= 1500"
-    assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa", "maxP": 101}) == "maxP must be between 1 and 100"
+    assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa", "maxP": 101}) == "maxP must be between 1 and 99"
     assert node_class.VALIDATE_INPUTS({"inFile": "assembly.fa"}) is True
 
 
@@ -1182,8 +1238,10 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
     node_class = _node_class("metabat2_jgi_summarize_bam_contig_depths")
     info = shared_builtin_registry().object_info()["metabat2_jgi_summarize_bam_contig_depths"]
 
-    assert info["output"] == ["TSV", "FASTA", "TSV", "TSV", "TSV"]
-    assert info["output_name"] == ["outputDepth", "outputPairedContigs", "outputGC", "outputReadStats", "outputKmers"]
+    assert info["output"] == ["TSV", "FASTA", "TSV", "TSV", "TSV", "DIRECTORY"]
+    assert info["output_name"] == [
+        "outputDepth", "outputPairedContigs", "outputGC", "outputReadStats", "outputKmers", "depthFiles",
+    ]
     assert info["input"]["required"]["mode_type"][1]["options"] == ["individual", "co"]
     assert info["input"]["optional"]["use_reference"][1]["options"] == ["no", "yes"]
     assert "10.7717/peerj.7359" in info["citation_dois"]
@@ -1210,12 +1268,17 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
             "output": "/work/metabat2_depths",
         }
     ) == (
-        "mkdir -p /work/metabat2_depths && jgi_summarize_bam_contig_depths --outputDepth /work/metabat2_depths/outputDepth.tsv "
-        "--percentIdentity 95 --pairedContigs /work/metabat2_depths/outputPairedContigs.fa --noIntraDepthVariance --showDepth "
+        "mkdir -p /work/metabat2_depths && mkdir -p /work/metabat2_depths/bam/1 && "
+        "ln -s sample.bam /work/metabat2_depths/bam/1/sample.bam && "
+        "jgi_summarize_bam_contig_depths --outputDepth /work/metabat2_depths/outputDepth.tsv "
+        "--percentIdentity 95 --pairedContigs /work/metabat2_depths/outputPairedContigs.tsv --noIntraDepthVariance --showDepth "
         "--minMapQual 20 --weightMapQual 0.5 --includeEdgeBases --maxEdgeBases 100 --referenceFasta reference.fa "
         "--outputGC /work/metabat2_depths/outputGC.tsv --gcWindow 250 --outputReadStats /work/metabat2_depths/outputReadStats.tsv "
         "--outputKmers /work/metabat2_depths/outputKmers.tsv --shredLength 12000 --shredDepth 8 --minContigLength 1000 "
-        "--minContigDepth 0.2 sample.bam"
+        "--minContigDepth 0.2 /work/metabat2_depths/bam/1/sample.bam && "
+        # Planning makes the node's own folder and none below it, so the depth folder is made after the tool.
+        "mkdir -p /work/metabat2_depths/per_base_depth && "
+        "mv /work/metabat2_depths/bam/1/sample.bam.depth /work/metabat2_depths/per_base_depth/1_sample.bam.depth"
     )
     assert node_class.render_command(
         {
@@ -1238,7 +1301,7 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
     ]
     assert node_class.PLAN_OUTPUTS({"output_paired_contigs": True, "use_reference": "yes"}, tmp_path) == [
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputDepth.tsv",
-        tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputPairedContigs.fa",
+        tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputPairedContigs.tsv",
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputGC.tsv",
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputReadStats.tsv",
         tmp_path / "metabat2_jgi_summarize_bam_contig_depths" / "outputKmers.tsv",

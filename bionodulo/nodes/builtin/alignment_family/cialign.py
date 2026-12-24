@@ -5,3 +5,4 @@ from bionodulo.nodes.builtin.sequence_visualization_family.adapter import _CIAli
 
 class CIAlignNode(_CIAlignContract):
     NODE_ID = "cialign"
+    CACHE_VERSION = "1.1.4-plotsize"

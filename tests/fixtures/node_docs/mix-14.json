@@ -1,0 +1,76 @@
+[
+  {
+    "finding": "N1272",
+    "node": "rnaplfold_accessibility",
+    "inputs": {"sequence": "GGGCUAUUAGCUCAGCUGGGAGAGCGCCUGCUUAGCACUGCA"},
+    "has": ["--id-prefix=rnaplfold < ", "input.fasta"],
+    "why": "RNAplfold reads sequences from standard input only, so a path given as an argument was ignored and no table was written.",
+    "source": "https://raw.githubusercontent.com/ViennaRNA/ViennaRNA/v2.7.0/src/bin/RNAplfold.c"
+  },
+  {
+    "finding": "N1279",
+    "node": "cemitool",
+    "inputs": {"expression_matrix": "expression.tsv", "annotation": "samples.tsv", "beta": 6},
+    "refuses": "beta cannot be used with annotation",
+    "why": "The script passes a chosen beta to CEMiTool only when there is no sample annotation, so it was dropped without a word.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/main/tools/cemitool/CEMiTool.R"
+  },
+  {
+    "finding": "N1281",
+    "node": "cemitool",
+    "inputs": {"expression_matrix": "expression.tsv", "sample_column_name": "Sample-Name", "cemitool_script": "{tmp}/helpers/CEMiTool.R"},
+    "make": {"helpers/CEMiTool.R": "# helper\n"},
+    "has": ["-v Sample-Name"],
+    "why": "A sample column name with a hyphen was refused because the hyphen stood inside a range of the pattern.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/main/tools/cemitool/cemitool.xml"
+  },
+  {
+    "finding": "N1283",
+    "node": "circexplorer2",
+    "inputs": {"mode": "assemble", "ref": "ref.txt", "tophat": "alignment.tgz"},
+    "has": ["-m ./alignment/tophat"],
+    "why": "assemble reads junctions.bed and accepted_hits.bam, which align puts in alignment/tophat.",
+    "source": "https://raw.githubusercontent.com/YangLab/CIRCexplorer2/2.3.8/circ2/assemble.py"
+  },
+  {
+    "finding": "N1285",
+    "node": "circexplorer2",
+    "inputs": {"mode": "denovo", "ref": "ref.txt", "bed": "junctions.bed", "genome": "genome.fa", "assemble_file": "assemble.tgz", "as_option": "enabled", "tophat": "alignment.tgz"},
+    "refuses": "as_option cannot be enabled",
+    "why": "The alternative splicing mode of denovo stops unless it gets two TopHat folders, and the node has one archive.",
+    "source": "https://raw.githubusercontent.com/YangLab/CIRCexplorer2/2.3.8/circ2/denovo.py"
+  },
+  {
+    "finding": "N1286",
+    "node": "circexplorer2",
+    "inputs": {"mode": "align", "gtf": "genes.gtf", "genome": "genome.fa", "fastq": ["reads.fastq"], "skip_tophat": true, "skip_tophat_fusion": true},
+    "refuses": "skip_tophat and skip_tophat_fusion cannot both be set",
+    "why": "align stops when both mapping steps are skipped.",
+    "source": "https://raw.githubusercontent.com/YangLab/CIRCexplorer2/2.3.8/circ2/align.py"
+  },
+  {
+    "finding": "N1287",
+    "node": "circexplorer2",
+    "inputs": {"mode": "align", "gtf": "genes.gtf", "genome": "genome.fa", "fastq": ["reads.fastq"], "skip_tophat": true},
+    "refuses": "skip_tophat cannot be used",
+    "why": "With TopHat skipped, 2.3.8 puts a comma between every character of the FASTQ names, so the run cannot work.",
+    "source": "https://raw.githubusercontent.com/YangLab/CIRCexplorer2/2.3.8/circ2/align.py"
+  },
+  {
+    "finding": "N1295",
+    "node": "htseq_count",
+    "inputs": {"samfile": "aligned.bam", "gfffile": "genes.gtf"},
+    "has": ["--minaqual=10 ", "--secondary-alignments=ignore ", "--supplementary-alignments=ignore "],
+    "why": "The node counted reads that htseq-count leaves out by default: low mapping quality, secondary and supplementary alignments.",
+    "source": "https://raw.githubusercontent.com/htseq/htseq/release_2.1.2/HTSeq/scripts/count.py"
+  },
+  {
+    "finding": "N1298",
+    "node": "rseqc_tin",
+    "inputs": {"input": ["{tmp}/sample.bam"], "bam_indexes": ["{tmp}/sample.bam.bai"], "refgene": "{tmp}/genes.bed", "minCov": 5, "samplesize": 50, "subtractbackground": true},
+    "make": {"sample.bam": "bam\n", "sample.bam.bai": "bai\n", "genes.bed": "chr1\t0\t10\n"},
+    "has": ["-c\n5\n-n\n50\n-s"],
+    "why": "The older input names conflicted with the defaults the run fills in, so every old workflow that used them failed.",
+    "source": "https://rseqc.sourceforge.net/#tin-py"
+  }
+]

@@ -35,6 +35,11 @@ def _plugin_optional_inputs(*, include_expressions: bool = True, threads: bool =
     return optional
 
 
+def _unusable_overlap(key: str) -> tuple[str, dict[str, Any]]:
+    kind, options = COMMON_FILTER_INPUTS[key]
+    return kind, {**options, "description": "Leave empty: +mendelian2 in BCFtools 1.24 fails when this is set"}
+
+
 def _add_plugin_general_options(
     command: list[str],
     inputs: dict[str, Any],
@@ -253,7 +258,15 @@ class BCFtoolsPluginTag2tagNode(AuditedPluginFixedVcfOutputNode):
             {
                 "conversion": ("STRING", {"default": "GP-to-GL", "options": list(cls.CONVERSIONS)}),
                 "replace": ("BOOLEAN", {"default": False}),
-                "threshold": ("FLOAT", {"default": 0.1, "min": 0.0, "max": 1.0}),
+                "threshold": (
+                    "FLOAT",
+                    {
+                        "default": 0.1,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "description": "For conversions to GT: calls with best probability below 1 - threshold go missing",
+                    },
+                ),
                 "skip_nalt": ("INT", {"default": 0, "min": 0}),
                 "defaults": ("STRING", {"default": ""}),
             }
@@ -280,8 +293,8 @@ class BCFtoolsPluginTag2tagNode(AuditedPluginFixedVcfOutputNode):
         validation = validate_number(threshold, "threshold", minimum=0, maximum=1)
         if validation is not True:
             return validation
-        if threshold != 0.1 and conversion != "GP-to-GT":
-            return "threshold applies only to GP-to-GT"
+        if threshold != 0.1 and not conversion.endswith("-to-GT"):
+            return "threshold applies only to the conversions to GT: GP-to-GT, GL-to-GT and PL-to-GT"
         skip_nalt = inputs.get("skip_nalt", 0)
         validation = validate_number(skip_nalt, "skip_nalt", minimum=0, integer=True)
         if validation is not True:
@@ -431,7 +444,7 @@ class BCFtoolsPluginSetgtNode(AuditedPluginFixedVcfOutputNode):
                     "STRING",
                     {"default": ".", "description": "./., ./x, ., a, b:EXPR, q, or r:FLOAT"},
                 ),
-                "new_gt": ("STRING", {"default": "0", "description": "., 0[p], c:GT, i, m[p], M[p], X[p], p, or u"}),
+                "new_gt": ("STRING", {"default": "0", "description": "., 0[p], c:GT, i, m[p], M[p], X, p, or u"}),
                 "include": ("STRING", {"default": ""}),
                 "exclude": ("STRING", {"default": ""}),
                 "seed": ("INT", {"default": 0}),
@@ -457,7 +470,7 @@ class BCFtoolsPluginSetgtNode(AuditedPluginFixedVcfOutputNode):
 
     @staticmethod
     def _valid_new(value: str) -> bool:
-        if value in {".", "0", "0p", "i", "m", "mp", "M", "Mp", "X", "Xp", "p", "u"}:
+        if value in {".", "0", "0p", "i", "m", "mp", "M", "Mp", "X", "p", "u"}:
             return True
         allele = r"(?:\d+|[mMX.])"
         return re.fullmatch(rf"c:{allele}(?:[/|]{allele})*", value) is not None
@@ -474,6 +487,8 @@ class BCFtoolsPluginSetgtNode(AuditedPluginFixedVcfOutputNode):
         if not cls._valid_target(target):
             return "target_gt is not a documented +setGT target code"
         new_gt = str(inputs.get("new_gt", "0"))
+        if new_gt == "Xp":
+            return "new_gt='Xp' is not phased in BCFtools 1.24, it gives the same genotypes as X: use X"
         if not cls._valid_new(new_gt):
             return "new_gt is not a documented +setGT replacement code"
         validation = validate_exclusive(inputs, "include", "exclude")
@@ -511,7 +526,11 @@ class BCFtoolsPluginFixploidyNode(AuditedPluginFixedVcfOutputNode):
 
     LEGACY_NODE_ID = "bcftools_plugin_fixploidy"
     DISPLAY_NAME = "BCFtools +fixploidy"
-    DESCRIPTION = "Fix genotype ploidy using a region map, sample sex, or one forced value"
+    DESCRIPTION = (
+        "Fix genotype ploidy using a region map, sample sex, or one forced value. Without ploidy_file or "
+        "force_ploidy it uses a built-in human GRCh37 map (X, Y, MT without chr) and takes samples not listed "
+        "in sex as female, whose Y genotypes become missing"
+    )
     SEARCH_ALIASES = ["BioNodulo builtin", "bcftools", "plugin", "fixploidy", "genotype ploidy"]
     RETURN_NAMES = ("fixploidy_vcf",)
     OUTPUT_FILENAME = "fixploidy.vcf.gz"
@@ -523,8 +542,17 @@ class BCFtoolsPluginFixploidyNode(AuditedPluginFixedVcfOutputNode):
         optional = _plugin_optional_inputs()
         optional.update(
             {
-                "ploidy_file": ("TSV", {"default": ""}),
-                "sex": ("TSV", {"default": ""}),
+                "ploidy_file": (
+                    "TSV",
+                    {
+                        "default": "",
+                        "description": "Lines of CHROM FROM TO SEX PLOIDY; empty uses the built-in human GRCh37 map",
+                    },
+                ),
+                "sex": (
+                    "TSV",
+                    {"default": "", "description": "Lines of NAME SEX; samples not listed are female (F)"},
+                ),
                 "default_ploidy": ("INT", {"default": 2, "min": 0}),
                 "force_ploidy": ("INT", {"default": None, "min": 0}),
                 "tags": ("STRING", {"default": "GT", "options": ["GT"]}),
@@ -599,17 +627,26 @@ class BCFtoolsPluginMendelianNode(AuditedPluginFixedVcfOutputNode):
                 "father": ("STRING", {"default": ""}),
                 "mother": ("STRING", {"default": ""}),
                 "num_x": ("STRING", {"default": "2X", "options": ["1X", "2X"]}),
-                "mode": ("STRING", {"default": "a", "description": "One or more VCF modes a,d,e,E,g,m,M"}),
+                "mode": (
+                    "STRING",
+                    {
+                        "default": "a",
+                        "description": (
+                            "One or more VCF modes a,d,e,E,g,m,M. Records without ALT, with more than 64 alleles "
+                            "or failing include/exclude are left out of the output"
+                        ),
+                    },
+                ),
                 "rules": ("STRING", {"default": "GRCh37", "options": ["GRCh37", "GRCh38"]}),
                 "rules_file": ("TSV", {"default": ""}),
                 "include": COMMON_FILTER_INPUTS["include"],
                 "exclude": COMMON_FILTER_INPUTS["exclude"],
                 "regions": COMMON_FILTER_INPUTS["regions"],
                 "regions_file": COMMON_FILTER_INPUTS["regions_file"],
-                "regions_overlap": COMMON_FILTER_INPUTS["regions_overlap"],
+                "regions_overlap": _unusable_overlap("regions_overlap"),
                 "targets": COMMON_FILTER_INPUTS["targets"],
                 "targets_file": COMMON_FILTER_INPUTS["targets_file"],
-                "targets_overlap": COMMON_FILTER_INPUTS["targets_overlap"],
+                "targets_overlap": _unusable_overlap("targets_overlap"),
                 "trio_file": ("TSV", {"default": "", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -627,6 +664,9 @@ class BCFtoolsPluginMendelianNode(AuditedPluginFixedVcfOutputNode):
         validation = require_path(inputs, "input_file")
         if validation is not True:
             return validation
+        for key in ("regions_overlap", "targets_overlap"):
+            if inputs.get(key) not in (None, ""):
+                return f"{key}='{inputs[key]}' makes +mendelian2 1.24 stop with its help text: leave {key} empty"
         ped = cls._ped(inputs)
         if inputs.get("ped") and inputs.get("trio_file"):
             return "ped and trio_file are mutually exclusive aliases"
@@ -659,10 +699,8 @@ class BCFtoolsPluginMendelianNode(AuditedPluginFixedVcfOutputNode):
         add_value(command, "--exclude", inputs.get("exclude"))
         add_value(command, "--regions", inputs.get("regions"))
         add_value(command, "--regions-file", inputs.get("regions_file"))
-        add_value(command, "--regions-overlap", inputs.get("regions_overlap"))
         add_value(command, "--targets", inputs.get("targets"))
         add_value(command, "--targets-file", inputs.get("targets_file"))
-        add_value(command, "--targets-overlap", inputs.get("targets_overlap"))
         add_fixed_vcf_output(command, cls, inputs)
         arguments = ["--mode", str(inputs.get("mode", "a"))]
         if cls._ped(inputs):

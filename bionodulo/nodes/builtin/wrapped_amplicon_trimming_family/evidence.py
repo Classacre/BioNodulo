@@ -27,7 +27,7 @@ class WrapperEvidence:
 
 @dataclass(frozen=True)
 class AssetEvidence:
-    """Pinned helper copied from the wrapper repository."""
+    """Helper from the wrapper repository; the hash is that of the copy shipped here, which may hold corrections."""
 
     wrapper_path: str
     sha256: str
@@ -100,8 +100,8 @@ NODE_EVIDENCE: dict[str, WrapperEvidence] = {
 
 
 ASSET_EVIDENCE = {
-    "aldex2.R": AssetEvidence("tools/aldex2/aldex2.R", "0d894c18a6b22005610ad2c93bd1c6201695dacabd05f5845b2f7b1ac29b8e12"),
-    "ancombc.R": AssetEvidence("tools/ancombc/ancombc.R", "7e6ae4427a3f31fda476222854623ed8d5049cf1519612d77944c809d6f90454"),
+    "aldex2.R": AssetEvidence("tools/aldex2/aldex2.R", "d49b41fcf543cea8c604ca9c8ee5b36f6196a939b16d3aaabe6626557da224fd"),
+    "ancombc.R": AssetEvidence("tools/ancombc/ancombc.R", "88c7f7930b881af3d74bc57f31715a189eec7d83190e2b21d94d1a84ecfd1872"),
     "print_x_contamination.py": AssetEvidence("tools/angsd/print_x_contamination.py", "82b8493b34496acfd9067d228fd8d4d0e48114fc1f1977ee393caa29da04d131"),
 }
 

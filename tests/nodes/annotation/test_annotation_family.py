@@ -14,6 +14,7 @@ from bionodulo.nodes.builtin.annotation_family import (
     VEPNode,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.paths import posix
 
 
@@ -228,6 +229,20 @@ def test_snpeff_captures_stdout_without_shell_redirection(tmp_path: Path) -> Non
     assert Path(str(inputs["vcf"])) == outputs[0].parent / "inputs" / "variants.vcf.gz"
     assert (prepared_root / "GRCh38.105" / "snpEff.config").is_file()
     assert all(token not in {">", "|", "&&"} for token in SnpEffNode.render_command(inputs))
+
+
+def test_snpeff_config_declares_the_codon_tables_and_the_mitochondrion(tmp_path: Path) -> None:
+    inputs = _snpeff_inputs(tmp_path)
+    outputs = SnpEffNode.PLAN_OUTPUTS(inputs, tmp_path / "runs")
+    SnpEffNode.PREPARE_EXECUTION(inputs, outputs)
+    config = (outputs[0].parent / "snpeff_data" / "snpEff.config").read_text(encoding="utf-8")
+
+    assert "codon.Vertebrate_Mitochondrial : TTT/F" in config
+    assert "TGA/W" in config
+    assert "GRCh38.105.MT.codonTable : Vertebrate_Mitochondrial" in config
+    assert "GRCh38.105.M.codonTable : Vertebrate_Mitochondrial" in config
+    assert config.startswith("data.dir = ")
+    assert "GRCh38.105.genome : GRCh38.105" in config
 
 
 def test_snpeff_requires_materialized_inputs_and_stages_a_separate_predictor(tmp_path: Path) -> None:
@@ -627,3 +642,17 @@ async def test_intersect_genes_fails_closed_on_bad_table_schema(tmp_path: Path) 
             database_format="tsv",
             output_dir=tmp_path,
         )
+
+
+@pytest.mark.parametrize(
+    ("node_id", "name", "words"),
+    [
+        ("interproscan", "iprlookup", "always on when goterms or pathways is on"),
+        ("vep", "symbol", "VCF output always has them"),
+        ("vep_annotate", "symbol", "VCF output always has them"),
+    ],
+)
+def test_a_switch_the_tool_overrides_says_so(node_id: str, name: str, words: str) -> None:
+    node_class = shared_builtin_registry().get(node_id)
+
+    assert words in node_class.INPUT_TYPES()["optional"][name][1].get("description", "")

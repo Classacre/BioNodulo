@@ -122,6 +122,36 @@ def test_bwa_validates_cached_bundle_and_emits_coordinate_bam_bai(tmp_path: Path
     ]
 
 
+def test_paired_mode_takes_one_read_file_on_each_side_as_a_path_or_a_list(tmp_path: Path) -> None:
+    """Input FASTQ hands its reads on as a list even for one file (finding cp6-574)."""
+    bwa = {
+        "ref_file": _bwa_bundle(tmp_path / "bwa").parent,
+        "reference_source_selector": "cached",
+        "input_type_selector": "paired",
+    }
+    mem2 = {
+        "ref_file": _bwa_mem2_bundle(tmp_path / "mem2").parent,
+        "reference_source_selector": "cached",
+        "ref_file_type": "bwa_mem2_index",
+        "fastq_input_selector": "paired",
+    }
+    for node, base in ((BWANode, bwa), (BWAMem2Node, mem2)):
+        listed = {**base, "fastq_input1": ["R1.fastq.gz"], "fastq_input2": ["R2.fastq.gz"]}
+        plain = {**base, "fastq_input1": "R1.fastq.gz", "fastq_input2": "R2.fastq.gz"}
+
+        assert node.VALIDATE_INPUTS(listed) is True
+        assert node.VALIDATE_INPUTS(plain) is True
+        assert node._reads(listed) == node._reads(plain) == ["R1.fastq.gz", "R2.fastq.gz"]
+
+        assert node.VALIDATE_INPUTS({**listed, "fastq_input1": ["R1.fastq.gz", "other_1.fastq.gz"]}) == (
+            "fastq_input1 holds 2 read files, and paired mode aligns one pair: "
+            "give one file on each side, or use paired_collection"
+        )
+        assert node.VALIDATE_INPUTS({**listed, "fastq_input2": []}).endswith(
+            ("requires exactly 2 input path(s)", "requires exactly 2 read input(s)")
+        )
+
+
 def test_bwa_accepts_a_native_prefix_without_a_copied_reference_fasta(tmp_path: Path) -> None:
     index_dir = tmp_path / "index"
     index_dir.mkdir()

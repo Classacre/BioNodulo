@@ -18,7 +18,7 @@ def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path:
     assert info["citation_dois"] == ["10.1038/ncomms11257"]
     assert info["citation_text"] == "Fast and sensitive taxonomic classification for metagenomics with Kaiju."
     assert info["input"]["required"]["input_type"][1]["options"] == ["single", "paired"]
-    assert info["input"]["required"]["reads"][0] == "FASTQ"
+    assert info["input"]["optional"]["reads"][0] == "FASTQ"
     assert info["input"]["required"]["reference_database"][0] == "DIRECTORY"
     assert info["input"]["optional"]["task"][1]["options"] == ["tax", "best_sequence"]
     assert info["input"]["optional"]["mode"][1]["default"] == "greedy"
@@ -77,7 +77,7 @@ def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path:
             "reference_database": "/db/kaiju/refseq",
             "task": "best_sequence",
             "protein": True,
-            "low_complexity": False,
+            "low_complexity": True,
             "mode": "mem",
             "threads": 4,
             "output": "/work/kaiju",
@@ -92,10 +92,11 @@ def test_kaiju_renders_galaxy_aligned_taxonomy_and_best_sequence_modes(tmp_path:
         "proteins.faa",
         "-z",
         "4",
-        "-p",
-        "-X",
+        "-x",
         "-a",
         "mem",
+        "-m",
+        "11",
     ]
 
     assert node_class.render_command(
@@ -222,7 +223,7 @@ def test_kaiju2krona_renders_krona_import_command_and_outputs(tmp_path: Path) ->
         "/work/kaiju2krona/kaiju_krona.tsv",
         "-u",
         "-l",
-        "superkingdom.phylum.genus",
+        "superkingdom,phylum,genus",
     ]
 
     assert node_class.render_command(
@@ -413,7 +414,7 @@ def test_bracken_est_abundance_renders_default_command_and_outputs(tmp_path: Pat
     ) == (
         "set -o pipefail && est_abundance.py -i 'sample kraken report.tsv' "
         "-k /db/bracken/database100mers.kmer_distrib -l S -t 10 "
-        "-o /work/est_abundance/report.tsv --out-report bracken.report"
+        "-o /work/est_abundance/report.tsv --out-report /work/est_abundance/kraken_report.tsv"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "est_abundance" / "report.tsv",
@@ -436,7 +437,7 @@ def test_bracken_est_abundance_renders_optional_outputs_and_validates(tmp_path: 
     ) == (
         "set -o pipefail && est_abundance.py -i kraken.report "
         "-k '/db/bracken/kmer distribution.txt' -l G -t 4 "
-        "-o /work/est_abundance/report.tsv --out-report bracken.report "
+        "-o /work/est_abundance/report.tsv --out-report /work/est_abundance/kraken_report.tsv "
         "| tee /work/est_abundance/logfile.txt"
     )
     assert node_class.PLAN_OUTPUTS({"out_report": True, "logfile_output": True}, tmp_path) == [
@@ -551,7 +552,6 @@ def test_magicblast_renders_paired_fastq_bam_and_unaligned_bam_command(tmp_path:
             "query_mate": "reads R2.fastq.gz",
             "db_opts_selector": "db",
             "database": "/indexes/phiX174/blastdb",
-            "gilist": "include.gi",
             "taxids": "10847,10848",
             "score": 5,
             "outfmt": "bam",
@@ -568,8 +568,8 @@ def test_magicblast_renders_paired_fastq_bam_and_unaligned_bam_command(tmp_path:
     ) == (
         "magicblast -num_threads ${GALAXY_SLOTS:-8} -query <(gunzip -c 'reads R1.fastq.gz') "
         "-paired -query_mate <(gunzip -c 'reads R2.fastq.gz') -infmt fastq -db /indexes/phiX174/blastdb "
-        "-word_size 18 -gapopen 0 -gapextend 0 -penalty -4 -max_intron_length 500000 -validate_seqs true "
-        "-limit_lookup true -max_db_word_count 30 -lookup_stride 0 -gilist include.gi --taxids 10847,10848 "
+        "-word_size 18 -gapopen 0 -gapextend 4 -penalty -4 -max_intron_length 500000 -validate_seqs true "
+        "-limit_lookup true -max_db_word_count 30 -lookup_stride 0 -taxids 10847,10848 "
         "-score 5 -splice true -reftype genome -out_unaligned out_unaligned -unaligned_fmt sam "
         "-md_tag -no_query_id_trim -out output.sam && "
         "samtools sort -n -@${GALAXY_SLOTS:-4} -O bam output.sam > /work/magicblast/output.bam && "
@@ -641,7 +641,7 @@ def test_bmtagger_renders_single_history_reference_command_outputs_and_validatio
         "set -eo pipefail; gunzip -c 'sample reads.fq.gz' > forward && gunzip -c 'host genome.fa.gz' > "
         "reference.fa && bmtool -d reference.fa -o reference.bitmask -w 10 && srprism mkindex -i reference.fa -o "
         "reference.srprism && makeblastdb -in reference.fa -dbtype nucl && bmtagger.sh -q 1 -1 forward "
-        "-b reference.bitmask -x reference.srprism -d reference -o host_ids && extract_fullseq host_ids -keep "
+        "-b reference.bitmask -x reference.srprism -d reference -o host_ids && extract_fullseq host_ids -remove "
         "-fastq -single forward | gzip -c > /work/bmtagger/out_single.fastq.gz"
     )
     assert node_class.PLAN_OUTPUTS({"sequence_type": "single", "reads_ext": "fastqsanger.gz"}, tmp_path) == [
@@ -678,7 +678,7 @@ def test_bmtagger_renders_paired_cached_reference_command_and_outputs(tmp_path: 
         "set -eo pipefail; ln -s reads_R1.fq forward && ln -s 'reads R2.fq' reverse && srprism mkindex -i "
         "/indexes/human/hg38.fa -o reference.srprism && bmtagger.sh -q 1 -1 forward -2 reverse -b "
         "/indexes/human/hg38.bitmask -x reference.srprism -d /indexes/human/hg38 -o host_ids && extract_fullseq "
-        "host_ids -keep -fastq -mate1 forward > /work/bmtagger/forward.fastq && extract_fullseq host_ids -keep "
+        "host_ids -remove -fastq -mate1 forward > /work/bmtagger/forward.fastq && extract_fullseq host_ids -remove "
         "-fastq -mate2 reverse > /work/bmtagger/reverse.fastq"
     )
     assert node_class.PLAN_OUTPUTS({"sequence_type": "paired", "reads_ext": "fastqsanger"}, tmp_path) == [
@@ -1127,7 +1127,8 @@ def test_recentrifuge_renders_kraken_csv_command_and_outputs(tmp_path: Path) -> 
         "mkdir -p input_dir && "
         "ln -s 'kraken sample.out' 'input_dir/Tumor sample_1.krk' && "
         "ln -s control.kraken input_dir/negative_control.krk && "
-        "rcf -n /db/ncbi_taxonomy -k input_dir -e CSV -o output --scoring KRAKEN "
+        "rcf -n /db/ncbi_taxonomy -k 'input_dir/Tumor sample_1.krk' -k input_dir/negative_control.krk "
+        "-e CSV -o /work/recentrifuge/output --scoring KRAKEN "
         "--summary ADD | tee /work/recentrifuge/logfile.txt"
     )
 
@@ -1159,7 +1160,8 @@ def test_recentrifuge_renders_centrifuge_tsv_command_and_suppressed_reports(tmp_
         "mkdir -p input_dir && "
         "ln -s centrifuge.out input_dir/centrifuge_out.out && "
         "ln -s 'centrifuge 2.out' 'input_dir/centrifuge 2_out.out' && "
-        "rcf -n /db/ncbi_taxonomy -f input_dir -e TSV -o output --nohtml "
+        "rcf -n /db/ncbi_taxonomy -f input_dir/centrifuge_out.out -f 'input_dir/centrifuge 2_out.out' "
+        "-e TSV -o /work/recentrifuge/output --nohtml "
         "--scoring LENGTH --summary ONLY --strain > /work/recentrifuge/logfile.txt"
     )
 
@@ -1186,7 +1188,6 @@ def test_recentrifuge_renders_generic_full_command_with_advanced_options(tmp_pat
             "mintaxa": 3,
             "exclude_taxa_name": "9606,10090",
             "include_taxa_name": "2,2157",
-            "avoidcross": True,
             "ctrlminscore": 7,
             "ctrlmintaxa": 4,
             "summary": "AVOID",
@@ -1198,10 +1199,10 @@ def test_recentrifuge_renders_generic_full_command_with_advanced_options(tmp_pat
     ) == (
         "mkdir -p input_dir && "
         "ln -s 'generic calls.tsv' 'input_dir/generic sample_tsv' && "
-        "rcf -n '/db/ncbi taxonomy' -g input_dir "
-        "--format TYP:csv,TID:1,LEN:3,SCO:6,UNC:0 -e FULL -o output "
+        "rcf -n '/db/ncbi taxonomy' -g 'input_dir/generic sample_tsv' "
+        "--format TYP:csv,TID:1,LEN:3,SCO:6,UNC:0 -e FULL -o /work/recentrifuge/output "
         "--controls 2 --scoring NORMA --minscore 5 --mintaxa 3 "
-        "--exclude 9606,10090 --include 2,2157 --avoidcross "
+        "--exclude 9606 --exclude 10090 --include 2 --include 2157 "
         "--ctrlminscore 7 --ctrlmintaxa 4 --summary AVOID --takeoutroot "
         "--nokollapse --sequential | tee /work/recentrifuge/logfile.txt"
     )
@@ -1534,15 +1535,22 @@ def test_gtdbtk_classify_wf_renders_classification_command_and_outputs(tmp_path:
         "G2.fna.gz",
         "/work/gtdbtk/input_dir/G2.fna.gz",
         "&&",
+        "printf",
+        "%s\\t%s\\n",
+        "/work/gtdbtk/input_dir/G1.fna.gz",
+        "G1",
+        "/work/gtdbtk/input_dir/G2.fna.gz",
+        "G2",
+        ">",
+        "/work/gtdbtk/batchfile.tsv",
+        "&&",
         "export",
         "GTDBTK_DATA_PATH=/db/gtdbtk",
         "&&",
         "gtdbtk",
         "classify_wf",
-        "--genome_dir",
-        "/work/gtdbtk/input_dir",
-        "--extension",
-        "fna.gz",
+        "--batchfile",
+        "/work/gtdbtk/batchfile.tsv",
         "--out_dir",
         "/work/gtdbtk/output_dir",
         "--cpus",
@@ -1553,7 +1561,6 @@ def test_gtdbtk_classify_wf_renders_classification_command_and_outputs(tmp_path:
         "--min_af",
         "0.7",
         "--full_tree",
-        "--skip_ani_screen",
         "&&",
         "cat",
         "/work/gtdbtk/output_dir/gtdbtk.warnings.log",
@@ -1569,3 +1576,22 @@ def test_gtdbtk_classify_wf_renders_classification_command_and_outputs(tmp_path:
         tmp_path / "gtdbtk_classify_wf" / "output_dir",
         tmp_path / "gtdbtk_classify_wf" / "process.log",
     ]
+
+
+def test_gtdbtk_classify_wf_does_not_ask_for_folders_the_ani_screen_skips(tmp_path: Path) -> None:
+    node_class = _node_class("gtdbtk_classify_wf")
+    planned = node_class.PLAN_OUTPUTS({"output_process_log": True}, tmp_path)
+
+    required = node_class.REQUIRED_OUTPUT_PATHS({"output_process_log": True}, planned)
+
+    assert [path.name for path in required] == ["classify", "output_dir", "process.log"]
+
+
+def test_recentrifuge_scores_take_fractions_and_have_no_default() -> None:
+    optional = _node_class("recentrifuge").INPUT_TYPES()["optional"]
+
+    for name in ("minscore_value", "ctrlminscore"):
+        assert optional[name][0] == "FLOAT"
+        assert "default" not in optional[name][1]
+    for name in ("mintaxa", "ctrlmintaxa"):
+        assert "default" not in optional[name][1]

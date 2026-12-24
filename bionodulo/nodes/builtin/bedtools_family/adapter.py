@@ -184,6 +184,10 @@ class BEDToolsCommandNode(CommandNode):
             return "reciprocal and either-fraction overlap modes are mutually exclusive"
         if inputs.get("reciprocal") and inputs.get(b_key) not in (None, ""):
             return f"Input '{b_key}' cannot be combined with reciprocal overlap"
+        if inputs.get("either_fraction") and inputs.get("split"):
+            return "either_fraction cannot be combined with split: with split BEDTools requires both fractions"
+        if inputs.get("either_fraction") and inputs.get(b_key) in (None, ""):
+            return f"Input '{b_key}' is required when either-fraction overlap is enabled; without it every overlap passes"
         return True
 
     @classmethod

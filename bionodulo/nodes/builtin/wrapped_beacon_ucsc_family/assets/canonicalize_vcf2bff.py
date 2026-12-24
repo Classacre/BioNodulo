@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove host-specific vcf2bff metadata and emit deterministic NDJSON."""
+"""Remove host-specific vcf2bff metadata and write the records as a deterministic JSON array."""
 
 from __future__ import annotations
 
@@ -38,12 +38,17 @@ def canonicalize(record: dict[str, Any]) -> dict[str, Any]:
 def main() -> int:
     source, destination = map(Path, sys.argv[1:3])
     with _open_input(source) as input_handle, destination.open("w", encoding="utf-8", newline="\n") as output_handle:
+        # vcf2bff.pl writes "[", one record per line followed by a comma, and "]".
+        separator = "[\n"
         for line in input_handle:
-            if not line.strip():
+            text = line.strip().rstrip(",")
+            if text in ("", "[", "]"):
                 continue
-            record = canonicalize(json.loads(line))
+            record = canonicalize(json.loads(text))
+            output_handle.write(separator)
             output_handle.write(json.dumps(record, sort_keys=True, separators=(",", ":")))
-            output_handle.write("\n")
+            separator = ",\n"
+        output_handle.write("[]\n" if separator == "[\n" else "\n]\n")
     return 0
 
 

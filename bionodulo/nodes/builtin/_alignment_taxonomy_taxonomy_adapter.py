@@ -2,10 +2,45 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import os
+
 from bionodulo.core.paths import helper_command, helper_script, label_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._alignment_taxonomy_contracts import ToolsIUCCommandContract
 from bionodulo.nodes.command_node import NodeConfigError
+
+# What the Galaxy wrapper's tabpad.py does, which no package installs: give every line of a
+# CAT table as many columns as the widest one. Of the "#" lines above the data only the last,
+# the column header, is padded. Run as "-i IN -o OUT", or with .txt files, each written
+# beside itself as .tsv.
+_CAT_TABPAD_CODE = """
+import sys
+
+def pad(source, target):
+    with open(source) as handle:
+        lines = handle.read().splitlines()
+    width = max((len(line.split(chr(9))) for line in lines), default=0)
+    padded = lambda line: line + chr(9) * (width - len(line.split(chr(9))))
+    comments = []
+    with open(target, "w") as out:
+        for line in lines:
+            if line.lstrip().startswith("#"):
+                comments.append(line)
+                continue
+            if comments:
+                for comment in comments[:-1]:
+                    print(comment, file=out)
+                print(padded(comments[-1]), file=out)
+                comments = []
+            print(padded(line), file=out)
+
+args = sys.argv[1:]
+if args[0] == "-i":
+    pad(args[1], args[3])
+else:
+    for name in args:
+        pad(name, (name[:-4] if name.endswith(".txt") else name) + ".tsv")
+""".strip()
 
 class _BlastxmlToGappedGff3Contract(ToolsIUCCommandContract):
     """Convert BLAST XML alignments into gapped GFF3 features."""
@@ -145,7 +180,7 @@ class _CatBaseContract(ToolsIUCCommandContract):
         "taxonomic classification",
         "metagenomics",
     ]
-    REQUIRED_EXECUTABLES = ["CAT", "tabpad.py"]
+    REQUIRED_EXECUTABLES = ["CAT", "python"]
     DOCUMENTATION_URL = CAT_CITATION_URL
     CITATION_DOIS = CAT_CITATION_DOIS
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CAT_CITATION_DOIS]
@@ -169,8 +204,15 @@ class _CatBaseContract(ToolsIUCCommandContract):
         )
 
     @classmethod
+    def _tabpad_program(cls, inputs: dict[str, Any]) -> list[str]:
+        """The built-in padding, or the copy of tabpad.py a person named."""
+        path = cls._tabpad_path(inputs)
+        # -I keeps the step's folder off the module path: a workflow can write files there.
+        return ["python", "-I", "-c", _CAT_TABPAD_CODE] if path == "tabpad.py" else [path]
+
+    @classmethod
     def _tabpad_command(cls, inputs: dict[str, Any], input_txt: str) -> list[str]:
-        return [cls._tabpad_path(inputs), "-i", input_txt, "-o", cls._output_path(inputs)]
+        return [*cls._tabpad_program(inputs), "-i", input_txt, "-o", cls._output_path(inputs)]
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -185,7 +227,8 @@ class _CatBaseContract(ToolsIUCCommandContract):
             {
                 "default": "tabpad.py",
                 "advanced": True,
-                "description": "Path to the Galaxy CAT tabpad.py helper script",
+                "description": "Your own copy of the Galaxy CAT tabpad.py (absolute path); "
+                "left as tabpad.py, the node pads the tables itself",
             },
         )
 
@@ -252,9 +295,18 @@ class _CatClassifyBaseContract(_CatBaseContract):
         return str(inputs.get("use_previous", "no") or "no")
 
     @classmethod
+    def _history_folder(cls, inputs: dict[str, Any]) -> str:
+        """The folder named by hand, else the one CAT prepare wrote cat_db.txt into."""
+        folder = str(inputs.get("cat_db_extra_files_path", "") or "").strip()
+        if folder:
+            return folder
+        marker = str(inputs.get("cat_db", "") or "").strip()
+        return (os.path.dirname(marker) or ".") if marker else ""
+
+    @classmethod
     def _database_paths(cls, inputs: dict[str, Any]) -> tuple[str, str]:
         if cls._db_src(inputs) == "history":
-            catdb = str(inputs.get("cat_db_extra_files_path", "") or "")
+            catdb = cls._history_folder(inputs)
             return f"{catdb}/CAT_database", f"{catdb}/taxonomy"
         return str(inputs.get("database_folder", "") or ""), str(inputs.get("taxonomy_folder", "") or "")
 
@@ -348,7 +400,7 @@ class _CatClassifyBaseContract(_CatBaseContract):
     def _tabpad_to_output(cls, inputs: dict[str, Any], input_file: str, output_filename: str) -> str:
         return _shell_join(
             [
-                cls._tabpad_path(inputs),
+                *cls._tabpad_program(inputs),
                 "-i",
                 input_file,
                 "-o",
@@ -370,7 +422,7 @@ class _CatClassifyBaseContract(_CatBaseContract):
 
     @classmethod
     def _tabpad_classification_command(cls, inputs: dict[str, Any]) -> str:
-        return _shell_join([cls._tabpad_path(inputs), "cat_output.ORF2LCA.txt", cls.CLASSIFICATION_TXT])
+        return _shell_join([*cls._tabpad_program(inputs), "cat_output.ORF2LCA.txt", cls.CLASSIFICATION_TXT])
 
     @classmethod
     def _summarise_command(cls, inputs: dict[str, Any], summary_input: str) -> str:
@@ -504,8 +556,8 @@ class _CatClassifyBaseContract(_CatBaseContract):
         if choice is not True:
             return choice
         if db_src == "history":
-            if not str(inputs.get("cat_db_extra_files_path", "")).strip():
-                return "cat_db_extra_files_path is required when db_src is history"
+            if not cls._history_folder(inputs):
+                return "cat_db_extra_files_path is required when db_src is history and no cat_db is connected"
         else:
             if not str(inputs.get("database_folder", "")).strip():
                 return "database_folder is required"
@@ -528,6 +580,9 @@ class _CatClassifyBaseContract(_CatBaseContract):
         ):
             if validation is not True:
                 return validation
+        fraction = float(cls._fraction_value(inputs))
+        if round(fraction * 100) / 100 != fraction:
+            return f"fraction {fraction} has more than two decimals; CAT takes 0, 0.01, 0.02 and so on up to 0.99"
 
         set_diamond_opts = cls._set_diamond_opts(inputs)
         choice = cls._validate_choice(set_diamond_opts, "set_diamond_opts", cls.DIAMOND_OPTIONS)
@@ -541,6 +596,11 @@ class _CatClassifyBaseContract(_CatBaseContract):
             ):
                 if validation is not True:
                     return validation
+            top = int(inputs.get("top", 50))
+            cutoff = int(cls._range_value(inputs))
+            # CAT compares the two only when it runs DIAMOND itself.
+            if use_previous != "yes" and top <= cutoff:
+                return f"top ({top}) must be higher than range ({cutoff}), or CAT stops"
 
         choice = cls._validate_choice(cls._add_names(inputs), "add_names", cls.ADD_NAMES_OPTIONS)
         if choice is not True:
@@ -557,10 +617,21 @@ class _CatClassifyBaseContract(_CatBaseContract):
     def _common_optional_inputs(cls) -> dict[str, Any]:
         return {
             "db_src": ("STRING", {"default": "cached", "options": cls.DB_SRC_OPTIONS}),
-            "cat_db": ("TXT", {"default": "", "description": "CAT prepare history dataset marker"}),
+            "cat_db": (
+                "TXT",
+                {
+                    "default": "",
+                    "description": "cat_db from CAT prepare, used when db_src is history; its folder must hold "
+                    "CAT_database and taxonomy (the default folder names)",
+                },
+            ),
             "cat_db_extra_files_path": (
                 "DIRECTORY",
-                {"default": "", "description": "Extra files path from a CAT prepare history dataset"},
+                {
+                    "default": "",
+                    "description": "Used when db_src is history: folder that holds CAT_database and taxonomy; "
+                    "leave empty to use the folder of cat_db",
+                },
             ),
             "use_previous": ("STRING", {"default": "no", "options": cls.USE_PREVIOUS_OPTIONS}),
             "proteins_fasta": (
@@ -584,14 +655,48 @@ class _CatClassifyBaseContract(_CatBaseContract):
                     "description": "Bit-score support fraction",
                 },
             ),
-            "set_diamond_opts": ("STRING", {"default": "no", "options": cls.DIAMOND_OPTIONS}),
+            "set_diamond_opts": (
+                "STRING",
+                {
+                    "default": "no",
+                    "options": cls.DIAMOND_OPTIONS,
+                    "description": "Set to yes to use sensitive, block_size, index_chunks and top",
+                },
+            ),
             "sensitive": (
                 "BOOLEAN",
-                {"default": False, "description": "Run DIAMOND in sensitive mode"},
+                {
+                    "default": False,
+                    "description": "Run DIAMOND in sensitive mode; used only when set_diamond_opts is yes",
+                },
             ),
-            "block_size": ("FLOAT", {"default": 2.0, "min": 1, "max": 10}),
-            "index_chunks": ("INT", {"default": 4, "min": 1, "max": 10}),
-            "top": ("INT", {"default": 50, "min": 1, "max": 50}),
+            "block_size": (
+                "FLOAT",
+                {
+                    "default": 2.0,
+                    "min": 1,
+                    "max": 10,
+                    "description": "DIAMOND block size; used only when set_diamond_opts is yes",
+                },
+            ),
+            "index_chunks": (
+                "INT",
+                {
+                    "default": 4,
+                    "min": 1,
+                    "max": 10,
+                    "description": "DIAMOND index chunks; used only when set_diamond_opts is yes",
+                },
+            ),
+            "top": (
+                "INT",
+                {
+                    "default": 50,
+                    "min": 1,
+                    "max": 50,
+                    "description": "DIAMOND top, higher than range; used only when set_diamond_opts is yes",
+                },
+            ),
             "add_names": ("STRING", {"default": "no", "options": cls.ADD_NAMES_OPTIONS}),
             "only_official": (
                 "BOOLEAN",
@@ -779,6 +884,8 @@ class _CatContigsContract(_CatClassifyBaseContract):
         return {
             "required": {
                 "contigs_fasta": ("FASTA", {"description": "Contigs fasta file"}),
+            },
+            "optional": {
                 "database_folder": (
                     "DIRECTORY",
                     {"description": "CAT database folder for cached database mode"},
@@ -787,8 +894,6 @@ class _CatContigsContract(_CatClassifyBaseContract):
                     "DIRECTORY",
                     {"description": "CAT taxonomy folder for cached database mode"},
                 ),
-            },
-            "optional": {
                 **cls._common_optional_inputs(),
             },
             "hidden": {"output": ("STRING", {})},
@@ -909,7 +1014,7 @@ class _CatBinsContract(_CatClassifyBaseContract):
     def _tabpad_classification_command(cls, inputs: dict[str, Any]) -> str:
         if len(cls._mag_files(inputs)) <= 1:
             return super()._tabpad_classification_command(inputs)
-        return f"{shlex.quote(cls._tabpad_path(inputs))} *.ORF2LCA.txt *.bin2classification.txt"
+        return f"{_shell_join(cls._tabpad_program(inputs))} *.ORF2LCA.txt *.bin2classification.txt"
 
     @classmethod
     def _summarise_command(cls, inputs: dict[str, Any], summary_input: str) -> str:
@@ -929,6 +1034,8 @@ class _CatBinsContract(_CatClassifyBaseContract):
                     "FASTA",
                     {"multiple": True, "min_items": 1, "description": "Metagenome-assembled genome FASTA files"},
                 ),
+            },
+            "optional": {
                 "database_folder": (
                     "DIRECTORY",
                     {"description": "CAT database folder for cached database mode"},
@@ -937,8 +1044,6 @@ class _CatBinsContract(_CatClassifyBaseContract):
                     "DIRECTORY",
                     {"description": "CAT taxonomy folder for cached database mode"},
                 ),
-            },
-            "optional": {
                 "element_identifiers": (
                     "STRING_LIST",
                     {
@@ -1073,7 +1178,7 @@ class _CatSummariseContract(_CatBaseContract):
                     "FASTA",
                     {
                         "default": "",
-                        "description": "Contigs FASTA used for CAT contigs summaries; optional for BAT bin summaries",
+                        "description": "Required for CAT contig classifications; leave empty for BAT bin classifications",
                     },
                 ),
                 "tabpad_path": cls._tabpad_input(),
@@ -1266,6 +1371,12 @@ class _CawlignContract(ToolsIUCCommandContract):
             if cls._scoring_matrix(inputs) not in matrix_options:
                 return f"scoring_matrix must be one of for {datatype}: {', '.join(matrix_options)}"
 
+        if datatype == "protein" and reference_source == "builtin":
+            return (
+                f"datatype protein cannot use the built-in reference {cls._reference_value(inputs)}, "
+                "a nucleotide sequence; set reference_source to history and give a protein reference"
+            )
+
         for key, options in (
             ("local_alignment", cls.LOCAL_ALIGNMENT_OPTIONS),
             ("format", cls.FORMAT_OPTIONS),
@@ -1274,6 +1385,9 @@ class _CawlignContract(ToolsIUCCommandContract):
             choice = cls._choice_validation(str(inputs.get(key, options[0]) or options[0]), key, options)
             if choice is not True:
                 return choice
+        reverse_complement = str(inputs.get("reverse_complement", "none") or "none")
+        if datatype == "protein" and reverse_complement != "none":
+            return f"reverse_complement {reverse_complement} does not work with datatype protein; set it to none"
         return True
 
     @classmethod
@@ -1286,7 +1400,11 @@ class _CawlignContract(ToolsIUCCommandContract):
                 "reference_source": ("STRING", {"default": "builtin", "options": cls.REFERENCE_SOURCE_OPTIONS}),
                 "reference_builtin": (
                     "STRING",
-                    {"default": "HXB2_pol", "options": cls.REFERENCE_OPTIONS},
+                    {
+                        "default": "HXB2_pol",
+                        "options": cls.REFERENCE_OPTIONS,
+                        "description": "Built-in nucleotide reference; not for datatype protein",
+                    },
                 ),
                 "reference_history": (
                     "FASTA",
@@ -1309,7 +1427,11 @@ class _CawlignContract(ToolsIUCCommandContract):
                 "format": ("STRING", {"default": "refmap", "options": cls.FORMAT_OPTIONS}),
                 "reverse_complement": (
                     "STRING",
-                    {"default": "none", "options": cls.REVERSE_COMPLEMENT_OPTIONS},
+                    {
+                        "default": "none",
+                        "options": cls.REVERSE_COMPLEMENT_OPTIONS,
+                        "description": "Must stay none for datatype protein",
+                    },
                 ),
                 "affine_gap": (
                     "BOOLEAN",

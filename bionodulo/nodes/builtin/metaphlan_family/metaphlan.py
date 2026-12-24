@@ -57,7 +57,10 @@ class MetaPhlAnNode(MetagenomicsCommandNode):
     INPUT_TYPES_ALLOWED = ("fastq", "fasta")
     ANALYSIS_TYPES = ("rel_ab", "rel_ab_w_read_stats", "clade_profiles", "marker_ab_table", "marker_pres_table")
     TAXONOMIC_LEVELS = ("a", "k", "p", "c", "o", "f", "g", "s", "t")
-    STATS = ("avg_g", "avg_l", "tavg_g", "tavg_l", "wavg_g", "wavg_l", "med", "npos_lr", "nreads_lr")
+    # npos_lr and nreads_lr are accepted by the parser but nothing computes
+    # them: every clade keeps coverage 0 and the profile holds only
+    # UNCLASSIFIED, so they are not offered.
+    STATS = ("avg_g", "avg_l", "tavg_g", "tavg_l", "wavg_g", "wavg_l", "med")
     EXIT_SEMANTICS = (
         "Argument, input, mapping, and database failures call the upstream error helper and exit nonzero; "
         "BioNodulo also requires the profile and mapping outputs."
@@ -115,11 +118,13 @@ class MetaPhlAnNode(MetagenomicsCommandNode):
             ("input_type", inputs.get("input_type", "fastq"), cls.INPUT_TYPES_ALLOWED),
             ("analysis_type", inputs.get("analysis_type", "rel_ab"), cls.ANALYSIS_TYPES),
             ("taxonomic_level", inputs.get("taxonomic_level", "a"), cls.TAXONOMIC_LEVELS),
-            ("stat", inputs.get("stat", "tavg_g"), cls.STATS),
         ):
             validation = validate_choice(value, key, choices)
             if validation is not True:
                 return validation
+        stat = str(inputs.get("stat", "tavg_g"))
+        if stat not in cls.STATS:
+            return f"Input 'stat' {stat} is not a statistic MetaPhlAn computes; use one of: " + ", ".join(cls.STATS)
         for key, default, minimum in (("threads", 4, 1), ("read_min_len", 70, 1)):
             validation = validate_int(inputs.get(key, default), key, minimum=minimum)
             if validation is not True:

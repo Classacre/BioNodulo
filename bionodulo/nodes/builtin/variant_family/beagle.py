@@ -48,8 +48,19 @@ class BeagleNode(CommandNode):
 
     @classmethod
     def _ref_path(cls, inputs: dict[str, Any], out: str) -> str:
-        ref_ext = str(inputs.get("ref_ext", Path(str(inputs.get("ref", "ref.vcf"))).suffix.lstrip(".") or "vcf"))
-        return f"{out}/ref.{ref_ext}"
+        # Beagle reads a panel ending .bref3 as bref3 and one ending .gz as compressed VCF, so the
+        # link keeps what the file name says; ref_ext settles the names that do not say it.
+        name = Path(str(inputs.get("ref", ""))).name.lower()
+        chosen = str(inputs.get("ref_ext") or "vcf")
+        if name.endswith(".bref3"):
+            ext = "bref3"
+        elif name.endswith((".gz", ".bgz")):
+            ext = "vcf.gz"
+        elif name.endswith(".vcf") and chosen != "bref3":
+            ext = "vcf"
+        else:
+            ext = "vcf.gz" if chosen == "vcf_bgzip" else chosen
+        return f"{out}/ref.{ext}"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -120,12 +131,12 @@ class BeagleNode(CommandNode):
             "optional": {
                 "gt_ext": ("STRING", {"default": "vcf", "options": ["vcf", "vcf_bgzip"], "advanced": True}),
                 "ref": ("VCF", {"default": "", "description": "Optional phased reference panel in VCF or bref3 format"}),
-                "ref_ext": ("STRING", {"default": "vcf", "options": ["vcf", "vcf_bgzip", "bref3"], "advanced": True}),
+                "ref_ext": ("STRING", {"default": "vcf", "options": ["vcf", "vcf_bgzip", "bref3"], "description": "Format of the reference panel, for a file name that does not end in .vcf, .vcf.gz or .bref3", "advanced": True}),
                 "map": ("TXT", {"default": "", "description": "Optional PLINK genetic map in cM units"}),
                 "chrom": ("STRING", {"default": "", "description": "Optional chromosome interval such as 22:100-"}),
                 "excludesamples": ("TXT", {"default": "", "description": "Samples to exclude from analysis"}),
                 "excludemarkers": ("TXT", {"default": "", "description": "Markers to exclude from analysis"}),
-                "ne": ("INT", {"default": 1000000, "min": 0, "description": "Effective population size"}),
+                "ne": ("INT", {"default": 1000000, "min": 0, "description": "Effective population size. The value here is 1000000; Beagle's own default is 100000."}),
                 "window": ("FLOAT", {"default": 40.0, "min": 0, "description": "Window length in cM"}),
                 "overlap": ("FLOAT", {"default": 2.0, "min": 0, "description": "Window overlap in cM"}),
                 "err": ("FLOAT", {"default": "", "min": 0, "max": 1, "description": "Allele mismatch probability"}),

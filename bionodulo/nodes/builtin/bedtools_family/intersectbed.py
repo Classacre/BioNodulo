@@ -18,6 +18,7 @@ class BEDToolsIntersectBedNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("intersect.out",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/intersect.html"
     UPSTREAM_SOURCE = "src/intersectFile/intersectFile.cpp"
+    CACHE_VERSION = "2.31.1-eitherfraction"
     REQUIRED_PATH_INPUTS = ("inputA",)
     REQUIRED_PATH_LIST_INPUTS = ("inputB",)
     REPORTS = ("default", "wa", "wb", "wo", "wao", "loj", "u", "v", "c", "C")

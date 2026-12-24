@@ -14,5 +14,4 @@ class MetaBAT2Node(_NodeContract):
         "bin.unbinned.fa": "unbinned",
         "process_log.txt": "process_log",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "MetaBAT2Node"

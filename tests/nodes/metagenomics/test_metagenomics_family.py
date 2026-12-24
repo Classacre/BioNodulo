@@ -381,11 +381,11 @@ def test_humann_argv_requires_upstream_taxonomy_and_both_reference_databases() -
         "1",
         "--taxonomic-profile",
         "profile.tsv",
-        # With a profile supplied HUMAnN never runs MetaPhlAn, but it still
-        # version-checks it by reading the LAST line of `metaphlan --version` --
-        # and MetaPhlAn 4.2 prints a database line after the version, so the
-        # parse raises and the run aborts. --bypass-prescreen skips that check
-        # without changing which profile drives the custom database.
+        # Against the tool's intent, and only until the humann environment pins
+        # a MetaPhlAn whose `--version` last line HUMAnN can parse: without the
+        # flag every run aborts at startup. The flag makes the required profile
+        # and --prescreen-threshold inert (N1096); the node's own comment says
+        # what has to happen before it goes.
         "--bypass-prescreen",
         "--nucleotide-database",
         "/db/chocophlan",
@@ -619,7 +619,7 @@ def test_maxbin_exposes_documented_prefix_artifacts_and_list_inputs(tmp_path: Pa
         "maxbin.marker",
         "maxbin.noclass",
         "maxbin.tooshort",
-        "maxbin.marker_of_each_gene.tar.gz",
+        "maxbin.marker_of_each_bin.tar.gz",
     ]
 
 

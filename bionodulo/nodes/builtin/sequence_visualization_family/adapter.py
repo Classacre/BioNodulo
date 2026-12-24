@@ -165,6 +165,8 @@ class _BarrnapContract(_MappedOutputContract):
             validation = cls._validate_float_range(inputs, key, default)
             if validation is not True:
                 return validation
+            if float(inputs.get(key, default)) == 0:
+                return f"{key} must be greater than 0 and at most 1; barrnap stops at 0"
         validation = cls._validate_float(inputs, "evalue", "1e-06")
         if validation is not True:
             return validation
@@ -191,7 +193,7 @@ class _BarrnapContract(_MappedOutputContract):
                         "default": 0.5,
                         "min": 0,
                         "max": 1,
-                        "description": "Proportional length threshold below which predictions are rejected",
+                        "description": "Proportional length threshold below which predictions are rejected; greater than 0",
                     },
                 ),
                 "lencutoff": (
@@ -200,7 +202,7 @@ class _BarrnapContract(_MappedOutputContract):
                         "default": 0.8,
                         "min": 0,
                         "max": 1,
-                        "description": "Proportional length threshold below which predictions are tagged as pseudo",
+                        "description": "Proportional length threshold below which predictions are tagged as pseudo; greater than 0",
                     },
                 ),
                 "evalue": ("FLOAT", {"default": 1e-6, "min": 0, "description": "Similarity e-value cutoff"}),
@@ -607,12 +609,14 @@ class _Chopin2Contract(_MappedOutputContract):
                     str(inputs.get("accuracy_uncertainty_perc", 5.0)),
                 ]
             )
-        threads = cls._threads(inputs)
-        cmd.extend(["--dump", "--cleanup", "--nproc", threads, "--verbose"])
-        command = _shell_join(cmd).replace(tab_token, "$'\\t'").replace(shlex.quote(threads), threads)
+        # chopin2 refuses more processes than the machine has cores.
+        processes = "$((threads < cores ? threads : cores))"
+        cmd.extend(["--dump", "--cleanup", "--nproc", processes, "--verbose"])
+        command = _shell_join(cmd).replace(tab_token, "$'\\t'").replace(shlex.quote(processes), processes)
         return (
             f"{_shell_join(['mkdir', '-p', out])} && cd {shlex.quote(out)} && "
-            f"{_shell_join(['ln', '-s', str(inputs.get('dataset', '')), dataset_identifier])} && {command}"
+            f"{_shell_join(['ln', '-s', str(inputs.get('dataset', '')), dataset_identifier])} && "
+            f"threads={cls._threads(inputs)} && cores=$(getconf _NPROCESSORS_ONLN) && {command}"
         )
 
     @classmethod
@@ -724,7 +728,10 @@ class _CiteSeqCountContract(_MappedOutputContract):
     ]
     ENVIRONMENT = {"type": "pixi", "name": "cite-seq-count"}
     CATEGORY = "single_cell"
-    DESCRIPTION = "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads."
+    DESCRIPTION = (
+        "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads. "
+        "The outputs named 'filtered' count UMIs and the others count reads, for the same cells."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "CITE-seq-Count",
@@ -738,7 +745,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "UMI and read counts",
         "raw FASTQ CITE-seq",
     ]
-    RETURN_TYPES = ("YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV")
+    RETURN_TYPES = ("YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV", "CSV")
     RETURN_NAMES = (
         "report",
         "output_features",
@@ -748,6 +755,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "output_barcodes_filtered",
         "output_matrix_filtered",
         "dense_output_matrix",
+        "unmapped_tags",
     )
     REQUIRED_EXECUTABLES = ["CITE-seq-Count", "gunzip"]
     DOCUMENTATION_URL = "https://hoohm.github.io/CITE-seq-Count/"
@@ -755,6 +763,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{CITE_SEQ_COUNT_CITATION_DOI}"]
     CITATION_TEXT = CITE_SEQ_COUNT_CITATION_TEXT
     VERSION = "1.4.4+galaxy0"
+    CACHE_VERSION = "1.4.4-unmapped"
     SHELL = True
 
     INPUT_TYPES_OPTIONS = ["repeat", "list_paired"]
@@ -768,6 +777,18 @@ class _CiteSeqCountContract(_MappedOutputContract):
         ("Results/umi_count/barcodes.tsv", "umi_count_barcodes.tsv"),
         ("Results/umi_count/matrix.mtx", "umi_count_matrix.mtx"),
     ]
+
+    OUTPUT_NAME_BY_BASENAME = {
+        "run_report.yaml": "report",
+        "read_count_features.tsv": "output_features",
+        "read_count_barcodes.tsv": "output_barcodes",
+        "read_count_matrix.mtx": "output_matrix",
+        "umi_count_features.tsv": "output_features_filtered",
+        "umi_count_barcodes.tsv": "output_barcodes_filtered",
+        "umi_count_matrix.mtx": "output_matrix_filtered",
+        "dense_umis.tsv": "dense_output_matrix",
+        "unmapped.csv": "unmapped_tags",
+    }
 
     @staticmethod
     def _bool_flag(value: Any) -> bool:
@@ -884,6 +905,8 @@ class _CiteSeqCountContract(_MappedOutputContract):
         commands.extend(_shell_join(["mv", source, target]) for source, target in cls.OUTPUT_MOVES)
         if cls._bool_flag(inputs.get("dense", False)):
             commands.append(_shell_join(["mv", "Results/dense_umis.tsv", "dense_umis.tsv"]))
+        if cls._bool_flag(inputs.get("unknown_tags_output", False)):
+            commands.append(_shell_join(["mv", "Results/unmapped.csv", "unmapped.csv"]))
         return " && ".join(commands)
 
     @classmethod
@@ -893,6 +916,8 @@ class _CiteSeqCountContract(_MappedOutputContract):
         outputs = [out / target for _, target in cls.OUTPUT_MOVES]
         if cls._bool_flag(inputs.get("dense", False)):
             outputs.append(out / "dense_umis.tsv")
+        if cls._bool_flag(inputs.get("unknown_tags_output", False)):
+            outputs.append(out / "unmapped.csv")
         return outputs
 
     @classmethod
@@ -972,15 +997,19 @@ class _CiteSeqCountContract(_MappedOutputContract):
             "optional": {
                 "input1": (
                     "FASTQ",
-                    {"default": [], "is_list": True, "description": "Barcode read 1 FASTQ files for repeat input"},
+                    {"default": [], "is_list": True, "description": "Barcode read 1 files for repeat input, gzip-compressed (.fastq.gz)"},
                 ),
                 "input2": (
                     "FASTQ",
-                    {"default": [], "is_list": True, "description": "HTO/CMO read 2 FASTQ files for repeat input"},
+                    {"default": [], "is_list": True, "description": "HTO/CMO read 2 files for repeat input, gzip-compressed (.fastq.gz)"},
                 ),
                 "input_collection": (
                     "JSON",
-                    {"default": {}, "description": "Paired collection with forward/read1 and reverse/read2 FASTQ entries"},
+                    {
+                        "default": {},
+                        "description": "Paired collection with forward/read1 and reverse/read2 entries, "
+                        "gzip-compressed (.fastq.gz)",
+                    },
                 ),
                 "chemistry": ("STRING", {"default": "v2", "options": cls.CHEMISTRY_OPTIONS}),
                 "cell_barcode_first_base": ("INT", {"default": 1, "min": 1, "advanced": True}),
@@ -997,7 +1026,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
                 "sliding_window": ("BOOLEAN", {"default": False}),
                 "dense": ("BOOLEAN", {"default": False, "description": "Also emit dense UMI-count TSV output"}),
                 "first_n": ("INT", {"default": 0, "min": 0}),
-                "unknown_tags_output": ("BOOLEAN", {"default": False, "description": "Write top unmapped tags"}),
+                "unknown_tags_output": ("BOOLEAN", {"default": False, "description": "Give out a table of the most frequent unmapped tags"}),
                 "unknown_top_tags": ("INT", {"default": 100, "min": 1}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
             },
@@ -1148,9 +1177,11 @@ class _CIAlignContract(_MappedOutputContract):
     CONSENSUS_TYPES = ["majority", "majority_nongap"]
     SIMMATRIX_KEEPGAPS = ["0", "1", "2"]
     DUPORDERS = ["first", "last"]
-    SUB_MATRIX_NAMES = ["BLOSUM62", "NUC.4.4"]
-    PALETTES = ["CBS"]
-    PWM_FREQTYPES = ["user", "equal", "calc", "calc2"]
+    SUB_MATRIX_NAMES = ["default", "BLOSUM62", "NUC.4.4"]
+    PALETTES = ["CBS", "bright"]
+    PWM_FREQTYPES = ["equal", "calc"]
+    # Listed by CIAlign's help, but CIAlign 1.1.4 stops with an error on both.
+    BROKEN_PWM_FREQTYPES = ("user", "calc2")
     PWM_ALPHATYPES = ["user", "calc"]
 
     @staticmethod
@@ -1262,7 +1293,7 @@ class _CIAlignContract(_MappedOutputContract):
                     "--plot_similarity_gap_col",
                     str(inputs.get("plot_similarity_gap_col", "#ffffff")),
                     "--plot_sub_matrix_name",
-                    str(inputs.get("plot_sub_matrix_name", "NUC.4.4")),
+                    str(inputs.get("plot_sub_matrix_name", "default")),
                     "--palette",
                     str(inputs.get("palette", "CBS")),
                 ]
@@ -1292,9 +1323,9 @@ class _CIAlignContract(_MappedOutputContract):
                     "--plot_stats_dpi",
                     str(inputs.get("plot_stats_dpi", 300)),
                     "--plot_stats_height",
-                    str(inputs.get("plot_stats_width", 5)),
-                    "--plot_stats_width",
                     str(inputs.get("plot_stats_height", 3)),
+                    "--plot_stats_width",
+                    str(inputs.get("plot_stats_width", 5)),
                     "--plot_stats_colour",
                     str(inputs.get("plot_stats_colour", "#0000ff")),
                 ]
@@ -1377,7 +1408,28 @@ class _CIAlignContract(_MappedOutputContract):
         cls._interpretation_args(cmd, inputs)
         cls._editing_args(cmd, inputs)
         setup.append(_shell_join(cmd))
+        # CIAlign writes the statistics plots as single files; each set is gathered into its output folder.
+        for side in cls._stats_sides(inputs):
+            folder = f"{side}_stats_plots"
+            plots = [
+                f"output_{side}_{stat}.png"
+                for stat in ("coverage", "information_content", "shannon_entropy", "resfreq")
+            ]
+            # Drawn for nucleotide alignments only.
+            changes = f"output_{side}_changefreq.png"
+            setup.append(_shell_join(["mkdir", "-p", folder]))
+            setup.append(_shell_join(["mv", *plots, f"{folder}/"]))
+            setup.append(f"if [ -f {changes} ]; then mv {changes} {folder}/; fi")
         return " && ".join(setup)
+
+    @classmethod
+    def _stats_sides(cls, inputs: dict[str, Any]) -> list[str]:
+        """The alignments, input and output, whose statistics CIAlign plots."""
+        return [
+            side
+            for side in ("input", "output")
+            if cls._has_any(inputs, [f"plot_stats_{side}", "interpret", "all"])
+        ]
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -1395,7 +1447,7 @@ class _CIAlignContract(_MappedOutputContract):
             outputs.append(out / "output_output.png")
         if cls._bool_flag(inputs.get("plot_markup", False)) or visualise or all_mode:
             outputs.extend([out / "output_markup.png", out / "output_markup_legend.png"])
-        if cls._bool_flag(inputs.get("plot_consensus_identity", False)) or all_mode:
+        if cls._bool_flag(inputs.get("plot_consensus_identity", False)):
             outputs.append(out / "output_consensus_identity.png")
         if cls._bool_flag(inputs.get("plot_consensus_similarity", False)):
             outputs.append(out / "output_consensus_similarity.png")
@@ -1405,10 +1457,7 @@ class _CIAlignContract(_MappedOutputContract):
                 outputs.append(out / "output_logo_bar.png")
             if logo_type in {"text", "both"}:
                 outputs.append(out / "output_logo_text.png")
-        if cls._bool_flag(inputs.get("plot_stats_input", False)) or interpret or all_mode:
-            outputs.append(out / "input_stats_plots")
-        if cls._bool_flag(inputs.get("plot_stats_output", False)) or interpret or all_mode:
-            outputs.append(out / "output_stats_plots")
+        outputs.extend(out / f"{side}_stats_plots" for side in cls._stats_sides(inputs))
         if cls._bool_flag(inputs.get("make_consensus", False)) or interpret or all_mode:
             outputs.extend([out / "output_consensus.fasta", out / "output_with_consensus.fasta"])
         pwm_input = cls._bool_flag(inputs.get("pwm_input", False))
@@ -1518,7 +1567,6 @@ class _CIAlignContract(_MappedOutputContract):
             ("plot_stats_dpi", 300, 72, 1200),
             ("plot_stats_width", 5, 2, 20),
             ("plot_stats_height", 3, 2, 15),
-            ("pwm_alphaval", 1, 0, None),
             ("make_simmatrix_dp", 4, 0, 10),
             ("make_simmatrix_minoverlap", 1, 1, None),
         ]:
@@ -1530,9 +1578,8 @@ class _CIAlignContract(_MappedOutputContract):
             ("consensus_type", cls.CONSENSUS_TYPES, "majority"),
             ("make_simmatrix_keepgaps", cls.SIMMATRIX_KEEPGAPS, "0"),
             ("duporder", cls.DUPORDERS, "first"),
-            ("plot_sub_matrix_name", cls.SUB_MATRIX_NAMES, "NUC.4.4"),
+            ("plot_sub_matrix_name", cls.SUB_MATRIX_NAMES, "default"),
             ("palette", cls.PALETTES, "CBS"),
-            ("pwm_freqtype", cls.PWM_FREQTYPES, "equal"),
             ("pwm_alphatype", cls.PWM_ALPHATYPES, "calc"),
         ]:
             result = cls._validate_options(inputs, key, default, options)
@@ -1542,9 +1589,34 @@ class _CIAlignContract(_MappedOutputContract):
             for key in ["section_start", "section_end"]:
                 if str(inputs.get(key, "")).strip() == "":
                     return f"{key} is required when get_section is enabled"
-                result = cls._validate_int_range(inputs, key, 1, 1)
+                result = cls._validate_int_range(inputs, key, 0, 0)
                 if result is not True:
                     return result
+        try:
+            alphaval = float(inputs.get("pwm_alphaval", 1))
+        except (TypeError, ValueError):
+            return "pwm_alphaval must be numeric"
+        if alphaval < 0:
+            return "pwm_alphaval must be greater than or equal to 0"
+        matrices_asked = cls._has_any(inputs, ["pwm_input", "pwm_output"])
+        freqtype = str(inputs.get("pwm_freqtype", "equal") or "equal")
+        if freqtype in cls.BROKEN_PWM_FREQTYPES:
+            if matrices_asked:
+                return f"pwm_freqtype '{freqtype}' does not work in CIAlign 1.1.4; use 'equal' or 'calc'"
+        elif freqtype not in cls.PWM_FREQTYPES:
+            return f"pwm_freqtype must be one of: {', '.join(cls.PWM_FREQTYPES)}"
+        window = [key for key in ("pwm_start", "pwm_end") if inputs.get(key) not in (None, "")]
+        if matrices_asked and len(window) == 1:
+            return f"{window[0]} alone has no effect; set both pwm_start and pwm_end, or neither"
+        if cls._bool_flag(inputs.get("make_sequence_logo", False)):
+            for key in ("logo_start", "logo_end"):
+                if inputs.get(key) not in (None, ""):
+                    result = cls._validate_int_range(inputs, key, 0, 0)
+                    if result is not True:
+                        return result
+            logo_start = int(inputs.get("logo_start") or 0)
+            if logo_start > 0 and int(inputs.get("logo_end") or 0) <= logo_start:
+                return f"logo_end must be greater than logo_start when logo_start is above 0 (logo_start is {logo_start})"
         return True
 
     @classmethod
@@ -1600,15 +1672,38 @@ class _CIAlignContract(_MappedOutputContract):
                 "plot_identity_gap_col": ("STRING", {"default": "#ffffff"}),
                 "plot_similarity_palette": ("STRING", {"default": "bone"}),
                 "plot_similarity_gap_col": ("STRING", {"default": "#ffffff"}),
-                "plot_sub_matrix_name": ("STRING", {"default": "NUC.4.4", "options": cls.SUB_MATRIX_NAMES}),
+                "plot_sub_matrix_name": (
+                    "STRING",
+                    {
+                        "default": "default",
+                        "options": cls.SUB_MATRIX_NAMES,
+                        "description": (
+                            "default: BLOSUM62 for protein, NUC.4.4 for nucleotide; "
+                            "a named matrix must fit the alignment"
+                        ),
+                    },
+                ),
                 "palette": ("STRING", {"default": "CBS", "options": cls.PALETTES}),
                 "make_sequence_logo": ("BOOLEAN", {"default": False}),
                 "sequence_logo_type": ("STRING", {"default": "text", "options": cls.SEQUENCE_LOGO_TYPES}),
                 "sequence_logo_dpi": ("INT", {"default": 300, "min": 72, "max": 1200}),
                 "sequence_logo_font": ("STRING", {"default": "monospace"}),
                 "sequence_logo_nt_per_row": ("INT", {"default": 50, "min": 1}),
-                "logo_start": ("INT", {"default": "", "min": 1}),
-                "logo_end": ("INT", {"default": "", "min": 1}),
+                "logo_start": (
+                    "INT",
+                    {"default": "", "min": 0, "description": "First logo column, counted from 0; empty: the start"},
+                ),
+                "logo_end": (
+                    "INT",
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": (
+                            "The logo stops before this column, counted from 0; "
+                            "needed when logo_start is above 0"
+                        ),
+                    },
+                ),
                 "plot_stats_input": ("BOOLEAN", {"default": False}),
                 "plot_stats_output": ("BOOLEAN", {"default": False}),
                 "plot_stats_dpi": ("INT", {"default": 300, "min": 72, "max": 1200}),
@@ -1620,11 +1715,17 @@ class _CIAlignContract(_MappedOutputContract):
                 "consensus_keep_gaps": ("BOOLEAN", {"default": False}),
                 "pwm_input": ("BOOLEAN", {"default": False}),
                 "pwm_output": ("BOOLEAN", {"default": False}),
-                "pwm_start": ("INT", {"default": "", "min": 1}),
-                "pwm_end": ("INT", {"default": "", "min": 1}),
+                "pwm_start": (
+                    "INT",
+                    {"default": "", "min": 0, "description": "First matrix column, counted from 0; needs pwm_end"},
+                ),
+                "pwm_end": (
+                    "INT",
+                    {"default": "", "min": 0, "description": "Matrices stop before this column; needs pwm_start"},
+                ),
                 "pwm_freqtype": ("STRING", {"default": "equal", "options": cls.PWM_FREQTYPES}),
                 "pwm_alphatype": ("STRING", {"default": "calc", "options": cls.PWM_ALPHATYPES}),
-                "pwm_alphaval": ("INT", {"default": 1, "min": 0}),
+                "pwm_alphaval": ("FLOAT", {"default": 1.0, "min": 0}),
                 "pwm_output_blamm": ("BOOLEAN", {"default": False}),
                 "pwm_output_meme": ("BOOLEAN", {"default": False}),
                 "make_similarity_matrix_input": ("BOOLEAN", {"default": False}),
@@ -1633,8 +1734,14 @@ class _CIAlignContract(_MappedOutputContract):
                 "make_simmatrix_dp": ("INT", {"default": 4, "min": 0, "max": 10}),
                 "make_simmatrix_minoverlap": ("INT", {"default": 1, "min": 1}),
                 "get_section": ("BOOLEAN", {"default": False}),
-                "section_start": ("INT", {"default": "", "min": 1}),
-                "section_end": ("INT", {"default": "", "min": 1}),
+                "section_start": (
+                    "INT",
+                    {"default": "", "min": 0, "description": "First column of the section; the first column is 0"},
+                ),
+                "section_end": (
+                    "INT",
+                    {"default": "", "min": 0, "description": "Last column of the section, counted from 0"},
+                ),
                 "replace_input_tu": ("BOOLEAN", {"default": False}),
                 "replace_input_ut": ("BOOLEAN", {"default": False}),
                 "replace_output_tu": ("BOOLEAN", {"default": False}),
@@ -1698,7 +1805,13 @@ class _ChromapContract(_MappedOutputContract):
 
     @classmethod
     def _out_format(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("out_format", "--BED") or "--BED")
+        """The format the run writes: the one asked for, else the preset's."""
+        asked = str(inputs.get("out_format", "") or "")
+        if asked:
+            return asked
+        # chromap writes pairs for paired-end reads only.
+        hic_pairs = inputs.get("preset") == "hic" and cls._read_type(inputs) == "paired"
+        return "--pairs" if hic_pairs else "--BED"
 
     @classmethod
     def _single_reads(cls, inputs: dict[str, Any]) -> list[str]:
@@ -1737,11 +1850,9 @@ class _ChromapContract(_MappedOutputContract):
             str(inputs.get("ref", "")),
             "-o",
             "chromap_index",
-            "-k",
-            str(inputs.get("kmer", 17)),
-            "-w",
-            str(inputs.get("window", 7)),
         ]
+        _add_if_value(cmd, "-k", inputs.get("kmer"))
+        _add_if_value(cmd, "-w", inputs.get("window"))
         _add_if_value(cmd, "--min-frag-length", inputs.get("min_frag_length"))
         return _shell_join(cmd)
 
@@ -1752,7 +1863,7 @@ class _ChromapContract(_MappedOutputContract):
             forward, reverse = cls._paired_reads(inputs)
             cmd.extend(["-1", forward, "-2", reverse])
         else:
-            cmd.extend(["-1", *cls._single_reads(inputs)])
+            cmd.extend(["-1", ",".join(cls._single_reads(inputs))])
         cmd.extend(["-r", str(inputs.get("ref", "")), "-x", "chromap_index"])
         _add_if_value(cmd, "-b", inputs.get("barcode"))
         _add_if_value(cmd, "--barcode-whitelist", inputs.get("barcode_whitelist"))
@@ -1760,25 +1871,13 @@ class _ChromapContract(_MappedOutputContract):
         _add_if_value(cmd, "--barcode-translate", inputs.get("barcode_translate"))
         if cls._bool_flag(inputs.get("split_alignment", False)):
             cmd.append("--split-alignment")
-        cmd.extend(
-            [
-                "--error-threshold",
-                str(inputs.get("error_threshold", 8)),
-                "--min-num-seeds",
-                str(inputs.get("min_num_seeds", 2)),
-            ]
-        )
+        # A value given here replaces the preset's, so an empty one is left out.
+        _add_if_value(cmd, "--error-threshold", inputs.get("error_threshold"))
+        cmd.extend(["--min-num-seeds", str(inputs.get("min_num_seeds", 2))])
         _add_if_value(cmd, "--max-seed-frequencies", inputs.get("max_seed_frequencies", "500,1000"))
-        cmd.extend(
-            [
-                "--max-insert-size",
-                str(inputs.get("max_insert_size", 1000)),
-                "--MAPQ-threshold",
-                str(inputs.get("MAPQ_threshold", 30)),
-                "--min-read-length",
-                str(inputs.get("min_read_length", 30)),
-            ]
-        )
+        _add_if_value(cmd, "--max-insert-size", inputs.get("max_insert_size"))
+        _add_if_value(cmd, "--MAPQ-threshold", inputs.get("MAPQ_threshold"))
+        cmd.extend(["--min-read-length", str(inputs.get("min_read_length", 30))])
         if cls._bool_flag(inputs.get("trim_adapters", False)):
             cmd.append("--trim-adapters")
         if cls._bool_flag(inputs.get("Tn5_shift", False)):
@@ -1863,8 +1962,14 @@ class _ChromapContract(_MappedOutputContract):
         if read_type not in cls.READ_TYPES:
             return f"read_type must be one of: {', '.join(cls.READ_TYPES)}"
         if read_type == "single":
-            if not cls._single_reads(inputs):
+            single_reads = cls._single_reads(inputs)
+            if not single_reads:
                 return "at least one single_reads value is required"
+            if len(single_reads) > 1 and inputs.get("barcode") not in (None, "", []):
+                return (
+                    "single_reads holds several files but barcode only one; give one read file, or first join "
+                    "the read files into one and their barcode files into one, in the same order"
+                )
         else:
             forward, reverse = cls._paired_reads(inputs)
             if not forward or not reverse:
@@ -1875,6 +1980,8 @@ class _ChromapContract(_MappedOutputContract):
         out_format = cls._out_format(inputs)
         if out_format not in cls.OUTPUT_FORMATS:
             return f"out_format must be one of: {', '.join(cls.OUTPUT_FORMATS)}"
+        if out_format == "--pairs" and read_type == "single":
+            return "out_format --pairs needs paired reads; use --BED, --SAM or --TagAlign for single-end reads"
         for key, default, minimum in [
             ("kmer", 17, 1),
             ("window", 7, 1),
@@ -1884,6 +1991,8 @@ class _ChromapContract(_MappedOutputContract):
             ("min_read_length", 30, 1),
             ("threads", 8, 1),
         ]:
+            if key in {"kmer", "window", "error_threshold", "max_insert_size"} and inputs.get(key) in (None, ""):
+                continue
             result = cls._validate_int_min(inputs, key, default, minimum)
             if result is not True:
                 return result
@@ -1891,9 +2000,10 @@ class _ChromapContract(_MappedOutputContract):
             result = cls._validate_int_min(inputs, "min_frag_length", 30, 1)
             if result is not True:
                 return result
-        result = cls._validate_int_range(inputs, "MAPQ_threshold", 30, 0, 60)
-        if result is not True:
-            return result
+        if inputs.get("MAPQ_threshold") not in (None, ""):
+            result = cls._validate_int_range(inputs, "MAPQ_threshold", 30, 0, 60)
+            if result is not True:
+                return result
         for key in ["bc_error_threshold"]:
             if str(inputs.get(key, "")) != "":
                 result = cls._validate_int_min(inputs, key, 1, 0)
@@ -1925,24 +2035,69 @@ class _ChromapContract(_MappedOutputContract):
                 "barcode_whitelist": ("TXT", {"default": "", "description": "Optional valid barcode whitelist"}),
                 "read_format": ("STRING", {"default": "", "description": "Read/barcode layout such as r1:0:-1,bc:0:-1"}),
                 "barcode_translate": ("TSV", {"default": "", "description": "Optional barcode translation table"}),
-                "min_frag_length": ("INT", {"default": 30, "min": 1}),
-                "kmer": ("INT", {"default": 17, "min": 1}),
-                "window": ("INT", {"default": 7, "min": 1}),
-                "preset": ("STRING", {"default": "atac", "options": cls.PRESETS}),
+                "min_frag_length": (
+                    "INT",
+                    {"default": 30, "min": 1, "description": "Chooses the index k-mer and window where those are empty"},
+                ),
+                "kmer": (
+                    "INT",
+                    {"default": "", "min": 1, "description": "Index k-mer length; empty: from min_frag_length (17)"},
+                ),
+                "window": (
+                    "INT",
+                    {"default": "", "min": 1, "description": "Index window size; empty: from min_frag_length (7)"},
+                ),
+                "preset": (
+                    "STRING",
+                    {
+                        "default": "atac",
+                        "options": cls.PRESETS,
+                        "description": (
+                            "atac: trims adapters, shifts for Tn5, removes duplicates, inserts up to 2000. "
+                            "chip: removes duplicates, inserts up to 2000. "
+                            "hic: split alignment, 4 errors, MAPQ 1, pairs output"
+                        ),
+                    },
+                ),
                 "split_alignment": ("BOOLEAN", {"default": False}),
-                "error_threshold": ("INT", {"default": 8, "min": 0}),
+                "error_threshold": (
+                    "INT",
+                    {"default": "", "min": 0, "description": "Errors allowed per read; empty: 8, or 4 with hic"},
+                ),
                 "min_num_seeds": ("INT", {"default": 2, "min": 1}),
                 "max_seed_frequencies": ("STRING", {"default": "500,1000"}),
-                "max_insert_size": ("INT", {"default": 1000, "min": 1}),
-                "MAPQ_threshold": ("INT", {"default": 30, "min": 0, "max": 60}),
+                "max_insert_size": (
+                    "INT",
+                    {"default": "", "min": 1, "description": "Largest insert; empty: 1000, or 2000 with atac and chip"},
+                ),
+                "MAPQ_threshold": (
+                    "INT",
+                    {"default": "", "min": 0, "max": 60, "description": "Lowest MAPQ kept; empty: 30, or 1 with hic"},
+                ),
                 "min_read_length": ("INT", {"default": 30, "min": 1}),
-                "trim_adapters": ("BOOLEAN", {"default": False}),
-                "Tn5_shift": ("BOOLEAN", {"default": False}),
+                "trim_adapters": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Adds adapter trimming to chip and hic; atac always trims"},
+                ),
+                "Tn5_shift": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Adds the Tn5 shift to chip and hic; atac always shifts"},
+                ),
                 "bc_error_threshold": ("INT", {"default": "", "min": 0}),
                 "bc_probability_threshold": ("FLOAT", {"default": "", "min": 0, "max": 1}),
                 "chr_order": ("TSV", {"default": ""}),
                 "pairs_natural_chr_order": ("TSV", {"default": ""}),
-                "out_format": ("STRING", {"default": "--BED", "options": list(cls.OUTPUT_FORMATS)}),
+                "out_format": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", *cls.OUTPUT_FORMATS],
+                        "description": (
+                            "Empty: the preset's format (BED; pairs for hic with paired reads). "
+                            "The mapping_out port is typed BED for every format"
+                        ),
+                    },
+                ),
                 "summary": ("BOOLEAN", {"default": True}),
                 "threads": ("INT", {"default": 8, "min": 1, "max": 128, "display": "slider"}),
             },
@@ -2134,7 +2289,7 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
             "-r",
             str(inputs.get("ref", "")),
             "-m",
-            "./alignment",
+            "./alignment/tophat",
         ]
         if cls._bool_flag(inputs.get("remove_rRNA", False)):
             cmd.append("--remove-rRNA")
@@ -2196,7 +2351,7 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
         if mode == "align":
             outputs = [out / "alignment.tgz"]
             if cls._bool_flag(inputs.get("bw", False)):
-                outputs.append(out / "accepted_hits.bw")
+                outputs.append(out / "alignment" / "tophat" / "accepted_hits.bw")
             return outputs
         if mode == "parse":
             return [out / "back_spliced_junction.bed"]
@@ -2244,6 +2399,13 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                     return result
             if not _as_list(inputs.get("fastq")):
                 return "at least one fastq value is required when mode is align"
+            if cls._bool_flag(inputs.get("skip_tophat", False)):
+                if cls._bool_flag(inputs.get("skip_tophat_fusion", False)):
+                    return "skip_tophat and skip_tophat_fusion cannot both be set: nothing would be left to map"
+                return (
+                    "skip_tophat cannot be used: CIRCexplorer2 2.3.8 garbles the FASTQ file names when TopHat "
+                    "is skipped, so set skip_tophat to false"
+                )
             return True
         if mode == "parse":
             aligner = str(inputs.get("aligner", "TopHat-Fusion") or "TopHat-Fusion")
@@ -2270,11 +2432,10 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
         if as_option not in {"disabled", "enabled"}:
             return "as_option must be one of: disabled, enabled"
         if as_option == "enabled":
-            if not str(inputs.get("tophat", "")).strip():
-                return "tophat is required when as_option is enabled"
-            type_mapping = str(inputs.get("type_mapping", "-m") or "-m")
-            if type_mapping not in cls.TYPE_MAPPINGS:
-                return f"type_mapping must be one of: {', '.join(cls.TYPE_MAPPINGS)}"
+            return (
+                "as_option cannot be enabled: CIRCexplorer2 needs both a p(A)+ and a p(A)- TopHat folder for "
+                "alternative splicing and this node takes one archive, so set as_option to disabled"
+            )
         return True
 
     @classmethod
@@ -2289,12 +2450,21 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                 "fastq": ("FASTQ", {"default": [], "is_list": True, "description": "Single-read RNA-seq FASTQ files"}),
                 "bw": ("BOOLEAN", {"default": False, "description": "Create BigWig output in align mode"}),
                 "scale": ("BOOLEAN", {"default": False, "description": "Scale BigWig signal to HPB"}),
-                "skip_tophat": ("BOOLEAN", {"default": False}),
+                "skip_tophat": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Cannot be used: CIRCexplorer2 2.3.8 fails when TopHat is skipped"},
+                ),
                 "skip_tophat_fusion": ("BOOLEAN", {"default": False}),
                 "aligner": ("STRING", {"default": "TopHat-Fusion", "options": cls.ALIGNERS}),
                 "fusion_file": ("FILE", {"default": "", "description": "Fusion junction file for parse mode"}),
                 "pe": ("BOOLEAN", {"default": False, "description": "Parse paired-end TopHat-Fusion alignments"}),
-                "f": ("BOOLEAN", {"default": False, "description": "Count fragments instead of reads in parse mode"}),
+                "f": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Count fragments instead of reads in parse mode; TopHat-Fusion only",
+                    },
+                ),
                 "ref": ("TXT", {"default": "", "description": "Gene annotation in GenePred/RefSeq format"}),
                 "bed": ("BED", {"default": "", "description": "Back-spliced junction BED file"}),
                 "no_fix": ("BOOLEAN", {"default": False}),
@@ -2303,8 +2473,22 @@ class _CIRCexplorer2Contract(_MappedOutputContract):
                 "remove_rRNA": ("BOOLEAN", {"default": False}),
                 "assemble_file": ("TGZ", {"default": "", "description": "Assemble archive for denovo mode"}),
                 "abs": ("BOOLEAN", {"default": False, "description": "Detect alternative back-splicing"}),
-                "as_option": ("STRING", {"default": "disabled", "options": ["disabled", "enabled"]}),
-                "type_mapping": ("STRING", {"default": "-m", "options": cls.TYPE_MAPPINGS}),
+                "as_option": (
+                    "STRING",
+                    {
+                        "default": "disabled",
+                        "options": ["disabled", "enabled"],
+                        "description": "Alternative splicing; cannot be enabled, it needs two TopHat folders",
+                    },
+                ),
+                "type_mapping": (
+                    "STRING",
+                    {
+                        "default": "-m",
+                        "options": cls.TYPE_MAPPINGS,
+                        "description": "Has no effect: only used with as_option, which cannot be enabled",
+                    },
+                ),
                 "rpkm": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 10, "min": 1, "max": 128, "display": "slider"}),
             },

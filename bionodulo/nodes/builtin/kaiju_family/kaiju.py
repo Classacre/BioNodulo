@@ -9,5 +9,4 @@ class KaijuNode(_KaijuContract):
         "kaiju_taxonomy.tsv": "taxonomic_classification",
         "kaiju_best_sequences.tsv": "best_matching_sequences",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "KaijuNode"

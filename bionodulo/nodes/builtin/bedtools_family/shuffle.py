@@ -17,6 +17,7 @@ class BEDToolsShuffleNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("shuffled.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/shuffle.html"
     UPSTREAM_SOURCE = "src/shuffleBed/shuffleBed.cpp"
+    CACHE_VERSION = "2.31.1-bedpe"
     REQUIRED_PATH_INPUTS = ("inputA", "genome")
 
     @classmethod
@@ -55,6 +56,12 @@ class BEDToolsShuffleNode(BEDToolsStdoutNode):
             return "overlap is only valid with an exclusion file"
         if inputs.get("include") and (inputs.get("chrom") or inputs.get("chromfirst")):
             return "include regions are incompatible with chrom/chromfirst placement"
+        if inputs.get("bedpe"):
+            for key in ("include", "chrom", "chromfirst", "no_overlap", "allow_beyond"):
+                if inputs.get(key):
+                    return f"bedpe cannot be combined with {key}: BEDTools does not support it for BEDPE records"
+        if inputs.get("include") and inputs.get("allow_beyond"):
+            return "allow_beyond cannot be combined with include: BEDTools does not apply it when include is given"
         validation = cls.validate_int(inputs.get("maxtries", 1000), "maxtries", minimum=1)
         if validation is not True:
             return validation

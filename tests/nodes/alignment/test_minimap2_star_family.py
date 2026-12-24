@@ -188,7 +188,8 @@ def test_star_align_renders_paired_compressed_reads_and_actual_bam_name(tmp_path
         "12",
     ])
     assert STARAlignNode.PLAN_OUTPUTS(inputs, tmp_path) == [
-        tmp_path / "star_align" / "Aligned.sortedByCoord.out.bam"
+        tmp_path / "star_align" / "Aligned.sortedByCoord.out.bam",
+        tmp_path / "star_align" / "Chimeric.out.junction",
     ]
 
 
@@ -237,3 +238,11 @@ def test_minimap2_and_star_contracts_fail_closed(
     message: str,
 ) -> None:
     assert message in str(node_class.VALIDATE_INPUTS(inputs))
+
+
+def test_star_align_returns_chimeric_junctions_only_when_chimeras_are_sought(tmp_path: Path) -> None:
+    assert STARAlignNode.RETURN_NAMES == ("alignment", "chimeric_junctions")
+    assert [path.name for path in STARAlignNode.PLAN_OUTPUTS({"chim_segment_min": 0}, tmp_path)] == [
+        "Aligned.sortedByCoord.out.bam"
+    ]
+    assert STARAlignNode.PLAN_OUTPUTS({"chim_segment_min": 12}, tmp_path)[1].name == "Chimeric.out.junction"
