@@ -1,0 +1,11 @@
+[
+  {
+    "finding": "N1419",
+    "node": "s3_upload",
+    "why": "A key ending in / is a folder to aws s3 cp: the object is that key plus the file's name, and the node returned the key without it.",
+    "source": "https://raw.githubusercontent.com/aws/aws-cli/f656cacd23b2ceb815189546245da99857c5c3a3/awscli/customizations/s3/fileformat.py",
+    "make": {"reads.txt": "ACGT\n"},
+    "inputs": {"local_path": "{tmp}/reads.txt", "bucket": "analysis-bucket", "key": "runs/"},
+    "has": ["s3://analysis-bucket/runs/reads.txt"]
+  }
+]

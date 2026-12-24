@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pypdf import PdfReader
 
 from bionodulo.nodes.builtin.reporting_family.html_report import HTMLReportNode
 from bionodulo.nodes.builtin.reporting_family.pdf_report import PDFReportNode
@@ -407,3 +408,66 @@ def test_qc_dashboard_says_which_files_it_reads() -> None:
     optional = QCDashboardNode.INPUT_TYPES()["optional"]
     for name, word in (("alignment_stats", "flagstat"), ("variant_stats", "JSON"), ("coverage_stats", "depth and count")):
         assert word in optional[name][1]["description"]
+
+
+def _pdf_pages(path: str) -> list[list[str]]:
+    """The lines of every page, read back the way a PDF reader reads the font."""
+    return [page.extract_text().splitlines() for page in PdfReader(path).pages]
+
+
+@pytest.mark.asyncio
+async def test_pdf_report_shows_the_accented_letters_and_signs_it_was_given(tmp_path: Path) -> None:
+    table = tmp_path / "doses.tsv"
+    table.write_text("dose\tnote\n5 ±1 µM\tcafé at 37 °C\n", encoding="utf-8")
+
+    result = await PDFReportNode().run(
+        title="Résumé – “final”", text="10 µg × 2 … €3", tables=str(table), context=_context(tmp_path)
+    )
+
+    [lines] = _pdf_pages(result["outputs"]["pdf_report"])
+    assert lines[0] == "Résumé – “final”"
+    assert "10 µg × 2 … €3" in lines
+    assert "5 ±1 µM | café at 37 °C" in lines
+
+
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
+@pytest.mark.asyncio
+async def test_pdf_report_keeps_capitals_and_sequences_on_the_page(tmp_path: Path, orientation: str) -> None:
+    sequence = "ACGT" * 100
+    genes = " ".join(["MMP9", "GAPDH", "HOXA13", "WNT10B"] * 12)
+    prose = "the reads were trimmed and aligned to the reference genome before counting."
+
+    result = await PDFReportNode().run(
+        title="Sequences",
+        text=f"{sequence}\n{genes}\n{prose}",
+        orientation=orientation,
+        context=_context(tmp_path),
+    )
+
+    # Widths of these characters in Adobe's Helvetica.afm, thousandths of the 11 pt size.
+    widths = {"A": 667, "B": 667, "C": 722, "D": 722, "G": 778, "H": 722, "M": 833, "N": 722, "O": 778}
+    widths.update({"P": 667, "T": 611, "W": 944, "X": 667, " ": 278, **dict.fromkeys("0123456789", 556)})
+    page = PdfReader(result["outputs"]["pdf_report"]).pages[0]
+    lines = page.extract_text().splitlines()
+    room = float(page.mediabox.width) - 2 * 56
+    capitals = [line.rstrip() for line in lines if set(line) <= set(widths)]
+    assert all(sum(widths[char] for char in line) * 11 / 1000 <= room for line in capitals)
+    written = "".join(lines)
+    assert sequence in written and genes in written
+    # A line that fitted before is left as it was.
+    assert prose in lines
+
+
+@pytest.mark.parametrize(("rows", "cut"), [(50, False), (51, True)])
+@pytest.mark.asyncio
+async def test_pdf_report_says_when_it_leaves_table_rows_out(tmp_path: Path, rows: int, cut: bool) -> None:
+    table = tmp_path / "long.tsv"
+    table.write_text("n\tv\n" + "".join(f"row{index}\tx\n" for index in range(rows)), encoding="utf-8")
+
+    result = await PDFReportNode().run(title="Long table", tables=str(table), context=_context(tmp_path))
+
+    lines = [line for page in _pdf_pages(result["outputs"]["pdf_report"]) for line in page]
+    assert "row49 | x" in lines
+    assert "row50 | x" not in lines
+    assert ("Only the first 50 rows are shown." in lines) is cut
+    assert "50 rows" in PDFReportNode.INPUT_TYPES()["optional"]["tables"][1]["description"]
