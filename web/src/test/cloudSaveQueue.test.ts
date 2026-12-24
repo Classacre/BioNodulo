@@ -772,6 +772,33 @@ describe('CloudSaveQueue', () => {
       expect(documents.isConflicted('a')).toBe(false);
     });
 
+    it.each([[false], [true]])('a stamp later than the row as it is read again names no save of the row: a conflict (in a live room: %s)', async shared => {
+      const { queue, documents } = refusedFor(outside, shared);
+      documents.noteRoomStamp('a', '2099-01-01T00:00:00.000Z');
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(2);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it('leaving a room whose stamp is later than the row just read: the row is not taken for the room\'s', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.setShared('a');
+      documents.noteRoomStamp('a', '2099-01-01T00:00:00.000Z');
+      website.getCloudWorkflow.mockResolvedValue(row(outside, REV_2));
+      queue.setShared(null);
+      await settle();
+      expect(documents.isRoomFed('a')).toBe(true);
+
+      website.saveCloudWorkflow.mockReset().mockRejectedValue(new WebsiteApiError('Workflow changed since it was opened.', 409));
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledTimes(1);
+    });
+
     it('in a live room, no stamp within the wait: a conflict (LIVE_ROOM_WINS is off)', async () => {
       expect(LIVE_ROOM_WINS).toBe(false);
       const { queue, documents } = refusedFor(outside, true);

@@ -309,12 +309,13 @@ function CollabLayer({
   // - the one a tab already had when it bound: the tab may have just taken a
   //   room that has nothing to do with that revision;
   // - one the save queue read from the row and moved the tab onto (a refused
-  //   save in a live room, a room that was left). Nothing of this tab is
-  //   confirmed there: the row may hold a save from outside the room, and if
-  //   the tab's own save never lands, the room would stay stamped with a
-  //   revision it never held and be taken, without a question, by whoever
-  //   wrote that revision. A colleague's save from the room stamps the room
-  //   itself, and this tab's resend stamps it once it is confirmed.
+  //   save whose row the tab holds all changes of, a room that was left).
+  //   Nothing of this tab is confirmed there: the row holds somebody else's
+  //   form of the content, and if the tab's own save never lands, the room
+  //   would stay stamped with a revision it never held and be taken, without
+  //   a question, by whoever wrote that revision. A colleague's save from the
+  //   room stamps the room itself, and this tab's resend stamps it once it is
+  //   confirmed.
   const [boundAt] = useState(() => new WeakMap<Y.Doc, string | undefined>());
   const stampRef = useRef((id: string, when: 'bound' | 'saved') => {
     const entry = docs.get(id);

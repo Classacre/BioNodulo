@@ -747,7 +747,11 @@ export class CloudSaveQueue {
    * It is the room's save when the stamp the tab knows is at the row's
    * revision: the saver's bound tab wrote it after that save was confirmed,
    * into the document its edits went into, so this tab holds that save and
-   * what was done since. It is as good as one when the tab holds everything
+   * what was done since. A stamp later than the row means that the row has
+   * been saved again since it was read, so it is read once more; a stamp
+   * later than a row just read names no save of this row (a guest with a
+   * changed client can write one) and counts as none. It is as good as the
+   * room's save when the tab holds everything
    * the row changed (holdsRow), which covers a colleague who saved and left
    * the room before their stamp could be written. That is asked only of a tab
    * that took content from a room and is not at a revision from before the
@@ -767,13 +771,12 @@ export class CloudSaveQueue {
       if (CloudSaveQueue.liveRoomWins && this.documents.isShared(id)) return row;
       const rule = roomRule.current;
       if (!rule) return null;
-      const stamped = () => rule.newestOf(revision, this.documents.roomStamp(id)) === 'room';
-      if (stamped() || this.holdsRowsChanges(id, key, row)) return row;
-      do {
+      if (this.stampIsAt(this.documents.roomStamp(id)?.revision, revision) || this.holdsRowsChanges(id, key, row)) return row;
+      while (rule.newestOf(revision, this.documents.roomStamp(id)) !== 'room') {
         if (!this.documents.isShared(id) || Date.now() >= until) return null;
         await new Promise(resolve => { setTimeout(resolve, STAMP_LOOK_MS); });
         if (!current()) return null;
-      } while (!stamped());
+      }
       let again: Workflow;
       try {
         again = await getCloudWorkflow(id);
@@ -781,9 +784,23 @@ export class CloudSaveQueue {
         return null;
       }
       if (!current()) return null;
-      if (sameInstant(cloudWorkflowRevision(again), revision)) return again;
+      const stamp = this.documents.roomStamp(id)?.revision;
+      const now = cloudWorkflowRevision(again);
+      if (this.stampIsAt(stamp, now ?? '')) return again;
+      // Saved once more, past the stamp: judged anew. Anything else is a stamp ahead of the row as it is.
+      if (!now || rule.newestOf(now, { revision: stamp ?? '' }) === 'room') return null;
       row = again;
     }
+  }
+
+  /**
+   * Whether a stamp names exactly this revision of the row. Asked about a row
+   * that was just read, which cannot be older than a stamp that is true.
+   */
+  private stampIsAt(stamp: string | undefined, revision: string): boolean {
+    const newestOf = roomRule.current?.newestOf;
+    return Boolean(stamp && newestOf) && newestOf!(revision, { revision: stamp! }) === 'room'
+      && newestOf!(stamp!, { revision }) === 'room';
   }
 
   /** Whether the content being saved holds everything this row changed since the tab's last save (see roomsRow). */
@@ -907,7 +924,7 @@ export class CloudSaveQueue {
       }
       if (!this.alive() || this.documents.isShared(id)) return;
       const revision = row && cloudWorkflowRevision(row);
-      const rooms = Boolean(revision) && roomRule.current?.newestOf(revision as string, this.documents.roomStamp(id)) === 'room';
+      const rooms = Boolean(revision) && this.stampIsAt(this.documents.roomStamp(id)?.revision, revision as string);
       const savedKey = this.documents.savedKey(id);
       const latest = this.latestKeys.get(id);
       const unedited = latest === undefined || latest === savedKey;
@@ -951,9 +968,7 @@ export class CloudSaveQueue {
       // The person may have loaded the newer revision meanwhile.
       if (!this.alive() || !this.documents.isConflicted(id)) return;
       const revision = cloudWorkflowRevision(row);
-      const newestOf = roomRule.current?.newestOf;
-      // At the row's revision, and not later.
-      if (!revision || newestOf?.(revision, { revision: held }) !== 'room' || newestOf(held, { revision }) !== 'room') return;
+      if (!revision || !this.stampIsAt(held, revision)) return;
       this.sent.delete(id);
       // The saved state is the row as it was read, with any link the tab leaves out.
       this.rowDiffers.delete(id);

@@ -602,11 +602,12 @@ describe('a save while the workflow is shared live', () => {
     queue.setShared('wf');
     website.saveCloudWorkflow.mockRejectedValue(new WebsiteApiError('Workflow changed since it was opened.', 409));
     let reads = 0;
-    website.getCloudWorkflow.mockImplementation(async () => rowToWorkflow({
-      ...structuredClone(site.row()), name: 'Theirs', updatedAt: new Date(Date.parse(START) + (reads += 1) * 1000).toISOString(),
-    }));
-    // Each of those saves is the room's: its stamp is ahead of every revision read here.
-    documents.noteRoomStamp('wf', new Date(Date.parse(START) + 60_000).toISOString());
+    // Each of those saves is the room's: its stamp is there by the time the row is read.
+    website.getCloudWorkflow.mockImplementation(async () => {
+      const updatedAt = new Date(Date.parse(START) + (reads += 1) * 1000).toISOString();
+      documents.noteRoomStamp('wf', updatedAt);
+      return rowToWorkflow({ ...structuredClone(site.row()), name: 'Theirs', updatedAt });
+    });
     const mine = { ...loaded, name: 'Mine' };
     queue.sync([mine], true);
     await settle(1200);
