@@ -31,6 +31,9 @@ from .adapter import (
 REPO_URL = "https://github.com/LinearDesignSoftware/LinearDesign"
 DEFAULT_COMMIT = "f0126ca89a8b853088b4bccfd2cc8c378d3678be"
 BINARY_NAME = "lineardesign"
+# The entry script calls this program, which the repository does not hold:
+# "make" builds it from src/ against the prebuilt Linux libraries.
+PROGRAM_PATH = "bin/LinearDesign_2D"
 ENV_CHECKOUT_DIR = "BIONODULO_LINEARDESIGN_DIR"
 FASTA_LINE_WIDTH = 60
 COMMIT_RE = re.compile(r"[0-9A-Fa-f]{7,40}")
@@ -217,15 +220,19 @@ class LinearDesignOptimizeNode(CodonDesignNode):
 
         checkout = await self._resolve_checkout(context, node_dir, pinned_commit)
         binary = checkout / BINARY_NAME
-        if not binary.is_file():
+        program = checkout / PROGRAM_PATH
+        if not binary.is_file() or not program.is_file():
             if sys.platform != "linux":
                 raise RuntimeError(
-                    "Linux worker required: the LinearDesign repository ships a prebuilt Linux "
-                    f"binary and none was found at {binary}. Point BIONODULO_LINEARDESIGN_DIR at a "
-                    "checkout containing a locally built 'lineardesign' executable to run elsewhere."
+                    "Linux worker required: LinearDesign links against the prebuilt Linux libraries "
+                    f"of its repository, and {PROGRAM_PATH} was not found at {checkout}. Point "
+                    f"{ENV_CHECKOUT_DIR} at a checkout built on Linux to run elsewhere."
                 )
             raise RuntimeError(
-                f"LinearDesign binary not found at {binary}; build it with 'make' inside the checkout"
+                f"LinearDesign is not ready at {checkout}: the repository holds the "
+                f"'{BINARY_NAME}' entry script but not {PROGRAM_PATH}, which that script runs; "
+                "build it with 'make' inside the checkout (needs a C++ compiler, and python2.7 "
+                "for the entry script)"
             )
 
         command = build_command(binary, lambda_param)

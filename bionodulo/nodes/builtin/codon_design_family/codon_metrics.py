@@ -29,6 +29,7 @@ class CodonMetricsNode(CodonDesignNode):
     """Compute CAI, GC frame content, Nc, and codon pair score for one CDS."""
 
     NODE_ID = "codon_metrics"
+    CACHE_VERSION = "1.0.0-kazusa"
     DISPLAY_NAME = "Codon Metrics"
     DESCRIPTION = (
         "Compute codon-usage metrics for one CDS: CAI (Sharp & Li 1987), GC/GC1/GC2/GC3, sliding-window "

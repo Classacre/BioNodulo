@@ -36,6 +36,7 @@ class CodonOptimizerNode(CodonDesignNode):
     """Recode one CDS with deterministic synonymous codon choices."""
 
     NODE_ID = "codon_optimizer"
+    CACHE_VERSION = "1.0.0-kazusa"
     DISPLAY_NAME = "Codon Optimizer"
     DESCRIPTION = (
         "Deterministically recode a CDS using synonymous codons under uniform, CAI-maximizing, "

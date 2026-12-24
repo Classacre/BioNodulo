@@ -246,7 +246,10 @@ def _upstream(root: Path) -> tuple[str, str]:
     repo.mkdir(parents=True)
     _git("init", "-q", str(repo))
     (repo / "lineardesign").write_text(STAND_IN_LINEARDESIGN, encoding="utf-8", newline="\n")
-    _git("-C", str(repo), "add", "lineardesign")
+    # The node needs the program the entry script runs, which "make" builds.
+    (repo / "bin").mkdir()
+    (repo / "bin" / "LinearDesign_2D").write_text("built\n", encoding="utf-8", newline="\n")
+    _git("-C", str(repo), "add", "lineardesign", "bin/LinearDesign_2D")
     _git("-C", str(repo), "commit", "-q", "-m", "stand-in")
     return repo.as_uri(), _git("-C", str(repo), "rev-parse", "HEAD")
 
@@ -369,9 +372,10 @@ async def test_lineardesign_runs_nothing_from_a_clone_that_is_not_at_the_pinned_
 
 def _installed(root: Path) -> Path:
     folder = root / "LinearDesign install"
-    folder.mkdir(parents=True)
+    (folder / "bin").mkdir(parents=True)
     (folder / "lineardesign").write_text(STAND_IN_LINEARDESIGN, encoding="utf-8", newline="\n")
     (folder / "lineardesign").chmod(0o755)
+    (folder / "bin" / "LinearDesign_2D").write_text("built\n", encoding="utf-8", newline="\n")
     return folder
 
 

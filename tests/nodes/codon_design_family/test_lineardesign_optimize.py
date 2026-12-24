@@ -61,8 +61,9 @@ def context_at(base: Path, stdout: str = README_STDOUT) -> FakeContext:
 def fake_checkout(tmp_path: Path) -> Path:
     """A LinearDesign folder set up outside the run, as BIONODULO_LINEARDESIGN_DIR names one."""
     checkout = tmp_path / "install" / "ld"
-    checkout.mkdir(parents=True)
+    (checkout / "bin").mkdir(parents=True)
     (checkout / "lineardesign").write_text("#!/bin/sh\n", encoding="utf-8")
+    (checkout / "bin" / "LinearDesign_2D").write_text("built\n", encoding="utf-8")
     return checkout
 
 
@@ -173,6 +174,20 @@ async def test_run_requires_linux_worker_when_binary_missing(
 
 
 @pytest.mark.asyncio
+async def test_run_needs_the_program_the_entry_script_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script_only = tmp_path / "install" / "script-only"
+    script_only.mkdir(parents=True)
+    (script_only / "lineardesign").write_text("#!/usr/bin/env python2\n", encoding="utf-8")
+    monkeypatch.setenv("BIONODULO_LINEARDESIGN_DIR", str(script_only))
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    with pytest.raises(RuntimeError, match="bin/LinearDesign_2D"):
+        await LinearDesignOptimizeNode().run(context=context_at(step_dir(tmp_path)), cds=CDS_NO_STOP)
+
+
+@pytest.mark.asyncio
 async def test_run_clones_and_pins_commit_when_no_env_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -182,7 +197,10 @@ async def test_run_clones_and_pins_commit_when_no_env_checkout(
     async def fake_git(_context: Any, *arguments: str) -> str:
         commands.append(list(arguments))
         if arguments[0] == "clone":
+            built = Path(arguments[-1]) / "bin"
+            built.mkdir(parents=True, exist_ok=True)
             (Path(arguments[-1]) / "lineardesign").write_text("#!/bin/sh\n", encoding="utf-8")
+            (built / "LinearDesign_2D").write_text("built\n", encoding="utf-8")
         if arguments[-2:] == ("rev-parse", "HEAD"):
             return pinned + "0" * 33 + "\n"
         return ""
