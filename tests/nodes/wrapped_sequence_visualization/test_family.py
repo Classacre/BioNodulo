@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import inspect
+import re
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +16,7 @@ import pytest
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin import wrapped_sequence_visualization_family as family
 from bionodulo.nodes.builtin.wrapped_sequence_visualization_family import adapter, contracts
+from bionodulo.nodes.scripts import script_path
 
 
 CASES: dict[str, tuple[type[BaseNode], dict[str, Any], str, tuple[str, ...], tuple[str, ...]]] = {
@@ -116,7 +121,7 @@ CASES: dict[str, tuple[type[BaseNode], dict[str, Any], str, tuple[str, ...], tup
     "circos_wiggle_to_scatter": (
         family.CircosWiggleToScatterNode,
         {"input": "track.bw"},
-        "scatter-from-wiggle.py",
+        "circos_wiggle_to_scatter.py",
         ("scatter.tabular",),
         ("output",),
     ),
@@ -137,7 +142,7 @@ CASES: dict[str, tuple[type[BaseNode], dict[str, Any], str, tuple[str, ...], tup
     "circos_aln_to_links": (
         family.CircosAlignmentsToLinksNode,
         {"input": "alignment.maf", "input_ext": "maf"},
-        "alignments-to-links.py",
+        "circos_alignments_to_links.py",
         ("links.tabular",),
         ("output",),
     ),
@@ -158,7 +163,7 @@ CASES: dict[str, tuple[type[BaseNode], dict[str, Any], str, tuple[str, ...], tup
     "circos_wiggle_to_stacked": (
         family.CircosWiggleToStackedNode,
         {"input": ["one.bw", "two.bw"]},
-        "stack-histogram.py",
+        "circos_wiggle_to_stacked.py",
         ("stacked_histogram.tabular",),
         ("output",),
     ),
@@ -219,10 +224,8 @@ def test_every_owner_has_exact_pinned_wrapper_evidence(node_id: str) -> None:
 
 # The Galaxy wrapper files that BioNodulo does not ship; a person names the folder that holds them.
 GALAXY_TOOL_FILES = (
-    "fasta-stats.py", "karyotype-colors.py", "karyotype/karyotype.human.hg38.txt", "circos.conf", "ticks.conf",
-    "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json", "gc_skew.py", "scatter-from-wiggle.py",
-    "text-from-bed.py", "tiles-from-bed.py", "alignments-to-links.py", "stack-histogram.py",
-    "circos_tableviewer.conf", "circos_tableviewer_parse_table.conf",
+    "fasta-stats.py", "karyotype-colors.py", "karyotype/karyotype.human.hg38.txt", "gc_skew.py",
+    "text-from-bed.py", "tiles-from-bed.py",
 )
 
 
@@ -317,3 +320,149 @@ def test_conditional_outputs_keep_their_documented_port_names(
     assert node_class.VALIDATE_INPUTS(inputs) is True
     planned = node_class.PLAN_OUTPUTS(inputs, tmp_path)
     assert tuple(node_class.MAP_PLANNED_OUTPUTS(planned)) == expected_ports
+
+
+def _circos_configuration(command: str) -> dict[str, list[str]]:
+    """The configuration files a command writes, each as its lines."""
+    written = re.findall(r"printf %s '([^']*)' > \S+?/circos/conf/([a-z]+\.conf)", command)
+    return {name: text.splitlines() for text, name in written}
+
+
+def _circos_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **inputs: Any) -> str:
+    tools = tmp_path / "galaxy-tools"
+    for name in ("karyotype-colors.py", "karyotype/karyotype.human.hg38.txt"):
+        (tools / name).parent.mkdir(parents=True, exist_ok=True)
+        (tools / name).write_text("# helper\n", encoding="utf-8")
+    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
+    given = {**inputs, "output": "/work/circos"}
+    assert family.CircosNode.VALIDATE_INPUTS(given) is True
+    return family.CircosNode.render_command(given)
+
+
+def test_circos_writes_its_configuration_from_the_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wrapper has no configuration files to copy: it writes them for each job (macros_conffiles.xml)."""
+    command = _circos_command(
+        tmp_path,
+        monkeypatch,
+        units="kb",
+        limit_chromosomes="hs1;hs2:0-500",
+        chromosomes_reverse="hs2",
+        image_radius=900,
+        ideogram_radius=0.8,
+        ideogram_thickness=12,
+        angle_offset=10,
+        max_ticks=300,
+        max_ideograms=250,
+        max_links=400,
+        max_points_per_track=500,
+        output_svg=True,
+        data_tracks=["one.tsv", "two.tsv"],
+        link_tracks=["links.tsv"],
+    )
+
+    files = _circos_configuration(command)
+
+    assert {
+        "chromosomes_units = 1000",
+        "chromosomes = hs1;hs2:0-500",
+        "chromosomes_order = hs1,hs2",
+        "chromosomes_display_default = no",
+        "chromosomes_reverse = hs2",
+        "radius* = 900p",
+        "angle_offset = 10",
+        "png = yes",
+        "svg = yes",
+        "max_ticks* = 300",
+        "max_ideograms* = 250",
+        "max_links* = 400",
+        "max_points_per_track* = 500",
+        "karyotype = karyotype.txt",
+        "<<include ticks.conf>>",
+    } <= set(files["circos.conf"])
+    assert {"radius = 0.8r", "thickness = 12p"} <= set(files["ideogram.conf"])
+    assert "multiplier = 1e-3" in files["ticks.conf"]
+    data = files["data.conf"]
+    assert data.count("<plot>") == 2
+    assert {"file = data/data-0.txt", "file = data/data-1.txt", "r1 = 0.89r", "r0 = 0.8r"} <= set(data)
+    assert {"r1 = 0.79r", "r0 = 0.7r"} <= set(data), "the second track is one ring further in"
+    assert {"file = data/links-0.txt", "radius = 0.7r", "ribbon = yes"} <= set(files["links.conf"])
+
+
+def test_circos_asks_for_the_files_it_is_told_to_make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    svg_only = _circos_configuration(_circos_command(tmp_path, monkeypatch, output_png=False, output_svg=True))
+    defaults = _circos_configuration(_circos_command(tmp_path, monkeypatch))
+
+    assert "svg = yes" in svg_only["circos.conf"] and "png = yes" not in svg_only["circos.conf"]
+    assert "png = yes" in defaults["circos.conf"] and "svg = yes" not in defaults["circos.conf"]
+    assert "chromosomes_units = 1000000" in defaults["circos.conf"]
+    assert not any(line.startswith("chromosomes =") for line in defaults["circos.conf"])
+
+
+@pytest.mark.parametrize(
+    ("inputs", "named"),
+    [
+        ({"limit_chromosomes": "hs1\n<image>"}, "limit_chromosomes"),
+        ({"image_radius": 100}, "between 500 and 5000"),
+        ({"angle_offset": 200}, "between -180 and 180"),
+        ({"ideogram_thickness": -1}, "0 or more"),
+        ({"colour_profile": "neon"}, "neon"),
+    ],
+)
+def test_circos_refuses_settings_it_cannot_write(inputs: dict[str, Any], named: str) -> None:
+    assert named in str(family.CircosNode.VALIDATE_INPUTS(inputs))
+
+
+def _script(name: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, script_path(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_circos_links_of_a_minus_strand_maf_row_are_on_the_forward_strand(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MAF counts the start of a minus-strand row from the start of the reverse complement."""
+    pytest.importorskip("Bio")
+    maf = tmp_path / "a.maf"
+    maf.write_text(
+        "##maf version=1\na score=1\ns hg.chr1 2 3 - 100 ACG\ns mm.chr2 5 3 + 200 ACG\n\n", encoding="utf-8"
+    )
+
+    _script("circos_alignments_to_links").main(str(maf), "maf")
+
+    assert capsys.readouterr().out == "hg.chr1\t95\t98\tmm.chr2\t5\t8\n"
+
+
+class _BigWig:
+    """pyBigWig's reader: ``intervals`` answers None for a sequence without data."""
+
+    FILES = {
+        "one.bw": {"chr1": ((0, 10, 1.0),), "empty": None},
+        "two.bw": {"chr1": ((0, 10, 2.0),), "empty": None},
+        "other.bw": {"chr1": None, "empty": None},
+    }
+
+    def __init__(self, path: str) -> None:
+        self.data = self.FILES[path]
+
+    def chroms(self) -> dict[str, int]:
+        return dict.fromkeys(self.data, 100)
+
+    def intervals(self, chrom: str) -> Any:
+        return self.data[chrom]
+
+
+def test_circos_bigwig_conversions_skip_a_sequence_without_data(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "pyBigWig", types.SimpleNamespace(open=_BigWig))
+
+    _script("circos_wiggle_to_scatter").main("one.bw")
+    assert capsys.readouterr().out == "chr1\t0\t10\t1.0\n"
+
+    _script("circos_wiggle_to_stacked").main(["one.bw", "two.bw"])
+    assert capsys.readouterr().out == "chr1\t0\t10\t1.0,2.0\n"
+
+    with pytest.raises(SystemExit, match="chr1 .* none in: other.bw"):
+        _script("circos_wiggle_to_stacked").main(["one.bw", "other.bw"])
