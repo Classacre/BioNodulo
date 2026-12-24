@@ -7,7 +7,7 @@
 // own backend) is never sent there. A host knows this person by the guest
 // token it issued itself, which is held here in memory only, in the same
 // object as the address it is for, and goes when that address goes.
-import { getToken, type AuthSession } from '../auth/authStorage';
+import { getToken, ownSession, type AuthSession } from '../auth/authStorage';
 
 export interface CollabHost {
   /** The address of the tunnel, without a path. */
@@ -17,17 +17,35 @@ export interface CollabHost {
 }
 
 let openHost: CollabHost | null = null;
+let openWorkflowId: string | undefined;
 
-/** The host of the open room; null for the app's own backend, or no room. */
-export function setCollabHost(host: CollabHost | null): void {
+/** The host of the open room, and the workflow joined there; null for the app's own backend, or no room. */
+export function setCollabHost(host: CollabHost | null, workflowId?: string): void {
   openHost = host;
+  openWorkflowId = workflowId;
 }
 
 export function getCollabHost(): CollabHost | null {
   return openHost;
 }
 
-/** The token collaboration requests and sockets to `host` carry (null: the app's own backend). */
+/**
+ * The host to ask about one workflow: that of the open room for the workflow
+ * joined there, and null, the app's own backend, for every other one. Another
+ * machine is told nothing of this person's other tabs.
+ */
+export function collabHostOf(workflowId: string | null): CollabHost | null {
+  return workflowId === openWorkflowId ? openHost : null;
+}
+
+/**
+ * The token requests and sockets to `host` carry. For the app's own backend
+ * (null) that is the token of every request it answers itself, runs and the
+ * event socket included: it asks for one it can check while
+ * bionodulo.collab.enabled is on.
+ * What it issued itself comes first; the account's token is what a self-hosted
+ * app that accepts the account goes by.
+ */
 export function collabToken(host: CollabHost | null = openHost): string | null {
-  return host ? host.guest?.token ?? null : getToken();
+  return host ? host.guest?.token ?? null : ownSession()?.token ?? getToken();
 }

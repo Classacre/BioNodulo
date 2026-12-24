@@ -14,6 +14,7 @@ from bionodulo.nodes.builtin.annotation_family import (
     VEPNode,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 @pytest.mark.parametrize(
@@ -494,6 +495,7 @@ def test_vep_stages_tilde_expanded_clinvar_pair(
     clinvar_index = home / "clinvar.vcf.gz.tbi"
     clinvar_index.write_bytes(b"synthetic-tabix")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     inputs = _vep_inputs(
         tmp_path,
         clinvar="~/clinvar.vcf.gz",
@@ -551,10 +553,10 @@ async def test_annotation_dry_run_accepts_unmaterialized_runtime_inputs(tmp_path
 
     plans = {node["node_id"]: node for node in preview["nodes"]}
     assert plans["prokka-preview"]["command"][-1] == "/planned/contigs.fa"
-    snpeff_command = plans["snpeff-preview"]["command"]
+    snpeff_command = posix(plans["snpeff-preview"]["command"])
     assert snpeff_command[-2:] == ["GRCh38.105", "/planned/variants.vcf.gz"]
     assert snpeff_command[snpeff_command.index("-dataDir") + 1].endswith("/snpeff-preview/snpeff/snpeff_data")
-    vep_command = plans["vep-preview"]["command"]
+    vep_command = posix(plans["vep-preview"]["command"])
     assert vep_command[vep_command.index("--full_cache_dir") + 1] == ("/planned/homo_sapiens/113_GRCh38")
 
 

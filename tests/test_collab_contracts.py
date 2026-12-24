@@ -15,6 +15,7 @@ from bionodulo.collab.doc_store import extract_flat_snapshot
 from bionodulo.collab.models import CollabStore, WorkflowShare, WorkflowVersion
 from bionodulo.collab.permissions import PermissionChecker
 from bionodulo.collab.yjs_native_handler import _replace_flat_snapshot
+from tests.support.routes import served_paths
 
 
 def test_collab_routes_are_mounted_once() -> None:
@@ -30,7 +31,8 @@ def test_collab_routes_are_mounted_once() -> None:
     # When mounted under /api it must not be double-prefixed as /api/api/collab.
     from server import create_app
 
-    app_paths = {getattr(route, "path", "") for route in create_app().routes}
+    app_paths = served_paths(create_app())
+    assert any(path.startswith("/api/") for path in app_paths)
     assert all(not path.startswith("/api/api/collab") for path in app_paths)
 
 

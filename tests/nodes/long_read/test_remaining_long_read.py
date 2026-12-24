@@ -14,6 +14,7 @@ from bionodulo.nodes.builtin.long_read_family import (
     MedakaConsensusNode,
     MedakaNode,
 )
+from tests.support.paths import posix
 
 
 def test_pinned_authorities_outputs() -> None:
@@ -124,7 +125,7 @@ async def test_dorado_correct_captures_source_native_fasta_stdout(tmp_path: Path
 
 
 def test_dorado_duplex_renders_explicit_simplex_stereo_and_sidecar_mode() -> None:
-    command = DoradoDuplexNode.render_command(
+    command = posix(DoradoDuplexNode.render_command(
         {
             "pod5_dir": "/data/pod5",
             "model": "/models/simplex",
@@ -143,7 +144,7 @@ def test_dorado_duplex_renders_explicit_simplex_stereo_and_sidecar_mode() -> Non
             "overlap": 600,
             "output": "/tmp/run/dorado_duplex",
         }
-    )
+    ))
 
     assert command == [
         "dorado",

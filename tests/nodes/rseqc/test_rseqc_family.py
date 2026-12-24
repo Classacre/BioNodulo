@@ -11,6 +11,7 @@ from bionodulo.environments.constants import PACKAGE_MIN_VERSIONS
 from bionodulo.nodes.builtin.rseqc_family.adapter import RSeQCCommandNode
 from bionodulo.nodes.registry import NodeRegistry
 from scripts.gen_node_index import build_index
+from tests.support.paths import posix
 
 
 OUTPUT = "/work/node"
@@ -267,7 +268,7 @@ def test_rseqc_source_order_argv(
 ) -> None:
     node_class = registry.get(node_id)
     assert node_class is not None
-    assert node_class.render_command({**inputs, "output": OUTPUT}) == expected
+    assert posix(node_class.render_command({**inputs, "output": OUTPUT})) == expected
 
 
 @pytest.mark.parametrize(("node_id", "inputs", "_expected"), CASES, ids=[case[0] for case in CASES])

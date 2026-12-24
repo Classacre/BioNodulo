@@ -18,6 +18,7 @@ from bionodulo.nodes.builtin.crispr_family.crispresso2 import CRISPRESSO2Node
 from bionodulo.nodes.builtin.crispr_family.guide_rna_design import GuideRNADesignNode
 from bionodulo.nodes.builtin.crispr_family.mageck_count import MAGeCKCountNode
 from bionodulo.nodes.builtin.crispr_family.mageck_test import MAGeCKTestNode
+from tests.support.paths import posix
 
 
 EXTERNAL_NODES = (CasOffinderNode, CRISPRESSO2Node, MAGeCKCountNode, MAGeCKTestNode)
@@ -187,7 +188,7 @@ def test_mageck_count_renders_fastq_samples_and_native_outputs(tmp_path: Path) -
         "day0_label": "control",
         "output": "/work/mageck_count",
     }
-    assert MAGeCKCountNode.render_command(inputs) == [
+    assert posix(MAGeCKCountNode.render_command(inputs)) == [
         "mageck",
         "count",
         "-l",
@@ -228,7 +229,7 @@ def test_mageck_test_renders_source_order_and_native_outputs(tmp_path: Path) -> 
         "sort_criteria": "neg",
         "output": "/work/mageck_test",
     }
-    assert MAGeCKTestNode.render_command(inputs) == [
+    assert posix(MAGeCKTestNode.render_command(inputs)) == [
         "mageck",
         "test",
         "-k",
@@ -260,7 +261,7 @@ def test_mageck_test_supports_native_optional_and_repeated_control_groups() -> N
         "control_labels": ["control_a", "control_b"],
         "output": "/work/mageck_test",
     }
-    assert MAGeCKTestNode.render_command(inputs) == [
+    assert posix(MAGeCKTestNode.render_command(inputs)) == [
         "mageck",
         "test",
         "-k",

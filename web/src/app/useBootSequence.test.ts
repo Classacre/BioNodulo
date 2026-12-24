@@ -1,6 +1,8 @@
 import { renderHook } from '@testing-library/react';
 import type { TFunction } from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCollabHost } from '../api/remoteBase';
+import { setToken } from '../auth/authStorage';
 import { useBootSequence, type BootSequenceInput } from './useBootSequence';
 
 const mocks = vi.hoisted(() => ({
@@ -25,7 +27,11 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) if (typeof mock === 'function') mock.mockClear();
   mocks.startDesktopSession.mockImplementation(() => mocks.stopDesktop);
 });
-afterEach(() => { mocks.desktop.value = false; });
+afterEach(() => {
+  mocks.desktop.value = false;
+  setCollabHost(null);
+  localStorage.clear();
+});
 
 describe('the start of the editor', () => {
   it('moves the boot screen along and takes it away once, when settings and catalogue have settled', () => {
@@ -93,5 +99,13 @@ describe('the start of the editor', () => {
     expect(mocks.closeEvents).toHaveBeenCalledOnce();
     expect(mocks.connectEvents).toHaveBeenCalledTimes(2);
     expect(mocks.refreshHostStatus).toHaveBeenCalledOnce();
+  });
+
+  it('connects to its own host with the token for that one, also while a room on another machine is open', () => {
+    setToken('own');
+    renderHook(() => useBootSequence(input({ hostFeaturesEnabled: true })));
+    setCollabHost({ base: 'https://x.trycloudflare.com', guest: { token: 'guest', user: { id: 'g', name: 'Grace', color: '#123456' } } }, 'room-1');
+    const url = new URL((mocks.connectEvents.mock.calls[0][0] as () => string)());
+    expect([url.host, url.searchParams.get('token')]).toEqual([window.location.host, 'own']);
   });
 });

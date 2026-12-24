@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bionodulo.nodes.builtin.epigenomics_family.methyldackel import MethylDackelNode
+from tests.support.paths import posix
 
 
 def _inputs(**updates: object) -> dict[str, object]:
@@ -35,7 +36,7 @@ def test_contract_matches_pinned_release_defaults_and_outputs() -> None:
 
 
 def test_default_command_keeps_upstream_per_cytosine_mode() -> None:
-    command = MethylDackelNode.render_command(_inputs())
+    command = posix(MethylDackelNode.render_command(_inputs()))
 
     assert command[:9] == [
         "MethylDackel",
@@ -60,7 +61,7 @@ def test_default_command_keeps_upstream_per_cytosine_mode() -> None:
 
 
 def test_merge_context_is_explicit_and_min_depth_is_forwarded() -> None:
-    command = MethylDackelNode.render_command(_inputs(threads=8, merge_context=True, min_depth=5))
+    command = posix(MethylDackelNode.render_command(_inputs(threads=8, merge_context=True, min_depth=5)))
 
     assert command[0:7] == [
         "MethylDackel",

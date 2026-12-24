@@ -6,6 +6,7 @@ import pytest
 
 from bionodulo.nodes.builtin.samtools_family.adapter import _flag_sum
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 def _node(node_id: str) -> type:
@@ -69,7 +70,7 @@ def test_coverage_renders_source_supported_filters_and_keeps_sibling_index_contr
         "output": "/work/coverage",
     }
     assert node.VALIDATE_INPUTS(inputs) is True
-    command = node.render_command(inputs)
+    command = posix(node.render_command(inputs))
     assert ["-d", "500"] == command[command.index("-d") : command.index("-d") + 2]
     assert "--min-depth" in command
     assert "-D" in command and "-A" in command

@@ -37,6 +37,7 @@ from bionodulo.nodes.builtin.pangenomics_family.evidence import (
     PangenomicsCommandContract,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 CLASSES = (
@@ -178,23 +179,27 @@ def test_vg_construct_sidecar_validation_follows_vendored_vcflib_suffix_behavior
     )
 
 
-def test_vg_autoindex_pins_the_1631_zipcode_artifacts_and_xg_adapter() -> None:
+def test_vg_autoindex_pins_the_1631_zipcode_artifacts_and_xg_adapter(tmp_path: Path) -> None:
+    scratch = tmp_path / "vg scratch"
+    scratch.mkdir()
+    # The node refuses a scratch folder inside the run folder, which it takes to be the output's parent.
+    output = tmp_path / "run" / "vg_index"
     inputs = {
         "graph_gfa": "pan.gfa",
         "threads": 12,
         "output_prefix": "study graph",
-        "tmp_dir": "/scratch/vg",
+        "tmp_dir": str(scratch),
         "target_mem": "64G",
-        "output": "/tmp/vg_index",
+        "output": str(output),
     }
-    command = VGIndexNode.render_command(inputs)
+    command = posix(VGIndexNode.render_command(inputs))
     assert command[:12] == [
         "vg", "autoindex", "--workflow", "giraffe", "--gfa", "pan.gfa", "--prefix",
-        "/tmp/vg_index/study_graph", "--threads", "12", "--tmp-dir", "/scratch/vg",
+        f"{posix(str(output))}/study_graph", "--threads", "12", "--tmp-dir", posix(str(scratch)),
     ]
     assert "--ref-fasta" not in command
-    assert "/tmp/vg_index/study_graph.shortread.withzip.min" in command
-    assert "/tmp/vg_index/study_graph.shortread.zipcodes" in command
+    assert f"{posix(str(output))}/study_graph.shortread.withzip.min" in command
+    assert f"{posix(str(output))}/study_graph.shortread.zipcodes" in command
     assert [path.name for path in VGIndexNode.PLAN_OUTPUTS(inputs, "/tmp/run")] == [
         "study_graph.giraffe.gbz",
         "study_graph.shortread.withzip.min",
@@ -282,7 +287,7 @@ def test_vg_map_stages_gcsa_and_lcp_under_the_required_sibling_names(tmp_path: P
 
 
 def test_vg_call_never_renders_a_dangling_vcf_argument() -> None:
-    command = VGCallNode.render_command(
+    command = posix(VGCallNode.render_command(
         {
             "xg_graph": "graph.xg",
             "gam": "reads.gam",
@@ -292,7 +297,7 @@ def test_vg_call_never_renders_a_dangling_vcf_argument() -> None:
             "min_support": "3,5",
             "output": "/tmp/vg_call",
         }
-    )
+    ))
     assert command[:10] == [
         "vg", "pack", "-x", "graph.xg", "-g", "reads.gam", "-o", "/tmp/vg_call/aln.pack", "-t", "4",
     ]
@@ -330,9 +335,9 @@ def test_vcf_decompose_uses_vcfwave_or_the_named_legacy_operation() -> None:
 
 
 def test_pangenome_sv_deconstructs_a_real_xg_and_returns_the_tbi() -> None:
-    command = PangenomeSVNode.render_command(
+    command = posix(PangenomeSVNode.render_command(
         {"graph_gfa": "pan.gfa", "ref_path": "GRCh38", "threads": 8, "min_sv_length": 50, "output": "/tmp/sv"}
-    )
+    ))
     assert command[:9] == [
         "vg", "convert", "-x", "pan.gfa", ">", "/tmp/sv/graph.xg", "&&", "vg", "deconstruct",
     ]
@@ -348,7 +353,7 @@ def test_pangenome_sv_deconstructs_a_real_xg_and_returns_the_tbi() -> None:
 
 
 def test_panacus_contract_contains_only_033_histgrowth_options() -> None:
-    command = PangenomeStatsNode.render_command(
+    command = posix(PangenomeStatsNode.render_command(
         {
             "graph": "pan.gfa",
             "count": "bp",
@@ -361,7 +366,7 @@ def test_panacus_contract_contains_only_033_histgrowth_options() -> None:
             "shell_threshold": 0.1,
             "output": "/tmp/stats",
         }
-    )
+    ))
     assert command[:15] == [
         "panacus", "histgrowth", "pan.gfa", "--count", "bp", "--coverage", "1,2", "--quorum",
         "0.1,0.9", "--groupby-sample", "--hist", "-t", "6", ">", "/tmp/stats/rarefaction.tsv",
@@ -377,7 +382,7 @@ def test_panacus_contract_contains_only_033_histgrowth_options() -> None:
 
 
 def test_panaroo_contract_uses_only_documented_inputs_and_outputs() -> None:
-    command = PangenomeGeneNode.render_command(
+    command = posix(PangenomeGeneNode.render_command(
         {
             "annotations": ["sample one.gff", "sample-two.gff"],
             "clean_mode": "strict",
@@ -387,7 +392,7 @@ def test_panaroo_contract_uses_only_documented_inputs_and_outputs() -> None:
             "merge_paralogs": True,
             "output": "/tmp/panaroo",
         }
-    )
+    ))
     assert command[:12] == [
         "panaroo", "-i", "sample one.gff", "sample-two.gff", "-o", "/tmp/panaroo",
         "--clean-mode", "strict", "-t", "4", "--core_threshold", "0.95",
@@ -413,7 +418,7 @@ def test_minigraph_modes_emit_gfa_or_gaf_with_named_sparse_outputs() -> None:
         "mode": "align", "graph_gfa": "graph.gfa", "query_fasta": "query.fa", "preset": "asm", "threads": 4,
         "output": "/tmp/mg",
     }
-    assert MinigraphNode.render_command(align_inputs)[:10] == [
+    assert posix(MinigraphNode.render_command(align_inputs)[:10]) == [
         "minigraph", "-c", "-x", "asm", "-t", "4", "graph.gfa", "query.fa", ">", "/tmp/mg/alignment_gaf.gaf",
     ]
     assert MinigraphNode.MAP_PLANNED_OUTPUTS(MinigraphNode.PLAN_OUTPUTS(construct_inputs, "/tmp/run")) == {
@@ -454,7 +459,7 @@ def test_minigraph_cactus_tracks_only_requested_primary_artifacts() -> None:
         "odgi": True,
         "output": "/tmp/cactus",
     }
-    command = MinigraphCactusNode.render_command(inputs)
+    command = posix(MinigraphCactusNode.render_command(inputs))
     assert command == [
         "cactus-pangenome", "/tmp/cactus/work", "seqfile.txt", "--outDir", "/tmp/cactus",
         "--outName", "hprc", "--reference", "GRCh38", "--binariesMode", "local", "--maxCores",

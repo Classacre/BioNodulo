@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 OUTPUT = "/work/node"
@@ -272,7 +273,7 @@ def test_bcftools_contract_renders_native_argv(
     node_class = registry.get(node_id)
     rendered_inputs = {"output": OUTPUT, **inputs}
     assert node_class.VALIDATE_INPUTS(rendered_inputs) is True
-    assert node_class.render_command(rendered_inputs) == expected
+    assert posix(node_class.render_command(rendered_inputs)) == posix(expected)
     assert not {">", "|", "&&"}.intersection(expected)
 
 
@@ -350,7 +351,7 @@ def test_bcftools_random_access_contracts_fail_closed(
 
 def test_bcftools_filter_preserves_official_template_expr_alias(registry: NodeRegistry) -> None:
     node_class = registry.get("bcftools_filter")
-    command = node_class.render_command({"vcf": "in.vcf", "expr": "QUAL>=20", "output": OUTPUT, "threads": 0})
+    command = posix(node_class.render_command({"vcf": "in.vcf", "expr": "QUAL>=20", "output": OUTPUT, "threads": 0}))
     assert command == [
         "bcftools",
         "filter",
@@ -456,7 +457,7 @@ def test_bcftools_mpileup_zero_depth_means_unlimited(registry: NodeRegistry) -> 
     node_class = registry.get("bcftools_mpileup")
     inputs = {"input_bams": ["a.bam"], "no_reference": True, "max_depth": 0, "threads": 0}
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command({**inputs, "output": OUTPUT}) == [
+    assert posix(node_class.render_command({**inputs, "output": OUTPUT})) == [
         "bcftools",
         "mpileup",
         "--no-reference",
@@ -504,7 +505,7 @@ def test_bcftools_call_accepts_allele_constraint_with_targets(registry: NodeRegi
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "bcftools",
         "call",
         "-m",
@@ -577,7 +578,7 @@ def test_bcftools_merge_force_single_allows_one_indexed_input(registry: NodeRegi
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "bcftools",
         "merge",
         "--force-single",
@@ -678,7 +679,7 @@ def test_bcftools_gtcheck_accepts_distinct_prefixed_selectors(registry: NodeRegi
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "bcftools",
         "gtcheck",
         "--genotypes",
@@ -702,7 +703,7 @@ def test_bcftools_roh_af_fallback_and_plain_output_contract(registry: NodeRegist
     assert node_class.VALIDATE_INPUTS({"input_file": "in.vcf", "af_tag": "AF", "estimate_af": "-"}) is not True
     assert node_class.VALIDATE_INPUTS({"input_file": "in.vcf", "af_file": "af.tsv", "targets": "chr1"}) is not True
     assert node_class.VALIDATE_INPUTS({"input_file": "in.vcf", "output_type": "rz"}) is not True
-    rendered = node_class.render_command({"input_file": "in.vcf", "output_type": "sr", "threads": 8, "output": OUTPUT})
+    rendered = posix(node_class.render_command({"input_file": "in.vcf", "output_type": "sr", "threads": 8, "output": OUTPUT}))
     assert rendered[-6:] == ["--threads", "8", "-Osr", "-o", f"{OUTPUT}/roh.tsv", "in.vcf"]
 
 
@@ -740,7 +741,7 @@ def test_bcftools_convert_to_vcf_renders_gen_format_controls(registry: NodeRegis
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "bcftools",
         "convert",
         "--gensample2vcf",
@@ -770,7 +771,7 @@ def test_bcftools_convert_from_vcf_restores_documented_controls(registry: NodeRe
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    command = node_class.render_command(inputs)
+    command = posix(node_class.render_command(inputs))
     assert command[:4] == [
         "bcftools",
         "convert",
@@ -815,7 +816,7 @@ def test_bcftools_cnv_allows_source_default_single_sample(registry: NodeRegistry
     node_class = registry.get("bcftools_cnv")
     inputs = {"input_file": "in.vcf", "output": OUTPUT}
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "bcftools",
         "cnv",
         "--output-dir",
@@ -834,7 +835,7 @@ def test_bcftools_csq_enforces_trim_bound_and_renders_threads(registry: NodeRegi
         "gff_annot": "genes.gff3",
     }
     assert node_class.VALIDATE_INPUTS({**base, "trim_protein_seq": 0}) is not True
-    command = node_class.render_command({**base, "threads": 6, "output": OUTPUT})
+    command = posix(node_class.render_command({**base, "threads": 6, "output": OUTPUT}))
     assert command[-6:] == [
         "--threads",
         "6",
@@ -859,7 +860,7 @@ def test_bcftools_plugin_general_options_are_native_and_indexed(registry: NodeRe
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "bcftools",
         "+missing2ref",
         "--regions",
@@ -1012,7 +1013,7 @@ def test_bcftools_plugin_fixploidy_binds_default_to_map(registry: NodeRegistry) 
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
-    command = node_class.render_command(inputs)
+    command = posix(node_class.render_command(inputs))
     assert command[2:8] == ["--threads", "2", "-Oz", "-o", f"{OUTPUT}/fixploidy.vcf.gz", "in.vcf"]
     assert command[-8:] == [
         "--tags",
@@ -1127,7 +1128,7 @@ def test_bcftools_plugin_split_vep_renders_staged_vcf_controls(registry: NodeReg
     node_class = registry.get("bcftools_plugin_split_vep")
     select_only = {"input_file": "in.vcf", "select": "mane", "output": OUTPUT}
     assert node_class.VALIDATE_INPUTS(select_only) is True
-    assert node_class.render_command(select_only) == [
+    assert posix(node_class.render_command(select_only)) == [
         "bcftools",
         "+split-vep",
         "--select",
