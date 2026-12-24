@@ -1,5 +1,5 @@
 // The export dialog's panel: a refusal or an empty notice sits in a box and the
-// panel has no resize grip over nothing, and the picture is its own frame.
+// panel has no resize grip over nothing, and the picture keeps its shape in it.
 // The stylesheet is read as text (the test environment does not lay it out);
 // the drawn sizes are measured in the browser spec cp-109-polish.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -87,7 +87,8 @@ describe('the export panel without anything to show', () => {
   it('keeps its grip while a picture or a text shows', async () => {
     apiMocks.apiPost.mockResolvedValue({ content: 'nextflow content' });
     await renderModal();
-    await screen.findByRole('img');
+    // The frame takes the room, the picture its shape in it.
+    expect((await screen.findByRole('img')).parentElement).toHaveClass('export-image-frame');
     expect(panel()).not.toHaveClass('export-panel-still');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Nextflow' }));
@@ -134,12 +135,13 @@ describe('the export stylesheet', () => {
     expect(exportCss.indexOf('.export-placeholder-error {')).toBeGreaterThan(exportCss.indexOf('.export-placeholder {'));
   });
 
-  it('makes the picture its own frame: 8:5, centred, with no border or background of its own', () => {
+  it('keeps the picture 8:5 and centred in what the panel has left, with no border or background of its own', () => {
+    expect(declarationsOf('.export-image-frame')).toMatchObject({
+      display: 'flex', flex: '1 1 0', 'align-items': 'center', 'justify-content': 'center', 'min-height': '0', 'container-type': 'size',
+    });
     const image = declarationsOf('.export-image');
-    expect(image['aspect-ratio']).toBe('8 / 5');
-    expect(image.width).toBe('auto');
-    expect(image['max-width']).toBe('100%');
-    expect(image['align-self']).toBe('center');
+    expect(image).toMatchObject({ flex: 'none', width: 'min(100cqw, 160cqh)', 'aspect-ratio': '8 / 5' });
+    expect(image).not.toHaveProperty('max-width');
     expect(image).not.toHaveProperty('border');
     expect(image).not.toHaveProperty('background-color');
     expect(declarationsOf('.export-image.transparent')['background-image']).toContain('linear-gradient');

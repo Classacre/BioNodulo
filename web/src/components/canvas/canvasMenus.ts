@@ -75,6 +75,7 @@ function groupItems(frame: WorkflowNode): MenuItem[] {
   return [
     { key: 'rename', commandId: 'canvas.rename', args, icon: 'edit' },
     { key: 'ungroup', commandId: 'canvas.ungroup', args, icon: 'ungroup' },
+    { key: 'fitFrame', commandId: 'canvas.fitFrame', args, icon: 'maximize' },
     { key: 'selectContents', commandId: 'canvas.selectGroupContents', args, icon: 'target' },
     { key: 'sep1', kind: SEPARATOR },
     { key: 'deleteFrame', commandId: 'canvas.deleteFrame', args, icon: 'trash', danger: true },

@@ -59,6 +59,11 @@ async function panelNumbers(page: Page) {
       img: imgBox && imgStyle && {
         ratio: imgBox.width / imgBox.height,
         bottomGap: panelBox.bottom - imgBox.bottom,
+        // From the row above the picture to the picture, and from the picture to the panel's edge.
+        above: imgBox.top - panel.querySelector('.export-options')!.getBoundingClientRect().bottom - parseFloat(getComputedStyle(panel).rowGap),
+        left: imgBox.left - panelBox.left,
+        right: panelBox.left + panel.clientWidth - imgBox.right,
+        panelHeight: panelBox.height,
         width: imgBox.width,
         panelWidth: panel.clientWidth,
         border: imgStyle.borderTopWidth,
@@ -155,6 +160,29 @@ test.describe('the export dialog', () => {
       if (size.width === 1440) await look(page, PKG, '3-export-picture');
       await page.keyboard.press('Escape');
       await expect(page.locator('.modal-content')).toHaveCount(0);
+    }
+  });
+
+  test('keeps the picture its shape, centred, when the panel is dragged tall', async ({ editorHost, page }) => {
+    await page.setViewportSize({ width: 1000, height: 1300 });
+    await openEditor(editorHost, page, FIVE_NODES);
+    await openExport(page);
+    await expect(page.locator('.export-image')).toBeVisible();
+    // What the corner handle does; the panel's own limit still counts.
+    await page.locator('#export-format-panel').evaluate(panel => { panel.style.height = '1000px'; });
+    for (const transparent of [false, true]) {
+      await page.getByLabel('Transparent background').setChecked(transparent);
+      await page.waitForTimeout(600);
+      const { img } = await panelNumbers(page);
+      const name = `transparent ${transparent}: ${JSON.stringify(img)}`;
+      expect(img!.panelHeight, name).toBeGreaterThan(900);
+      expect(Math.abs(img!.ratio - 1.6), name).toBeLessThanOrEqual(0.02);
+      expect(img!.width, name).toBeLessThanOrEqual(img!.panelWidth + 0.5);
+      expect(img!.width, name).toBeGreaterThanOrEqual(img!.panelWidth - 1);
+      expect(Math.abs(img!.above - img!.bottomGap), name).toBeLessThanOrEqual(1);
+      expect(Math.abs(img!.left - img!.right), name).toBeLessThanOrEqual(1);
+      // The pattern is the picture's own background, so it ends where the picture does.
+      expect(img!.checkerboard, name).toBe(transparent);
     }
   });
 });

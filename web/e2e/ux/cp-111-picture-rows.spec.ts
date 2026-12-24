@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { expect, test } from '../fixtures';
+import { catalog, expect, test } from '../fixtures';
 import { resizeTo, VIEWPORTS } from './look';
 import { mutedPixels, openExport, openTemplate, pictureNodes, readTemplate, serve, TEMPLATES_DIR, type TemplateFile } from './pictures';
 
@@ -61,9 +61,12 @@ test.describe('the export picture', () => {
               expect(node[side], `${side} rows of ${title}`).toHaveLength(canvas[title][side].length);
               node[side].forEach((name, row) => {
                 const whole = canvas[title][side][row];
-                if (name.endsWith('…')) expect(whole.startsWith(name.slice(0, -1)), `"${name}" is a start of "${whole}"`).toBe(true);
-                else expect(name).toBe(whole);
+                // Whole, or its start and, after the ellipsis, nothing or its end.
+                const [start, end] = name.split('…');
+                if (end === undefined) expect(name).toBe(whole);
+                else expect(whole.startsWith(start) && whole.endsWith(end), `"${name}" is "${whole}" cut`).toBe(true);
               });
+              expect(new Set(node[side]).size, `${side} rows of ${title} read differently`).toBe(new Set(canvas[title][side]).size);
             }
             expect(node.left.length + node.right.length, `${title} has rows`).toBeGreaterThan(0);
             expect(node.fontSize * 0.92, `text size of ${title}`).toBeGreaterThanOrEqual(9);
@@ -88,6 +91,22 @@ test.describe('the export picture', () => {
       });
     }
   }
+
+  // Measured in the browser's own font, which decides how much of a name fits.
+  test('draws no two cut names alike on one side of a node, in any shipped template', async ({ editorHost, page }) => {
+    editorHost.api({ '/object_info': catalog });
+    await editorHost.open('/');
+    await page.evaluate(() => document.fonts.ready);
+    for (const file of readdirSync(TEMPLATES_DIR).filter(name => name.endsWith('.json'))) {
+      const { nodes } = await pictureNodes(page, readTemplate(file.replace(/\.json$/, '')));
+      for (const node of nodes) {
+        for (const names of [node.left, node.right]) {
+          const cut = names.filter(name => name.includes('…'));
+          expect(new Set(cut).size, `${file}: ${names.join(', ')}`).toBe(cut.length);
+        }
+      }
+    }
+  });
 
   test('marks the rows of a middling workflow and leaves the nodes of a large one plain', async ({ editorHost, page }) => {
     const middling = readTemplate('variant_calling_pipeline');

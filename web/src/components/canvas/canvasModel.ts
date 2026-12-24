@@ -128,6 +128,8 @@ export interface CanvasActions extends BioNodeActions {
   deleteFrame: (groupId: string) => void;
   /** Delete a group frame and every node in it. */
   deleteGroup: (groupId: string) => void;
+  /** Make each of these group frames as large as the nodes in it need; empty and pinned frames stay. One undo step. */
+  fitFrames: (frameIds: readonly string[]) => void;
   /** Select the nodes in a group frame. */
   selectGroupContents: (groupId: string) => void;
 }
