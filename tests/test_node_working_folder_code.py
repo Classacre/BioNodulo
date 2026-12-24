@@ -583,6 +583,10 @@ OWN_SCRIPT_CASES = {
         {"input_bam": "in.bam", "variants_tsv": "v.tsv", "input_bed": "p.bed", "output": "/work/ivar_removereads"},
         "ivar_complete_mask.py",
     ),
+    "ivar_variants": (
+        {"input_bam": "in.bam", "ref": "ref.fa", "output_format": "vcf", "output": "/work/ivar_variants"},
+        "ivar_variants_to_vcf.py",
+    ),
     "pangenome_gene": ({"annotations": ["a.gff", "b.gff"], "output": "/work/pangenome_gene"}, "pangenome_gene_plot.py"),
     "pangenome_stats": ({"graph": "graph.gfa", "output": "/work/pangenome_stats"}, "pangenome_stats_summary.py"),
 }
@@ -599,7 +603,10 @@ def test_the_apps_own_script_is_started_by_its_absolute_path(registry: NodeRegis
     assert not any("bionodulo.nodes.scripts" in word for word in command)
 
 
-@pytest.mark.parametrize("name", ["ivar_complete_mask.py", "pangenome_gene_plot.py", "pangenome_stats_summary.py"])
+@pytest.mark.parametrize(
+    "name",
+    ["ivar_complete_mask.py", "ivar_variants_to_vcf.py", "pangenome_gene_plot.py", "pangenome_stats_summary.py"],
+)
 def test_a_module_planted_in_the_working_folder_is_not_imported_by_the_script(tmp_path: Path, name: str) -> None:
     """Real Python: the working folder holds a planted bionodulo package and stdlib-named modules."""
     work = tmp_path / "work"

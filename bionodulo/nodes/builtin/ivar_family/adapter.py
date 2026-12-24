@@ -24,12 +24,18 @@ class IVarConsensusNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-pipefail"
     SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
+        # Without pipefail a failing mpileup would leave a result from only a part of the reads.
         cmd = [
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "samtools",
             "mpileup",
             "-A",
@@ -71,7 +77,15 @@ class IVarConsensusNode(CommandNode):
                 "input_bam": ("BAM", {"description": "Aligned BAM file"}),
                 "min_qual": ("INT", {"default": 20, "min": 0, "max": 255}),
                 "min_freq": ("FLOAT", {"default": 0.0, "min": 0, "max": 1}),
-                "min_indel_freq": ("FLOAT", {"default": 0.8, "min": 0, "max": 1}),
+                "min_indel_freq": (
+                    "FLOAT",
+                    {
+                        "default": 0.8,
+                        "min": 0,
+                        "max": 1,
+                        "description": "Minimum insertion frequency (iVar -c); deletions are not affected",
+                    },
+                ),
                 "min_depth": ("INT", {"default": 10, "min": 1}),
                 "depth_action": ("STRING", {"default": "-n N", "options": ["-k", "-n N", "-n -"]}),
             },
@@ -102,14 +116,25 @@ class IVarFilterVariantsNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-19columns"
+    SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
-        cmd = ["ivar", "filtervariants"]
+        # ivar 1.4.4 filtervariants knows 19 columns and skips a table with more, but its own
+        # variants command writes a twentieth (POS_AA). The columns of the result are named after
+        # the files it is given, so those are short names in the step folder.
+        cmd = ["set", "-o", "pipefail", "&&"]
+        tables: list[str] = []
+        for number, table in enumerate(_as_list(inputs.get("inputs")), start=1):
+            tables.append(f"{number}_{_safe_name(table)}")
+            cmd.extend(["cut", "-f1-19", table, ">", f"{out}/{tables[-1]}", "&&"])
+        cmd.extend(["cd", out, "&&", "ivar", "filtervariants"])
         _add_if_value(cmd, "-t", inputs.get("min_fraction", 1.0))
-        cmd.extend(["-p", f"{out}/filtered"])
-        cmd.extend(_as_list(inputs.get("inputs")))
+        cmd.extend(["-p", "filtered", *tables])
+        # iVar leaves a table it cannot read out of the result and still succeeds.
+        cmd.extend(["|", "awk", "/did not match/ { skipped = 1 } { print } END { exit skipped }"])
         return cmd
 
     @classmethod
@@ -122,7 +147,16 @@ class IVarFilterVariantsNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "inputs": ("TSV", {"list": True, "description": "iVar variant TSV files for each replicate or sample"}),
+                "inputs": (
+                    "TSV",
+                    {
+                        "list": True,
+                        "description": (
+                            "iVar variant TSV files for each replicate or sample. The result names its columns "
+                            "after them, numbered as listed, and leaves out POS_AA, which iVar 1.4.4 cannot read here"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "min_fraction": (
@@ -433,25 +467,31 @@ class IVarVariantsNode(CommandNode):
 
     LEGACY_NODE_ID = "ivar_variants"
     DISPLAY_NAME = "iVar Variants"
-    REQUIRED_CONDA_PACKAGES = ["samtools", "ivar"]
+    REQUIRED_CONDA_PACKAGES = ["samtools", "ivar", "python"]
     CATEGORY = "variant"
     DESCRIPTION = "Call iSNVs and indels from aligned viral amplicon reads with iVar variants."
     SEARCH_ALIASES = [BIONODULO_BUILTIN_ALIAS, "ivar", "ivar variants", "viral variants", "amplicon variants", "iSNV"]
     RETURN_TYPES = ("TSV", "VCF")
     RETURN_NAMES = ("variants_tsv", "variants_vcf")
-    REQUIRED_EXECUTABLES = ["samtools", "ivar"]
+    REQUIRED_EXECUTABLES = ["samtools", "ivar", "python"]
     DOCUMENTATION_URL = "https://andersen-lab.github.io/ivar/html/"
     CITATION_DOIS = ["10.1186/s13059-018-1618-7"]
     CITATION_URLS = [f"{DOI_URL}10.1186/s13059-018-1618-7"]
     CITATION_TEXT = "An amplicon-based sequencing framework for accurately measuring intrahost virus diversity using PrimalSeq and iVar."
     VERSION = "1.4.4"
+    CACHE_VERSION = "1.4.4-pipefail"
     SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         output_format = str(inputs.get("output_format", "tabular"))
+        # Without pipefail a failing mpileup would leave a result from only a part of the reads.
         cmd = [
+            "set",
+            "-o",
+            "pipefail",
+            "&&",
             "samtools",
             "mpileup",
             "-A",
@@ -477,7 +517,7 @@ class IVarVariantsNode(CommandNode):
         if output_format in {"tabular", "tabular_and_vcf"} and gtf:
             cmd.extend(["-r", str(inputs.get("ref", "")), "-g", gtf])
         if output_format in {"vcf", "tabular_and_vcf"}:
-            cmd.extend(["&&", "ivar_variants_to_vcf.py"])
+            cmd.extend(["&&", "python", str(script_path("ivar_variants_to_vcf.py"))])
             if inputs.get("pass_only"):
                 cmd.append("--pass_only")
             cmd.extend([f"{out}/variants.tsv", f"{out}/variants.vcf"])
