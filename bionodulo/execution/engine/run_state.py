@@ -302,8 +302,9 @@ def _files_nobody_read(state: RunState, artifacts: list[dict[str, Any]]) -> list
     The run after the cancel, which may be the recovery of a cloud machine
     that was taken away, must find every finished step in the cache. The cache
     reads a picture past the workflow written into it, but a picture a
-    finished step has read stays as it is all the same. A subgraph, or a control node with its body, may hold finished steps
-    without being finished itself: as a reader it counts once it has begun.
+    finished step has read stays as it is all the same. A subgraph, or a
+    control node with its body, may hold finished steps without being finished
+    itself: as a reader it counts once it has begun.
     A step a control node runs is judged by that control node, unless it has
     finished itself: a provider a loop pulled into its body may also have run
     in the outer graph, before a loop that never began.
