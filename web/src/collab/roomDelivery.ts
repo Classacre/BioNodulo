@@ -30,6 +30,12 @@ export class RoomDelivery {
   private held = 0;
   /** How many of them each state request that has no answer yet was sent after, oldest request first. */
   private asked: number[] = [];
+  /**
+   * Whether the room takes what is written here. It refuses what a viewer
+   * writes and answers their state requests all the same, so while this is
+   * false an answer confirms nothing. What was confirmed before stays so.
+   */
+  accepted = true;
 
   constructor(doc: Y.Doc) {
     // What the room sent is applied by a transaction that is not local.
@@ -41,11 +47,6 @@ export class RoomDelivery {
   /** The room is known to hold everything written here. */
   get settled(): boolean {
     return this.held === this.written;
-  }
-
-  /** Nothing was written here. */
-  get untouched(): boolean {
-    return this.written === 0;
   }
 
   /**
@@ -69,7 +70,8 @@ export class RoomDelivery {
    * behind by one, so less counts as held than is, never more.
    */
   answered(): void {
-    this.held = this.asked.shift() ?? this.held;
+    const held = this.asked.shift();
+    if (this.accepted && held !== undefined) this.held = held;
   }
 }
 
@@ -92,14 +94,14 @@ export function isStateAnswer(data: unknown): boolean {
 /**
  * Asks the room of a connection for its state (soon after an edit, when the
  * room has synced, and every now and then) and notes in `delivery` what its
- * answers confirm, until the returned function is called. For a room that
+ * answers confirm, until `stop` is called. `ask` asks at once. For a room that
  * answers only the one who asked, and a provider that sends no periodic
  * requests of its own. `encodeStateVector` is the one of yjs, which the caller
  * loads when the first room opens.
  */
 export function confirmDelivery(
   provider: WebsocketProvider, delivery: RoomDelivery, encodeStateVector: (doc: Y.Doc) => Uint8Array,
-): () => void {
+): { ask: () => void; stop: () => void } {
   const { doc } = provider;
   let afterEdit: ReturnType<typeof setTimeout> | undefined;
 
@@ -138,9 +140,12 @@ export function confirmDelivery(
   doc.on('update', askSoon);
   const periodic = setInterval(ask, STATE_REQUEST_INTERVAL_MS);
 
-  return () => {
-    clearInterval(periodic);
-    clearTimeout(afterEdit);
-    doc.off('update', askSoon);
+  return {
+    ask,
+    stop: () => {
+      clearInterval(periodic);
+      clearTimeout(afterEdit);
+      doc.off('update', askSoon);
+    },
   };
 }

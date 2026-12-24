@@ -405,6 +405,26 @@ describe('whether this person may only view the session', () => {
     expect(answers()).toEqual({ shared: { canWrite: !viewer, viewer }, beside: { canWrite: true, viewer } });
   });
 
+  it('a guest viewer who shares a workflow of their own without leaving is no viewer there, and still one of the workflow they were invited to', async () => {
+    store.set(cloudInviteSessionAtom, invitedAs({ member: false, role: 'viewer' }));
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined: { workflowId: 'wf', role: 'viewer' } });
+    invitations.createCloudInvite.mockResolvedValue({ link: 'https://cloud.example/s/own' });
+    const { tab, props } = shell();
+    const own: Workflow = { ...tab.current, id: 'own', name: 'Own' };
+    const both = {
+      ...props, getTabs: () => ({ workflows: [tab.current, own], activeIndex: 1, unsaved: new Set<string>() }), openWorkflowIds: 'wf\nown',
+    };
+    const now = () => ({ canWrite: collabRoom.current?.canWrite(), viewer: collabRoom.current?.viewerOfSession() });
+    const view = render(<CollabLayer {...both} workflowId="own" workflowName="Own" />);
+    expect(now()).toEqual({ canWrite: true, viewer: true });
+    act(() => requestCollab({ type: 'create' }));
+    await waitFor(() => expect(store.get(collabSessionAtom).cloudLink?.workflowId).toBe('own'));
+    expect(now()).toEqual({ canWrite: true, viewer: false });
+    view.rerender(<CollabLayer {...both} />);
+    expect(now()).toEqual({ canWrite: false, viewer: true });
+    view.unmount();
+  });
+
   it('a guest viewer who left and shares a workflow of their own is no viewer there, and still one of the workflow they were invited to', async () => {
     store.set(collabSessionAtom, IDLE_COLLAB_SESSION);
     page.link = { workflowId: 'wf', inviteToken: 'tok' };

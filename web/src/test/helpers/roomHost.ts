@@ -34,6 +34,7 @@ export function roomHost(tab: TabRef, overrides: Partial<RoomHost> = {}): RoomHo
     countOthers: () => 0,
     savedBase: () => null,
     matched: () => undefined,
+    leftUnconfirmed: () => undefined,
     delivered: () => true,
     noteMatched: () => undefined,
     beforeReplace: () => undefined,

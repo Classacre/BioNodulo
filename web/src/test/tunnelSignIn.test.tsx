@@ -21,7 +21,11 @@ import '../i18n';
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 vi.mock('../settings/store', () => ({ useSettingsReady: () => true, getSetting: () => false, setSetting: () => undefined }));
 
-const sockets = vi.hoisted(() => ({ opened: [] as Array<{ url: string; room: string; params: Record<string, string> }> }));
+const sockets = vi.hoisted(() => ({
+  opened: [] as Array<{ url: string; room: string; params: Record<string, string> }>,
+  /** What the connection opened last reports to the editor. */
+  say: (_event: string, _value: unknown): void => undefined,
+}));
 vi.mock('y-websocket', () => ({
   WebsocketProvider: class {
     shouldConnect = true;
@@ -32,8 +36,11 @@ vi.mock('y-websocket', () => ({
     constructor(url: string, room: string, readonly doc: unknown, options: { params: Record<string, string> }) {
       this.params = options.params;
       sockets.opened.push({ url, room, params: options.params });
+      const handlers: Array<[string, (value: unknown) => void]> = [];
+      this.on = (event, handler) => { handlers.push([event, handler]); };
+      sockets.say = (event, value) => handlers.forEach(([name, handler]) => { if (name === event) handler(value); });
     }
-    on() {}
+    on: (event: string, handler: (value: unknown) => void) => void;
     off() {}
     disconnect() {}
     destroy() {}
@@ -182,6 +189,32 @@ describe('a link to a room behind a tunnel, followed by a person who is signed i
     expectStillSignedIn();
     expect(store.get(collabSessionAtom)).toEqual(IDLE_COLLAB_SESSION);
     expect(getCollabHost()).toBeNull();
+    unmount();
+  });
+
+  it.each([
+    ['refuses to say', 401, { detail: 'Not for you' }, 'editor'],
+    ['calls them the owner', 200, { workflow_id: 'room-1', role: 'owner' }, 'editor'],
+    ['has made them a viewer', 200, { workflow_id: 'room-1', role: 'viewer' }, 'viewer'],
+  ])('asks that host for the role at a connection, with its own guest token and without the invitation; it %s', async (_case, status, body, role) => {
+    const { unmount } = followLink();
+    await join();
+    await waitFor(() => expect(sockets.opened).toHaveLength(1));
+    await waitFor(() => expect(store.get(collabSessionAtom).status).toBe('active'));
+    sent = [];
+    host = request => (request.url.endsWith('/rooms/join') ? [status, body] : obliging(request));
+    act(() => sockets.say('status', { status: 'connected' }));
+    await waitFor(() => expect(toHost().some(request => request.url.endsWith('/rooms/join'))).toBe(true));
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+
+    expect(sent.filter(request => request.url.endsWith('/rooms/join'))).toEqual([
+      { method: 'POST', url: `${TUNNEL}/api/collab/rooms/join`, authorization: 'Bearer GUEST-TOKEN', body: { workflow_id: 'room-1', invite_token: null } },
+    ]);
+    // The session is still a guest's in that host's room, and nobody is asked to sign in.
+    expect(store.get(collabSessionAtom)).toMatchObject({ status: 'active', pending: null, joined: { workflowId: 'room-1', role } });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(everythingSentOut()).not.toContain(ACCOUNT);
+    expectStillSignedIn();
     unmount();
   });
 

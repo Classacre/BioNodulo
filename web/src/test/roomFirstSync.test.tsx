@@ -90,7 +90,7 @@ const R2 = '2026-11-24T09:00:00.000Z';
 const R3 = '2026-11-25T09:00:00.000Z';
 
 const facts = (over: Partial<FirstSyncFacts>): FirstSyncFacts => ({
-  role: 'cloudMember', canWrite: true, others: 0, roomEmpty: false, waited: false, roomContent: 'room', tabContent: 'tab',
+  role: 'cloudMember', canWrite: true, others: 0, roomEmpty: false, waited: false, roomContent: 'room', tabContent: 'tab', roomChanged: false,
   tabBlank: false, tabChanged: false, hasBase: true, stamp: null, tabRevision: R2, ...over,
 });
 
@@ -101,6 +101,11 @@ describe('the decision at first sync, one case per row', () => {
     ['a viewer writes nothing into an empty room', { roomEmpty: true, canWrite: false }, 'bind'],
     ['equal content binds', { roomContent: 'same', tabContent: 'same' }, 'bind'],
     ['a viewer takes the room', { canWrite: false, tabChanged: true }, 'adopt'],
+    ['a guest viewer of a cloud room takes it too', { role: 'cloudGuest', canWrite: false, tabChanged: true }, 'adopt'],
+    ['a viewer on the app\'s backend whose tab holds changes of their own takes the room and keeps those as a copy',
+      { role: 'localGuest', canWrite: false, tabChanged: true, hasBase: false }, 'adoptKeepMine'],
+    ['such a viewer without changes of their own has nothing to keep', { role: 'localGuest', canWrite: false }, 'adopt'],
+    ['such a viewer with an empty tab neither', { role: 'localGuest', canWrite: false, tabBlank: true, tabChanged: true }, 'adopt'],
 
     ['member: a room that is a saved revision older than the row takes the tab',
       { stamp: { revision: R1, content: 'room' } }, 'push'],
@@ -138,6 +143,8 @@ describe('the decision at first sync, one case per row', () => {
 
     ['host: a tab changed outside the session replaces a room nobody is in',
       { role: 'localHost', tabChanged: true, hasBase: false }, 'push'],
+    ['host: the same when the room holds something else than this tab left in it: the person is asked',
+      { role: 'localHost', tabChanged: true, hasBase: false, roomChanged: true }, 'askSession'],
     ['host: a tab changed outside the session against a room with others in it: the person is asked',
       { role: 'localHost', tabChanged: true, hasBase: false, others: 1 }, 'askSession'],
     ['host: a tab that still holds what it last shared takes the room', { role: 'localHost', others: 1 }, 'adopt'],
@@ -976,12 +983,13 @@ describe('the room document of a tab', () => {
     before.setOwner('ada');
     before.noteMatched('wf', 'content');
     before.noteMatched('gone', 'other');
-    before.noteMatched('gone', null);
+    before.noteMatched('gone', 'other and an edit', false);
 
     const reloaded = new RoomDocs(true);
     reloaded.setOwner('ada');
     expect(reloaded.matchedContent('wf')).toBe('content');
     expect(reloaded.matchedContent('gone')).toBeUndefined();
+    expect(reloaded.leftUnconfirmed('gone')).toBe('other and an edit');
     const someoneElse = new RoomDocs(true);
     someoneElse.setOwner('grace');
     expect(someoneElse.matchedContent('wf')).toBeUndefined();

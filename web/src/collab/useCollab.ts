@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { getDefaultStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type * as Y from 'yjs';
@@ -6,7 +6,7 @@ import type { WebsocketProvider } from 'y-websocket';
 import { createWorkflowDoc } from './yjsDoc';
 import { attachAwareness, setLocalUser } from './awarenessStore';
 import { onRoomArrived } from './roomArrival';
-import { confirmDelivery } from './roomDelivery';
+import { confirmDelivery, type RoomDelivery } from './roomDelivery';
 import type { RoomDocs } from './roomDocs';
 import { cloudInviteSessionAtom, type CloudInviteSession } from '../auth/inviteSession';
 import { getCollabClientToken, WebsiteApiError } from '../api/website';
@@ -26,6 +26,9 @@ const SESSION_ENDED_CLOSE_CODE = 4410;
 
 /** A room token is renewed this long before it expires. */
 export const TOKEN_RENEW_BEFORE_MS = 5 * 60_000;
+/** How long a connection waits to hear which role this person has before the first sync goes on with the role known so far. */
+export const ROLE_WAIT_MS = 3000;
+
 /** A token minted less than this ago is not why a connection failed. */
 const TOKEN_FRESH_MS = 60_000;
 /** How soon a renewal that could not reach the website is tried again. */
@@ -47,6 +50,20 @@ export interface CollabRoomState {
   /** The host of the room ended the session: nothing reconnects. */
   endedByHost: boolean;
 }
+
+/** What the backend says about the role of this person at a connection. */
+export interface RoomRoleNow {
+  canWrite: boolean;
+  /** They could change the room until now, and no longer can. */
+  lowered: boolean;
+}
+
+/**
+ * Asks which role this person has in a room as a connection to it opens; null
+ * where there is nothing to ask. `stillOpen` says whether that connection is
+ * the open one: an answer that comes later counts for nothing (null).
+ */
+export type AskRole = (workflowId: string, stillOpen: () => boolean) => Promise<RoomRoleNow | null> | null;
 
 interface RoomAccess {
   wsUrl: string;
@@ -155,8 +172,15 @@ async function cloudRoomAccess(workflowId: string, sessionId: string): Promise<R
  * way round. A room that refuses the person has its document dropped, and
  * every document is dropped when `person` changes: whoever is signed in, as an
  * account or as a share link's guest.
+ *
+ * `askRole`: a host can change a guest's role at any time, and the guest's
+ * socket is closed for it only when it is open. So the role is asked at every
+ * connection, and the room counts as synced once it is known: what the first
+ * sync does with the tab depends on it.
  */
-export function useCollab(workflowId: string | null, user: CollabUser, docs: RoomDocs, person: string = user.id): CollabRoomState {
+export function useCollab(
+  workflowId: string | null, user: CollabUser, docs: RoomDocs, person: string = user.id, askRole?: AskRole,
+): CollabRoomState {
   const { t } = useTranslation();
   const tRef = useRef(t);
   const [room, setRoom] = useState<CollabRoomState['room']>(null);
@@ -167,6 +191,8 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
   const [error, setError] = useState<string | null>(null);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [endedByHost, setEndedByHost] = useState(false);
+  // Counted up to open the same room once more, with a document of its own.
+  const [opening, openAgain] = useReducer((count: number) => count + 1, 0);
   const localSessionIdRef = useRef<string>(newSessionId());
 
   const awarenessUser = useMemo<CollabUser>(() => ({
@@ -179,6 +205,8 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
   }), [user.id, user.name, user.color, user.role, workflowId]);
   const awarenessUserRef = useRef(awarenessUser);
   awarenessUserRef.current = awarenessUser;
+  const askRoleRef = useRef(askRole);
+  askRoleRef.current = askRole;
 
   useEffect(() => {
     tRef.current = t;
@@ -224,7 +252,12 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
     let provider: WebsocketProvider | null = null;
     let detachAwareness: (() => void) | null = null;
     let destroyAwareness: (() => void) | null = null;
-    let stopConfirming: (() => void) | null = null;
+    let confirming: ReturnType<typeof confirmDelivery> | null = null;
+    // The open connection: whether its role is waited for, and what it has brought.
+    let connection = 0;
+    let roleTimer: ReturnType<typeof setTimeout> | undefined;
+    let arrived = false;
+    let saidSynced = false;
     let renewTimer: ReturnType<typeof setTimeout> | undefined;
     let renewing = false;
     let renewedAt = 0;
@@ -243,6 +276,64 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
       // The room is no longer this person's: nothing kept for it may go out later.
       docs.drop(workflowId);
       setRoom(null);
+    };
+
+    // The room as it was opened may go on showing what the person wrote as an
+    // editor and the backend refuses for good. It is met anew with the role
+    // they have: the tab takes the room, and what was theirs stays as a copy.
+    const meetAsViewer = () => {
+      if (!provider) return;
+      provider.disconnect();
+      docs.get(workflowId)?.sync?.closeQuestion();
+      docs.drop(workflowId);
+      setRoom(null);
+      setConnecting(true);
+      openAgain();
+    };
+
+    const saySynced = () => {
+      if (!arrived || roleTimer !== undefined) return;
+      saidSynced = true;
+      setSynced(true);
+    };
+    const stopWaitingForRole = () => {
+      clearTimeout(roleTimer);
+      roleTimer = undefined;
+    };
+    /** A connection opened or closed: what is known of the one before no longer holds. */
+    const nextConnection = () => {
+      connection += 1;
+      stopWaitingForRole();
+      arrived = false;
+      saidSynced = false;
+    };
+    const askRoleNow = (delivery: RoomDelivery) => {
+      const asked = connection;
+      const stillOpen = () => !cancelled && connection === asked;
+      const answer = askRoleRef.current?.(workflowId, stillOpen);
+      if (!answer) return;
+      // Until it is known, nothing says that the room takes what is written here.
+      delivery.accepted = false;
+      const goOn = () => {
+        stopWaitingForRole();
+        saySynced();
+      };
+      roleTimer = setTimeout(goOn, ROLE_WAIT_MS);
+      answer.then(role => {
+        if (!stillOpen()) return;
+        if (role) {
+          delivery.accepted = role.canWrite;
+          if (role.lowered && (saidSynced || !delivery.settled)) {
+            meetAsViewer();
+            return;
+          }
+          if (role.canWrite) confirming?.ask();
+        }
+        goOn();
+      }, (err: unknown) => {
+        logError('collab.room.role', err);
+        if (stillOpen()) goOn();
+      });
     };
 
     const scheduleRenewal = (delay?: number) => {
@@ -368,7 +459,7 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
         params: access.params,
       });
       provider = p;
-      if (COLLAB_TRANSPORT === 'local') stopConfirming = confirmDelivery(p, delivery, yjs.encodeStateVector);
+      if (COLLAB_TRANSPORT === 'local') confirming = confirmDelivery(p, delivery, yjs.encodeStateVector);
       expiresAt = access.expiresAt;
       renewedAt = Date.now();
       setRoom({ doc: ydoc, workflowId });
@@ -390,11 +481,18 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
           // again also gives it a newer clock: the room ignores a person it has
           // seen leave until theirs has moved on, up to 15 seconds later.
           awareness.setLocalState(awareness.getLocalState());
+          nextConnection();
+          askRoleNow(delivery);
         }
       });
-      onRoomArrived(p, yjs, () => { if (provider === p) setSynced(true); });
+      onRoomArrived(p, yjs, () => {
+        if (provider !== p) return;
+        arrived = true;
+        saySynced();
+      });
       p.on('connection-close', (event: CloseEvent | null) => {
         if (provider !== p) return;
+        nextConnection();
         setConnected(false);
         setSynced(false);
         setConnecting(p.shouldConnect);
@@ -429,7 +527,8 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
       if (renewTimer !== undefined) clearTimeout(renewTimer);
       if (retryTimer !== undefined) clearTimeout(retryTimer);
       if (retryWhenOnline) window.removeEventListener('online', retryWhenOnline);
-      stopConfirming?.();
+      stopWaitingForRole();
+      confirming?.stop();
       const closing = provider;
       provider = null;
       if (closing) {
@@ -440,7 +539,7 @@ export function useCollab(workflowId: string | null, user: CollabUser, docs: Roo
       detachAwareness?.();
       destroyAwareness?.();
     };
-  }, [workflowId, person, hasIdentity, docs]);
+  }, [workflowId, person, hasIdentity, docs, opening]);
 
   return {
     room: room && room.workflowId === workflowId ? room : null,

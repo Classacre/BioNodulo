@@ -203,6 +203,37 @@ def test_temporary_collab_invite_create_and_join_contract() -> None:
     assert joined.json()["role"] == "editor"
 
 
+def test_joining_without_the_invitation_reads_the_role_and_does_not_change_it() -> None:
+    from server import create_app
+
+    workflow_id = f"wf-role-{uuid.uuid4().hex}"
+    with TestClient(create_app()) as client:
+
+        def person(name: str) -> tuple[str, dict[str, str]]:
+            issued = client.post("/api/auth/token", json={"name": name}).json()
+            return issued["user_id"], {"Authorization": f"Bearer {issued['token']}"}
+
+        def join(invite: str | None) -> str:
+            answer = client.post(
+                "/api/collab/rooms/join", json={"workflow_id": workflow_id, "invite_token": invite}, headers=guest
+            )
+            assert answer.status_code == 200
+            return answer.json()["role"]
+
+        _, owner = person("Owner")
+        guest_id, guest = person("Guest")
+        room = client.post("/api/collab/rooms", json={"workflow_id": workflow_id, "role": "editor"}, headers=owner)
+        assert join(room.json()["invite_token"]) == "editor"
+        assert join(None) == "editor"
+
+        lowered = client.post(
+            "/api/collab/share", json={"workflow_id": workflow_id, "user_id": guest_id, "role": "viewer"}, headers=owner
+        )
+        assert lowered.status_code == 200
+        # The editor asks at every connection: asking must never raise the role again.
+        assert [join(None), join(None)] == ["viewer", "viewer"]
+
+
 def test_collab_tunnel_uses_existing_public_host() -> None:
     from server import create_app
 
