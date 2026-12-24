@@ -8,3 +8,4 @@ class TryCatchNode(_TryCatchContract):
 
     NODE_ID = "try_catch"
     UPSTREAM_SYMBOL = "TryCatchNode"
+    CACHE_VERSION = "1.0.0-errortypes"
