@@ -53,7 +53,11 @@ class BCFtoolsConvertToVcfNode(CoreFixedVcfOutputNode):
                 "threads": ("INT", {"default": 4, "min": 0}),
                 "convert_from": (
                     "STRING",
-                    {"default": "", "advanced": True, "description": "Compatibility alias for mode"},
+                    {
+                        "default": "",
+                        "advanced": True,
+                        "description": "Older name for mode, used when mode is left at tsv",
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -61,7 +65,10 @@ class BCFtoolsConvertToVcfNode(CoreFixedVcfOutputNode):
 
     @classmethod
     def _mode(cls, inputs: dict[str, Any]) -> str:
-        value = str(inputs.get("mode") or inputs.get("convert_from") or "tsv")
+        value = str(inputs.get("mode") or "tsv")
+        # mode arrives filled with its default, which must not hide the older name.
+        if value == "tsv":
+            value = str(inputs.get("convert_from") or value)
         return {
             "tsv2vcf": "tsv",
             "gvcf2vcf": "gvcf",

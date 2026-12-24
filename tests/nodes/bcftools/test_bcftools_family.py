@@ -95,7 +95,7 @@ CASES: list[tuple[str, dict[str, object], list[str]]] = [
     (
         "bcftools_consensus",
         {"input_file": "in.vcf.gz", "input_index": "in.vcf.gz.tbi", "reference": "ref.fa"},
-        ["bcftools", "consensus", "--fasta-ref", "ref.fa", "-I", "in.vcf.gz"],
+        ["bcftools", "consensus", "--fasta-ref", "ref.fa", "in.vcf.gz"],
     ),
     (
         "bcftools_query",
@@ -1166,3 +1166,68 @@ def test_bcftools_plugin_split_vep_renders_staged_vcf_controls(registry: NodeReg
         command.index("--columns-types") : command.index("--columns-types") + 2
     ]
     assert ["--severity", "severity.tsv"] == command[command.index("--severity") : command.index("--severity") + 2]
+
+
+@pytest.mark.parametrize("haplotype", ["", "I", "1pIu", "2PIU"])
+def test_bcftools_consensus_keeps_iupac_codes_with_haplotypes_that_write_them(
+    registry: NodeRegistry,
+    haplotype: str,
+) -> None:
+    node_class = registry.get("bcftools_consensus")
+    inputs = {
+        "input_file": "in.vcf.gz",
+        "input_index": "in.vcf.gz.tbi",
+        "reference": "ref.fa",
+        "iupac_codes": True,
+        "haplotype": haplotype,
+        "output": OUTPUT,
+    }
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    assert "-I" in node_class.render_command(inputs)
+
+
+def test_bcftools_older_input_names_do_not_replace_a_chosen_value(registry: NodeRegistry) -> None:
+    call = registry.get("bcftools_call")
+    command = call.render_command(
+        {"input_file": "in.vcf", "caller": "consensus", "method": "multiallelic", "output": OUTPUT}
+    )
+    assert command[:3] == ["bcftools", "call", "-c"]
+    refusal = call.VALIDATE_INPUTS({"input_file": "in.vcf", "caller": "multiallelic", "method": "both"})
+    assert "method 'both'" in str(refusal)
+    convert = registry.get("bcftools_convert_to_vcf")
+    command = convert.render_command(
+        {
+            "input_file": "in.gen",
+            "sample_file": "in.samples",
+            "mode": "gen_sample",
+            "convert_from": "hap_sample",
+            "output": OUTPUT,
+        }
+    )
+    assert command[2] == "--gensample2vcf"
+
+
+@pytest.mark.parametrize(
+    "node_id,name,words",
+    [
+        ("bcftools_gtcheck", "use", "for the query file, then for the genotype file"),
+        ("bcftools_isec", "write", "records it does not have are not in the output"),
+        ("bcftools_norm", "include", "stay in the output unchanged"),
+        ("bcftools_norm", "exclude", "stay in the output unchanged"),
+        ("bcftools_call", "targets", "No effect"),
+        ("bcftools_call", "targets_overlap", "No effect"),
+        ("bcftools_mpileup", "regions_overlap", "No effect"),
+        ("bcftools_mpileup", "targets_overlap", "No effect"),
+    ],
+)
+def test_bcftools_input_descriptions_say_what_the_tool_does(
+    registry: NodeRegistry,
+    node_id: str,
+    name: str,
+    words: str,
+) -> None:
+    assert words in registry.get(node_id).INPUT_TYPES()["optional"][name][1]["description"]
+
+
+def test_bcftools_isec_does_not_promise_a_union(registry: NodeRegistry) -> None:
+    assert "union" not in registry.get("bcftools_isec").DESCRIPTION

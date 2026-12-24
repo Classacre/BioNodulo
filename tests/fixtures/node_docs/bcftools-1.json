@@ -1,0 +1,148 @@
+[
+  {
+    "finding": "N0136",
+    "node": "bcftools_call",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "targets": "chr1:1-100"},
+    "refuses": "targets 'chr1:1-100'",
+    "why": "call opens the targets value as a file, so a region left the whole input unfiltered with exit 0",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcall.c"
+  },
+  {
+    "finding": "N0136",
+    "node": "bcftools_call",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "constrain": "alleles", "targets": "chr1:1-100"},
+    "refuses": "targets 'chr1:1-100'",
+    "why": "constrain=alleles accepted a region, which call cannot read as an alleles file",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcall.c"
+  },
+  {
+    "finding": "N0140",
+    "node": "bcftools_call",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "targets_file": "{tmp}/regions.bed"},
+    "refuses": "BED",
+    "why": "call reads one 1-based position per line, so a BED kept only the base before each interval",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcall.c"
+  },
+  {
+    "finding": "N0140",
+    "node": "bcftools_call",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "targets_file": "{tmp}/regions.BED.gz"},
+    "refuses": "BED",
+    "why": "a compressed BED is read the same way",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcall.c"
+  },
+  {
+    "finding": "N0139",
+    "node": "bcftools_call",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "targets_overlap": "1"},
+    "refuses": "targets_overlap '1'",
+    "why": "call 1.24 has no --targets-overlap option and stops with its usage text",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcall.c"
+  },
+  {
+    "finding": "N0145",
+    "node": "bcftools_call",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "method": "consensus"},
+    "has": ["call\n-c\n"],
+    "lacks": ["\n-m\n"],
+    "why": "the older name method was hidden by the default of caller, so the other caller ran",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcall.c"
+  },
+  {
+    "finding": "N0137",
+    "node": "bcftools_cnv",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "query_sample": "Q", "control_sample": "C", "aberrant_control": 0.5, "baf_dev_control": 0.05, "lrr_dev_control": 0.3},
+    "has": ["--aberrant\n1.0,0.5\n", "--BAF-dev\n0.04,0.05\n", "--LRR-dev\n0.2,0.3\n"],
+    "why": "an empty query slot was read by bcftools as 0",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcnv.c"
+  },
+  {
+    "finding": "N0149",
+    "node": "bcftools_cnv",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "query_sample": "Q", "control_sample": "C", "baf_dev_query": 0.05, "lrr_dev_query": 0.3},
+    "has": ["--BAF-dev\n0.05,0.04\n", "--LRR-dev\n0.3,0.2\n"],
+    "why": "a single deviation is applied to the control sample too, so the query value changed the control",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcnv.c"
+  },
+  {
+    "finding": "N0142",
+    "node": "bcftools_cnv",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "af_file": "{tmp}/af.tab", "targets": "chr1"},
+    "refuses": "af_file cannot be combined with targets",
+    "why": "cnv loads the allele frequencies as targets, and a second set of targets stops the run",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcnv.c"
+  },
+  {
+    "finding": "N0142",
+    "node": "bcftools_cnv",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "AF_file": "{tmp}/af.tab", "targets_file": "{tmp}/targets.tsv"},
+    "refuses": "AF_file cannot be combined with targets_file",
+    "why": "the same clash under the older name of the input",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfcnv.c"
+  },
+  {
+    "finding": "N0144",
+    "node": "bcftools_concat",
+    "inputs": {"input_files": ["{tmp}/a.bcf", "{tmp}/b.bcf"], "naive": true},
+    "refuses": "a.bcf",
+    "why": "naive mode copies blocks and cannot turn BCF input into the VCF.gz output",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfconcat.c"
+  },
+  {
+    "finding": "N0144",
+    "node": "bcftools_concat",
+    "inputs": {"input_files": ["{tmp}/a.vcf.gz", "{tmp}/b.vcf"], "naive_force": true},
+    "refuses": "b.vcf",
+    "why": "naive mode needs compressed input",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfconcat.c"
+  },
+  {
+    "finding": "N0135",
+    "node": "bcftools_consensus",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "input_index": "{tmp}/a.vcf.gz.tbi", "reference": "{tmp}/r.fa"},
+    "has": ["consensus"],
+    "lacks": ["\n-I\n"],
+    "why": "-I is opt-in: with a sites-only VCF it wrote ambiguity codes instead of applying ALT",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/consensus.c"
+  },
+  {
+    "finding": "N0135",
+    "node": "bcftools_consensus",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "input_index": "{tmp}/a.vcf.gz.tbi", "reference": "{tmp}/r.fa", "samples": "S1", "haplotype": "1", "iupac_codes": true},
+    "refuses": "haplotype '1'",
+    "why": "-I overrides -H, so the chosen haplotype was ignored",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/consensus.c"
+  },
+  {
+    "finding": "N0146",
+    "node": "bcftools_convert_to_vcf",
+    "inputs": {"input_file": "{tmp}/a.gen", "sample_file": "{tmp}/a.samples", "convert_from": "gen_sample"},
+    "has": ["--gensample2vcf\n{tmp}/a.gen,{tmp}/a.samples\n"],
+    "why": "the older name convert_from was hidden by the default of mode, so only TSV could run",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfconvert.c"
+  },
+  {
+    "finding": "N0143",
+    "node": "bcftools_isec",
+    "inputs": {"input_files": ["{tmp}/a.vcf.gz", "{tmp}/b.vcf.gz"], "input_indexes": ["{tmp}/a.vcf.gz.tbi", "{tmp}/b.vcf.gz.tbi"], "complement": true, "write": 2},
+    "refuses": "complement cannot be combined with write 2",
+    "why": "with -C bcftools only accepts -w1",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfisec.c"
+  },
+  {
+    "finding": "N0141",
+    "node": "bcftools_mpileup",
+    "inputs": {"input_bams": ["{tmp}/a.bam"], "no_reference": true, "regions_overlap": "1"},
+    "refuses": "regions_overlap '1'",
+    "why": "mpileup 1.24 has no --regions-overlap option",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/mpileup.c"
+  },
+  {
+    "finding": "N0141",
+    "node": "bcftools_mpileup",
+    "inputs": {"input_bams": ["{tmp}/a.bam"], "no_reference": true, "targets": "chr1:1-100", "targets_overlap": "0"},
+    "refuses": "targets_overlap '0'",
+    "why": "mpileup 1.24 has no --targets-overlap option",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/mpileup.c"
+  }
+]
