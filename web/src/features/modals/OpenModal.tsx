@@ -3,6 +3,7 @@
 // does (the command services, read when the modal acts). This module loads
 // with the first modal that opens, not with the editor.
 
+import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import { getCommandContext, type CommandServices } from '../../commands/context';
 import { logError } from '../../state/logging';
@@ -12,6 +13,7 @@ import { browserStorageScopeAtom } from '../../state/ownership';
 import type { ObjectInfo, Workflow } from '../../types';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { locateNode } from '../issues/locateNode';
+import { useOlderRuns } from '../runs/olderRuns';
 import { closeModal, MODALS, type ModalArgs, type OpenModal } from './modalRegistry';
 import { useBulkParamApply } from './useBulkParamApply';
 import { useRestoreVersion } from './useRestoreVersion';
@@ -25,7 +27,9 @@ function editor<K extends keyof CommandServices>(name: K): CommandServices[K] {
 
 /** Subscribes to the run list only while the comparison is open. */
 function OutputDiff({ args, onClose }: { args?: ModalArgs['outputDiff']; onClose: () => void }) {
-  const runs = useRuns();
+  const listed = useRuns();
+  const older = useOlderRuns();
+  const runs = useMemo(() => [...listed, ...older], [listed, older]);
   const Modal = MODALS.outputDiff.component;
   return <Modal runs={runs} initialLeftRunId={args?.leftRunId} initialRightRunId={args?.rightRunId} onClose={onClose} />;
 }
