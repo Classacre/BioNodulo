@@ -21,13 +21,20 @@ from typing import TYPE_CHECKING, Any
 from bionodulo.execution.engine.inputs import resolve_workflow_parameters
 from bionodulo.execution.engine.node_policy import coerce_node_id_set, declared_hidden_inputs, node_class_for
 from bionodulo.workflow import control_flow
-from bionodulo.workflow.control_flow import ControlBodies, body_ordering_links, control_bodies, leaves_its_body
+from bionodulo.workflow.control_flow import (
+    ControlBodies,
+    body_ordering_links,
+    control_bodies,
+    leaves_its_body,
+    own_result_text,
+)
 from bionodulo.workflow.graph import (
     EdgeRef,
     cycle_nodes,
     edge_source,
     edge_source_port,
     edge_target,
+    listed_edges,
     reachable,
     topological_order,
 )
@@ -132,7 +139,7 @@ def nodes_for_semantic_check(workflow: dict[str, Any], options: dict[str, Any]) 
         nodes = {str(node["id"]): node for node in raw if isinstance(node, dict) and "id" in node}
     targets = coerce_node_id_set(options.get("target_nodes"))
     if targets and targets <= set(nodes):
-        selected = upstream_closure(targets, nodes, workflow.get("edges", []))
+        selected = upstream_closure(targets, nodes, listed_edges(workflow))
         nodes = {key: value for key, value in nodes.items() if key in selected}
     return nodes
 
@@ -148,8 +155,10 @@ def build_execution_plan(
 
     Notes and frames are left out, a run of target nodes keeps the targets
     and what they read from, and the nodes a loop or try/catch node runs
-    itself are taken out of the outer graph. *resolve_env* decides the run's
-    environment; it may raise ``ValueError`` for a declaration it cannot read.
+    itself are taken out of the outer graph. A step inside a loop that reads
+    that loop's own results is refused: they exist only after the last pass.
+    *resolve_env* decides the run's environment; it may raise ``ValueError``
+    for a declaration it cannot read.
     """
     options = options or {}
     try:
@@ -195,6 +204,8 @@ def build_execution_plan(
     if control.circled:
         message = f"Cycle detected involving nodes: {[node_id for node_id in all_nodes if node_id in control.circled]}"
         raise PlanError(message, announce=f"Cycle detected: {message}")
+    if control.own_results:
+        raise PlanError("; ".join(own_result_text(read) for read in control.own_results))
     owner_of = control.owner_of
     _refuse_unordered_nested_bodies(control, all_nodes, edges)
     nodes = {node_id: node for node_id, node in all_nodes.items() if node_id in control.outer}

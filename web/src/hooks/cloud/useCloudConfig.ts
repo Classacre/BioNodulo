@@ -145,7 +145,7 @@ export function useCloudConfig(): UseCloudConfigResult {
           configureWebsiteApi(`${cfg.accountUrl.replace(/\/+$/, '')}/api`);
         }
         // Inside an MCP host the configuration is the account the host
-        // verified, the website's /api/me answer (mcp/runtime.ts selectTeam):
+        // verified, the website's /api/me answer (mcp/cloudRuntime.ts selectTeam):
         // the person is that account at once, in the same render as the
         // configuration, and /api/me is not asked again. Elsewhere a cloud
         // editor's configuration carries no account to rely on: it is read

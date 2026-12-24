@@ -33,16 +33,17 @@ export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs', 'fuse'];
 // must exist and stay out of the start-up graph.
 export const LAZY_CHUNKS = ['WorkspaceFilePicker', 'NodeLogsPopover', 'bundledTemplates', 'nodeSearches'];
 
-// The measured start-up graph (1,113.1 kB on 2026-12-24, on top of commit
-// acb2547b, once the command palette, Quick Add and the node search behind them
-// had left it), rounded up to a whole kB, plus a reserve of 10 kB. The reserve
-// is for the nine editor changes that were still to come at that time: cloud run
-// events, stopping cloud runs, sharing from the desktop, its sign-in, the Runs
-// panel, validation, links from a subgraph's edge, inputs that gather values and
-// sample sheets. A change reports how much of it it used. Do not raise the
-// number. A new surface keeps its code (dynamic import) and its English strings
-// (i18n/locales/en-surfaces/, see docs/development.md) off this graph.
-export const BUDGET_BYTES = 1_124 * 1024;
+// The measured start-up graph (1,092.2 kB on 2026-12-24, on top of commit
+// fc9ff135, once the rows and texts of the Settings panel and the cloud
+// transport of the MCP app had left it), rounded up to a whole kB, plus a
+// reserve of 10 kB. The reserve is for the editor changes that were still to
+// come at that time, among them saving in a shared workflow and cloud runs from
+// the desktop app. A change reports how much of it it used and which modules
+// the list above the total names. Do not raise the number, and write
+// startup-modules.json anew only together with it. A new surface keeps its code
+// (dynamic import) and its English strings (i18n/locales/en-surfaces/, see
+// docs/development.md) off this graph.
+export const BUDGET_BYTES = 1_103 * 1024;
 
 // The web fonts' origins: index.html may hint a connection to them.
 export const ALLOWED_ORIGINS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
@@ -169,6 +170,13 @@ if (startedDirectly(import.meta.url)) {
   problems.push(...lazyChunkProblems(readdirSync(join(distDir, 'assets')), graph.map(item => item.file)));
   for (const { file, bytes, gzip } of [...graph].sort((a, b) => b.bytes - a.bytes)) {
     console.log(`${kB(bytes).padStart(10)} ${kB(gzip).padStart(10)} gzip  ${file}`);
+  }
+  // Which modules made it so. A list, not a check: nothing here changes the exit code.
+  try {
+    const { growthReport } = await import('./startup-modules.mjs');
+    for (const line of await growthReport()) console.log(line);
+  } catch (error) {
+    console.log(`No list of start-up modules: ${String(error?.message ?? error).split('\n')[0]}`);
   }
   console.log(`Start-up JavaScript: ${kB(total)} of ${kB(BUDGET_BYTES)}, ${kB(BUDGET_BYTES - total)} left`);
   for (const problem of problems) console.error(`FAIL ${problem}`);
