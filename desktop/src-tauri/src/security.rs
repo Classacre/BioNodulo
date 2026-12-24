@@ -86,9 +86,7 @@ pub fn validated_deep_link(raw: &str) -> Option<String> {
     if url.scheme() != "bionodulo" {
         return None;
     }
-    ALLOWED_DEEP_LINK_HOSTS
-        .contains(&url.host_str()?)
-        .then(|| url.to_string())
+    ALLOWED_DEEP_LINK_HOSTS.contains(&url.host_str()?).then(|| url.to_string())
 }
 
 /// Where `path` really is, when that is inside `root`. Links are followed
@@ -106,10 +104,9 @@ pub fn resolve_inside(path: &Path, root: &Path) -> Result<PathBuf, String> {
     if !on_the_same_volume(path, root) {
         return Err("That location is outside the workspace.".into());
     }
-    let root = std::fs::canonicalize(root)
-        .map_err(|e| format!("The workspace folder could not be read: {e}"))?;
-    let target =
-        std::fs::canonicalize(path).map_err(|_| "That location does not exist.".to_string())?;
+    let root =
+        std::fs::canonicalize(root).map_err(|e| format!("The workspace folder could not be read: {e}"))?;
+    let target = std::fs::canonicalize(path).map_err(|_| "That location does not exist.".to_string())?;
     if target.starts_with(&root) {
         Ok(target)
     } else {
@@ -169,18 +166,9 @@ mod tests {
         assert!(is_allowed_navigation("http://tauri.localhost/error.html", None));
         // But a look-alike host must not slip through.
         assert!(!is_allowed_navigation("http://tauri.localhost.evil.com/", None));
-        assert!(is_allowed_navigation(
-            "http://127.0.0.1:8188/app",
-            Some("http://127.0.0.1:8188")
-        ));
-        assert!(!is_allowed_navigation(
-            "https://evil.example/login",
-            Some("http://127.0.0.1:8188")
-        ));
-        assert!(!is_allowed_navigation(
-            "http://127.0.0.1:9999/",
-            Some("http://127.0.0.1:8188")
-        ));
+        assert!(is_allowed_navigation("http://127.0.0.1:8188/app", Some("http://127.0.0.1:8188")));
+        assert!(!is_allowed_navigation("https://evil.example/login", Some("http://127.0.0.1:8188")));
+        assert!(!is_allowed_navigation("http://127.0.0.1:9999/", Some("http://127.0.0.1:8188")));
         assert!(!is_allowed_navigation("http://127.0.0.1:8188/", None));
         // A file dropped on the window, or named like a bundled page.
         for file in ["file:///x/first-run.html", "file:///C:/Users/a/x.png", "file://tauri.localhost/x.png"] {
@@ -256,7 +244,9 @@ mod tests {
         let url = |s: &str| Url::parse(s).unwrap();
         assert!(opens_in_browser(&url("https://docs.bionodulo.com/")));
         assert!(opens_in_browser(&url("http://127.0.0.1:8188/api/view?path=report.html")));
-        for other in ["file:///etc/passwd", "javascript:alert(1)", "mailto:a@b.c", "bionodulo://open", "about:blank"] {
+        for other in
+            ["file:///etc/passwd", "javascript:alert(1)", "mailto:a@b.c", "bionodulo://open", "about:blank"]
+        {
             assert!(!opens_in_browser(&url(other)), "{other}");
         }
     }
@@ -268,7 +258,8 @@ mod tests {
             Some("bionodulo://open?doi=10.1/x")
         );
         assert_eq!(
-            validated_deep_link("bionodulo://open?h=https%3A%2F%2Fa.trycloudflare.com&w=wf-1&i=tok").as_deref(),
+            validated_deep_link("bionodulo://open?h=https%3A%2F%2Fa.trycloudflare.com&w=wf-1&i=tok")
+                .as_deref(),
             Some("bionodulo://open?h=https%3A%2F%2Fa.trycloudflare.com&w=wf-1&i=tok")
         );
         assert!(validated_deep_link("bionodulo://desktop-auth?code=abc").is_none());
@@ -318,13 +309,13 @@ mod tests {
 
         let canonical = |p: &Path| std::fs::canonicalize(p).unwrap();
         assert_eq!(resolve_inside(&run, &workspace).unwrap(), canonical(&run));
-        assert_eq!(resolve_inside(&run.join("out.txt"), &workspace).unwrap(), canonical(&run.join("out.txt")));
+        assert_eq!(
+            resolve_inside(&run.join("out.txt"), &workspace).unwrap(),
+            canonical(&run.join("out.txt"))
+        );
         assert_eq!(resolve_inside(&workspace, &workspace).unwrap(), canonical(&workspace));
         // `..` steps are resolved before the comparison.
-        assert_eq!(
-            resolve_inside(&run.join("..").join("run-1"), &workspace).unwrap(),
-            canonical(&run)
-        );
+        assert_eq!(resolve_inside(&run.join("..").join("run-1"), &workspace).unwrap(), canonical(&run));
 
         for outside in [
             scratch.0.join("secret.txt"),
@@ -339,9 +330,7 @@ mod tests {
         assert!(resolve_inside(&workspace.join("missing"), &workspace)
             .unwrap_err()
             .contains("does not exist"));
-        assert!(resolve_inside(Path::new("runs/run-1"), &workspace)
-            .unwrap_err()
-            .contains("full path"));
+        assert!(resolve_inside(Path::new("runs/run-1"), &workspace).unwrap_err().contains("full path"));
         assert!(resolve_inside(&run, &scratch.0.join("no-workspace"))
             .unwrap_err()
             .contains("workspace folder could not be read"));
@@ -370,7 +359,8 @@ mod tests {
         }
         // The workspace's own drive in the other case is no other drive: this
         // one gets as far as the workspace folder, which is not there.
-        let refused = resolve_inside(Path::new(r"c:\bionodulo-test-no-such-folder\workspace\x"), workspace).unwrap_err();
+        let refused = resolve_inside(Path::new(r"c:\bionodulo-test-no-such-folder\workspace\x"), workspace)
+            .unwrap_err();
         assert!(refused.contains("workspace folder could not be read"), "{refused}");
     }
 
@@ -379,7 +369,10 @@ mod tests {
     fn a_drive_or_share_is_the_same_whatever_the_case_of_its_letters() {
         let same = |a: &str, b: &str| on_the_same_volume(Path::new(a), Path::new(b));
         assert!(same(r"c:\Users\a", r"C:\workspace"));
-        assert!(same(r"\\WSL.LOCALHOST\bionodulo\opt\x", r"\\wsl.localhost\BioNodulo\opt\bionodulo\workspace"));
+        assert!(same(
+            r"\\WSL.LOCALHOST\bionodulo\opt\x",
+            r"\\wsl.localhost\BioNodulo\opt\bionodulo\workspace"
+        ));
         assert!(!same(r"\\wsl.localhost\Ubuntu\opt\x", r"\\wsl.localhost\BioNodulo\opt\bionodulo\workspace"));
         assert!(!same(r"\\nas\home\x", r"\\nas\backup\workspace"));
         assert!(!same(r"\\C\share\x", r"C:\workspace"));
@@ -497,7 +490,9 @@ mod tests {
                 }
                 let command = permission
                     .strip_prefix("allow-")
-                    .unwrap_or_else(|| panic!("{}: {permission} is not a command permission", capability.file))
+                    .unwrap_or_else(|| {
+                        panic!("{}: {permission} is not a command permission", capability.file)
+                    })
                     .replace('-', "_");
                 assert!(known.contains(&command), "{}: {permission} names no command", capability.file);
             }
@@ -609,7 +604,12 @@ mod tests {
 
     /// Whether a call of `command` from a page at `origin` (`None`: a bundled
     /// page) in the window `window` would be let through.
-    fn lets_through(access: &tauri::ipc::RuntimeAuthority, command: &str, window: &str, origin: Option<&str>) -> bool {
+    fn lets_through(
+        access: &tauri::ipc::RuntimeAuthority,
+        command: &str,
+        window: &str,
+        origin: Option<&str>,
+    ) -> bool {
         let origin = match origin {
             Some(url) => tauri::ipc::Origin::Remote { url: Url::parse(url).unwrap() },
             None => tauri::ipc::Origin::Local,
@@ -652,7 +652,10 @@ mod tests {
         let everything = APP_COMMANDS.iter().chain(PLUGIN_COMMANDS.iter());
         for command in everything {
             // A window opened by `open_in_window`, showing a backend page.
-            assert!(!lets_through(&access, command, "view-1", Some("http://127.0.0.1:8188/api/view")), "{command}");
+            assert!(
+                !lets_through(&access, command, "view-1", Some("http://127.0.0.1:8188/api/view")),
+                "{command}"
+            );
             assert!(!lets_through(&access, command, "view-1", None), "{command}");
             for origin in [
                 "https://evil.example/",
@@ -679,7 +682,10 @@ mod tests {
         }
         // The loading page follows the start through events.
         assert!(lets_through(&access, "plugin:event|listen", "main", None));
-        for command in PLUGIN_COMMANDS.iter().filter(|c| !c.starts_with("plugin:event|") && !c.starts_with("plugin:window|")) {
+        for command in PLUGIN_COMMANDS
+            .iter()
+            .filter(|c| !c.starts_with("plugin:event|") && !c.starts_with("plugin:window|"))
+        {
             assert!(!lets_through(&access, command, "main", None), "{command} from a bundled page");
         }
     }
@@ -690,11 +696,8 @@ mod tests {
         assert_eq!(default.json["local"], serde_json::json!(true));
         assert!(default.json.get("remote").is_none());
         assert_eq!(default.json["windows"], serde_json::json!(["main"]));
-        let shared: BTreeSet<String> = default
-            .commands()
-            .intersection(&names(&EDITOR_COMMANDS))
-            .cloned()
-            .collect();
+        let shared: BTreeSet<String> =
+            default.commands().intersection(&names(&EDITOR_COMMANDS)).cloned().collect();
         assert_eq!(shared, names(&["get_local_execution_status"]));
     }
 }

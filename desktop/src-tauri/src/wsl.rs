@@ -170,8 +170,7 @@ pub enum SetupPhase {
 }
 
 impl SetupPhase {
-    pub const ALL: [SetupPhase; 5] =
-        [Self::Download, Self::Import, Self::System, Self::Engine, Self::Verify];
+    pub const ALL: [SetupPhase; 5] = [Self::Download, Self::Import, Self::System, Self::Engine, Self::Verify];
 
     /// Stable identifier for the pages.
     pub fn id(self) -> &'static str {
@@ -216,11 +215,9 @@ pub enum SetupEvent<'a> {
 pub fn download_label(done: u64, total: Option<u64>) -> String {
     const MIB: u64 = 1024 * 1024;
     match total {
-        Some(total) if total > 0 => format!(
-            "Downloading the Linux environment ({} of {} MB)…",
-            done / MIB,
-            total.div_ceil(MIB)
-        ),
+        Some(total) if total > 0 => {
+            format!("Downloading the Linux environment ({} of {} MB)…", done / MIB, total.div_ceil(MIB))
+        }
         _ => format!("Downloading the Linux environment ({} MB)…", done / MIB),
     }
 }
@@ -476,10 +473,7 @@ pub fn decode_wsl_output(bytes: &[u8]) -> String {
     if bytes.len() % 2 != 0 || !bytes.contains(&0) {
         return String::from_utf8_lossy(bytes).into_owned();
     }
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
     match String::from_utf16(&units) {
         Ok(text) => text,
         Err(_) => String::from_utf8_lossy(bytes).into_owned(),
@@ -883,13 +877,8 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         // `--status` fails outright when the optional component is absent,
         // which is the only case needing administrator rights.
         let wsl_answers = matches!(run(&["--status".to_string()], PROBE_TIMEOUT).await, Ok((true, _)));
-        let mut probe = Probe {
-            wsl_answers,
-            restart_flagged: false,
-            worked_before,
-            version: None,
-            engine_present: None,
-        };
+        let mut probe =
+            Probe { wsl_answers, restart_flagged: false, worked_before, version: None, engine_present: None };
         let mut stamp = None;
         if wsl_answers {
             probe.version = registered_version_now().await;
@@ -899,12 +888,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         } else if !worked_before {
             probe.restart_flagged = reboot_pending().await;
         }
-        Readiness {
-            state: readiness_of(&probe),
-            wsl_answers,
-            engine_present: probe.engine_present,
-            stamp,
-        }
+        Readiness { state: readiness_of(&probe), wsl_answers, engine_present: probe.engine_present, stamp }
     }
 
     async fn registered_version_now() -> Option<u8> {
@@ -1003,11 +987,8 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             .connect_timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| e.to_string())?;
-        let source = download::Source {
-            url: ROOTFS_URL,
-            sha256: ROOTFS_SHA256,
-            what: "the Linux environment",
-        };
+        let source =
+            download::Source { url: ROOTFS_URL, sha256: ROOTFS_SHA256, what: "the Linux environment" };
         // The connection reports every network chunk; the page is told once
         // per percent.
         let mut reported = None;
@@ -1048,13 +1029,8 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             label: "Installing the workflow engine…",
             within: 0.0,
         });
-        step(
-            "Installing the workflow engine",
-            &sh(install_script(&linux_backend)),
-            SETUP_TIMEOUT,
-            on_event,
-        )
-        .await?;
+        step("Installing the workflow engine", &sh(install_script(&linux_backend)), SETUP_TIMEOUT, on_event)
+            .await?;
 
         on_event(SetupEvent::Phase {
             phase: SetupPhase::Verify,
@@ -1079,14 +1055,9 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         // reg.exe rather than a registry crate: one probe, at startup, and it
         // keeps the dependency surface of the desktop shell unchanged.
         let mut cmd = tokio::process::Command::new("reg.exe");
-        cmd.args([
-            "query",
-            r"HKLM\Software\BioNodulo",
-            "/v",
-            "WslRebootPending",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        cmd.args(["query", r"HKLM\Software\BioNodulo", "/v", "WslRebootPending"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000);
         match cmd.output().await {
@@ -1154,11 +1125,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
 
     /// Remove the distribution, for a clean retry after a failed setup.
     pub async fn unregister() -> Result<(), String> {
-        let (ok, out) = run(
-            &["--unregister".to_string(), DISTRO.to_string()],
-            IMPORT_TIMEOUT,
-        )
-        .await?;
+        let (ok, out) = run(&["--unregister".to_string(), DISTRO.to_string()], IMPORT_TIMEOUT).await?;
         if ok {
             Ok(())
         } else {
@@ -1183,18 +1150,19 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             }
         }
 
-        async fn collect(cmd: Command, timeout: Duration) -> (Result<(bool, Vec<String>), String>, Vec<String>) {
+        async fn collect(
+            cmd: Command,
+            timeout: Duration,
+        ) -> (Result<(bool, Vec<String>), String>, Vec<String>) {
             let mut seen = Vec::new();
-            let result = stream(cmd, "the test command", timeout, &mut |line| seen.push(line.to_string())).await;
+            let result =
+                stream(cmd, "the test command", timeout, &mut |line| seen.push(line.to_string())).await;
             (result, seen)
         }
 
         #[tokio::test]
         async fn every_line_of_both_streams_is_handed_on_as_it_is_printed() {
-            let cmd = shell(
-                "echo one& echo two 1>&2& echo three",
-                "echo one; echo two 1>&2; echo three",
-            );
+            let cmd = shell("echo one& echo two 1>&2& echo three", "echo one; echo two 1>&2; echo three");
             let (result, mut seen) = collect(cmd, Duration::from_secs(30)).await;
             let (ok, tail) = result.unwrap();
             assert!(ok);
@@ -1276,10 +1244,7 @@ mod tests {
     #[test]
     fn drive_letters_are_lowercased() {
         // /mnt uses lowercase drive letters; /mnt/D does not exist.
-        assert_eq!(
-            to_wsl_path(Path::new(r"D:\data")).unwrap(),
-            "/mnt/d/data"
-        );
+        assert_eq!(to_wsl_path(Path::new(r"D:\data")).unwrap(), "/mnt/d/data");
     }
 
     #[test]
@@ -1292,10 +1257,7 @@ mod tests {
     fn posix_paths_pass_through() {
         // The same code runs on Linux and macOS builds, where paths are already
         // POSIX and must not be mangled.
-        assert_eq!(
-            to_wsl_path(Path::new("/home/mika/reads.fastq")).unwrap(),
-            "/home/mika/reads.fastq"
-        );
+        assert_eq!(to_wsl_path(Path::new("/home/mika/reads.fastq")).unwrap(), "/home/mika/reads.fastq");
     }
 
     #[test]
@@ -1303,10 +1265,7 @@ mod tests {
         // std::fs::canonicalize returns this form on Windows, so it reaches
         // to_wsl_path routinely. Refusing it as a network path made the engine
         // install fail with advice about copying to a local drive.
-        assert_eq!(
-            to_wsl_path(Path::new(r"\\?\D:\a\BioNodulo")).unwrap(),
-            "/mnt/d/a/BioNodulo"
-        );
+        assert_eq!(to_wsl_path(Path::new(r"\\?\D:\a\BioNodulo")).unwrap(), "/mnt/d/a/BioNodulo");
     }
 
     #[test]
@@ -1325,10 +1284,7 @@ mod tests {
 
     #[test]
     fn a_colon_in_a_filename_is_not_a_drive() {
-        assert_eq!(
-            to_wsl_path(Path::new("/tmp/od:d/name")).unwrap(),
-            "/tmp/od:d/name"
-        );
+        assert_eq!(to_wsl_path(Path::new("/tmp/od:d/name")).unwrap(), "/tmp/od:d/name");
     }
 
     #[test]
@@ -1374,8 +1330,8 @@ mod tests {
         // the distribution.
         let argv = sample_argv();
         assert!(argv.contains(&"/mnt/c/app/main.py".to_string()));
-        assert!(!argv.iter().any(|a| a.contains('\\') || a.contains(':')
-            && a.chars().next().is_some_and(|c| c.is_ascii_uppercase())));
+        assert!(!argv.iter().any(|a| a.contains('\\')
+            || a.contains(':') && a.chars().next().is_some_and(|c| c.is_ascii_uppercase())));
     }
 
     #[test]
@@ -1385,14 +1341,8 @@ mod tests {
         // `env` is what makes them arrive.
         let argv = sample_argv();
         let env_at = argv.iter().position(|a| a == "env").expect("env prefix");
-        let var_at = argv
-            .iter()
-            .position(|a| a == "BIONODULO_PORT=8400")
-            .expect("variable present");
-        let py_at = argv
-            .iter()
-            .position(|a| a.ends_with("/python"))
-            .expect("interpreter present");
+        let var_at = argv.iter().position(|a| a == "BIONODULO_PORT=8400").expect("variable present");
+        let py_at = argv.iter().position(|a| a.ends_with("/python")).expect("interpreter present");
 
         // env, then assignments, then the interpreter -- any other order and
         // `env` treats the interpreter as a variable or vice versa.
@@ -1412,13 +1362,7 @@ mod tests {
     fn a_value_with_spaces_needs_no_quoting() {
         // argv goes straight to execve, so quoting would become part of the
         // value rather than protecting it.
-        let argv = backend_argv(
-            "/w",
-            "/p",
-            "/s.py",
-            &[],
-            &[("DIR".into(), "/mnt/c/My Data".into())],
-        );
+        let argv = backend_argv("/w", "/p", "/s.py", &[], &[("DIR".into(), "/mnt/c/My Data".into())]);
         assert!(argv.contains(&"DIR=/mnt/c/My Data".to_string()), "{argv:?}");
     }
 
@@ -1471,10 +1415,7 @@ mod tests {
     #[test]
     fn the_distribution_address_is_an_allowed_host_only_when_known() {
         assert_eq!(allowed_hosts(None), "localhost");
-        assert_eq!(
-            allowed_hosts(Some("172.24.60.3")),
-            "localhost,127.0.0.1,[::1],172.24.60.3"
-        );
+        assert_eq!(allowed_hosts(Some("172.24.60.3")), "localhost,127.0.0.1,[::1],172.24.60.3");
     }
 
     #[test]
@@ -1495,10 +1436,18 @@ mod tests {
     #[test]
     fn the_version_comes_from_our_own_row_of_the_listing() {
         assert_eq!(registered_version(LISTING), Some(2));
-        assert_eq!(registered_version(&LISTING.replace("Stopped         2\r\n  Ubuntu", "Stopped         1\r\n  Ubuntu")), Some(1));
+        assert_eq!(
+            registered_version(
+                &LISTING.replace("Stopped         2\r\n  Ubuntu", "Stopped         1\r\n  Ubuntu")
+            ),
+            Some(1)
+        );
         // Our distribution as the default one, and in a translated listing.
         assert_eq!(registered_version("* BioNodulo    Running    2\r\n"), Some(2));
-        assert_eq!(registered_version("  NOMBRE      ESTADO      VERSIÓN\n  BioNodulo   Detenido    1\n"), Some(1));
+        assert_eq!(
+            registered_version("  NOMBRE      ESTADO      VERSIÓN\n  BioNodulo   Detenido    1\n"),
+            Some(1)
+        );
     }
 
     #[test]
@@ -1755,7 +1704,9 @@ mod tests {
 
     #[test]
     fn the_root_filesystem_is_pinned_to_a_dated_release_and_its_checksum() {
-        assert!(runtime::ROOTFS_URL.starts_with("https://cloud-images.ubuntu.com/wsl/releases/noble/20240423/"));
+        assert!(
+            runtime::ROOTFS_URL.starts_with("https://cloud-images.ubuntu.com/wsl/releases/noble/20240423/")
+        );
         assert!(!runtime::ROOTFS_URL.contains("/current/"), "a moving address has no checksum");
         assert!(is_stamp(runtime::ROOTFS_SHA256), "a lower-case sha256");
     }
@@ -1796,10 +1747,7 @@ mod tests {
     #[test]
     fn vm_ip_takes_the_first_address() {
         // `hostname -I` prints every address, IPv6 included.
-        assert_eq!(
-            parse_vm_ip("172.24.60.3 fe80::215:5dff:fe0a:1").as_deref(),
-            Some("172.24.60.3")
-        );
+        assert_eq!(parse_vm_ip("172.24.60.3 fe80::215:5dff:fe0a:1").as_deref(), Some("172.24.60.3"));
     }
 
     #[test]

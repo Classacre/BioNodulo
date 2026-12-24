@@ -91,11 +91,24 @@ pub fn mask_secrets(line: &str) -> Cow<'_, str> {
 fn might_hold_a_secret(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     [
-        "token", "code", "sig", "pass", "secret", "bearer", "api", "key", "curl", "authorization", "/t/",
-        "credential", "invite", "?i=", "&i=",
+        "token",
+        "code",
+        "sig",
+        "pass",
+        "secret",
+        "bearer",
+        "api",
+        "key",
+        "curl",
+        "authorization",
+        "/t/",
+        "credential",
+        "invite",
+        "?i=",
+        "&i=",
     ]
     .iter()
-        .any(|word| lower.contains(word))
+    .any(|word| lower.contains(word))
         || (line.contains("://") && line.contains('@'))
 }
 
@@ -336,7 +349,8 @@ fn mask_netrc_passwords(text: &str) -> String {
 
 /// The netrc passwords between `from` and `to`, added to `ranges`.
 fn netrc_password_ranges(bytes: &[u8], from: usize, to: usize, ranges: &mut Vec<(usize, usize)>) {
-    let word = |(start, end): (usize, usize), name: &str| bytes[start..end].eq_ignore_ascii_case(name.as_bytes());
+    let word =
+        |(start, end): (usize, usize), name: &str| bytes[start..end].eq_ignore_ascii_case(name.as_bytes());
     let mut netrc = false;
     let mut before: [Option<(usize, usize)>; 2] = [None, None];
     let mut expects_password = false;
@@ -501,10 +515,7 @@ fn value_range(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     while end < bytes.len() && !stops(bytes[end]) {
         end += 1;
     }
-    bytes[from..end]
-        .iter()
-        .any(u8::is_ascii_alphanumeric)
-        .then_some((from, end))
+    bytes[from..end].iter().any(u8::is_ascii_alphanumeric).then_some((from, end))
 }
 
 /// Where the name that the secret word at `i` ends begins (`DB_` in
@@ -513,7 +524,9 @@ fn value_range(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
 fn name_start(bytes: &[u8], i: usize) -> usize {
     let earliest = i.saturating_sub(MAX_NAME_BYTES);
     let mut start = i;
-    while start > earliest && matches!(bytes[start - 1], b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9') {
+    while start > earliest
+        && matches!(bytes[start - 1], b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9')
+    {
         start -= 1;
     }
     start
@@ -626,8 +639,14 @@ mod tests {
             ("curl -ualice:s3cret https://host/x", "curl -ualice:*** https://host/x"),
             ("curl --user=alice:s3cret https://host/x", "curl --user=alice:*** https://host/x"),
             ("curl --user 'alice:two words' https://host/x", "curl --user 'alice:***' https://host/x"),
-            ("curl --proxy-user \"bob:pw 1\" -x proxy:3128 https://host/x", "curl --proxy-user \"bob:***\" -x proxy:3128 https://host/x"),
-            ("$ curl -fsSL -U bob:pw1 host && curl -u carol:pw2 host", "$ curl -fsSL -U bob:*** host && curl -u carol:*** host"),
+            (
+                "curl --proxy-user \"bob:pw 1\" -x proxy:3128 https://host/x",
+                "curl --proxy-user \"bob:***\" -x proxy:3128 https://host/x",
+            ),
+            (
+                "$ curl -fsSL -U bob:pw1 host && curl -u carol:pw2 host",
+                "$ curl -fsSL -U bob:*** host && curl -u carol:*** host",
+            ),
         ] {
             assert_eq!(masked(line), expected, "{line}");
         }
