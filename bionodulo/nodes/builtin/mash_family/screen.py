@@ -102,11 +102,11 @@ class MashScreenNode(ToolsIUCCommandContract):
             "required": {
                 "queries": ("FILE", {"description": "Mash sketch database containing query genomes or sequences"}),
                 "pool_input_selector": ("STRING", {"default": "single", "options": ["paired", "single", "paired_collection"], "description": "Read input layout"}),
+            },
+            "optional": {
                 "pool": ("FASTQ", {"description": "Single-end reads or paired collection to screen"}),
                 "pool_1": ("FASTQ", {"description": "Forward reads for paired mode"}),
                 "pool_2": ("FASTQ", {"description": "Reverse reads for paired mode"}),
-            },
-            "optional": {
                 "winner_takes_all": ("BOOLEAN", {"default": True, "description": "Use winner-takes-all mode to reduce redundant matches"}),
                 "minimum_identity_to_report": ("FLOAT", {"default": 0.0, "min": -1.0, "max": 1.0, "description": "Minimum identity to report"}),
                 "maximum_p_value_to_report": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "description": "Maximum p-value to report"}),

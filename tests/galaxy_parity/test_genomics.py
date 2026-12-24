@@ -429,9 +429,9 @@ def test_mash_paste_renders_merge_command_and_output(tmp_path: Path) -> None:
             "output": "/work/mash_paste",
         }
     ) == (
-        "ln -sf 'alpha sketch.msh' alpha_sketch.msh && "
-        "ln -sf beta.msh beta.msh && "
-        "mash paste /work/mash_paste/sketch alpha_sketch.msh beta.msh"
+        "ln -sf 'alpha sketch.msh' 1_alpha_sketch.msh && "
+        "ln -sf beta.msh 2_beta.msh && "
+        "mash paste /work/mash_paste/sketch 1_alpha_sketch.msh 2_beta.msh"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "mash_paste" / "sketch.msh"]
 
@@ -535,7 +535,7 @@ def test_mashmap_renders_single_and_multi_input_commands_and_output(tmp_path: Pa
         }
     ) == (
         "mashmap --threads ${GALAXY_SLOTS:-1} --perc_identity 85.0 --segLength 5000 "
-        "--filter_mode map --dense -r ref.fasta -q query.fasta > /work/mashmap/mashmap.out"
+        "--filter_mode map --dense -r ref.fasta -q query.fasta -o /work/mashmap/mashmap.out"
     )
 
     assert node_class.render_command(
@@ -560,15 +560,22 @@ def test_mashmap_renders_single_and_multi_input_commands_and_output(tmp_path: Pa
         "mashmap --threads ${GALAXY_SLOTS:-1} --perc_identity 92.5 --segLength 10000 "
         "--filter_mode one-to-one --reportPercentage --noMerge --noHgFilter "
         "--kmerThreshold 0.0 --kmerComplexity 0.7 -J 30000 "
-        "--rl /work/mashmap/reflist --ql /work/mashmap/query > /work/mashmap/mashmap.out"
+        "--rl /work/mashmap/reflist --ql /work/mashmap/query -o /work/mashmap/mashmap.out"
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "mashmap" / "mashmap.out"]
 
 
 def test_mashmap_run_writes_list_files_for_multi_inputs(tmp_path: Path) -> None:
+    class _MashMapContext(_RecordingCommandContext):
+        async def run_command(self, cmd: str, **_: object) -> dict[str, object]:
+            self.commands.append(cmd)
+            words = shlex.split(cmd)
+            Path(words[words.index("-o") + 1]).write_text("q1\t4\t0\t4\t+\tr1\n", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
     node_class = _node_class("mashmap")
-    context = _RecordingCommandContext(tmp_path / "mashmap")
+    context = _MashMapContext(tmp_path / "mashmap")
 
     result = asyncio.run(
         node_class().run(
@@ -591,10 +598,10 @@ def test_mashmap_validates_required_inputs_ranges_and_modes() -> None:
     assert node_class.VALIDATE_INPUTS({}) == "At least one query sequence is required"
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"]}) == "At least one reference sequence is required"
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"], "reflist": ["ref.fa"], "perc_identity": -1}) == (
-        "perc_identity must be between 0 and 100"
+        "perc_identity -1 is not possible: MashMap needs a value from 50 to 100"
     )
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"], "reflist": ["ref.fa"], "seqLength": 0}) == (
-        "seqLength must be at least 1"
+        "seqLength 0 is too short: MashMap needs at least 100"
     )
     assert node_class.VALIDATE_INPUTS({"query": ["query.fa"], "reflist": ["ref.fa"], "sketchSize": -1}) == (
         "sketchSize must be at least 0"
