@@ -17,6 +17,7 @@ from bionodulo.nodes.builtin.variant_family.gatk_haplotype_caller import GatkHap
 from bionodulo.nodes.builtin.variant_family.manta import MantaNode
 from bionodulo.nodes.builtin.variant_family.manta_call import MantaCallNode
 from bionodulo.nodes.builtin.visualization_family.coverage_plot import CoveragePlotNode
+from bionodulo.nodes.builtin.visualization_family.igv_snapshot import IGVSnapshotNode
 from scripts.compile_catalog import EXPECTED_NODE_COUNT  # live catalog size: sealed ledger + declared post-baseline nodes
 
 
@@ -295,6 +296,31 @@ async def test_coverage_plot_extracts_bam_through_the_prepared_python_environmen
     assert command[command.index("--index") + 1] == str(bam_index)
     assert cwd == str(tmp_path)
     assert Path(result["outputs"]["coverage_image"]).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("track", ["bam_track", "bigwig_track"])
+async def test_igv_snapshot_reads_binary_tracks_through_the_steps_environment(tmp_path: Path, track: str) -> None:
+    source = tmp_path / ("sample.bam" if track == "bam_track" else "sample.bw")
+    source.write_bytes(b"binary")
+    commands: list[list[str]] = []
+
+    class Context:
+        node_dir = tmp_path
+        env_prefix = ["pixi", "run", "--locked", "--"]
+
+        async def run_command(self, command: list[str], cwd: str) -> dict[str, Any]:
+            commands.append(command)
+            bins = [{"chromosome": "chr1", "start": 1, "end": 11, "coverage": 3.0}]
+            Path(command[command.index("--output") + 1]).write_text(json.dumps(bins), encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    result = await IGVSnapshotNode().run(
+        **{track: source}, region="chr1:1-11", window=10, format="svg", context=Context(),
+    )
+
+    assert [command[command.index("--input") + 1] for command in commands] == [str(source)]
+    assert "igv-coverage-bin" in Path(result["outputs"]["snapshot_image"]).read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio

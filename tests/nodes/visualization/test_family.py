@@ -82,7 +82,7 @@ def test_visualization_authorities_and_backend_semantics_are_pinned() -> None:
         assert node_class.INTERACTIVE_GIT_COMMIT == "22efc2fb76f4c890a2c33448e6f1485ecab77f26"
         assert node_class.INTERACTIVE_RENDERER == "Plotly.js 2.35.2 loaded from cdn.plot.ly"
         assert node_class.REQUIRED_EXECUTABLES == []
-        expected_packages = ["pysam", "pybigwig"] if node_class is CoveragePlotNode else []
+        expected_packages = ["pysam", "pybigwig"] if node_class in (CoveragePlotNode, IGVSnapshotNode) else []
         assert node_class.REQUIRED_CONDA_PACKAGES == expected_packages
         assert node_class.GIT_COMMIT in node_class.SOURCE_URL
 

@@ -14,6 +14,7 @@ class Anndata2RiNode(CommandNode):
     NODE_ID = "anndata2ri"
     DISPLAY_NAME = "anndata2ri"
     REQUIRED_CONDA_PACKAGES = ["anndata2ri", "anndata", "bioconductor-singlecellexperiment"]
+    ENVIRONMENT = {"type": "pixi", "name": "anndata2ri"}
     CATEGORY = "single_cell"
     DESCRIPTION = "Convert between AnnData and SingleCellExperiment objects."
     SEARCH_ALIASES = [
