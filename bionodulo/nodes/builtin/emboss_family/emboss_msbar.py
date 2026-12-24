@@ -31,6 +31,7 @@ class EmbossMsbarNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/msbar.html"
     PATH_INPUTS = ('sequence', 'othersequence')
     REQUIRED_PATH_INPUTS = ('sequence',)
+    VALUE_LISTS = {'point': ('0', '1', '2', '3', '4', '5', '6'), 'block': ('0', '1', '2', '3', '4', '5', '6'), 'codon': ('0', '1', '2', '3', '4', '5', '6')}
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/msbar',
@@ -57,6 +58,18 @@ class EmbossMsbarNode(EmbossBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        for name, choices in cls.VALUE_LISTS.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            for part in str(given).split(","):
+                part = part.strip()
+                if part and part not in choices:
+                    return f"{name}: '{part}' is not one of: " + ", ".join(choices)
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

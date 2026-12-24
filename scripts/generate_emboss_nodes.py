@@ -304,14 +304,16 @@ def acd_how_many(param: dict) -> int:
         return 1
 
 
-def value_sentence(param: dict, budget: int) -> str:
+def value_sentence(param: dict, budget: int, how_many: int | None = None) -> str:
     """One sentence naming the values of a list, so a bare code is not left to guess."""
     pairs = acd_values(param)
     named = any(label and label != value for value, label in pairs)
+    if how_many is None:
+        how_many = acd_how_many(param)
     # A choice whose values speak for themselves needs no sentence; the field shows
     # them. One that takes several values does, because then there is no choice
     # field to show them in.
-    if not pairs or (not named and acd_how_many(param) <= 1):
+    if not pairs or (not named and how_many <= 1):
         return ""
     parts: list[str] = []
     for value, label in pairs:
@@ -321,7 +323,6 @@ def value_sentence(param: dict, budget: int) -> str:
             break
         parts.append(part)
     sentence = "Values: " + ", ".join(parts)
-    how_many = acd_how_many(param)
     if how_many > 1:
         sentence += f"; up to {how_many}, comma separated"
     return sentence
@@ -515,16 +516,29 @@ def generate(program_name: str, program: dict, existing: set[str],
     # Required/optional split, skipping the outputs which are handled by plan.
     req_lines, opt_lines = [], []
     no_effect_names: list[str] = []
+    # A list that takes several values is a text field, so the only thing that can
+    # keep a stray value out is a check of its own. The values the ACD declares are
+    # kept here and each comma-separated part is held against them; without it
+    # msbar, remap, showorf, showpep, showseq and taxgetrank took any word at all.
+    value_lists: dict[str, tuple[str, ...]] = {}
     for kind, param in tunables:
         name = param["name"]
         asked = input_corrections.get(name) or {}
         declared, meta = frontend_type(kind, param)
+        # A correction that names the values makes the input one choice again: the
+        # ACD of eprimer32 and pepdigest counts their value range as a number of
+        # selections, which no reading of those programs supports.
+        how_many = 1 if asked.get("options") else acd_how_many(param)
         description = (asked.get("description")
                        or param.get("information") or name).replace('"', "'")[:150]
         if kind == "list" and not asked.get("description"):
-            values = value_sentence(param, 300 - len(description) - 20)
+            values = value_sentence(param, 300 - len(description) - 20, how_many)
             if values:
                 description = f"{description.rstrip('.')}. {values}"
+        if kind == "list" and how_many > 1 and not asked.get("no_effect"):
+            vocabulary = tuple(value for value, _label in acd_values(param))
+            if vocabulary:
+                value_lists[name] = vocabulary
         if asked.get("note"):
             description = f"{description.rstrip('.')}. {asked['note']}"
         if asked.get("no_effect"):
@@ -604,10 +618,22 @@ def generate(program_name: str, program: dict, existing: set[str],
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
         return [path for path in outputs if path.name not in {tuple(not_required)!r}]
 '''
-    check_lines = "" if not correction.get("check") else "\n".join([
+    value_lists_line = "" if not value_lists else f"    VALUE_LISTS = {value_lists!r}\n"
+    list_check = [] if not value_lists else [
+        "for name, choices in cls.VALUE_LISTS.items():",
+        "    given = inputs.get(name)",
+        '    if given in (None, ""):',
+        "        continue",
+        '    for part in str(given).split(","):',
+        "        part = part.strip()",
+        "        if part and part not in choices:",
+        '            return f"{name}: \'{part}\' is not one of: " + ", ".join(choices)',
+    ]
+    check_body = [*(correction.get("check") or ()), *list_check]
+    check_lines = "" if not check_body else "\n".join([
         "", "    @classmethod",
         "    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:",
-        *(f"        {line}" for line in correction["check"]),
+        *(f"        {line}" for line in check_body),
         "        return super().VALIDATE_INPUTS(inputs)", ""])
     member_lines = "" if not correction.get("members") else "\n".join(
         ["", *(f"    {line}" for line in correction["members"]), ""])
@@ -671,7 +697,7 @@ class {class_name}(EmbossBase):
 {cache_line}    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{program_name}.html"
     PATH_INPUTS = {all_paths}
     REQUIRED_PATH_INPUTS = {required_paths}
-{chr(10).join(knowledge)}
+{value_lists_line}{chr(10).join(knowledge)}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -780,6 +806,14 @@ def main() -> None:
         if body:
             (args.nodes_dir / f"emboss_{program_name}.py").write_text(body, encoding="utf-8", newline="\n")
         results.append(info)
+
+    # A correction for a node this run does not write changes nothing, and a typed
+    # node id is easy to get wrong, so it stops here instead of passing unnoticed.
+    written = {r["node_id"] for r in results if r["status"] == "generated"}
+    leftover = sorted(set(CORRECTIONS) - written)
+    if leftover:
+        raise SystemExit(f"emboss_corrections: no node of this run is {leftover}; "
+                         "a correction names a node the generator does not write")
 
     statuses = Counter(r["status"] for r in results)
     manifest = {

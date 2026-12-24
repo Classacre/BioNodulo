@@ -41,6 +41,10 @@ Entries of a node:
                   so a link in a saved workflow keeps its port.
 ``check``         lines of Python at the start of ``VALIDATE_INPUTS``; return a
                   sentence to refuse, naming the value and what to use instead.
+                  The inputs arrive with the declared defaults already filled, as
+                  in a run, so compare a setting against its default and not
+                  against emptiness: ``inputs.get("squares")`` is true even when
+                  the person set nothing.
 ``members``       lines of Python added to the class body, for what no entry
                   above can say (``PREPARE_EXECUTION``, ``PLAN_OUTPUTS``).
 

@@ -436,5 +436,61 @@
     "files": ["outfile.out"],
     "why": "The amino acid property table was demanded although EMBOSS brings it; the user would have had to find a file that already sits in the installation.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/inforesidue.acd"
+  },
+  {
+    "finding": "N0293",
+    "node": "emboss_eprimer32",
+    "inputs": {"sequence": "{tmp}/dna.fa", "scorrection": "77"},
+    "refuses": "scorrection must be one of: 0, 1, 2",
+    "why": "Only one of the three salt correction formulas is applied, and any number at all reached the tool.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/eprimer32.acd"
+  },
+  {
+    "finding": "N0338",
+    "node": "emboss_pepdigest",
+    "inputs": {"seqall": "{tmp}/protein.fa", "termini": "9"},
+    "refuses": "termini must be one of: 1, 2, 3, 4",
+    "why": "Ragging is one choice of four, the fourth being both termini, and any number at all reached the tool.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/pepdigest.acd"
+  },
+  {
+    "finding": "N0338",
+    "node": "emboss_digest",
+    "inputs": {"seqall": "{tmp}/protein.fa", "termini": "9"},
+    "refuses": "termini must be one of: 1, 2, 3, 4",
+    "why": "digest declares the same ragging choice as pepdigest and took any number for it too.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/digest.acd"
+  },
+  {
+    "finding": "N0359",
+    "node": "emboss_taxgetrank",
+    "inputs": {"taxons": "{tmp}/taxa.dat", "rank": "genus,nonsense"},
+    "refuses": "rank: 'nonsense' is not one of: kingdom",
+    "why": "The ranks are a list of named values, and a word that is no rank was passed on unchecked.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/taxgetrank.acd"
+  },
+  {
+    "finding": "N0349",
+    "node": "emboss_showorf",
+    "inputs": {"sequence": "{tmp}/dna.fa", "frames": "1,9"},
+    "refuses": "frames: '9' is not one of: 0, 1, 2, 3, 4, 5, 6",
+    "why": "There is no ninth reading frame, and the value was passed on unchecked.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showorf.acd"
+  },
+  {
+    "finding": "N0325",
+    "node": "emboss_remap",
+    "inputs": {"sequence": "{tmp}/dna.fa", "frame": "F,Q"},
+    "refuses": "frame: 'Q' is not one of: 1, 2, 3, F",
+    "why": "A frame the program does not know was passed on unchecked.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/remap.acd"
+  },
+  {
+    "finding": "N0351",
+    "node": "emboss_showseq",
+    "inputs": {"sequence": "{tmp}/dna.fa", "things": "S,B,Z"},
+    "refuses": "things: 'Z' is not one of: S, B",
+    "why": "A code that names nothing the program can display was passed on unchecked.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showseq.acd"
   }
 ]

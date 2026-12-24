@@ -31,6 +31,7 @@ class EmbossTaxgetrankNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/taxgetrank.html"
     PATH_INPUTS = ('taxons',)
     REQUIRED_PATH_INPUTS = ('taxons',)
+    VALUE_LISTS = {'rank': ('kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species', 'tribe', 'varietas', 'species group', 'species subgroup', 'no rank', 'superkingdom', 'superphylum', 'superclass', 'superorder', 'superfamily', 'subkingdom', 'subphylum', 'subclass', 'suborder', 'subfamily', 'subgenus', 'subspecies', 'subtribe', 'infraclass', 'infraorder', 'parvorder')}
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/taxgetrank',
@@ -51,6 +52,18 @@ class EmbossTaxgetrankNode(EmbossBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        for name, choices in cls.VALUE_LISTS.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            for part in str(given).split(","):
+                part = part.strip()
+                if part and part not in choices:
+                    return f"{name}: '{part}' is not one of: " + ", ".join(choices)
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

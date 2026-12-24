@@ -106,7 +106,7 @@ class EmbossEprimer32Node(EmbossBase):
                 "numnsaccepted": ('INT', {'min': 0, 'default': 0, 'description': 'Maximum Ns accepted in a primer'}),
                 "selfany": ('FLOAT', {'default': 8.0, 'description': 'Maximum self complementarity'}),
                 "selfend": ('FLOAT', {'default': 3.0, 'description': "Maximum 3' self complementarity"}),
-                "scorrection": ('STRING', {'default': '1', 'description': 'Select task. Values: 0 = Schildkraut & Lifson, 1 = SantaLucia, 2 = Owczarzy et al; up to 2, comma separated'}),
+                "scorrection": ('STRING', {'options': ['0', '1', '2'], 'default': '1', 'description': 'Salt correction formula. Values: 0 = Schildkraut and Lifson, 1 = SantaLucia, 2 = Owczarzy et al'}),
                 "tmformula": ('STRING', {'options': ['0', '1'], 'default': '1', 'description': 'Select formula. Values: 0 = Breslauer et al, 1 = SantaLucia'}),
                 "maxendstability": ('FLOAT', {'default': 9.0, 'description': "Maximum 3' end stability"}),
                 'mishyblibraryfile': ("FILE", {"description": 'Primer3 internal oligo mishybridizing library file (optional)'}),

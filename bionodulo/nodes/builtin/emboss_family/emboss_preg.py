@@ -45,7 +45,7 @@ class EmbossPregNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
-                'pattern': ("FILE", {"description": 'Regular expression pattern'}),
+                'pattern': ("FILE", {"description": 'File holding the regular expression to search for; the expression is read from the file, not typed in this field'}),
             },
             "optional": {
 

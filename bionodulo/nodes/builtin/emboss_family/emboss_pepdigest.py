@@ -50,7 +50,7 @@ class EmbossPepdigestNode(EmbossBase):
                 "mono": ('BOOLEAN', {'default': False, 'description': 'Use monoisotopic weights'}),
                 "unfavoured": ('BOOLEAN', {'description': 'Allow unfavoured cuts'}),
                 "ragging": ('BOOLEAN', {'description': 'Allow ragging'}),
-                "termini": ('STRING', {'default': '1', 'description': 'Select number. Values: 1 = none, 2 = nterm, 3 = cterm, 4 = nterm OR cterm; up to 4, comma separated'}),
+                "termini": ('STRING', {'options': ['1', '2', '3', '4'], 'default': '1', 'description': 'Which terminal residues may be ragged. Values: 1 = none, 2 = N-terminus, 3 = C-terminus, 4 = N- or C-terminus'}),
                 "overlap": ('BOOLEAN', {'description': 'Show overlapping partials'}),
                 "allpartials": ('BOOLEAN', {'description': 'Show all partials'}),
                 'mwdata': ("FILE", {"description": 'Molecular weights data file'}),

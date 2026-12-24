@@ -323,18 +323,67 @@ def test_an_unknown_entry_in_a_correction_stops_the_table() -> None:
     assert "unknown entries ['inpputs']" in str(refusal.value)
 
 
-def test_a_correction_reaches_the_node_it_names() -> None:
-    """The three worked examples: a text, a limit and an input the tool does not need."""
+def _node(node_id: str) -> object:
     import importlib
 
-    def node(node_id: str) -> object:
-        module = importlib.import_module(f"bionodulo.nodes.builtin.emboss_family.{node_id}")
-        return next(value for value in vars(module).values()
-                    if isinstance(value, type) and value.__module__ == module.__name__)
+    module = importlib.import_module(f"bionodulo.nodes.builtin.emboss_family.{node_id}")
+    return next(value for value in vars(module).values()
+                if isinstance(value, type) and value.__module__ == module.__name__)
 
-    cai = node("emboss_cai").INPUT_TYPES()["optional"]["cfile"][1]  # type: ignore[attr-defined]
-    compseq = node("emboss_compseq").INPUT_TYPES()["optional"]["word"][1]  # type: ignore[attr-defined]
-    inforesidue = node("emboss_inforesidue")  # type: ignore[attr-defined]
+
+def test_a_correction_for_a_node_the_generator_does_not_write_stops_it(
+    regenerated: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A node id is typed by hand in four files; a typo must not pass unnoticed."""
+    generator = _emboss()
+    monkeypatch.setitem(generator.CORRECTIONS, "emboss_showsq", {"description": "x"})  # type: ignore[attr-defined]
+    folder = tmp_path / "emboss_family"
+    shutil.copytree(BUILTIN / "emboss_family", folder, ignore=shutil.ignore_patterns("__pycache__"))
+    captures = (regenerated / "inputs" / "artifacts").as_posix()
+    monkeypatch.setattr(sys, "argv", ["generate_emboss_nodes.py",
+                                      "--acd-dir", f"{captures}/emboss-acd", "--nodes-dir", str(folder),
+                                      "--manifest", str(tmp_path / "manifest.json"),
+                                      "--snapshot", str(regenerated / "inputs" / "registry.jsonl")])
+
+    with pytest.raises(SystemExit) as refusal:
+        generator.main()  # type: ignore[attr-defined]
+
+    assert "emboss_showsq" in str(refusal.value)
+
+
+def test_a_list_of_several_values_holds_each_value_against_the_acd() -> None:
+    """A field that takes a comma-separated list has no choices to show, so it checks them itself."""
+    showseq = _node("emboss_showseq")
+
+    assert showseq.VALUE_LISTS["things"][:2] == ("S", "B")  # type: ignore[attr-defined]
+    assert showseq.VALIDATE_INPUTS({"sequence": "x.fa", "things": "S,Z"}) == (  # type: ignore[attr-defined]
+        "things: 'Z' is not one of: S, B, 1, 2, 3, -1, -2, -3, T, N, C, F, R, -R, A")
+
+
+def test_a_correction_that_names_the_values_makes_the_input_one_choice_again() -> None:
+    """eprimer32 and pepdigest write the range of their values as a number of selections."""
+    scorrection = _node("emboss_eprimer32").INPUT_TYPES()["optional"]["scorrection"][1]  # type: ignore[attr-defined]
+    termini = _node("emboss_pepdigest").INPUT_TYPES()["optional"]["termini"][1]  # type: ignore[attr-defined]
+
+    assert scorrection["options"] == ["0", "1", "2"]
+    assert termini["options"] == ["1", "2", "3", "4"]
+    for metadata in (scorrection, termini):
+        assert "comma separated" not in metadata["description"]
+
+
+def test_the_pattern_field_of_dreg_and_preg_asks_for_a_file() -> None:
+    """The value is passed with an at sign in front, which only a file name survives."""
+    for node_id in ("emboss_dreg", "emboss_preg"):
+        description = _node(node_id).INPUT_TYPES()["required"]["pattern"][1]["description"]  # type: ignore[attr-defined]
+
+        assert description.startswith("File holding the regular expression")
+
+
+def test_a_correction_reaches_the_node_it_names() -> None:
+    """The three worked examples: a text, a limit and an input the tool does not need."""
+    cai = _node("emboss_cai").INPUT_TYPES()["optional"]["cfile"][1]  # type: ignore[attr-defined]
+    compseq = _node("emboss_compseq").INPUT_TYPES()["optional"]["word"][1]  # type: ignore[attr-defined]
+    inforesidue = _node("emboss_inforesidue")  # type: ignore[attr-defined]
 
     assert "yeast" in cai["description"]
     assert compseq["max"] == 6 and "protein" in compseq["description"]
