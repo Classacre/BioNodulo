@@ -20,6 +20,8 @@ from typing import Any
 
 import pytest
 
+from tests.support.routes import served_routes
+
 # Dependencies that only give a handler the app state or the run queue.
 _PLUMBING = {"app_state", "_run_queue"}
 
@@ -187,7 +189,7 @@ def _served(monkeypatch: pytest.MonkeyPatch, workspace: Path, *, editor: bool) -
     from server import create_app
 
     rows = []
-    for route in create_app().router.routes:
+    for route in served_routes(create_app()):
         path = getattr(route, "path", "")
         if path in ("/{path:path}", "/assets"):
             continue
