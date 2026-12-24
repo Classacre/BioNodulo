@@ -1,0 +1,99 @@
+[
+  {
+    "finding": "N1212",
+    "node": "falco",
+    "why": "Gzipped reads were read as plain text, because the default format hid the one in the file name.",
+    "source": "https://github.com/smithlabcode/falco/blob/v1.3.2/src/FalcoConfig.cpp",
+    "inputs": {"input_file": "{tmp}/reads.fastq.gz"},
+    "has": ["-f fastq.gz "],
+    "lacks": ["-f fastq "]
+  },
+  {
+    "finding": "N1212",
+    "node": "falco",
+    "why": "A BAM file was read as plain text FASTQ.",
+    "source": "https://github.com/smithlabcode/falco/blob/v1.3.2/src/falco.cpp",
+    "inputs": {"input_file": "{tmp}/reads.bam"},
+    "has": ["-f bam "],
+    "lacks": ["-f fastq "]
+  },
+  {
+    "finding": "N1212",
+    "node": "falco",
+    "why": "Saved workflows hold the old default 'fastq', which must not turn a .gz file into plain text.",
+    "source": "https://github.com/smithlabcode/falco/blob/v1.3.2/src/FalcoConfig.cpp",
+    "inputs": {"input_file": "{tmp}/reads.fq.gz", "input_ext": "fastq"},
+    "has": ["-f fastq.gz "],
+    "lacks": ["-f fastq "]
+  },
+  {
+    "finding": "N1212",
+    "node": "falco",
+    "why": "A plain FASTQ file is still passed as FASTQ.",
+    "source": "https://github.com/smithlabcode/falco/blob/v1.3.2/src/FalcoConfig.cpp",
+    "inputs": {"input_file": "{tmp}/reads.fastq"},
+    "has": ["-f fastq "]
+  },
+  {
+    "finding": "N1221",
+    "node": "msfragger",
+    "why": "Without a heap size the package starts Java with 1 GB, too little for a standard search.",
+    "source": "https://github.com/bioconda/bioconda-recipes/blob/0f45cb6931cc383705d156ad4e7e8c7e5015b505/recipes/msfragger/msfragger.py",
+    "inputs": {
+      "spectra_file": "{tmp}/sample.mzML",
+      "fasta_db": "{tmp}/db.fasta",
+      "params_template": "{tmp}/fragger.params",
+      "license_key": "test-key"
+    },
+    "has": ["msfragger\n-Xmx8g\n--key\ntest-key"]
+  },
+  {
+    "finding": "N1221",
+    "node": "msfragger",
+    "why": "The heap size can be set for a larger search.",
+    "source": "https://github.com/Nesvilab/MSFragger/wiki/Launching-MSFragger",
+    "inputs": {
+      "spectra_file": "{tmp}/sample.mzML",
+      "fasta_db": "{tmp}/db.fasta",
+      "params_template": "{tmp}/fragger.params",
+      "license_key": "test-key",
+      "memory_gb": 32
+    },
+    "has": ["-Xmx32g"],
+    "lacks": ["-Xmx8g"]
+  },
+  {
+    "finding": "N1222",
+    "node": "preseq_c_curve",
+    "why": "-l only limits the joined length of paired reads (-P), which the node does not use, so it is left out.",
+    "source": "https://github.com/smithlabcode/preseq/blob/v3.2.0/src/preseq.cpp",
+    "inputs": {"input_bam": "{tmp}/sample.bam", "max_read_len": 150},
+    "has": ["preseq c_curve -B"],
+    "lacks": [" -l "]
+  },
+  {
+    "finding": "N1230",
+    "node": "preseq_lc_extrap",
+    "why": "With a limit of 10 million reads an ordinary library was not extrapolated at all.",
+    "source": "https://github.com/smithlabcode/preseq/blob/v3.2.0/src/preseq.cpp",
+    "inputs": {"input_bam": "{tmp}/sample.bam"},
+    "has": ["-e 10000000000 -s 1000000 "]
+  },
+  {
+    "finding": "N1224",
+    "node": "rasusa",
+    "why": "Only the -v before the subcommand raises the log level.",
+    "source": "https://github.com/mbhall88/rasusa/blob/59e28930210f1a7dccffb236273c2bddb7b4fedd/src/main.rs",
+    "inputs": {"input_selector": "single", "reads": "{tmp}/reads.fastq", "verbose": true},
+    "has": ["rasusa -v reads "],
+    "lacks": ["reads -v"]
+  },
+  {
+    "finding": "N1224",
+    "node": "rasusa",
+    "why": "The aligned mode can be verbose too.",
+    "source": "https://github.com/mbhall88/rasusa/blob/59e28930210f1a7dccffb236273c2bddb7b4fedd/src/cli.rs",
+    "inputs": {"input_selector": "aligned", "aligned_input": "{tmp}/aligned.bam", "coverage": 30, "verbose": true},
+    "has": ["rasusa -v aln "]
+  }
+]
