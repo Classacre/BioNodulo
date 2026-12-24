@@ -248,7 +248,6 @@
    {"dotplot_generate": "yes", "dotplot_prediction": "predicted_labels"}
   ],
   "cialign": [{"make_sequence_logo": true, "sequence_logo_type": "both"}],
-  "circexplorer2": [{"mode": "denovo", "as_option": "enabled", "tophat": "@", "ref": "@", "bed": "@", "assemble_file": "@"}],
   "circos": [{"reference_source": "history", "genome_fasta": "@"}],
   "gffcompare": [{"gffinputs": ["@one.gtf"], "annotation_selector": "yes", "reference_annotation": "@"}],
   "gffread": [
