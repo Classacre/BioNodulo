@@ -1,0 +1,75 @@
+[
+  {
+    "finding": "N1175",
+    "node": "amas_concat",
+    "why": "AMAS writes the concatenated alignment and the partition file under exactly the names it is given, so the node must give the planned paths; it gave bare names that landed beside the step folder and never matched.",
+    "source": "https://github.com/marekborowiec/AMAS",
+    "make": {
+      "tools/check_interleaved.py": "# helper\n"
+    },
+    "inputs": {
+      "input_files": [
+        "a.fasta",
+        "b.fasta"
+      ],
+      "data_type": "dna",
+      "out_format": "phylip",
+      "part_format": "raxml",
+      "tool_directory": "{tmp}/tools"
+    },
+    "has": [
+      "--concat-part",
+      "/run/amas_concat/partitions.txt",
+      "--concat-out",
+      "/run/amas_concat/concatenated.phy"
+    ],
+    "lacks": [
+      "concatenated.out"
+    ]
+  },
+  {
+    "finding": "N1175",
+    "node": "amas_concat",
+    "why": "The nexus partition block is written into the partition file name that is given, so the planned .nex name must be the one passed.",
+    "source": "https://github.com/marekborowiec/AMAS",
+    "make": {
+      "tools/check_interleaved.py": "# helper\n"
+    },
+    "inputs": {
+      "input_files": [
+        "a.fasta",
+        "b.fasta"
+      ],
+      "data_type": "dna",
+      "out_format": "nexus",
+      "part_format": "nexus",
+      "tool_directory": "{tmp}/tools"
+    },
+    "has": [
+      "--concat-part",
+      "/run/amas_concat/partitions.nex",
+      "--concat-out",
+      "/run/amas_concat/concatenated.nex"
+    ]
+  },
+  {
+    "finding": "N1176",
+    "node": "amas_summary",
+    "why": "AMAS summary wrote summary.txt into the working folder, one level above the step folder where the result is expected.",
+    "source": "https://github.com/marekborowiec/AMAS",
+    "make": {
+      "tools/check_interleaved.py": "# helper\n"
+    },
+    "inputs": {
+      "input_files": [
+        "a.fasta"
+      ],
+      "data_type": "dna",
+      "tool_directory": "{tmp}/tools"
+    },
+    "has": [
+      "--summary-out",
+      "/run/amas_summary/summary.txt"
+    ]
+  }
+]
