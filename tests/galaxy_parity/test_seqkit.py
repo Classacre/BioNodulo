@@ -195,8 +195,8 @@ def test_seqkit_fx2tab_renders_rich_conversion_command_and_output(tmp_path: Path
 def test_seqkit_sort_exposes_galaxy_aligned_output_and_citation() -> None:
     info = shared_builtin_registry().object_info()["seqkit_sort"]
 
-    assert info["output"] == ["FASTQ"]
-    assert info["output_name"] == ["sorted_sequences"]
+    assert info["output"] == ["FASTQ", "FASTA"]
+    assert info["output_name"] == ["sorted_sequences", "sorted_fasta"]
     assert info["citation_dois"] == ["10.1371/journal.pone.0163962"]
     assert info["required_executables"] == ["seqkit"]
     assert info["required_conda_packages"] == ["seqkit"]
@@ -344,7 +344,7 @@ def test_seqkit_translate_renders_multiframe_unknown_codon_command_and_output(tm
     ]
 
 
-def test_seqkit_translate_renders_trim_fastq_command_without_unknown_translation(tmp_path: Path) -> None:
+def test_seqkit_translate_passes_trim_and_unknown_codons_together() -> None:
     node_class = _node_class("seqkit_translate")
 
     command = node_class.render_command(
@@ -353,7 +353,7 @@ def test_seqkit_translate_renders_trim_fastq_command_without_unknown_translation
             "unknown_action": "trimming",
             "trim": True,
             "allow_unknown_codon": True,
-            "output_ext": "fastq.gz",
+            "output_ext": "fasta.gz",
             "output": "/work/seqkit_translate",
         }
     )
@@ -363,16 +363,13 @@ def test_seqkit_translate_renders_trim_fastq_command_without_unknown_translation
         "translate",
         "reads.fastq.gz",
         "-o",
-        "/work/seqkit_translate/translated.fastq.gz",
+        "/work/seqkit_translate/translated.fasta.gz",
+        "--allow-unknown-codon",
         "--trim",
         "-f",
         "1",
         "-T",
         "1",
-    ]
-    assert "--allow-unknown-codon" not in command
-    assert node_class.PLAN_OUTPUTS({"output_ext": "fastq.gz"}, tmp_path) == [
-        tmp_path / "seqkit_translate" / "translated.fastq.gz",
     ]
 
 

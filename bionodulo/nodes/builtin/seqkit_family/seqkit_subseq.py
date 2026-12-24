@@ -28,6 +28,7 @@ class SeqkitSubseqNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_subseq.out',)
+    CACHE_VERSION = '2.13.0-flanks'
     INPUT_RULES = (('any_of', 'region', 'bed', 'gtf'), ('only_one', 'region', 'bed', 'gtf'), ('only_one', 'region', 'up_stream'), ('only_one', 'region', 'down_stream'), ('only_one', 'region', 'only_flank'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
@@ -47,7 +48,7 @@ class SeqkitSubseqNode(SeqkitBase):
                 "feature": ('STRING', {'description': 'select limited feature types (multiple value supported, case ignored, only works with GTF)', 'default': ''}),
                 "gtf": ('STRING', {'description': 'by GTF (version 2.2) file. Give the full path of the file.', 'default': ''}),
                 "gtf_tag": ('STRING', {'description': 'output this tag as sequence comment', 'default': 'gene_id'}),
-                "only_flank": ('BOOLEAN', {'description': 'only return up/down stream sequence', 'default': False}),
+                "only_flank": ('BOOLEAN', {'description': 'only return up/down stream sequence. A feature that starts at the first base has nothing on that side and is left out there.', 'default': False}),
                 "region": ('STRING', {'description': 'by region. e.g 1:12 for first 12 bases, -12:-1 for last 12 bases, 13:-1 for cutting first 12 bases. type "seqkit subseq -h" for more examples', 'default': ''}),
                 "region_coord": ('BOOLEAN', {'description': 'append coordinates to sequence ID for -r/--region', 'default': False}),
                 "up_stream": ('INT', {'description': 'up stream length'}),
@@ -69,6 +70,11 @@ class SeqkitSubseqNode(SeqkitBase):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        inputs = dict(inputs)
+        features = ""
+        if inputs.get("only_flank"):
+            kind = "gtf" if inputs.get("gtf") else "bed"
+            features, inputs[kind] = inputs[kind], f"flank_features.{kind}"
         command = ['seqkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).
@@ -91,5 +97,16 @@ class SeqkitSubseqNode(SeqkitBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        if features:
+            start, strand = ("$4 != 1", "$7") if kind == "gtf" else ("$2 != 0", "$6")
+            keep = f'{start} || {strand} {"==" if inputs.get("up_stream") else "!="} "-"'
+            # The first line keeps the file from being empty, which the tool refuses.
+            # The tool cuts Windows line ends off as well; the strand can be the last column.
+            program = f'BEGIN {{print "#"}} {{sub(/\\r+$/, "")}} {keep}'
+            command[:0] = ["bash", "-c", cls.SELECT_FEATURES, "select", features, program, inputs[kind]]
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    SELECT_FEATURES = (
+        'set -euo pipefail; gzip -cdf "$1" | awk -F "\\t" "$2" > "$3"; shift 3; "$@"'
+    )
