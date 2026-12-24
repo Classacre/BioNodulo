@@ -20,3 +20,7 @@ tests/fixtures/phylogenetics_cloud_tree.treefile -text -whitespace
 templates/data/deseq2_airway_example_gene_sets.json text eol=lf
 # The generated contract is hashed byte for byte by the website (sync-contract.mjs).
 contract/** text eol=lf
+# The accession gate of ROBUST Designer compares the sha256 of these files, so every checkout holds the same bytes.
+data/*.tsv text eol=lf
+data/*.csv text eol=lf
+data/*.fasta text eol=lf
