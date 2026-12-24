@@ -22,13 +22,14 @@ import { rememberRecentWorkflow, type RecentWorkflow } from '../../state/recentW
 import { logTelemetry } from '../../state/telemetry';
 import type { ObjectInfo, TemplateInfo, Workflow } from '../../types';
 import type { BrowserStorageScope } from '../../utils/browserStorageScope';
+import { withReadableLinks } from '../../utils/workflowEdges';
 import { withWorkflowId } from '../../utils/workflowId';
 import { clearShareHash, readWorkflowFromHash } from '../../utils/workflowShare';
 import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { renderRecentThumbnail } from '../../utils/workflowThumbnail';
 import { foreignContent, noteForeignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
-import type { OpenWorkflow } from '../workflow/openWorkflow';
+import { noteDroppedLinks, type OpenWorkflow } from '../workflow/openWorkflow';
 import { placeNodes } from '../workflow/placeNodes';
 import { remapTemplateWorkflow } from './templateIds';
 import { useTemplateDeepLink } from './templateDeepLink';
@@ -109,10 +110,12 @@ export function useTemplateActions({
 }: TemplateActionsHost): TemplateActions {
   // A tab's content replaced as a whole: what it held is one Undo away (also
   // on a tab with no edit yet), and in a room it goes out like any edit.
-  const replaceDocument = useCallback((index: number, id: string, shared: Workflow) => {
+  const replaceDocument = useCallback((index: number, id: string, received: Workflow) => {
+    const { workflow: shared, dropped } = withReadableLinks(received);
     workflowDocuments.contentReplaced(id);
     setWorkflow(index, () => shared);
     if (collabSessionActive) collabRoom.current?.replaceWorkflow(shared);
+    noteDroppedLinks(id, shared.name, dropped);
   }, [collabSessionActive, setWorkflow]);
 
   const confirmTemplateReplace = useConfirmTemplateReplace({
@@ -255,32 +258,53 @@ export function useTemplateActions({
   }, [importWorkflow, t]);
 
   const applyWorkflow = useCallback(async (wf: Workflow, madeFrom?: RoomContent): Promise<boolean> => {
-    const shared = withWorkflowId(wf, activeWorkflowId);
+    const { workflow: readable, dropped } = withReadableLinks(wf);
+    const shared = withWorkflowId(readable, activeWorkflowId);
     const placeOf = () => workflowsRef.current.findIndex(open => open.id === activeWorkflowId);
+    const heldTab = (): OpenWorkflow | undefined => workflowsRef.current[placeOf()];
+    // A proposal that brings no parameters or comments leaves the tab's alone.
+    const whole = (held = heldTab()) => (
+      { ...shared, parameters: shared.parameters ?? held?.parameters, comments: shared.comments ?? held?.comments }
+    );
+    const appliedTo = (id: string) => {
+      noteDroppedLinks(id, shared.name, dropped);
+      return true;
+    };
     const replace = () => {
-      const held: OpenWorkflow | undefined = workflowsRef.current[placeOf()];
-      // A proposal that brings no parameters or comments leaves the tab's alone.
-      const whole = { ...shared, parameters: shared.parameters ?? held?.parameters, comments: shared.comments ?? held?.comments };
+      const next = whole();
       // The assistant made it: a queue mode does not run it before the person presses Run.
-      noteForeignContent(held, whole);
-      replaceDocument(placeOf(), activeWorkflowId, whole);
+      noteForeignContent(heldTab(), next);
+      replaceDocument(placeOf(), activeWorkflowId, next);
+    };
+    const openBeside = () => {
+      const beside = viewedOnly(activeWorkflowRef.current, t);
+      const openedId = addWorkflow(whole(), { distinctName: true });
+      foreignContent.mark(openedId);
+      canvasRef.current?.frameWorkflow(openedId);
+      noteOpened(0, beside);
+      return appliedTo(openedId);
     };
     if (!collabSessionActive) {
       replace();
-      return true;
+      return appliedTo(activeWorkflowId);
     }
+    if (viewsSession()) return openBeside();
     const unit = await import('./applyInRoom').catch((error: unknown) => {
       logError('assistant.apply', error);
       toast.error(t('errorBoundary.loadFailedTitle'), { message: t('errorBoundary.loadFailedHint') });
     });
     if (!unit) return false;
-    const inRoom = () => activeWorkflowRef.current.id === activeWorkflowId && getDefaultStore().get(collabRoomIdAtom) === activeWorkflowId;
-    return unit.applyInRoom({
+    // Somebody made a viewer meanwhile may not write into the room any more.
+    const inRoom = () => activeWorkflowRef.current.id === activeWorkflowId
+      && getDefaultStore().get(collabRoomIdAtom) === activeWorkflowId && !viewsSession();
+    const applied = await unit.applyInRoom({
       current: () => (inRoom() ? workflowsRef.current[placeOf()] ?? null : null),
       update: updater => setWorkflow(placeOf(), updater),
       replace,
     }, shared, madeFrom);
-  }, [activeWorkflowId, activeWorkflowRef, collabSessionActive, replaceDocument, setWorkflow, t, workflowsRef]);
+    if (applied) return appliedTo(activeWorkflowId);
+    return activeWorkflowRef.current.id === activeWorkflowId && viewsSession() ? openBeside() : false;
+  }, [activeWorkflowId, activeWorkflowRef, addWorkflow, canvasRef, collabSessionActive, replaceDocument, setWorkflow, t, workflowsRef]);
 
   return { loadTemplate, importWorkflow, applyWorkflow, openRecent };
 }

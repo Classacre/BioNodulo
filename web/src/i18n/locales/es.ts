@@ -2282,6 +2282,7 @@ const es = {
     set: 'Indica {{input}}',
     empty: 'Sin incidencias. Listo para ejecutar.',
     engine: '{{text}}',
+    cycle: 'Conexión en círculo: {{nodes}}. Quita uno de los enlaces entre ellos.',
     locate: 'Localizar',
     locateTitle: 'Seleccionar {{node}} y mostrarlo',
     viewLog: 'Ver registro',
@@ -2708,6 +2709,12 @@ const es = {
     uploadDropzone: 'Suelta aquí el PDF o haz clic para buscarlo',
     uploadTimeoutHint: 'El análisis del PDF superó el tiempo de espera. Vuelve a subirlo.',
     uploadTitle: 'Necesitamos el PDF de este artículo',
+  },
+  droppedLinks: {
+    title_one: 'Se omitió {{count}} enlace de "{{name}}"',
+    title_other: 'Se omitieron {{count}} enlaces de "{{name}}"',
+    message_one: 'No se pudo leer o lleva a un nodo que no existe. Revisa las entradas de los nodos antes de ejecutar.',
+    message_other: 'No se pudieron leer o llevan a nodos que no existen. Revisa las entradas de los nodos antes de ejecutar.',
   },
   openedWorkflow: {
     placedTitle_one: '{{count}} nodo no tenía posición en el archivo',
