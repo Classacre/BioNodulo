@@ -8,7 +8,6 @@ from typing import Any
 
 from .adapter import (
     RNAStructureCommandNode,
-    ensemble_free_energy,
     parse_fold_stdout,
     validate_int,
     validate_number,
@@ -36,7 +35,7 @@ class RNAfoldPartitionNode(RNAStructureCommandNode):
     STDOUT_OUTPUT_INDEX = 0
     REQUIRED_SEQUENCE_INPUTS = ("fasta", "sequence")
     REQUIRED_EXECUTABLES = ["RNAfold"]
-    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/RNAfold.1.html"
+    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/"
     RUN_IN_NODE_OUTPUT_DIR = True
 
     @classmethod
@@ -97,18 +96,8 @@ class RNAfoldPartitionNode(RNAStructureCommandNode):
         return command
 
     async def run(self, **kwargs: Any) -> tuple[str, ...]:
-        context = kwargs.get("context")
-        output_dir = kwargs.get("output_dir")
-        if output_dir is None and context is not None:
-            output_dir = getattr(context, "node_dir", ".")
         outputs = [Path(path) for path in await super().run(**kwargs)]
-        stdout_text = outputs[0].read_text(encoding="utf-8")
-        stderr_text = ""
-        stderr_path = Path(str(output_dir)) / "stderr.log" if output_dir else None
-        if stderr_path is not None and stderr_path.is_file():
-            stderr_text = stderr_path.read_text(encoding="utf-8", errors="replace")
-        records = parse_fold_stdout(stdout_text, partition=True)
-        free_energy = ensemble_free_energy(stdout_text, stderr_text)
+        records = parse_fold_stdout(outputs[0].read_text(encoding="utf-8"), partition=True)
         dbn_lines: list[str] = []
         json_records: list[dict[str, Any]] = []
         for record in records:
@@ -123,9 +112,9 @@ class RNAfoldPartitionNode(RNAStructureCommandNode):
                     "centroid": {
                         "structure": centroid["structure"],
                         "energy_kcal_mol": centroid["energy"],
-                        "distance": centroid.get("energy_centroid"),
-                        "correction": centroid.get("energy_correction"),
+                        "distance": centroid["distance"],
                     },
+                    "ensemble_free_energy_kcal_mol": record.get("ensemble_free_energy"),
                     "frequency_of_mfe": record.get("frequency_of_mfe"),
                     "ensemble_diversity": record.get("ensemble_diversity"),
                 }
@@ -135,7 +124,6 @@ class RNAfoldPartitionNode(RNAStructureCommandNode):
             "tool": "RNAfold",
             "mode": "partition",
             "temperature_c": float(kwargs.get("temperature", 37.0)),
-            "ensemble_free_energy_kcal_mol": free_energy,
             "record_count": len(json_records),
             "records": json_records,
         }

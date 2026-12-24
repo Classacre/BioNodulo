@@ -35,7 +35,7 @@ class RNAfoldMFENode(RNAStructureCommandNode):
     STDOUT_OUTPUT_INDEX = 0
     REQUIRED_SEQUENCE_INPUTS = ("fasta", "sequence")
     REQUIRED_EXECUTABLES = ["RNAfold"]
-    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/RNAfold.1.html"
+    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/"
     RUN_IN_NODE_OUTPUT_DIR = True
 
     @classmethod
