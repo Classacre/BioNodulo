@@ -12,7 +12,8 @@
 // Every port carries the colour of its data type and the attributes the
 // canvas reads it by (data-port, data-type): the drag feedback dims the ports
 // a link does not fit, and the canvas tooltip describes a port, the title and
-// a parameter, so none of them has a native title of its own. Port labels read
+// a parameter, so none of them has a native title of its own. An input that
+// keeps several links (data-gathers) is an upright pill. Port labels read
 // as words and share their rows as portLabels lays out; the tooltip has a cut
 // one whole. A port that needs a link before the workflow can run has a red
 // ring (data-issue) and the header a mark, from the issue list.
@@ -48,11 +49,12 @@ interface BioNodeData extends Record<string, unknown> {
 type Port = GraphNode['inputs'][number];
 
 /** What every port handle carries: its colour and how the canvas finds it. */
-function portProps(direction: 'in' | 'out', port: { name: string; type: string }, style?: CSSProperties) {
+function portProps(direction: 'in' | 'out', port: { name: string; type: string; gathers?: boolean }, style?: CSSProperties) {
   return {
     style: { ...style, ...portColorVars(port.type) } as CSSProperties,
     'data-port': `${direction}:${port.name}`,
     'data-type': port.type,
+    'data-gathers': port.gathers ? '' : undefined,
   };
 }
 

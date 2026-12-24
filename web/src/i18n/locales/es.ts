@@ -966,6 +966,14 @@ const es = {
       switchedOn: 'Aparece por {{params}}',
       usedWhen: 'Solo se usa cuando {{conditions}}',
       condition: '{{param}} es {{values}}',
+      severalLinks_one: 'Lo fija {{count}} conexión, que figura arriba',
+      severalLinks_other: 'Lo fijan {{count}} conexiones, que figuran arriba',
+    },
+    links: {
+      into: 'Conexiones hacia {{input}}',
+      moveUp: 'Subir {{node}} en la lista',
+      moveDown: 'Bajar {{node}} en la lista',
+      remove: 'Quitar la conexión desde {{node}}',
     },
     info: {
       noDescription: 'Sin descripción.',
@@ -1916,6 +1924,8 @@ const es = {
       typeMismatch: 'Conexión inusual',
       linked: 'vinculado',
       replaced: 'Se reemplazó la conexión desde {{node}} ({{output}})',
+      secondLink: '{{input}} tiene ahora 2 conexiones, que se usan en el orden en que se dibujaron',
+      keepOnlyNew: 'Conservar solo la nueva',
       notRestored: 'No se pudo restaurar la conexión anterior',
       notRestoredReason: 'Uno de sus nodos ya no está, su entrada está ocupada o formaría un ciclo.',
       refused: {
@@ -1938,6 +1948,9 @@ const es = {
       atLeast: 'Al menos {{min}}',
       atMost: 'Como máximo {{max}}',
       linkedFrom: 'Lo fija la conexión desde {{node}} ({{output}})',
+      takesSeveral: 'Admite varias conexiones',
+      severalLinks_one: '{{count}} conexión',
+      severalLinks_other: '{{count}} conexiones, en el orden en que las muestra el Inspector',
       anyType: 'Cualquier tipo',
       typeText: 'Texto',
       typeWholeNumber: 'Número entero',

@@ -19,7 +19,7 @@
 //! `paths::venv_is_usable` is supposed to catch exactly that. Its unit tests
 //! assert against hand-written `pyvenv.cfg` files, which proves the parser and
 //! nothing else: whether the key uv actually writes on Windows is the key the
-//! app reads back was still an assumption. It matters -- uv 0.5.11 writes no
+//! app reads back was still an assumption. It matters -- uv 0.13.17 writes no
 //! `base-executable` at all, so the `home` fallback is the only thing holding
 //! this up.
 //!

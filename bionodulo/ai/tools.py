@@ -53,6 +53,7 @@ from bionodulo.core.paths import (
 )
 from bionodulo.execution.events import SCOPE_OUTER
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
+from bionodulo.workflow.graph import WorkflowGraph
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
@@ -867,6 +868,11 @@ def _remove_node(ctx: ToolContext, node_id: str, **kwargs: Any) -> dict[str, Any
     return {"workflow": wf, "removed_node": node_id}
 
 
+def _gathering_inputs(ctx: ToolContext, workflow: dict[str, Any], node_id: str) -> set[str]:
+    """The inputs of a node that take the values of several links, by the engine's rule; none without node classes."""
+    return WorkflowGraph.read(workflow, ctx.registry).list_input_names(node_id)
+
+
 def _add_edge(ctx: ToolContext, from_node: str, from_output: str, to_node: str, to_input: str, **kwargs: Any) -> dict[str, Any]:
     wf = _normalize_workflow(ctx.workflow, ctx.workflow_id)
     source = _find_node(wf, from_node)
@@ -885,16 +891,14 @@ def _add_edge(ctx: ToolContext, from_node: str, from_output: str, to_node: str, 
     if target_inputs and to_input not in target_inputs:
         return {"error": f"Input '{to_input}' is not valid for node '{to_node}'. Valid inputs: {target_inputs}"}
 
-    for edge in wf["edges"]:
-        if edge.get("to", {}).get("node") == to_node and edge.get("to", {}).get("input") == to_input:
-            return {"error": f"Input '{to_input}' on node '{to_node}' is already connected"}
-        if (
-            edge.get("from", {}).get("node") == from_node
-            and edge.get("from", {}).get("output") == from_output
-            and edge.get("to", {}).get("node") == to_node
-            and edge.get("to", {}).get("input") == to_input
-        ):
-            return {"error": "That edge already exists"}
+    into_input = [
+        edge.get("from", {}) for edge in wf["edges"]
+        if edge.get("to", {}).get("node") == to_node and edge.get("to", {}).get("input") == to_input
+    ]
+    if any(link.get("node") == from_node and link.get("output") == from_output for link in into_input):
+        return {"error": "That edge already exists"}
+    if into_input and to_input not in _gathering_inputs(ctx, wf, to_node):
+        return {"error": f"Input '{to_input}' on node '{to_node}' is already connected"}
 
     new_edge = {
         "id": _new_id("edge"),
@@ -1269,8 +1273,20 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
     used_names: set[str] = set()
     in_ports: list[dict[str, Any]] = []
     out_ports: list[dict[str, Any]] = []
-    in_remap: dict[tuple[str, str], str] = {}
+    in_remap: dict[tuple[str, ...], str] = {}
     out_remap: dict[tuple[str, str], str] = {}
+    gathering = {nid: _gathering_inputs(ctx, wf, nid) for nid in selected}
+
+    def in_key(source: dict[str, Any], target: dict[str, Any]) -> tuple[str, ...]:
+        """What a link into the selection shares a port with.
+
+        A port hands on one value, so the links into one input share a port,
+        except where the input gathers: there every source has its own.
+        """
+        node_id, slot = str(target.get("node")), str(target.get("input"))
+        if slot in gathering[node_id]:
+            return node_id, slot, str(source.get("node")), str(source.get("output"))
+        return node_id, slot
 
     for edge in wf["edges"]:
         source = edge.get("from") or {}
@@ -1280,7 +1296,7 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
         if from_inside == to_inside:
             continue  # fully inside (kept) or fully outside (untouched)
         if to_inside:
-            key = (str(target.get("node")), str(target.get("input")))
+            key = in_key(source, target)
             if key not in in_remap:
                 port_name = _unique_port_name(f"in__{key[0]}__{key[1]}", used_names)
                 in_remap[key] = port_name
@@ -1355,15 +1371,15 @@ def _extract_subgraph(ctx: ToolContext, node_ids: list[str], name: str, **kwargs
                 {
                     "id": _new_id("edge"),
                     "from": copy.deepcopy(source),
-                    "to": {"node": subgraph_id, "input": in_remap[(str(target.get("node")), str(target.get("input")))]},
+                    "to": {"node": subgraph_id, "input": in_remap[in_key(source, target)]},
                 }
             )
         elif from_inside:
             new_edges.append(
                 {
+                    **copy.deepcopy(edge),
                     "id": _new_id("edge"),
                     "from": {"node": subgraph_id, "output": out_remap[(str(source.get("node")), str(source.get("output")))]},
-                    "to": copy.deepcopy(target),
                 }
             )
         else:
@@ -1780,7 +1796,7 @@ _WORKFLOW_KEYS = frozenset({
 _NODE_KEYS = frozenset({"id", "type", "position", "params", "node_info", "parentId", "ui", "meta", "outputs"})
 #: Where the executor also takes values from. The editor writes neither.
 _UNWRITTEN_VALUE_KEYS = ("widgets", "inputs")
-_EDGE_KEYS = frozenset({"id", "from", "to"})
+_EDGE_KEYS = frozenset({"id", "from", "to", "order"})
 _PARAMETER_KEYS = frozenset({"name", "type", "required", "default", "value", "description"})
 _PORT_KEYS = frozenset({"name", "type", "innerNodeId", "innerSlot"})
 #: A node's own output checks (ui.validation.outputs), which the executor hands to the Data Validator.
@@ -1850,7 +1866,8 @@ def _edge_problems(edges: Any, node_ids: set[str], where: str) -> list[str]:
     problems: list[str] = []
     for index, edge in enumerate(edges):
         label = f"{where}: link {index + 1}"
-        if not isinstance(edge, dict) or not set(edge) <= _EDGE_KEYS or not isinstance(edge.get("id", ""), str):
+        if (not isinstance(edge, dict) or not set(edge) <= _EDGE_KEYS or not isinstance(edge.get("id", ""), str)
+                or type(edge.get("order", 0)) not in (int, float)):
             problems.append(f"{label} is not written as id, from and to")
             continue
         source, target = edge.get("from"), edge.get("to")
@@ -3328,7 +3345,8 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ToolDefinition("remove_node", "Remove a node and any connected edges.", [ToolParameter("node_id", "string", "Node ID")], _remove_node, mutates=True),
     ToolDefinition(
         "add_edge",
-        "Connect one node output to one node input after validating node IDs and slot names.",
+        "Connect one node output to one node input after validating node IDs and slot names. An input that gathers "
+        "several values (a report's tables, MultiQC's reports) takes several links, used in the order they were added.",
         [
             ToolParameter("from_node", "string", "Source node ID"),
             ToolParameter("from_output", "string", "Source output name"),

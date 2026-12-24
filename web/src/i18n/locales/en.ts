@@ -1009,6 +1009,8 @@ const en = {
       typeMismatch: 'Unusual connection',
       linked: 'linked',
       replaced: 'Replaced the link from {{node}} ({{output}})',
+      secondLink: '{{input}} now has 2 links, used in the order they were drawn',
+      keepOnlyNew: 'Keep only the new one',
       notRestored: 'The earlier link could not be restored',
       notRestoredReason: 'One of its nodes is gone, its input is taken, or it would make a loop.',
       refused: {
@@ -1031,6 +1033,9 @@ const en = {
       atLeast: 'At least {{min}}',
       atMost: 'At most {{max}}',
       linkedFrom: 'Set by the link from {{node}} ({{output}})',
+      takesSeveral: 'Takes several links',
+      severalLinks_one: '{{count}} link',
+      severalLinks_other: '{{count}} links, in the order the Inspector lists them',
       anyType: 'Any type',
       typeText: 'Text',
       typeWholeNumber: 'Whole number',
