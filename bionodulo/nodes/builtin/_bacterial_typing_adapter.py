@@ -535,12 +535,14 @@ class _StaramrSearchContract(StaramrContractNode):
     def _linked_genomes(cls, inputs: dict[str, Any]) -> list[tuple[str, str]]:
         genomes = cls._genomes(inputs)
         labels = cls._labels(inputs, genomes)
+        stems = [_safe_element_identifier(label) for label in labels]
+        # staramr reports by file name, so a number must not make the name of another genome.
+        wanted = {f"{stem}.fasta" for stem in stems}
         linked: list[tuple[str, str]] = []
         used: set[str] = set()
-        for genome, label in zip(genomes, labels):
-            stem = _safe_element_identifier(label)
+        for genome, stem in zip(genomes, stems):
             name, number = f"{stem}.fasta", 0
-            while name in used:
+            while name in used or (number and name in wanted):
                 number += 1
                 name = f"{stem}_{number}.fasta"
             used.add(name)
@@ -792,7 +794,10 @@ class _StaramrSearchContract(StaramrContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional labels matching genomes; used for Galaxy-style sanitized symlink names",
+                        "description": (
+                            "Optional labels matching genomes; used for Galaxy-style sanitized symlink names. "
+                            "A repeated name gets a number that no other genome has, for example sample_1"
+                        ),
                     },
                 ),
             },

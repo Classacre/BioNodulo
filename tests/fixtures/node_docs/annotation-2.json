@@ -599,6 +599,60 @@
   ]
  },
  {
+  "finding": "N0130",
+  "node": "staramr_search",
+  "why": "A number given to a repeated label took the label of another genome.",
+  "source": "https://raw.githubusercontent.com/phac-nml/staramr/0.12.3/staramr/subcommand/Search.py",
+  "inputs": {
+   "genomes": [
+    "{tmp}/x.fasta",
+    "{tmp}/y.fasta",
+    "{tmp}/z.fasta"
+   ],
+   "database": "{tmp}/db",
+   "genome_labels": [
+    "s",
+    "s",
+    "s_1"
+   ]
+  },
+  "make": {
+   "x.fasta": ">s\nACGT\n",
+   "y.fasta": ">s\nACGT\n",
+   "z.fasta": ">s\nACGT\n"
+  },
+  "has": [
+   "{tmp}/x.fasta s.fasta",
+   "{tmp}/y.fasta s_2.fasta",
+   "{tmp}/z.fasta s_1.fasta",
+   "s.fasta s_2.fasta s_1.fasta"
+  ]
+ },
+ {
+  "finding": "N0130",
+  "node": "staramr_search",
+  "why": "A number given to a repeated file name took the name of another genome.",
+  "source": "https://raw.githubusercontent.com/phac-nml/staramr/0.12.3/staramr/subcommand/Search.py",
+  "inputs": {
+   "genomes": [
+    "{tmp}/s1/contigs.fasta",
+    "{tmp}/s2/contigs.fasta",
+    "{tmp}/s3/contigs_1.fasta"
+   ],
+   "database": "{tmp}/db"
+  },
+  "make": {
+   "s1/contigs.fasta": ">s\nACGT\n",
+   "s2/contigs.fasta": ">s\nACGT\n",
+   "s3/contigs_1.fasta": ">s\nACGT\n"
+  },
+  "has": [
+   "{tmp}/s2/contigs.fasta contigs_2.fasta",
+   "{tmp}/s3/contigs_1.fasta contigs_1.fasta",
+   "contigs.fasta contigs_2.fasta contigs_1.fasta"
+  ]
+ },
+ {
   "finding": "N0131",
   "node": "staramr_search",
   "why": "staramr 0.12.3 accepts enterobacteriales; the older name stops it.",
