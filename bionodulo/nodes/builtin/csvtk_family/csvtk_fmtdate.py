@@ -49,7 +49,7 @@ class CsvtkFmtdateNode(CsvtkBase):
                 "fields": ('STRING', {'description': 'select only these fields. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
                 "format": ('STRING', {'description': 'output date format in MS Excel (TM) syntax, type "csvtk fmtdate -h" for details', 'default': 'YYYY-MM-DD hh:mm:ss'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
-                "keep_unparsed": ('BOOLEAN', {'description': 'keep the key as value when no value found for the key', 'default': False}),
+                "keep_unparsed": ('BOOLEAN', {'description': 'keep a value that cannot be read as a date; without this it is emptied', 'default': False}),
                 "time_zone": ('STRING', {'description': 'timezone aka "Asia/Shanghai" or "America/Los_Angeles" formatted time-zone, type "csvtk fmtdate -h" for details', 'default': ''}),
                 "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },

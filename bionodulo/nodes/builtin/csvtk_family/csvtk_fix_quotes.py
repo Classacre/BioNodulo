@@ -34,7 +34,7 @@ class CsvtkFixQuotesNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are copied as they are; see comment_char."}),
 
             },
             "optional": {
@@ -47,7 +47,7 @@ class CsvtkFixQuotesNode(CsvtkBase):
                     },
                 ),
                 "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported', 'default': '1G'}),
-                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
+                "comment_char": ('STRING', {'description': 'character that marks a line to copy as it is, without fixing', 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
