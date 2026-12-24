@@ -563,7 +563,7 @@ def test_vcf_comparison_starts_its_here_document_with_the_working_folder_off_the
 ) -> None:
     script = _node(nodes, "vcf_comparison").render_command(dict(VCF_COMPARISON_INPUTS))[2]
     assert ("PYTHONSAFEPATH=1 python -u - 'out dir'/vcfeval/summary.txt 'out dir/comparison.json' "
-            f"'out dir/venn_plot.png' <<'PY'\n{PYTHON_WITHOUT_WORKING_FOLDER}import csv\n") in script
+            f"'out dir/venn_plot.png' <<'PY'\n{PYTHON_WITHOUT_WORKING_FOLDER}import json\n") in script
     assert script.endswith("\nPY")
 
 
@@ -577,7 +577,11 @@ def test_vcf_comparison_python_gets_its_paths_and_imports_no_planted_module(
     for module in ("csv", "json"):
         _plant_module(work, module, tmp_path / f"MARKER-{module}")
     python = _environment_with_stand_in_matplotlib(tmp_path, interpreter)
-    rtg = 'case "$1" in vcfeval) mkdir -p "$9" && printf "True-pos-baseline\\t3\\nFalse-pos\\t1\\n" > "$9/summary.txt";; esac\n'
+    for name in ("truth.vcf.gz", "calls.vcf.gz"):
+        (work / name).write_bytes(b"")
+    summary = ("Threshold True-pos-baseline True-pos-call False-pos False-neg Precision Sensitivity F-measure\\n"
+               "None 3 3 1 2 0.7500 0.6000 0.6667\\n")
+    rtg = f'case "$1" in vcfeval) mkdir -p "$9" && printf "{summary}" > "$9/summary.txt";; esac\n'
     bin_folder = _stand_in_bin(tmp_path, {"rtg": rtg, "python": _python_stand_in(python)})
 
     ran = _in_a_shell(script, work, bin_folder)
