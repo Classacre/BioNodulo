@@ -494,8 +494,8 @@ class _ListOperationsContract(UtilityCollectionsNode):
 
         if operation == "slice":
             start = int(kwargs.get("start", 0) or 0)
-            end = kwargs.get("end")
-            end = -1 if end in (None, "") else int(end)
+            given = kwargs.get("end", -1)
+            end = -1 if given in (None, "") else int(given)
             result = items[start:end] if end >= 0 else items[start:]
             return (_to_json(result), len(result), False)
 
