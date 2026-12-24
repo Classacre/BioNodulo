@@ -316,7 +316,35 @@
       "input_format": "fastq",
       "input_sequences": "c.fasta"
     },
-    "refuses": "input_format"
+    "refuses": "input_format is fastq, but c.fasta is named as FASTA: set input_format to fasta or auto"
+  },
+  {
+    "finding": "N1101",
+    "node": "kraken",
+    "why": "Kraken reads both files of a pair in one format, so no setting fits a FASTA and a FASTQ file.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/src/seqreader.cpp",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "paired",
+      "input_format": "auto",
+      "forward_input": "r1.fa",
+      "reverse_input": "r2.fq"
+    },
+    "refuses": "both files of a pair must have the same format"
+  },
+  {
+    "finding": "N1101",
+    "node": "kraken",
+    "why": "Kraken reads both files of a pair in one format, so no setting fits a FASTA and a FASTQ file.",
+    "source": "https://github.com/DerrickWood/kraken/blob/e343539a12c3ad5afd38b3e30a7ed6db58c8d2c9/src/seqreader.cpp",
+    "inputs": {
+      "db": "/db/k",
+      "input_type": "paired",
+      "input_format": "fastq",
+      "forward_input": "r1.fa",
+      "reverse_input": "r2.fq"
+    },
+    "refuses": "both files of a pair must have the same format"
   },
   {
     "finding": "N1124",

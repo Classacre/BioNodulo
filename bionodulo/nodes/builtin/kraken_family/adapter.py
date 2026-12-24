@@ -365,8 +365,18 @@ class _KrakenContract(KrakenContractNode):
         for path in reads:
             if cls._compression(path) != cls._compression(reads[0]):
                 return f"{reads[0]} and {path} are not compressed in the same way: Kraken reads both files alike"
-            if cls._named_format(path) not in {"", input_format}:
-                return f"{path} is not read as {input_format.upper()}: set input_format to what all the reads are"
+        named_formats = [cls._named_format(path) for path in reads]
+        if {"fasta", "fastq"} <= set(named_formats):
+            return (
+                f"{reads[0]} is named as {named_formats[0].upper()} and {reads[1]} as {named_formats[1].upper()}: "
+                "both files of a pair must have the same format"
+            )
+        for path, named in zip(reads, named_formats, strict=True):
+            if named not in {"", input_format}:
+                return (
+                    f"input_format is {input_format}, but {path} is named as {named.upper()}: "
+                    f"set input_format to {named} or auto"
+                )
 
         if str(inputs.get("quick", "no")) == "yes":
             try:
