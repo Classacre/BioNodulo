@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { logIndexAtom, logSeqAtom, storedLogRunsAtom } from '../../state/logs';
 import { useRuns } from '../../state/runs';
+import { useOlderRuns } from '../../features/runs/useOlderRuns';
 import { consoleFocusAtom, useRunDetail } from '../../features/runs/runDetail';
 import { ensureRunLog, loadRunLog, storedLogStatesAtom } from '../../features/runs/runLogs';
 import type { ObjectInfo } from '../../types';
@@ -74,7 +75,15 @@ export default function BottomConsole({
   const { t } = useTranslation();
   const logIndex = useAtomValue(logIndexAtom);
   const logSeq = useAtomValue(logSeqAtom);
-  const runs = useRuns();
+  const listedRuns = useRuns();
+  const olderRuns = useOlderRuns();
+  const storedLogs = useAtomValue(storedLogStatesAtom);
+  // A run read from the engine's store is here once its log was asked for, so
+  // that the header and the report are about it too.
+  const runs = useMemo(() => {
+    const asked = olderRuns.filter(run => storedLogs.has(run.run_id));
+    return asked.length > 0 ? [...listedRuns, ...asked] : listedRuns;
+  }, [listedRuns, olderRuns, storedLogs]);
   const tree = useLogTreeState();
   const { setRunOpen, setNodeOpen } = tree;
   const [tab, setTab] = useState<ConsoleTab>('logs');
@@ -130,7 +139,6 @@ export default function BottomConsole({
   }, [consoleHeight]);
 
   const storedRunIds = useAtomValue(storedLogRunsAtom);
-  const storedLogs = useAtomValue(storedLogStatesAtom);
   const groups = useMemo(() => withStoredLogs(logIndex.runs, storedRunIds), [logIndex, storedRunIds]);
   const newestRunId = useMemo(() => newestRunGroupId(groups, runs), [groups, runs]);
   const follow = useCallback(() => {

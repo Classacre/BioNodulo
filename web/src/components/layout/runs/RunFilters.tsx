@@ -34,8 +34,8 @@ export function countRunFilters(runs: readonly RunRecord[]): Record<RunFilter, n
 }
 
 /**
- * One row of status chips with counts, a radio group. Runs stopped by an
- * engine restart get their own chip only while there are any.
+ * Status chips with counts in a grid of three columns, a radio group. Runs
+ * stopped by an engine restart get their own chip only while there are any.
  */
 export default function RunFilters({ runs, value, onChange, t }: {
   runs: readonly RunRecord[];
@@ -48,7 +48,7 @@ export default function RunFilters({ runs, value, onChange, t }: {
   if (counts.interrupted > 0 || value === 'interrupted') filters.push('interrupted');
   const group = useRef<HTMLDivElement>(null);
 
-  // Arrow keys move the choice along the row, as in any radio group.
+  // Arrow keys move the choice from chip to chip in reading order, as in any radio group.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
       : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;

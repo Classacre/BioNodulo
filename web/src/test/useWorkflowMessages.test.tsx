@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import { closeEvents, connectEvents } from '../api/events';
 import { useWorkflowMessages } from '../hooks/workflow/useWorkflowMessages';
@@ -41,6 +41,10 @@ function logMessages(): string[] {
   flushLogs();
   return getDefaultStore().get(logsAtom).map(entry => entry.message);
 }
+
+// Loaded on first use by the code under test; on a busy machine that alone can
+// take longer than a test waits for what it does.
+beforeAll(() => import('../features/runs/storedRun'));
 
 beforeEach(() => {
   vi.clearAllMocks();
