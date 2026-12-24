@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Workflow } from '../types';
 import i18n from '../i18n';
-import { runDoiFlow, type DoiFlowDeps, type DoiUploadRequest } from './doiFlow';
+import { MAX_PDF_BYTES, runDoiFlow, type DoiFlowDeps, type DoiUploadRequest } from './doiFlow';
 import type { ObjectInfo } from '../types';
 
 const objectInfo = {
@@ -223,6 +223,39 @@ describe('runDoiFlow', () => {
     h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf', { type: 'application/pdf' }));
     await flow;
     expect(h.getWf().nodes.map(node => node.type)).toContain('trim_galore');
+  });
+
+  it('refuses a PDF over 4 MB before sending it and takes another file', async () => {
+    const uploads: File[] = [];
+    const h = makeHarness((async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes('/ai/analyze')) return jsonResponse(409, { needsUpload: true, paper: { title: 'Closed Paper' } });
+      uploads.push((init!.body as FormData).get('file') as File);
+      return jsonResponse(200, ANALYSIS_OK);
+    }) as typeof fetch);
+    const flow = runDoiFlow('10.1/closed', h.deps);
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    expect(h.uploadReq!.refusal).toBeUndefined();
+
+    h.uploadReq!.onFile(new File([new Uint8Array(MAX_PDF_BYTES + 1)], 'large.pdf'));
+    expect(uploads).toEqual([]);
+    expect(h.uploadReq).toMatchObject({ paperTitle: 'Closed Paper', refusal: 'PDF is too large (maximum 4 MB).' });
+
+    h.uploadReq!.onFile(new File([new Uint8Array(MAX_PDF_BYTES)], 'fits.pdf'));
+    await flow;
+    expect(uploads.map(file => file.name)).toEqual(['fits.pdf']);
+    expect(h.uploadReq).toBeNull();
+    expect(h.getWf().nodes.map(node => node.type)).toContain('trim_galore');
+  });
+
+  it('shows the website\'s own words when it finds the PDF too large', async () => {
+    const h = makeHarness(async url => String(url).includes('/ai/analyze')
+      ? jsonResponse(409, { needsUpload: true, paper: { title: 'Closed Paper' } })
+      : jsonResponse(413, { error: 'PDF is too large (maximum 3 MB).' }));
+    const flow = runDoiFlow('10.1/closed', h.deps);
+    await vi.waitFor(() => expect(h.uploadReq).not.toBeNull());
+    h.uploadReq!.onFile(new File(['pdf'], 'paper.pdf'));
+    await flow;
+    expect(h.notices.at(-1)?.message).toBe('PDF is too large (maximum 3 MB).');
   });
 
   it('surfaces a readable PDF extraction error without showing control characters', async () => {

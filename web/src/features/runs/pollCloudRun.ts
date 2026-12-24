@@ -6,6 +6,7 @@ import {
   getCloudOutputPreview,
   getCloudRunForPolling,
 } from '../../api/website';
+import { getRuns } from '../../state/runs';
 import type { LogEntry, RunRecord } from '../../types';
 import { cloudExecutedGraphOutput, parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import {
@@ -17,13 +18,22 @@ import {
   stripNodeTag,
 } from '../../utils/cloudRunStatus';
 import { CLOUD_RUN_POLL_HIDDEN_MS, CLOUD_RUN_POLL_VISIBLE_MS, startVisibilityAwarePolling } from '../../utils/pollingPolicy';
+import { createRunLedger, settleOpenSteps } from '../cloudRuns/cloudRunEvents';
 import { runFeedback } from '../runFeedback/runFeedback';
+import { handleRunEvent } from './bindRunEvents';
 import { isOwnRunId } from './runOwnership';
+import '../../i18n/locales/en-surfaces/console';
 
 export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>>;
 
 /** How long a 429 without a usable Retry-After pauses the polling of a run: the website counts requests per minute. */
 export const RATE_LIMITED_WAIT_MS = 60_000;
+/**
+ * How many runs are followed at the full pace at once. A poll asks the website
+ * twice, and the 100 requests a minute it allows an address also cover the
+ * editor's saves; with more runs each is polled less often.
+ */
+export const RUNS_AT_FULL_PACE = 5;
 
 export interface CloudRunPollerDeps {
   /** Stop functions of the active pollers, keyed by run id. */
@@ -118,43 +128,58 @@ export function createCloudLogFollower(): CloudLogFollower {
   };
 }
 
-/**
- * Tell the run messages how a cloud run ended, as the event socket does for a
- * local run: one toast that only moves forward. A run already over when it was
- * first polled (a finished run whose results are fetched, a workflow loaded
- * from an old run) is not news unless this editor submitted it. The end of a
- * run someone else started (a teammate's run restored with the team's run
- * list) reaches the run messages too, which keep it to the Runs panel.
- */
-function reportCloudRunEnd(runId: string, status: string, errorMessage: string | null, sawActive: boolean): void {
-  if (!sawActive && runFeedback.phaseOf(runId) === undefined) return;
-  if (status === 'completed' || status === 'cancelled') {
-    runFeedback.onRunEvent('queue_finish', { run_id: runId, status });
-  } else {
-    runFeedback.onRunEvent('queue_error', { run_id: runId, error: errorMessage ?? '' });
-  }
-}
+/** How often a poll may fail to read the rest of an ended run's events before the run is closed without them. */
+const LAST_EVENTS_ATTEMPTS = 3;
+/** Polls a step's line may be in the log text before its event is in the event log: a worker sends its lines first. */
+const POLLS_WITHOUT_STEP_EVENTS = 2;
+
+const LOG_LINE = /^\[.*?\]\s+(\w+):\s+([\s\S]*)$/;
+/** The worker's first line about the workflow itself; what precedes it is about the machine and the tools it installs. */
+const STEPS_BEGIN = /^run started \(\d+ nodes?\)$/;
 
 /**
  * Cloud runs execute on the website's workers and report back to the website
- * DB. Poll the run snapshot and stream newly-appended log lines into the editor
- * console so the user sees dependency install and node progress without leaving
- * the editor.
+ * DB. A run is followed by polling its state and its event log, whose step
+ * transitions and log lines go through the reducer of a local run's events.
+ *
+ * Until the event log holds a step, new text of the run's stored log is shown
+ * as well: it alone tells what the worker does before the first step (the
+ * tools it installs). What it said of the steps is taken back once the
+ * events do. Where no step event comes, because the worker is older than
+ * they are or the website does not answer its event log, the steps are
+ * read from the log text to the end (deriveCloudNodeStatuses).
+ *
+ * After the first step event the text is not followed any more, and what the
+ * worker writes only there is not shown: its heartbeat ("still running", with
+ * the memory in use), the final checkpoint, the upload and check of the
+ * outputs and the cleanup, and the installation of an attempt relaunched after
+ * a preemption. It has to post such a line as a `log` event to have it shown.
  */
 export function createCloudRunPoller({
   cloudRunPollers, cloudRunPollGeneration, setLogs, updateRun, addLog, t, teamId,
 }: CloudRunPollerDeps) {
   return (runId: string, context: CloudRunPollContext = {}) => {
     if (!runId || cloudRunPollers.current.has(runId)) return;
-    // The worker's lines are read again from the start of the snapshot. The
-    // editor's own lines about the run (its submission and dashboard link) stay.
+    // The worker's lines are read again from the start. The editor's own lines
+    // about the run (its submission and dashboard link) stay.
     setLogs(previous => previous.filter(entry => entry.run_id !== runId || entry.node_id === 'engine'));
     const generation = cloudRunPollGeneration.current;
     let workflowId = context.workflow_id;
+    const ledger = createRunLedger(runId);
+    // Where the steps are read from: the event log, the log text, or not known yet.
+    let source: 'undecided' | 'events' | 'text' = 'undecided';
+    let sawStepText = false;
+    let pollsWithStepText = 0;
+    let lastEventsFailures = 0;
+    let planRecorded = false;
     let observedStatuses = deriveCloudNodeStatuses('');
-    const lineRe = /^\[.*?\]\s+(\w+):\s+([\s\S]*)$/;
     const log = createCloudLogFollower();
-    let sawLogText = false;
+    // The log text was asked for before, so what follows its offset is new since then.
+    let logRead = false;
+    // Lines shown from the log text that the event log repeats.
+    let stepLines = new Set<LogEntry>();
+    let stepsBegun = false;
+    let sawProgress = false;
     let announcedStreaming = false;
     let stopped = false;
     let stopPolling: (() => void) | null = null;
@@ -170,8 +195,10 @@ export function createCloudRunPoller({
     let lastSuccessfulCheckAt: string | undefined;
     // While the website's rate limit asks to wait, ticks ask nothing.
     let rateLimitedUntil = 0;
+    let lastPolledAt = 0;
     // The run was seen queued or running, so its end happens while the editor watches.
     let sawActive = false;
+    const retired = () => stopped || generation !== cloudRunPollGeneration.current;
     const formatElapsed = () => {
       const seconds = Math.max(0, Math.round((Date.now() - submittedAt) / 1000));
       return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
@@ -185,177 +212,247 @@ export function createCloudRunPoller({
         timestamp: new Date().toISOString(),
       });
     };
+    /** Too many requests from this address say nothing about the run: ask again when the website allows it. */
+    const waitsOutRateLimit = (error: unknown): boolean => {
+      if (!(error instanceof CloudRunPollingError) || error.status !== 429) return false;
+      rateLimitedUntil = Date.now() + (error.retryAfterMs ?? RATE_LIMITED_WAIT_MS);
+      return true;
+    };
+    const recordFailedCheck = () => {
+      consecutiveFailures += 1;
+      if (consecutiveFailures < 3) return;
+      const message = t('console.actions.cloudStatusUnavailable');
+      updateRun(runId, { cloud_monitoring_warning: {
+        kind: 'updates-unavailable', message, last_successful_check_at: lastSuccessfulCheckAt,
+      } });
+      if (!unavailableAnnounced) lifecycleLog(message, 'warn');
+      unavailableAnnounced = true;
+    };
+    const followEvents = () => {
+      source = 'events';
+      const repeated = stepLines;
+      stepLines = new Set();
+      if (repeated.size > 0) setLogs(previous => previous.filter(entry => !repeated.has(entry)));
+    };
+    const showLogText = (text: string) => {
+      for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (!line) continue;
+        const m = LOG_LINE.exec(line);
+        const lvl = (m?.[1] || 'INFO').toUpperCase();
+        const body = m ? m[2] : line;
+        const taggedNode = nodeIdFromTag(body);
+        const entry: LogEntry = {
+          run_id: runId,
+          node_id: taggedNode || 'cloud',
+          level: lvl === 'ERROR' ? 'error' : lvl === 'WARN' || lvl === 'WARNING' ? 'warn' : 'info',
+          message: stripNodeTag(body),
+          timestamp: new Date().toISOString(),
+        };
+        sawStepText ||= taggedNode !== null;
+        stepsBegun ||= sawStepText || STEPS_BEGIN.test(body);
+        if (stepsBegun && source === 'events') return;
+        if (stepsBegun && source === 'undecided') stepLines.add(entry);
+        addLog(entry);
+      }
+    };
+    /**
+     * Tell the run list, the console and the run messages how the run ended,
+     * as the event socket does for a local run: one message that only moves
+     * forward. The end of a run someone else started (a teammate's run
+     * restored with the team's run list) reaches the run messages too, which
+     * keep it to the Runs panel.
+     */
+    const reportEnd = (snap: RunSnapshot, endedAt: string, quiet: boolean) => {
+      const failed = snap.status === 'failed' || snap.status === 'interrupted';
+      handleRunEvent(failed && snap.errorMessage
+        ? { type: 'queue_error', data: { run_id: runId, error: snap.errorMessage, timestamp: endedAt } }
+        : { type: 'queue_finish', data: { run_id: runId, status: failed ? 'failed' : snap.status, timestamp: endedAt } },
+      { t, quiet });
+    };
     const tick = async () => {
       if (stopped || Date.now() < rateLimitedUntil) return;
-      let snap: Awaited<ReturnType<typeof getCloudRunForPolling>>;
+      const pace = cloudRunPollers.current.size / RUNS_AT_FULL_PACE;
+      if (pace > 1 && Date.now() - lastPolledAt < CLOUD_RUN_POLL_VISIBLE_MS * pace) return;
+      lastPolledAt = Date.now();
+      let snap: RunSnapshot;
+      let eventsRead = true;
+      let logs: number | 'none' = log.offset;
       try {
-        snap = await getCloudRunForPolling(runId, pollingController.signal, log.offset);
+        if (source === 'undecided') {
+          try {
+            await ledger.read(pollingController.signal);
+          } catch (error) {
+            // Without its events the run is followed by its log text.
+            if (retired() || waitsOutRateLimit(error)) return;
+          }
+          if (retired()) return;
+          if (ledger.followsSteps) followEvents();
+          else if (sawStepText && ++pollsWithStepText >= POLLS_WITHOUT_STEP_EVENTS) {
+            source = 'text';
+            stepLines.clear();
+          }
+        }
+        // Once more after the first step event, for the end of what preceded the
+        // steps; never for a run that was past them when it was first followed.
+        if (source === 'events' && (stepsBegun || !logRead)) logs = 'none';
+        snap = await getCloudRunForPolling(runId, pollingController.signal, logs);
       } catch (error) {
-        if (stopped || generation !== cloudRunPollGeneration.current) return;
-        // Too many requests from this address says nothing about the run.
-        if (error instanceof CloudRunPollingError && error.status === 429) {
-          rateLimitedUntil = Date.now() + (error.retryAfterMs ?? RATE_LIMITED_WAIT_MS);
-          return;
-        }
-        consecutiveFailures += 1;
-        if (consecutiveFailures >= 3) {
-          const message = t('console.actions.cloudStatusUnavailable');
-          updateRun(runId, { cloud_monitoring_warning: {
-            kind: 'updates-unavailable', message, last_successful_check_at: lastSuccessfulCheckAt,
-          } });
-          if (!unavailableAnnounced) lifecycleLog(message, 'warn');
-          unavailableAnnounced = true;
-        }
+        if (retired() || waitsOutRateLimit(error)) return;
+        recordFailedCheck();
         return;
       }
-      if (stopped || generation !== cloudRunPollGeneration.current) return;
-      if (snap) {
-        const recovered = unavailableAnnounced;
-        consecutiveFailures = 0;
-        unavailableAnnounced = false;
-        lastSuccessfulCheckAt = new Date().toISOString();
-        const serverCreatedAt = snap.createdAt ? Date.parse(snap.createdAt) : NaN;
-        if (Number.isFinite(serverCreatedAt)) submittedAt = serverCreatedAt;
-        // The workflow the run was started from names it: a desktop's Run on
-        // Cloud runs a cloud copy of the open tab, whose row id is not the tab's.
-        workflowId = workflowId || snap.workflowId || undefined;
-        const fresh = log.take(snap);
-        // Once the log is followed only new text arrives, so whether any worker
-        // progress was received is remembered rather than read off this answer.
-        sawLogText ||= fresh.trim().length > 0;
-        const hasLogs = sawLogText;
-        const delayedStartup = snap.status === 'queued' && !hasLogs && Date.now() - submittedAt >= 10 * 60_000;
-        if (recovered) lifecycleLog(t('console.actions.cloudStatusRecovered', {
-          status: snap.status,
-        }));
-        if (delayedStartup) {
-          const message = t('console.actions.cloudStartupDelayed');
-          updateRun(runId, { cloud_monitoring_warning: {
-            kind: 'startup-delayed', message, last_successful_check_at: lastSuccessfulCheckAt,
-          } });
-          if (!startupDelayAnnounced) lifecycleLog(message, 'warn');
-          startupDelayAnnounced = true;
-        } else {
-          updateRun(runId, { cloud_monitoring_warning: undefined });
+      if (retired()) return;
+      const ended = isTerminalCloudStatus(snap.status);
+      // The state first, then the events: once the run has ended nothing is
+      // added to its event log, so this reads the last of them.
+      if (source === 'events' || (source === 'undecided' && ended)) {
+        try {
+          eventsRead = await ledger.read(pollingController.signal);
+          lastEventsFailures = 0;
+        } catch (error) {
+          if (retired()) return;
+          waitsOutRateLimit(error);
+          lastEventsFailures += 1;
+          // A run followed by its log text needs none of them.
+          eventsRead = !ledger.followsSteps || lastEventsFailures >= LAST_EVENTS_ATTEMPTS;
         }
-        if (!hasLogs && !isTerminalCloudStatus(snap.status) && !delayedStartup) {
-          if (!announcedProvisioning) {
-            announcedProvisioning = true;
-            lastHeartbeatAt = Date.now();
-            lifecycleLog(t('console.actions.cloudRunAwaitingProgress'));
-          } else if (Date.now() - lastHeartbeatAt >= 30_000) {
-            lastHeartbeatAt = Date.now();
-            lifecycleLog(t('console.actions.cloudRunAwaitingProgressWait', {
-              elapsed: formatElapsed(),
-            }));
-          }
+        if (retired()) return;
+        if (source === 'undecided' && ledger.followsSteps) followEvents();
+      }
+      const recovered = unavailableAnnounced;
+      consecutiveFailures = 0;
+      unavailableAnnounced = false;
+      lastSuccessfulCheckAt = new Date().toISOString();
+      const serverCreatedAt = snap.createdAt ? Date.parse(snap.createdAt) : NaN;
+      if (Number.isFinite(serverCreatedAt)) submittedAt = serverCreatedAt;
+      // The workflow the run was started from names it: a desktop's Run on
+      // Cloud runs a cloud copy of the open tab, whose row id is not the tab's.
+      workflowId = workflowId || snap.workflowId || undefined;
+      const fresh = logs === 'none' ? '' : log.take(snap);
+      logRead ||= logs !== 'none';
+      // Only new text and events arrive, so whether any worker progress was
+      // received is remembered rather than read off this answer.
+      sawProgress ||= source === 'events' || fresh.trim().length > 0;
+      const delayedStartup = snap.status === 'queued' && !sawProgress && Date.now() - submittedAt >= 10 * 60_000;
+      if (recovered) lifecycleLog(t('console.actions.cloudStatusRecovered', {
+        status: snap.status,
+      }));
+      if (delayedStartup) {
+        const message = t('console.actions.cloudStartupDelayed');
+        updateRun(runId, { cloud_monitoring_warning: {
+          kind: 'startup-delayed', message, last_successful_check_at: lastSuccessfulCheckAt,
+        } });
+        if (!startupDelayAnnounced) lifecycleLog(message, 'warn');
+        startupDelayAnnounced = true;
+      } else {
+        updateRun(runId, { cloud_monitoring_warning: undefined });
+      }
+      if (!sawProgress && !ended && !delayedStartup) {
+        if (!announcedProvisioning) {
+          announcedProvisioning = true;
+          lastHeartbeatAt = Date.now();
+          lifecycleLog(t('console.actions.cloudRunAwaitingProgress'));
+        } else if (Date.now() - lastHeartbeatAt >= 30_000) {
+          lastHeartbeatAt = Date.now();
+          lifecycleLog(t('console.actions.cloudRunAwaitingProgressWait', {
+            elapsed: formatElapsed(),
+          }));
         }
-        if (fresh) {
-          if (!announcedStreaming) {
-            announcedStreaming = true;
-            lifecycleLog(t('console.actions.cloudRunStreaming'));
-          }
-          for (const raw of fresh.split('\n')) {
-            const line = raw.trim();
-            if (!line) continue;
-            const m = lineRe.exec(line);
-            const lvl = (m?.[1] || 'INFO').toUpperCase();
-            const body = m ? m[2] : line;
-            const taggedNode = nodeIdFromTag(body);
-            addLog({
-              run_id: runId,
-              node_id: taggedNode || 'cloud',
-              level: lvl === 'ERROR' ? 'error' : lvl === 'WARN' || lvl === 'WARNING' ? 'warn' : 'info',
-              message: stripNodeTag(body),
-              timestamp: new Date().toISOString(),
-            });
-          }
-        }
-        // Drive the runs drawer + canvas node coloring from the log lines (the
-        // only durable per-node record the snapshot carries), folded in as they arrive.
-        const mappedStatus = mapCloudRunStatus(snap.status);
-        const derived = deriveCloudNodeStatuses(fresh, observedStatuses);
-        observedStatuses = derived;
-        const immutableContext = snap.workflowContext ?? null;
-        const executionPlan = immutableContext?.executionNodeIds ?? [...derived.keys()];
+      }
+      if (sawProgress && !announcedStreaming) {
+        announcedStreaming = true;
+        lifecycleLog(t('console.actions.cloudRunStreaming'));
+      }
+      if (fresh) showLogText(fresh);
+      if (source === 'events') stepsBegun = true;
+
+      const mappedStatus = mapCloudRunStatus(snap.status);
+      const immutableContext = snap.workflowContext ?? null;
+      const submittedPlan = immutableContext?.executionNodeIds ?? null;
+      const endedAt = snap.completedAt || new Date().toISOString();
+      // A run that was over when it was first polled (a finished run whose
+      // results are fetched, a workflow loaded from an old run) is not news
+      // unless this editor submitted it.
+      const quiet = ended && !sawActive && runFeedback.phaseOf(runId) === undefined;
+      // The rest of the events of an ended run come with the next poll; until
+      // then it is not said to have ended.
+      const waitsForEvents = ended && !eventsRead;
+      if (!waitsForEvents) {
         updateRun(runId, {
           status: mappedStatus,
-          execution_plan: executionPlan,
-          cloud_workflow_context: immutableContext,
-          node_statuses: buildCloudNodeStatuses(
-            executionPlan,
-            derived,
-            mappedStatus,
-            snap.errorMessage,
-            immutableContext?.executionNodeIds !== null && immutableContext?.executionNodeIds !== undefined,
-          ),
           error: snap.errorMessage || undefined,
           ...(workflowId ? { workflow_id: workflowId } : {}),
           ...(immutableContext?.workflowName || context.workflow_name
             ? { workflow_name: immutableContext?.workflowName || context.workflow_name } : {}),
-          ...(isTerminalCloudStatus(snap.status) ? { end_time: snap.completedAt || new Date().toISOString() } : {}),
+          ...(ended ? { end_time: endedAt } : {}),
           ...(snap.creditsUsed !== null ? { credits_used: snap.creditsUsed } : {}),
           ...(snap.durationMs !== null ? { duration_ms: snap.durationMs } : {}),
         });
-        if (!isTerminalCloudStatus(snap.status)) {
-          sawActive = true;
-          // An own run the run messages do not know yet (restored after a
-          // reload) is announced as a local run's queue_submit event would.
-          if (runFeedback.phaseOf(runId) === undefined && isOwnRunId(runId)) {
-            runFeedback.onRunEvent('queue_submit', { run_id: runId });
-          }
-          // Only an own run has a progress message to move on.
-          if (snap.status === 'running' && runFeedback.phaseOf(runId) !== undefined) {
-            runFeedback.onRunEvent('queue_start', { run_id: runId, started_at: context.start_time });
-          }
+      }
+      if (!ended) {
+        sawActive = true;
+        // An own run the run messages do not know yet (restored after a
+        // reload) is announced as a local run's queue_submit event would.
+        if (runFeedback.phaseOf(runId) === undefined && isOwnRunId(runId)) {
+          runFeedback.onRunEvent('queue_submit', { run_id: runId });
         }
-        if (isTerminalCloudStatus(snap.status)) {
-          stopped = true;
-          stopPolling?.();
-          cloudRunPollers.current.delete(runId);
-          if (snap.status === 'completed') {
-            try {
-              const result = await callWebsite<RunOutputs>(`/runs/${encodeURIComponent(runId)}/outputs`);
-              if (generation !== cloudRunPollGeneration.current) return;
-              updateRun(runId, { cloud_outputs: result.outputs });
-              // The executed ROCrate workflow is immutable committed evidence;
-              // today's saved workflow cannot establish historical sink edges.
-              const graphOutput = teamId
-                ? cloudExecutedGraphOutput(result.outputs, teamId, runId, executionPlan) : undefined;
-              if (graphOutput && teamId) {
-                try {
-                  const graphBytes = await getCloudOutputPreview(runId, graphOutput.key, new AbortController().signal, teamId);
-                  const graph = parseCloudPreviewGraph(JSON.parse(await graphBytes.text()));
-                  if (generation === cloudRunPollGeneration.current && graph) updateRun(runId, { cloud_preview_graph: graph });
-                } catch { /* producer outputs remain available without a sink map */ }
-              }
-            } catch (error) {
-              addLog({ run_id: runId, node_id: 'cloud', level: 'warn', message: t('console.actions.cloudOutputsUnverified'),
-                detail: error instanceof Error ? error.message : String(error), timestamp: new Date().toISOString() });
-            }
-          }
-          // Put the failure reason IN the message line. A bare "Cloud run
-          // failed." with the cause tucked into the collapsible detail read
-          // as informationless ("Cloud run Failed, theres not much info"),
-          // and a run can die before its first log line (e.g. the worker's
-          // release-attestation refusal), leaving nothing else to show.
-          const failureMessage = snap.errorMessage
-            ? t('console.actions.cloudRunEndedWithError', { status: snap.status, error: snap.errorMessage })
-            : t('console.actions.cloudRunEnded', { status: snap.status });
-          addLog({
-            run_id: runId,
-            node_id: 'cloud',
-            level: snap.status === 'completed' ? 'info' : 'error',
-            message: snap.status === 'completed'
-              ? t('console.actions.cloudRunCompleted')
-              : failureMessage,
-            detail: snap.errorMessage || undefined,
-            timestamp: new Date().toISOString(),
-          });
-          reportCloudRunEnd(runId, snap.status, snap.errorMessage, sawActive);
-          return;
+        // Only an own run has a progress message to move on.
+        if (snap.status === 'running' && runFeedback.phaseOf(runId) !== undefined) {
+          runFeedback.onRunEvent('queue_start', { run_id: runId, started_at: context.start_time });
         }
       }
+
+      let executionPlan: string[];
+      if (source === 'events') {
+        // The plan was fixed when the run was submitted; recording it again
+        // would drop the steps the events added to it.
+        if (!planRecorded) {
+          planRecorded = true;
+          updateRun(runId, { cloud_workflow_context: immutableContext, ...(submittedPlan ? { execution_plan: submittedPlan } : {}) });
+        }
+        ledger.feed(t, quiet);
+        if (waitsForEvents) return;
+        if (ended) settleOpenSteps(runId, mappedStatus, submittedPlan ?? [], endedAt, snap.errorMessage);
+        const steps = getRuns().find(run => run.run_id === runId)?.node_statuses.map(node => node.node_id) ?? [];
+        if (!submittedPlan) updateRun(runId, { execution_plan: steps });
+        executionPlan = submittedPlan ?? steps;
+      } else {
+        observedStatuses = deriveCloudNodeStatuses(fresh, observedStatuses);
+        executionPlan = submittedPlan ?? [...observedStatuses.keys()];
+        updateRun(runId, {
+          execution_plan: executionPlan,
+          cloud_workflow_context: immutableContext,
+          node_statuses: buildCloudNodeStatuses(executionPlan, observedStatuses, mappedStatus, snap.errorMessage, submittedPlan !== null),
+        });
+      }
+      if (!ended) return;
+
+      stopped = true;
+      stopPolling?.();
+      cloudRunPollers.current.delete(runId);
+      if (snap.status === 'completed') {
+        try {
+          const result = await callWebsite<RunOutputs>(`/runs/${encodeURIComponent(runId)}/outputs`);
+          if (generation !== cloudRunPollGeneration.current) return;
+          updateRun(runId, { cloud_outputs: result.outputs });
+          // The executed ROCrate workflow is immutable committed evidence;
+          // today's saved workflow cannot establish historical sink edges.
+          const graphOutput = teamId
+            ? cloudExecutedGraphOutput(result.outputs, teamId, runId, executionPlan) : undefined;
+          if (graphOutput && teamId) {
+            try {
+              const graphBytes = await getCloudOutputPreview(runId, graphOutput.key, new AbortController().signal, teamId);
+              const graph = parseCloudPreviewGraph(JSON.parse(await graphBytes.text()));
+              if (generation === cloudRunPollGeneration.current && graph) updateRun(runId, { cloud_preview_graph: graph });
+            } catch { /* producer outputs remain available without a sink map */ }
+          }
+        } catch (error) {
+          addLog({ run_id: runId, node_id: 'cloud', level: 'warn', message: t('console.actions.cloudOutputsUnverified'),
+            detail: error instanceof Error ? error.message : String(error), timestamp: new Date().toISOString() });
+        }
+      }
+      reportEnd(snap, endedAt, quiet);
     };
     cloudRunPollers.current.set(runId, () => { stopped = true; pollingController.abort(); stopPolling?.(); });
     stopPolling = startVisibilityAwarePolling(

@@ -166,3 +166,11 @@ describe('framesFromLegacyGroups', () => {
     expect(opened.nodes.find(item => item.type !== 'group')?.parentId).toBe(frame.id);
   });
 });
+
+describe('the definition the website stores', () => {
+  it('never carries the list, whatever object it is made from', () => {
+    const definition = workflowDefinition(older([node('reads', [40, 60])], [group('qc', 0, 0, 400, 500)]));
+    expect('groups' in definition).toBe(false);
+    expect(definition.nodes.map(item => item.id)).toEqual(['reads']);
+  });
+});

@@ -14,7 +14,7 @@ import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
 import { addRun } from '../../state/runs';
 import type { Workflow } from '../../types';
-import { buildCloudNodeStatuses, deriveCloudNodeStatuses, mapCloudRunStatus } from '../../utils/cloudRunStatus';
+import { mapCloudRunStatus } from '../../utils/cloudRunStatus';
 import type { CloudRunPollContext } from '../runs/pollCloudRun';
 import { setRunsDrawerOpen } from '../layout/layoutActions';
 
@@ -96,9 +96,9 @@ export function useMcpHostBridge({
     if (hostRun.workflowId && activeWorkflowId !== hostRun.workflowId) return;
     actedOn.current.add(hostRun);
     monitoredHostRuns.current.add(hostRun.id);
-    // A run that cannot be read, whatever the reason, is reported once. Its
-    // whole log is read once, to show where each step got to.
-    void getCloudRunForPolling(hostRun.id, new AbortController().signal).catch(() => null).then(snapshot => {
+    // A run that cannot be read, whatever the reason, is reported once. Where
+    // each step got to is read by the monitor that follows it from here on.
+    void getCloudRunForPolling(hostRun.id, new AbortController().signal, 'none').catch(() => null).then(snapshot => {
       if (!snapshot) {
         monitoredHostRuns.current.delete(hostRun.id);
         toast.error(t('mcpHost.cloudRunLoadFailed'));
@@ -115,16 +115,12 @@ export function useMcpHostBridge({
         return;
       }
       const immutableContext = snapshot.workflowContext ?? null;
-      const observed = deriveCloudNodeStatuses(snapshot.logs || '');
-      const executionPlan = immutableContext?.executionNodeIds ?? [...observed.keys()];
       const workflowName = immutableContext?.workflowName || '';
       addRun({ run_id: hostRun.id, status: mapCloudRunStatus(snapshot.status),
         workflow_id: snapshot.workflowId || hostRun.workflowId,
         workflow_name: workflowName, start_time: snapshot.createdAt || new Date().toISOString(),
-        execution_plan: executionPlan, cloud_workflow_context: immutableContext,
-        node_statuses: buildCloudNodeStatuses(executionPlan, observed, mapCloudRunStatus(snapshot.status),
-          snapshot.errorMessage, immutableContext?.executionNodeIds != null),
-        node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
+        execution_plan: immutableContext?.executionNodeIds ?? [], cloud_workflow_context: immutableContext,
+        node_statuses: [], node_outputs: {}, previews: {}, artifacts: {}, options: { cloud: true },
       });
       // The host asked to see this run, so it is shown whatever its state.
       setRunsDrawerOpen(true);
