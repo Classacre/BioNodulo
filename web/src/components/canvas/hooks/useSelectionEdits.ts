@@ -39,7 +39,7 @@ const CENTRE_LIFT = 80;
 
 export type SelectionEdits = Pick<CanvasActions,
   | 'copy' | 'cut' | 'paste' | 'duplicate' | 'toggleFlag' | 'toggleCollapse' | 'fitWidth' | 'setColor' | 'rename'
-  | 'align' | 'distribute' | 'deleteFrame' | 'deleteGroup' | 'selectGroupContents' | 'remove'>;
+  | 'align' | 'distribute' | 'deleteFrame' | 'deleteGroup' | 'fitFrames' | 'selectGroupContents' | 'remove'>;
 
 /**
  * What a delete asked for: the nodes, so the frame rule can tell them from the
@@ -278,6 +278,18 @@ export function useSelectionEdits({
         if (!gone.size) return;
         emitView(applyDeletion(nodes(), gone), edges().filter(edge => !gone.has(edge.from.node) && !gone.has(edge.to.node)));
         onPushHistory();
+      },
+      // The geometry loads on the first use; the graph is read once it is there.
+      fitFrames: frameIds => {
+        void import('../model/fitFrame').then(({ fitFrames }) => {
+          const before = nodes();
+          const next = fitFrames(before, new Set(frameIds), node => newSizeOf(node, linkedInputs(edges(), node.id)));
+          if (next === before) return;
+          emitNodes(next);
+          onPushHistory();
+        }, () => {
+          toast.error(t('errorBoundary.loadFailedTitle'), { message: t('errorBoundary.loadFailedHint') });
+        });
       },
       selectGroupContents: groupId => {
         setRfNodes(ns => ns.map(node => {

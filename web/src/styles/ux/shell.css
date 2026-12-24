@@ -145,7 +145,7 @@
 .app-shell.canvas-low .react-flow__minimap,
 .app-shell.canvas-low .island-min .island-pill { display: none; }
 /* The minimap gives way to what the person works on and to the nodes a
-   panel's opening would put under it (features/layout/canvasOverlays.ts):
+   panel's opening would put under it (features/layout/canvasOverlayRule.ts):
    to the top corner on its side, or folded away. */
 .app-shell.minimap-top .workflow-canvas-host .react-flow__panel.react-flow__minimap { top: 0; bottom: auto; }
 .app-shell.minimap-top.canvas-compact .react-flow__minimap { transform-origin: top right; }

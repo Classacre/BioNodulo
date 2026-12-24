@@ -1,16 +1,9 @@
-// Derive runs-drawer + canvas node state from a cloud run snapshot.
+// The words and node states the run list shows for a cloud run.
 //
-// Cloud dispatch workers report progress to the website API, which
-// persists a run-level status plus an accumulated plaintext log blob (the
-// per-node `nodeId` the worker sends is only published to the live SSE channel,
-// not stored as a queryable column). So when the editor SPA polls the run
-// snapshot, the log blob is the only durable record of per-node transitions.
-//
-// To make per-node state recoverable from that blob, run_worker.py tags each
-// node-level line with a trailing " [node:<id>]" marker (see _id_tag). We parse
-// those markers back into NodeStatus values, keyed directly by node id — no
-// fragile name->id matching, since the worker's labels and the SPA's titles can
-// diverge. The marker is stripped before the line is shown to the user.
+// A run's steps come from its event log (features/cloudRuns/cloudRunEvents.ts).
+// Workers older than step events only wrote them into the run's log text, one
+// sentence per transition tagged " [node:<id>]"; deriveCloudNodeStatuses reads
+// those. The tag is stripped before a line is shown.
 
 import type { RunSubmissionContext } from '@bionodulo/contract';
 import type { NodeStatus, RunRecord, Workflow } from '../types';
@@ -105,6 +98,9 @@ function doneStatus(word: string): NodeStatus['status'] {
 const SETTLED: ReadonlySet<NodeStatus['status']> = new Set(['completed', 'cached', 'skipped']);
 
 /**
+ * Legacy, for runs whose event log has no steps. Follow-up R-2: delete it when
+ * the pinned worker posts step events.
+ *
  * Parse a cloud run's accumulated log blob into a node-id -> status map. Later
  * lines win, so a node that started then completed ends as completed. Only
  * lines carrying a "[node:<id>]" marker contribute; everything else is ignored.

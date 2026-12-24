@@ -11,7 +11,7 @@ export default addSurfaceStrings({
     autoSize: 'Auto-size for this workflow',
     autoTitle: 'Match CPU/RAM/GPU to the workflow’s thread and GPU demand',
     creditsPerHour: 'credits / hr',
-    freeCap: 'Free plan is capped at 4 vCPU / 16 GB. Upgrade to choose any size.',
+    freeCap: 'Free plan is capped at {{vcpu}} vCPU / {{ram}} GB. Upgrade to choose any size.',
     gpuAutoMatch: 'cheapest matching GPU instance picked for you',
     gpuCount: 'GPUs (A10)',
     none: 'None',

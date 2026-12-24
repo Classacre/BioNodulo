@@ -23,6 +23,7 @@ export default addSurfaceStrings({
     noWorkflowTitle: 'No workflow could be derived from this paper',
     notBioNote: 'The AI read this paper and concluded it is not about computational biology or bioinformatics methods, so no workflow was built.',
     notBioTitle: 'This paper does not look bioinformatics-related',
+    pdfTooLarge: 'PDF is too large (maximum 4 MB).',
     saveFailedHint: 'Keep this tab open and retry saving before you leave.',
     saveFailedTitle: 'Workflow built, but saving failed',
     stepAdding: 'Adding',

@@ -11,6 +11,8 @@ import type {
   PresignResponse,
   RunCancelled,
   RunCompute,
+  RunEvent,
+  RunEventPage,
   RunInputs,
   RunSnapshot,
   RunSubmit,
@@ -186,8 +188,10 @@ export function workflowDefinition(wf: Workflow): WorkflowDocument {
   const {
     id: _id, name: _name, description: _description,
     cloudPending: _cloudPending, cloudRequestId: _cloudRequestId,
+    // Frames are nodes. A list an older editor kept beside them would be read as more frames.
+    groups: _groups,
     ...native
-  } = wf;
+  } = wf as Workflow & { groups?: unknown };
   return {
     ...native,
     nodes: wf.nodes ?? [], edges: wf.edges ?? [],
@@ -268,12 +272,11 @@ export function retryAfterMs(header: string | null, now: number = Date.now()): n
 const RUN_STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']);
 
 /**
- * Bound only active-run monitoring, including body parsing and non-abortable hosts.
- * With `logsFrom` the website answers only the log text after that offset (or
- * the whole log with `logsReset`). An older website ignores it and leaves
- * `logsLength` out: its answer is the whole log every time.
+ * One read of active-run monitoring, bounded including body parsing and
+ * non-abortable hosts. `read` turns the answer's JSON into the result, or null
+ * when it is not an answer to this question.
  */
-export async function getCloudRunForPolling(runId: string, signal: AbortSignal, logsFrom?: number): Promise<RunSnapshot> {
+async function pollingRequest<T>(path: string, signal: AbortSignal, read: (value: unknown) => T | null): Promise<T> {
   if (signal.aborted) throw new CloudRunPollingError('aborted');
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -285,21 +288,16 @@ export async function getCloudRunForPolling(runId: string, signal: AbortSignal, 
   };
   signal.addEventListener('abort', onAbort, { once: true });
   const request = (async () => {
-    const query = logsFrom === undefined ? '' : `?logsFrom=${logsFrom}`;
-    const response = await websiteRequest(`/runs/${encodeURIComponent(runId)}${query}`, { signal: controller.signal });
+    const response = await websiteRequest(path, { signal: controller.signal });
     if (!response.ok) {
       throw new CloudRunPollingError('http', response.status,
         response.status === 429 ? retryAfterMs(response.headers.get('Retry-After')) : undefined);
     }
     let value: unknown;
     try { value = await response.json(); } catch { throw new CloudRunPollingError('invalid-response'); }
-    const snapshot = value as RunSnapshot | null;
-    if (!snapshot || typeof snapshot !== 'object' || snapshot.id !== runId || typeof snapshot.logs !== 'string'
-      || !RUN_STATUSES.has(snapshot.status)
-      || (snapshot.logsLength !== undefined && !(Number.isSafeInteger(snapshot.logsLength) && snapshot.logsLength >= 0))) {
-      throw new CloudRunPollingError('invalid-response');
-    }
-    return { ...snapshot, logsReset: snapshot.logsReset === true || null, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
+    const result = read(value);
+    if (result === null) throw new CloudRunPollingError('invalid-response');
+    return result;
   })();
   try {
     // Promise.race observes late rejection/settlement without adopting old data.
@@ -316,6 +314,37 @@ export async function getCloudRunForPolling(runId: string, signal: AbortSignal, 
     clearTimeout(deadline);
     signal.removeEventListener('abort', onAbort);
   }
+}
+
+/**
+ * The state of a run. With a number for `logs` the website answers only the
+ * log text after that offset (or the whole log with `logsReset`); an older
+ * website ignores it and leaves `logsLength` out: its answer is the whole log
+ * every time. With 'none' it answers no log text.
+ */
+export function getCloudRunForPolling(runId: string, signal: AbortSignal, logs?: number | 'none'): Promise<RunSnapshot> {
+  const query = logs === undefined ? '' : logs === 'none' ? '?logs=none' : `?logsFrom=${logs}`;
+  return pollingRequest(`/runs/${encodeURIComponent(runId)}${query}`, signal, value => {
+    const snapshot = value as RunSnapshot | null;
+    if (!snapshot || typeof snapshot !== 'object' || snapshot.id !== runId
+      || (typeof snapshot.logs !== 'string' && logs !== 'none') || !RUN_STATUSES.has(snapshot.status)
+      || (snapshot.logsLength !== undefined && !(Number.isSafeInteger(snapshot.logsLength) && snapshot.logsLength >= 0))) return null;
+    return { ...snapshot, logsReset: snapshot.logsReset === true || null, workflowContext: parseCloudRunContext(snapshot.workflowContext) };
+  });
+}
+
+function isRunEvent(value: unknown): value is RunEvent {
+  const event = value as Partial<RunEvent> | null;
+  return typeof event === 'object' && event !== null && Number.isSafeInteger(event.seq)
+    && typeof event.type === 'string' && typeof event.createdAt === 'string';
+}
+
+/** One page of a run's event log: at most `limit` events after `afterSeq`, in seq order. */
+export function getRunEventPage(runId: string, afterSeq: number, limit: number, signal: AbortSignal): Promise<RunEventPage> {
+  return pollingRequest(`/runs/${encodeURIComponent(runId)}/events?after_seq=${afterSeq}&limit=${limit}`, signal, value => {
+    const page = (value as ApiEnvelope<RunEventPage> | null)?.data;
+    return Array.isArray(page?.events) && page.events.every(isRunEvent) ? page : null;
+  });
 }
 
 /** Bounded, team-scoped metadata for restoring the editor's cloud run drawer. */

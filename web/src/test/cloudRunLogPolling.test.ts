@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({ getCloudRunForPolling: vi.fn() }));
 vi.mock('../api/website', async importOriginal => ({
   ...await importOriginal<typeof import('../api/website')>(),
   getCloudRunForPolling: mocks.getCloudRunForPolling,
+  // The event log of a worker older than step events: the run is followed by its log text.
+  getRunEventPage: async () => ({ events: [] }),
 }));
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => undefined }));
 

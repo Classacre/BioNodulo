@@ -82,6 +82,11 @@ export function DoiUploadOverlay({
         >
           {t('doiFlow.uploadDropzone')}
         </button>
+        {request.refusal && (
+          <p role="alert" style={{ margin: '12px 0 0', fontSize: 14, color: 'var(--danger)' }}>
+            {request.refusal}
+          </p>
+        )}
         <input
           ref={inputRef}
           type="file"
