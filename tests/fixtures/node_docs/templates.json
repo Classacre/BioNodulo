@@ -88,6 +88,23 @@
     "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
   },
   {
+    "finding": "N0917",
+    "node": "crispresso2",
+    "inputs": {
+      "r1": "{tmp}/reads.fastq.gz",
+      "amplicon_seq": "ACGTACGTACGT",
+      "guide_seq": "GATTACAGATTACAGATTAC,GGGTTTAAACCCGGGTTTAA",
+      "quant_window_center": "-3,-17"
+    },
+    "make": {
+      "reads.fastq.gz": "placeholder\n"
+    },
+    "has": ["--quantification_window_center=-3,-17"],
+    "lacks": ["-wc"],
+    "why": "CRISPResso documents a comma-separated centre per guide, but argparse reads a separate value starting with a minus sign that is not a plain number as another option and stops.",
+    "source": "https://raw.githubusercontent.com/pinellolab/CRISPResso2/master/CRISPResso2/CRISPRessoShared.py"
+  },
+  {
     "finding": "N1096",
     "node": "humann",
     "inputs": {
