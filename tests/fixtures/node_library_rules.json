@@ -209,6 +209,7 @@
  "more_choices": {
   "abyss-pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
   "abyss_pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
+  "adapter_removal": [{"input_type": "pair", "read2": "@", "output_select": ["output_singleton"]}],
   "aldex2": [
    {"analysis_type": "aldex_corr", "group_nums": [1], "num_cols_in_groups": [2]},
    {"analysis_type": "aldex_plot_feature", "feature_name": "g1"}
@@ -221,6 +222,7 @@
   ],
   "anndata_manipulate": [{"function": "split_on_obs", "key": "a"}],
   "baysor": [{"z_col": "z"}],
+  "bbtools_bbduk": [{"input_type": "pair", "read2": "@", "outputs_select": ["outu", "outm"]}],
   "bbtools_tadpole": [{"input_type": "pair", "read2": "@", "mode": "correct"}],
   "bioext_bealign": [{"reference_type": "preset", "save_reference": true, "copy_reference_script": "@copy_reference.py"}],
   "breseq": [
@@ -235,6 +237,7 @@
   "cialign": [{"make_sequence_logo": true, "sequence_logo_type": "both"}],
   "circexplorer2": [{"mode": "denovo", "as_option": "enabled", "tophat": "@", "ref": "@", "bed": "@", "assemble_file": "@"}],
   "circos": [{"reference_source": "history", "genome_fasta": "@"}],
+  "fastani": [{"query": ["@one_query.fasta"], "reference": ["@one_reference.fasta"], "visualize": true}],
   "gffcompare": [{"gffinputs": ["@one.gtf"], "annotation_selector": "yes", "reference_annotation": "@"}],
   "gffread": [
    {"reference_genome_source": "history", "genome_fasta": "@", "fa_outputs": ["exons", "cds", "pep"]},
@@ -278,7 +281,7 @@
    }
   },
   "no argument without a value": {
-   "at_most": 63,
+   "at_most": 64,
    "nodes": {
     "Add_a_column1 --non-computable-default": "a real value of this option",
     "amrfinderplus --gff": "starts without an input this setting needs",
@@ -317,6 +320,7 @@
     "bigscape --anchorfile": "passes an optional text on when it is empty",
     "charts -c": "passes an optional text on when it is empty",
     "charts -s": "passes an optional text on when it is empty",
+    "column_order_header_sort argument": "a real value of this option",
     "customize_metaphlan_database --gca": "a place argument of its own script",
     "freyja_aggregate_plot argument": "starts without an input this setting needs",
     "freyja_boot -sf": "starts without an input this setting needs",
@@ -346,12 +350,11 @@
    }
   },
   "each file stands under its output": {
-   "at_most": 5,
+   "at_most": 4,
    "nodes": {
     "art_solid output_F3.fq": "the mode decides which output this file is",
     "bcftools_consensus consensus.chain": "no output is declared for this file",
     "bmtagger out_pair": "one output holds several files",
-    "fastani fastani.tsv.visual": "still named by position, to be repaired with its node",
     "gffcompare tmap_output": "one output holds several files"
    }
   },
