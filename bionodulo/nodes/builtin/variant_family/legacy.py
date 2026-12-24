@@ -898,9 +898,9 @@ class _CuteSVContract(VariantEvidenceContract):
                 "threads": ("INT", {"default": 4, "min": 1, "max": 64, "display": "slider"}),
             },
             "optional": {
-                "max_cluster_bias_ins": ("INT", {"default": 1000, "min": 50, "label": "Max Cluster Bias INS"}),
+                "max_cluster_bias_ins": ("INT", {"default": 1000, "min": 50, "label": "Max Cluster Bias INS", "description": "cuteSV suggests 1000 for PacBio HiFi and 100 for ONT and PacBio CLR; its own default is 100."}),
                 "min_size": ("INT", {"default": 30, "min": 10, "label": "Min SV Size"}),
-                "max_size": ("INT", {"default": 100000, "min": 1000, "label": "Max SV Size"}),
+                "max_size": ("INT", {"default": 100000, "min": -1, "label": "Max SV Size", "description": "Largest SV to report; -1 reports every size."}),
             },
             "hidden": {
                 "output": ("STRING", {}),
@@ -1073,11 +1073,22 @@ class _CNVnatorContract(VariantEvidenceContract):
         bin_size = str(inputs.get("bin_size", 100))
         root_file = f"{out_dir}/cnvnator.root"
         bam = str(inputs.get("bam", ""))
-        chrom_dir = str(inputs.get("chrom_dir", ""))
-        cmd = ["cnvnator", "-root", root_file, "-tree", bam, "&&"]
+        chrom_dir = str(inputs.get("chrom_dir", "") or "")
+        fasta = f"{out_dir}/reference.fa"
+        cmd: list[str] = []
+        if not chrom_dir:
+            # CNVnator ends a chromosome name at the first space, so each header line gets one.
+            cmd.extend([
+                "set", "-o", "pipefail", "&&",
+                "gzip", "-cdf", str(inputs.get("reference", "")), "|",
+                "sed", r"s/^>\([^[:space:]]*\).*/>\1 /", ">", fasta, "&&",
+            ])
+        cmd.extend(["cnvnator", "-root", root_file, "-tree", bam, "&&"])
         cmd.extend(["cnvnator", "-root", root_file, "-his", bin_size])
         if chrom_dir:
             cmd.extend(["-d", chrom_dir])
+        else:
+            cmd.extend(["-fasta", fasta, "&&", "rm", fasta])
         cmd.extend(["&&", "cnvnator", "-root", root_file, "-stat", bin_size, "&&"])
         cmd.extend(["cnvnator", "-root", root_file, "-partition", bin_size, "&&"])
         cmd.extend([
@@ -1092,15 +1103,22 @@ class _CNVnatorContract(VariantEvidenceContract):
         return cmd
 
     @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / "cnv_calls.txt", node_out / "cnvnator.root"]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
                 "bam": ("BAM", {"description": "Input sorted, indexed BAM"}),
-                "reference": ("FASTA", {"description": "Reference FASTA"}),
-                "chrom_dir": ("DIRECTORY", {"description": "Directory with per-chromosome FASTA files"}),
+                "reference": ("FASTA", {"description": "Reference FASTA, plain or gzipped; used when chrom_dir is empty"}),
                 "bin_size": ("INT", {"default": 100, "min": 10}),
             },
-            "optional": {},
+            "optional": {
+                "chrom_dir": ("DIRECTORY", {"description": "Folder with one FASTA file per chromosome; empty to use the reference FASTA"}),
+            },
             "hidden": {
                 "output": ("STRING", {}),
             },
@@ -1113,8 +1131,9 @@ class _ControlFREECContract(VariantEvidenceContract):
     DISPLAY_NAME = "Control-FREEC"
     CATEGORY = "variant"
     DESCRIPTION = (
-        "CNV caller with tumor purity and ploidy estimation. "
-        "Supports WGS/WES with or without matched normal."
+        "Read-depth CNV caller for whole-genome data at a given ploidy, with or without a matched normal. "
+        "It does not estimate tumor purity or ploidy and has no exome mode. The baf_profile output gets no "
+        "file: that needs a SNP list, which this node does not take."
     )
     SEARCH_ALIASES = ["control-freec", "freec", "cnv", "copy number", "allelic imbalance"]
     RETURN_TYPES = ("FILE", "FILE")
@@ -1154,6 +1173,19 @@ class _ControlFREECContract(VariantEvidenceContract):
         return ["freec", "-conf", str(config_file)]
 
     @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        # FREEC names its files after the sample's mateFile.
+        sample = Path(str(inputs.get("tumor_bam", ""))).name or "sample"
+        return [node_out / f"{sample}_CNVs", node_out / f"{sample}_BAF.txt"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # The config has no [BAF] section, so FREEC writes no BAF file.
+        return outputs[:1]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -1188,11 +1220,35 @@ class _BcftoolsIndexContract(VariantEvidenceContract):
     VERSION = "1.20"
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        vcf = str(inputs.get("vcf", ""))
+        if inputs.get("tbi", True) and vcf.lower().endswith(".bcf"):
+            return f"A TBI index cannot be made for the BCF file '{vcf}'; turn tbi off to make a CSI index."
+        return True
+
+    @classmethod
+    def _index_name(cls, inputs: dict[str, Any]) -> str:
+        # Other nodes look for an index under the data file's full name.
+        name = Path(str(inputs.get("vcf", ""))).name or "index"
+        return f"{name}.{'tbi' if inputs.get('tbi', True) else 'csi'}"
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / cls._index_name(inputs)]
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         cmd = [
             "bcftools", "index",
             "--tbi" if inputs.get("tbi", True) else "--csi",
             "-f",
+            "-o",
+            f"{inputs.get('output', '.')}/{cls._index_name(inputs)}",
             str(inputs.get("vcf", "")),
         ]
         return cmd
@@ -1210,30 +1266,6 @@ class _BcftoolsIndexContract(VariantEvidenceContract):
                 "output": ("STRING", {}),
             },
         }
-
-    async def run(self, **kwargs):
-        import shutil
-        from pathlib import Path
-        result = await super().run(**kwargs)
-        vcf = kwargs.get("vcf", "")
-        output_dir = kwargs.get("output_dir") or (kwargs.get("context") and getattr(kwargs["context"], "node_dir", "."))
-        if vcf and output_dir:
-            vcf_path = Path(vcf)
-            tbi = vcf_path.with_suffix(vcf_path.suffix + ".tbi")
-            csi = vcf_path.with_suffix(vcf_path.suffix + ".csi")
-            index_file = tbi if tbi.exists() else csi
-            outputs = self.__class__.PLAN_OUTPUTS(kwargs, output_dir)
-            if index_file.exists() and outputs:
-                target = outputs[0]
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(str(index_file), str(target))
-        return result
-
-
-
-
-
-
 
 
 class _PlatypusContract(VariantEvidenceContract):
@@ -1379,6 +1411,7 @@ class _Clair3Contract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = ["clair3"]
     DOCUMENTATION_URL = "https://github.com/HKU-BAL/Clair3"
     VERSION = "2.0.1"
+    CACHE_VERSION = "2.0.1-phased"
 
     _PLATFORMS = {"ont", "hifi", "ilmn"}
 
@@ -1437,7 +1470,28 @@ class _Clair3Contract(VariantEvidenceContract):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         node_out = Path(output_dir) / cls.NODE_ID
         node_out.mkdir(parents=True, exist_ok=True)
+        if inputs.get("pileup_only"):
+            return [node_out / "pileup.vcf.gz"]
+        if inputs.get("enable_phasing"):
+            return [node_out / "phased_merge_output.vcf.gz"]
         return [node_out / "merge_output.vcf.gz"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # With no calls to phase, Clair3 ends without a phased file; the empty call set stands for it.
+        import gzip
+        import shutil
+
+        phased = outputs[0]
+        merged = phased.with_name("merge_output.vcf.gz")
+        if phased.name.startswith("phased_") and not phased.exists() and merged.is_file():
+            with gzip.open(merged, "rt", encoding="utf-8", errors="replace") as handle:
+                no_calls = all(line.startswith("#") for line in handle)
+            if no_calls:
+                shutil.copyfile(merged, phased)
+                if Path(f"{merged}.tbi").is_file():
+                    shutil.copyfile(f"{merged}.tbi", f"{phased}.tbi")
+        return outputs
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1457,8 +1511,8 @@ class _Clair3Contract(VariantEvidenceContract):
                 "qual": ("INT", {"default": 2, "min": 0, "advanced": True}),
                 "chunk_size": ("INT", {"default": 5000000, "min": 1, "advanced": True}),
                 "include_all_ctgs": ("BOOLEAN", {"default": False, "advanced": True}),
-                "pileup_only": ("BOOLEAN", {"default": False, "advanced": True}),
-                "enable_phasing": ("BOOLEAN", {"default": False, "advanced": True}),
+                "pileup_only": ("BOOLEAN", {"default": False, "description": "Stop after the pileup model and return its calls", "advanced": True}),
+                "enable_phasing": ("BOOLEAN", {"default": False, "description": "Phase the calls with WhatsHap and return the phased VCF; no effect with pileup_only", "advanced": True}),
                 "haploid_precise": ("BOOLEAN", {"default": False, "advanced": True}),
                 "haploid_sensitive": ("BOOLEAN", {"default": False, "advanced": True}),
                 "enable_dwell_time": ("BOOLEAN", {"default": False, "advanced": True}),
