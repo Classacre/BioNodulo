@@ -97,7 +97,7 @@ async def test_variant_interpretation_writes_both_artifacts(tmp_path: Path, monk
                 {
                     "interpretations": [
                         {
-                            "variant_id": "17:43071077:A:G",
+                            "variant_id": "17:43071077:A>G",
                             "gene": "BRCA1",
                             "pathogenicity": "uncertain",
                             "confidence": 0.4,
@@ -347,3 +347,166 @@ async def test_structured_provider_node_rejects_malformed_json(monkeypatch: pyte
             extraction_schema="genes_variants_diseases",
             provider="litellm",
         )
+
+
+@pytest.mark.asyncio
+async def test_data_extraction_leaves_context_and_ids_out_of_the_request_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[str] = []
+
+    async def fake_call(_config: LLMConfig, messages: list[dict[str, Any]], **_kwargs: Any) -> LLMResponse:
+        prompts.append(messages[-1]["content"])
+        return LLMResponse(content='{"genes": [{"gene_symbol": "TP53"}]}')
+
+    monkeypatch.setattr(ai_data_extraction, "call_llm", fake_call)
+    text = "TP53 regulates repair."
+    for flags in ({"include_context": False, "normalize_ids": False}, {}):
+        await ai_data_extraction.AIDataExtractionNode().run(
+            input_text=text, provider="litellm", context=context(tmp_path), **flags
+        )
+    lean, full = prompts
+    for field in ("context", "normalized_id", "mondo_id"):
+        assert field not in lean
+        assert field in full
+    assert "gene_symbol" in lean
+    payload = json.loads((tmp_path / "ai_data_extraction" / "extracted.json").read_text(encoding="utf-8"))
+    assert payload["source_text_length"] == len(text)
+
+
+def test_llm_nodes_that_changed_their_results_carry_a_cache_revision() -> None:
+    for node_class in (
+        ai_data_extraction.AIDataExtractionNode,
+        ai_variant_interpretation.AIVariantInterpretationNode,
+        llm_decision.LLMDecisionNode,
+    ):
+        assert node_class.CACHE_VERSION.startswith(f"{node_class.VERSION}-"), node_class.NODE_ID
+
+
+@pytest.mark.asyncio
+async def test_image_analysis_refuses_formats_the_providers_do_not_take(tmp_path: Path) -> None:
+    for name in ("cells.tif", "cells.tiff", "cells.bmp", "figure.svg"):
+        image = tmp_path / name
+        image.write_bytes(b"x")
+        with pytest.raises(ValueError, match="PNG, JPEG, GIF or WebP"):
+            await ai_image_analysis.AIImageAnalysisNode().run(
+                input_image=str(image), analysis_task="general", provider="litellm", context=context(tmp_path)
+            )
+
+
+def test_anthropic_default_model_is_not_a_retired_one() -> None:
+    from bionodulo.nodes.builtin.llm_family.adapter import ANTHROPIC_DEFAULT_MODEL, _llm_config_from_kwargs
+
+    config = _llm_config_from_kwargs({"provider": "anthropic", "api_key": "k"})
+    assert config.model == f"anthropic/{ANTHROPIC_DEFAULT_MODEL}"
+    assert "claude-3-5-sonnet" not in config.model
+    assert _llm_config_from_kwargs({"provider": "anthropic", "model": "claude-opus-5-6", "api_key": "k"}).model == (
+        "anthropic/claude-opus-5-6"
+    )
+    assert "claude-3-5-sonnet" not in ai_image_analysis._vision_model_override("anthropic", "")
+
+
+@pytest.mark.asyncio
+async def test_literature_search_refuses_a_year_range_with_one_end(tmp_path: Path) -> None:
+    for value in ("2020:", ":2026", "2020"):
+        with pytest.raises(ValueError, match="both years"):
+            await ai_literature_search.AILiteratureSearchNode().run(
+                research_question="TP53", year_range=value, provider="litellm", context=context(tmp_path)
+            )
+
+
+@pytest.mark.asyncio
+async def test_literature_search_retries_an_ncbi_rate_limit_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    import httpx
+
+    answers = [429, 200]
+    urls: list[str] = []
+
+    class FakeClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> "FakeClient":
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        async def get(self, url: str, params: dict[str, Any] | None = None) -> httpx.Response:
+            urls.append(url)
+            return httpx.Response(answers.pop(0), json={"ok": True}, request=httpx.Request("GET", url))
+
+    async def no_wait(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(ai_literature_search.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(asyncio, "sleep", no_wait)
+    body = await ai_literature_search._request_json("esearch.fcgi", {"db": "pubmed"})
+    assert body == {"ok": True}
+    assert len(urls) == 2
+
+
+@pytest.mark.asyncio
+async def test_variant_interpretations_follow_their_variant_id_not_their_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    variants = tmp_path / "variants.csv"
+    variants.write_text("chrom,pos,ref,alt,gene\n17,100,A,G,BRCA1\n13,200,C,T,BRCA2\n", encoding="utf-8")
+    prompts: list[str] = []
+
+    async def fake_call(_config: LLMConfig, messages: list[dict[str, Any]], **_kwargs: Any) -> LLMResponse:
+        prompts.append(messages[-1]["content"])
+        return LLMResponse(
+            content=json.dumps(
+                {
+                    "interpretations": [
+                        {"variant_id": "13:200:C>T", "pathogenicity": "benign", "confidence": 0.9, "summary": "second"},
+                    ]
+                }
+            )
+        )
+
+    monkeypatch.setattr(ai_variant_interpretation, "call_llm", fake_call)
+    result = await ai_variant_interpretation.AIVariantInterpretationNode().run(
+        variant_table=str(variants), provider="litellm", context=context(tmp_path)
+    )
+    payload = json.loads(Path(result["outputs"]["interpretation_json"]).read_text(encoding="utf-8"))
+    first, second = payload["interpretations"]
+    assert "17:100:A>G" in prompts[0] and "13:200:C>T" in prompts[0]
+    assert first["pathogenicity"] == "Unable to interpret" and first["source_variant"]["gene"] == "BRCA1"
+    assert (second["variant_id"], second["pathogenicity"], second["summary"]) == ("13:200:C>T", "benign", "second")
+    assert second["source_variant"]["gene"] == "BRCA2"
+
+
+@pytest.mark.asyncio
+async def test_llm_decision_returns_the_label_as_the_user_wrote_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_call(*_args: Any, **_kwargs: Any) -> LLMResponse:
+        return LLMResponse(content='{"label": "Pass", "confidence": 0.9, "reason": "quality"}')
+
+    monkeypatch.setattr(llm_decision, "call_llm", fake_call)
+    node = llm_decision.LLMDecisionNode()
+    label, matched, payload = await node.run(
+        input_data="Q30=94%", criteria="c", labels="PASS, FAIL", provider="litellm"
+    )
+    assert (label, matched, payload["label"]) == ("PASS", True, "PASS")
+
+    async def odd_call(*_args: Any, **_kwargs: Any) -> LLMResponse:
+        return LLMResponse(content='{"label": "maybe", "reason": "unsure"}')
+
+    monkeypatch.setattr(llm_decision, "call_llm", odd_call)
+    label, matched, _payload = await node.run(
+        input_data="x", criteria="c", labels="PASS, FAIL", default_label="fail", provider="litellm"
+    )
+    assert (label, matched) == ("FAIL", False)
+
+
+def test_texts_name_what_the_nodes_cut_or_cannot_know() -> None:
+    report = ai_report_generator.AIReportGeneratorNode.INPUT_TYPES()["optional"]
+    data = ai_report_generator.AIReportGeneratorNode.INPUT_TYPES()["required"]["analysis_data"][1]["description"]
+    assert "8000" in data
+    assert "5000" in report["additional_files"][1]["description"]
+    assert "comma" in report["additional_files"][1]["description"]
+    assert "no plots" in report["include_visualizations"][1]["description"]
+    assert "node_id" in ai_pipeline_advisor.AIPipelineAdvisorNode.DESCRIPTION
