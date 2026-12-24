@@ -1343,6 +1343,33 @@
   "source": "https://raw.githubusercontent.com/telatin/seqfu2/4a1cb45d32bddee8b7cac19e1d038a281ff1d996/src/fastx_trim.nim"
  },
  {
+  "finding": "N0613",
+  "node": "seqkit_watch",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "list_fields": true
+  },
+  "has": [
+   "--list-fields"
+  ],
+  "lacks": [
+   "\n-o\n"
+  ],
+  "why": "The list is printed to stdout and the out file is never made.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/watch.go"
+ },
+ {
+  "finding": "N0720",
+  "node": "vcflib_smoother",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "format": "pfst"
+  },
+  "refuses": "use one of: pFst, col3",
+  "why": "The tool knows nine formats, written exactly so.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/smoother.cpp"
+ },
+ {
   "finding": "N1413",
   "node": "taxonkit_filter",
   "inputs": {

@@ -79,7 +79,10 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {
             "input": {"description": "Table written by a GPAT++ tool such as pFst, wcFst or xpEHH; for iHS the output of "
                                      "normalize-iHS"},
-            "format": {"description": "format of the input: pFst, col3, bFst, wcFst, xpEHH, iHS, cqf, deltaAf or abba-baba"},
+            "format": {
+                "description": "format of the input",
+                "options": ["pFst", "col3", "bFst", "wcFst", "xpEHH", "iHS", "cqf", "deltaAf", "abba-baba"],
+            },
             # The input once offered this scrap of its help line as the default.
             "truncate": {"off": ("zero based",)},
         },

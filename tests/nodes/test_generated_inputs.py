@@ -10,8 +10,16 @@ from typing import Any
 import pytest
 
 from bionodulo.nodes.builtin._generated_inputs import input_refusal, parts, paths, switched_on
+from bionodulo.nodes.builtin.csvtk_family.csvtk_filter2 import CsvtkFilter2Node
+from bionodulo.nodes.builtin.csvtk_family.csvtk_mutate2 import CsvtkMutate2Node
+from bionodulo.nodes.builtin.csvtk_family.csvtk_mutate3 import CsvtkMutate3Node
 from bionodulo.nodes.builtin.csvtk_family.csvtk_splitxlsx import CsvtkSplitxlsxNode
+from bionodulo.nodes.builtin.seqfu_family.seqfu_cat import SeqfuCatNode
+from bionodulo.nodes.builtin.seqfu_family.seqfu_trim import SeqfuTrimNode
+from bionodulo.nodes.builtin.seqkit_family.seqkit_merge_slides import SeqkitMergeSlidesNode
 from bionodulo.nodes.builtin.seqkit_family.seqkit_rmdup import SeqkitRmdupNode
+from bionodulo.nodes.builtin.seqkit_family.seqkit_tab2fx import SeqkitTab2fxNode
+from bionodulo.nodes.builtin.vcflib_family.vcflib_vcfannotate import VcflibVcfannotateNode
 
 
 def _node(**declared: Any) -> Any:
@@ -96,3 +104,20 @@ def test_listing_the_sheets_does_not_ask_for_a_workbook(tmp_path: Path) -> None:
     _run(CsvtkSplitxlsxNode, tmp_path, sheets, table="a.xlsx", list_sheets=True)
     with pytest.raises(RuntimeError, match="csvtk_splitxlsx.xlsx"):
         _run(CsvtkSplitxlsxNode, tmp_path, sheets, table="a.xlsx")
+
+
+@pytest.mark.parametrize(("node", "name", "says"), [
+    # csvtk 0.31.0 reads '.' as a number and drops the error, so a missing value passes "< 0.05".
+    (CsvtkFilter2Node, "filter", "only '.' counts as 0"),
+    (CsvtkMutate2Node, "expression", "only '.' counts as 0"),
+    (CsvtkMutate3Node, "expression", "only '.' counts as 0"),
+    (SeqfuCatNode, "report", "the new and the original name"),
+    (SeqfuTrimNode, "input", "Input FASTQ file"),
+    (SeqkitMergeSlidesNode, "sequence", "one window name per line"),
+    (SeqkitTab2fxNode, "sequence", "Tab-separated file"),
+    (VcflibVcfannotateNode, "default", "write this value under key"),
+])
+def test_an_input_says_what_its_help_line_does_not(node: Any, name: str, says: str) -> None:
+    declared = node.INPUT_TYPES()
+
+    assert says in {**declared["required"], **declared["optional"]}[name][1]["description"]

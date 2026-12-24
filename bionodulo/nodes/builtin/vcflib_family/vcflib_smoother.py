@@ -38,7 +38,7 @@ class VcflibSmootherNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Table written by a GPAT++ tool such as pFst, wcFst or xpEHH; for iHS the output of normalize-iHS'}),
-                "format": ('STRING', {'description': 'format of the input: pFst, col3, bFst, wcFst, xpEHH, iHS, cqf, deltaAf or abba-baba', 'default': ''}),
+                "format": ('STRING', {'description': 'format of the input', 'default': '', 'options': ['pFst', 'col3', 'bFst', 'wcFst', 'xpEHH', 'iHS', 'cqf', 'deltaAf', 'abba-baba']}),
             },
             "optional": {
                 "window": ('STRING', {'description': 'argument: size of genomic window in base pairs', 'default': '5000'}),
