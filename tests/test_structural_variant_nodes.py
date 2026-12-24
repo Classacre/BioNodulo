@@ -12,6 +12,7 @@ import pytest
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.environments.plan import workflow_to_environment_plan
 from bionodulo.execution.engine.inputs import resolve_inputs
+from bionodulo.execution.posix_shell import posix_shell_program
 from bionodulo.nodes.registry import NodeRegistry
 from tests.support.builtin_registry import builtin_node_class
 from tests.support.paths import posix
@@ -283,7 +284,7 @@ def test_strelka2_is_registered_for_frontend_discovery(builtin_registry: NodeReg
     assert node_info["output"] == ["VCF_GZ", "VCF_GZ"]
     assert node_info["output_name"] == ["snv_vcf", "indel_vcf"]
     assert node_info["required_executables"] == ["configureStrelkaGermlineWorkflow.py"]
-    assert node_info["required_conda_packages"] == ["strelka", "bcftools"]
+    assert node_info["required_conda_packages"] == ["strelka"]
     assert "small variant" in node_info["search_aliases"]
     assert "somatic" in node_info["search_aliases"]
 
@@ -315,8 +316,13 @@ def test_strelka2_renders_germline_workflow_command() -> None:
     assert "--callRegions targets.bed.gz" in script
     assert "runWorkflow.py -m local -j 12" in script
     assert "results/variants/variants.vcf.gz" in script
-    assert "bcftools view -v snps -Oz -o /tmp/run/strelka2/snv_vcf.vcf.gz" in script
-    assert "bcftools view -v indels -Oz -o /tmp/run/strelka2/indel_vcf.vcf.gz" in script
+    # Nothing beside the Strelka package: its Python 2.7 shares no environment with a current bcftools.
+    assert "bcftools" not in script
+    assert '"$strelka_bin/../libexec/bgzip" -c /tmp/run/strelka2/strelka_run/snv.vcf > /tmp/run/strelka2/snv_vcf.vcf.gz' in script
+    assert (
+        '"$strelka_bin/../libexec/bgzip" -c /tmp/run/strelka2/strelka_run/indel.vcf > /tmp/run/strelka2/indel_vcf.vcf.gz'
+        in script
+    )
 
 
 def test_strelka2_renders_somatic_workflow_command() -> None:
@@ -860,6 +866,76 @@ def test_smoove_plans_genotyped_vcf_output() -> None:
     outputs = node_class.PLAN_OUTPUTS({"sample_name": "tumor-01", "genotype": True}, "/tmp/run")
 
     assert [path.as_posix() for path in outputs] == ["/tmp/run/smoove/tumor-01-smoove.genotyped.vcf.gz"]
+
+
+def _executable(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    path.chmod(0o755)
+
+
+STAND_IN_STRELKA = """#!/bin/bash
+while [ "$1" != --runDir ]; do shift; done
+mkdir -p "$2/results/variants"
+cp "$STRELKA_RESULT" "$2/results/variants/variants.vcf.gz"
+printf '#!/bin/bash\\n' > "$2/runWorkflow.py"
+chmod +x "$2/runWorkflow.py"
+"""
+
+
+def test_strelka2_splits_the_germline_calls_with_what_its_package_brings(tmp_path: Path) -> None:
+    header = "##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    records = {
+        name: f"chr1\t{position}\t.\t{ref}\t{alt}\t50\tPASS\t.\n"
+        for position, (name, ref, alt) in enumerate(
+            [
+                ("snv", "A", "G"),
+                ("two_snvs", "A", "G,T"),
+                ("deletion", "ACT", "A"),
+                ("insertion", "A", "ATT"),
+                ("both", "AC", "A,GC"),
+                ("no_variant", "A", "."),
+            ],
+            start=1,
+        )
+    }
+    called = tmp_path / "called.vcf.gz"
+    called.write_bytes(gzip.compress((header + "".join(records.values())).encode()))
+    package = tmp_path / "share" / "strelka"
+    _executable(package / "bin" / "configureStrelkaGermlineWorkflow.py", STAND_IN_STRELKA)
+    _executable(package / "libexec" / "bgzip", '#!/bin/bash\n[ "$1" = -c ] && gzip -c "$2"\n')
+    tools = tmp_path / "bin"
+    _executable(tools / "python2", f'#!/bin/bash\nexec "{Path(sys.executable).as_posix()}" "$@"\n')
+    folders = [str(tools)]
+    try:
+        (tools / "configureStrelkaGermlineWorkflow.py").symlink_to(
+            package / "bin" / "configureStrelkaGermlineWorkflow.py"
+        )
+    except OSError:  # Windows without the right to make links
+        folders.append(str(package / "bin"))
+    output = tmp_path / "a run" / "strelka2"
+    output.mkdir(parents=True)
+    command = builtin_node_class("strelka2").render_command(
+        {"bam": "s.bam", "reference": "ref.fa", "output": output.as_posix()}
+    )
+
+    ran = subprocess.run(
+        [posix_shell_program(), *command[1:]],
+        env={
+            **os.environ,
+            "PATH": os.pathsep.join([*folders, os.environ["PATH"]]),
+            "STRELKA_RESULT": called.as_posix(),
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert ran.returncode == 0, ran.stderr
+    split = {kind: gzip.decompress((output / f"{kind}_vcf.vcf.gz").read_bytes()).decode() for kind in ("snv", "indel")}
+    assert split["snv"] == header + records["snv"] + records["two_snvs"] + records["both"]
+    assert split["indel"] == header + records["deletion"] + records["insertion"] + records["both"]
+    assert not list((output / "strelka_run").glob("*.vcf"))
 
 
 # What a node's own script makes of a result, run with stand-ins for the libraries it draws and reads with.

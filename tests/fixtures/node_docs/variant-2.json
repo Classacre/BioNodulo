@@ -73,12 +73,14 @@
       "reference": "ref.fa"
     },
     "has": [
-      "bcftools view -v snps",
-      "bcftools view -v indels",
       "results/variants/variants.vcf.gz",
+      "/../libexec/bgzip",
+      "snv_vcf.vcf.gz",
+      "indel_vcf.vcf.gz",
       "set -euo pipefail"
     ],
     "lacks": [
+      "bcftools",
       "results/variants/indels.vcf.gz"
     ]
   },

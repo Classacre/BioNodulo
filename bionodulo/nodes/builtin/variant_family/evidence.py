@@ -51,7 +51,7 @@ NODE_EVIDENCE = {
         "2.9.10",
         "https://github.com/Illumina/strelka/tree/v2.9.10",
         "v2.9.10",
-        ("strelka==2.9.10", "bcftools"),
+        ("strelka==2.9.10",),
     ),
     "gridss": VariantEvidence(
         "2.13.2",

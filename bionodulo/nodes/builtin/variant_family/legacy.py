@@ -519,6 +519,27 @@ PY
         }
 
 
+# Python 2.7, the only Python that Strelka 2.9.10 runs with.
+_STRELKA_SPLIT = PYTHON_WITHOUT_WORKING_FOLDER + """import gzip
+import sys
+
+calls, snv_vcf, indel_vcf = sys.argv[1:]
+with gzip.open(calls, 'rb') as source, open(snv_vcf, 'wb') as snvs, open(indel_vcf, 'wb') as indels:
+    for line in source:
+        if line.startswith(b'#'):
+            snvs.write(line)
+            indels.write(line)
+            continue
+        ref, alts = line.split(b'\\t', 5)[3:5]
+        # '.', '*' and names such as <DEL> are no sequence, so they have no length to compare.
+        same_length = [len(alt) == len(ref) for alt in alts.split(b',') if not alt.startswith((b'.', b'*', b'<'))]
+        if True in same_length:
+            snvs.write(line)
+        if False in same_length:
+            indels.write(line)
+"""
+
+
 class _Strelka2Contract(VariantEvidenceContract):
     """Call germline or somatic small variants with Strelka2."""
     LEGACY_NODE_ID = "strelka2"
@@ -529,7 +550,7 @@ class _Strelka2Contract(VariantEvidenceContract):
     RETURN_TYPES = ("VCF_GZ", "VCF_GZ")
     RETURN_NAMES = ("snv_vcf", "indel_vcf")
     REQUIRED_EXECUTABLES = ["configureStrelkaGermlineWorkflow.py"]
-    REQUIRED_CONDA_PACKAGES = ["strelka", "bcftools"]
+    REQUIRED_CONDA_PACKAGES = ["strelka"]
     DOCUMENTATION_URL = "https://github.com/Illumina/strelka"
     VERSION = "2.9.10"
 
@@ -578,15 +599,23 @@ class _Strelka2Contract(VariantEvidenceContract):
 
         script = "set -euo pipefail\n" + " ".join(configure)
         script += f"\n{shlex.quote(run_dir)}/runWorkflow.py -m local -j {threads}"
-        for kind, types in (("snv", "snps"), ("indel", "indels")):
-            target = f"{output_q}/{kind}_vcf.vcf.gz"
-            if mode == "somatic":
+        if mode == "somatic":
+            for kind in ("snv", "indel"):
                 source = shlex.quote(f"{run_dir}/results/variants/somatic.{kind}s.vcf.gz")
-                script += f"\ncp {source} {target}"
-            else:
-                # The germline workflow writes one file with every type of variant.
-                source = shlex.quote(f"{run_dir}/results/variants/variants.vcf.gz")
-                script += f"\nbcftools view -v {types} -Oz -o {target} {source}"
+                script += f"\ncp {source} {output_q}/{kind}_vcf.vcf.gz"
+        else:
+            # The germline workflow writes one file with every type of variant. It is split with the Python
+            # and the bgzip of the Strelka package: no current bcftools installs beside Python 2.7.
+            script += (
+                '\nstrelka_bin=$(dirname "$(readlink -f "$(command -v configureStrelkaGermlineWorkflow.py)")")'
+                f"\npython2 -u - {run_dir_q}/results/variants/variants.vcf.gz {run_dir_q}/snv.vcf {run_dir_q}/indel.vcf"
+                f" <<'PY'\n{_STRELKA_SPLIT}PY"
+            )
+            for kind in ("snv", "indel"):
+                script += (
+                    f'\n"$strelka_bin/../libexec/bgzip" -c {run_dir_q}/{kind}.vcf > {output_q}/{kind}_vcf.vcf.gz'
+                )
+            script += f"\nrm {run_dir_q}/snv.vcf {run_dir_q}/indel.vcf"
         return ["bash", "-c", script]
 
     @classmethod
