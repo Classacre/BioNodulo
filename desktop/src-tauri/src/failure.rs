@@ -3,6 +3,8 @@
 
 use serde::Serialize;
 
+use crate::wsl::WslReadiness;
+
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
@@ -12,6 +14,8 @@ pub enum FailureKind {
     PythonMissing,
     /// wsl.exe could not start the private distribution.
     WslUnavailable,
+    /// WSL works on this computer but did not answer this time.
+    WslNotAnswering,
     /// The backend started but a Python package is not installed.
     MissingModule,
     /// The backend could not bind its port.
@@ -53,6 +57,20 @@ pub const STOPPED_AFTER_START: &str = "The backend stopped after it had started"
 /// follows after a colon.
 pub const LOCAL_EXECUTION_NOT_READY: &str = "Local execution is not ready";
 
+/// What it says instead when WSL did not answer, which passes by itself most of
+/// the time.
+pub const WSL_NOT_ANSWERING: &str = "WSL did not answer";
+
+/// The text of a start or a repair that `state` stopped, in the form
+/// [`classify_failure`] recognises.
+pub fn local_execution_failure(state: &WslReadiness) -> String {
+    let what = match state {
+        WslReadiness::NotAnswering => WSL_NOT_ANSWERING,
+        _ => LOCAL_EXECUTION_NOT_READY,
+    };
+    format!("{what}: {}", state.message())
+}
+
 /// What the supervisor says when the packages could not be brought up to date
 /// after an app update; the installer's error follows after a colon.
 pub const COMPONENTS_NOT_UPDATED: &str = "BioNodulo's components could not be updated";
@@ -85,6 +103,16 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
             "BioNodulo's backend stopped",
             format!("{first_line}\nRetry starts it again. The log shows the backend's last lines."),
             None,
+        );
+    }
+    // Before the failed repair: a repair that met a silent WSL quotes this, and
+    // its environment is not broken.
+    if let Some(reason) = said_after(&error, WSL_NOT_ANSWERING) {
+        return make(
+            FailureKind::WslNotAnswering,
+            WSL_NOT_ANSWERING,
+            reason.to_string(),
+            Some(FailureAction::LocalExecutionSetup),
         );
     }
     if let Some(reason) = said_after(&error, LOCAL_EXECUTION_NOT_READY) {
@@ -148,12 +176,7 @@ pub fn classify_failure(error_text: &str, log_tail: &[String]) -> ShellError {
     // The shell wrote this text itself, so it names the failure for certain;
     // the lines quoted after it are only the backend's last words.
     if error.contains("did not become ready within") {
-        return make(
-            FailureKind::Timeout,
-            "The backend did not answer in time",
-            TIMEOUT_DETAIL.into(),
-            None,
-        );
+        return make(FailureKind::Timeout, "The backend did not answer in time", TIMEOUT_DETAIL.into(), None);
     }
     // A backend whose own package is missing dies on the import, so the
     // error is the last thing it printed. A "No module named" line earlier in
@@ -231,13 +254,13 @@ fn is_wsl_complaint(line: &str) -> bool {
 
 /// `Wsl/` followed by the parts of an error code, which hold letters, digits
 /// and underscores only: no file name has that shape.
-fn is_wsl_error_code(word: &str) -> bool {
+pub(crate) fn is_wsl_error_code(word: &str) -> bool {
     let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '/');
     word.strip_prefix("Wsl/").is_some_and(|code| {
         !code.is_empty()
-            && code.split('/').all(|part| {
-                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
+            && code
+                .split('/')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
     })
 }
 
@@ -255,12 +278,7 @@ fn ends_on_missing_module(line: &str) -> bool {
 
 /// The last line of `text` that `wanted` accepts, trimmed.
 fn matching_line(text: &str, wanted: impl Fn(&str) -> bool) -> String {
-    text.lines()
-        .rev()
-        .find(|l| wanted(l))
-        .unwrap_or("")
-        .trim()
-        .to_string()
+    text.lines().rev().find(|l| wanted(l)).unwrap_or("").trim().to_string()
 }
 
 /// Replace the user's home directory with `~`, so diagnostics can be pasted
@@ -412,10 +430,8 @@ mod tests {
     #[test]
     fn wsl_errors_are_recognised_even_as_utf16() {
         // What wsl.exe's UTF-16 output looks like after a UTF-8 line reader.
-        let utf16: String = "Error code: Wsl/Service/CreateInstance/E_FAIL"
-            .chars()
-            .flat_map(|c| [c, '\0'])
-            .collect();
+        let utf16: String =
+            "Error code: Wsl/Service/CreateInstance/E_FAIL".chars().flat_map(|c| [c, '\0']).collect();
         let e = classify_failure("Backend exited (exit code: 1) before becoming ready.", &[utf16]);
         assert_eq!(e.kind, FailureKind::WslUnavailable);
         assert!(e.detail.contains("Wsl/Service/CreateInstance/E_FAIL"), "{}", e.detail);
@@ -453,20 +469,17 @@ mod tests {
         ] {
             assert!(is_wsl_complaint(line), "{line}");
         }
-        for line in [
-            "  File \"/home/u/wsl/tool.py\", line 1",
-            "reading Wsl/notes.txt",
-            "cd /opt/wsl/ && ls",
-            "Wsl/",
-        ] {
+        for line in
+            ["  File \"/home/u/wsl/tool.py\", line 1", "reading Wsl/notes.txt", "cd /opt/wsl/ && ls", "Wsl/"]
+        {
             assert!(!is_wsl_complaint(line), "{line}");
         }
     }
 
     #[test]
     fn local_execution_that_is_not_ready_leads_to_its_setup_page() {
-        let message = crate::wsl::WslReadiness::EngineMissing.message();
-        let e = classify_failure(&format!("{LOCAL_EXECUTION_NOT_READY}: {message}"), &[]);
+        let message = WslReadiness::EngineMissing.message();
+        let e = classify_failure(&local_execution_failure(&WslReadiness::EngineMissing), &[]);
         assert_eq!(e.kind, FailureKind::WslUnavailable);
         assert_eq!(e.action, Some(FailureAction::LocalExecutionSetup));
         assert!(e.detail.starts_with(&message), "{}", e.detail);
@@ -474,14 +487,27 @@ mod tests {
         assert_eq!(serde_json::to_value(&e).unwrap()["action"], "local_execution_setup");
         // Every state that stops a start under WSL gets the same way out.
         for state in [
-            crate::wsl::WslReadiness::NotInstalled,
-            crate::wsl::WslReadiness::RebootRequired,
-            crate::wsl::WslReadiness::DistroMissing,
-            crate::wsl::WslReadiness::Version1Only,
+            WslReadiness::NotInstalled,
+            WslReadiness::RebootRequired,
+            WslReadiness::DistroMissing,
+            WslReadiness::Version1Only,
         ] {
-            let e = classify_failure(&format!("{LOCAL_EXECUTION_NOT_READY}: {}", state.message()), &[]);
+            let e = classify_failure(&local_execution_failure(&state), &[]);
             assert_eq!(e.action, Some(FailureAction::LocalExecutionSetup), "{state:?}");
+            assert_eq!(e.kind, FailureKind::WslUnavailable, "{state:?}");
+            assert_eq!(e.headline, "Local execution is not ready on this PC", "{state:?}");
         }
+    }
+
+    #[test]
+    fn a_wsl_that_did_not_answer_is_a_failure_of_its_own() {
+        let message = WslReadiness::NotAnswering.message();
+        let e = classify_failure(&local_execution_failure(&WslReadiness::NotAnswering), &[]);
+        assert_eq!(e.kind, FailureKind::WslNotAnswering);
+        assert_eq!(e.headline, "WSL did not answer");
+        assert_eq!(e.detail, message);
+        assert_eq!(e.action, Some(FailureAction::LocalExecutionSetup));
+        assert_eq!(serde_json::to_value(&e).unwrap()["kind"], "wsl_not_answering");
     }
 
     #[test]
@@ -563,7 +589,10 @@ mod tests {
     fn a_backend_that_stops_after_starting_is_an_exit_whatever_it_printed() {
         let e = classify_failure(
             &format!("{STOPPED_AFTER_START} (exit code: 1)."),
-            &tail(&["OSError: [Errno 98] Address already in use", "ModuleNotFoundError: No module named 'x'"]),
+            &tail(&[
+                "OSError: [Errno 98] Address already in use",
+                "ModuleNotFoundError: No module named 'x'",
+            ]),
         );
         assert_eq!(e.kind, FailureKind::Exited);
         assert_eq!(e.headline, "BioNodulo's backend stopped");

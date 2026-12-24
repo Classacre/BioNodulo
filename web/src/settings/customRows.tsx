@@ -307,6 +307,7 @@ function CacheClearRow({ row }: CustomRowProps) {
 
 const LOCAL_EXECUTION_STATE_KEYS: Record<Exclude<LocalExecutionStatus['state'], 'ready'>, string> = {
   'wsl-missing': 'settings.localExecution.wslMissing',
+  'wsl-not-answering': 'settings.localExecution.notAnswering',
   'reboot-required': 'settings.localExecution.rebootRequired',
   'distro-missing': 'settings.localExecution.distroMissing',
   'wsl-v1': 'settings.localExecution.wslV1',
