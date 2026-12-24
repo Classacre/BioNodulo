@@ -28,6 +28,7 @@ class UnikmerMapNode(UnikmerBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('unikmer_map.out',)
     STDOUT_OUTPUT_INDEX = 0
+    INPUT_RULES = (('only_one', 'allow_multiple_mapped_kmers', 'seqs_in_a_file_as_one_genome'), ('needs', 'max_gap_size', 'max_gap_num'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -42,8 +43,8 @@ class UnikmerMapNode(UnikmerBase):
             "optional": {
                 "allow_multiple_mapped_kmers": ('BOOLEAN', {'description': 'allow multiple mapped k-mers', 'default': False}),
                 "circular": ('BOOLEAN', {'description': 'circular genome. type "unikmer uniqs -h" for details', 'default': False}),
-                "max_gap_num": ('INT', {'description': 'max number of gaps (consecutive unmapped k-mers)'}),
-                "max_gap_size": ('INT', {'description': 'max gap size (the number of consecutive unmapped k-mers)'}),
+                "max_gap_num": ('INT', {'description': 'max number of gaps (consecutive unmapped k-mers). Only used with max_gap_size.'}),
+                "max_gap_size": ('INT', {'description': 'max gap size (the number of consecutive unmapped k-mers). Needs max_gap_num.'}),
                 "min_len": ('INT', {'description': 'minimum length of subsequence', 'default': 200}),
                 "output_fasta": ('BOOLEAN', {'description': 'output fasta format instead of BED3', 'default': False}),
                 "seq_name_filter": ('STRING', {'description': 'list of regular expressions for filtering out sequences by header/name, case ignored', 'default': ''}),
