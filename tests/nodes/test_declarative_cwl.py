@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import platform
-import shutil
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -44,7 +44,9 @@ def _python_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
     prefix = tmp_path / "python-prefix"
     executable = prefix / "bin" / "python"
     executable.parent.mkdir(parents=True)
-    shutil.copy2(sys.executable, executable)
+    # A copy of the interpreter does not start where Python finds its library
+    # relative to itself (uv, conda, the desktop bundle), so this starts the real one.
+    executable.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n', encoding="utf-8", newline="\n")
     executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
     environment = PixiEnvironment(
         environment_id="python-cwl-runtime",

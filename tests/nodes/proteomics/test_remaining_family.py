@@ -15,6 +15,7 @@ from bionodulo.nodes.builtin.proteomics_family.openms_feature_finder import (
     OpenMSFeatureNode,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 def _write(path: Path, text: str = "fixture\n") -> Path:
@@ -347,7 +348,7 @@ def test_comet_rejects_unexposed_separate_decoy_outputs() -> None:
 
 
 def test_openms_uses_native_feature_finder_parameters() -> None:
-    command = OpenMSFeatureFinderNode.render_command(
+    command = posix(OpenMSFeatureFinderNode.render_command(
         {
             "mzml_file": "sample.mzML",
             "seeds_file": "seeds.featureXML",
@@ -359,7 +360,7 @@ def test_openms_uses_native_feature_finder_parameters() -> None:
             "threads": 6,
             "output": "/work/openms_feature_finder",
         }
-    )
+    ))
     assert command == [
         "FeatureFinderCentroided",
         "-in",
@@ -402,7 +403,7 @@ def test_diann_uses_native_report_and_stats_without_synthetic_postprocessing() -
         "use_predictor": True,
         "output": "/work/dia_nn",
     }
-    command = DIANNNode.render_command(inputs)
+    command = posix(DIANNNode.render_command(inputs))
     assert command == [
         "diann",
         "--lib",

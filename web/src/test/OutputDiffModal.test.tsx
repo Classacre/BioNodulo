@@ -150,6 +150,21 @@ describe('OutputDiffModal i18n', () => {
     expect(screen.queryByText('muted')).not.toBeInTheDocument();
   });
 
+  it('offers the run it was opened with, also when it is not among the newest thirty', async () => {
+    const { default: OutputDiffModal } = await import('../components/modals/OutputDiffModal');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    releaseFetches();
+    const runs = Array.from({ length: 40 }, (_, index) => runRecord({ run_id: `run-${index}`, status: 'completed' }));
+    render(<OutputDiffModal runs={runs} initialLeftRunId="run-34" onClose={() => undefined} />);
+    const [left] = screen.getAllByRole<HTMLSelectElement>('combobox');
+    expect(left.value).toBe('run-34');
+    expect(left.selectedOptions[0]).toHaveTextContent('run-34');
+    // The empty choice, the newest thirty and that run.
+    expect(left.options).toHaveLength(32);
+    await waitFor(() => expect(screen.queryByText(/loading/)).not.toBeInTheDocument());
+  });
+
   it('localizes left run fetch failures while logging the raw error', async () => {
     const { default: OutputDiffModal } = await import('../components/modals/OutputDiffModal');
     const { setLanguage } = await import('../i18n');

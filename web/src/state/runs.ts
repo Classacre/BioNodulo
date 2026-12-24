@@ -70,6 +70,13 @@ export function isActiveRun(run: RunRecord): boolean {
 /** Newest first: registration prepends. */
 export const runsAtom = atom<RunRecord[]>([]);
 
+/**
+ * Finished runs read from the engine's store on request, because the engine no
+ * longer lists them. The Runs panel shows them; the canvas and the node
+ * previews do not read them, so they are not in runsAtom.
+ */
+export const olderRunsAtom = atom<RunRecord[]>([]);
+
 const store = getDefaultStore();
 
 export function getRuns(): RunRecord[] {
@@ -295,7 +302,7 @@ function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
  * read without these runs.
  */
 export const foreignRunIdsAtom = selectAtom(
-  atom(get => ({ workflowId: get(canvasRunScopeAtom).workflow?.id, runs: get(runsAtom) })),
+  atom(get => ({ workflowId: get(canvasRunScopeAtom).workflow?.id, runs: [...get(runsAtom), ...get(olderRunsAtom)] })),
   ({ workflowId, runs }): ReadonlySet<string> => new Set(workflowId
     ? runs.filter(run => run.workflow_id && run.workflow_id !== workflowId).map(run => run.run_id)
     : []),

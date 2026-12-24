@@ -45,6 +45,11 @@ export interface StoredRunDetail {
   naming: ReadonlyMap<string, NodeNaming>;
   nodes: ReadonlyMap<string, StoredNode>;
   warnings: RunWarning[];
+  /** Node ids in execution order. */
+  plan: string[];
+  /** Node id to output path, as on the run record. */
+  previews: Record<string, string>;
+  artifacts: Record<string, string>;
 }
 
 type Raw = Record<string, unknown>;
@@ -130,7 +135,10 @@ export function parseRunDetail(raw: unknown): StoredRunDetail {
       emptyOutputs: strings(warning.empty_outputs),
     });
   }
-  return { runDir: text(data.run_dir), naming, nodes, warnings };
+  return {
+    runDir: text(data.run_dir), naming, nodes, warnings,
+    plan: strings(data.execution_plan), previews: stringMap(data.previews) ?? {}, artifacts: stringMap(data.artifacts) ?? {},
+  };
 }
 
 /** Cloud runs are not known to the local engine; their record is all there is. */
@@ -261,13 +269,15 @@ function span(startedAt: number | undefined, endedAt: number | undefined): numbe
 }
 
 /**
- * The run's nodes in execution order (the run's plan, then any node it
- * reported outside it), each with what the editor saw live, completed by
+ * The run's nodes in execution order (the run's plan, or the stored one of a
+ * run of which only the summary is listed, then any node it reported outside
+ * it), each with what the editor saw live, completed by
  * what the run stored.
  */
 export function runDetailNodes(run: RunRecord, stored?: StoredRunDetail | null): RunDetailNode[] {
   const live = new Map((run.node_statuses ?? []).map(node => [node.node_id, node]));
-  const order = [...new Set([...(run.execution_plan ?? []), ...live.keys(), ...(stored?.nodes.keys() ?? [])])];
+  const plan = run.execution_plan?.length ? run.execution_plan : stored?.plan ?? [];
+  const order = [...new Set([...plan, ...live.keys(), ...(stored?.nodes.keys() ?? [])])];
   const active = isActiveRun(run);
   return order.map(nodeId => {
     const status = live.get(nodeId);
@@ -319,9 +329,19 @@ export async function copyText(value: string): Promise<void> {
 /** The run whose detail is open in the Runs panel. */
 export const openRunIdAtom = atom<string | null>(null);
 
-/** Opens the Runs panel at this run's detail. */
+/** A request to the Runs panel to bring one run into view, past whatever hides it. */
+export interface RevealRunRequest {
+  runId: string;
+  seq: number;
+}
+
+export const revealRunAtom = atom<RevealRunRequest | null>(null);
+
+/** Opens the Runs panel at this run's detail; every call is a new request, also for the run that is open. */
 export function showRunInPanel(runId: string): void {
+  const previous = store.get(revealRunAtom);
   store.set(openRunIdAtom, runId);
+  store.set(revealRunAtom, { runId, seq: (previous?.seq ?? 0) + 1 });
   setRunsDrawerOpen(true);
 }
 

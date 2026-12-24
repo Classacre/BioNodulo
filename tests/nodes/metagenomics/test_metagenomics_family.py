@@ -15,6 +15,7 @@ from bionodulo.nodes.builtin.metagenomics_family.krona import KronaTaxonomyNode
 from bionodulo.nodes.builtin.metagenomics_family.maxbin import MaxBinNode
 from bionodulo.nodes.builtin.humann_family.humann import HUMAnNNode
 from bionodulo.nodes.builtin.metaphlan_family.metaphlan import MetaPhlAnNode
+from tests.support.paths import posix
 
 
 ALL_NODES = (Kraken2Node, BrackenNode, MetaPhlAnNode, HUMAnNNode, KronaTaxonomyNode)
@@ -179,7 +180,7 @@ def test_kraken2_default_and_paired_argv_are_native_and_redirect_free() -> None:
         "memory_mapping": True,
         "output": "/work/kraken2",
     }
-    assert Kraken2Node.render_command(inputs) == [
+    assert posix(Kraken2Node.render_command(inputs)) == [
         "kraken2",
         "--db",
         "/db/kraken",
@@ -240,7 +241,7 @@ def test_kraken2_checks_the_materialized_database_bundle(tmp_path: Path) -> None
 
 
 def test_bracken_argv_uses_the_database_and_writes_both_native_reports() -> None:
-    assert BrackenNode.render_command(
+    assert posix(BrackenNode.render_command(
         {
             "report": "sample.kreport",
             "db": "/db/bracken",
@@ -249,7 +250,7 @@ def test_bracken_argv_uses_the_database_and_writes_both_native_reports() -> None
             "threshold": 25,
             "output": "/work/bracken",
         }
-    ) == [
+    )) == [
         "bracken",
         "-d",
         "/db/bracken",
@@ -292,7 +293,7 @@ def test_bracken_checks_the_materialized_read_length_distribution_sidecar(tmp_pa
 
 
 def test_metaphlan_argv_pins_database_release_outputs_and_offline_mode() -> None:
-    assert MetaPhlAnNode.render_command(
+    assert posix(MetaPhlAnNode.render_command(
         {
             "reads": ["R1.fastq.gz", "R2.fastq.gz"],
             "database": "/db/metaphlan",
@@ -303,7 +304,7 @@ def test_metaphlan_argv_pins_database_release_outputs_and_offline_mode() -> None
             "ignore_eukaryotes": True,
             "output": "/work/metaphlan",
         }
-    ) == [
+    )) == [
         "metaphlan",
         "R1.fastq.gz,R2.fastq.gz",
         "--input_type",
@@ -358,7 +359,7 @@ def test_metaphlan_checks_the_materialized_index_bundle(tmp_path: Path) -> None:
 
 
 def test_humann_argv_requires_upstream_taxonomy_and_both_reference_databases() -> None:
-    assert HUMAnNNode.render_command(
+    assert posix(HUMAnNNode.render_command(
         {
             "input": "reads.fastq.gz",
             "taxonomic_profile": "profile.tsv",
@@ -370,7 +371,7 @@ def test_humann_argv_requires_upstream_taxonomy_and_both_reference_databases() -
             "remove_stratified_output": True,
             "output": "/work/humann",
         }
-    ) == [
+    )) == [
         "humann",
         "--input",
         "reads.fastq.gz",
@@ -498,13 +499,13 @@ def test_humann_selects_the_native_translated_database_format(
 
 
 def test_krona_argv_supplies_the_required_taxonomy_database() -> None:
-    assert KronaTaxonomyNode.render_command(
+    assert posix(KronaTaxonomyNode.render_command(
         {
             "classification": "classification.kraken",
             "taxonomy": "/db/krona-taxonomy",
             "output": "/work/krona",
         }
-    ) == [
+    )) == [
         "ktImportTaxonomy",
         "-q",
         "2",
@@ -623,7 +624,7 @@ def test_maxbin_exposes_documented_prefix_artifacts_and_list_inputs(tmp_path: Pa
 
 
 def test_checkm_lineage_workflow_stages_reference_data_and_report() -> None:
-    assert CheckMNode.render_command(
+    assert posix(CheckMNode.render_command(
         {
             "bins": "/inputs/bins",
             "checkm_data": "/refs/checkm",
@@ -633,7 +634,7 @@ def test_checkm_lineage_workflow_stages_reference_data_and_report() -> None:
             "reduced_tree": True,
             "output": "/work/checkm",
         }
-    ) == [
+    )) == [
         "env",
         "CHECKM_DATA_PATH=/refs/checkm",
         "checkm",

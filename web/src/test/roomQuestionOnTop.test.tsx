@@ -2,12 +2,15 @@
 // dialog opens by itself. While the question is open that dialog is out of
 // the way, however late it or its code comes, and afterwards it is back.
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAuthSession } from '../auth/authStorage';
 import type { RoomQuestion } from '../collab/firstSync';
+import { RoomDocs } from '../collab/roomDocs';
 import { RoomSync } from '../collab/roomSync';
 import { askRoomQuestion } from '../collab/roomQuestions';
+import { useCollab } from '../collab/useCollab';
 import { ConfirmDialogHost } from '../components/ui/ConfirmDialogHost';
 import { ModalHost } from '../features/modals/ModalHost';
 import { activeModalAtom, closeModal, openModal } from '../features/modals/modalRegistry';
@@ -21,6 +24,21 @@ vi.mock('../api/client', () => ({
   apiPost: vi.fn(async () => ({})), apiGet: vi.fn(async () => ({ shares: [] })), apiDelete: vi.fn(async () => ({})),
 }));
 vi.mock('../state/logging', () => ({ logError: vi.fn() }));
+const connection = vi.hoisted(() => ({ say: (_event: string, _value: unknown): void => undefined }));
+vi.mock('y-websocket', () => ({
+  WebsocketProvider: class {
+    ws = null;
+    on: (event: string, handler: (value: unknown) => void) => void;
+    constructor(_url: string, _room: string, readonly doc: unknown) {
+      const handlers: Array<[string, (value: unknown) => void]> = [];
+      this.on = (event, handler) => { handlers.push([event, handler]); };
+      connection.say = (event, value) => handlers.forEach(([name, handler]) => { if (name === event) handler(value); });
+    }
+    off() {}
+    disconnect() {}
+    destroy() {}
+  },
+}));
 
 const store = getDefaultStore();
 const QUESTION = 'Two versions of this workflow';
@@ -160,6 +178,36 @@ describe('a question about a room', () => {
       expect(active()).toBe('share');
       sync.stop();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('goes when the room refuses the person while it is open, and the Share dialog is back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = { id: 'u_1', name: 'Grace', color: '#123456' };
+    setAuthSession({ token: 'token', user });
+    const docs = new RoomDocs();
+    docs.setOwner(user.id);
+    const doc = arrived(roomOf(workflow('wf', 'W', [])));
+    const sync = new RoomSync(doc, 'wf', roomHost({ current: workflow('wf', 'W', [node('a')]) }, { countOthers: () => 1, ask: askRoomQuestion }));
+    docs.entry('wf', () => doc).sync = sync;
+    const { result, unmount } = renderHook(() => useCollab('wf', user, docs));
+    try {
+      await waitFor(() => expect(result.current.room).not.toBeNull());
+      act(() => openModal('share'));
+      sync.start(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+      expect(getDialogSnapshot().map(dialog => dialog.title)).toEqual([QUESTION]);
+      expect(active()).toBeNull();
+
+      act(() => connection.say('connection-close', { code: 4403, reason: 'Your access was changed' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(result.current.error).toBe('Your access was changed');
+      expect(getDialogSnapshot()).toEqual([]);
+      expect(active()).toBe('share');
+    } finally {
+      unmount();
+      localStorage.clear();
       vi.useRealTimers();
     }
   });

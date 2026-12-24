@@ -21,6 +21,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.routes import served_paths
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Counts every FastAPI app, RunQueue and recovery pass a script causes, and
@@ -141,7 +143,8 @@ def test_editor_mode_never_loads_the_collaboration_stack(tmp_path: Path) -> None
         heavy = sorted(name for name in ("sqlalchemy", "pycrdt", "casbin", "fastapi_users")
                        if name in sys.modules)
         collab = sorted(name for name in sys.modules if name.startswith("bionodulo.collab"))
-        paths = sorted({getattr(route, "path", "") for route in app.routes})
+        from tests.support.routes import served_paths
+        paths = sorted(served_paths(app))
         print(json.dumps({"counts": counts, "heavy": heavy, "collab": collab, "paths": paths}))
         """,
         tmp_path,
@@ -152,6 +155,7 @@ def test_editor_mode_never_loads_the_collaboration_stack(tmp_path: Path) -> None
     assert result["counts"] == {"apps": 1, "queues": 0, "recoveries": 0}
     assert result["heavy"] == []
     assert result["collab"] == []
+    assert "/api/health" in result["paths"]
     assert not [path for path in result["paths"] if path.startswith(("/ws", "/api/collab", "/api/auth"))]
 
 
@@ -161,7 +165,7 @@ def test_local_mode_still_serves_collaboration_and_the_event_socket(
     import server
 
     monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
-    paths = {getattr(route, "path", "") for route in server.create_app().routes}
+    paths = served_paths(server.create_app())
 
     assert {"/ws", "/api/auth/token", "/ws/collab/{workflow_id}"} <= paths
     assert any(path.startswith("/api/collab") for path in paths)
