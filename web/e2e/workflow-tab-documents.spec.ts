@@ -74,7 +74,7 @@ test('closing a tab whose edits are stored never asks', async ({ page }) => {
 
 test('a cloud workflow that was changed elsewhere can be saved as a copy, and nothing is lost', async ({ editorHost, page }) => {
   const account = {
-    editorMode: true, cloudMode: false,
+    editorMode: true,
     user: { id: 'u-docs', name: 'Docs', email: 'docs@example.test' },
     team: { id: 'team-docs', name: 'Docs team' },
     accountUrl: null, clerkPublishableKey: null,

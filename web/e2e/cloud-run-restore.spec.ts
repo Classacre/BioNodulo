@@ -8,7 +8,7 @@ async function waitForEditor(page: Page) {
 
 // UI/API contracts only: every request is intercepted, so no compute is started.
 const config = {
-  editorMode: true, cloudMode: false,
+  editorMode: true,
   user: { id: 'u-audit', name: 'Audit', email: 'audit@example.test' },
   team: { id: 'team-audit', name: 'Audit team' },
   accountUrl: null, clerkPublishableKey: null,
