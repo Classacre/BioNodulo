@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import shutil
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -133,8 +136,8 @@ def test_maxquant_rewrites_version_matched_mqpar_and_native_outputs(tmp_path: Pa
     assert file_paths is not None
     assert experiments is not None
     assert [item.text for item in file_paths] == [
-        str((outputs[0].parent / "inputs" / raw1.name).absolute()),
-        str((outputs[0].parent / "inputs" / raw2.name).absolute()),
+        str((outputs[0].parent / raw1.name).absolute()),
+        str((outputs[0].parent / raw2.name).absolute()),
     ]
     assert [item.text for item in experiments] == ["run1", "run2"]
     assert root.findtext("fastaFiles/FastaFileInfo/fastaFilePath") == str(
@@ -184,6 +187,7 @@ def test_msfragger_prepares_complete_template_and_native_outputs(tmp_path: Path)
     assert "output_format = pepxml_pin" in params
     assert MSFraggerNode.render_command(inputs) == [
         "msfragger",
+        "-Xmx8g",
         "--key",
         "test-key",
         str(outputs[2]),
@@ -330,7 +334,7 @@ def test_comet_rejects_wrong_parameter_header(tmp_path: Path) -> None:
         "params_template": _comet_template(tmp_path / "params", "# comet_version 2026.01 rev. 1"),
     }
     outputs = CometNode.PLAN_OUTPUTS(inputs, tmp_path / "out")
-    with pytest.raises(ValueError, match="2024.01 rev. 1"):
+    with pytest.raises(ValueError, match="must start with '# comet_version 2024.01'"):
         CometNode.PREPARE_EXECUTION(inputs, outputs)
 
 
@@ -454,3 +458,160 @@ def test_openms_and_diann_reject_invalid_source_values(
     message: str,
 ) -> None:
     assert message in str(node.VALIDATE_INPUTS(inputs))
+
+
+def _links_as_copies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stage by copying: an ordinary Windows account may not make symbolic links."""
+
+    def copy(link: Path, target: Path, target_is_directory: bool = False) -> None:
+        if target_is_directory:
+            shutil.copytree(target, link)
+        else:
+            shutil.copyfile(target, link)
+
+    monkeypatch.setattr(Path, "symlink_to", copy)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["# comet_version 2024.01 rev. 1 (b236210)", "# comet_version 2024.01 rev. 0", "# comet_version 2024.01"],
+)
+def test_comet_takes_every_header_that_comet_takes(tmp_path: Path, header: str) -> None:
+    inputs = {
+        "spectra_file": _write(tmp_path / "sample.mzML"),
+        "fasta_db": _write(tmp_path / "db.fasta"),
+        "params_template": _comet_template(tmp_path / "template.params", header),
+    }
+    outputs = CometNode.PLAN_OUTPUTS(inputs, tmp_path / "out")
+    CometNode.PREPARE_EXECUTION(inputs, outputs)
+
+    assert outputs[2].read_text(encoding="utf-8").startswith(header)
+
+
+def test_comet_reads_thermo_raw_only_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    inputs = {"spectra_file": "sample.RAW", "fasta_db": "db.fasta", "params_template": "comet.params"}
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert "convert it to mzML" in str(CometNode.VALIDATE_INPUTS(inputs))
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert CometNode.VALIDATE_INPUTS(inputs) is True
+
+
+def test_maxquant_stages_raw_files_beside_mqpar_where_it_writes_combined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _links_as_copies(monkeypatch)
+    template = _maxquant_template(tmp_path / "template.xml")
+    template.write_text(
+        template.read_text(encoding="utf-8").replace(
+            "<numThreads>", "<fixedCombinedFolder>D:\\old\\combined</fixedCombinedFolder><numThreads>"
+        ),
+        encoding="utf-8",
+    )
+    inputs = {
+        "raw_files": [_write(tmp_path / "run.raw")],
+        "fasta_db": _write(tmp_path / "db.fasta"),
+        "mqpar_template": template,
+    }
+    outputs = MaxQuantNode.PLAN_OUTPUTS(inputs, tmp_path / "out")
+    MaxQuantNode.PREPARE_EXECUTION(inputs, outputs)
+
+    root = ET.parse(outputs[2]).getroot()
+    staged = Path(str(root.findtext("filePaths/string")))
+    assert staged.is_file()
+    assert staged.parent == outputs[2].parent.absolute() == outputs[0].parent.absolute()
+    assert not root.findtext("fixedCombinedFolder")
+
+
+def test_msfragger_stages_a_bruker_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _links_as_copies(monkeypatch)
+    bruker = tmp_path / "sample.d"
+    bruker.mkdir()
+    _write(bruker / "analysis.tdf")
+    inputs = {
+        "spectra_file": bruker,
+        "fasta_db": _write(tmp_path / "db.fasta"),
+        "params_template": _msfragger_template(tmp_path / "closed.params"),
+        "license_key": "test-key",
+    }
+    outputs = MSFraggerNode.PLAN_OUTPUTS(inputs, tmp_path / "out")
+    MSFraggerNode.PREPARE_EXECUTION(inputs, outputs)
+
+    staged = outputs[0].parent / "sample.d"
+    assert (staged / "analysis.tdf").is_file()
+    assert MSFraggerNode.render_command(inputs)[-1] == str(staged)
+    assert [path.name for path in outputs[:2]] == ["sample.pepXML", "sample.pin"]
+
+
+def _bioconda_prefix(prefix: Path) -> Path:
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "share" / "msfragger-4.2-0").mkdir(parents=True)
+    return prefix
+
+
+async def _fragpipe_command(tmp_path: Path, workflow_text: str = "# Workflow\n", **context: object) -> list[str]:
+    commands: list[list[str]] = []
+
+    async def run_command(command: list[str], **_kwargs: object) -> dict[str, object]:
+        commands.append(command)
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    await FragPipeWorkflowNode().run(
+        context=SimpleNamespace(node_dir=tmp_path / "run", run_command=run_command, **context),
+        raw_files=[_write(tmp_path / "run.mzML")],
+        manifest_file=_write(tmp_path / "manifest.tsv", "run.mzML\tE1\t1\tDDA\n"),
+        workflow_file=_write(tmp_path / "basic.workflow", workflow_text),
+        fasta_db=_write(tmp_path / "db.fasta"),
+        msfragger_key="key",
+        ionquant_key="key",
+    )
+    return commands[0]
+
+
+def _tools_folder(command: list[str]) -> Path | None:
+    return Path(command[command.index("--config-tools-folder") + 1]) if "--config-tools-folder" in command else None
+
+
+@pytest.mark.asyncio
+async def test_fragpipe_is_told_where_the_packages_of_the_run_environment_lie(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _links_as_copies(monkeypatch)
+    prefix = _bioconda_prefix(tmp_path / "env" / ".pixi" / "envs" / "default")
+
+    command = await _fragpipe_command(
+        tmp_path,
+        env_prefix=["pixi", "run", "--"],
+        workflow_env=SimpleNamespace(manifest_path=tmp_path / "env" / "pixi.toml"),
+    )
+
+    assert _tools_folder(command) == prefix / "share"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_packages", [True, False])
+async def test_fragpipe_from_the_system_path_gets_its_own_share_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_packages: bool
+) -> None:
+    _links_as_copies(monkeypatch)
+    prefix = _bioconda_prefix(tmp_path / "conda") if has_packages else tmp_path / "fragpipe-release"
+    monkeypatch.setattr(shutil, "which", lambda _name: str(prefix / "bin" / "fragpipe"))
+
+    command = await _fragpipe_command(tmp_path)
+
+    assert _tools_folder(command) == (prefix / "share" if has_packages else None)
+
+
+@pytest.mark.asyncio
+async def test_fragpipe_leaves_the_tools_folder_of_the_workflow_file_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _links_as_copies(monkeypatch)
+    prefix = _bioconda_prefix(tmp_path / "conda")
+    monkeypatch.setattr(shutil, "which", lambda _name: str(prefix / "bin" / "fragpipe"))
+    own = tmp_path / "tools"
+    own.mkdir()
+
+    command = await _fragpipe_command(tmp_path, f"fragpipe-config.tools-folder={own.as_posix()}\n")
+
+    assert _tools_folder(command) is None
