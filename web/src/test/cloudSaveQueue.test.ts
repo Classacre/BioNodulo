@@ -200,6 +200,66 @@ describe('CloudSaveQueue', () => {
     expect(website.saveCloudWorkflow.mock.calls[0][1]).toEqual({ ...CONTEXT, expectedUpdatedAt: REV_2 });
   });
 
+  describe('a row that holds links its tab leaves out', () => {
+    const opened = workflow('a');
+
+    async function writesOnce({ queue }: ReturnType<typeof setup>, revision: string) {
+      queue.sync([opened], true);
+      await settle(5000);
+      expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
+      expect(queue.getStates()).toEqual({});
+
+      await queue.saveNow(opened);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledExactlyOnceWith(opened, { ...CONTEXT, expectedUpdatedAt: revision });
+      expect(queue.getStates()).toEqual({});
+      await queue.saveNow(opened);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledTimes(1);
+    }
+
+    it('is written by the first save or run although nothing was edited, and not by opening it', async () => {
+      const editor = setup();
+      editor.queue.trackServerRow(opened, REV_1, true);
+      await writesOnce(editor, REV_1);
+    });
+
+    it('is written likewise after the tab took a newer revision of it', async () => {
+      const editor = setup();
+      editor.queue.trackServerRow(workflow('a', 'older'), REV_1);
+      editor.queue.adopt(opened, REV_2, true);
+      website.saveCloudWorkflow.mockResolvedValue({ updatedAt: REV_3 });
+      await writesOnce(editor, REV_2);
+    });
+
+    it('is written likewise after the account was left and came back', async () => {
+      const first = setup();
+      first.queue.trackServerRow(opened, REV_1, true);
+      const next = setup();
+      next.queue.restore(first.queue.park(), [opened]);
+      await writesOnce(next, REV_1);
+    });
+
+    it('is tried again after a write that failed', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(opened, REV_1, true);
+      website.saveCloudWorkflow.mockRejectedValueOnce(new Error('offline'));
+      await expect(queue.saveNow(opened)).rejects.toThrow('offline');
+      expect(queue.getStates().a).toEqual({ key: workflowSaveKey(opened), phase: 'error' });
+      await queue.saveNow(opened);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledTimes(2);
+      expect(queue.getStates()).toEqual({});
+    });
+
+    it('is not written again once the tab has read the row without such links', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(opened, REV_1, true);
+      queue.adopt(opened, REV_2);
+      await queue.saveNow(opened);
+      queue.trackServerRow(opened, REV_2);
+      await queue.saveNow(opened);
+      expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
+    });
+  });
+
   describe('in conflict, and then bound to a room that holds the save it met', () => {
     const loaded = workflow('a');
     const session = row({ ...loaded, name: 'saved by the session' }, REV_2);
@@ -231,6 +291,28 @@ describe('CloudSaveQueue', () => {
       await settle(1200);
       expect(website.saveCloudWorkflow).toHaveBeenCalledExactlyOnceWith(both, { ...CONTEXT, expectedUpdatedAt: REV_2 });
       expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(both), updatedAt: REV_3, conflict: false });
+    });
+
+    it('sends what it holds when the row has links the tab leaves out, though that is all that differs', async () => {
+      const { queue, documents } = await refused();
+      const link = { id: 'one', from: { node: 'n', output: 'out' } };
+      website.getCloudWorkflow.mockResolvedValueOnce(row({ ...session, edges: [link] } as unknown as Workflow, REV_2));
+      await queue.settleWithRoom('a', REV_2);
+      const bound = normalizeWorkflow(session);
+      expect(documents.savedKey('a')).not.toBe(workflowSaveKey(bound));
+
+      queue.sync([bound], true);
+      await settle(1200);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledExactlyOnceWith(bound, { ...CONTEXT, expectedUpdatedAt: REV_2 });
+    });
+
+    it('stays in conflict when the room names a save later than the row, which no true mark can', async () => {
+      const { queue, documents } = await refused();
+      await queue.settleWithRoom('a', REV_3);
+      queue.sync([both], true);
+      await settle(5000);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
     });
 
     it('meets a save from outside that comes between the reading and the sending as a conflict, when it is alone in its room', async () => {

@@ -78,7 +78,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     # The event stream (run logs, install progress) is core single-user
     # functionality. Only require a JWT when collaboration mode is on; in local
     # mode the whole app is unauthenticated by design, so a tokenless connection
-    # is accepted. Matches _require_execute_permission's collab gating.
+    # is accepted. Matches deps.require_execute_permission's collab gating.
     collab_enabled = False
     try:
         settings_manager = getattr(websocket.app.state, "settings_manager", None)

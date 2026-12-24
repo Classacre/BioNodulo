@@ -282,6 +282,18 @@ async def test_the_dry_run_shows_the_threads_the_run_uses(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "threads"), [("samples.txt", 2), ("permissions.json", 8)])
+async def test_the_dry_run_does_not_count_the_lines_of_one_of_the_app_s_own_files(
+    tmp_path: Path, name: str, threads: int
+) -> None:
+    """The run refuses the step, so the preview does not read the file either and counts one pass."""
+    listed = tmp_path / name
+    listed.write_text("a\nb\nc\nd\n", encoding="utf-8")
+
+    assert await _planned_threads(tmp_path, _fan(str(listed))) == {"tool": threads}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("typed", [None, "a", ["a"]], ids=["nothing", "a text", "a list"])
 async def test_the_dry_run_counts_on_all_passes_when_the_items_are_not_known_yet(tmp_path: Path, typed: Any) -> None:
     # What the node still holds itself is not what the link will bring.

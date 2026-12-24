@@ -1,7 +1,8 @@
 import type { Workflow } from '../../types';
 import { workflowDefinition } from '../../api/website';
 import i18n from '../../i18n';
-import { usableEdges, withEdgeIds } from '../../utils/workflowEdges';
+import { logError } from '../../state/logging';
+import { usableEdges, withEdgeIds, withReadableLinks } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
 import { framesFromLegacyGroups } from './legacyGroups';
 import { placeNodes } from './placeNodes';
@@ -32,6 +33,19 @@ export function normalizeWorkflow(wf: Workflow): OpenWorkflow {
   const unchanged = id === wf.id && nodes === wf.nodes && edges === wf.edges && parameters === wf.parameters;
   const shaped = framesFromLegacyGroups(unchanged ? wf as OpenWorkflow : { ...wf, id, nodes, edges, parameters });
   return normalizeWorkflowPortAliases<OpenWorkflow>(shaped);
+}
+
+/** A workflow that comes from outside as its tab holds it, and how many links were left out of it. */
+export function openedFromOutside(received: Workflow): { workflow: OpenWorkflow; dropped: number } {
+  const { workflow, dropped } = withReadableLinks(received);
+  return { workflow: normalizeWorkflow(workflow), dropped };
+}
+
+/** Says how many links were left out of a workflow that just opened, if any were. */
+export function noteDroppedLinks(id: string, name: string, dropped: number): void {
+  if (dropped === 0) return;
+  import('./droppedLinks').then(unit => unit.tellOfDroppedLinks(id, name, dropped))
+    .catch((error: unknown) => logError('workflow.droppedLinks', error));
 }
 
 export function emptyWorkflow(): OpenWorkflow {
