@@ -34,7 +34,7 @@ class CactusExportNode(PangenomicsCommandContract):
     RETURN_TYPES = ("MAF", "VG", "TAR")
     RETURN_NAMES = ("out_maf", "out_vg", "out_ah")
     REQUIRED_EXECUTABLES = ["hal2maf", "hal2vg", "hal2assemblyHub.py", "tar"]
-    REQUIRED_CONDA_PACKAGES = ["cactus", "tar"]
+    REQUIRED_CONDA_PACKAGES = ["cactus", "hal2vg", "tar"]
     DOCUMENTATION_URL = "https://github.com/ComparativeGenomicsToolkit/cactus#using-the-output"
     CITATION_DOIS = ["10.1038/s41586-020-2871-y"]
     CITATION_URLS = ["https://doi.org/10.1038/s41586-020-2871-y"]

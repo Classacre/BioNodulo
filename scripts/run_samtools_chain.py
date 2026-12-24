@@ -18,7 +18,7 @@ output fails the run. This harness surfaces the mismatch as data instead of
 letting a successful exit code imply success.
 
 Usage:
-    python scripts/run_samtools_chain.py \
+    python -m scripts.run_samtools_chain \
         --image quay.io/biocontainers/samtools:1.23.1--ha83d96e_0 \
         --digest sha256:23cda3... \
         --fixture tests/nodes/samtools/fixtures/mini_unsorted.sam \
@@ -27,44 +27,20 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+from bionodulo.nodes.registry import NodeRegistry
+from scripts._receipt_common import WORKDIR, docker_run, sha256_file, to_posix, utc_now
 
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-
-WORKDIR = "/work"
 OUT = f"{WORKDIR}/out"
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def snapshot(root: Path) -> dict[str, str]:
     return {str(p.relative_to(root)).replace("\\", "/"): sha256_file(p)
             for p in root.rglob("*") if p.is_file()}
-
-
-def to_posix(argument: str) -> tuple[str, bool]:
-    if "\\" in argument and "work" in argument:
-        return argument.replace("\\", "/"), True
-    return argument, False
 
 
 def _to_host(value: object, work: Path) -> object:
@@ -122,18 +98,14 @@ def run_step(registry, node_id: str, inputs: dict, work: Path, image: str, diges
     argv: list[str] = []
     rewrites = []
     for argument in argv_raw:
-        converted, changed = to_posix(argument)
-        if changed:
+        converted = to_posix(argument)
+        if converted != argument:
             rewrites.append({"rendered_on_host": argument, "used_in_container": converted})
         argv.append(converted)
 
-    started = now()
-    result = subprocess.run([
-        "docker", "run", "--rm", "--network", "none", "--cpus", "1", "--memory", "2048m",
-        "-v", f"{str(work.resolve()).replace(chr(92), '/')}:/work", "-w", WORKDIR,
-        "--entrypoint", "sh", f"{image}@{digest}", "-c", 'exec "$@"', "sh", *argv,
-    ], capture_output=True, text=True, timeout=900, check=False)
-    completed = now()
+    started = utc_now()
+    result = docker_run(work, image, digest, argv, timeout=900)
+    completed = utc_now()
 
     # Mirror the executor's stdout capture: a node declaring STDOUT_OUTPUT_INDEX
     # writes its report to that planned output instead of to a file itself, so the
@@ -238,7 +210,7 @@ def main() -> None:
         "tool_version": version.stdout.strip(),
         "network": "none",
         "fixture": {"name": args.fixture.name, "sha256": sha256_file(args.fixture)},
-        "generated_at_utc": now(),
+        "generated_at_utc": utc_now(),
         "steps": results,
         "summary": {
             "steps": len(results),

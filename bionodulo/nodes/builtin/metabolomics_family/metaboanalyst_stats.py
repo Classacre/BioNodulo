@@ -56,6 +56,11 @@ class MetaboAnalystStatsNode(MetabolomicsCommandNode):
     REQUIRED_CONDA_PACKAGES = ["r-base", "r-jsonlite", "r-readr"]
     REQUIRED_R_PACKAGES = ["MetaboAnalystR", "jsonlite", "readr"]
     CONDA_PACKAGE_CONSTRAINTS = {"r-base": "4.5.*", "r-jsonlite": "2.0.0", "r-readr": "2.2.0"}
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = (
+        "No conda channel has the R package MetaboAnalystR, so the app cannot install it. The step "
+        "works only on a computer where MetaboAnalystR was installed by hand."
+    )
     VERSION = "4.2.0"
     GIT_URL = "https://github.com/xia-lab/MetaboAnalystR.git"
     GIT_COMMIT = "89dd939c7a5c6bb1b87a241c332e89a378048cd3"

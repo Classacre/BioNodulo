@@ -1,12 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { TFunction } from 'i18next';
+import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { collabRoom, type CollabRoomSync } from '../../state/collabSession';
+import { collabRoom, collabRoomIdAtom, type CollabRoomSync } from '../../state/collabSession';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../../state/notifications';
 import { getRecentWorkflows } from '../../state/recentWorkflows';
 import type { TemplateInfo, Workflow } from '../../types';
 import { LOCAL_BROWSER_STORAGE_SCOPE } from '../../utils/browserStorageScope';
 import { buildShareUrl } from '../../utils/workflowShare';
+import { foreignContent } from '../runs/foreignContent';
 import { workflowDocuments } from '../workflow/documents';
 import { getDialogSnapshot, resolveDialog } from '../../state/dialogs';
 import { setLanguage } from '../../i18n';
@@ -246,6 +248,46 @@ describe('for somebody who may only view the session', () => {
     expect(props.setWorkflow).not.toHaveBeenCalled();
     expect(replaceWorkflow).not.toHaveBeenCalled();
     await waitFor(() => expect(titles()).toEqual(['Opened in a tab of its own']));
+  });
+
+  it.each([
+    ['of a known start', { name: 'tab', nodes: [], edges: [] }],
+    ['of no known start', undefined],
+  ])('the assistant\'s proposal %s opens in a tab of its own, marked as made by somebody else', async (_what, madeFrom) => {
+    const mark = vi.spyOn(foreignContent, 'mark');
+    const replaceWorkflow = room();
+    const props = inSession();
+    const { result } = renderHook(() => useTemplateActions(props));
+    await act(async () => { expect(await result.current.applyWorkflow(templateWorkflow(), madeFrom)).toBe(true); });
+    expect(getDialogSnapshot()).toEqual([]);
+    // With the parameters the shared workflow has: the proposal does not repeat them.
+    expect(props.addWorkflow).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'QC', parameters: [{ name: 'p', type: 'string' }] }), { distinctName: true },
+    );
+    expect(mark).toHaveBeenCalledExactlyOnceWith('new-tab');
+    expect(props.canvasRef.current!.frameWorkflow).toHaveBeenCalledExactlyOnceWith('new-tab');
+    expect(props.setWorkflow).not.toHaveBeenCalled();
+    expect(replaceWorkflow).not.toHaveBeenCalled();
+    await waitFor(() => expect(titles()).toEqual(['Opened in a tab of its own']));
+  });
+
+  it('the assistant\'s proposal opens in a tab of its own also when the person is made a viewer while the question is open', async () => {
+    getDefaultStore().set(collabRoomIdAtom, 'tab');
+    try {
+      const replaceWorkflow = room({ viewer: false, writes: true });
+      const props = inSession();
+      const { result } = renderHook(() => useTemplateActions(props));
+      let applying!: Promise<boolean>;
+      act(() => { applying = result.current.applyWorkflow(templateWorkflow()); });
+      await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
+      room();
+      await act(async () => { resolveDialog(getDialogSnapshot()[0].id, 'replace'); expect(await applying).toBe(true); });
+      expect(props.addWorkflow).toHaveBeenCalledOnce();
+      expect(props.setWorkflow).not.toHaveBeenCalled();
+      expect(replaceWorkflow).not.toHaveBeenCalled();
+    } finally {
+      getDefaultStore().set(collabRoomIdAtom, null);
+    }
   });
 
   it('an editor\'s import and template go into the shared tab as before', async () => {

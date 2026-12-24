@@ -122,6 +122,7 @@ def test_committed_samtools_manifests_use_explicit_exact_constraint() -> None:
         "a3e1f5870a14637e",
         "a6d14540abf27c14",
         "a8aef18369bd202f",
+        "db446556e9c86920",
         "e7d71a57eedc92e4",
     }
     actual_environment_ids = set()

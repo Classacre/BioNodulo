@@ -5,6 +5,7 @@ import { digest } from '../features/workflow/cloudSaveQueue';
 import { stableJson } from '../features/workflow/openWorkflow';
 import { framesFromLegacyGroups, listsLegacyGroups } from '../features/workflow/legacyGroups';
 import { placeNodes } from '../features/workflow/placeNodes';
+import { hasPlace, inLinkOrder, linksPerInput } from '../utils/inputLinks';
 import i18n from '../i18n';
 
 /**
@@ -88,8 +89,8 @@ function serializeEdge(edge: WorkflowEdge): Record<string, unknown> {
  * The Yjs map key for an edge. Templates and imports can carry id-less edges;
  * skipping them silently deleted the edge from every collab peer's canvas
  * (the official Biopython template lost its four preview links this way).
- * Fall back to a deterministic endpoint key — an input accepts a single
- * incoming edge, so `from->to` is unique and stable across repeated syncs.
+ * Fall back to a deterministic endpoint key — a source is linked to an input
+ * once, so `from->to` is unique and stable across repeated syncs.
  */
 function edgeKey(edge: WorkflowEdge): string {
   if (validId(edge?.id)) return edge.id;
@@ -168,23 +169,36 @@ function legacyGroupsOf(doc: Y.Doc): unknown[] {
   return Array.from(doc.getMap(LEGACY_GROUPS_MAP).values());
 }
 
+/**
+ * The links of a room, those into one input in the order every tab shows them.
+ * A room hands its entries out in an order that differs from one participant
+ * to the next, so their places decide. Links written before links had a place
+ * were there first: they stand before the ones with a place, in the order the
+ * room hands them out.
+ */
+function linksOf(doc: Y.Doc): WorkflowEdge[] {
+  const links: WorkflowEdge[] = [];
+  doc.getMap('edges').forEach((value) => {
+    try {
+      links.push(deserializeEdge(value));
+    } catch { /* skip invalid */ }
+  });
+  for (const indexes of linksPerInput(links)) {
+    const into = indexes.map(index => links[index]);
+    [...into.filter(link => !hasPlace(link)), ...into.filter(hasPlace)].forEach((link, position) => { links[indexes[position]] = link; });
+  }
+  return inLinkOrder(links);
+}
+
 /** What the room holds, its groups of an older editor as frames. */
 export function docToWorkflow(doc: Y.Doc): Workflow {
   const meta = doc.getMap('meta');
   const yNodes = doc.getMap('nodes');
-  const yEdges = doc.getMap('edges');
 
   const nodes: WorkflowNode[] = [];
   yNodes.forEach((value) => {
     try {
       nodes.push(deserializeNode(value));
-    } catch { /* skip invalid */ }
-  });
-
-  const edges: WorkflowEdge[] = [];
-  yEdges.forEach((value) => {
-    try {
-      edges.push(deserializeEdge(value));
     } catch { /* skip invalid */ }
   });
 
@@ -203,7 +217,7 @@ export function docToWorkflow(doc: Y.Doc): Workflow {
     name: String(meta.get('name') || fallbackWorkflowName()),
     description: '',
     nodes,
-    edges,
+    edges: linksOf(doc),
     ...(groups.length ? { groups } : {}),
     outputs: {},
     parameters: deserializeParameters(meta.get('parameters')),
@@ -260,7 +274,23 @@ export function comparedEntry(kind: EntryMap, stored: unknown): string | null {
 
 export type StoredEntries = Array<[key: string, stored: unknown]>;
 
-function contentId(name: string, stored: Record<EntryMap, StoredEntries>, parameters: unknown): string {
+/**
+ * Links as they are compared: by the order they stand in, not by the numbers
+ * that keep it. The numbers of a tab and its room can differ where a link was
+ * stored without one, and a link alone in its input has no order to compare.
+ */
+function comparedLinks(stored: StoredEntries): StoredEntries {
+  const ranks = new Map<number, number>();
+  for (const indexes of linksPerInput(stored.map(([, value]) => value as WorkflowEdge))) {
+    indexes.forEach((index, rank) => ranks.set(index, rank));
+  }
+  return stored.map(([key, value], index) => (
+    [key, value && typeof value === 'object' ? { ...value, order: ranks.get(index) } : value]
+  ));
+}
+
+function contentId(name: string, entries: Record<EntryMap, StoredEntries>, parameters: unknown): string {
+  const stored = { ...entries, edges: comparedLinks(entries.edges) };
   const compared = (kind: EntryMap) => stored[kind]
     .map(([key, value]) => [key, comparedEntry(kind, value)] as const)
     .filter(([, text]) => text !== null)
@@ -274,8 +304,9 @@ function contentId(name: string, stored: Record<EntryMap, StoredEntries>, parame
 /**
  * A workflow's entries in the form a room stores them, by the key it stores
  * them under. Groups an older editor listed are stored as the frames they are,
- * and a node without a place at the one it has in the tab: a restored version
- * or an assistant's result comes here without passing through a tab.
+ * and a node without a place at the one it has in the tab, and the links into
+ * one input with their order: a restored version or an assistant's result comes
+ * here without passing through a tab.
  */
 export function storedEntries(content: Pick<Workflow, 'nodes' | 'edges' | 'comments'>): Record<EntryMap, StoredEntries> {
   const workflow = Array.isArray(content.nodes) ? framesFromLegacyGroups(placeNodes(content).workflow) : content;
@@ -284,7 +315,7 @@ export function storedEntries(content: Pick<Workflow, 'nodes' | 'edges' | 'comme
     // An undefined or empty key throws deep inside the Yjs encoder.
     if (validId(node?.id)) stored.nodes.push([node.id, serializeNode(node)]);
   }
-  for (const edge of workflow.edges ?? []) {
+  for (const edge of inLinkOrder(workflow.edges ?? [])) {
     const key = edgeKey(edge);
     // An edge without an id is stored under its endpoints, with that key as
     // its id: the canvas deletes, reconnects and keys edges by id.
@@ -300,7 +331,8 @@ export function storedEntries(content: Pick<Workflow, 'nodes' | 'edges' | 'comme
  * The entries a room holds, in the same form: the groups of an older editor
  * among the nodes, as frames, at every level. A tab converts the list a
  * subgraph of an older editor still holds (an empty one too), so the room is
- * read through the same conversion wherever any level lists groups.
+ * read through the same conversion wherever any level lists groups. Several
+ * links into one input come in the order a tab gives them.
  */
 export function docEntries(doc: Y.Doc): Record<EntryMap, StoredEntries> {
   const entries = (name: EntryMap) => Array.from(doc.getMap(name).entries()) as StoredEntries;
@@ -308,7 +340,10 @@ export function docEntries(doc: Y.Doc): Record<EntryMap, StoredEntries> {
   const legacy = doc.getMap(LEGACY_GROUPS_MAP).size > 0
     || listsLegacyGroups({ nodes: raw.map(([, stored]) => stored as WorkflowNode) });
   const nodes = legacy ? storedEntries(docToWorkflow(doc)).nodes : raw;
-  return { nodes, edges: entries('edges'), comments: entries('comments') };
+  const links = entries('edges');
+  const several = linksPerInput(links.map(([, stored]) => stored as WorkflowEdge)).length > 0;
+  const edges = several ? storedEntries({ nodes: [], edges: linksOf(doc) }).edges : links;
+  return { nodes, edges, comments: entries('comments') };
 }
 
 /**

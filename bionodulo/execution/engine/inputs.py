@@ -525,31 +525,39 @@ def resolve_inputs(
     for edge in edge_map.get(node_id, []):
         edge_count[edge_target_port(edge)] = edge_count.get(edge_target_port(edge), 0) + 1
     collected_list: dict[str, list[Any]] = {}
+    linked: set[str] = set()
     for edge in edge_map.get(node_id, []):
         tgt_port = edge_target_port(edge)
         value = edge_value(edge, node_outputs)
         if value is NO_VALUE:
             continue
+        linked.add(tgt_port)
         if tgt_port in list_ports and edge_count.get(tgt_port, 0) > 1:
-            bucket = collected_list.setdefault(tgt_port, [])
-            if isinstance(value, (list, tuple)):
-                bucket.extend(value)
-            else:
-                bucket.append(value)
+            collected_list.setdefault(tgt_port, []).append(value)
         else:
             inputs[tgt_port] = value
 
     for port, values in collected_list.items():
-        inputs[port] = values
+        inputs[port] = gathered(values)
 
-    # Explicit per-node overrides win over everything resolved above
-    # (used to map a subgraph's parent inputs onto its inner nodes).
-    if input_overrides:
-        node_overrides = input_overrides.get(node_id)
-        if node_overrides:
-            inputs.update(node_overrides)
+    # What the subgraph around this node hands in through its ports wins over
+    # everything resolved above, except where the input gathers: there the
+    # ports' values come first and those of the links inside after them.
+    for port, value in ((input_overrides or {}).get(node_id) or {}).items():
+        inputs[port] = gathered([value, inputs[port]]) if port in list_ports and port in linked else value
 
     return inputs
+
+
+def gathered(values: list[Any]) -> list[Any]:
+    """The values of several connections into one gathering input as one flat list, in their order."""
+    flat: list[Any] = []
+    for value in values:
+        if isinstance(value, (list, tuple)):
+            flat.extend(value)
+        else:
+            flat.append(value)
+    return flat
 
 
 def list_input_ports(registry: Any, node: dict[str, Any]) -> set[str]:
@@ -621,6 +629,37 @@ def with_defaults(
     params["_node_type"] = node.get("type", "unknown")
     params["_output_ports"] = list(node.get("outputs", {}).keys()) or ["default"]
     return params
+
+
+def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """*values* as a node gets them: an empty text where it takes a number is no number given.
+
+    Such an input gets its declared default when that is a number, and is
+    left out when it is optional. A required one without such a default keeps
+    the empty text, for the node's own check to refuse. Any other value, also
+    a blank or a text that is no number, stays what it is.
+
+    Called where a step's values are handed to its node, in the run and in
+    the dry run, and never before the cache key: the key of a step says what
+    the workflow holds, so no stored result is lost to this rule. Returns
+    *values* itself when nothing changes, and never changes them.
+    """
+    input_types = declared_input_types(node_class) or {}
+    given = values
+    for section in ("required", "optional"):
+        for name, declaration in (input_types.get(section) or {}).items():
+            value = given.get(name)
+            if _type_token(declaration) not in ("INT", "FLOAT") or not isinstance(value, str) or value:
+                continue
+            if given is values:
+                given = dict(values)
+            options = declaration[1] if isinstance(declaration, (list, tuple)) and len(declaration) > 1 else None
+            default = options.get("default") if isinstance(options, dict) else None
+            if isinstance(default, (int, float)) and not isinstance(default, bool):
+                given[name] = default
+            elif section == "optional":
+                del given[name]
+    return given
 
 
 def resolve_workflow_parameters(raw_parameters: Any, runtime_values: Any) -> dict[str, Any]:

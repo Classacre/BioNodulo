@@ -222,6 +222,21 @@ def continues_on_fail(node: dict[str, Any]) -> bool:
     )
 
 
+# What a step set to continue on failure hands on instead of its results.
+ERROR_OUTPUTS = ("error", "error_message", "error_type", "traceback", "attempts")
+
+
+def error_output_ports(node: dict[str, Any]) -> set[str]:
+    """The ports :func:`error_outputs_for` gives *node* a value on when it fails; none when a failure stops the run.
+
+    A node that lists its own ``outputs`` hands on the ports it lists only.
+    """
+    if not continues_on_fail(node):
+        return set()
+    listed = node.get("outputs")
+    return set(ERROR_OUTPUTS) & set(listed) if isinstance(listed, dict) and listed else set(ERROR_OUTPUTS)
+
+
 def error_outputs_for(
     *,
     node: dict[str, Any],

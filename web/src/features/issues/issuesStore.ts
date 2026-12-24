@@ -97,6 +97,8 @@ export interface EngineIssue {
   issue: Issue;
   /** contentOf the node, or of the whole workflow for a problem of no one node. */
   foundIn: string;
+  /** The problem is one of several nodes, though its row names one: an edit of any node takes it away. */
+  whole?: true;
 }
 
 export const engineIssuesAtom = atom<{ workflowId: string | null; found: EngineIssue[] }>({ workflowId: null, found: [] });
@@ -115,7 +117,7 @@ export function contentOf(workflow: Workflow, nodeId?: string): string {
 function engineIssues({ workflowId, found }: { workflowId: string | null; found: EngineIssue[] }, workflow: Workflow | null, graph: Issue[]): Issue[] {
   if (!workflow || workflowId !== (workflow.id ?? null)) return [];
   return found
-    .filter(({ issue, foundIn }) => foundIn === contentOf(workflow, issue.nodeId)
+    .filter(({ issue, foundIn, whole }) => foundIn === contentOf(workflow, whole ? undefined : issue.nodeId)
       // An empty input the graph check lists too, on the node itself or inside a subgraph node.
       && !(issue.input && graph.some(other => other.path?.[0] === issue.nodeId
         || (other.nodeId === issue.nodeId && other.input === issue.input))))

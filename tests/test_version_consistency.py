@@ -1,32 +1,31 @@
 """Every declared version agrees.
 
-The version is written in nine places, in two spellings: npm's `0.1.0-alpha.7`
+The version is written in several files, in two spellings: npm's `0.1.0-alpha.7`
 and PEP 440's `0.1.0a7`. Bumping them by hand drifted three releases running --
 the desktop app shipped as alpha.7 while the editor's title bar still said
 alpha.3 and the Python package said 0.1.0a3 -- because a release touched only
 the files it needed and nothing checked the rest. A user reported the editor
 showing a version that had been superseded twice.
 
-`scripts/set_version.py` writes all nine; this fails the build if they diverge.
+`scripts/set_version.py` writes them all; this fails the build if they diverge.
 """
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "scripts"))
+from scripts import set_version
 
-import set_version  # noqa: E402
+REPO = Path(__file__).resolve().parents[1]
 
 
 def test_every_declared_version_is_identical() -> None:
     versions = set_version.read_versions()
 
-    assert len(versions) == 9, f"expected nine declarations, found {sorted(versions)}"
+    assert set(versions) == {path.as_posix() for path in set_version.TARGETS}
+    assert "mcp/pyproject.toml" in versions and "mcp/uv.lock" in versions
     distinct = set(versions.values())
     assert len(distinct) == 1, (
         "version declarations disagree — run scripts/set_version.py:\n  "
@@ -90,3 +89,24 @@ def test_the_editor_ships_the_declared_version() -> None:
     web = json.loads((REPO / "web" / "package.json").read_text())["version"]
 
     assert web == declared
+
+
+def test_writing_a_version_updates_every_target_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for target in set_version.TARGETS:
+        copy = tmp_path / target
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes((REPO / target).read_bytes().replace(b"\r\n", b"\n"))
+    monkeypatch.setattr(set_version, "REPO", tmp_path)
+
+    changed = set_version.write_version("9.8.7-rc.6")
+
+    assert sorted(changed) == sorted(path.as_posix() for path in set_version.TARGETS)
+    assert set(set_version.read_versions().values()) == {"9.8.7-rc.6"}
+    for target in set_version.TARGETS:
+        before = (REPO / target).read_text(encoding="utf-8").splitlines()
+        after = (tmp_path / target).read_text(encoding="utf-8").splitlines()
+        assert len(before) == len(after)
+        assert all(new.count("9.8.7") == 1 for old, new in zip(before, after) if old != new)
+    assert set_version.write_version("9.8.7-rc.6") == []

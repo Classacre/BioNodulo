@@ -89,8 +89,8 @@ right-click, Inspect). In the editor's console start with
     page's own buttons work: checks 1 to 5, 8 and 9 passing on this build show
     that the bundled pages kept their commands.
 18. Update. Needs a published release newer than the build under test.
-    `invoke("check_for_update")` gives `available: true` with its version
-    (once the editor shows the update notification, use that instead). Run
+    `invoke("check_for_update")` gives `available: true` with its version, and
+    the editor shows an update notification. Run
     `addEventListener("bionodulo:update-progress", (e) => console.log(e.detail))`
     and `invoke("request_update_install")`: a native dialog names the new
     version and says that workflows running on this computer are stopped;
@@ -109,18 +109,17 @@ right-click, Inspect). In the editor's console start with
     below. Once more, declining the administrator prompt: the app stays
     closed and starts in the old version by hand, as the question named the
     administrator prompt and said.
-19. Deep links. In the editor run
-    `let n = 0; addEventListener("bionodulo:deep-link", () => n++)`, then open
+19. Deep links. The editor takes a link itself, so watch what it shows. Open
     `bionodulo://open?w=check-1` from the Run dialog (Windows), `xdg-open`
-    (Linux) or `open` (macOS): the window comes forward, `n` is 1 (not 2),
-    `await invoke("take_pending_deep_link")` gives the link and a second call
-    gives `null`. Open `bionodulo://other?x=1`: `n` stays 1, the call gives
-    `null`, `shell.log` says the link was dropped. Quit, open
-    `bionodulo://open?w=check-2` with the app closed: the app starts, and in
-    the editor the call gives that link once. With the error page showing
-    (check 1) open a third link, then Retry: the editor gets it. Once the
-    editor joins rooms through this, "Open in desktop" on the website's join
-    page joins exactly once, at a cold start and while running.
+    (Linux) or `open` (macOS): the window comes forward and one message says
+    "Invalid collaboration link", because the link names no session. The same
+    with the app closed: it starts and gives the message once. The same with
+    the error page showing (check 1), then Retry: the editor opens and gives
+    the message once. Open `bionodulo://other?x=1`: nothing happens in the
+    editor and `shell.log` says the link was dropped. With a shared session
+    running on another computer, "Open in desktop" on the website's join page
+    opens the dialog that asks for a name once and joins after "Join", with the
+    app closed and with it running.
 20. Local execution page (Windows). `invoke("open_local_execution_setup")`
     shows a native dialog; "Cancel" answers `false` and the editor stays.
     "Open setup": the page "Local execution" shows the state, and the backend
@@ -244,6 +243,29 @@ WSL2.
     window, drag a node from the Nodes panel to the canvas, a file from the
     Files panel to the canvas and to a file field of a node, and a tab along
     the strip: all work.
+38. The status leaves WSL alone, on Windows. With local execution off, the
+    `BioNodulo` distribution still registered and stopped (`wsl -l -v` says
+    `Stopped`; nothing else of yours may be running in it), open Settings,
+    Execution in the editor, then "Open setup…", go back to the app and start a
+    run. After each step `wsl --list --verbose` still says `Stopped` for
+    `BioNodulo`.
+39. A WSL that does not answer, on Windows with local execution on. Make WSL
+    fail for a moment and start the app: the error page says "WSL did not
+    answer" with Retry as the main button and "Open local execution setup"
+    beside it, and once WSL answers again Retry opens the editor. One way to
+    try: as administrator disable and stop the Windows service of WSL
+    (`WSLService`), and set it back afterwards. Write down whether that way
+    worked.
+40. A report in a window of its own. Run a workflow that ends in an HTML
+    report, a MultiQC report where possible, and press "Open in window" in the
+    console: the charts draw and a link in the report opens. Print the report
+    and save a table or a picture from it: both work, or write down that they
+    do not.
+41. A shared session through the tunnel. Start a shared session in the
+    installed app, open its link on another computer in another network and
+    change a node on each side: both see both changes. Once on Windows or Linux
+    (cloudflared 2026.12.2) and once on macOS (2024.12.2), where such a
+    computer is at hand.
 
 ## First release after 0.1.1-alpha.10
 

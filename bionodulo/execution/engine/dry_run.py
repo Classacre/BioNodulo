@@ -24,7 +24,14 @@ from bionodulo.execution.engine.env_prefix import (
     resolve_workflow_env,
     result_cache_key,
 )
-from bionodulo.execution.engine.inputs import NO_VALUE, edge_value, resolve_inputs, with_defaults
+from bionodulo.execution.engine.inputs import (
+    NO_VALUE,
+    edge_value,
+    refuse_app_files,
+    resolve_inputs,
+    with_defaults,
+    without_empty_numbers,
+)
 from bionodulo.execution.engine.control_flow import (
     LOOP_RESULT_PORTS,
     PARALLEL_RESULT_PORTS,
@@ -210,6 +217,8 @@ def redact_command(command: str | list[str] | None, resolved_params: dict[str, A
         for key, value in resolved_params.items()
         if redacted_params.get(key) == REDACTED and isinstance(value, (str, int, float))
     }
+    # A shell command holds an argument with an apostrophe the way shlex.quote writes it.
+    secrets |= {raw.replace("'", "'\"'\"'") for raw in secrets}
     # Longest first, so a short secret inside a longer one cannot break the longer one's mask.
     patterns = [
         re.compile(re.escape(raw))
@@ -281,6 +290,19 @@ def _plan_entry(node_id: str, node_type: str, node_class: Any, **fields: Any) ->
         "cache": {"key": None, "hit": False, "forced": False},
         **fields,
     }
+
+
+def _planned_passes_of(
+    executor: WorkflowExecutor, node_class: Any, node_dir: Path, params: dict[str, Any], *, items_linked: bool
+) -> int:
+    """:func:`planned_passes`, without reading a file the run refuses the step: one of the app's own."""
+    try:
+        refuse_app_files(
+            executor.workspace_dir, node_class, {"items": params.get("items")}, executor.settings, node_dir
+        )
+    except Exception:  # noqa: BLE001 - the run refuses the step; a preview must not fail over it
+        return 1
+    return planned_passes(params, items_linked=items_linked)
 
 
 async def preview_run(
@@ -437,7 +459,9 @@ async def preview_run(
                     continue
             node_executables = list(getattr(node_class, "REQUIRED_EXECUTABLES", []) or []) if node_class else []
             node_requires_gpu = bool(getattr(node_class, "REQUIRES_GPU", False)) if node_class else False
-            if node_requires_gpu and explicit_dorado_cpu_mode(node, workflow.get("edges", []), nested=nested):
+            if node_requires_gpu and explicit_dorado_cpu_mode(
+                node, workflow.get("edges", []), nested=nested, node_id=node_id
+            ):
                 node_requires_gpu = False
             executables.update(str(item) for item in node_executables)
             if node_requires_gpu:
@@ -465,7 +489,7 @@ async def preview_run(
                 continue
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
             given_params = with_defaults(node, resolved_inputs, node_class, workflow_parameters)
-            resolved_params = threads_for_pass(given_params)
+            resolved_params = threads_for_pass(without_empty_numbers(node_class, given_params))
             upstream_keys: dict[str, str | None] = {}
             for edge in edge_map.get(node_id, []):
                 source = edge_source(edge)
@@ -544,7 +568,10 @@ async def preview_run(
                         edge_target_port(edge) for edge in links if edge_value(edge, node_outputs) is NO_VALUE
                     }
                     passes = await asyncio.to_thread(
-                        planned_passes,
+                        _planned_passes_of,
+                        executor,
+                        node_class,
+                        node_dir,
                         {name: value for name, value in resolved_params.items() if name not in unknown},
                         items_linked="items" in fed or any(edge_target_port(edge) == "items" for edge in links),
                     )

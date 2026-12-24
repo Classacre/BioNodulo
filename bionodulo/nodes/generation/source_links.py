@@ -11,18 +11,17 @@ import hashlib
 import http.client
 import ipaddress
 import json
-import os
 from pathlib import Path
 import re
 import socket
 import ssl
-import tempfile
 import time
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 import yaml
 
+from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.generation.acquisition import package_identity
 from bionodulo.nodes.generation.discovery import _verified_records
 from bionodulo.nodes._strict_yaml import load_strict_yaml
@@ -33,19 +32,6 @@ MAX_SOURCE_BYTES = 4 * 1024 * 1024
 
 class PrivateTargetError(ValueError):
     """A declared source resolves to a local or otherwise non-public address."""
-
-
-def _atomic(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".cwl-source-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
 def _json_bytes(value: object) -> bytes:
@@ -138,7 +124,7 @@ def inventory_typed_cwl(snapshot: Path, manifest_path: Path) -> tuple[list[dict[
     }
 
 
-def _public_address(host: str) -> str:
+def public_address(host: str) -> str:
     """Resolve once and reject a hostname with any non-public DNS answer."""
     addresses = {str(answer[4][0]) for answer in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
     if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
@@ -146,12 +132,12 @@ def _public_address(host: str) -> str:
     return sorted(addresses)[0]
 
 
-def _connect_pinned(host: str, address: str, timeout: float) -> http.client.HTTPSConnection:
+def connect_pinned(host: str, address: str, timeout: float, port: int = 443) -> http.client.HTTPSConnection:
     """Connect to the checked address while verifying TLS for the original host."""
-    connection = http.client.HTTPSConnection(host, timeout=timeout)
+    connection = http.client.HTTPSConnection(host, port, timeout=timeout)
 
     def connect() -> None:
-        plain = socket.create_connection((address, 443), timeout=timeout)
+        plain = socket.create_connection((address, port), timeout=timeout)
         try:
             connection.sock = ssl.create_default_context().wrap_socket(plain, server_hostname=host)
         except BaseException:
@@ -170,8 +156,8 @@ def _retrieve(url: str, *, timeout: float) -> tuple[bytes | None, dict[str, Any]
         return None, {"status": "unsupported_url"}
     connection: http.client.HTTPSConnection | None = None
     try:
-        address = _public_address(parsed.hostname)
-        connection = _connect_pinned(parsed.hostname, address, timeout)
+        address = public_address(parsed.hostname)
+        connection = connect_pinned(parsed.hostname, address, timeout)
         connection.request(
             "GET",
             parsed.path,
@@ -296,17 +282,17 @@ def acquire_typed_cwl(
                 receipt = dict(receipt, fetch_url=url)
                 if raw is not None:
                     digest = hashlib.sha256(raw).hexdigest()
-                    _atomic(sources / f"{digest}.cwl", raw)
+                    atomic_write_bytes(sources / f"{digest}.cwl", raw)
                     receipt.update(
                         source_sha256=digest, source_size_bytes=len(raw), source_path=f"sources/{digest}.cwl"
                     )
-                _atomic(receipt_path, _json_bytes(receipt))
+                atomic_write_bytes(receipt_path, _json_bytes(receipt))
             result["acquisition"] = receipt
             if raw is not None:
                 result["inspection"] = _inspect(raw, row["biotools_accession"])
         status_counts[result["acquisition"]["status"]] += 1
         results.append(result)
-    _atomic(output / "typed-cwl-links.jsonl", b"".join(_json_bytes(row) for row in results))
+    atomic_write_bytes(output / "typed-cwl-links.jsonl", b"".join(_json_bytes(row) for row in results))
     summary = dict(
         header,
         schema_version=1,
@@ -321,5 +307,5 @@ def acquire_typed_cwl(
             row.get("inspection", {}).get("identity_matches_registry_link") is True for row in results
         ),
     )
-    _atomic(output / "summary.json", json.dumps(summary, indent=2, sort_keys=True).encode("utf-8") + b"\n")
+    atomic_write_bytes(output / "summary.json", json.dumps(summary, indent=2, sort_keys=True).encode("utf-8") + b"\n")
     return summary

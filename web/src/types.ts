@@ -31,6 +31,8 @@ export interface InputSpec {
   forceInput?: boolean;
   advanced?: boolean;
   multiline?: boolean;
+  /** The input takes the values of several links (utils/inputLinks.ts). */
+  multiple?: boolean;
   display?: 'number' | 'slider' | 'default' | 'color';
   accept?: string;
   directory?: boolean;
@@ -135,7 +137,15 @@ export type WorkflowNode = Omit<Held<WorkflowNodeDocument>, 'params' | 'ui'> & {
   node_info?: NodeMetadata;
 };
 
-export type WorkflowEdge = Held<WorkflowEdgeDocument>;
+export type WorkflowEdge = Held<WorkflowEdgeDocument> & {
+  /**
+   * The place of this link among the links into the same input, kept with the
+   * link so that a shared session, a copy and an undo cannot lose it. The
+   * engine reads the order of the list, which the editor keeps the same
+   * (utils/inputLinks.ts).
+   */
+  order?: number;
+};
 
 export type WorkflowParameter = Held<WorkflowParameterDocument>;
 

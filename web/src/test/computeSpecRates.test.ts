@@ -1,12 +1,13 @@
 import { act, createElement } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComputeEstimate, ComputeRates } from '@bionodulo/contract';
 import { configureWebsiteApi } from '../api/session';
+import { clearToken, setAuthUser, setToken } from '../auth/authStorage';
 import ComputePanel from '../components/panels/ComputePanel';
 import { forgetComputeTerms } from '../features/cloudRuns/computeRates';
-import { cloudAccountAtom, computeAutoAtom, computeRatesAtom, computeSpecAtom } from '../state/appAtoms';
+import { authUserAtom, cloudAccountAtom, cloudConfigAtom, computeAutoAtom, computeRatesAtom, computeSpecAtom, type CloudConfig } from '../state/appAtoms';
 import { OFFLINE_RATES, specCreditsPerHour, specToRunBody, type ComputeSpec } from '../utils/computeSpec';
 
 vi.mock('../mcp/runtime', () => ({ getMcpRuntime: () => undefined }));
@@ -24,6 +25,12 @@ function estimate(patch: Partial<ComputeEstimate> = {}): Partial<ComputeEstimate
     caps: { maxRamGb: 768, maxVcpu: 192, allowsCustom: true, allowedProfiles: ['gpu'] }, ...patch,
   };
 }
+
+const HOSTED: CloudConfig = {
+  editorMode: true, user: { id: 'user-a', name: 'Ada', email: 'ada@example.test' }, team: { id: 'team-a', name: 'Lab' },
+  accountUrl: null, clerkPublishableKey: null, oauth: null,
+};
+const DESKTOP: CloudConfig = { ...HOSTED, editorMode: false, user: null, team: null, accountUrl: 'https://website.test' };
 
 const fetchMock = vi.fn();
 const answer = (body: unknown, status = 200) => fetchMock.mockImplementation(async () => new Response(JSON.stringify(body), { status }));
@@ -48,12 +55,16 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   store.set(computeAutoAtom, false);
+  store.set(cloudConfigAtom, HOSTED);
   store.set(cloudAccountAtom, { plan: 'team', credits: { remaining: 1, total: 1 } });
 });
 
 afterEach(() => {
   store.set(computeRatesAtom, OFFLINE_RATES);
   store.set(cloudAccountAtom, null);
+  store.set(cloudConfigAtom, null);
+  store.set(authUserAtom, null);
+  configureWebsiteApi(null);
   vi.unstubAllGlobals();
 });
 
@@ -115,5 +126,44 @@ describe('the Compute panel', () => {
     act(() => { store.set(cloudAccountAtom, { plan: 'enterprise', credits: { remaining: 1, total: 1 } }); });
     await open(spec);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  describe('in the desktop app', () => {
+    const spec: ComputeSpec = { kind: 'custom', vcpu: 2, ramGb: 16 };
+    const ada = { id: 'user_ada', name: 'Ada', color: '#123456', kind: 'account' as const };
+    beforeEach(() => {
+      configureWebsiteApi('https://website.test/api');
+      store.set(cloudConfigAtom, DESKTOP);
+      store.set(cloudAccountAtom, null);
+      setToken('ACCOUNT');
+      setAuthUser(ada);
+    });
+
+    it.each([
+      ['a guest', () => { setAuthUser({ ...ada, kind: 'guest' }); store.set(authUserAtom, { ...ada, kind: 'guest' }); }],
+      ['nobody', () => { clearToken(); store.set(authUserAtom, null); }],
+      ['an account before the configuration', () => { store.set(authUserAtom, ada); store.set(cloudConfigAtom, null); }],
+      ['an account without an address', () => { store.set(authUserAtom, ada); store.set(cloudConfigAtom, { ...DESKTOP, accountUrl: null }); }],
+    ])('asks nothing and reports no error for %s', async (_who, prepare) => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      prepare();
+      errors.mockClear();
+      await open(spec);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(JSON.stringify(errors.mock.calls)).not.toContain('cloud.computeRates');
+      expect(quoted(specCreditsPerHour(spec, OFFLINE_RATES))).not.toHaveLength(0);
+    });
+
+    it('asks once somebody is signed in, and forgets the answer with the account', async () => {
+      answer(estimate());
+      store.set(authUserAtom, null);
+      await open(spec);
+      expect(bounds(/vCPU/)).toEqual([1, 4]);
+      act(() => { store.set(authUserAtom, ada); });
+      await waitFor(() => expect(bounds(/vCPU/)).toEqual([1, 192]));
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://website.test/api/billing/estimate', expect.anything());
+      act(() => { store.set(authUserAtom, null); });
+      expect(bounds(/vCPU/)).toEqual([1, 4]);
+    });
   });
 });

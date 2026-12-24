@@ -7,7 +7,7 @@ import { getMcpRuntime } from '../../mcp/runtime';
 import { logError } from '../../state/logging';
 import type { ResolveReport, Workflow } from '../../types';
 
-export interface WorkflowValidation extends Partial<Pick<PreflightReport, 'node_errors' | 'graph_errors'>> {
+export interface WorkflowValidation extends Partial<Pick<PreflightReport, 'node_errors' | 'graph_errors' | 'warnings'>> {
   valid: boolean;
   errors: string[];
   /** The check could not be made: it says nothing about the workflow, and nothing found it valid. */
@@ -55,7 +55,9 @@ export function useWorkflowValidation(isCurrentOwner: () => boolean) {
       const data = await apiPost<WorkflowValidation>('/workflow/validate', part ? { workflow: wf, target_nodes: targetNodes } : { workflow: wf });
       if (!isCurrentOwner()) return ownerChanged;
       if (requestId === validateRequestId.current) {
-        if (Object.keys(data.node_errors ?? {}).length > 0 || data.graph_errors?.length) {
+        // Of the warnings only those about an address are listed.
+        if (Object.keys(data.node_errors ?? {}).length > 0 || data.graph_errors?.length
+          || data.warnings?.some(text => text.includes('holds an address'))) {
           const { publishEngineErrors } = await import('../../features/issues/engineIssues');
           if (!isCurrentOwner()) return ownerChanged;
           if (requestId === validateRequestId.current) publishEngineErrors(wf, data, { part });

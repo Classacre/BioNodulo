@@ -21,7 +21,7 @@ from bionodulo.nodes.contract.artifacts import (
     ArtifactId,
     ArtifactPort,
     Cardinality,
-    _StrictFrozenModel,
+    StrictFrozenModel,
 )
 from bionodulo.nodes.contract.cwl_factories import DECLARATIVE_CWL_FACTORY
 from bionodulo.nodes.contract.environments import (
@@ -79,7 +79,7 @@ def _validate_token(value: str, *, label: str, allow_whitespace: bool = True) ->
     return value
 
 
-class CwlInputBinding(_StrictFrozenModel):
+class CwlInputBinding(StrictFrozenModel):
     input_id: ArtifactId
     kind: CwlInputKind
     required: bool
@@ -106,7 +106,7 @@ class CwlInputBinding(_StrictFrozenModel):
         return self
 
 
-class CwlLiteralArgument(_StrictFrozenModel):
+class CwlLiteralArgument(StrictFrozenModel):
     value: Annotated[str, StringConstraints(min_length=1, max_length=_MAX_TOKEN_BYTES)]
     position: Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 
@@ -116,7 +116,7 @@ class CwlLiteralArgument(_StrictFrozenModel):
         return _validate_token(value, label="CWL literal argument")
 
 
-class CwlInvocation(_StrictFrozenModel):
+class CwlInvocation(StrictFrozenModel):
     source_uri: Annotated[str, StringConstraints(min_length=1, max_length=2_048)]
     # Hash of the parsed document's canonical JSON representation. This binds
     # execution semantics, but deliberately does not claim byte-for-byte source

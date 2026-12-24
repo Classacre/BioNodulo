@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 
 from bionodulo.api.app_state import AppState
 from bionodulo.api.deps import State
-from bionodulo.core.paths import is_sensitive_workspace_path
+from bionodulo.core.paths import is_sensitive_workspace_path, resolve_inside
 
 router = APIRouter()
 
@@ -45,23 +45,19 @@ def _preview_root(state: AppState) -> Path | None:
 
 
 def _contain(path: str, root: Path) -> Path | None:
-    """Resolve `path` and return it only if it lands within `root`.
+    """The real place of `path`, only if it lands within `root`.
 
     Preview paths are stored ABSOLUTE (register_preview stashes the run's output
     path), so — unlike ensure_within — an absolute path already under the root is
     valid; anything that resolves outside the root (traversal, or an unrelated
     absolute path like /etc/passwd) returns None. Symlinks are resolved first so
-    a symlink inside the root can't point out of it.
+    a symlink inside the root can't point out of it. A picture address on any web
+    page reaches this, so a place on another server is refused by its text.
     """
     try:
-        candidate = (root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
+        return resolve_inside(path, root)
     except (OSError, ValueError):
         return None
-    try:
-        candidate.relative_to(root)
-    except ValueError:
-        return None
-    return candidate
 
 
 @router.get("/previews/{run_id}/{node_id}")

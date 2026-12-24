@@ -10,6 +10,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -25,14 +26,19 @@ from bionodulo.execution.posix_shell import (
     posix_shell_script,
 )
 
+# The names Git for Windows has given the folder of its programs, by release and processor.
+GIT_PROGRAM_FOLDERS = ("mingw64", "ucrt64", "clangarm64", "mingw32")
+
 windows_only = pytest.mark.skipif(os.name != "nt", reason="Git Bash is a Windows program")
 
 
 @pytest.fixture(autouse=True)
 def _forget_the_shell() -> Iterator[None]:
     posix_shell_program.cache_clear()
+    posix_shell._missed = None
     yield
     posix_shell_program.cache_clear()
+    posix_shell._missed = None
 
 
 def _file(path: Path) -> Path:
@@ -53,9 +59,9 @@ class Machine:
         _file(self.windows_apps / "bash.exe")
         self.environ = {"SystemRoot": str(self.system_root)}
 
-    def install_git(self, *, launcher: bool = True) -> None:
+    def install_git(self, *, launcher: bool = True, programs: str = "mingw64") -> None:
         _file(self.git / "cmd" / "git.exe")
-        _file(self.git / "mingw64" / "bin" / "git.exe")
+        _file(self.git / programs / "bin" / "git.exe")
         _file(self.git / "usr" / "bin" / "bash.exe")
         if launcher:
             _file(self.git / "bin" / "bash.exe")
@@ -81,10 +87,24 @@ def test_gits_bash_is_found_from_git_in_its_cmd_folder_behind_the_system32_launc
     assert found == str(machine.git / "bin" / "bash.exe")
 
 
-def test_gits_bash_is_found_from_git_in_its_mingw64_folder(machine: Machine) -> None:
-    machine.install_git()
+@pytest.mark.parametrize("programs", GIT_PROGRAM_FOLDERS)
+def test_gits_bash_is_found_from_git_in_its_program_folder(machine: Machine, programs: str) -> None:
+    machine.install_git(programs=programs)
 
-    assert machine.find(machine.system32, machine.git / "mingw64" / "bin") == str(machine.git / "bin" / "bash.exe")
+    assert machine.find(machine.system32, machine.git / programs / "bin") == str(machine.git / "bin" / "bash.exe")
+
+
+@pytest.mark.parametrize("programs", GIT_PROGRAM_FOLDERS)
+def test_git_for_windows_comes_before_the_bare_shell_of_an_msys2_with_its_own_git(
+    machine: Machine, tmp_path: Path, programs: str
+) -> None:
+    msys2 = tmp_path / "msys64"
+    _file(msys2 / programs / "bin" / "git.exe")
+    _file(msys2 / "usr" / "bin" / "bash.exe")
+    machine.install_git()
+    machine.environ["ProgramFiles"] = str(machine.git.parent)
+
+    assert machine.find(machine.system32, msys2 / programs / "bin") == str(machine.git / "bin" / "bash.exe")
 
 
 def test_gits_usr_bin_bash_is_taken_only_when_its_launcher_is_missing(machine: Machine) -> None:
@@ -101,12 +121,77 @@ def test_gits_usr_bin_on_path_gives_way_to_the_launcher_beside_it(machine: Machi
     assert found == str(machine.git / "bin" / "bash.exe")
 
 
-def test_a_bash_in_another_path_folder_is_chosen(machine: Machine, tmp_path: Path) -> None:
-    msys2 = tmp_path / "msys64" / "usr" / "bin"
-    _file(msys2 / "bash.exe")
+def test_gits_usr_bin_on_path_with_a_trailing_separator_gives_way_to_the_launcher(machine: Machine) -> None:
     machine.install_git()
 
-    assert machine.find(machine.system32, msys2, machine.git / "cmd") == str(msys2 / "bash.exe")
+    assert machine.find(f"{machine.git / 'usr' / 'bin'}{os.sep}") == str(machine.git / "bin" / "bash.exe")
+
+
+# Folders other programs put their bash in, and whether a git.exe of their own lies beside it.
+OTHER_SHELLS = [
+    pytest.param(("msys64", "usr", "bin"), False, id="msys2"),
+    pytest.param(("msys64", "usr", "bin"), True, id="msys2-with-git"),
+    pytest.param(("cygwin64", "bin"), True, id="cygwin-with-git"),
+    pytest.param(("envs", "tools", "Library", "usr", "bin"), False, id="conda"),
+]
+
+
+@pytest.mark.parametrize(("parts", "own_git"), OTHER_SHELLS)
+@pytest.mark.parametrize("on_path", [True, False], ids=["git-on-path", "git-only-installed"])
+def test_gits_bash_comes_before_another_programs_bash_in_front_of_it(
+    machine: Machine, tmp_path: Path, parts: tuple[str, ...], own_git: bool, on_path: bool
+) -> None:
+    other = tmp_path.joinpath(*parts)
+    _file(other / "bash.exe")
+    if own_git:
+        _file(other / "git.exe")
+    machine.install_git()
+    entries = [machine.system32, other]
+    if on_path:
+        entries.append(machine.git / "cmd")
+    else:
+        machine.environ["ProgramFiles"] = str(machine.git.parent)
+
+    assert machine.find(*entries) == str(machine.git / "bin" / "bash.exe")
+
+
+@pytest.mark.parametrize(("parts", "own_git"), OTHER_SHELLS)
+def test_without_git_for_windows_another_programs_bash_is_chosen(
+    machine: Machine, tmp_path: Path, parts: tuple[str, ...], own_git: bool
+) -> None:
+    other = tmp_path.joinpath(*parts)
+    _file(other / "bash.exe")
+    if own_git:
+        _file(other / "git.exe")
+
+    assert machine.find(machine.system32, f"{other}{os.sep}") == str(other / "bash.exe")
+
+
+def test_without_git_for_windows_the_bash_of_an_msys2_is_found_from_its_git(machine: Machine, tmp_path: Path) -> None:
+    msys2 = tmp_path / "msys64"
+    _file(msys2 / "mingw64" / "bin" / "git.exe")
+    _file(msys2 / "usr" / "bin" / "bash.exe")
+
+    assert machine.find(machine.system32, msys2 / "mingw64" / "bin") == str(msys2 / "usr" / "bin" / "bash.exe")
+
+
+def test_the_folders_behind_the_git_that_answers_are_not_looked_at(
+    machine: Machine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    machine.install_git()
+    # A network folder that does not answer holds every look at it up for many seconds.
+    dead = tmp_path / "unreachable"
+    looked_at: list[str] = []
+    real_isfile = os.path.isfile
+
+    def isfile(path: str) -> bool:
+        looked_at.append(path)
+        return real_isfile(path)
+
+    monkeypatch.setattr(posix_shell.os.path, "isfile", isfile)
+
+    assert machine.find(machine.system32, machine.git / "cmd", dead) == str(machine.git / "bin" / "bash.exe")
+    assert looked_at and not [path for path in looked_at if path.startswith(str(dead))]
 
 
 def test_gits_bin_folder_on_path_is_chosen(machine: Machine) -> None:
@@ -160,14 +245,55 @@ def test_without_a_shell_the_step_fails_with_a_message_naming_git_for_windows(
     assert "System32 starts WSL" in message
 
 
-def test_a_miss_is_not_remembered_and_a_find_is(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(posix_shell.os, "name", "nt")
-    answers = iter([None, r"C:\Git\bin\bash.exe", r"C:\Elsewhere\bash.exe"])
-    monkeypatch.setattr(posix_shell, "find_posix_shell", lambda entries, environ: next(answers))
+class _Searches:
+    """Stands in for the search: counts them, lets each take ``seconds`` on a clock of its own, and finds ``answer``."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.count = 0
+        self.now = 1_000.0
+        self.seconds = 0.0
+        self.answer: str | None = None
+        monkeypatch.setattr(posix_shell.os, "name", "nt")
+        monkeypatch.setattr(posix_shell, "_clock", lambda: self.now)
+        monkeypatch.setattr(posix_shell, "find_posix_shell", self._search)
+
+    def _search(self, entries: object, environ: object) -> str | None:
+        self.count += 1
+        self.now += self.seconds
+        return self.answer
+
+
+def test_a_miss_counts_for_30_seconds_from_the_end_of_the_search_and_a_find_for_good(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    searches = _Searches(monkeypatch)
+    searches.seconds = 21.0
 
     with pytest.raises(PosixShellUnavailableError):
         posix_shell_program()
+    searches.answer = r"C:\Git\bin\bash.exe"
+    searches.now += 29.0
+    with pytest.raises(PosixShellUnavailableError):
+        posix_shell_program()
+    assert searches.count == 1
+
+    searches.now += 1.0
     assert posix_shell_program() == r"C:\Git\bin\bash.exe"
+    searches.answer = r"C:\Elsewhere\bash.exe"
+    searches.now += 1_000.0
+    assert posix_shell_program() == r"C:\Git\bin\bash.exe"
+    assert searches.count == 2
+
+
+def test_a_changed_path_is_searched_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    searches = _Searches(monkeypatch)
+    monkeypatch.setenv("PATH", "before")
+    with pytest.raises(PosixShellUnavailableError):
+        posix_shell_program()
+
+    searches.answer = r"C:\Git\bin\bash.exe"
+    monkeypatch.setenv("PATH", "after")
+
     assert posix_shell_program() == r"C:\Git\bin\bash.exe"
 
 
@@ -208,6 +334,23 @@ async def test_without_a_shell_a_list_command_and_a_step_without_an_environment_
 
     assert listed["stdout"].strip() == "listed"
     assert plain["stdout"].strip() == "plain"
+
+
+@pytest.mark.asyncio
+async def test_the_shell_is_looked_for_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    searched_on: list[int] = []
+
+    def program() -> str:
+        searched_on.append(threading.get_ident())
+        return "the-shell"
+
+    monkeypatch.setattr(context_module, "posix_shell_program", program)
+    show_arguments = [sys.executable, "-c", "import sys; print(sys.argv[1:3])"]
+
+    result = await _step(tmp_path, show_arguments).run_command("echo hello")
+
+    assert result["stdout"].strip() == "['the-shell', '-c']"
+    assert len(searched_on) == 1 and searched_on[0] != threading.get_ident()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the behaviour off Windows")
@@ -265,7 +408,8 @@ def test_the_environments_folders_come_before_gits_inside_git_bash(tmp_path: Pat
     moved = _shell_path(bash, posix_shell_script('echo "$PATH"'), path, str(environment))
 
     inside = _posix(bash, environment)
-    assert plain[:2] == ["/mingw64/bin", "/usr/bin"]
+    assert plain[0] in {f"/{programs}/bin" for programs in GIT_PROGRAM_FOLDERS}
+    assert plain[1] == "/usr/bin"
     assert [entry.lower() for entry in moved[:2]] == [inside.lower(), f"{inside}/Library/bin".lower()]
     assert moved[2:] == [entry for entry in plain if entry not in moved[:2]]
     assert _posix(bash, neighbour) in moved[2:]

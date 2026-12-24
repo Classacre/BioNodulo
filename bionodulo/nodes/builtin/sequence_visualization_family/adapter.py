@@ -722,6 +722,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "pysam",
         "scipy",
     ]
+    ENVIRONMENT = {"type": "pixi", "name": "cite-seq-count"}
     CATEGORY = "single_cell"
     DESCRIPTION = "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads."
     SEARCH_ALIASES = [
@@ -2324,6 +2325,7 @@ class _CircosContract(_MappedOutputContract):
         "grep",
         "tar",
     ]
+    ENVIRONMENT = {"type": "pixi", "name": "circos"}
     CATEGORY = "visualization"
     DESCRIPTION = "Visualize genomic data in a circular layout with the Galaxy IUC Circos wrapper."
     SEARCH_ALIASES = [

@@ -5,6 +5,7 @@
 import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
 import type { GraphNode } from '../canvasModel';
 import { connectedImplicitPorts } from '../../../utils/canvasImplicitPorts';
+import { gathersLinks } from '../../../utils/inputLinks';
 import { nodeColor } from '../../../utils/nodeColor';
 import { getVisibleInputSpecs } from '../../../utils/nodeInputVisibility';
 import {
@@ -151,7 +152,7 @@ export function toGraphNode(wn: WorkflowNode, connected: ConnectedPorts, options
     })) : (meta && !visualOnly) ? visibleEntries.filter(([name, spec]) =>
       !isInteractiveWidgetSpec(spec) || isInlineFileValueSpec(meta, name, spec)
     ).map(([name, spec]) => ({
-      name, type: spec.type || 'STRING', connected: connectedIn.has(`${wn.id}:${name}`),
+      name, type: spec.type || 'STRING', connected: connectedIn.has(`${wn.id}:${name}`), gathers: gathersLinks(spec),
     })) : [],
     outputs: subgraphOutputs ? subgraphOutputs.map(p => ({
       name: p.name, type: p.type, connected: connectedOut.has(`${wn.id}:${p.name}`), label: subgraphOutputLabels?.get(p.name),

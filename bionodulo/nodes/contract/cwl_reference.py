@@ -24,7 +24,7 @@ from bionodulo.nodes.contract.artifacts import (
     ArtifactId,
     ArtifactPort,
     Cardinality,
-    _StrictFrozenModel,
+    StrictFrozenModel,
 )
 from bionodulo.nodes.contract.cwl_factories import CWL_REFERENCE_FACTORY
 from bionodulo.nodes.contract.environments import (
@@ -68,7 +68,7 @@ class CwlReferenceImportError(ValueError):
     """A descriptor cannot be admitted to the native reference-engine profile."""
 
 
-class CwlReferenceInputMapping(_StrictFrozenModel):
+class CwlReferenceInputMapping(StrictFrozenModel):
     cwl_id: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
     port_id: ArtifactId
     kind: Literal["file", "directory", "string", "integer", "number", "boolean", "enum", "json"]
@@ -76,7 +76,7 @@ class CwlReferenceInputMapping(_StrictFrozenModel):
     nullable: bool = False
 
 
-class CwlReferenceOutputMapping(_StrictFrozenModel):
+class CwlReferenceOutputMapping(StrictFrozenModel):
     cwl_id: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
     port_id: ArtifactId
     kind: Literal["file", "directory", "string", "integer", "number", "boolean"] = "file"
@@ -84,7 +84,7 @@ class CwlReferenceOutputMapping(_StrictFrozenModel):
     nullable: bool = False
 
 
-class CwlReferenceInspection(_StrictFrozenModel):
+class CwlReferenceInspection(StrictFrozenModel):
     cwl_version: Literal["v1.0", "v1.1", "v1.2"]
     artifact_inputs: tuple[ArtifactPort, ...] = ()
     parameters: tuple[ParameterSpec, ...] = ()
@@ -107,7 +107,7 @@ class CwlReferenceInspection(_StrictFrozenModel):
         return self
 
 
-class CwlReferenceContract(_StrictFrozenModel):
+class CwlReferenceContract(StrictFrozenModel):
     source_uri: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
     source_text: Annotated[str, StringConstraints(min_length=1)]
     source_content_sha256: Sha256Digest

@@ -476,15 +476,17 @@ async def test_a_path_the_system_opens_as_written_is_checked_as_written(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, node_type: str, name: str, tail: str,
 ) -> None:
     # Windows hands "\\??\\C:\\x" straight to its object manager, wherever the
-    # process works; Python reads it as a path without a drive and resolves it
-    # to a place counted from the working folder. A typed input of that form
-    # reaches the step as it was written.
+    # process works. Python 3.13 reads it as a path without a drive and resolves
+    # it to a place counted from the working folder, older ones resolve it to
+    # the file itself; the guard must hold either way. A typed input of that
+    # form reaches the step as it was written.
     monkeypatch.chdir(workspace.parent)
     target = str(workspace.resolve()) + tail
     value = "\\??\\" + target
     settings = SimpleNamespace(project_root=workspace)
     assert os.path.samefile(value, target)
-    assert not Path(value).resolve().exists()
+    resolved = Path(value).resolve()
+    assert resolved == Path(target) or not resolved.exists()
 
     if tail:
         assert app_file_check(settings, root=workspace)(Path(value))

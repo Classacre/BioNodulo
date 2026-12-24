@@ -11,22 +11,38 @@ WSL: the command then runs in a Linux distribution, outside the environment
 and with Windows paths. So the shell is Git Bash, found by its full path.
 
 Git's ``bin\\bash.exe`` is the right one of its two: it sets ``MSYSTEM`` and
-puts Git's ``/mingw64/bin``, ``/usr/bin`` and ``~/bin`` on PATH, without
-which ``usr\\bin\\bash.exe`` started from outside finds no ``uname``,
-``sed`` or ``tr``. It puts them in FRONT of the PATH ``pixi run`` activated,
-though, so a program Git also ships (perl, gzip, tar, curl, openssl, sed,
-awk) would run as Git's copy instead of the environment's.
+puts Git's program folder (``/mingw64/bin``, ``/ucrt64/bin`` in newer Gits),
+``/usr/bin`` and ``~/bin`` on PATH, without which ``usr\\bin\\bash.exe``
+started from outside finds no ``uname``, ``sed`` or ``tr``. It puts them in
+FRONT of the PATH ``pixi run`` activated, though, so a program Git also ships
+(perl, gzip, tar, curl, openssl, sed, awk) would run as Git's copy instead of
+the environment's.
 ``posix_shell_script`` puts the environment's folders back in front.
 """
 
 from __future__ import annotations
 
 import functools
+import itertools
 import os
+import time
 from collections.abc import Iterable, Mapping
 
 _BASH = "bash.exe"
 _GIT = "git.exe"
+
+# The folder of a Git install that holds the programs built for Windows. Its
+# name is the MSYS2 environment they were built in, which differs by release
+# (ucrt64 took over from mingw64) and by processor.
+_GIT_PROGRAM_FOLDERS = frozenset({"mingw64", "ucrt64", "clangarm64", "mingw32"})
+
+# How long a search that found no shell counts for the same PATH. One dead
+# network folder on PATH costs about 20 seconds per search, which every shell
+# step would otherwise wait for again.
+_MISS_KEPT_SECONDS = 30.0
+_clock = time.monotonic
+# The PATH that was searched in vain, and when that search ended.
+_missed: tuple[str, float] | None = None
 
 # Moves every PATH entry equal to or under the activated environment
 # ($CONDA_PREFIX, which pixi sets) to the front, both groups in their order.
@@ -80,74 +96,92 @@ def _in_windows_folders(path: str, system_root: str) -> bool:
     return folded == root or folded.startswith(root + os.sep) or "windowsapps" in folded
 
 
-def _git_root(git: str) -> str:
-    folder = os.path.dirname(git)
-    if os.path.basename(folder).lower() == "cmd":
-        return os.path.dirname(folder)
-    if os.path.basename(folder).lower() == "bin":
-        parent = os.path.dirname(folder)
-        if os.path.basename(parent).lower() == "mingw64":
-            return os.path.dirname(parent)
-        return parent
-    return folder
+def _git_root(folder: str) -> str:
+    """The install folder of the Git whose ``cmd``, ``bin``, ``usr\\bin`` or program folder ``folder`` is."""
+    name = os.path.basename(folder).lower()
+    parent = os.path.dirname(folder)
+    if name == "bin" and os.path.basename(parent).lower() in _GIT_PROGRAM_FOLDERS | {"usr"}:
+        return os.path.dirname(parent)
+    return parent if name in {"cmd", "bin"} else folder
 
 
-def _bash_of_git(root: str) -> str | None:
-    for candidate in (os.path.join(root, "bin", _BASH), os.path.join(root, "usr", "bin", _BASH)):
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+def _bash_of_git(roots: Iterable[str], system_root: str) -> str | None:
+    """The first ``bin\\bash.exe`` under ``roots``, or without one the first ``usr\\bin\\bash.exe``.
+
+    The roots behind the one that answers are not looked at.
+    """
+    bare_shell = None
+    for root in roots:
+        launcher = os.path.join(root, "bin", _BASH)
+        if _in_windows_folders(launcher, system_root):
+            continue
+        if os.path.isfile(launcher):
+            return launcher
+        bare = os.path.join(root, "usr", "bin", _BASH)
+        if bare_shell is None and os.path.isfile(bare):
+            bare_shell = bare
+    return bare_shell
 
 
 def find_posix_shell(path_entries: Iterable[str], environ: Mapping[str, str]) -> str | None:
     """The full path of the bash a shell step on Windows runs in, or ``None``.
 
-    Every PATH entry is looked at, not only the first ``bash.exe`` on it,
-    which on a default install is the WSL launcher. A ``bash.exe`` under
-    ``%SYSTEMROOT%`` or in a WindowsApps folder is never taken. A
-    ``usr\\bin\\bash.exe`` of a Git install gives way to the ``bin\\bash.exe``
-    beside it. Then Git's own bash is found from ``git.exe`` on PATH, and
-    last in the usual install folders.
+    Git for Windows comes first, wherever it stands on PATH: the bash of an
+    unrelated MSYS2, Cygwin or conda folder in front of it would run the step
+    with other programs from one PC to the next. A PATH folder belongs to a
+    Git for Windows install when that install holds ``cmd\\git.exe``; MSYS2 and
+    Cygwin ship a ``git.exe`` too, but not there. Then come the usual install
+    folders, and only without any Git another ``bash.exe`` on PATH, in its
+    order, and last the bash beside a ``git.exe`` of another kind.
+
+    Of Git's two shells ``bin\\bash.exe`` comes before every
+    ``usr\\bin\\bash.exe``. A ``bash.exe`` under ``%SYSTEMROOT%`` or in a
+    WindowsApps folder, which starts WSL, is never taken.
     """
     system_root = _setting(environ, "SYSTEMROOT") or r"C:\Windows"
+    # An empty entry stays out: normalised it would be ".", the working folder.
     entries = [entry.strip().strip('"') for entry in path_entries]
-    usable = [entry for entry in entries if os.path.isabs(entry) and not _in_windows_folders(entry, system_root)]
+    normalised = [os.path.normpath(entry) for entry in entries if entry]
+    folders = [
+        folder for folder in normalised if os.path.isabs(folder) and not _in_windows_folders(folder, system_root)
+    ]
 
-    for entry in usable:
-        candidate = os.path.join(entry, _BASH)
-        if not os.path.isfile(candidate):
-            continue
-        usr = os.path.dirname(entry)
-        if os.path.basename(entry).lower() == "bin" and os.path.basename(usr).lower() == "usr":
-            launcher = os.path.join(os.path.dirname(usr), "bin", _BASH)
-            if os.path.isfile(launcher) and os.path.isfile(os.path.join(os.path.dirname(usr), "cmd", _GIT)):
-                return launcher
-        return candidate
-
-    roots = [_git_root(os.path.join(entry, _GIT)) for entry in usable if os.path.isfile(os.path.join(entry, _GIT))]
-    for name in ("ProgramFiles", "ProgramW6432"):
-        if base := _setting(environ, name):
-            roots.append(os.path.join(base, "Git"))
+    on_path = (root for root in map(_git_root, folders) if os.path.isfile(os.path.join(root, "cmd", _GIT)))
+    installed = [os.path.join(base, "Git") for name in ("ProgramFiles", "ProgramW6432") if (base := _setting(environ, name))]
     if local := _setting(environ, "LOCALAPPDATA"):
-        roots.append(os.path.join(local, "Programs", "Git"))
-    for root in roots:
-        if (bash := _bash_of_git(root)) is not None and not _in_windows_folders(bash, system_root):
-            return bash
-    return None
+        installed.append(os.path.join(local, "Programs", "Git"))
+    if gits_own := _bash_of_git(itertools.chain(on_path, installed), system_root):
+        return gits_own
+
+    for folder in folders:
+        other = os.path.join(folder, _BASH)
+        if os.path.isfile(other):
+            return other
+    return _bash_of_git(
+        (_git_root(folder) for folder in folders if os.path.isfile(os.path.join(folder, _GIT))), system_root
+    )
 
 
 @functools.cache
 def posix_shell_program() -> str:
     """The shell program for ``<shell> -c <command>`` inside a tool environment.
 
-    ``bash`` off Windows. On Windows the full path of Git Bash, found once
-    per process; a miss raises and is not remembered, so installing Git for
-    Windows takes effect without a restart.
+    ``bash`` off Windows. On Windows the full path of Git Bash or, without
+    Git for Windows, of another bash on PATH. A find counts for the life of
+    the process. A miss raises, and counts for 30 seconds and the same PATH
+    only, so installing Git for Windows takes effect without a restart. The
+    search reads the disk and can block for many seconds: call it off the
+    event loop.
     """
+    global _missed
     if os.name != "nt":
         return "bash"
-    found = find_posix_shell(os.environ.get("PATH", "").split(os.pathsep), os.environ)
+    path = os.environ.get("PATH", "")
+    if _missed is not None and _missed[0] == path and _clock() - _missed[1] < _MISS_KEPT_SECONDS:
+        raise PosixShellUnavailableError()
+    found = find_posix_shell(path.split(os.pathsep), os.environ)
     if found is None:
+        _missed = (path, _clock())
         raise PosixShellUnavailableError()
     return found
 

@@ -1,8 +1,8 @@
 // Every edit the canvas makes to the workflow on screen, outside of dragging
 // and linking: the commands of the selection toolbar and the context menus,
-// grouping, reroutes, deletes, the arrange command and the node Quick Add
-// adds. Each edit is one history step. The selection edits themselves are in
-// useSelectionEdits.
+// grouping, deletes, the arrange command and the node Quick Add adds. Each
+// edit is one history step. The selection edits themselves are in
+// useSelectionEdits, the edits of a link in useLinkEdits.
 import { useCallback, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import { useReactFlow, type Edge as RFEdge, type FitViewOptions, type Node as RFNode } from '@xyflow/react';
@@ -16,6 +16,7 @@ import { nodeLogsTargetAtom } from '../../../features/runFeedback/runResults';
 import { toast } from '../../../state/notifications';
 import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../../../types';
 import type { Box } from '../../../utils/cameraPolicy';
+import { inputGathers } from '../../../utils/inputLinks';
 import { GROUP_DEFAULT_COLOR } from '../../../utils/nodeColor';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { ADD_PORT_HANDLE, boundaryEdgePort, isIOPanelNodeId, unwirePort, viewPrefix, wirePort, writeViewBack } from '../../../utils/subgraphView';
@@ -23,7 +24,9 @@ import type { CanvasActions, FlowPoint } from '../canvasModel';
 import { startTitleEdit } from '../InlineTitle';
 import { applyDeletion, deletionPlan, settleFrames } from '../model/groups';
 import { groupAround } from '../model/layout';
-import { keptParams } from '../model/toGraphNode';
+import { keptParams, nodeMeta } from '../model/toGraphNode';
+import { noteSecondLink } from './secondLink';
+import { useLinkEdits } from './useLinkEdits';
 import { useSelectionEdits, type DeleteRequest } from './useSelectionEdits';
 import { handUpGraph, type SubgraphView } from './useSubgraphView';
 
@@ -70,6 +73,7 @@ export function useCanvasActions({
   const edits = useSelectionEdits({
     view, objectInfo, setRfNodes, onPushHistory, onBeginHistory, onEndHistory, pastePoint, deleteRequestRef, revealBox,
   });
+  const linkEdits = useLinkEdits(view, onPushHistory);
 
   // Inside a subgraph, running a node runs its host subgraph node.
   const executeSelected = useCallback(() => {
@@ -202,7 +206,9 @@ export function useCanvasActions({
     const { pending } = request;
     const { path: { current: path }, root: { current: root } } = refs;
     const prefix = viewPrefix(path);
-    const { node, edges, port } = nodeForLink(meta, request.flow, pending, { prefix, edges: refs.edges.current });
+    const from = refs.nodes.current.find(n => n.id === pending?.nodeId);
+    const gathers = pending?.handleType === 'target' && inputGathers(from, from && nodeMeta(from, objectInfo), pending.handleId);
+    const { node, edges, port, link } = nodeForLink(meta, request.flow, pending, { prefix, edges: refs.edges.current, gathers });
     const nodes = settleFrames([...refs.nodes.current, node], new Set([node.id]), n => newNodeSize(n, n.node_info, linkedInputs(edges, n.id)));
     let taken = false;
     onBeginHistory();
@@ -217,21 +223,18 @@ export function useCanvasActions({
     }
     if (!taken) return;
     requestNodeSelection([node.id]);
+    if (gathers && link) noteSecondLink({ refs, emitEdges, objectInfo, onPushHistory, t: tRef.current }, link, edges);
     if (pending && !port) toast.info(tRef.current('quickAdd.noPort', { title: meta.display_name, type: pending.dataType || '*' }));
-  }, [refs, emitView, emitRoot, onBeginHistory, onEndHistory]);
+  }, [refs, objectInfo, emitView, emitEdges, emitRoot, onPushHistory, onBeginHistory, onEndHistory]);
 
   const actions = useMemo<CanvasActions>(() => {
     const nodes = () => refs.nodes.current;
-    const edges = () => refs.edges.current;
     const updateNode = (id: string, change: (node: WorkflowNode) => WorkflowNode) => {
       emitNodes(nodes().map(n => n.id === id ? change(n) : n));
     };
-    // A reroute is a bare pass-through dot placed at a flow point.
-    const reroute = (at: FlowPoint): WorkflowNode => ({
-      id: `${viewPrefix(refs.path.current)}${newNodeId('reroute')}`, type: 'reroute', params: {}, position: [at.x, at.y], ui: { title: '' },
-    });
     return {
       ...edits,
+      ...linkEdits,
       setTitle: (id, title) => {
         updateNode(id, n => {
           const { title: _old, ...ui } = n.ui ?? {};
@@ -275,34 +278,6 @@ export function useCanvasActions({
       enterSubgraph: enterSubgraphNode,
       unpackSubgraph: unpackSubgraphNode,
       convertSelectionToSubgraph: () => convertSelection(selectedIdsRef.current),
-      // A subgraph boundary link is a port of the host subgraph node, so
-      // removing it removes the port (and the parent level's wires to it).
-      removeEdge: (edgeId) => {
-        const path = refs.path.current;
-        const boundary = boundaryEdgePort(edgeId, viewPrefix(path));
-        if (boundary) {
-          const root = refs.root.current;
-          emitRoot(unwirePort(root.nodes, root.edges, path, boundary.direction, boundary.portName));
-        } else {
-          emitEdges(edges().filter(e => e.id !== edgeId));
-        }
-        onPushHistory();
-      },
-      insertReroute: (edgeId, at) => {
-        const edge = edges().find(e => e.id === edgeId);
-        if (!edge) return;
-        const node = reroute(at);
-        emitView(nodes().concat(node), [
-          ...edges().filter(e => e.id !== edgeId),
-          { id: `${edge.from.node}:${edge.from.output}->${node.id}:input`, from: edge.from, to: { node: node.id, input: 'input' } },
-          { id: `${node.id}:output->${edge.to.node}:${edge.to.input}`, from: { node: node.id, output: 'output' }, to: edge.to },
-        ]);
-        onPushHistory();
-      },
-      addReroute: (at) => {
-        emitNodes([...nodes(), reroute(at)]);
-        onPushHistory();
-      },
       // Nodes only: Ctrl+A in the editor selects the graph, not its links.
       selectAll: () => {
         setRfNodes(ns => ns.map(n => (n.selectable === false || n.selected ? n : { ...n, selected: true })));
@@ -323,7 +298,7 @@ export function useCanvasActions({
       },
     };
   }, [
-    refs, edits, emitNodes, emitEdges, emitView, emitRoot, onPushHistory, setRfNodes, hostRef, selectedIdsRef,
+    refs, edits, linkEdits, emitNodes, onPushHistory, setRfNodes, hostRef, selectedIdsRef,
     openComments, openLogs, enterSubgraphNode, unpackSubgraphNode, convertSelection,
   ]);
 

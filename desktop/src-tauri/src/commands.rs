@@ -137,10 +137,8 @@ pub async fn repair_environment(app: AppHandle) -> Result<(), String> {
     if sup.status() == PythonStatus::Starting {
         return Err("BioNodulo is already starting.".into());
     }
-    let target = repair_target(
-        crate::wsl_mode_enabled(&app),
-        paths::venv_python(&paths::venv_path(&app)).exists(),
-    );
+    let target =
+        repair_target(crate::wsl_mode_enabled(&app), paths::venv_python(&paths::venv_path(&app)).exists());
     // The packages cannot be replaced while the interpreter has them open.
     sup.stop().await?;
     sup.clear_failure(&app);
@@ -179,11 +177,22 @@ fn repair_failure_text(target: RepairTarget, error: &str) -> String {
 /// Reinstall the engine into the distribution's venv, the same install that
 /// local-execution setup runs.
 async fn repair_distribution(app: &AppHandle) -> Result<(), String> {
-    let readiness = crate::local_execution_readiness(app).await.state;
-    if readiness != crate::wsl::WslReadiness::Ready {
-        return Err(readiness.message());
-    }
+    let readiness = crate::local_execution_readiness(app, true).await.state;
+    repairable(&readiness)?;
     install_engine(app).await
+}
+
+/// Whether the engine can be installed into the distribution again, or what
+/// stands in the way. A WSL that did not answer says nothing about the
+/// environment, so the error page has to recognise it behind
+/// [`repair_failure_text`].
+fn repairable(readiness: &crate::wsl::WslReadiness) -> Result<(), String> {
+    use crate::wsl::WslReadiness::{NotAnswering, Ready};
+    match readiness {
+        Ready => Ok(()),
+        NotAnswering => Err(failure::local_execution_failure(readiness)),
+        _ => Err(readiness.message()),
+    }
 }
 
 /// Install the engine into the distribution and record which dependency set
@@ -191,7 +200,8 @@ async fn repair_distribution(app: &AppHandle) -> Result<(), String> {
 async fn install_engine(app: &AppHandle) -> Result<(), String> {
     let backend = paths::backend_path(app);
     let stamp = provision::deps_stamp(&backend)?;
-    crate::wsl::runtime::install_backend(&backend, &stamp, &mut |event| provision::report_wsl(app, event)).await
+    crate::wsl::runtime::install_backend(&backend, &stamp, &mut |event| provision::report_wsl(app, event))
+        .await
 }
 
 /// Everything a bug report about a failed start needs, with credentials
@@ -281,10 +291,7 @@ pub async fn open_in_window(app: AppHandle, url: String, title: String) -> Resul
         .title(&title)
         .inner_size(1200.0, 800.0)
         .on_navigation(|u| {
-            crate::security::is_allowed_navigation(
-                u.as_str(),
-                crate::backend_origin_opt().as_deref(),
-            )
+            crate::security::is_allowed_navigation(u.as_str(), crate::backend_origin_opt().as_deref())
         })
         .on_new_window(move |url, _features| {
             crate::open_in_browser(&browser, &url);
@@ -320,10 +327,7 @@ pub async fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
 /// from the folder the shell started it with.
 async fn backend_workspace_root(server_url: &str) -> Result<String, String> {
     let unreachable = |e: reqwest::Error| format!("The backend did not say where its workspace is: {e}");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-        .map_err(unreachable)?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().map_err(unreachable)?;
     let body = client
         .get(format!("{server_url}/api/workspace/root"))
         .send()
@@ -372,6 +376,12 @@ pub fn show_logs(app: AppHandle) -> String {
 /// Only Windows needs the WSL2 path: bioconda publishes no win-64 packages, so
 /// nothing can be installed natively there. Every other platform already is
 /// the target platform and is always ready.
+///
+/// While local execution is off, only the list of distributions is read, which
+/// leaves WSL as it is: this is asked when a settings page opens and before a
+/// run, and a look inside the distribution would start its virtual machine.
+/// `ready` then means that the distribution is registered as WSL 2; turning
+/// local execution on installs what is missing in it.
 #[tauri::command]
 pub async fn get_local_execution_status(app: AppHandle) -> Value {
     let enabled = matches!(settings::get(&app, "localExecution"), Value::Bool(true));
@@ -388,7 +398,7 @@ pub async fn get_local_execution_status(app: AppHandle) -> Value {
         });
     }
 
-    let readiness = crate::local_execution_readiness(&app).await.state;
+    let readiness = crate::local_execution_readiness(&app, enabled).await.state;
     serde_json::json!({
         "supported": true,
         "requiresWsl": true,
@@ -416,7 +426,7 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     // The pages that call this are shown with the backend stopped already.
     app.state::<Supervisor>().stop().await?;
 
-    let readiness = crate::local_execution_readiness(&app).await.state;
+    let readiness = crate::local_execution_readiness(&app, true).await.state;
     if needs_provisioning(&readiness)? {
         let data = paths::data_root(&app);
         crate::wsl::runtime::provision(&data, &mut |event| provision::report_wsl(&app, event)).await?;
@@ -435,14 +445,14 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
 /// itself never imports over one that is registered.
 pub fn needs_provisioning(readiness: &crate::wsl::WslReadiness) -> Result<bool, String> {
     use crate::wsl::WslReadiness::{
-        DistroMissing, EngineMissing, NotInstalled, Ready, RebootRequired, Version1Only,
+        DistroMissing, EngineMissing, NotAnswering, NotInstalled, Ready, RebootRequired, Version1Only,
     };
     match readiness {
         Ready => Ok(false),
         DistroMissing | EngineMissing => Ok(true),
-        // Nothing the app can do without the user: enabling WSL, restarting
-        // Windows, or converting the distribution.
-        NotInstalled | RebootRequired | Version1Only => Err(readiness.message()),
+        // Nothing the app can do without the user: enabling WSL, waiting for
+        // it, restarting Windows, or converting the distribution.
+        NotInstalled | NotAnswering | RebootRequired | Version1Only => Err(readiness.message()),
     }
 }
 
@@ -458,11 +468,9 @@ pub async fn reset_local_execution(app: AppHandle) -> Result<bool, String> {
     if !cfg!(windows) {
         return Err(NOT_ON_THIS_PLATFORM.into());
     }
-    let removed = only_if_confirmed(
-        confirm(&app, RESET_QUESTION.into(), "Remove", "Keep"),
-        remove_distribution(&app),
-    )
-    .await?;
+    let removed =
+        only_if_confirmed(confirm(&app, RESET_QUESTION.into(), "Remove", "Keep"), remove_distribution(&app))
+            .await?;
     Ok(removed.is_some())
 }
 
@@ -639,7 +647,8 @@ pub async fn request_update_install(app: AppHandle) -> Result<bool, String> {
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "No update is available.".to_string())?;
-        let question = update_question(&update.version, &app.package_info().version.to_string(), cfg!(windows));
+        let question =
+            update_question(&update.version, &app.package_info().version.to_string(), cfg!(windows));
         let installed = only_if_confirmed(
             confirm(&app, question, "Install and restart", "Not now"),
             install_update(&app, &update),
@@ -709,11 +718,7 @@ async fn save_then_stop(
 #[cfg(desktop)]
 fn tell(app: &AppHandle, message: &str) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-    let mut dialog = app
-        .dialog()
-        .message(message)
-        .title("BioNodulo")
-        .kind(MessageDialogKind::Error);
+    let mut dialog = app.dialog().message(message).title("BioNodulo").kind(MessageDialogKind::Error);
     if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
         dialog = dialog.parent(&window);
     }
@@ -804,7 +809,9 @@ mod tests {
         assert!(update.contains("running on this computer are stopped"), "{update}");
         assert!(update.contains("administrator"), "{update}");
         assert!(
-            update.contains("Without them nothing is installed and BioNodulo stays closed in version 0.1.1-alpha.10"),
+            update.contains(
+                "Without them nothing is installed and BioNodulo stays closed in version 0.1.1-alpha.10"
+            ),
             "{update}"
         );
         assert!(update.contains("start it again"), "{update}");
@@ -824,13 +831,15 @@ mod tests {
         assert_eq!(save_then_stop(save, stop).await, Ok(()));
         assert_eq!(*order.lock().unwrap(), ["save", "stop"]);
 
-        let failed = save_then_stop(async {}, async { Err::<(), _>("the backend would not stop".to_string()) });
+        let failed =
+            save_then_stop(async {}, async { Err::<(), _>("the backend would not stop".to_string()) });
         assert_eq!(failed.await, Err("the backend would not stop".to_string()));
     }
 
     #[test]
     fn install_update_saves_before_it_stops() {
-        let source = include_str!("commands.rs");
+        // A Windows checkout may end the lines of the source with CRLF.
+        let source = include_str!("commands.rs").replace("\r\n", "\n");
         let start = source.find("async fn install_update(").expect("install_update is gone");
         let end = start + source[start..].find("\n}\n").expect("install_update has no end");
         let body = &source[start..end];
@@ -850,7 +859,10 @@ mod tests {
             reports.extend(meter.add(100, total));
         }
         assert_eq!(reports.len(), 101, "0 % to 100 %");
-        assert_eq!(reports[0], serde_json::json!({ "downloaded": 100, "total": 1_000_000, "finished": false }));
+        assert_eq!(
+            reports[0],
+            serde_json::json!({ "downloaded": 100, "total": 1_000_000, "finished": false })
+        );
         assert_eq!(reports[100]["downloaded"], serde_json::json!(1_000_000));
     }
 
@@ -872,16 +884,23 @@ mod tests {
     fn each_view_window_gets_a_label_of_its_own() {
         let labels: Vec<String> = (0..3).map(|_| next_view_window_label()).collect();
         let number = |label: &String| label.strip_prefix("view-").unwrap().parse::<u64>().unwrap();
-        assert!(number(&labels[0]) < number(&labels[1]) && number(&labels[1]) < number(&labels[2]), "{labels:?}");
+        assert!(
+            number(&labels[0]) < number(&labels[1]) && number(&labels[1]) < number(&labels[2]),
+            "{labels:?}"
+        );
     }
 
     #[test]
     fn the_workspace_root_is_read_from_the_backends_answer() {
         assert_eq!(
-            workspace_root_in(br#"{"root": "/opt/bionodulo/workspace", "runs_dir": "/opt/bionodulo/workspace/runs"}"#),
+            workspace_root_in(
+                br#"{"root": "/opt/bionodulo/workspace", "runs_dir": "/opt/bionodulo/workspace/runs"}"#
+            ),
             Some("/opt/bionodulo/workspace".to_string())
         );
-        for body in [&br#"{"root": ""}"#[..], br#"{"root": 3}"#, br#"{"detail": "Not Found"}"#, b"<html>", b""] {
+        for body in
+            [&br#"{"root": ""}"#[..], br#"{"root": 3}"#, br#"{"detail": "Not Found"}"#, b"<html>", b""]
+        {
             assert_eq!(workspace_root_in(body), None, "{}", String::from_utf8_lossy(body));
         }
     }
@@ -936,9 +955,31 @@ mod tests {
 
     #[test]
     fn setup_stops_with_the_reason_when_only_the_user_can_go_on() {
-        for readiness in [WslReadiness::NotInstalled, WslReadiness::RebootRequired, WslReadiness::Version1Only] {
+        for readiness in [
+            WslReadiness::NotInstalled,
+            WslReadiness::NotAnswering,
+            WslReadiness::RebootRequired,
+            WslReadiness::Version1Only,
+        ] {
             assert_eq!(needs_provisioning(&readiness), Err(readiness.message()), "{readiness:?}");
         }
+    }
+
+    #[test]
+    fn a_repair_that_meets_a_silent_wsl_ends_on_the_page_for_it() {
+        let failed = |state: WslReadiness| {
+            let error = repairable(&state).unwrap_err();
+            failure::classify_failure(&repair_failure_text(RepairTarget::Distribution, &error), &[])
+        };
+        let silent = failed(WslReadiness::NotAnswering);
+        assert_eq!(silent.kind, failure::FailureKind::WslNotAnswering);
+        assert_eq!(silent.detail, WslReadiness::NotAnswering.message());
+
+        assert_eq!(
+            failed(WslReadiness::DistroMissing).headline,
+            "The Linux environment could not be rebuilt"
+        );
+        assert_eq!(repairable(&WslReadiness::Ready), Ok(()));
     }
 
     #[test]

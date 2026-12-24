@@ -15,13 +15,18 @@ import struct
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import uuid4
 
 from bionodulo.core.paths import lies_in_run, own_run_file
-from bionodulo.workflow.workflow_file import workflow_for_file
+from bionodulo.workflow.workflow_file import workflow_for_result
 
 logger = logging.getLogger(__name__)
+
+# The name a run writes its workflow under into a picture, and what it adds to a result's name for the file beside it.
+_PNG_KEYWORD = b"BioNodulo\x00"
+SIDECAR_ENDING = ".bionodulo.json"
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 # Waits between the attempts to replace a file, in seconds.
 _REPLACE_WAITS = (0.1, 0.2, 0.4)
@@ -33,6 +38,7 @@ def embed_workflow_in_outputs(
     custom_metadata: dict[str, Any] | None = None,
     *,
     run_dir: str | Path,
+    registry: Any = None,
 ) -> list[str]:
     """Embed workflow provenance into the output files of one run.
 
@@ -56,11 +62,14 @@ def embed_workflow_in_outputs(
         custom_metadata: Additional metadata to include alongside workflow.
         run_dir: The folder of the run; for the inner run of a subgraph, the
             folder of the subgraph's step.
+        registry: The node registry of the run, which knows the defaults that
+            are no credentials (see
+            :func:`~bionodulo.workflow.workflow_file.workflow_for_result`).
 
     Returns:
         List of file paths that were successfully embedded.
     """
-    provenance_payload = _build_provenance_payload(workflow, custom_metadata)
+    provenance_payload = _build_provenance_payload(workflow, custom_metadata, registry)
     embedded: list[str] = []
 
     for artifact in artifact_paths:
@@ -77,7 +86,7 @@ def embed_workflow_in_outputs(
                 # Beside the name the step returned, where extract_workflow
                 # looks; that name may be a link in a folder that is not the run's.
                 named = path if lies_in_run(path.parent, run_dir) else place
-                sidecar = named.with_name(named.name + ".bionodulo.json")
+                sidecar = named.with_name(named.name + SIDECAR_ENDING)
                 _replace_file(sidecar, json.dumps(provenance_payload, indent=2).encode("utf-8"))
         except (OSError, ValueError, KeyError) as exc:
             logger.info("No workflow written for %s: %s", path, exc)
@@ -104,7 +113,7 @@ def extract_workflow(
 
     ext = path.suffix.lower()
     try:
-        sidecar = path.with_name(path.name + ".bionodulo.json")
+        sidecar = path.with_name(path.name + SIDECAR_ENDING)
         if sidecar.is_file():
             return json.loads(sidecar.read_text(encoding="utf-8"))
         if ext == ".png":
@@ -123,7 +132,7 @@ def _embed_in_png(path: Path, payload: dict[str, Any]) -> None:
     """Embed provenance into a PNG file by adding a tEXt chunk."""
     data = path.read_bytes()
     provenance_text = json.dumps(payload, ensure_ascii=True)
-    text_data = b"BioNodulo\x00" + provenance_text.encode("utf-8")
+    text_data = _PNG_KEYWORD + provenance_text.encode("utf-8")
     chunk = _png_chunk(b"tEXt", text_data)
     ihdr_end = _find_ihdr_end(data)
     if ihdr_end == 0:
@@ -187,9 +196,36 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + chunk + struct.pack(">I", crc)
 
 
+def embedded_workflow_span(picture: BinaryIO, size: int) -> tuple[int, int]:
+    """Where the workflows that runs wrote into an open file of *size* bytes stand: start and end, or (0, 0).
+
+    They are the chunks directly behind the IHDR chunk of a PNG, where
+    :func:`_embed_in_png` puts them. Without these bytes the file is the
+    picture the step made. Only the heads of the chunks are read; a file that
+    is no PNG, or a PNG that is cut there, holds none. Moves the file position.
+    """
+    picture.seek(0)
+    if picture.read(len(_PNG_SIGNATURE)) != _PNG_SIGNATURE:
+        return 0, 0
+    head = picture.read(8)
+    if head[4:] != b"IHDR":
+        return 0, 0
+    start = end = len(_PNG_SIGNATURE) + 12 + struct.unpack(">I", head[:4])[0]
+    while end < size:
+        picture.seek(end)
+        head = picture.read(8 + len(_PNG_KEYWORD))
+        if head[4:] != b"tEXt" + _PNG_KEYWORD:
+            break
+        after = end + 12 + struct.unpack(">I", head[:4])[0]
+        if after > size:
+            break
+        end = after
+    return (start, end) if end > start else (0, 0)
+
+
 def _find_ihdr_end(data: bytes) -> int:
     """Find the byte position right after the IHDR chunk in a PNG."""
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
+    if data[:8] != _PNG_SIGNATURE:
         return 0
     pos = 8
     while pos + 8 <= len(data):
@@ -250,13 +286,14 @@ def _extract_from_text(path: Path) -> dict[str, Any] | None:
 def _build_provenance_payload(
     workflow: dict[str, Any],
     custom_metadata: dict[str, Any] | None,
+    registry: Any = None,
 ) -> dict[str, Any]:
     """Build the provenance payload dict."""
     from bionodulo import __version__
     from bionodulo.core.credentials import redact_tree
 
     payload = {
-        "workflow": redact_tree(workflow_for_file(workflow)),
+        "workflow": workflow_for_result(workflow, registry),
         "embedded_at": datetime.now(timezone.utc).isoformat(),
         "bionodulo_version": __version__,
     }

@@ -48,6 +48,20 @@ class CloudClientTests(unittest.IsolatedAsyncioTestCase):
                 await CloudClient("https://example.test", None).get("/api/health")
         self.assertNotIn("sensitive", str(caught.exception))
 
+    async def test_a_refusal_of_480_characters_arrives_whole(self):
+        refusal = "The cloud run would not find these files: ".ljust(479, "x") + "."
+        real_client = httpx.AsyncClient
+
+        def respond(request):
+            return httpx.Response(422, json={"error": refusal, "code": "files_missing"})
+
+        with patch("bionodulo_mcp.client.httpx.AsyncClient", side_effect=lambda **kw: real_client(**kw, transport=httpx.MockTransport(respond))):
+            with self.assertRaises(ApiError) as caught:
+                await CloudClient("https://example.test", None).post("/api/runs", json={})
+        self.assertEqual(len(refusal), 480)
+        self.assertTrue(str(caught.exception).endswith(f"HTTP 422: {refusal}"))
+        self.assertEqual(caught.exception.status_code, 422)
+
     async def test_health_tool_does_not_construct_authenticated_client(self):
         from bionodulo_mcp.server import get_service_health
         with patch("bionodulo_mcp.server._cloud_client", side_effect=AssertionError("auth must not run")), patch.object(CloudClient, "get", new=AsyncMock(return_value={"status": "ok"})):

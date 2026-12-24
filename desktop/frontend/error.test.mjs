@@ -126,6 +126,21 @@ test("local execution that is not ready offers its setup page", async () => {
   assert.ok(!page.commandsCalled().includes("repair_environment"));
 });
 
+test("a WSL that did not answer keeps Retry as the main button, with the setup page beside it", async () => {
+  const page = loadPage("error", {
+    commands: { get_startup_state: () => failure("wsl_not_answering", "local_execution_setup"), retry_start: () => null },
+  });
+  await flush();
+  const action = page.$("action");
+  assert.equal(action.hidden, false);
+  assert.equal(action.textContent, "Open local execution setup");
+  assert.ok(action.classList.contains("secondary"));
+  assert.ok(!page.$("restart").classList.contains("secondary"), "Retry is the primary button");
+  page.$("restart").click();
+  await flush();
+  assert.ok(page.commandsCalled().includes("retry_start"));
+});
+
 test("Copy diagnostics copies the shell's report", async () => {
   const copied = [];
   const page = loadPage("error", {

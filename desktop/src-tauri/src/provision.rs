@@ -55,10 +55,7 @@ pub fn wsl_phase_event(phase: wsl::SetupPhase, label: &str, within: f64) -> Phas
 }
 
 fn phase(app: &AppHandle, id: &str, label: &str, fraction: Option<f64>) {
-    let _ = app.emit(
-        PHASE_EVENT,
-        PhaseEvent { id: id.to_string(), label: label.to_string(), fraction },
-    );
+    let _ = app.emit(PHASE_EVENT, PhaseEvent { id: id.to_string(), label: label.to_string(), fraction });
 }
 
 fn log_line(app: &AppHandle, line: &str) {
@@ -233,7 +230,8 @@ pub(crate) fn diagnostics(app: &AppHandle) -> String {
         bundled.display(),
         mark(&bundled),
     );
-    let short = |stamp: Option<String>| stamp.map_or_else(|| "none".to_string(), |s| s.chars().take(12).collect());
+    let short =
+        |stamp: Option<String>| stamp.map_or_else(|| "none".to_string(), |s| s.chars().take(12).collect());
     out.push_str(&format!(
         "\n  deps:    installed {}, bundled {}",
         short(installed_stamp(&venv)),
@@ -289,13 +287,7 @@ async fn rebuild_venv(app: &AppHandle) -> Result<(), String> {
     let selector = python_selector(app);
     run_uv(
         app,
-        &[
-            "venv".into(),
-            venv.to_string_lossy().into_owned(),
-            "--python".into(),
-            selector,
-            "--seed".into(),
-        ],
+        &["venv".into(), venv.to_string_lossy().into_owned(), "--python".into(), selector, "--seed".into()],
     )
     .await
 }
@@ -359,12 +351,7 @@ async fn install_with_recovery(app: &AppHandle, upgrade: bool) -> Result<(), Str
     // would be superstition, so stop trying to make that step work and stop
     // performing it.
     log::warn!("[provision] build isolation is broken on this machine; installing without it");
-    phase(
-        app,
-        "deps",
-        "Retrying without an isolated build environment…",
-        Some(0.6),
-    );
+    phase(app, "deps", "Retrying without an isolated build environment…", Some(0.6));
     install_without_build_isolation(app).await
 }
 
@@ -425,24 +412,27 @@ async fn install_without_build_isolation(app: &AppHandle) -> Result<(), String> 
 ///
 /// The same dead base reports itself differently depending on how far uv gets,
 /// and which one you see depends on whether the venv's own interpreter still
-/// runs. All three were observed for one cause:
+/// runs. All of these were observed for one cause:
 ///
 ///   - it runs           -> uv resolves, then fails building (the report above)
-///   - it does not run   -> `No virtual environment found`, before resolving
+///   - it does not run   -> before resolving, `Failed to inspect Python
+///     interpreter from active virtual environment` (uv 0.13) or `No virtual
+///     environment found` (uv 0.5)
 ///   - launched directly -> the Windows stub exits 103 with `No Python at '…'`
 ///
-/// `No virtual environment found` is safe to treat as fatal here only because
-/// this runs after the venv has been created and confirmed to exist. Reaching
-/// it means the environment is there and unusable, which is precisely the case
-/// worth rebuilding for.
+/// The two that come before resolving are safe to treat as fatal here only
+/// because this runs after the venv has been created and confirmed to exist.
+/// Reaching them means the environment is there and unusable, which is
+/// precisely the case worth rebuilding for.
 ///
 /// Public so `tests/venv_recovery.rs` can hold real uv output against it rather
 /// than a copy of these strings, which would pass while the app still failed.
 pub fn is_dead_environment(message: &str) -> bool {
-    const SIGNATURES: [&str; 4] = [
+    const SIGNATURES: [&str; 5] = [
         "Failed to create temporary virtualenv",
         "Could not find a suitable Python executable",
         "No virtual environment found",
+        "Failed to inspect Python interpreter from active virtual environment",
         "No Python at",
     ];
     SIGNATURES.iter().any(|s| message.contains(s))
@@ -453,18 +443,9 @@ async fn verify(app: &AppHandle) -> Result<(), String> {
     let venv = paths::venv_path(app);
     let python = paths::venv_python(&venv);
     if !python.exists() {
-        return Err(format!(
-            "venv interpreter missing after setup: {}",
-            python.display()
-        ));
+        return Err(format!("venv interpreter missing after setup: {}", python.display()));
     }
-    run_stream(
-        app,
-        python.to_string_lossy().as_ref(),
-        &["-c".into(), wsl::VERIFY_IMPORTS.into()],
-        &[],
-    )
-    .await
+    run_stream(app, python.to_string_lossy().as_ref(), &["-c".into(), wsl::VERIFY_IMPORTS.into()], &[]).await
 }
 
 fn python_selector(app: &AppHandle) -> String {
@@ -479,10 +460,7 @@ fn python_selector(app: &AppHandle) -> String {
 async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
     let uv = paths::uv_exe(app);
     if !uv.exists() {
-        return Err(format!(
-            "Bundled uv binary not found at \"{}\".",
-            uv.display()
-        ));
+        return Err(format!("Bundled uv binary not found at \"{}\".", uv.display()));
     }
     let venv = paths::venv_path(app);
     let extra = [
@@ -499,13 +477,7 @@ async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
         // knowledge of environments belonging to installations that are gone.
         // Costs one re-download after upgrading, and buys a machine whose past
         // cannot reach into this install.
-        (
-            "UV_CACHE_DIR",
-            paths::data_root(app)
-                .join("uv-cache")
-                .to_string_lossy()
-                .into_owned(),
-        ),
+        ("UV_CACHE_DIR", paths::data_root(app).join("uv-cache").to_string_lossy().into_owned()),
     ];
     run_stream(app, uv.to_string_lossy().as_ref(), args, &extra).await
 }
@@ -518,8 +490,13 @@ async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
 /// these are ours to honour: whatever the user's shell has configured for their
 /// own Python work, this install has exactly one interpreter and one
 /// environment, and both are decided here.
-const HOSTILE_TO_INHERIT: [&str; 6] = [
+///
+/// The two `MANAGED_PYTHON` switches do worse than redirect: uv refuses to run
+/// at all when one of them meets the `UV_PYTHON_PREFERENCE` set in `run_uv`.
+const HOSTILE_TO_INHERIT: [&str; 8] = [
     "UV_PYTHON",
+    "UV_MANAGED_PYTHON",
+    "UV_NO_MANAGED_PYTHON",
     "UV_PYTHON_INSTALL_DIR",
     "UV_SYSTEM_PYTHON",
     "PYTHONHOME",
@@ -543,9 +520,7 @@ async fn run_stream(
     }
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to launch {exe}: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("failed to launch {exe}: {e}"))?;
 
     if let Some(out) = child.stdout.take() {
         let app2 = app.clone();
@@ -673,8 +648,7 @@ mod tests {
     /// declares that.
     #[test]
     fn build_requirements_cover_the_backend() {
-        let pyproject = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../pyproject.toml");
+        let pyproject = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pyproject.toml");
         let text = std::fs::read_to_string(&pyproject)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", pyproject.display()));
 
@@ -694,10 +668,7 @@ mod tests {
 
         assert!(!declared.is_empty(), "parsed no requirements at all");
         for requirement in &declared {
-            let name = requirement
-                .split(['>', '<', '=', '!', '~', '[', ' '])
-                .next()
-                .unwrap_or(requirement);
+            let name = requirement.split(['>', '<', '=', '!', '~', '[', ' ']).next().unwrap_or(requirement);
             assert!(
                 super::BUILD_REQUIREMENTS.contains(&name),
                 "the backend declares {name:?} but the fallback install seeds only {:?}",
@@ -706,8 +677,18 @@ mod tests {
         }
     }
 
+    /// `run_uv` sets `UV_PYTHON_PREFERENCE`, and uv exits with an error when
+    /// either switch is set beside it, so someone who set one for their own
+    /// work would lose the app's setup.
+    #[test]
+    fn a_managed_python_switch_of_the_user_never_reaches_uv() {
+        for switch in ["UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON"] {
+            assert!(super::HOSTILE_TO_INHERIT.contains(&switch), "{switch} is inherited");
+        }
+    }
+
     use super::{
-        before_start, deps_stamp, installed_stamp, log_event, stamp_of, wsl_phase_event, write_stamp,
+        before_start, deps_stamp, installed_stamp, log_event, stamp_of, write_stamp, wsl_phase_event,
         BeforeStart, NativeVenv, Runtime,
     };
     use crate::wsl::SetupPhase;
@@ -761,7 +742,11 @@ mod tests {
         const BUNDLED: &str = "new";
         for runtime in [Runtime::Native(NativeVenv::Usable), Runtime::Distribution] {
             assert_eq!(before_start(runtime, Some("new"), BUNDLED), BeforeStart::Start, "{runtime:?}");
-            assert_eq!(before_start(runtime, Some("old"), BUNDLED), BeforeStart::UpdateComponents, "{runtime:?}");
+            assert_eq!(
+                before_start(runtime, Some("old"), BUNDLED),
+                BeforeStart::UpdateComponents,
+                "{runtime:?}"
+            );
             assert_eq!(before_start(runtime, None, BUNDLED), BeforeStart::UpdateComponents, "{runtime:?}");
         }
     }
@@ -824,6 +809,23 @@ mod tests {
     }
 
     #[test]
+    fn recognises_how_current_uv_reports_an_environment_it_cannot_start() {
+        // What uv 0.13.17 printed for an environment without its base, without
+        // its pyvenv.cfg and without its own interpreter.
+        for cause in [
+            r"Broken Python trampoline at `venv\Scripts\python.exe`, was the underlying Python interpreter removed?",
+            r"Querying Python at `C:\x\venv\Scripts\python.exe` failed with exit status exit code: 106",
+            r"Python interpreter not found at `C:\x\venv\Scripts\python.exe`",
+        ] {
+            let message = format!(
+                "error: Failed to inspect Python interpreter from active virtual environment \
+                 at `venv\\Scripts\\python.exe`\n  cause: {cause}"
+            );
+            assert!(is_dead_environment(&message), "{message}");
+        }
+    }
+
+    #[test]
     fn recognises_the_launcher_stub_variant() {
         // Same dead base, different reporter: the Windows venv launcher.
         assert!(is_dead_environment(
@@ -835,12 +837,8 @@ mod tests {
     fn does_not_rebuild_for_unrelated_failures() {
         // Rebuilding costs minutes and discards a working environment, so a
         // network or resolver failure must not trigger it.
-        assert!(!is_dead_environment(
-            "error: Failed to fetch: https://pypi.org/simple/fastapi/"
-        ));
-        assert!(!is_dead_environment(
-            "error: No solution found when resolving dependencies"
-        ));
+        assert!(!is_dead_environment("error: Failed to fetch: https://pypi.org/simple/fastapi/"));
+        assert!(!is_dead_environment("error: No solution found when resolving dependencies"));
     }
 
     #[test]
@@ -899,12 +897,7 @@ mod tests {
 
     #[test]
     fn keeps_every_captured_line_in_order() {
-        let msg = format_failure(
-            "uv.exe",
-            &args(&["pip"]),
-            Some(2),
-            &args(&["first", "second", "third"]),
-        );
+        let msg = format_failure("uv.exe", &args(&["pip"]), Some(2), &args(&["first", "second", "third"]));
 
         let body = msg.split_once(":\n").expect("no reason section").1;
         assert_eq!(body, "first\nsecond\nthird");

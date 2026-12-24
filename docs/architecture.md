@@ -59,6 +59,13 @@ never sees it. A node id that cannot name a folder, a registry definition and
 a broken data contract keep their 400 answers. The assistant's `run_workflow`
 uses the same check.
 
+A link that is not an object or does not name both its ends is an error
+(`invalid_edge`) at every level: the run would go on without it. A run of
+selected nodes is refused too when such a link may have fed one of them. An
+error of the code `cycle` carries `node_ids`, the nodes of one circle in link
+order. The data contracts read a step's values in the order the run does:
+what is set under `inputs` goes before params and widgets.
+
 A subgraph's inner workflow has parameters of its own: validation checks its
 `{{name}}` references against what it declares and `subgraph_seed`, and the
 run and the dry run hand it its seed and nothing else
@@ -322,6 +329,15 @@ lies outside the sampled blocks or in a file past the sampling budget, and
 nothing past the first 20,000 files is seen but their number. Measured on
 Windows 11 with on-access scanning, warm: about 0.3 s for 20,000 small files
 and under 50 ms for five 2 GB files.
+
+At its end a run writes its workflow into its pictures and beside its other
+results, after the steps that read them were keyed. The key leaves both out: a
+PNG is read without its BioNodulo chunks (`embedded_workflow_span` in
+`bionodulo/provenance/workflow_embed.py`), and in a folder
+`<name>.bionodulo.json` is passed over when `<name>` stands beside it. So the
+next run takes a step that read a picture or a result folder from the cache.
+The head of every listed `.png` is read for this, also past the sampling
+budget: about 5 s for 20,000 pictures.
 
 A folder given under a parameter whose name says the node writes there
 (`tmp_dir`, `out_dir`, `working_dir`, `intermediate_results_dir`,
@@ -646,6 +662,16 @@ operator's relay at another service of that machine. The guard's refusal names t
 kind of address it refused, and `BIONODULO_ALLOW_PRIVATE_EGRESS` only for the
 kinds the setting allows.
 
+A path is an address too: on Windows a mere look at `\\host\share\x` makes the
+system sign in to that host with the person's account. A path that comes out of
+a workflow, a request, a web page or the assistant's model is therefore judged
+by its text before the disk is asked (`resolve_inside` in
+`bionodulo/core/paths.py`): one on a share the workspace does not lie on is
+refused. A drive letter is looked up, because it stands for a disk or share the
+person connected, and then has to lead into the workspace. Opening and
+validating a workflow looks at no such place; the first moment a share a
+workflow names is read is Run (or Dry run), which the person starts.
+
 Known limits: the guard resolves a name before the request and the request
 resolves it again, so a name server that answers differently the second time
 is not caught (as for the HTTP Request node). A record is not signed: a writer
@@ -677,6 +703,15 @@ stderr (its log files and their log events). A tool that prints a secret
 prints it; the engine does not rewrite tool output. A password typed into a
 node parameter is part of the workflow document, which a run keeps whole to
 reopen and retry it; the credential store (`credential://`) keeps it out.
+
+The copies a run writes into its pictures, beside its other results and into
+its RO-Crate hide what a person typed under a secret's name
+(`workflow_for_result` in `bionodulo/workflow/workflow_file.py`), and nothing
+else, because a run refuses a `***` where a credential belongs: an empty value
+stays empty, and a value stays when its input is known to hold no credential
+(`ORDINARY_VALUES_UNDER_SECRET_NAMES`: the `key` of JSON Operations is a field)
+or when it is the default the node class declares. Of an input nothing is known
+about, as in a node a person added, the value is hidden.
 
 The mask recognises a secret for certain: token shapes, an `Authorization`
 or `Proxy-Authorization` header with any scheme or none (the scheme stays,
@@ -723,6 +758,19 @@ paths, the shell's `pwd: /path` and `PWD=/path`, a file such as
 readable. Masking takes time linear in the length of the text. Output
 summaries use the broader `redact_secret_text`, which also masks every URL
 query and long random-looking runs.
+
+The lines of a log are masked as the one text they are, not one by one
+(`redact_log_lines`): a password on the line below its name, a YAML block and
+the body of a private key say nothing about themselves. The lines of one step
+and stream belong together, and as many come back as went in; a line that holds
+a mask may stand a line or two earlier than it was. A key that ends in lines
+whose beginning was cut off is hidden up to its end. This holds for what the
+assistant's model reads of a log and for what an MCP host reads of a run
+(`mask_run`, below); the person sees the lines as the tool printed them. Three
+limits: a value whose name stands on the page before is shown; so is a page
+that lies wholly inside a private key; and the log text of a cloud run names no
+steps, so a line of a step that ran at the same time may stand between a name
+and its value.
 
 The plan of a dry run is masked too: its parameters and inputs by name and by
 text (`redact_value_tree`), its command with `redact_shell_text`, which keeps
@@ -947,7 +995,36 @@ The engine's check of a workflow (`POST /api/workflow/validate`) and its
 refusal of a run (422) name the errors by node; the editor lists them in Issues
 and marks the nodes until the node or its links change. A check that got no
 answer does not make a workflow valid: nothing runs until the person chooses
-Run anyway.
+Run anyway. Nodes wired in a circle are named by their titles; that row goes
+with an edit of any node.
+
+A person cannot see a link the editor cannot draw. So a workflow that comes
+from outside (a file, a template, a proposal, a cloud row) loses such links on
+opening, inside subgraphs too (`withReadableLinks` in
+`web/src/utils/workflowEdges.ts`), and a message says how many. Do not add this
+to `normalizeWorkflow`: it also runs on edits, stored tabs and what a room
+hands over, where a link would go without a word. A cloud row opened this way
+still holds the links, so `CloudSaveQueue` remembers it (`rowDiffers`): opening
+writes nothing, and the next save or run writes the row although the tab was
+not edited.
+
+A step that is sure to run and holds an address it cannot fetch is reported
+too. `unfetchable_addresses` in `bionodulo/workflow/cloud_files.py` finds them
+with the walk that lists the files a cloud run lacks: an `s3://` or `gs://`
+address in an input step and any address in a text that lists files are errors
+(`missing_required_value`), one in the file input of a tool step is a warning,
+since a few tools open an address themselves. An input step from outside the
+application is never judged. The sentence names the scheme, not the address,
+which can hold a key. The editor turns the sentence into a row of its own
+(`addressIssue` in `web/src/features/issues/engineIssues.ts`);
+`tests/fixtures/address_messages.json` keeps the two in step.
+
+In the hosted editor every row of a sample sheet is saved into the tab's own
+cloud workflow and submitted against that revision. `CloudSaveQueue.hold` keeps
+the tab's debounced save back until the website has answered for the row, or
+that save would move the workflow on before the website reads it. The uploads of
+all rows are checked together (`web/src/features/runs/hostedInputs.ts`); one
+missing file refuses the whole sheet.
 
 ## Node registry
 
@@ -1344,6 +1421,16 @@ refused: two calls work here too. A host checks the copy it reads: `validate_wor
 `desktop_validate_workflow` and a dry run of `desktop_submit_run` send the word
 `masked` for each `***`, so the check above does not refuse it.
 
+What an MCP host reads of a run is masked too, by name (a run parameter
+`db_password`) and by text, the lines of a log together: `mask_run` in the MCP
+package for `desktop_get_run`, `desktop_get_run_logs`, `get_run_status` and
+`get_run_events`, `runView` (`apps/web/lib/mcp/run-view.ts`) on the website for
+`get_run_status`, `get_run_events` and the run of `open_bionodulo`.
+`get_run_outputs` keeps its download links whole, since a masked link does not
+open. The resource `bionodulo://runs` lists runs without their logs and inputs.
+`desktop_submit_run` refuses a run parameter that holds only `***`, except in a
+dry run: the engine does not judge run parameters.
+
 ## Collaboration transports
 
 A collaboration room is a Yjs document that every participant edits. It can
@@ -1595,7 +1682,8 @@ Apply works what the proposal changed since then into the tab as it is now
 sync) and writes only the difference into the room. Where a collaborator
 changed the same thing the person is asked. A proposal without that record can
 only replace the workflow as a whole, and with someone else in the room the
-person is asked first.
+person is asked first. Somebody who may only view the session gets the
+proposal in a tab of its own, as they get a file.
 
 The app's backend asks for a sign-in token on runs and on its event socket
 while the setting `bionodulo.collab.enabled` is on. The editor turns it on for

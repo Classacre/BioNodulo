@@ -38,6 +38,7 @@ from xml.sax.saxutils import escape
 import pytest
 
 from bionodulo.nodes.command_node import ValueText, _shell_join, render_command_for_run
+from tests.support.made_up_inputs import RANDOM_NAME, made_up_value
 
 PATH_TEXTS = [
     "", ".", "..", "reads.fq", ".hidden", "sub/reads.tar.gz", "./reads.fq", "a/./b", "a//b/", "../up/x.fq", "~/x.fq",
@@ -164,39 +165,6 @@ def test_a_program_gets_a_marked_argument_as_plain_text() -> None:
     assert done.stdout.strip() == "['a b|c']"
 
 
-# A file name for each kind of file, so that a node's check of an extension passes.
-_SUFFIXES = {
-    "BAM": ".bam", "SAM": ".sam", "CRAM": ".cram", "VCF": ".vcf.gz", "BCF": ".bcf", "FASTA": ".fasta", "FASTQ": ".fastq.gz",
-    "BED": ".bed", "GFF": ".gff3", "GTF": ".gtf", "TSV": ".tsv", "CSV": ".csv", "JSON": ".json", "GFA": ".gfa",
-    "NEWICK": ".nwk", "TXT": ".txt", "H5AD": ".h5ad", "PDB": ".pdb",
-}
-
-
-def _made_up_value(name: str, spec: Any) -> Any:
-    kind, options = spec, {}
-    if isinstance(spec, (list, tuple)) and spec:
-        kind = spec[0]
-        options = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
-    if isinstance(kind, (list, tuple)):
-        return options.get("default", kind[0] if kind else "")
-    if kind == "INT":
-        return options.get("default", max(1, int(options.get("min", 1) or 1)))
-    if kind == "FLOAT":
-        return options.get("default", 1.0)
-    if kind == "BOOLEAN":
-        return bool(options.get("default", False))
-    if kind == "STRING":
-        return options.get("default") or "sampleA"
-    first = str(kind).split("|")[0].strip().upper()
-    if first.startswith("LIST"):
-        return [f"/data/{name}_1.txt", f"/data/{name}_2.txt"]
-    return f"/data/{name}{_SUFFIXES.get(first, '.dat')}"
-
-
-# The random part of a folder a node makes with tempfile.mkdtemp while it renders.
-_RANDOM_NAME = re.compile(r"-[a-z0-9_]{8}(?=[/\\])")
-
-
 @pytest.mark.parametrize("sections", [("required",), ("required", "optional")], ids=["required inputs", "every input"])
 def test_every_builtin_command_renders_the_same_with_marked_values(
     builtin_registry: Any, tmp_path: Path, sections: tuple[str, ...]
@@ -212,7 +180,7 @@ def test_every_builtin_command_renders_the_same_with_marked_values(
         # Two ids differ only in case, which is one folder on Windows and macOS.
         output.mkdir(exist_ok=True)
         inputs = {
-            name: _made_up_value(name, spec) for section in sections for name, spec in (declared.get(section) or {}).items()
+            name: made_up_value(name, spec) for section in sections for name, spec in (declared.get(section) or {}).items()
         }
         inputs |= {"output": str(output), "output_dir": str(output)}
 
@@ -222,7 +190,7 @@ def test_every_builtin_command_renders_the_same_with_marked_values(
 
         outcomes = [_outcome(plain), _outcome(lambda: render_command_for_run(node_class, dict(inputs))[0])]
         rendered += not isinstance(outcomes[0], tuple)
-        expected, marked = (_RANDOM_NAME.sub("-RANDOM", str(outcome)) for outcome in outcomes)
+        expected, marked = (RANDOM_NAME.sub("-RANDOM", str(outcome)) for outcome in outcomes)
         if marked != expected:
             differences[node_id] = (expected[:300], marked[:300])
     assert not differences, f"{len(differences)} nodes: {dict(list(differences.items())[:5])}"

@@ -16,6 +16,10 @@ const NEEDS_RESTART = {
   requiresWsl: true, state: "reboot-required", userFixable: false, enabled: false,
   message: "Windows needs to restart before workflows can run on this PC.",
 };
+const NOT_ANSWERING = {
+  requiresWsl: true, state: "wsl-not-answering", userFixable: false, enabled: true, registered: false,
+  message: "WSL2, which runs workflows on this PC, did not answer. Wait a moment and try again.",
+};
 const NATIVE = {
   requiresWsl: false, state: "ready", userFixable: true, enabled: false,
   message: "Local execution runs natively on this platform.",
@@ -62,6 +66,8 @@ test("what is offered follows the state of local execution", async () => {
     // and removed.
     [ENGINE_MISSING, /engine inside it is missing/, "Set up again", true],
     [NEEDS_RESTART, /needs to restart/, null, false],
+    // Nothing is known about the distribution, so nothing is done to it.
+    [NOT_ANSWERING, /did not answer/, null, false],
     [NATIVE, /runs natively/, null, false],
   ]) {
     const page = await manage({ get_local_execution_status: () => status });

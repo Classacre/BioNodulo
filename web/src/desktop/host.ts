@@ -93,6 +93,7 @@ export interface UpdateCheck {
 export type LocalExecutionState =
   | 'ready'
   | 'wsl-missing'
+  | 'wsl-not-answering'
   | 'reboot-required'
   | 'distro-missing'
   | 'wsl-v1'

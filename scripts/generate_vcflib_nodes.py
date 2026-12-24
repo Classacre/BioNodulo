@@ -44,7 +44,7 @@ No declaration (46)
     parameters. Inventing a flag set for them is not an option.
 
 Usage:
-    python scripts/generate_vcflib_nodes.py \
+    python -m scripts.generate_vcflib_nodes \
         --help-dir artifacts/vcflib-help \
         --family bionodulo/nodes/builtin/vcflib_family \
         --manifest reports/node-expansion/vcflib-generated.json
@@ -59,9 +59,8 @@ from pathlib import Path
 import re
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from generate_subcommand_nodes import build_node  # noqa: E402
-from dump_tool_help import probe_value_flags  # noqa: E402
+from scripts.dump_tool_help import probe_value_flags
+from scripts.generate_subcommand_nodes import build_node
 
 VERSION = "1.0.15"
 DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
@@ -445,7 +444,7 @@ def main() -> None:
                 input_flag = (f"-{flag['short']}" if flag.get("short_only")
                               else f"--{flag['long']}")
                 break
-        body, info = build_node(tool, "", parsed, sha, args.commit, args.family.name,
+        body, info = build_node(tool, "", parsed, sha, args.commit,
                                 required, {
                                     "base_class": "VcflibBase",
                                     "input_port": args.input_port,
