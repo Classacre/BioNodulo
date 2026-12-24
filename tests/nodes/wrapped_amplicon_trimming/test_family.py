@@ -182,6 +182,24 @@ def test_differential_abundance_outputs_follow_selected_analysis(tmp_path: Path)
     ) == "group is required for structural-zero detection or the global test"
 
 
+def test_aldex2_script_names_the_features_and_passes_the_sample_summary() -> None:
+    script = (ASSET_DIR / "aldex2.R").read_text(encoding="utf-8")
+    assert "data.frame(feature = rownames(aldex_obj), aldex_obj, check.names = FALSE)" in script
+    assert "write.table(aldex_table," in script
+    assert "aldex.effect(aldex_clr_obj, include.sample.summary = include_sample_summary)" in script
+
+
+def test_ancombc_script_reads_numbers_as_numbers_and_no_group_as_null() -> None:
+    script = (ASSET_DIR / "ancombc.R").read_text(encoding="utf-8")
+    for name, kind in {"alpha": "double", "max_iter": "integer", "zero_cut": "double", "tol": "double"}.items():
+        assert re.search(rf'dest = "{name}", type = "{kind}"', script)
+    assert 'group <- if (is.null(opt$group) || opt$group == "") NULL else opt$group' in script
+    assert "group = group," in script
+    # write.csv2 writes a decimal comma.
+    assert "write.csv2" not in script
+    assert 'data.frame(samp_frac = ancombc_obj$samp_frac)' in script
+
+
 def test_miniasm_accepts_fasta_or_fastq_and_bounds_ratio_parameters() -> None:
     read_types = family.MiniasmNode.INPUT_TYPES()["required"]["read_file"][0]
     assert read_types == ("FASTA", "FASTQ")
