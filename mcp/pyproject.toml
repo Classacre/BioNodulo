@@ -1,6 +1,6 @@
 [project]
 name = "bionodulo-mcp"
-version = "0.1.0"
+version = "0.1.1a10"
 description = "MCP server for the BioNodulo platform: account, runs, workflows, billing, files, hosted AI, and the local desktop execution engine"
 readme = "README.md"
 authors = [

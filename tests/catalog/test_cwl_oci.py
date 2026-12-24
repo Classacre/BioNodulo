@@ -15,7 +15,7 @@ from bionodulo.nodes.contract.cwl_oci import CwlOciContract, CwlOciImportError, 
 from bionodulo.nodes.contract.environments import ExecutionPlatform
 from bionodulo.nodes.generation.oci import OciResolutionError, resolve_oci_pull
 from bionodulo.nodes.registry import NodeRegistry
-from scripts.audit_oci_reference_coverage import audit_oci_coverage
+from bionodulo.nodes.generation.oci_audit import audit_oci_coverage
 
 
 def _digest(content: bytes) -> str:

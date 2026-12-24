@@ -46,7 +46,7 @@ ArtifactId = Annotated[
 ]
 
 
-class _StrictFrozenModel(BaseModel):
+class StrictFrozenModel(BaseModel):
     """Strict value model; ``model_construct`` is a trusted-only escape hatch.
 
     An instance made with ``model_construct`` is not validated, and since
@@ -90,7 +90,7 @@ class UnknownArtifactTypeError(ValueError):
     """Raised when compatibility is requested for an unregistered type."""
 
 
-class ArtifactType(_StrictFrozenModel):
+class ArtifactType(StrictFrozenModel):
     type_id: ArtifactId
     container: ArtifactContainer | None
     parents: tuple[ArtifactId, ...] = ()
@@ -107,7 +107,7 @@ class ArtifactType(_StrictFrozenModel):
         return self
 
 
-class ArtifactPort(_StrictFrozenModel):
+class ArtifactPort(StrictFrozenModel):
     port_id: ArtifactId
     artifact_type: ArtifactId
     cardinality: Cardinality
@@ -136,7 +136,7 @@ def _derive_registry_graph(
     return types_by_id, MappingProxyType(ancestor_closure)
 
 
-class ArtifactRegistry(_StrictFrozenModel):
+class ArtifactRegistry(StrictFrozenModel):
     types: tuple[ArtifactType, ...]
 
     @property

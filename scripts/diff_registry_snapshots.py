@@ -10,7 +10,7 @@ Every record's exact JSON is hashed, so "changed" means the registry content for
 that accession differs, not merely that a timestamp moved.
 
 Usage:
-    python scripts/diff_registry_snapshots.py \
+    python -m scripts.diff_registry_snapshots \
         --base-dir reports/biotools_registry/current \
         --target-dir reports/biotools_registry/resync \
         --output reports/biotools_registry/snapshot-diff.json
@@ -23,22 +23,11 @@ import hashlib
 import json
 from pathlib import Path
 
+from bionodulo.nodes.generation.registry_snapshot import read_manifest
+
 
 def record_hash(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def load_manifest(snapshot_dir: Path) -> dict:
-    manifest = json.loads((snapshot_dir / "manifest.json").read_text(encoding="utf-8"))
-    if not manifest.get("complete"):
-        raise ValueError(f"{snapshot_dir} is not a complete verified snapshot")
-    digest = hashlib.sha256()
-    with (snapshot_dir / "registry.jsonl").open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    if digest.hexdigest() != manifest["sha256"]:
-        raise ValueError(f"{snapshot_dir} registry.jsonl does not match its manifest hash")
-    return manifest
 
 
 def iterate(snapshot_dir: Path):
@@ -54,8 +43,8 @@ def iterate(snapshot_dir: Path):
 
 
 def diff(base_dir: Path, target_dir: Path) -> dict:
-    base_manifest = load_manifest(base_dir)
-    target_manifest = load_manifest(target_dir)
+    base_manifest = read_manifest(base_dir)
+    target_manifest = read_manifest(target_dir)
 
     additions: list[dict] = []
     removals: list[dict] = []
