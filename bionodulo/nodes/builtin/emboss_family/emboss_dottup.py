@@ -48,8 +48,8 @@ class EmbossDottupNode(EmbossBase):
             },
             "optional": {
                 "wordsize": ('INT', {'min': 2, 'default': 10, 'description': 'Word size'}),
-                "stretch": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Stretch axes'}),
-                "boxit": ('BOOLEAN', {'default': True, 'description': 'Draw a box around dotplot'}),
+                "stretch": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Y draws the plot stretched to fill the page instead of keeping the proportions of the sequences'}),
+                "boxit": ('BOOLEAN', {'default': True, 'description': 'Draw a box around dotplot. Not used with stretch'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -101,4 +101,6 @@ class EmbossDottupNode(EmbossBase):
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")
+        if inputs.get("stretch") == "Y":
+            command[command.index("-graph")] = "-xygraph"
         return command

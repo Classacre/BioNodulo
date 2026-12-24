@@ -1,0 +1,290 @@
+[
+  {
+    "finding": "N0266",
+    "node": "emboss_digest",
+    "why": "EMBOSS 6.6.0 has no program digest; it was renamed to pepdigest.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/Makefile.am",
+    "inputs": {
+      "seqall": "{tmp}/a.fa"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "has": [
+      "pepdigest\n-seqall"
+    ]
+  },
+  {
+    "finding": "N0269",
+    "node": "emboss_aaindexextract",
+    "why": "The indices are written into the EMBOSS data folder, so the node returned an empty file.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/aaindexextract.c",
+    "inputs": {
+      "infile": "{tmp}/aaindex1"
+    },
+    "make": {
+      "aaindex1": "H A\n//\n"
+    },
+    "has": [
+      "EMBOSS_DATA",
+      "_$program",
+      "AAINDEX",
+      "-infile"
+    ],
+    "files": [
+      "stdout.txt",
+      "AAINDEX"
+    ]
+  },
+  {
+    "finding": "N0270",
+    "node": "emboss_cutgextract",
+    "why": "The codon usage tables are written into the EMBOSS data folder; only the log came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/cutgextract.c",
+    "inputs": {
+      "directory": "{tmp}/cutg"
+    },
+    "make": {
+      "cutg/a.codon": ">x\n"
+    },
+    "has": [
+      "EMBOSS_DATA",
+      "_$program",
+      "CODONS",
+      "-directory"
+    ],
+    "files": [
+      "outfile.out",
+      "CODONS"
+    ]
+  },
+  {
+    "finding": "N0271",
+    "node": "emboss_cutgextract",
+    "why": "directory is a folder; a file path is refused by the program.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/cutgextract.acd",
+    "inputs": {
+      "directory": "{tmp}/a.fa"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "refuses": "is a file"
+  },
+  {
+    "finding": "N0287",
+    "node": "emboss_cutseq",
+    "why": "With neither end given the whole sequence is cut out and an empty record is written.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/cutseq.c",
+    "inputs": {
+      "sequence": "{tmp}/a.fa"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "refuses": "from and to"
+  },
+  {
+    "finding": "N0287",
+    "node": "emboss_cutseq",
+    "why": "A position before the first base is moved to 1 by the program without a word in the result.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/cutseq.acd",
+    "inputs": {
+      "sequence": "{tmp}/a.fa",
+      "from": 0,
+      "to": 4
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "refuses": "from must be at least 1"
+  },
+  {
+    "finding": "N0290",
+    "node": "emboss_distmat",
+    "why": "The program ends on any base position other than 1, 2, 3, 12 and 123.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/distmat.c",
+    "inputs": {
+      "sequence": "{tmp}/a.fa",
+      "position": 4
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "refuses": "position 4"
+  },
+  {
+    "finding": "N0285",
+    "node": "emboss_dotmatcher",
+    "why": "With stretch the plot is drawn on xygraph, so the file name given to graph is not used.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/dotmatcher.c",
+    "inputs": {
+      "asequence": "{tmp}/a.fa",
+      "bsequence": "{tmp}/a.fa",
+      "stretch": "Y"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "has": [
+      "-xygraph\npng\n-goutfile"
+    ],
+    "lacks": [
+      "\n-graph\n"
+    ]
+  },
+  {
+    "finding": "N0286",
+    "node": "emboss_dottup",
+    "why": "With stretch the plot is drawn on xygraph, so the file name given to graph is not used.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/dottup.c",
+    "inputs": {
+      "asequence": "{tmp}/a.fa",
+      "bsequence": "{tmp}/a.fa",
+      "stretch": "Y"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "has": [
+      "-xygraph\npng\n-goutfile"
+    ],
+    "lacks": [
+      "\n-graph\n"
+    ]
+  },
+  {
+    "finding": "N0279",
+    "node": "emboss_abiview",
+    "why": "abiview draws one page per 40 bases; only the first page came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/abiview.c",
+    "inputs": {
+      "infile": "{tmp}/a.abi"
+    },
+    "make": {
+      "a.abi": "x"
+    },
+    "files": [
+      "outseq.out",
+      "graph.1.png",
+      "graph_pages"
+    ]
+  },
+  {
+    "finding": "N0280",
+    "node": "emboss_banana",
+    "why": "A long sequence is drawn on several pages; only the first came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/banana.c",
+    "inputs": {
+      "sequence": "{tmp}/a.fa"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "files": [
+      "outfile.out",
+      "graph.1.png",
+      "graph_pages"
+    ]
+  },
+  {
+    "finding": "N0281",
+    "node": "emboss_charge",
+    "why": "One page is drawn per sequence; only the first came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/charge.c",
+    "inputs": {
+      "seqall": "{tmp}/a.fa",
+      "plot": "Y"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "files": [
+      "outfile.out",
+      "graph.1.png",
+      "graph_pages"
+    ]
+  },
+  {
+    "finding": "N0282",
+    "node": "emboss_cpgplot",
+    "why": "One page is drawn per sequence; only the first came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/cpgplot.c",
+    "inputs": {
+      "sequence": "{tmp}/a.fa"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "files": [
+      "outfile.out",
+      "outfeat.out",
+      "graph.1.png",
+      "graph_pages"
+    ]
+  },
+  {
+    "finding": "N0283",
+    "node": "emboss_dan",
+    "why": "One page is drawn per sequence; only the first came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/dan.c",
+    "inputs": {
+      "sequence": "{tmp}/a.fa",
+      "plot": "Y"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "files": [
+      "outfile.txt",
+      "graph.1.png",
+      "graph_pages"
+    ]
+  },
+  {
+    "finding": "N0277",
+    "node": "emboss_density",
+    "why": "One page is drawn per sequence; only the first came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/density.c",
+    "inputs": {
+      "seqall": "{tmp}/a.fa",
+      "display": "D"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "files": [
+      "outfile.txt",
+      "graph.1.png",
+      "graph_pages"
+    ]
+  },
+  {
+    "finding": "N0275",
+    "node": "emboss_emma",
+    "why": "An own matrix (o) needs its file; without it the run cannot use one.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/emma.acd",
+    "inputs": {
+      "sequence": "{tmp}/a.fa",
+      "pwmatrix": "o"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "refuses": "pairwisedatafile"
+  },
+  {
+    "finding": "N0275",
+    "node": "emboss_emma",
+    "why": "An own matrix (o) needs its file; without it the run cannot use one.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/emma.c",
+    "inputs": {
+      "sequence": "{tmp}/a.fa",
+      "dnamatrix": "o"
+    },
+    "make": {
+      "a.fa": ">a\nACGTACGTAC\n"
+    },
+    "refuses": "mamatrixfile"
+  }
+]

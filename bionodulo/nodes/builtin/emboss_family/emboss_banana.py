@@ -23,9 +23,9 @@ class EmbossBananaNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Plot bending and curvature data for B-DNA'
     SEARCH_ALIASES = ["emboss", 'banana']
-    RETURN_TYPES = ('FILE', 'FILE')
-    RETURN_NAMES = ('outfile', 'graph')
-    OUTPUT_FILENAMES = ('outfile.out', 'graph.1.png')
+    RETURN_TYPES = ('FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outfile', 'graph', 'graph_pages')
+    OUTPUT_FILENAMES = ('outfile.out', 'graph.1.png', 'graph_pages')
     REQUIRED_EXECUTABLES = ['banana']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
@@ -48,7 +48,7 @@ class EmbossBananaNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "residuesperline": ('INT', {'default': 50, 'description': 'Number of residues to be displayed on each line'}),
+                "residuesperline": ('INT', {'default': 50, 'description': 'Number of residues to be displayed on each line. Changes the plot only'}),
                 'anglesfile': ("FILE", {"description": 'DNA base trimer roll angles data file'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -57,7 +57,15 @@ class EmbossBananaNode(EmbossBase):
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in ('graph.1.png',)]
+        return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put every page the program drew into ``graph_pages``."""
+        folder = next(path for path in outputs if path.name == "graph_pages")
+        for page in folder.parent.glob("graph.*.png"):
+            folder.mkdir(exist_ok=True)
+            (folder / page.name).write_bytes(page.read_bytes())
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

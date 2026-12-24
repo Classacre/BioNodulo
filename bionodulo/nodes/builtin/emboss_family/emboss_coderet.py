@@ -43,7 +43,7 @@ class EmbossCoderetNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'seqall': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'seqall': ((("FASTA", "FILE")), {"description": 'DNA entries with their feature table (EMBL or GenBank); plain FASTA has none and gives empty sequence outputs'}),
             },
             "optional": {
 

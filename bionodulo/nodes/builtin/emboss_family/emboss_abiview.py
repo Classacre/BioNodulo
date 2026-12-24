@@ -23,9 +23,9 @@ class EmbossAbiviewNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Display the trace in an ABI sequencer file'
     SEARCH_ALIASES = ["emboss", 'abiview']
-    RETURN_TYPES = ('FILE', 'FILE')
-    RETURN_NAMES = ('outseq', 'graph')
-    OUTPUT_FILENAMES = ('outseq.out', 'graph.1.png')
+    RETURN_TYPES = ('FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outseq', 'graph', 'graph_pages')
+    OUTPUT_FILENAMES = ('outseq.out', 'graph.1.png', 'graph_pages')
     REQUIRED_EXECUTABLES = ['abiview']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
@@ -48,13 +48,13 @@ class EmbossAbiviewNode(EmbossBase):
                 'infile': ("FILE", {"description": 'ABI sequencing trace file'}),
             },
             "optional": {
-                "startbase": ('INT', {'min': 0, 'default': 0, 'description': 'First base to report or display'}),
+                "startbase": ('INT', {'min': 0, 'default': 0, 'description': 'First base to report or display. Changes the plot only; the sequence output always starts at the first base'}),
                 "endbase": ('INT', {'default': 0, 'description': 'Last base to report or display'}),
-                "separate": ('BOOLEAN', {'default': False, 'description': 'Separate the trace graphs for the 4 bases'}),
-                "yticks": ('BOOLEAN', {'default': False, 'description': 'Display y-axis ticks'}),
-                "sequence": ('BOOLEAN', {'default': True, 'description': 'Display the sequence on the graph'}),
-                "window": ('INT', {'default': 40, 'description': 'Sequence display window size'}),
-                "bases": ('STRING', {'default': 'GATC', 'description': 'Base graphs to be displayed'}),
+                "separate": ('BOOLEAN', {'default': False, 'description': 'Separate the trace graphs for the 4 bases. Changes the plot only'}),
+                "yticks": ('BOOLEAN', {'default': False, 'description': 'Display y-axis ticks. Changes the plot only'}),
+                "sequence": ('BOOLEAN', {'default': True, 'description': 'Display the sequence on the graph. Changes the plot only'}),
+                "window": ('INT', {'default': 40, 'description': 'Number of bases drawn on each page of the plot'}),
+                "bases": ('STRING', {'default': 'GATC', 'description': 'Base graphs to be displayed. Changes the plot only'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -62,7 +62,15 @@ class EmbossAbiviewNode(EmbossBase):
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in ('graph.1.png',)]
+        return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put every page the program drew into ``graph_pages``."""
+        folder = next(path for path in outputs if path.name == "graph_pages")
+        for page in folder.parent.glob("graph.*.png"):
+            folder.mkdir(exist_ok=True)
+            (folder / page.name).write_bytes(page.read_bytes())
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

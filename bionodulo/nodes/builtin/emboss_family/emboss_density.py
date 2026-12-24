@@ -23,9 +23,9 @@ class EmbossDensityNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Draw a nucleic acid density plot'
     SEARCH_ALIASES = ["emboss", 'density']
-    RETURN_TYPES = ('FILE', 'FILE')
-    RETURN_NAMES = ('outfile', 'graph')
-    OUTPUT_FILENAMES = ('outfile.txt', 'graph.1.png')
+    RETURN_TYPES = ('FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outfile', 'graph', 'graph_pages')
+    OUTPUT_FILENAMES = ('outfile.txt', 'graph.1.png', 'graph_pages')
     REQUIRED_EXECUTABLES = ['density']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
@@ -57,7 +57,15 @@ class EmbossDensityNode(EmbossBase):
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in ('graph.1.png',)]
+        return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put every page the program drew into ``graph_pages``."""
+        folder = next(path for path in outputs if path.name == "graph_pages")
+        for page in folder.parent.glob("graph.*.png"):
+            folder.mkdir(exist_ok=True)
+            (folder / page.name).write_bytes(page.read_bytes())
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

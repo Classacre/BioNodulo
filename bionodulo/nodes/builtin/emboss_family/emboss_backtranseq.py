@@ -46,7 +46,7 @@ class EmbossBacktranseqNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                'cfile': ("FILE", {"description": 'Input file'}),
+                'cfile': ("FILE", {"description": 'Codon usage table used for the back-translation; left empty, the human table (Ehuman.cut) is used'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

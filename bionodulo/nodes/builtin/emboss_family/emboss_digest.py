@@ -1,4 +1,4 @@
-"""EMBOSS digest: Report on protein proteolytic enzyme or reagent cleavage sites.
+"""EMBOSS digest: Report on protein cleavage sites. Runs pepdigest, the new name of EMBOSS digest.
 
 Generated from the suite's own ACD definition for digest in the pinned
 emboss==6.6.0 image. ACD SHA-256: 862260262337518749ed38badc99822a18d15371f4961e5058e4f0490fcfe2a6
@@ -15,20 +15,20 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossDigestNode(EmbossBase):
-    """Report on protein proteolytic enzyme or reagent cleavage sites"""
+    """Report on protein cleavage sites. Runs pepdigest, the new name of EMBOSS digest"""
 
     NODE_ID = 'emboss_digest'
     DISPLAY_NAME = 'EMBOSS digest'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Report on protein proteolytic enzyme or reagent cleavage sites'
+    DESCRIPTION = 'Report on protein cleavage sites. Runs pepdigest, the new name of EMBOSS digest'
     SEARCH_ALIASES = ["emboss", 'digest']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('outfile',)
     OUTPUT_FILENAMES = ('outfile.txt',)
-    REQUIRED_EXECUTABLES = ['digest']
+    REQUIRED_EXECUTABLES = ['pepdigest']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/digest.html"
+    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/pepdigest.html"
     PATH_INPUTS = ('seqall', 'mwdata')
     REQUIRED_PATH_INPUTS = ('seqall',)
     KNOWLEDGE = {
@@ -60,7 +60,7 @@ class EmbossDigestNode(EmbossBase):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        command = ['digest']
+        command = ['pepdigest']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
             if value in (None, ""):
