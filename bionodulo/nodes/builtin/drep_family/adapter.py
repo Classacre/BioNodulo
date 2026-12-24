@@ -105,7 +105,7 @@ class DrepCompareNode(CommandNode):
         if comparison_steps == "SkipSecondary":
             undrawn.update({"Secondary_clustering_dendrograms", "Secondary_clustering_MDS", "Clustering_scatterplots"})
         elif str(inputs.get("S_algorithm", "")) == "fastANI" and inputs.get("greedy_secondary_clustering"):
-            undrawn.add("Secondary_clustering_dendrograms")
+            undrawn.update({"Secondary_clustering_dendrograms", "Secondary_clustering_MDS"})
         return undrawn
 
     @classmethod
@@ -250,11 +250,12 @@ class DrepCompareNode(CommandNode):
             return "comparison_steps must be one of: default, SkipMash, SkipSecondary"
         algorithm = str(inputs.get("S_algorithm", "ANImf") or "ANImf")
         if algorithm in cls.ALGORITHMS_NOT_INSTALLED:
-            return (
-                f"S_algorithm {algorithm} needs the program {cls.ALGORITHMS_NOT_INSTALLED[algorithm]}, which is not "
-                f"part of the dRep package. Use one of: {', '.join(cls.SECONDARY_ALGORITHMS)}"
-            )
-        if algorithm not in cls.SECONDARY_ALGORITHMS:
+            if comparison_steps != "SkipSecondary":
+                return (
+                    f"S_algorithm {algorithm} needs the program {cls.ALGORITHMS_NOT_INSTALLED[algorithm]}, which is not "
+                    f"part of the dRep package. Use one of: {', '.join(cls.SECONDARY_ALGORITHMS)}"
+                )
+        elif algorithm not in cls.SECONDARY_ALGORITHMS:
             return f"S_algorithm must be one of: {', '.join(cls.SECONDARY_ALGORITHMS)}"
         if str(inputs.get("n_PRESET", "normal") or "normal") not in cls.NUCMER_PRESETS:
             return "n_PRESET must be one of: normal, tight"
@@ -445,7 +446,7 @@ class DrepDereplicateNode(DrepCompareNode):
                 "checkM_method": ("STRING", {"default": "lineage_wf", "options": cls.CHECKM_METHODS, "description": "CheckM workflow"}),
                 "set_recursion": ("INT", {"default": "", "min": 1, "advanced": True, "description": "Optional Python recursion limit"}),
                 "checkm_group_size": ("INT", {"default": 2000, "min": 1, "description": "Number of genomes passed to CheckM at a time"}),
-                "genomeInfo": ("CSV", {"default": "", "description": "CSV with the columns genome (the file name, or the name given in genome_identifiers), completeness and contamination"}),
+                "genomeInfo": ("CSV", {"default": "", "description": "CSV with the columns genome (the file name, or the name given in genome_identifiers), completeness and contamination; .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold that full name"}),
                 "completeness_weight": ("FLOAT", {"default": 1, "description": "Scoring weight for completeness"}),
                 "contamination_weight": ("FLOAT", {"default": 5, "description": "Scoring weight for contamination"}),
                 "strain_heterogeneity_weight": (
@@ -455,7 +456,7 @@ class DrepDereplicateNode(DrepCompareNode):
                 "N50_weight": ("FLOAT", {"default": 0.5, "description": "Scoring weight for log genome N50"}),
                 "size_weight": ("FLOAT", {"default": 0, "description": "Scoring weight for log genome size"}),
                 "centrality_weight": ("FLOAT", {"default": 1, "description": "Scoring weight for cluster centrality"}),
-                "extra_weight_table": ("TSV", {"default": "", "description": "Extra score per genome: the file name (or the name given in genome_identifiers), a tab and the score"}),
+                "extra_weight_table": ("TSV", {"default": "", "description": "Extra score per genome: the file name (or the name given in genome_identifiers), a tab and the score; .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold that full name"}),
                 "run_tertiary_clustering": (
                     "BOOLEAN",
                     {"default": False, "description": "Cluster the chosen genomes once more"},

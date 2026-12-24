@@ -936,6 +936,14 @@ def test_drep_outputs_are_named_after_the_selected_files(tmp_path: Path) -> None
         assert "secondary_clustering_dendrograms" not in mapped
 
 
+def test_drep_tables_are_described_with_the_names_drep_sees() -> None:
+    node_class = _node_class("drep_dereplicate")
+    assert node_class._genome_names({"genome_identifiers": ["s1", "s2.fna"]}, ["a.fa", "b.fa"]) == ["s1.fasta", "s2.fna"]
+    for name in ("genomeInfo", "extra_weight_table"):
+        text = node_class.INPUT_TYPES()["optional"][name][1]["description"]
+        assert ".fasta is added to a name that does not end in .fasta, .fa or .fna" in text
+
+
 def test_drep_compare_returns_its_files_by_name(tmp_path: Path) -> None:
     node_class = _node_class("drep_compare")
 

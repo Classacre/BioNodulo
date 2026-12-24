@@ -826,6 +826,91 @@
     "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/external.py"
   },
   {
+    "finding": "N1085",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "fastANI",
+      "greedy_secondary_clustering": true,
+      "select_outputs": [
+        "log",
+        "Secondary_clustering_MDS"
+      ]
+    },
+    "files": [
+      "log.txt"
+    ],
+    "why": "Greedy clustering stores an empty distance table, so dRep draws no MDS figure.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/greedy_clustering.py"
+  },
+  {
+    "finding": "N1085",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "fastANI",
+      "greedy_secondary_clustering": true,
+      "select_outputs": [
+        "log",
+        "Secondary_clustering_MDS"
+      ],
+      "set_recursion": 2000
+    },
+    "files": [
+      "dereplicated_genomes",
+      "log.txt"
+    ],
+    "why": "Greedy clustering stores an empty distance table, so dRep draws no MDS figure.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/greedy_clustering.py"
+  },
+  {
+    "finding": "N1086",
+    "node": "drep_compare",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "gANI",
+      "comparison_steps": "SkipSecondary"
+    },
+    "has": [
+      "--SkipSecondary"
+    ],
+    "lacks": [
+      "--S_algorithm"
+    ],
+    "why": "Without secondary clustering the method is not used, so its missing program does not matter.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/controller.py"
+  },
+  {
+    "finding": "N1086",
+    "node": "drep_dereplicate",
+    "inputs": {
+      "genomes": [
+        "{tmp}/bin1.fa",
+        "{tmp}/bin2.fna"
+      ],
+      "S_algorithm": "goANI",
+      "comparison_steps": "SkipSecondary",
+      "set_recursion": 2000
+    },
+    "has": [
+      "--SkipSecondary"
+    ],
+    "lacks": [
+      "--S_algorithm"
+    ],
+    "why": "Without secondary clustering the method is not used, so its missing program does not matter.",
+    "source": "https://github.com/MrOlm/drep/blob/7252054/drep/d_cluster/controller.py"
+  },
+  {
     "finding": "N1087",
     "node": "drep_compare",
     "inputs": {
