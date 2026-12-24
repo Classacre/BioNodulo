@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+
 from tests.support.templates import assert_graph, assert_output_rules, load_template, param_of
 
 NAME = "chip_seq_pipeline"
