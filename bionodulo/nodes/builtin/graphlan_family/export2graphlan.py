@@ -236,7 +236,7 @@ class Export2GraphlanNode(CommandNode):
             rows = str(inputs.get(name, "") or "")
             if rows and not re.fullmatch(r"\d+(,\d+)*", rows):
                 return f"{name} must be comma-separated integer row indexes"
-        if str(inputs.get("metadata_row_list", "") or "") and str(inputs.get("metadata_rows", "") or ""):
+        if str(inputs.get("metadata_row_list", "") or "") and inputs.get("metadata_rows") not in (None, ""):
             return "metadata_rows and metadata_row_list are the same option: put every row in metadata_row_list"
         clades = str(inputs.get("background_clades", "") or "")
         colours = str(inputs.get("background_colors", "") or "")
