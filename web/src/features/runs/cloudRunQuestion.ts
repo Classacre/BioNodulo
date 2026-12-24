@@ -117,9 +117,14 @@ export async function askBeforeCloudRun(
   try {
     const go = await confirmDialog({
       title: i18n.t('cloudRunQuestion.title', { name: workflow.name || i18n.t('common.untitled') }),
-      // A path has no blank to break at.
+      // A path has no blank to break at. Many long ones scroll by themselves:
+      // what is said after them, a password above all, stays in sight.
       message: createElement('div', { style: { overflowWrap: 'anywhere' } },
-        ...text.map((line, index) => createElement('p', { key: index, style: { margin: index ? '10px 0 0' : 0 } }, line))),
+        ...text.map((line, index) => createElement('p', {
+          key: index,
+          ...(index === 0 && files.length > 1 ? { tabIndex: 0, style: { margin: 0, maxHeight: '30vh', overflowY: 'auto' } }
+            : { style: { margin: index ? '10px 0 0' : 0 } }),
+        }, line))),
       confirmLabel: i18n.t(files.length > 0 ? 'cloudRunQuestion.uploadAndRun' : 'cloudRunQuestion.run'),
     });
     return go ? { go, machine: specToRunBody(spec, rates) } : { go };

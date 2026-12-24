@@ -42,6 +42,7 @@ const RUN = 'f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a';
 const ROW = 'cloud-row-1';
 const ada = { id: 'user_ada', name: 'Ada', color: '#123456', kind: 'account' as const };
 const store = getDefaultStore();
+const realTimeout = globalThis.setTimeout;
 
 const catalogue = {
   input_file: { display_name: 'Input File', category: 'input', input_types: { required: { file: { type: 'FILE' } } } },
@@ -128,7 +129,7 @@ async function until(done: () => unknown, what = 'the awaited state'): Promise<v
     if (done()) return;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);
-      await new Promise(resolve => { setImmediate(resolve); });
+      await new Promise(resolve => { realTimeout(resolve, turn < 50 ? 0 : 10); });
     });
   }
   throw new Error(`Waited in vain for ${what}. Asked: ${asked().join(', ')}. Said: ${JSON.stringify(said())}`);
@@ -195,6 +196,7 @@ beforeAll(async () => {
   // Loaded before the clock is the test's.
   await Promise.all([
     import('../features/runs/pollCloudRun'), import('../features/runs/desktopInputs'), import('../features/runs/cloudRunTrouble'),
+    import('../features/runs/cloudRunTarget'),
   ]);
 });
 
@@ -432,6 +434,8 @@ describe('a run from the press to the files on this computer', () => {
       workflowId: ROW,
       inputs: { artifacts: { 'data/patient.csv': { uploadKey: 'uploads/t1/9f__patient.csv', kind: 'file' } } },
     });
+    // The window of the transfers would cover the message of the run.
+    expect(store.get(transfersAtom)).toEqual([]);
     expect(getRuns()[0]).toMatchObject({ run_id: RUN, workflow_id: workflow.id, options: { cloud: true, cloudWorkflowId: ROW } });
 
     await until(() => getRuns()[0].status === 'running', 'the start');
@@ -574,6 +578,22 @@ describe('a run that does not start', () => {
   ])('%s, before the run is submitted', async (_case, response, words) => {
     expect(await fail('GET /api/me', response)).toEqual([['error', 'Cloud run failed', words]]);
     expect(askedFor('POST /api/runs')).toEqual([]);
+  });
+
+  it.each([
+    ['refuses', () => refuse(413, 'Your plan stores files up to 5 GB.'), 'Your plan stores files up to 5 GB.'],
+    ['does not answer', () => Promise.reject(new TypeError('Failed to fetch')), 'Network error'],
+  ])('a file the website %s: the file and the reason', async (_case, response, reason) => {
+    workspace = { 'data/patient.csv': 2048 };
+    answers['POST /api/files/presign'] = response;
+    await open([input('a', 'data/patient.csv')]);
+    const over = press();
+    await until(question, 'the question');
+    await answer(true);
+    await until(over, 'the end of the press');
+    expect(said()).toEqual([['error', 'Cloud run failed', `Cloud upload failed for patient.csv. ${reason}`]]);
+    expect(askedFor('POST /api/runs')).toEqual([]);
+    expect(store.get(transfersAtom)).toEqual([expect.objectContaining({ status: 'error', error: reason })]);
   });
 
   it('an answer that is lost after the submission is looked for, not called a failure, and nothing is sent twice', async () => {

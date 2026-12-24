@@ -42,6 +42,8 @@ function errMsg(e: unknown): string {
     const detail = (e.body as { detail?: unknown } | null)?.detail;
     if (typeof detail === 'string' && detail.trim()) return detail;
   }
+  // What fetch throws without an answer is the browser's own English.
+  if (e instanceof TypeError) return i18n.t('errors.network');
   return e instanceof Error ? e.message : String(e);
 }
 
@@ -88,7 +90,7 @@ export async function uploadBrowserFileToCloud(file: File): Promise<string> {
   const response = await fetch(url, {
     method: 'PUT', headers: { 'Content-Type': contentType }, body: file,
     credentials: 'omit', redirect: 'error',
-  }).catch(error => { throw new StorageUnreachableError(errMsg(error)); });
+  }).catch((error: Error) => { throw new StorageUnreachableError(error.message); });
   if (!response.ok) throw new Error(`Upload failed (${response.status}). The file has not been marked ready.`);
   await finishUpload(presign.key);
   return presign.key;

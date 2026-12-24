@@ -17,6 +17,7 @@ import { cloudAccount } from '../../auth/authStorage';
 import i18n from '../../i18n';
 import { toast } from '../../state/notifications';
 import { runUploadingAtom } from '../../state/runAtoms';
+import { removeTransfer, transfersAtom } from '../../state/transfers';
 import type { ObjectInfo, Workflow } from '../../types';
 import { baseName, collectLocalInputArtifacts, type LocalInputArtifact } from '../../utils/workflowFiles';
 import type { RunNote } from '../runFeedback/runFeedback';
@@ -121,6 +122,9 @@ export async function stageDesktopRun(
 
   const store = getDefaultStore();
   const sent = new Map<string, string>();
+  const earlier = new Set(store.get(transfersAtom).map(transfer => transfer.id));
+  const ownUploads = () => store.get(transfersAtom)
+    .filter(({ id, direction, name }) => !earlier.has(id) && direction === 'upload' && files.some(({ file }) => baseName(file) === name));
   try {
     if (files.length > 0) store.set(runUploadingAtom, workflow.id ?? null);
     for (const input of files) {
@@ -135,9 +139,14 @@ export async function stageDesktopRun(
         toast.info(i18n.t('cloudRunQuestion.stoppedTitle'), { message: i18n.t('cloudRunQuestion.stoppedMessage', { name }) });
         return undefined;
       }
-      if (!key) throw new Error(i18n.t('console.actions.cloudUploadFailed', { name }));
+      if (!key) {
+        const reason = ownUploads().pop()?.error;
+        throw new Error([i18n.t('console.actions.cloudUploadFailed', { name }), ...(reason ? [reason] : [])].join('. '));
+      }
       sent.set(idOf(input), key);
     }
+    // The run says that they arrived. Left open, the window of the transfers would cover its message.
+    for (const { id, status } of ownUploads()) if (status === 'done') removeTransfer(id);
   } finally {
     store.set(runUploadingAtom, null);
   }
