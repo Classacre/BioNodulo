@@ -357,11 +357,11 @@ class _MUSCLEContract(CommandNode):
                 ),
                 "diags": (
                     "BOOLEAN",
-                    {"default": False, "description": "Has no effect: MUSCLE 5 has no such option, so a run with it on is refused"},
+                    {"default": False, "description": "MUSCLE 5 has no such option; a run with it on is refused."},
                 ),
                 "stable": (
                     "BOOLEAN",
-                    {"default": False, "description": "Has no effect: MUSCLE 5 has no such option, so a run with it on is refused"},
+                    {"default": False, "description": "MUSCLE 5 has no such option; a run with it on is refused."},
                 ),
             },
             "hidden": {
@@ -435,7 +435,7 @@ class _TrimAlContract(CommandNode):
                     "BOOLEAN",
                     {
                         "default": False,
-                        "description": "Also write an HTML trimming report; it is the stats output, which is empty without this",
+                        "description": "Also write an HTML trimming report; nothing is written for the stats output unless this is on",
                     },
                 ),
             },
