@@ -157,6 +157,17 @@ class _Registry:
                 picture.write_bytes(_png(shade))
                 return {"outputs": {"out": str(picture)}}
 
+        class Results(_Step):
+            RETURN_TYPES = ("DIRECTORY", "FILE")
+            RETURN_NAMES = ("out", "result")
+            FIELDS = ("name",)
+
+            def run(self, context: Any, name: str) -> dict[str, Any]:
+                folder = context.node_dir / "results"
+                folder.mkdir()
+                (folder / name).write_bytes(_png(5) if name.endswith("png") else b"gene\tcount\n")
+                return {"outputs": {"out": str(folder), "result": str(folder / name)}}
+
         class Read(_Step):
             FIELDS = ("file",)
 
@@ -177,7 +188,17 @@ class _Registry:
                     context.cancel_event.set()
                 return {"outputs": {"out": "done"}}
 
-        self._classes: dict[str, Any] = {"hand_on": HandOn, "plot": Plot, "read": Read, "cancel": Cancel}
+        class Fail(_Step):
+            FIELDS = ("after", "fail_in")
+
+            def run(self, context: Any, after: Any = None, fail_in: str = "") -> dict[str, Any]:
+                if context.run_id == fail_in:
+                    raise RuntimeError("this step fails in this run")
+                return {"outputs": {"out": "done"}}
+
+        self._classes: dict[str, Any] = {
+            "hand_on": HandOn, "plot": Plot, "results": Results, "read": Read, "cancel": Cancel, "fail": Fail,
+        }
 
     def get(self, node_type: str) -> Any:
         return builtin_node_class(node_type) if node_type in ("foreach", "gate") else self._classes.get(node_type)
@@ -379,6 +400,46 @@ async def test_a_replay_leaves_the_earlier_run_as_it_was(scene: Scene) -> None:
     assert _contents(scene.run_dir("r1")) == before
     crate = (scene.run_dir("r1") / "ro-crate" / "ro-crate-metadata.json").read_text(encoding="utf-8")
     assert _sha256(scene.run_dir("r1") / "red_png" / "red.png") in crate
+
+
+# The steps that read a file before its run wrote the workflow into it, or beside it.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_in", ["", "r1"], ids=["completed", "failed"])
+@pytest.mark.parametrize(
+    ("maker", "result"),
+    [
+        ({"type": "plot", "params": {"shade": 3}}, "plot.png"),
+        ({"type": "results", "params": {"name": "p.png"}}, "results/p.png"),
+        ({"type": "results", "params": {"name": "t.tsv"}}, "results/t.tsv"),
+    ],
+    ids=["a picture", "a folder with a picture", "a folder with a table"],
+)
+async def test_the_next_run_takes_the_reader_of_a_result_from_the_cache(
+    scene: Scene, maker: dict[str, Any], result: str, fail_in: str
+) -> None:
+    workflow = {
+        "nodes": [
+            {"id": "make", **maker}, {"id": "read", "type": "read"}, {"id": "again", "type": "read"},
+            {"id": "last", "type": "fail", "params": {"fail_in": fail_in}},
+        ],
+        "edges": [_edge("make", "read", "file"), _edge("read", "again", "file"), _edge("again", "last", "after")],
+    }
+
+    first = await scene.run("r1", workflow)
+    assert first["status"] == ("failed" if fail_in else "completed"), first
+    found = extract_workflow(scene.run_dir("r1") / "make" / result)
+    assert found is not None
+    assert [node["id"] for node in found["workflow"]["nodes"]] == ["make", "read", "again", "last"]
+
+    second = await scene.run("r2", workflow)
+
+    assert second["status"] == "completed", second
+    assert _statuses(second) == {
+        "make": "cached", "read": "cached", "again": "cached", "last": "completed" if fail_in else "cached",
+    }
+    assert extract_workflow(scene.run_dir("r1") / "make" / result) == found
 
 
 # A cancelled run.

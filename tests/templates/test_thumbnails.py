@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -99,14 +101,29 @@ def _canvas_constants() -> dict[str, float]:
     return constants
 
 
+# Every geometry constant the canvas and the script share. A constant added to or
+# dropped from either side has to be added or dropped here and on the other side.
+_SHARED_GEOMETRY = {
+    "ALWAYS_SHOWN_PARAMS",
+    "NODE_FIELDS_PAD", "NODE_FIELD_ROW_H", "NODE_FILE_FIELD_H", "NODE_HEADER_H", "NODE_LINKED_ROW_H",
+    "NODE_NOTE_PAD", "NODE_NOTE_TEXT_W", "NODE_NOTE_WIDTH", "NODE_PIN_H", "NODE_TEXT_BOX_TEXT_W",
+    "NODE_TEXT_FIELD_H", "NODE_TEXT_LINE_H", "NODE_TEXT_MAX_LINES", "NODE_WIDTH",
+    "TEXT_CHAR_W", "TEXT_SPACE_W",
+}
+
+
 def test_relayout_script_uses_the_canvas_geometry() -> None:
     """The script estimates node sizes with the editor's constants, under the same names."""
     import scripts.relayout_templates as script
 
-    constants = _canvas_constants()
-    assert {"NODE_WIDTH", "NODE_HEADER_H", "NODE_FIELD_ROW_H", "ALWAYS_SHOWN_PARAMS"} <= set(constants)
-    for name, value in constants.items():
-        assert getattr(script, name, None) == value, f"{name} is {value} in the editor"
+    canvas = _canvas_constants()
+    scripted = {name for name, value in vars(script).items()
+                if name.startswith(("NODE_", "TEXT_", "ALWAYS_")) and isinstance(value, (int, float))}
+    assert _SHARED_GEOMETRY <= set(canvas), sorted(_SHARED_GEOMETRY - set(canvas))
+    # TEXT_TAB_W is derived from TEXT_SPACE_W on both sides.
+    assert scripted - {"TEXT_TAB_W"} == _SHARED_GEOMETRY
+    for name in _SHARED_GEOMETRY:
+        assert getattr(script, name) == canvas[name], f"{name} is {canvas[name]} in the editor"
 
 
 @pytest.mark.parametrize("filename", sorted(MEASUREMENTS))
@@ -158,3 +175,39 @@ def test_relayout_script_draws_frames_and_never_lays_them_out() -> None:
     assert render_thumbnail(workflow).size == (640, 400)
     with pytest.raises(ValueError, match="frames"):
         relayout(workflow)
+
+
+def test_importing_the_relayout_script_loads_no_node_catalogue() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import sys, scripts.relayout_templates; print(any(m.startswith('bionodulo.nodes.builtin') for m in sys.modules))"],
+        capture_output=True, text=True, cwd=Path(__file__).parents[2], check=True,
+    )
+    assert result.stdout.strip() == "False"
+
+
+def test_render_only_redraws_a_framed_template_and_leaves_its_json(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    from scripts.relayout_templates import main
+
+    template = tmp_path / "robust_designer.json"
+    template.write_bytes((TEMPLATES / "robust_designer.json").read_bytes())
+    before = template.read_bytes()
+
+    main(["--render-only", str(template)])
+
+    assert template.read_bytes() == before
+    thumbnail = template.with_suffix(".png")
+    assert extract_workflow(thumbnail)["workflow"] == load_template("robust_designer")
+    with Image.open(thumbnail) as image:
+        assert image.size == (640, 400)
+
+
+def test_render_only_never_redraws_every_template(capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts.relayout_templates import main
+
+    with pytest.raises(SystemExit):
+        main(["--render-only"])
+    assert "needs the templates" in capsys.readouterr().err

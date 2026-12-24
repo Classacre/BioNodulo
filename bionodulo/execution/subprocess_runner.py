@@ -148,15 +148,21 @@ def _r_home_folder(environment: dict[str, str]) -> Path | None:
 def _tool_environment(env: dict[str, str] | None) -> dict[str, str]:
     """The environment of a tool process that inherits the server's.
 
-    The server's environment without credentials (audit H2) and without what
-    makes an interpreter load code from the working folder, then the node's
-    own variables, then R's start-up files and, on Windows, the switch that
-    keeps a program out of the working folder. A start-up variable or switch
-    the person set for the server, or the node sets, is kept.
+    The server's environment without credentials (audit H2), without what
+    makes an interpreter load code from the working folder and without the
+    desktop app's own bytecode cache, then the node's own variables, then R's
+    start-up files and, on Windows, the switch that keeps a program out of the
+    working folder. A start-up variable or switch the person set for the
+    server, or the node sets, is kept.
     """
     environment = {
         key: value for key, value in sanitized_parent_env().items() if key not in _UNSAFE_INHERITED_ENV
     }
+    # The desktop app sets both for its own Python, whose sources lie in a
+    # folder the person cannot write to. A cache folder the person chose for a
+    # server they started themselves is theirs, and stays.
+    if environment.get("BIONODULO_LAUNCH_ID"):
+        environment.pop("PYTHONPYCACHEPREFIX", None)
     environment.update(env or {})
     home = _r_home_folder(environment)
     for variable, name in _R_START_UP_FILES:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 from urllib.error import URLError
 
@@ -12,7 +13,7 @@ import pytest
 from bionodulo.nodes.contract.cwl_oci import import_cwl_oci
 from bionodulo.nodes.contract.environments import ExecutionPlatform
 from bionodulo.nodes.generation.oci import OciResolution
-from scripts import audit_oci_reference_coverage as audit
+from bionodulo.nodes.generation import oci_audit as audit
 
 
 def _source(pull: str | None) -> bytes:
@@ -147,3 +148,43 @@ def test_offline_catalog_projects_every_resolved_source_and_records_denial(
     assert b"\r\n" not in output_ledger.read_bytes()
     with pytest.raises(ValueError, match="complete --resolve-all"):
         audit.project_oci_catalog({**report, "source_denominator": 3})
+
+
+def _git(repository: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repository), "-c", "user.name=t", "-c", "user.email=t@example.org", *args],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def test_a_pinned_audit_reads_the_committed_bytes_not_the_checkout(tmp_path: Path) -> None:
+    repository = tmp_path / "upstream"
+    (repository / "a folder").mkdir(parents=True)
+    _git(repository, "init", "-q")
+    _git(repository, "config", "core.autocrlf", "false")
+    sources = {"a folder/one tool.cwl": _source("example.org/ok:v1") + b"\n", "two.cwl": _source(None) + b"\n"}
+    for descriptor, source in sources.items():
+        (repository / descriptor).write_bytes(source)
+    _git(repository, "add", ".")
+    _git(repository, "commit", "-q", "-m", "pinned")
+    entries = [{
+        "descriptor": descriptor, "source_uri": "https://example.org/x",
+        "source_sha256": "sha256:" + hashlib.sha256(source).hexdigest(),
+        "reason": "no machine-readable SoftwareRequirement",
+    } for descriptor, source in sources.items()]
+    coverage = {"source": {"revision": _git(repository, "rev-parse", "HEAD")}, "candidates": entries}
+    # What a Windows checkout does to line endings.
+    for descriptor, source in sources.items():
+        (repository / descriptor).write_bytes(source.replace(b"\n", b"\r\n"))
+
+    result = audit.audit_oci_coverage(coverage, repository, verify_revision=True)
+
+    assert result["counts"] == {"oci_image_unresolved": 1, "oci_profile_unsupported": 1}
+    entries.append({**entries[0], "descriptor": "new.cwl"})
+    (repository / "new.cwl").write_bytes(sources["two.cwl"])
+    with pytest.raises(ValueError, match="not committed"):
+        audit.audit_oci_coverage(coverage, repository, verify_revision=True)
+    with pytest.raises(ValueError, match="pinned CWL revision"):
+        audit.audit_oci_coverage(
+            {**coverage, "source": {"revision": "0" * 40}}, repository, verify_revision=True,
+        )

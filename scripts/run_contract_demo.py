@@ -10,8 +10,8 @@ against the live 979-node registry, and no-execute preview through the
 engine's dry run.
 
 Usage:
-    python scripts/run_contract_demo.py          # full loop
-    python scripts/run_contract_demo.py --quiet  # machine-readable tail
+    python -m scripts.run_contract_demo          # full loop
+    python -m scripts.run_contract_demo --quiet  # machine-readable tail
 """
 
 from __future__ import annotations
@@ -19,19 +19,18 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT))
-
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-from bionodulo.nodes.semantic_contracts import SemanticContractLibrary  # noqa: E402
-from bionodulo.workflow.semantic_checks import (  # noqa: E402
+from bionodulo.execution.headless import build_executor
+from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.nodes.semantic_contracts import SemanticContractLibrary
+from bionodulo.workflow.semantic_checks import (
     apply_suggestions,
     check_workflow_semantics,
 )
-from bionodulo.workflow.validation import validate_workflow  # noqa: E402
+from bionodulo.workflow.validation import validate_workflow
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def planted_workflow() -> dict:
@@ -132,11 +131,9 @@ def main() -> int:
     say("=== 4. engine dry run (planned commands, outputs, environments) ===")
     from types import SimpleNamespace
 
-    from bionodulo.execution.executor import WorkflowExecutor
-
     async def _dry() -> dict:
-        executor = WorkflowExecutor(
-            workspace_dir=REPO_ROOT / "reports" / "contract_demo",
+        executor = build_executor(
+            REPO_ROOT / "reports" / "contract_demo",
             cache_dir=REPO_ROOT / "reports" / "contract_demo" / "cache",
             registry=registry,
             settings=SimpleNamespace(

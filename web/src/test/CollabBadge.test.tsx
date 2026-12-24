@@ -227,6 +227,27 @@ describe('the collaboration menu', () => {
     expect(store.get(collabRequestsAtom)).toEqual([{ type: 'leave' }]);
   });
 
+  it('offers an invitation to the team to a cloud account of the desktop app, and not to a name', () => {
+    const desktop = { editorMode: false, user: null, accountUrl: 'https://website.test' } as unknown as CloudConfig;
+    const invites = () => {
+      fireEvent.click(badge());
+      const offered = screen.queryByRole('menuitem', { name: 'Invite collaborator' }) !== null;
+      fireEvent.click(badge());
+      return offered;
+    };
+    store.set(cloudConfigAtom, desktop);
+    store.set(authUserAtom, { id: 'u', name: 'Me', color: '#111', kind: 'account' });
+    render(<CollabBadge currentWorkflowId="workflow-1" />);
+    expect(invites()).toBe(true);
+    act(() => store.set(authUserAtom, { id: 'u', name: 'Me', color: '#111', kind: 'guest' }));
+    expect(invites()).toBe(false);
+    act(() => {
+      store.set(authUserAtom, { id: 'u', name: 'Me', color: '#111', kind: 'account' });
+      store.set(cloudConfigAtom, { ...desktop, accountUrl: null });
+    });
+    expect(invites()).toBe(false);
+  });
+
   it('offers nothing the cloud room cannot do: no versions, no audit log', () => {
     transport.COLLAB_TRANSPORT = 'cloud';
     store.set(cloudConfigAtom, hostedEditor);

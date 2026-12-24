@@ -210,6 +210,15 @@ describe('boundary wiring (wirePort / unwirePort)', () => {
     expect(getSubgraphPorts(sub, 'output_ports').map(p => p.name)).toContain('out__innerX__result');
   });
 
+  it('a slot that gathers values takes the port beside the links inside', () => {
+    const { nodes, edges } = makeRoot();
+    const out = wirePort(nodes, edges, ['sub1'], 'input', null, 'innerY', 'data', '*', true);
+    const sub = out.nodes.find(n => n.id === 'sub1')!;
+    const innerEdges = (sub.params.workflow as { edges: WorkflowEdge[] }).edges;
+    expect(innerEdges.some(e => e.to.node === 'innerY' && e.to.input === 'data')).toBe(true);
+    expect(getSubgraphPorts(sub, 'input_ports').some(p => p.innerNodeId === 'innerY' && p.innerSlot === 'data')).toBe(true);
+  });
+
   it('unwirePort removes the port AND the parent edge referencing it', () => {
     const { nodes, edges } = makeRoot();
     const out = unwirePort(nodes, edges, ['sub1'], 'input', 'in__innerX__data');

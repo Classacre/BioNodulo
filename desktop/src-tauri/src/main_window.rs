@@ -56,7 +56,11 @@ pub fn window_title(document_title: &str) -> &str {
 
 /// Whether closing should first let the page save: only the editor (served by
 /// the backend) has anything to save, and only once.
-pub fn close_needs_flush(already_flushed: bool, page_url: Option<&str>, backend_origin: Option<&str>) -> bool {
+pub fn close_needs_flush(
+    already_flushed: bool,
+    page_url: Option<&str>,
+    backend_origin: Option<&str>,
+) -> bool {
     if already_flushed {
         return false;
     }

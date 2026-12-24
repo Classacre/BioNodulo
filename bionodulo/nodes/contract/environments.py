@@ -17,7 +17,7 @@ from bionodulo.nodes.contract._package_identity import (
     validate_pypi_package_name,
     validate_pypi_wheel_identity,
 )
-from bionodulo.nodes.contract.artifacts import ArtifactId, _StrictFrozenModel
+from bionodulo.nodes.contract.artifacts import ArtifactId, StrictFrozenModel
 
 
 _PACKAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
@@ -278,7 +278,7 @@ def _wheel_tag_matches_python(
     return tagged_version == runtime_version
 
 
-class PackageRequirement(_StrictFrozenModel):
+class PackageRequirement(StrictFrozenModel):
     """A deliberately small exact-or-bounded package request."""
 
     name: CanonicalPackageName
@@ -300,7 +300,7 @@ class PackageRequirement(_StrictFrozenModel):
         return self.name + self.constraint
 
 
-class ResolverIdentity(_StrictFrozenModel):
+class ResolverIdentity(StrictFrozenModel):
     name: CanonicalPackageName
     version: ExactVersion
     config_digest: Sha256Digest
@@ -318,7 +318,7 @@ class ResolverIdentity(_StrictFrozenModel):
         return _validate_exact_version(value)
 
 
-class _LockedArtifactBase(_StrictFrozenModel):
+class _LockedArtifactBase(StrictFrozenModel):
     name: CanonicalPackageName
     version: ExactVersion
     filename: Annotated[str, StringConstraints(min_length=1, max_length=512)]
@@ -408,7 +408,7 @@ LockedArtifact: TypeAlias = Annotated[
 ]
 
 
-class PlatformLock(_StrictFrozenModel):
+class PlatformLock(StrictFrozenModel):
     platform: ExecutionPlatform
     environment_name: ArtifactId
     resolver_platform: Annotated[str, StringConstraints(min_length=1, max_length=64)]
@@ -483,7 +483,7 @@ class PlatformLock(_StrictFrozenModel):
         return sha256_digest(self)
 
 
-class ExecutableProbe(_StrictFrozenModel):
+class ExecutableProbe(StrictFrozenModel):
     probe_id: ArtifactId
     locator: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
     version_arguments: Annotated[tuple[ProbeArgument, ...], Field(min_length=1, max_length=16)]
@@ -523,7 +523,7 @@ class ExecutableProbe(_StrictFrozenModel):
         return _validate_exact_version(value)
 
 
-class ImportProbe(_StrictFrozenModel):
+class ImportProbe(StrictFrozenModel):
     probe_id: ArtifactId
     module: Annotated[str, StringConstraints(min_length=1, max_length=256)]
     expected_version: ExactVersion
@@ -541,7 +541,7 @@ class ImportProbe(_StrictFrozenModel):
         return _validate_exact_version(value)
 
 
-class ContainerImageLock(_StrictFrozenModel):
+class ContainerImageLock(StrictFrozenModel):
     platform: ExecutionPlatform
     resolver_platform: Annotated[str, StringConstraints(min_length=1, max_length=64)]
     index_image: Annotated[str, StringConstraints(min_length=1, max_length=512)]
@@ -570,7 +570,7 @@ class ContainerImageLock(_StrictFrozenModel):
         return sha256_digest(self)
 
 
-class _EnvironmentBase(_StrictFrozenModel):
+class _EnvironmentBase(StrictFrozenModel):
     environment_id: ArtifactId
     platforms: Annotated[tuple[ExecutionPlatform, ...], Field(min_length=1, max_length=2)]
     executable_probes: Annotated[tuple[ExecutableProbe, ...], Field(max_length=256)] = ()

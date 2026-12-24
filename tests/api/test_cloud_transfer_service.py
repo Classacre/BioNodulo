@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
 from bionodulo.api.services import cloud_transfer
 from bionodulo.api.services.cloud_transfer import CloudTransferService
@@ -36,7 +38,7 @@ async def _settle(service: CloudTransferService) -> None:
 async def test_a_finished_transfer_stays_readable_until_its_time_runs_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fake_put(info: dict[str, Any], local_path: Path, url: str, content_type: str, *, remove_after: bool) -> None:
+    def fake_put(info: dict[str, Any], local_path: Path, url: str, content_type: str) -> None:
         info["loaded"] = info["total"]
         info["status"] = "done"
 
@@ -352,3 +354,278 @@ def test_a_failing_archive_cleanup_does_not_stop_the_app_shutdown(
         client.app.state.collab_tunnel_process = Tunnel()
 
     assert ran == ["installer shut down", "tunnel terminated"]
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_archive_that_cannot_be_deleted_leaves_the_upload_done_and_goes_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fake_put(info: dict[str, Any], local_path: Path, url: str, content_type: str) -> None:
+        assert local_path.is_file()
+        info["status"] = "done"
+
+    monkeypatch.setattr(cloud_transfer, "_sync_s3_put", fake_put)
+    service = CloudTransferService()
+    stuck = _StuckFiles(monkeypatch)
+    archive_id, _, _ = service.prepare_archive(_folder(tmp_path), _settings(tmp_path))
+    record = service.take_archive(archive_id)
+    assert record is not None
+    path = stuck.hold(record["path"])
+
+    with caplog.at_level(logging.WARNING, logger=cloud_transfer.__name__):
+        started = service.start_upload(
+            record["name"], record["size"], path, "https://bucket.s3.amazonaws.com/k", "application/x-tar",
+            remove_after=True,
+        )
+        await _settle(service)
+
+    assert service.transfer(started["transfer_id"])["status"] == "done"
+    assert "failed" not in caplog.text
+    assert [entry.levelno for entry in caplog.records if str(path) in entry.message] == [logging.WARNING]
+    assert path.exists()
+
+    stuck.release()
+    service.prune()
+    assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_the_archive_of_a_failed_upload_is_deleted_and_a_workspace_file_never_is(tmp_path: Path) -> None:
+    service = CloudTransferService()
+    archive_id, _, _ = service.prepare_archive(_folder(tmp_path), _settings(tmp_path))
+    record = service.take_archive(archive_id)
+    assert record is not None
+    source = tmp_path / "project" / "reads.fq"
+
+    # The real transfer: an address httpx refuses before it connects to anything.
+    archived = service.start_upload(
+        record["name"], record["size"], Path(record["path"]), "no-address", "application/x-tar", remove_after=True,
+    )
+    plain = service.start_upload("reads.fq", 4, source, "no-address", "text/plain")
+    await _settle(service)
+
+    assert service.transfer(archived["transfer_id"])["status"] == "error"
+    assert service.transfer(plain["transfer_id"])["status"] == "error"
+    assert not Path(record["path"]).exists()
+    assert source.is_file()
+
+
+# --------------------------------------------------------------------------
+# Saving a cloud file on this computer
+# --------------------------------------------------------------------------
+
+BUCKET_URL = "https://bucket.s3.amazonaws.com/uploads/team/reads.csv?X-Amz-Signature=abc"
+R2_URL = f"https://{'0a' * 16}.r2.cloudflarestorage.com/uploads/reads.csv"
+
+
+class _Storage:
+    """The storage host: answers each request with *answer* and remembers what was asked."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
+        import httpx
+
+        self.requests: list[httpx.Request] = []
+        self.bodies: list[bytes] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            self.bodies.append(request.read())
+            return answer(request) if callable(answer) else httpx.Response(200, content=answer)
+
+        real_client = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client", lambda **options: real_client(**options, transport=httpx.MockTransport(handle)),
+        )
+
+
+@pytest.mark.parametrize(("raw", "name"), [
+    ("reads.csv", "reads.csv"),
+    ("team/sub\\reads.csv", "reads.csv"),
+    ("../../etc/passwd", "passwd"),
+    ("..", "_"),
+    ("", "download"),
+    (" . ", "download"),
+    ('a<b>c:d"e|f?g*h.csv', "a_b_c_d_e_f_g_h.csv"),
+    ("a\nb\x00.csv", "a_b_.csv"),
+    ("reads.csv. .", "reads.csv"),
+    ("CON", "_CON"),
+    ("nul.fastq.gz", "_nul.fastq.gz"),
+    ("Com1.txt", "_Com1.txt"),
+    ("console.txt", "console.txt"),
+    ("résumé 1.csv", "résumé 1.csv"),
+])
+def test_a_download_gets_a_name_every_system_can_store(raw: str, name: str) -> None:
+    assert cloud_transfer.download_file_name(raw) == name
+
+
+@pytest.mark.parametrize(("name", "second"), [
+    ("reads.csv", "reads (2).csv"),
+    ("reads.fastq.gz", "reads (2).fastq.gz"),
+    ("reads.vcf.BGZ", "reads (2).vcf.BGZ"),
+    ("reads.gz", "reads (2).gz"),
+    ("sample.v2.bam", "sample.v2 (2).bam"),
+    ("README", "README (2)"),
+    (".hidden", ".hidden (2)"),
+])
+@pytest.mark.asyncio
+async def test_a_download_never_replaces_a_file_and_keeps_its_whole_ending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, second: str,
+) -> None:
+    _Storage(monkeypatch, b"new")
+    folder = tmp_path / "cloud-downloads"
+    folder.mkdir()
+    (folder / name).write_bytes(b"old")
+    service = CloudTransferService()
+
+    started = service.start_download(name, BUCKET_URL, folder / name)
+    assert started["save_path"] == f"cloud-downloads/{second}"
+    await _settle(service)
+
+    record = service.transfer(started["transfer_id"])
+    assert record is not None and (record["status"], record["save_path"]) == ("done", f"cloud-downloads/{second}")
+    assert (folder / name).read_bytes() == b"old"
+    assert (folder / second).read_bytes() == b"new"
+
+
+@pytest.mark.asyncio
+async def test_names_that_differ_in_capitals_only_are_one_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _Storage(monkeypatch, b"new")
+    (tmp_path / "Reads.csv").write_bytes(b"old")
+    (tmp_path / "reads (2).CSV").write_bytes(b"old too")
+    service = CloudTransferService()
+
+    started = service.start_download("reads.csv", BUCKET_URL, tmp_path / "reads.csv")
+    await _settle(service)
+
+    assert Path(started["save_path"]).name == "reads (3).csv"
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == {
+        "Reads.csv": b"old", "reads (2).CSV": b"old too", "reads (3).csv": b"new",
+    }
+
+
+@pytest.mark.asyncio
+async def test_two_downloads_of_one_name_at_the_same_time_end_as_two_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    _Storage(monkeypatch, lambda request: httpx.Response(200, content=request.url.path.encode()))
+    service = CloudTransferService()
+    paths = [
+        service.start_download(name, f"https://bucket.s3.amazonaws.com/{key}", tmp_path / name)["save_path"]
+        for key, name in (("first", "reads.csv"), ("second", "READS.csv"))
+    ]
+    await _settle(service)
+
+    assert [Path(path).name for path in paths] == ["reads.csv", "READS (2).csv"]
+    assert (tmp_path / "reads.csv").read_bytes() == b"/first"
+    assert (tmp_path / "READS (2).csv").read_bytes() == b"/second"
+    # A download that ended holds no name: the files on disk do.
+    assert service._saving == {}
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_came_while_the_download_ran_is_kept_and_the_record_names_the_new_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    folder = tmp_path / "cloud-downloads"
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        # The second download was given "reads (2).csv"; both names fill up while it runs.
+        (folder / "reads (2).csv").write_bytes(b"the person's")
+        return httpx.Response(200, content=b"new")
+
+    folder.mkdir()
+    (folder / "reads.csv").write_bytes(b"old")
+    _Storage(monkeypatch, answer)
+    service = CloudTransferService()
+
+    started = service.start_download("reads.csv", BUCKET_URL, folder / "reads.csv")
+    assert started["save_path"] == "cloud-downloads/reads (2).csv"
+    await _settle(service)
+
+    record = service.transfer(started["transfer_id"])
+    assert record is not None and record["save_path"] == "cloud-downloads/reads (3).csv"
+    assert (folder / "reads.csv").read_bytes() == b"old"
+    assert (folder / "reads (2).csv").read_bytes() == b"the person's"
+    assert (folder / "reads (3).csv").read_bytes() == b"new"
+    assert len(list(folder.iterdir())) == 3
+
+
+def test_the_route_answers_the_name_it_chose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    monkeypatch.delenv("BIONODULO_CONFIG", raising=False)
+    monkeypatch.delenv("BIONODULO_EDITOR_MODE", raising=False)
+    (tmp_path / "cloud-downloads").mkdir()
+    (tmp_path / "cloud-downloads" / "reads.csv").write_bytes(b"old")
+    app = create_app()
+    with TestClient(app) as client:
+        _Storage(monkeypatch, b"new")
+        body = {"url": BUCKET_URL, "name": "../reads.csv"}
+        answer = client.post("/api/workspace/cloud-download", json=body).json()
+        assert answer["save_path"] == "cloud-downloads/reads (2).csv"
+        for _ in range(500):
+            record = client.get(f"/api/workspace/cloud-transfer/{answer['transfer_id']}").json()
+            if record["status"] != "active":
+                break
+            time.sleep(0.01)
+    assert (record["status"], record["save_path"]) == ("done", "cloud-downloads/reads (2).csv")
+    assert (tmp_path / "cloud-downloads" / "reads.csv").read_bytes() == b"old"
+    assert (tmp_path / "cloud-downloads" / "reads (2).csv").read_bytes() == b"new"
+
+
+# --------------------------------------------------------------------------
+# What the relay sends, and where
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("url", [BUCKET_URL, "https://s3.eu-west-1.amazonaws.com/bucket/key", R2_URL])
+def test_the_relay_takes_a_storage_address(url: str) -> None:
+    cloud_transfer.validate_s3_url(url)
+
+
+@pytest.mark.parametrize("url", [
+    R2_URL.replace("https:", "http:"),
+    "https://bionodulo.com/api/files",
+    "https://127.0.0.1/uploads",
+    "https://short.r2.cloudflarestorage.com/key",
+    f"https://{'0a' * 16}.r2.cloudflarestorage.com.example.com/key",
+    "https://bucket.s3.amazonaws.com.example.com/key",
+    "https://ec2.amazonaws.com/",
+    "https://bucket.s3.amazonaws.com@example.com/key",
+])
+def test_the_relay_takes_no_other_address(url: str) -> None:
+    with pytest.raises(HTTPException) as refused:
+        cloud_transfer.validate_s3_url(url)
+    assert refused.value.status_code == 400
+
+
+@pytest.mark.parametrize("direction", ["upload", "download"])
+@pytest.mark.asyncio
+async def test_the_relay_follows_no_redirect_and_sends_no_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direction: str,
+) -> None:
+    import httpx
+
+    storage = _Storage(
+        monkeypatch, lambda _request: httpx.Response(307, headers={"Location": "https://elsewhere.example/steal"}),
+    )
+    source = tmp_path / "reads.csv"
+    source.write_bytes(b"ACGT")
+    service = CloudTransferService()
+    started = (
+        service.start_upload("reads.csv", 4, source, R2_URL, "text/csv") if direction == "upload"
+        else service.start_download("reads.csv", R2_URL, tmp_path / "saved" / "reads.csv")
+    )
+    await _settle(service)
+
+    record = service.transfer(started["transfer_id"])
+    assert record is not None and (record["status"], record["error"]) == ("error", "S3 responded 307")
+    assert [str(request.url) for request in storage.requests] == [R2_URL]
+    assert not {"authorization", "cookie"} & set(storage.requests[0].headers)

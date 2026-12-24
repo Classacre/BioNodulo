@@ -12,11 +12,12 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Any, Collection
+from typing import Any, BinaryIO, Collection
 
 from diskcache import Cache as DiskCache
 
 from bionodulo.core.credentials import redact_tree
+from bionodulo.provenance.workflow_embed import SIDECAR_ENDING, embedded_workflow_span
 
 # A directory given as an input is fingerprinted by a manifest of what it
 # holds. The manifest lists at most this many entries; beyond that only the
@@ -31,6 +32,8 @@ DIRECTORY_COUNT_CEILING = 200_000
 # DIRECTORY_SAMPLED_BYTES and the file opens to DIRECTORY_SAMPLED_FILES. An
 # open costs about 0.2 ms on Windows with on-access scanning, so a folder of
 # 20,000 small files takes about 0.3 s instead of 0.06 s for the names alone.
+# A picture (.png) is opened also past the budgets, for the few bytes that say
+# whether a run wrote its workflow into it: 20,000 of them take about 5 s.
 DIRECTORY_SAMPLED_FILES = 1_000
 DIRECTORY_SAMPLED_BYTES = 32 * 1024 * 1024
 
@@ -116,27 +119,51 @@ def writes_to_directory(name: str, written: Collection[str], read: Collection[st
     return name not in read and _names_written_directory(name)
 
 
-def _sampled_digest(path: str, size: int) -> str:
-    """Hash *size* and the first, middle and last block of the file at *path*."""
+class _Content:
+    """An open file as the step that made it left it.
+
+    At its end a run writes its workflow into its pictures, after other steps
+    have read them. Those bytes are left out here, or every step that read a
+    picture would run again on the next run. Any other file is read as it is.
+    """
+
+    def __init__(self, handle: BinaryIO) -> None:
+        size = os.fstat(handle.fileno()).st_size
+        self._handle = handle
+        self._start, end = embedded_workflow_span(handle, size)
+        self._left_out = end - self._start
+        self.size = size - self._left_out
+
+    def read(self, offset: int, count: int) -> bytes:
+        """Up to *count* bytes from *offset* on; fewer only at the end."""
+        before = b""
+        if self._left_out:
+            if offset < self._start:
+                self._handle.seek(offset)
+                before = self._handle.read(min(count, self._start - offset))
+                offset, count = self._start, count - len(before)
+            offset += self._left_out
+        self._handle.seek(offset)
+        return before + self._handle.read(count)
+
+
+def _sampled_digest(content: _Content) -> str:
+    """Hash the size of a file and its first, middle and last block."""
+    size = content.size
     digest = hashlib.sha256()
     digest.update(str(size).encode("utf-8"))
-    with open(path, "rb") as handle:
-        if size <= _SAMPLE_BLOCK:
-            # The three blocks of a small file are all of it, its second half
-            # and all of it again: one read gives the same digest, and a
-            # folder of small files costs one read per file instead of three.
-            data = handle.read(size)
-            if len(data) == size:
-                digest.update(data)
-                digest.update(data[size // 2 :])
-                digest.update(data)
-                return digest.hexdigest()[:24]
-            handle.seek(0)
-        digest.update(handle.read(_SAMPLE_BLOCK))
-        handle.seek(max(0, size // 2))
-        digest.update(handle.read(_SAMPLE_BLOCK))
-        handle.seek(max(0, size - _SAMPLE_BLOCK))
-        digest.update(handle.read(_SAMPLE_BLOCK))
+    if size <= _SAMPLE_BLOCK:
+        # The three blocks of a small file are all of it, its second half
+        # and all of it again: one read gives the same digest, and a
+        # folder of small files costs one read per file instead of three.
+        data = content.read(0, size)
+        if len(data) == size:
+            digest.update(data)
+            digest.update(data[size // 2 :])
+            digest.update(data)
+            return digest.hexdigest()[:24]
+    for offset in (0, size // 2, max(0, size - _SAMPLE_BLOCK)):
+        digest.update(content.read(offset, _SAMPLE_BLOCK))
     return digest.hexdigest()[:24]
 
 
@@ -166,7 +193,7 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     input file) while the budgets allow: files are sampled in walk order, at
     most ``DIRECTORY_SAMPLED_FILES`` of them and ``DIRECTORY_SAMPLED_BYTES``
     of sampled reads (up to 3 MiB a file); a file that does not fit is listed
-    by name and size only. In ``"strong"`` mode every listed regular file adds
+    by name and size only, a picture by its size without the workflow in it. In ``"strong"`` mode every listed regular file adds
     the SHA-256 of all its bytes. A sub-directory is walked in turn and adds
     nothing of its own: it counts only through the files in it, so an empty
     one is not seen. A checkpoint in object storage holds files only, and a
@@ -178,7 +205,9 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     Modification times are not part of it: a folder downloaded again with the
     same bytes (a cloud run retried after its machine was reclaimed restores
     its inputs and its checkpoint that way) keeps its fingerprint, wherever it
-    is mounted. An addition, removal, rename or change of size among the
+    is mounted. Nor is what a run writes at its end into a picture and beside
+    any other result (``<name>.bionodulo.json``): a folder read before that
+    keeps its fingerprint too. An addition, removal, rename or change of size among the
     listed files changes it, and so does a change inside a sampled block of
     a sampled file. In fast mode a change that keeps the size is not seen when
     it lies outside the sampled blocks or in a file the budgets left out.
@@ -194,11 +223,21 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     sampled_files = 0
     sampled_bytes = 0
     pending = [("", path)]
+
+    def fits(size: int) -> bool:
+        cost = min(size, 3 * _SAMPLE_BLOCK)
+        return sampled_files < DIRECTORY_SAMPLED_FILES and sampled_bytes + cost <= DIRECTORY_SAMPLED_BYTES
+
     while pending and walked < DIRECTORY_COUNT_CEILING:
         relative, directory = pending.pop()
         try:
             with os.scandir(directory) as scan:
                 entries = sorted(scan, key=lambda entry: entry.name)
+            names = {entry.name for entry in entries}
+            entries = [
+                entry for entry in entries
+                if not entry.name.endswith(SIDECAR_ENDING) or entry.name.removesuffix(SIDECAR_ENDING) not in names
+            ]
         except OSError:
             digest.update(f"unreadable {relative}\n".encode("utf-8", "surrogateescape"))
             continue
@@ -226,17 +265,20 @@ def _fingerprint_directory(path: str, mode: str) -> str:
                 # Only a regular file is read: a pipe or a device would
                 # block the walk or never end.
                 if stat.S_ISREG(status.st_mode):
-                    if mode == "strong":
-                        line += f" {_sha256_file(entry.path)}"
-                    else:
-                        cost = min(size, 3 * _SAMPLE_BLOCK)
-                        if (
-                            sampled_files < DIRECTORY_SAMPLED_FILES
-                            and sampled_bytes + cost <= DIRECTORY_SAMPLED_BYTES
-                        ):
-                            sampled_files += 1
-                            sampled_bytes += cost
-                            line += f" {_sampled_digest(entry.path, size)}"
+                    # The size of a picture counts without the workflow in it,
+                    # here and against the budget, so its head is read also
+                    # when the budgets are used up.
+                    is_picture = entry.name.lower().endswith(".png")
+                    if mode == "strong" or is_picture or fits(size):
+                        with open(entry.path, "rb") as handle:
+                            content = _Content(handle)
+                            line = f"file {name} {content.size}"
+                            if mode == "strong":
+                                line += f" {_sha256_content(content)}"
+                            elif fits(content.size):
+                                sampled_files += 1
+                                sampled_bytes += min(content.size, 3 * _SAMPLE_BLOCK)
+                                line += f" {_sampled_digest(content)}"
             except OSError:
                 line = f"unreadable {name}"
             digest.update(line.encode("utf-8", "surrogateescape") + b"\n")
@@ -246,11 +288,12 @@ def _fingerprint_directory(path: str, mode: str) -> str:
     return f"dir:{digest.hexdigest()[:24]}"
 
 
-def _sha256_file(path: str) -> str:
+def _sha256_content(content: _Content) -> str:
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
+    offset = 0
+    while chunk := content.read(offset, _SAMPLE_BLOCK):
+        digest.update(chunk)
+        offset += len(chunk)
     return digest.hexdigest()
 
 
@@ -391,6 +434,9 @@ class CacheStore:
         *read* that reads as one (``tmp_dir``, ``out_dir``, ``working_dir``).
         Such a directory is keyed by its path.
 
+        A PNG is read without the workflow a run wrote into it (see
+        :class:`_Content`).
+
         ``mode`` selects the trade-off for files:
         - ``"fast"`` (default): sampled content hash (size + first/middle/last
           1MB blocks) — content-addressed, path-independent, and fast for any
@@ -416,16 +462,14 @@ class CacheStore:
 
         def _fingerprint(path: str) -> str | None:
             try:
-                size = os.stat(path).st_size
-            except OSError:
-                return None
-            try:
-                if mode == "strong":
-                    return f"sha256:{_sha256_file(path)}"
-                # Sampled content hash: fast for any file size (< 1s for a
-                # 467 GB POD5) and content-addressed, so recovery from a
-                # re-download produces the same fingerprint.
-                return f"sc:{_sampled_digest(path, size)}"
+                with open(path, "rb") as handle:
+                    content = _Content(handle)
+                    if mode == "strong":
+                        return f"sha256:{_sha256_content(content)}"
+                    # Sampled content hash: fast for any file size (< 1s for a
+                    # 467 GB POD5) and content-addressed, so recovery from a
+                    # re-download produces the same fingerprint.
+                    return f"sc:{_sampled_digest(content)}"
             except OSError:
                 return None
 

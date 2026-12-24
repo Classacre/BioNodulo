@@ -1,14 +1,9 @@
 #!/usr/bin/env python
 """Run a workflow through the real WorkflowExecutor and retain a run receipt.
 
-This is a receipt-capturing harness, not a second execution framework: it calls
-the same ``bionodulo.execution.executor.WorkflowExecutor`` the cloud worker and
-``scripts/smoke_harness.py`` use. It exists because ``smoke_harness`` runs inside
-``tempfile.TemporaryDirectory`` and, on Windows, raises ``WinError 32`` while
-deleting its own still-open ``cache/metadata/cache.db``. That cleanup defect
-destroys the evidence for a run that actually succeeded.
-
-This harness keeps its workspace on disk, so the receipt survives, and records:
+This is a receipt-capturing harness, not a second execution framework: it builds
+the same executor the server and the cloud worker use. It keeps its workspace
+on disk, so the receipt survives, and records:
 
 * retrieval/execution start and end timestamps (UTC)
 * per-node start/complete/error events
@@ -19,43 +14,35 @@ This harness keeps its workspace on disk, so the receipt survives, and records:
 A receipt proves a command ran in this environment. It does not prove the
 output is scientifically correct; that needs a separate independent oracle.
 
+``--provision`` installs the workflow's Pixi environment first, as the desktop
+app does; without it a workflow that needs packages is recorded as not run.
+
 Usage:
-    python scripts/run_local_queue_receipt.py <template.json> \
-        --receipt-dir reports/run-receipts/<name>
+    python -m scripts.run_local_queue_receipt <template.json> --receipt-dir reports/run-receipts/<name>
+    python -m scripts.run_local_queue_receipt --all --provision --receipt-dir <dir>
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import shutil
 import sys
 import traceback
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+from bionodulo.environments.pixi import get_pixi_path
+from bionodulo.environments.plan import get_environment_plan_id, workflow_to_environment_plan
+from bionodulo.environments.provision import provision
+from bionodulo.environments.store import get_env_dir
+from bionodulo.execution.headless import build_executor
+from bionodulo.nodes.registry import NodeRegistry
+from scripts._receipt_common import sha256_file, utc_now
 
-from bionodulo.execution.executor import WorkflowExecutor  # noqa: E402
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-from bionodulo.environments.manifest import workflow_to_environment_plan  # noqa: E402
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-async def run(template: Path, receipt_dir: Path) -> dict:
+async def run(template: Path, receipt_dir: Path, *, install: bool = False) -> dict:
     workflow = json.loads(template.read_text(encoding="utf-8"))
     registry = NodeRegistry()
 
@@ -65,7 +52,7 @@ async def run(template: Path, receipt_dir: Path) -> dict:
     order: list[str] = []
 
     def emit(event: str, data: dict) -> None:
-        record = {"at": now(), "event": event,
+        record = {"at": utc_now(), "event": event,
                   "node_id": data.get("node_id"), "data": _safe(data)}
         events.append(record)
         nid = data.get("node_id") or ""
@@ -86,13 +73,20 @@ async def run(template: Path, receipt_dir: Path) -> dict:
     workspace.mkdir(parents=True, exist_ok=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    started = now()
+    started = utc_now()
     env_plan = workflow_to_environment_plan(workflow, registry)
     packages = list(env_plan.all_packages)
     env_result = {"required": bool(packages), "packages": packages, "status": "not_required"}
 
-    result: dict
-    if packages:
+    result: dict | None = None
+    if packages and install:
+        env_dir = get_env_dir(get_environment_plan_id(env_plan), workspace)
+        provisioned = await provision(env_plan, env_dir, allow_solve=True)
+        env_result["status"] = "provisioned" if provisioned.ok else "provision_failed"
+        if not provisioned.ok:
+            env_result["reason"] = provisioned.message
+            result = {"status": "env_failed", "error": provisioned.message}
+    elif packages and get_pixi_path() is None:
         # This host has no pixi/conda, so a workflow needing packages cannot be
         # provisioned. Record that precisely instead of failing obscurely.
         env_result["status"] = "unprovisionable_on_this_host"
@@ -101,22 +95,26 @@ async def run(template: Path, receipt_dir: Path) -> dict:
             "host, and the project targets linux-64/linux-aarch64 only."
         )
         result = {"status": "env_blocked", "error": env_result["reason"]}
-    else:
+    elif packages:
+        env_result["status"] = "not_provisioned"
+        env_result["reason"] = "Workflow requires environment packages; pass --provision to install them."
+        result = {"status": "env_blocked", "error": env_result["reason"]}
+
+    if result is None:
         try:
-            result = await WorkflowExecutor(
-                workspace_dir=workspace, cache_dir=cache_dir, registry=registry,
-            ).execute(
+            result = await build_executor(workspace, cache_dir=cache_dir, registry=registry).execute(
                 f"receipt-{template.stem}", workflow, force=True,
                 options={"stop_on_error": True}, emit=emit,
             )
         except Exception as exc:  # noqa: BLE001
             result = {"status": "error", "error": f"{type(exc).__name__}: {exc}",
                       "traceback": traceback.format_exc()[-3000:]}
-    completed = now()
+    completed = utc_now()
 
     artifacts = []
     for path in sorted(workspace.rglob("*")):
-        if path.is_file():
+        # A provisioned environment is not an artifact of the run.
+        if path.is_file() and path.relative_to(workspace).parts[0] != "envs":
             artifacts.append({
                 "path": str(path.relative_to(receipt_dir)).replace("\\", "/"),
                 "bytes": path.stat().st_size,
@@ -168,18 +166,43 @@ def _safe(data: dict) -> dict:
     return out
 
 
-def main() -> None:
+async def run_all(templates: list[Path], receipt_dir: Path, *, install: bool) -> dict[str, str]:
+    """A receipt per template, each in its own folder; the run status of each by file name."""
+    statuses = {}
+    for template in templates:
+        receipt = await run(template, receipt_dir / template.stem, install=install)
+        statuses[template.name] = receipt["status"]
+        print(f"{receipt['status']:12s} {template.name}  {str(receipt['error'])[:200]}".rstrip(), flush=True)
+    return statuses
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("template", type=Path)
+    parser.add_argument("template", type=Path, nargs="?",
+                        help="A workflow file, or the file name of a shipped template")
+    parser.add_argument("--all", action="store_true", help="Every shipped template; exits 1 unless all complete")
+    parser.add_argument("--provision", action="store_true",
+                        help="Install the workflow's environment with pixi before running")
     parser.add_argument("--receipt-dir", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.all == bool(args.template):
+        parser.error("give one template, or --all")
     args.receipt_dir.mkdir(parents=True, exist_ok=True)
-    receipt = asyncio.run(run(args.template, args.receipt_dir))
+    if args.all:
+        statuses = asyncio.run(run_all(sorted(TEMPLATES.glob("*.json")), args.receipt_dir, install=args.provision))
+        completed = sum(status == "completed" for status in statuses.values())
+        print(f"{completed}/{len(statuses)} templates completed")
+        return 0 if completed == len(statuses) else 1
+    template = args.template if args.template.is_file() else TEMPLATES / args.template
+    if not template.is_file():
+        parser.error(f"no such template: {args.template}")
+    receipt = asyncio.run(run(template, args.receipt_dir, install=args.provision))
     print(json.dumps({k: receipt[k] for k in
                       ("template", "status", "artifact_count", "environment",
                        "node_status", "error")}, indent=2, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -43,7 +43,7 @@ import { usePaletteTheme } from './hooks/usePaletteTheme';
 import { useInsertWorkflowSnippet } from './hooks/workflow/useInsertWorkflowSnippet';
 import { useWorkflow } from './hooks/workflow/useWorkflow';
 import { useSettingsReady } from './settings/store';
-import { authUserAtom } from './state/appAtoms';
+import { authUserAtom, cloudAccountReadyAtom } from './state/appAtoms';
 import { collabRoom, collabRoomIdAtom, useCollabBackendSwitch } from './state/collabSession';
 import { setLogs, storedLogRunsAtom } from './state/logs';
 import { usePublishOpenTab } from './state/openTab';
@@ -110,7 +110,9 @@ export default function App() {
     getDefaultStore().set(storedLogRunsAtom, []);
     if (cloudLogsKey) { try { localStorage.removeItem(cloudLogsKey); } catch { /* storage blocked */ } }
   }, [cloudLogsKey]);
-  useCloudCredits({ eligible: editorMode || (Boolean(authUser) && Boolean(cloudConfig?.accountUrl)), teamId: cloudConfig?.team?.id ?? null });
+  useCloudCredits({
+    eligible: useAtomValue(cloudAccountReadyAtom), teamId: cloudConfig?.team?.id ?? null, accountId: editorMode ? null : authUser?.id ?? null,
+  });
 
   const cloudRuns = useCloudRunMonitor({ editorMode, cloudConfig, cloudInviteSession: invite, cloudLogsKey, activeWorkflow: workflow, t });
   const mcpHost = useMcpHostBridge({
@@ -125,7 +127,10 @@ export default function App() {
     editorMode, objectInfo, workflow, submission: { validate: tabs.validate, resolve: tabs.resolve, submit: tabs.submitRun },
     cloudRuns, openCloudWorkflow, addWorkflow, canvasRef, nodeNames, t,
     cloudAccount: {
-      signedIn: Boolean(authUser) || Boolean(cloudConfig?.user), configured: Boolean(cloudConfig?.accountUrl),
+      signedIn: (editorMode ? Boolean(authUser) : authUser?.kind === 'account') || Boolean(cloudConfig?.user),
+      // Off in the desktop app, also with an account and the website's address: a
+      // run would send the workflow's files to the cloud, and nothing asks before that.
+      configured: editorMode,
       signInDialog: clerk.clerkEnabled ? clerk.openSignIn : null,
     },
   });

@@ -6,7 +6,7 @@ import Icon from '../components/ui/Icon';
 import { Menu, type MenuItem } from '../components/ui/Menu';
 import { openPanel, toggleComments } from '../features/layout/layoutActions';
 import { openModal } from '../features/modals/modalRegistry';
-import { authUserAtom, cloudAccountAtom, cloudConfigAtom, showAuthDialogAtom } from '../state/appAtoms';
+import { authUserAtom, cloudAccountAtom, cloudAccountReadyAtom, cloudConfigAtom, showAuthDialogAtom } from '../state/appAtoms';
 import {
   collabConnectionAtom, collabPresenceAtom, collabRoom, collabSessionAtom, collabUnansweredAtom, requestCollab,
   useCollabShare,
@@ -54,7 +54,8 @@ export default function CollabBadge({ currentWorkflowId, workflowNames = {} }: C
   const config = useAtomValue(cloudConfigAtom);
   const editorMode = Boolean(config?.editorMode);
   const credits = useAtomValue(cloudAccountAtom)?.credits.remaining ?? null;
-  const canInvite = Boolean(authUser) && (editorMode || Boolean(config?.accountUrl));
+  // To the team, by e-mail: the website refuses it to a person who only gave a name.
+  const canInvite = useAtomValue(cloudAccountReadyAtom) && Boolean(authUser);
   const identity = useEditorIdentity(currentWorkflowId);
   const roster = useRoster();
   const presence = useAtomValue(collabPresenceAtom);

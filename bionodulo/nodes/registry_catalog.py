@@ -1,7 +1,8 @@
-"""Generated, searchable bio.tools definitions; metadata is never an execution contract.
+"""Read the generated bio.tools definitions; metadata is never an execution contract.
 
-Every verified source record becomes one stable node, with no per-tool Python or
+Every verified source record is one stable node, with no per-tool Python or
 name-based identity guesses. SQLite keeps the whole catalog off the startup path.
+The catalog is built and verified by ``bionodulo.nodes.generation.biotools_build``.
 """
 from __future__ import annotations
 
@@ -17,11 +18,10 @@ import tempfile
 import threading
 import zlib
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
-from urllib.parse import quote
 
 from bionodulo.nodes.base import BaseNode
 
@@ -44,102 +44,9 @@ def generated_node_id(accession: str) -> str:
     return "biotools_" + hashlib.sha256(accession.casefold().encode("utf-8")).hexdigest()[:32]
 
 
-def _canonical(value: Any) -> bytes:
+def canonical_bytes(value: Any) -> bytes:
+    """The one JSON spelling that definitions are stored and hashed in."""
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-def _terms(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return sorted({str(item["term"]) for item in value if isinstance(item, dict) and item.get("term")})
-
-
-def generate_definition(record: dict[str, Any], snapshot_sha256: str) -> dict[str, Any]:
-    """Retain all annotations without inventing ports, commands, or dependencies."""
-    from bionodulo.nodes.generation.discovery import discover_record
-
-    discovery = discover_record(record)
-    accession = record["biotoolsID"]
-    operations = sorted({
-        term for function in record.get("function", []) if isinstance(function, dict)
-        for term in _terms(function.get("operation", []))
-    })
-    return {
-        "node_id": generated_node_id(accession), "accession": accession,
-        "name": str(record.get("name") or accession), "description": str(record.get("description") or ""),
-        "tool_types": sorted(str(item) for item in record.get("toolType", []) if isinstance(item, str)),
-        "topics": _terms(record.get("topic", [])), "operations": operations,
-        "execution_status": "definition_only", "blockers": [EXECUTION_BLOCKER],
-        "reference_url": "https://bio.tools/" + quote(accession, safe=""),
-        "source_snapshot_sha256": snapshot_sha256,
-        "source_record_sha256": hashlib.sha256(_canonical(record)).hexdigest(),
-        "source_candidates": discovery["source_candidates"], "gap_states": discovery["gap_states"],
-        "source_record": record,
-    }
-
-
-def generate_catalog(snapshot: Path, manifest_path: Path, destination: Path) -> dict[str, Any]:
-    """Publish only after the complete input digest, denominator and IDs verify."""
-    from bionodulo.nodes.generation.discovery import _verified_records
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict):
-        raise RegistryCatalogError("snapshot manifest must be an object")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=".registry-catalog-", suffix=".sqlite", dir=destination.parent)
-    os.close(fd)
-    staging = Path(name)
-    try:
-        with closing(sqlite3.connect(staging)) as db:
-            db.executescript("""
-                CREATE TABLE catalog_metadata (value TEXT NOT NULL);
-                CREATE TABLE definitions (
-                    node_id TEXT PRIMARY KEY, accession TEXT UNIQUE NOT NULL,
-                    name TEXT NOT NULL, search_text TEXT NOT NULL, definition BLOB NOT NULL
-                );
-                CREATE INDEX definitions_name ON definitions(name, node_id);
-            """)
-            count = 0
-            for record in _verified_records(snapshot, manifest):
-                definition = generate_definition(record, manifest["sha256"])
-                searchable = " ".join([
-                    definition["accession"], definition["name"], definition["description"],
-                    *definition["tool_types"], *definition["topics"], *definition["operations"],
-                ]).casefold()
-                db.execute("INSERT INTO definitions VALUES (?, ?, ?, ?, ?)", (
-                    definition["node_id"], definition["accession"].casefold(),
-                    definition["name"].casefold(), searchable, zlib.compress(_canonical(definition), level=9),
-                ))
-                count += 1
-            # Hash in stable ID order, independent of registry pagination order.
-            digest = hashlib.sha256()
-            for (blob,) in db.execute("SELECT definition FROM definitions ORDER BY node_id"):
-                digest.update(zlib.decompress(blob) + b"\n")
-            metadata = {
-                "schema_version": 1, "records": count, "sha256": manifest["sha256"],
-                "updated_at": manifest.get("completed_at"), "source": manifest.get("source"),
-                "license": manifest.get("license", "CC-BY-4.0"), "attribution": "bio.tools contributors",
-                "definition_digest": digest.hexdigest(), "execution_status": "definition_only",
-                "scope": "All records in the verified snapshot; no execution or scientific validation inferred.",
-            }
-            db.execute("INSERT INTO catalog_metadata VALUES (?)", (_canonical(metadata).decode(),))
-            db.commit()
-        if destination.suffix == ".gz":
-            # Deterministic compressed distribution; readers expand it once for indexed reads.
-            packed = staging.with_suffix(".gz")
-            try:
-                with staging.open("rb") as source, packed.open("wb") as target:
-                    with gzip.GzipFile(fileobj=target, mode="wb", filename="", mtime=0) as compressor:
-                        while chunk := source.read(1024 * 1024):
-                            compressor.write(chunk)
-                os.replace(packed, destination)
-            finally:
-                packed.unlink(missing_ok=True)
-        else:
-            os.replace(staging, destination)
-        return metadata
-    finally:
-        staging.unlink(missing_ok=True)
 
 
 _MAX_EXPANDED_BYTES = 512 * 1024 * 1024
@@ -154,6 +61,13 @@ _PRIVATE_EXPANSION_DIR: tempfile.TemporaryDirectory[str] | None = None
 # modification time) the file had then. One that still looks like that is not
 # used again; each path is rebuilt once per process.
 _DAMAGED_EXPANSIONS: dict[Path, tuple[int, int]] = {}
+
+
+# The searchable columns of the catalog searched last, in browsing order: (search
+# text, accession, name, rowid). A substring match over them takes milliseconds,
+# while SQLite has to read every row of a table of more than 100 MB for it.
+# Keyed by the catalog file, so a replaced one is read again.
+_SEARCH_ROWS: tuple[tuple[str, int, int], list[tuple[str, str, str, int]]] | None = None
 
 
 class _DamagedExpansion(Exception):
@@ -208,25 +122,36 @@ def _private_expansion_dir() -> Path:
     return Path(_PRIVATE_EXPANSION_DIR.name)
 
 
+def _private_after_creating(directory: Path) -> bool:
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return _is_private_directory(directory)
+
+
 def _expansion_dir() -> Path:
     """Where expanded catalogs are kept between processes.
 
     ``BIONODULO_CACHE_DIR`` (an absolute path) names the cache root, else the
     system temp directory. The system temp directory may be shared with other
     users, who could plant a database there under the expected name. A
-    directory this user does not own alone is therefore not used: the
-    expansion then goes to a private directory that lives as long as the
-    process, at the cost of expanding again next time.
+    directory this user does not own alone is therefore not used. On Windows
+    the expansion then goes to the user's local app data, so that the next
+    process finds it; elsewhere, or without local app data, to a private
+    directory that lives as long as the process, at the cost of expanding
+    again next time.
     """
     configured = os.environ.get("BIONODULO_CACHE_DIR", "").strip()
     root = Path(configured) if configured and Path(configured).is_absolute() else Path(tempfile.gettempdir())
     shared = root / "bionodulo-biotools"
-    try:
-        shared.mkdir(mode=0o700, parents=True, exist_ok=True)
-    except OSError:
-        pass
-    if _is_private_directory(shared):
+    if _private_after_creating(shared):
         return shared
+    local = os.environ.get("LOCALAPPDATA", "")
+    if sys.platform == "win32" and os.path.isabs(local):
+        per_user = Path(local) / "bionodulo-biotools"
+        if _private_after_creating(per_user):
+            return per_user
     return _private_expansion_dir()
 
 
@@ -414,7 +339,7 @@ class RegistryCatalog:
                 if not packed:
                     db.close()
 
-    def _read(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
+    def read(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
         """Run ``query`` on the catalog, once more on a new expansion if it found the old one damaged."""
         try:
             with self._database() as db:
@@ -425,7 +350,7 @@ class RegistryCatalog:
             return query(db)
 
     @staticmethod
-    def _metadata(db: sqlite3.Connection) -> dict[str, Any]:
+    def metadata_of(db: sqlite3.Connection) -> dict[str, Any]:
         rows = db.execute("SELECT value FROM catalog_metadata").fetchall()
         if len(rows) != 1:
             raise RegistryCatalogError("Catalog requires exactly one metadata record")
@@ -435,7 +360,8 @@ class RegistryCatalog:
         return metadata
 
     @staticmethod
-    def _decode(blob: bytes) -> dict[str, Any]:
+    def decode(blob: bytes) -> dict[str, Any]:
+        """One stored definition, refused unless it is whole, unaltered and still not executable."""
         # Source records are bounded by the snapshot verifier; enforce on read as well.
         inflater = zlib.decompressobj()
         payload = inflater.decompress(blob, 32 * 1024 * 1024 + 1)
@@ -446,7 +372,7 @@ class RegistryCatalog:
             raise RegistryCatalogError("Catalog node identity mismatch")
         if value.get("execution_status") != "definition_only" or value.get("blockers") != [EXECUTION_BLOCKER]:
             raise RegistryCatalogError("Registry metadata cannot authorize execution")
-        if hashlib.sha256(_canonical(value.get("source_record"))).hexdigest() != value.get("source_record_sha256"):
+        if hashlib.sha256(canonical_bytes(value.get("source_record"))).hexdigest() != value.get("source_record_sha256"):
             raise RegistryCatalogError("Catalog source record digest mismatch")
         return value
 
@@ -458,60 +384,47 @@ class RegistryCatalog:
             row = db.execute("SELECT definition FROM definitions WHERE node_id = ?", (node_id,)).fetchone()
             if row is None:
                 return None
-            value = self._decode(row[0])
+            value = self.decode(row[0])
             if value["node_id"] != node_id:
                 raise RegistryCatalogError("Catalog lookup identity mismatch")
             return value
 
-        return self._read(query)
+        return self.read(query)
 
-    def verify(self) -> dict[str, Any]:
-        """Exhaustively verify every generated record, projection and denominator."""
-        return self._read(self._verify)
-
-    def _verify(self, db: sqlite3.Connection) -> dict[str, Any]:
-        metadata = self._metadata(db)
-        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise RegistryCatalogError("Catalog SQLite integrity check failed")
-        count = 0
-        digest = hashlib.sha256()
-        for node_id, accession, blob in db.execute(
-            "SELECT node_id, accession, definition FROM definitions ORDER BY node_id"
-        ):
-            value = self._decode(blob)
-            if value["node_id"] != node_id or value["accession"].casefold() != accession:
-                raise RegistryCatalogError("Catalog row identity mismatch")
-            expected = generate_definition(value["source_record"], metadata["sha256"])
-            if expected != value:
-                raise RegistryCatalogError("Catalog definition differs from source-derived projection")
-            digest.update(_canonical(value) + b"\n")
-            count += 1
-        if count != metadata["records"] or digest.hexdigest() != metadata["definition_digest"]:
-            raise RegistryCatalogError("Catalog count or definition digest mismatch")
-        return {**metadata, "verified_definitions": count, "executable_definitions": 0}
+    def _search_rows(self, db: sqlite3.Connection) -> list[tuple[str, str, str, int]]:
+        """The searchable columns of this catalog, read once per file; hold ``_EXPANSION_LOCK``."""
+        global _SEARCH_ROWS
+        path = self.path.resolve()
+        info = path.stat()
+        key = (str(path), info.st_size, info.st_mtime_ns)
+        if _SEARCH_ROWS is None or _SEARCH_ROWS[0] != key:
+            rows = db.execute(
+                "SELECT search_text, accession, name, rowid FROM definitions ORDER BY name, node_id"
+            ).fetchall()
+            _SEARCH_ROWS = (key, rows)
+        return _SEARCH_ROWS[1]
 
     def search(self, query: str = "", *, offset: int = 0, limit: int = 40) -> dict[str, Any]:
         if not 1 <= limit <= 100 or offset < 0 or len(query) > 256:
             raise RegistryCatalogError("Invalid catalog query bounds")
         normalized = query.strip().casefold()
-        literal = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = "%" + literal + "%"
 
         def run(db: sqlite3.Connection) -> dict[str, Any]:
-            metadata = self._metadata(db)
+            metadata = self.metadata_of(db)
             if not normalized:
                 matched = metadata["records"]
                 rows = db.execute("SELECT definition FROM definitions ORDER BY name, node_id LIMIT ? OFFSET ?",
-                                  (limit, offset))
+                                  (limit, offset)).fetchall()
             else:
-                matched = db.execute("SELECT count(*) FROM definitions WHERE search_text LIKE ? ESCAPE '\\'",
-                                     (pattern,)).fetchone()[0]
-                rows = db.execute("""SELECT definition FROM definitions WHERE search_text LIKE ? ESCAPE '\\'
-                    ORDER BY CASE WHEN accession = ? THEN 0 WHEN name = ? THEN 1 ELSE 2 END, name, node_id
-                    LIMIT ? OFFSET ?""", (pattern, normalized, normalized, limit, offset))
+                hits = [row for row in self._search_rows(db) if normalized in row[0]]
+                matched = len(hits)
+                # Exact accession first, then exact name; the sort keeps browsing order within each.
+                hits.sort(key=lambda row: 0 if row[1] == normalized else 1 if row[2] == normalized else 2)
+                rows = [db.execute("SELECT definition FROM definitions WHERE rowid = ?", (hit[3],)).fetchone()
+                        for hit in hits[offset:offset + limit]]
             entries = []
             for (blob,) in rows:
-                definition = self._decode(blob)
+                definition = self.decode(blob)
                 entries.append({key: definition[key] for key in (
                     "node_id", "accession", "name", "description", "tool_types", "topics", "operations",
                     "execution_status", "blockers", "reference_url",
@@ -519,7 +432,7 @@ class RegistryCatalog:
             return {"schema_version": 1, "total": metadata["records"], "matched_count": matched,
                     "offset": offset, "limit": limit, "snapshot": metadata, "entries": entries}
 
-        return self._read(run)
+        return self.read(run)
 
 
 class RegistryDefinitionNode(BaseNode):

@@ -210,6 +210,11 @@ export function convertSelectionToSubgraph(
  * Inverse of convertSelectionToSubgraph: dissolve one subgraph node back into
  * its inner nodes/edges. Boundary edges are re-pointed at the inner slots the
  * port entries referenced; edges to ports without a mapping are dropped.
+ *
+ * An inner slot keeps the order its values had in the run: those of the ports
+ * first, in the order of the ports, then those of the links inside. The places
+ * (`order`) of these links were given in two different lists, so they go, and
+ * inLinkOrder numbers the links as they stand here.
  */
 export function unpackSubgraph(
   nodes: WorkflowNode[],
@@ -243,13 +248,7 @@ export function unpackSubgraph(
 
   const nextEdges: WorkflowEdge[] = [];
   for (const edge of edges) {
-    if (edge.from.node === subgraphId && edge.to.node === subgraphId) continue;
-    if (edge.to.node === subgraphId) {
-      const target = inMap.get(edge.to.input);
-      if (!target || !innerIds.has(target.innerNodeId)) continue;
-      nextEdges.push({ ...edge, to: { node: target.innerNodeId, input: target.innerSlot } });
-      continue;
-    }
+    if (edge.to.node === subgraphId) continue; // re-pointed below, port by port
     if (edge.from.node === subgraphId) {
       const source = outMap.get(edge.from.output);
       if (!source || !innerIds.has(source.innerNodeId)) continue;
@@ -258,7 +257,18 @@ export function unpackSubgraph(
     }
     nextEdges.push(edge);
   }
-  nextEdges.push(...innerEdges.map(e => ({ ...e })));
+  const withoutPlace = ({ order: _place, ...edge }: WorkflowEdge): WorkflowEdge => edge;
+  const slotKey = (nodeId: string, slot: string) => `${nodeId}\u0000${slot}`;
+  const fedByPort = new Set<string>();
+  for (const [name, { innerNodeId, innerSlot }] of inMap) {
+    if (!innerIds.has(innerNodeId)) continue;
+    for (const edge of edges) {
+      if (edge.to.node !== subgraphId || edge.to.input !== name || edge.from.node === subgraphId) continue;
+      nextEdges.push({ ...withoutPlace(edge), to: { node: innerNodeId, input: innerSlot } });
+      fedByPort.add(slotKey(innerNodeId, innerSlot));
+    }
+  }
+  nextEdges.push(...innerEdges.map(e => (fedByPort.has(slotKey(e.to.node, e.to.input)) ? withoutPlace(e) : { ...e })));
 
   const nextNodes = nodes.filter(n => n.id !== subgraphId).concat(innerNodes.map(n => ({ ...n })));
   return { nodes: nextNodes, edges: nextEdges };

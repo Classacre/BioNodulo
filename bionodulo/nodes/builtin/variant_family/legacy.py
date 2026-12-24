@@ -698,8 +698,9 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
     ]
     RETURN_TYPES = ("DIRECTORY",)
     RETURN_NAMES = ("melt_output",)
-    REQUIRED_EXECUTABLES = ["java"]
-    REQUIRED_CONDA_PACKAGES = []
+    # MELT starts bowtie2 itself.
+    REQUIRED_EXECUTABLES = ["java", "bowtie2"]
+    REQUIRED_CONDA_PACKAGES = ["bowtie2"]
     DOCUMENTATION_URL = "https://melt.igs.umaryland.edu/"
     VERSION = "2"
 
@@ -857,7 +858,7 @@ class _CuteSVContract(VariantEvidenceContract):
     RETURN_TYPES = ("VCF",)
     RETURN_NAMES = ("sv_vcf",)
     REQUIRED_EXECUTABLES = ["cuteSV"]
-    REQUIRED_CONDA_PACKAGES = ["cute-sv"]
+    REQUIRED_CONDA_PACKAGES = ["cutesv"]
     DOCUMENTATION_URL = "https://github.com/tjiangHIT/cuteSV"
     VERSION = "2.1.1"
 
@@ -1244,7 +1245,7 @@ class _PlatypusContract(VariantEvidenceContract):
     SEARCH_ALIASES = ["platypus", "haplotype", "small variant", "snp", "indel", "variant caller"]
     RETURN_TYPES = ("VCF_GZ",)
     RETURN_NAMES = ("vcf",)
-    REQUIRED_EXECUTABLES = ["Platypus.py"]
+    REQUIRED_EXECUTABLES = ["platypus"]
     REQUIRED_CONDA_PACKAGES = ["platypus-variant"]
     DOCUMENTATION_URL = "https://github.com/andyrimmer/Platypus"
     VERSION = "0.8.1"
@@ -1258,7 +1259,7 @@ class _PlatypusContract(VariantEvidenceContract):
             bam_arg = str(bams)
 
         cmd = [
-            "Platypus.py",
+            "platypus",
             "callVariants",
             f"--bamFiles={bam_arg}",
             f"--refFile={inputs.get('reference', '')}",
@@ -1307,6 +1308,12 @@ class _DeepVariantContract(VariantEvidenceContract):
     RETURN_NAMES = ("vcf",)
     REQUIRED_EXECUTABLES = ["run_deepvariant"]
     REQUIRED_CONDA_PACKAGES = ["deepvariant"]
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = (
+        "No conda channel has the program run_deepvariant: the deepvariant package installs "
+        "only dv_make_examples.py, dv_call_variants.py and dv_postprocess_variants.py, which take "
+        "other options. The step works only on a computer where run_deepvariant was installed by hand."
+    )
     DOCUMENTATION_URL = "https://github.com/google/deepvariant"
     VERSION = "1.6.0"
 

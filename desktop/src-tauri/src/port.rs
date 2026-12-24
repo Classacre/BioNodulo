@@ -172,10 +172,7 @@ fn first_free(
 /// A stored port, if the settings value is one this launch mode may use.
 /// Anything below `min` is ignored: under WSL low ports are not forwarded.
 pub fn stored_port(value: &Value, min: u16) -> Option<u16> {
-    value
-        .as_u64()
-        .and_then(|n| u16::try_from(n).ok())
-        .filter(|&port| port > 0 && port >= min)
+    value.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|&port| port > 0 && port >= min)
 }
 
 /// True when `port` can be bound on 127.0.0.1 right now.
@@ -217,9 +214,7 @@ pub fn describe_holder(holder: &Holder) -> String {
     match holder.name.as_deref() {
         // The Windows side of a WSL port forward: the listener is a Linux
         // program, whose name Windows does not know.
-        Some(name) if name.eq_ignore_ascii_case("wslrelay.exe") => {
-            "a program running inside WSL".to_string()
-        }
+        Some(name) if name.eq_ignore_ascii_case("wslrelay.exe") => "a program running inside WSL".to_string(),
         Some(name) => format!("{name} (process {})", holder.pid),
         None => format!("process {}", holder.pid),
     }
@@ -301,8 +296,7 @@ mod windows {
         GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
     /// `AF_INET`; the constant lives in a WinSock feature this crate does not
@@ -335,7 +329,9 @@ mod windows {
         // is in network byte order as a whole.
         let on = |address: [u8; 4]| {
             rows.iter()
-                .find(|row| u16::from_be(row.dwLocalPort as u16) == port && row.dwLocalAddr.to_ne_bytes() == address)
+                .find(|row| {
+                    u16::from_be(row.dwLocalPort as u16) == port && row.dwLocalAddr.to_ne_bytes() == address
+                })
                 .map(|row| row.dwOwningPid)
         };
         on(LOOPBACK).or_else(|| on([0, 0, 0, 0]))
@@ -440,8 +436,8 @@ mod tests {
 
     #[test]
     fn a_taken_away_port_moves_the_away_port_only() {
-        let got =
-            choose_port_with(stored(Some(8188), Some(8195)), 8188, |p| p != 8188 && p != 8195, never).unwrap();
+        let got = choose_port_with(stored(Some(8188), Some(8195)), 8188, |p| p != 8188 && p != 8195, never)
+            .unwrap();
         assert_eq!(got, Choice { port: 8189, place: Place::Away { home: 8188 } });
         assert_eq!(got.to_store(stored(Some(8188), Some(8195))), stored(Some(8188), Some(8189)));
     }
@@ -450,7 +446,8 @@ mod tests {
     fn the_away_port_is_never_the_home_port() {
         // A home that is not the base (a fresh install that started on 8191)
         // and an away port stored as the home after a settings mix-up.
-        let got = choose_port_with(stored(Some(8191), Some(8191)), 8188, |p| p != 8191 && p >= 8190, never).unwrap();
+        let got = choose_port_with(stored(Some(8191), Some(8191)), 8188, |p| p != 8191 && p >= 8190, never)
+            .unwrap();
         assert_eq!(got, Choice { port: 8190, place: Place::Away { home: 8191 } });
     }
 
@@ -565,10 +562,15 @@ mod tests {
 
         let choice = Choice { port: 8189, place: Place::Away { home: 8750 } };
         let line = away_log_line(&choice, None, true);
-        assert!(line.starts_with("home port 8750 is reserved by Windows (an excluded port range), so"), "{line}");
+        assert!(
+            line.starts_with("home port 8750 is reserved by Windows (an excluded port range), so"),
+            "{line}"
+        );
         // A program that is found is named, whatever bind() said.
         let holder = Holder { pid: 4, name: None };
-        assert!(away_log_line(&choice, Some(&holder), true).starts_with("home port 8750 is in use by process 4"));
+        assert!(
+            away_log_line(&choice, Some(&holder), true).starts_with("home port 8750 is in use by process 4")
+        );
     }
 
     #[test]

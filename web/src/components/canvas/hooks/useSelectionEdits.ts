@@ -14,6 +14,7 @@ import { getCanvasPlacementReader } from '../../../state/canvasViewport';
 import { toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowNode } from '../../../types';
 import { isDrawingOnly } from '../../../utils/drawingOnly';
+import { inputGathers } from '../../../utils/inputLinks';
 import { NODE_WIDTH } from '../../../utils/nodeLayout';
 import { isIOPanelNode, viewPrefix, writeViewBack } from '../../../utils/subgraphView';
 import type { Box } from '../../../utils/cameraPolicy';
@@ -115,6 +116,8 @@ export function useSelectionEdits({
       return typesCompatible(output.type, input?.type ?? '');
     };
 
+    const gathers = (node: WorkflowNode | undefined, input: string) => inputGathers(node, node && nodeMeta(node, objectInfo), input);
+
     // Puts the copy where asked, moved in as far as it must to lie whole in
     // view and clear of the minimap and the zoom buttons, or, when something
     // is there, at the nearest free spot, in the frame it lands in; the new
@@ -140,7 +143,7 @@ export function useSelectionEdits({
         if (withIncoming && payload.boundary) {
           const root = refs.root.current;
           const path = refs.path.current;
-          const restored = restoreBoundary(writeViewBack(root.nodes, root.edges, path, next, nextEdges), path, payload.boundary, made.idMap);
+          const restored = restoreBoundary(writeViewBack(root.nodes, root.edges, path, next, nextEdges), path, payload.boundary, made.idMap, gathers);
           unlinked += restored.missing;
           emitRoot(restored);
         } else {

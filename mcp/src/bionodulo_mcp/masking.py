@@ -1,14 +1,17 @@
-"""What an MCP host reads of a saved workflow, and what is saved of a workflow it writes back.
+"""What an MCP host reads of a saved workflow and of a run, and what is saved of a workflow it writes back.
 
 The rules are the application's (``_vendored/credentials.py``): a value under a
 secret's name and a credential inside any other value read ``***``, and a mask
 stands for a stored value only where it is certain which one. The website's MCP
-server does the same (``apps/web/lib/mcp/masked-definition.ts`` there).
+server does the same (``apps/web/lib/mcp/masked-definition.ts`` and
+``run-view.ts`` there).
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
@@ -20,6 +23,7 @@ from ._vendored.credentials import (
     masked_lines,
     parse_json_container,
     read_view,
+    redact_log_lines,
     restore_masked,
     same_value,
 )
@@ -53,6 +57,57 @@ class _Gone(NamedTuple):
 def mask_definition(definition: Any) -> Any:
     """A workflow definition as a host reads it."""
     return read_view(definition, "")
+
+
+# What the website puts in front of an entry of a cloud run's log text: "[2026-07-18T00:00:01.000Z] INFO: ".
+_LOG_LINE_START_RE = re.compile(r"\[[^\]\n]*\] [A-Za-z]+: ")
+
+
+def mask_run(answer: Any) -> Any:
+    """A run, a page of its log or a page of its events as a host reads it.
+
+    A value under a secret's name (a run parameter) and a credential inside a
+    text read ``***``. The lines of a log are masked together, stream by
+    stream: a password on the line below its name says nothing about itself.
+    """
+    answer = copy.deepcopy(answer)
+    if isinstance(answer, dict):
+        if isinstance(answer.get("logs"), str):
+            answer["logs"] = _masked_log_text(answer["logs"])
+        _mask_streams(_log_entries(answer))
+    return read_view(answer, "")
+
+
+def _log_entries(answer: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The entries of a log page, or of the ``log`` events of an event page: one line each, with its step and stream."""
+    logs, events = answer.get("logs"), answer.get("events")
+    found = list(logs) if isinstance(logs, list) else []
+    for event in events if isinstance(events, list) else ():
+        payload = event.get("payload") if isinstance(event, dict) and event.get("type") == "log" else None
+        lines = payload.get("lines") if isinstance(payload, dict) else None
+        found += lines if isinstance(lines, list) else ()
+    return (entry for entry in found if isinstance(entry, dict) and isinstance(entry.get("message"), str))
+
+
+def _mask_streams(entries: Iterator[dict[str, Any]]) -> None:
+    streams: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for entry in entries:
+        # A cloud run's events name no stream; the level tells its two streams apart.
+        source = (str(entry.get("node_id")), str(entry.get("stream") or entry.get("level")))
+        streams.setdefault(source, []).append(entry)
+    for stream in streams.values():
+        for entry, line in zip(stream, redact_log_lines([entry["message"] for entry in stream])):
+            entry["message"] = line
+
+
+def _masked_log_text(text: str) -> str:
+    """The log text of a cloud run, whose lines name no step: all of it is one stream."""
+    starts, lines = [], []
+    for line in text.split("\n"):
+        found = _LOG_LINE_START_RE.match(line)
+        starts.append(found.group() if found else "")
+        lines.append(line[len(starts[-1]) :])
+    return "\n".join(map("".join, zip(starts, redact_log_lines(lines))))
 
 
 def may_hold_a_mask(value: Any) -> bool:
