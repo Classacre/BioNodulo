@@ -561,11 +561,12 @@ def test_bctools_remaining_wrappers_expose_galaxy_metadata_and_doi() -> None:
         "default"
     ] is False
     assert object_info["bctools_extract_barcodes"]["input"]["optional"]["barcode_pattern"][1]["default"] == ""
-    assert object_info["bctools_extract_barcodes"]["input"]["optional"]["barcode_pattern"][1]["pattern"] == "^[XN]*$"
-    assert object_info["bctools_remove_tail"]["input"]["optional"]["length"][1]["default"] == 0
-    assert object_info["bctools_remove_tail"]["input"]["optional"]["length"][1]["min"] == 0
+    assert object_info["bctools_extract_barcodes"]["input"]["optional"]["barcode_pattern"][1]["pattern"] == "^N*X[XN]*$"
+    assert object_info["bctools_remove_tail"]["input"]["optional"]["length"][1].get("default") is None
+    assert object_info["bctools_remove_tail"]["input"]["optional"]["length"][1]["min"] == 1
     assert object_info["bctools_remove_spurious_events"]["input"]["optional"]["threshold"][1]["default"] == 0.1
     assert object_info["bctools_remove_spurious_events"]["input"]["optional"]["threshold"][1]["min"] == 0
+    assert object_info["bctools_remove_spurious_events"]["input"]["optional"]["threshold"][1]["max"] == 1
 
 
 def test_bctools_remaining_wrappers_render_commands_and_outputs(tmp_path: Path) -> None:
@@ -613,15 +614,8 @@ def test_bctools_remaining_wrappers_render_commands_and_outputs(tmp_path: Path) 
         tmp_path / "bctools_extract_barcodes" / "reads_cleaned.fastq",
         tmp_path / "bctools_extract_barcodes" / "extracted_barcodes.fastq",
     ]
-    assert extract_barcodes.render_command(
-        {
-            "reads": "reads.fastq",
-            "barcode_pattern": "",
-            "output": "/work/bctools_extract_barcodes",
-        }
-    ) == (
-        "extract_bcs.py reads.fastq --bcs /work/bctools_extract_barcodes/extracted_barcodes.fastq "
-        "> /work/bctools_extract_barcodes/reads_cleaned.fastq"
+    assert extract_barcodes.VALIDATE_INPUTS({"reads": "reads.fastq", "barcode_pattern": ""}) == (
+        "barcode_pattern is required, for example XXXNNXXX"
     )
 
     merge_pcr = _node_class("bctools_merge_pcr_duplicates")
@@ -693,8 +687,9 @@ def test_bctools_remaining_wrappers_validate_required_inputs_and_options() -> No
     assert remove_tail.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", "length": "bad"}) == (
         "length must be an integer"
     )
-    assert remove_tail.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", "length": -1}) == "length must be >= 0"
-    assert remove_tail.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", "length": 0}) is True
+    assert remove_tail.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", "length": -1}).startswith("length must be >= 1, not -1")
+    assert remove_tail.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", "length": 0}).startswith("length must be >= 1, not 0")
+    assert remove_tail.VALIDATE_INPUTS({"reads_fastq": "reads.fastq", "length": 1}) is True
 
     remove_spurious = _node_class("bctools_remove_spurious_events")
     assert remove_spurious.VALIDATE_INPUTS({}) == "events is required"

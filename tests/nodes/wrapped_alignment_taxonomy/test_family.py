@@ -138,6 +138,8 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
             "snglinput": "/inputs/reads.fastq",
             "idxfiles": ["/inputs/index.fastq"],
         },
+        "bctools_extract_barcodes": {"barcode_pattern": "XXXNNXXX"},
+        "bctools_remove_tail": {"length": 7},
         "calculate_numeric_param": {
             "components": [
                 {"component_value": 2, "arith": "+"},
