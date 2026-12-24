@@ -5,7 +5,15 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode, hyphy_library, hyphy_start
+from .absrel import (
+    SITE_LIST_NOTE,
+    HyPhyABSRELNode,
+    branch_selection_error,
+    hyphy_library,
+    hyphy_start,
+    site_list_argument,
+    site_list_error,
+)
 
 class HyPhyMEMENode(ToolsIUCCommandContract):
     """Detect pervasive or episodic site-level diversifying selection with HyPhy MEME."""
@@ -36,12 +44,13 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in HYPHY_MEME_CITATION_DOIS]
     CITATION_TEXT = HYPHY_MEME_CITATION_TEXT
     VERSION = "2.5.96"
+    CACHE_VERSION = "2.5.96-sitelist"
     SHELL = True
     GENETIC_CODES = HyPhyABSRELNode.GENETIC_CODES
     INPUT_EXTENSIONS = HyPhyABSRELNode.INPUT_EXTENSIONS
     BRANCH_SELECTIONS = HyPhyABSRELNode.BRANCH_SELECTIONS
     MULTIPLE_HITS = HyPhyABSRELNode.MULTIPLE_HITS
-    SITE_MULTIHIT = ["Estimate", "No"]
+    SITE_MULTIHIT = ["Estimate", "Global"]
     PRECISION_OPTIONS = ["standard", "reduced"]
     KILL_ZERO_LENGTHS = HyPhyABSRELNode.KILL_ZERO_LENGTHS
 
@@ -123,9 +132,9 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
             cmd.extend(
                 [
                     "--limit-to-sites",
-                    str(inputs.get("limit_to_sites", "") or ""),
+                    site_list_argument(inputs.get("limit_to_sites")),
                     "--save-lf-for-sites",
-                    str(inputs.get("save_lf_for_sites", "") or ""),
+                    site_list_argument(inputs.get("save_lf_for_sites")),
                 ]
             )
         cmd.extend(
@@ -176,7 +185,7 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-MEME branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-MEME", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-MEME custom branch selection requires a branch label"
         message = cls._validate_float_range(
@@ -199,6 +208,11 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy-MEME multiple-hits mode: {multiple_hits}"
         if multiple_hits != "None":
             site_multihit = str(inputs.get("site_multihit", "Estimate") or "Estimate")
+            if site_multihit == "No":
+                return (
+                    "HyPhy-MEME has no site_multihit choice 'No'; "
+                    "use 'Global' (the estimate from the global fit) or 'Estimate'"
+                )
             if site_multihit not in cls.SITE_MULTIHIT:
                 return f"Unsupported HyPhy-MEME site-multihit mode: {site_multihit}"
         precision = str(inputs.get("precision", "standard") or "standard")
@@ -213,6 +227,11 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
             return "HyPhy-MEME threads must be a positive integer"
         if threads < 1:
             return "HyPhy-MEME threads must be a positive integer"
+        if cls._bool_value(inputs.get("restrict_sites", False)):
+            for key in ("limit_to_sites", "save_lf_for_sites"):
+                message = site_list_error("HyPhy-MEME", key, inputs.get(key))
+                if message:
+                    return message
         return True
 
     @classmethod
@@ -282,7 +301,9 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
                     {
                         "default": "Estimate",
                         "options": cls.SITE_MULTIHIT,
-                        "description": "Estimate multiple-hit rates for each site when multiple hits are enabled",
+                        "description": (
+                            "With multiple hits on: Estimate the rates at each site, or Global to use those of the global fit"
+                        ),
                         "advanced": True,
                     },
                 ),
@@ -314,11 +335,22 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
                 ),
                 "limit_to_sites": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated 1-based site indices to analyze"},
+                    {
+                        "default": "null",
+                        "description": (
+                            f"Comma-separated 1-based sites to analyze when restrict_sites is on (no ranges). {SITE_LIST_NOTE}"
+                        ),
+                    },
                 ),
                 "save_lf_for_sites": (
                     "STRING",
-                    {"default": "", "description": "Comma-separated sites for likelihood-function snapshots"},
+                    {
+                        "default": "null",
+                        "description": (
+                            "Comma-separated sites to save likelihood functions for when restrict_sites is on (no ranges). "
+                            f"{SITE_LIST_NOTE}"
+                        ),
+                    },
                 ),
                 "full_model": (
                     "BOOLEAN",
