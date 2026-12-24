@@ -480,6 +480,7 @@ def test_barcode_splitter_renders_single_end_command_and_outputs(tmp_path: Path)
         "--galaxy --prefix split/ 'read 1.fastq' index1.fastq 'index two.fastq' "
         "--idxread 2 3 --format fastq --suffix .fastq --split_all > /work/barcode_splitter/summary.tsv"
     )
+    assert node_class.RUN_IN_NODE_OUTPUT_DIR is True
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "barcode_splitter" / "summary.tsv",
         tmp_path / "barcode_splitter" / "split",
