@@ -28,11 +28,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Collection
 
+from bionodulo.execution.events import SCOPE_OUTER
+
 # Statuses considered terminal — anything else found at startup was in flight
 # when the previous process died.
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 
 # Durable run-event log retention: at most this many events are kept per run.
+# Events from inside a step (a pass of a loop, a try/catch branch, a subgraph)
+# make room before the run's own, so a kept list may have gaps in its numbers.
 RUN_EVENT_RETENTION = 1000
 
 _TERMINAL_PLACEHOLDERS = ",".join("?" for _ in TERMINAL_STATUSES)
@@ -102,9 +106,13 @@ class RunStore:
     def append_event(self, run_id: str, event_type: str, payload: Any) -> int:
         """Append one durable run event; returns its per-run sequence number.
 
-        Events are numbered per run (dense ``seq`` starting at 1) and pruned to
-        the last ``RUN_EVENT_RETENTION`` entries so a chatty run cannot grow
-        the database without bound.
+        Events are numbered per run, one by one from 1. At most
+        ``RUN_EVENT_RETENTION`` of them are kept, so a chatty run cannot grow
+        the database without bound: the oldest event from inside a step goes
+        first, and the oldest of the run's own only when there is none. What a
+        long loop writes so never replaces how its run began. Where the run's
+        own events fill the list, an event from inside a step is removed again
+        before anybody can read it.
         """
         key = str(run_id)
         with self._lock:
@@ -119,13 +127,31 @@ class RunStore:
                 (key, seq, time.time(), str(event_type), _dumps(payload or {})),
             )
             if seq > RUN_EVENT_RETENTION:
-                self._conn.execute(
-                    "DELETE FROM run_events WHERE run_id = ? AND seq <= ?",
-                    (key, seq - RUN_EVENT_RETENTION),
-                )
+                self._make_room_locked(key)
             self._conn.commit()
             self._next_seq[key] = seq + 1
             return seq
+
+    def _make_room_locked(self, run_id: str) -> None:
+        """Delete events of a run until ``RUN_EVENT_RETENTION`` are left (see :meth:`append_event`).
+
+        An event that names no scope, or whose payload is not JSON, counts as
+        the run's own.
+        """
+        row = self._conn.execute("SELECT COUNT(*) FROM run_events WHERE run_id = ?", (run_id,)).fetchone()
+        for _ in range(int(row[0]) - RUN_EVENT_RETENTION):
+            self._conn.execute(
+                """
+                DELETE FROM run_events WHERE run_id = :run_id AND seq = COALESCE(
+                    (SELECT seq FROM run_events
+                     WHERE run_id = :run_id
+                       AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.scope') END <> :own
+                     ORDER BY seq LIMIT 1),
+                    (SELECT MIN(seq) FROM run_events WHERE run_id = :run_id)
+                )
+                """,
+                {"run_id": run_id, "own": SCOPE_OUTER},
+            )
 
     def upsert(self, record: dict[str, Any]) -> None:
         """Insert or update a run record. ``record`` mirrors ``RunRequest``."""
@@ -340,7 +366,7 @@ class RunStore:
         return [_row_to_summary(row) for row in rows[: max(1, int(limit))]], has_more
 
     def get_events(self, run_id: str, limit: int = RUN_EVENT_RETENTION) -> list[dict[str, Any]]:
-        """Return a run's most recent events ordered by ascending ``seq``."""
+        """Return the most recent of a run's kept events, ordered by ascending ``seq``."""
         limit = max(1, min(int(limit), RUN_EVENT_RETENTION))
         with self._lock:
             rows = self._conn.execute(

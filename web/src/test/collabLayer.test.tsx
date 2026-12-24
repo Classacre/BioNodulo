@@ -392,6 +392,16 @@ describe('whether this person may only view the session', () => {
     expect(answers()).toEqual({ shared: { canWrite: !viewer, viewer }, beside: { canWrite: true, viewer } });
   });
 
+  it('on the app\'s backend, a guest viewer who made a link for a workflow of their own is no viewer there, and still one in the room they joined', () => {
+    transport.COLLAB_TRANSPORT = 'local';
+    const joined = { workflowId: 'wf', role: 'viewer' };
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined, invite: { workflowId: 'own', inviteToken: 'inv' } });
+    expect(answers()).toEqual({ shared: { canWrite: false, viewer: true }, beside: { canWrite: true, viewer: false } });
+    // The invitation they came with says nothing of the kind about the room it is for.
+    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined, invite: { workflowId: 'wf', inviteToken: 'inv' } });
+    expect(answers()).toEqual({ shared: { canWrite: false, viewer: true }, beside: { canWrite: true, viewer: true } });
+  });
+
   it.each([
     ['a guest viewer', { member: false, role: 'viewer' as const }, true],
     ['a guest editor', { member: false, role: 'editor' as const }, false],

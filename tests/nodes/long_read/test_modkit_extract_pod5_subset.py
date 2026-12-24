@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -292,7 +293,9 @@ async def test_pod5_subset_writes_seeded_subset_and_summary(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_pod5_subset_rejects_missing_input(tmp_path: Path) -> None:
+async def test_pod5_subset_rejects_missing_input(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # The node imports the package before it looks for the file; which package is there does not matter here.
+    monkeypatch.setitem(sys.modules, "pod5", ModuleType("pod5"))
     node = Pod5SubsetNode()
     context = SimpleNamespace(node_dir=tmp_path)
     with pytest.raises(ValueError, match="does not exist"):

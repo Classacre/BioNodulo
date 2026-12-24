@@ -6,6 +6,7 @@ import Dialog from '../components/ui/Dialog';
 import Icon from '../components/ui/Icon';
 import { confirmDialog, promptDialog } from '../components/ui';
 import { apiDelete, apiGet, apiPost } from '../api/client';
+import { collabHostOf } from '../api/remoteBase';
 import { logError } from '../state/logging';
 import '../i18n/locales/en-surfaces/collab';
 
@@ -39,7 +40,7 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
     setLoading(true);
     try {
       const data = await apiGet<{ versions: WorkflowVersion[]; count: number }>(
-        `${API_BASE}/workflows/${workflowId}/versions`,
+        `${API_BASE}/workflows/${workflowId}/versions`, { collabHost: collabHostOf(workflowId) },
       );
       setVersions(data.versions ?? []);
       setError(null);
@@ -67,7 +68,7 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
     if (name === null) return;
     setSaving(true);
     try {
-      await apiPost(`${API_BASE}/workflows/${workflowId}/versions`, { name: name || null });
+      await apiPost(`${API_BASE}/workflows/${workflowId}/versions`, { name: name || null }, { collabHost: collabHostOf(workflowId) });
       fetchVersions();
     } catch (err) {
       logError('collab.versionHistory.save', err);
@@ -86,7 +87,7 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
     });
     if (!ok) return;
     try {
-      const data = await apiPost<{ snapshot: unknown }>(`${API_BASE}/versions/${versionId}/restore`);
+      const data = await apiPost<{ snapshot: unknown }>(`${API_BASE}/versions/${versionId}/restore`, undefined, { collabHost: collabHostOf(workflowId) });
       onRestore(data.snapshot);
       onClose();
     } catch (err) {
@@ -104,7 +105,7 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
     });
     if (!ok) return;
     try {
-      await apiDelete(`${API_BASE}/versions/${versionId}`);
+      await apiDelete(`${API_BASE}/versions/${versionId}`, { collabHost: collabHostOf(workflowId) });
       fetchVersions();
     } catch (err) {
       logError('collab.versionHistory.delete', err);
@@ -114,7 +115,7 @@ export default function VersionHistory({ workflowId, isOpen, onClose, onRestore 
 
   const handleDiff = async (a: WorkflowVersion, b: WorkflowVersion) => {
     try {
-      const diff = await apiGet<VersionDiffResult>(`${API_BASE}/versions/${a.id}/diff/${b.id}`);
+      const diff = await apiGet<VersionDiffResult>(`${API_BASE}/versions/${a.id}/diff/${b.id}`, { collabHost: collabHostOf(workflowId) });
       setDiffData({ a, b, diff });
     } catch (err) {
       logError('collab.versionHistory.diff', err);

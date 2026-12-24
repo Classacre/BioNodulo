@@ -36,7 +36,7 @@ HEAVY_PHASES = {"e2", "e3", "e4", "e1_aug"}
 # Failures the empty-tolerance engine work explicitly permits: a muted or
 # degenerate phase may report an empty/missing input, but nothing may crash
 # with an unexpected error class.
-KNOWN_EMPTY_TOLERANCE = (
+KNOWN_EMPTY_TOLERANCE = tuple(
     re.compile(pattern)
     for pattern in (
         r"no data rows",

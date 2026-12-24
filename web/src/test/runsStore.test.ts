@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import { atom } from 'jotai';
 import {
-  addRun, canvasRunAtom, canvasRunScopeAtom, getRuns, latestRunAtom, nodeStatusAtomFamily,
-  nodeStatusMapAtom, normalizeNodeStatus, normalizeNodeStatuses, queuedRunCountAtom, setNodeRunStatus, setRuns,
+  addRun, canvasRunAtom, canvasRunScopeAtom, foreignRunIdsAtom, getRuns, latestRunAtom, nodeStatusAtomFamily,
+  nodeStatusMapAtom, normalizeNodeStatus, normalizeNodeStatuses, olderRunsAtom, queuedRunCountAtom, setNodeRunStatus, setRuns,
   skipReasonFromEvent, subscribeRuns, updateRun,
 } from '../state/runs';
 import { nodeResultAtomFamily } from '../features/runFeedback/runResults';
@@ -180,6 +180,14 @@ describe('derived run state', () => {
   it('shows no local run on a workflow that has none', () => {
     setRuns([run({ run_id: 'other', workflow_id: 'wf-other' }), run({ run_id: 'unknown', workflow_id: undefined })]);
     expect(store.get(canvasRunAtom)).toBeNull();
+  });
+
+  it('knows an older run of another workflow too, so that its log lines stay off the nodes of the open one', () => {
+    setRuns([run({ run_id: 'mine' }), run({ run_id: 'other', workflow_id: 'wf-other' })]);
+    store.set(olderRunsAtom, [run({ run_id: 'mine-old' }), run({ run_id: 'other-old', workflow_id: 'wf-other' })]);
+    expect([...store.get(foreignRunIdsAtom)]).toEqual(['other', 'other-old']);
+    expect(store.get(canvasRunAtom)?.run_id).toBe('mine');
+    store.set(olderRunsAtom, []);
   });
 
   it('keeps which workflow a run belongs to through updates that do not name it', () => {

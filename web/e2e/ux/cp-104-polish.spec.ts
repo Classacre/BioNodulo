@@ -264,7 +264,7 @@ test.describe('the counts on Run and Runs', () => {
           expect(seen.run.badge!.top, `Run count ${where}: ${seen.run.badge!.top}`).toBeGreaterThanOrEqual(3);
           expect(seen.run.badge!.gap, `Run count to label ${where}: ${seen.run.badge!.gap}`).toBeGreaterThanOrEqual(2);
           expect(seen.runs.badge!.top, `Runs count ${where}: ${seen.runs.badge!.top}`).toBeGreaterThanOrEqual(3);
-          expect(seen.runs.badge!.gap, `Runs count to label ${where}`).toBeGreaterThanOrEqual(0);
+          expect(seen.runs.badge!.gap, `Runs count to label ${where}: ${seen.runs.badge!.gap}`).toBeGreaterThanOrEqual(2);
         }
         if (count === 100) await look(page, PKG, `3-counts-100-${language}`);
       }

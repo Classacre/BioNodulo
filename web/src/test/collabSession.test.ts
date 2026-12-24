@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCollabHost } from '../api/remoteBase';
-import { setAuthSession, getToken } from '../auth/authStorage';
+import { setAuthSession, setAuthUser, getToken } from '../auth/authStorage';
 import { collabSessionReducer, useCollabSession, type CollabSessionEvent } from '../collab/session/useCollabSession';
 import { cloudInviteTransport, localRoomTransport, type SessionShell } from '../collab/session/transports';
 import { CLOUD_HOST } from '../collab/shareLinks';
@@ -306,6 +306,27 @@ describe('a session in the editor', () => {
     act(() => {
       setAuthSession({ token: 'e30.e30.sig2', user: signedIn });
       result.current.authDialog.onLogin('Ada');
+    });
+    await waitFor(() => expect(session().status).toBe('active'));
+    expect(api.apiPost.mock.calls.filter(call => call[0] === '/api/collab/rooms')).toHaveLength(2);
+  });
+
+  it('runs a create that waits in the hosted editor as soon as the account is read again, with the dialog still open', async () => {
+    const account = { ...signedIn, kind: 'account' as const };
+    store.set(cloudConfigAtom, cloudEditor);
+    store.set(authUserAtom, account);
+    setAuthUser(account);
+    rooms(async () => { throw new api.ApiError('expired', 401, 'Unauthorized', null); });
+    const { result } = mount();
+    act(() => requestCollab({ type: 'create' }));
+    await waitFor(() => expect(result.current.authDialog.open).toBe(true));
+    expect(result.current.authDialog.name).toBe('');
+    expect(store.get(authUserAtom)).toBeNull();
+
+    rooms(async () => room);
+    act(() => {
+      setAuthUser(account);
+      store.set(authUserAtom, account);
     });
     await waitFor(() => expect(session().status).toBe('active'));
     expect(api.apiPost.mock.calls.filter(call => call[0] === '/api/collab/rooms')).toHaveLength(2);

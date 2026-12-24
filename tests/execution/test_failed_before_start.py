@@ -272,3 +272,28 @@ async def test_a_try_branch_follows_the_same_rule(tmp_path: Path, goes_on: bool)
     assert "Node 'risky' cannot work in " in outputs["output"]
     started = [data["node_id"] for event, data in events if event == "node_start"]
     assert ("rescue" in started) is not goes_on
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("goes_on", [True, False])
+@pytest.mark.parametrize("code", ["missing_environment", 404])
+async def test_the_stored_result_names_the_same_error_code_as_the_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: Any, goes_on: bool
+) -> None:
+    class Refused(ValueError):
+        pass
+
+    def refuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        refusal = Refused("not here")
+        refusal.code = code  # type: ignore[attr-defined]
+        raise refusal
+
+    monkeypatch.setattr(node_runner, "resolve_inputs", refuse)
+    store = Store()
+
+    result, _events = await _run(tmp_path, {"nodes": [_risky(goes_on, value="x")], "edges": []}, store)
+
+    (stored,) = _errors(store.events)
+    assert stored["error_code"] == code
+    # Like for a later failure, only a name is kept: a library may use the attribute for anything.
+    assert result["node_results"]["risky"].get("error_code") == (code if isinstance(code, str) else None)

@@ -8,9 +8,12 @@
 // replaces the earlier short-lived-JWT hand-off.
 import { apiPost } from '../../api/client';
 import { getUserColor } from '../../auth/userColor';
-import { setToken, setAuthUser, clearToken } from '../../auth/authStorage';
+import {
+  setToken, setAuthUser, setAuthSession, clearToken, getToken, getAuthUser, cloudAccount, ownSession, type AuthUser,
+} from '../../auth/authStorage';
 import { getDefaultStore } from 'jotai';
 import { authUserAtom } from '../../state/appAtoms';
+import { collabSessionAtom } from '../../state/collabSession';
 
 export interface OAuthConfig { clientId: string; authorizeUrl: string; tokenUrl: string; }
 export const OAUTH_SCOPES = 'openid profile email offline_access user:org:read';
@@ -66,9 +69,41 @@ function decodeJwt(token: string): { sub?: string; name?: string; email?: string
   }
 }
 
+/** Puts the stored account on screen; the object already shown for it stays. */
+function showAccount(account: AuthUser): void {
+  store.set(authUserAtom, shown => (shown?.id === account.id ? shown : account));
+}
+
+/** What the last sign-in left here to renew itself with, and until when its token holds. */
+function storedRenewal(): { refresh: string | null; expMs: number } {
+  try {
+    return { refresh: localStorage.getItem(REFRESH_KEY), expMs: Number(localStorage.getItem(EXP_KEY) || 0) };
+  } catch {
+    return { refresh: null, expMs: 0 };
+  }
+}
+
+/**
+ * Shows the cloud account a sign-in of this app left here, while its token
+ * holds: after a start nothing else does until the next renewal. Only the
+ * account: a guest's name, and the one the app's own backend gave beside the
+ * account, stay out. A token that has run out shows nobody; its renewal says
+ * who is there.
+ */
+export function showStoredAccount(): void {
+  const { refresh, expMs } = storedRenewal();
+  if (!refresh || expMs <= Date.now()) return;
+  const account = getToken() ? cloudAccount() : null;
+  if (account) showAccount(account);
+}
+
 /** Persist tokens, publish the bearer + identity, and schedule the next refresh. */
 export function applyTokens(oauth: OAuthConfig, tokens: TokenResponse): boolean {
   if (!tokens.access_token) return false;
+  // Who was here before. A guest's token is one the app's own backend issued,
+  // and what a session on it goes on with.
+  const before = getAuthUser();
+  const guestToken = before?.kind === 'guest' ? getToken() : null;
   setToken(tokens.access_token);
   const expMs = Date.now() + Math.max(30, tokens.expires_in ?? 3600) * 1000;
   try {
@@ -77,13 +112,18 @@ export function applyTokens(oauth: OAuthConfig, tokens: TokenResponse): boolean 
   } catch { /* ignore */ }
 
   // Identity for display comes from the id_token (openid scope). The opaque
-  // access token can't be decoded.
-  if (tokens.id_token) {
-    const claims = decodeJwt(tokens.id_token);
+  // access token can't be decoded. A renewal may come without one: the stored
+  // account stays, but a guest's name must not stand beside the account's token.
+  if (tokens.id_token || before?.kind !== 'account') {
+    const claims = decodeJwt(tokens.id_token ?? '');
     const id = claims.sub || 'me';
     const user = { id, name: claims.name || claims.email || id, color: getUserColor(id), kind: 'account' as const };
     setAuthUser(user);
+    if (before && guestToken) setAuthSession({ token: guestToken, user: before });
     store.set(authUserAtom, user);
+  } else {
+    // After a start the page may not have shown it yet.
+    showAccount(before);
   }
   scheduleRefresh(oauth);
   return true;
@@ -142,13 +182,9 @@ function scheduleRefresh(oauth: OAuthConfig): void {
 
 /** On boot: if we hold a refresh token, restore the session (refresh if stale). */
 export async function initDesktopOAuth(oauth: OAuthConfig): Promise<void> {
-  let refresh: string | null = null;
-  let expMs = 0;
-  try {
-    refresh = localStorage.getItem(REFRESH_KEY);
-    expMs = Number(localStorage.getItem(EXP_KEY) || 0);
-  } catch { /* ignore */ }
+  const { refresh, expMs } = storedRenewal();
   if (!refresh) return;
+  showStoredAccount();
   if (expMs - Date.now() < REFRESH_SKEW_MS) {
     await refreshOnce(oauth);
   } else {
@@ -156,7 +192,10 @@ export async function initDesktopOAuth(oauth: OAuthConfig): Promise<void> {
   }
 }
 
-/** Clear the OAuth session (bearer + refresh token + timer). */
+/**
+ * Clear the OAuth session (bearer + refresh token + timer). A person in a
+ * session on the app's own backend goes on there as the guest they are to it.
+ */
 export function signOutOAuth(): void {
   sessionGeneration += 1;
   if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
@@ -164,6 +203,9 @@ export function signOutOAuth(): void {
     localStorage.removeItem(REFRESH_KEY);
     localStorage.removeItem(EXP_KEY);
   } catch { /* ignore */ }
+  const { status, host } = store.get(collabSessionAtom);
+  const own = status !== 'idle' && !host ? ownSession() : null;
   clearToken();
-  store.set(authUserAtom, null);
+  if (own) setAuthSession(own);
+  store.set(authUserAtom, getAuthUser());
 }

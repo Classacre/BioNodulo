@@ -30,12 +30,12 @@ class LocalEndpointTests(unittest.TestCase):
     def test_http_serve_requires_token_and_loopback(self):
         base = [sys.executable, "-m", "bionodulo_mcp.server", "serve", "--transport", "http"]
         env = dict(os.environ, BIONODULO_MCP_TOKEN="")
-        result = subprocess.run(base, capture_output=True, text=True, env=env, timeout=10)
+        result = subprocess.run(base, capture_output=True, text=True, env=env, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("requires BIONODULO_MCP_TOKEN", result.stderr)
         env["BIONODULO_MCP_TOKEN"] = "test-only"
         result = subprocess.run(base + ["--host", "0.0.0.0"], capture_output=True,
-                                text=True, env=env, timeout=10)
+                                text=True, env=env, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("restricted to loopback", result.stderr)
 

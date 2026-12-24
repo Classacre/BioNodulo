@@ -25,7 +25,7 @@ from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.dry_run import preview_run
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, resolve_workflow_env
-from bionodulo.execution.engine.inputs import resolve_workflow_parameters, with_defaults
+from bionodulo.execution.engine.inputs import bind_workflow_parameters, resolve_workflow_parameters, with_defaults
 from bionodulo.execution.engine.node_policy import cache_version, input_types_once_per_run, node_class_for
 from bionodulo.execution.engine.node_runner import process_node
 from bionodulo.execution.engine.plan import PlanError, build_execution_plan, nodes_for_semantic_check
@@ -91,6 +91,7 @@ class WorkflowExecutor:
                 **node,
                 "widgets": {},
                 "params": with_defaults(node, {}, node_class_for(self.registry, node), parameters),
+                **({"inputs": bind_workflow_parameters(node["inputs"], parameters)} if node.get("inputs") else {}),
             }
             for node in nodes.values()
         ]

@@ -13,6 +13,7 @@ from bionodulo.nodes.builtin.alignment_family.star_adapter import STAR_INDEX_MAR
 from bionodulo.nodes.builtin.alignment_family.star_align import STARAlignNode
 from bionodulo.nodes.builtin.alignment_family.star_index import STARIndexNode
 from scripts.gen_node_index import build_index
+from tests.support.paths import posix
 
 
 def _star_index(path: Path) -> Path:
@@ -40,7 +41,7 @@ def test_minimap2_index_models_the_native_mmi_file(tmp_path: Path) -> None:
     inputs = {"reference": "reference.fa", "preset": "map-ont", "output": "/work/minimap2_index"}
     assert Minimap2IndexNode.VALIDATE_INPUTS(inputs) is True
     assert Minimap2IndexNode.RETURN_TYPES == ("FILE",)
-    assert Minimap2IndexNode.render_command(inputs) == [
+    assert posix(Minimap2IndexNode.render_command(inputs)) == [
         "minimap2",
         "-x",
         "map-ont",
@@ -115,7 +116,7 @@ def test_star_index_renders_into_the_planned_directory(tmp_path: Path) -> None:
         "output": "/work/star_index",
     }
     assert STARIndexNode.VALIDATE_INPUTS(inputs) is True
-    assert STARIndexNode.render_command(inputs) == [
+    assert posix(STARIndexNode.render_command(inputs)) == [
         "STAR",
         "--runMode",
         "genomeGenerate",
@@ -165,7 +166,7 @@ def test_star_align_renders_paired_compressed_reads_and_actual_bam_name(tmp_path
         "output": "/work/star_align",
     }
     assert STARAlignNode.VALIDATE_INPUTS(inputs) is True
-    assert STARAlignNode.render_command(inputs) == [
+    assert posix(STARAlignNode.render_command(inputs)) == posix([
         "STAR",
         "--genomeDir",
         str(index_dir),
@@ -185,7 +186,7 @@ def test_star_align_renders_paired_compressed_reads_and_actual_bam_name(tmp_path
         "Basic",
         "--chimSegmentMin",
         "12",
-    ]
+    ])
     assert STARAlignNode.PLAN_OUTPUTS(inputs, tmp_path) == [
         tmp_path / "star_align" / "Aligned.sortedByCoord.out.bam"
     ]

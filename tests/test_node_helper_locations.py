@@ -478,10 +478,12 @@ def test_som_py_is_chosen_from_two_names_and_nothing_else(registry: NodeRegistry
 
 _STAND_IN = """#!/bin/sh
 # Records its name and arguments; an interpreter then starts its script as the real one would.
+# The line is written at once, because the programs of a pipeline log at the same time.
 name=$(basename "$0")
-printf '%s' "$name" >> "$STANDIN_LOG"
-for argument in "$@"; do printf '\\t%s' "$argument" >> "$STANDIN_LOG"; done
-printf '\\n' >> "$STANDIN_LOG"
+tab=$(printf '\\t')
+line=$name
+for argument in "$@"; do line=$line$tab$argument; done
+printf '%s\\n' "$line" >> "$STANDIN_LOG"
 case "$name" in
   python|python3|Rscript|perl) [ -f "$1" ] && sh "$1" ;;
   java) [ "$1" = "-jar" ] && [ -f "$2" ] && sh "$2" ;;

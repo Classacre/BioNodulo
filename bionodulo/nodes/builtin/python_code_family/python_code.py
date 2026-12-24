@@ -192,6 +192,45 @@ import sysconfig
 from pathlib import Path
 
 
+def _loaded_libpython():
+    """The shared Python library this process runs from, or None for a Python that has it built in.
+
+    Read from the process itself: the build settings in sysconfig name the
+    folder the Python was built for, not the one it was moved to.
+    """
+    try:
+        maps = Path("/proc/self/maps").read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return None
+    name = f"libpython{sys.version_info[0]}.{sys.version_info[1]}"
+    for line in maps.splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) == 6 and Path(fields[5]).name.startswith(name):
+            return Path(fields[5])
+    return None
+
+
+def _library_setting(library, python_root, system_folders):
+    """The bwrap arguments with which the sandboxed Python finds its shared library.
+
+    The sandbox starts with an empty environment and without the loader's
+    cache, so a library beside the Python is named to the loader there. One in
+    the system's library folders is found without help.
+    """
+    if library is None:
+        return []
+    folder = library.resolve().parent
+    if folder.is_relative_to(python_root):
+        inside = Path("/python") / folder.relative_to(python_root)
+        return ["--setenv", "LD_LIBRARY_PATH", inside.as_posix()]
+    if any(folder.is_relative_to(system) for system in system_folders):
+        return []
+    raise RuntimeError(
+        f"this Python needs {library}, which the sandbox does not show; "
+        f"use a Python that keeps its library below {python_root}"
+    )
+
+
 def main() -> None:
     work_dir = Path(sys.argv[1]).resolve()
     bwrap = shutil.which("bwrap")
@@ -234,6 +273,7 @@ def main() -> None:
         "--dir",
         "/usr",
     ]
+    system_folders = []
     for host_path, sandbox_path in (
         (Path("/lib"), "/lib"),
         (Path("/lib64"), "/lib64"),
@@ -241,6 +281,8 @@ def main() -> None:
     ):
         if host_path.exists():
             command.extend(["--ro-bind", str(host_path), sandbox_path])
+            system_folders.append(host_path.resolve())
+    command.extend(_library_setting(_loaded_libpython(), python_root, system_folders))
 
     pythonpath = []
     for index, site_path in enumerate(site_paths):

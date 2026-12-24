@@ -10,6 +10,7 @@ const apiMocks = vi.hoisted(() => ({
 
 const authMocks = vi.hoisted(() => ({
   getToken: vi.fn(),
+  ownSession: () => null,
 }));
 
 vi.mock('../api/client', () => apiMocks);

@@ -244,7 +244,8 @@ async def get_run_logs(
         if not isinstance(note, dict) or not note.get("subgraph_path") or not note.get("message"):
             continue
         path = str(note["subgraph_path"])
-        host = path.split(".")[0]
+        # A run stored before the engine named the host has the path only.
+        host = str(note.get("host") or path.split(".")[0])
         node_notes.setdefault(host, []).append({
             "node_id": host,
             "level": "warn" if note.get("level") == "warn" else "info",
