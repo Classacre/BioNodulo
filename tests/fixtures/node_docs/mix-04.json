@@ -34,7 +34,8 @@
       "helper/column_order_header_sort.py": "# helper\n"
     },
     "has": [
-      "output_tabular.tsv' '\t' None"
+      "output_tabular.tsv",
+      "'\t' None"
     ],
     "why": "The default delimiter was the two characters backslash and t, so the tool saw the whole header as one column.",
     "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da/tools/column_order_header_sort/column_order_header_sort.py"
@@ -53,10 +54,11 @@
       "helper/column_order_header_sort.py": "# helper\n"
     },
     "has": [
-      "output_tabular.tsv' , None"
+      "output_tabular.tsv",
+      " , None"
     ],
     "lacks": [
-      "output_tabular.tsv' , 0"
+      " , 0"
     ],
     "why": "key_column 0 means no identifier column, but the tool turns the number 0 into the last column and puts the whole line first; an unset column is sent as None.",
     "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da/tools/column_order_header_sort/column_order_header_sort.py"

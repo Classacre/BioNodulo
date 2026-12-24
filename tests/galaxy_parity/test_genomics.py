@@ -694,10 +694,11 @@ def test_fastani_run_writes_single_file_lists_for_planned_outputs(tmp_path: Path
     assert (tmp_path / "fastani" / "ref.lst").read_text(encoding="utf-8") == "r1.fna\n"
 
 
-def test_fastani_sends_each_planned_file_to_its_own_output() -> None:
+def test_fastani_sends_each_planned_file_to_its_own_output(tmp_path: Path) -> None:
     node_class = _node_class("fastani")
     assert node_class.CACHE_VERSION == "1.3-ports"
-    base = Path("/work/fastani")
+    # The step's own folder, not a made-up absolute path: PLAN_OUTPUTS makes it.
+    base = tmp_path / "fastani"
 
     assert node_class.MAP_PLANNED_OUTPUTS(
         node_class.PLAN_OUTPUTS({"visualize": True}, base.parent)
