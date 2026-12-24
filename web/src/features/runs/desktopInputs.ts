@@ -13,6 +13,7 @@ import i18n from '../../i18n';
 import { confirmDialog } from '../../state/dialogs';
 import type { ObjectInfo, Workflow } from '../../types';
 import { baseName, collectLocalInputArtifacts } from '../../utils/workflowFiles';
+import '../../i18n/locales/en-surfaces/console';
 import { unsentFilesText } from './cloudFileRefusal';
 
 /** A local input of at least this size asks before it is uploaded. */
