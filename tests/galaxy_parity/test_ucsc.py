@@ -1024,7 +1024,7 @@ def test_fasplit_renders_galaxy_modes_advanced_options_and_output_directory(tmp_
     ) == (
         "mkdir -p /work/fasplit/output_list && faSplit -maxN=900 -oneFile "
         "-lift=/work/fasplit/fasplit.lft -minGapSize=1000 -noGapDrops gap chr1.fa 20000 "
-        "/work/fasplit/output_list/"
+        "/work/fasplit/output_list/ && mv /work/fasplit/output_list/.fa /work/fasplit/output_list/pieces.fa"
     )
     assert node_class.render_command(
         {
