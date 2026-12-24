@@ -10,6 +10,7 @@ import { normalizeNodeStatuses } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
 import { runFeedback } from '../runFeedback/runFeedback';
+import { foreignContent } from './foreignContent';
 import type { CloudRunPollContext } from './pollCloudRun';
 import { pendingRunRecord, registerRun } from './runSubmission';
 
@@ -161,6 +162,10 @@ export function createLoadRunWorkflowHandler({ openCloudWorkflow, pollCloudRun, 
         name: workflow.name || run.workflow_name || i18n.t('console.actions.loadedRunFallbackName', { runId: run.run_id.slice(0, 8) }),
       };
       const openedId = addWorkflow(withWorkflowId(named, editorMode ? createWorkflowId() : named.id || createWorkflowId()));
+      // A guest's, the assistant's or a trigger's run counts as own as well, so
+      // nothing says that the person has read these steps: a queue mode waits
+      // for a press of Run.
+      if (named.nodes.length > 0) foreignContent.mark(openedId);
       toast.success(i18n.t('console.actions.workflowLoadedFromRun'), { message: named.name });
       canvasRef.current?.frameWorkflow(openedId);
     } catch (err) {

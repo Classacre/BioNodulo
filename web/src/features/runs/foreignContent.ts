@@ -6,8 +6,9 @@
 // tab: a collaborator's or a guest's edit that the room applied, the content
 // of a room just joined, an assistant's draft the person applied, a version of
 // the shared workflow restored, a workflow opened from a file, the Files panel
-// or a share address (the editor cannot tell whether the person wrote it). A
-// template that ships with the app does not. A queue mode does not run a
+// or a share address (the editor cannot tell whether the person wrote it), the
+// workflow of a run on this computer (a guest, the assistant or a trigger may
+// have started it). A template that ships with the app does not. A queue mode does not run a
 // marked tab until the person has pressed Run for it, so that nobody can make
 // this computer run a step by typing it into a shared workflow or by sending a
 // file, and a draft does not run before the person has looked at it. A tab

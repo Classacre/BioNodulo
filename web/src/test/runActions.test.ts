@@ -4,6 +4,7 @@ import { dismissAllNotifications, getNotificationsSnapshot, toast } from '../sta
 import { getDefaultStore } from 'jotai';
 import { ApiError } from '../api/client';
 import { CANCELLED_RUNS_TOAST_ID, runFeedback, runToastId } from '../features/runFeedback/runFeedback';
+import { foreignContent } from '../features/runs/foreignContent';
 import { isOwnRunId, ownRunIdsAtom } from '../features/runs/runOwnership';
 import { getRuns, setRuns } from '../state/runs';
 import {
@@ -310,6 +311,34 @@ describe('queue and history action failures', () => {
     await act();
     expect(mocks.logError).toHaveBeenCalledExactlyOnceWith(scope, failure);
     expect(toastSpies.error).toHaveBeenCalledOnce();
+  });
+});
+
+describe('opening the workflow of a run on this computer', () => {
+  beforeEach(() => { localStorage.clear(); foreignContent.reload(); });
+  const steps = [{ id: 'cmd', type: 'generic_command', position: [0, 0], params: { command: 'echo hi' } }];
+  const load = (patch: Partial<Parameters<typeof createLoadRunWorkflowHandler>[0]> = {}, item = run()) => createLoadRunWorkflowHandler({
+    openCloudWorkflow: vi.fn().mockResolvedValue(true), pollCloudRun: vi.fn(), addWorkflow: () => 'opened', editorMode: false,
+    canvasRef: { current: null }, ...patch,
+  })(item);
+
+  it('marks the tab it opened, under the id the tab got, before the canvas is framed', async () => {
+    mocks.apiGet.mockResolvedValue({ workflow: { id: 'stored', name: 'QC', nodes: steps, edges: [] } });
+    const frameWorkflow = vi.fn(() => expect(foreignContent.has('opened')).toBe(true));
+    await load({ canvasRef: { current: { frameWorkflow } } });
+    expect(frameWorkflow).toHaveBeenCalledExactlyOnceWith('opened');
+    expect(foreignContent.has('opened')).toBe(true);
+    expect(foreignContent.has('stored')).toBe(false);
+    expect(toastSpies.success).toHaveBeenCalledOnce();
+  });
+
+  it('marks nothing when there is nothing to run, when loading fails, and for the team\'s workflow of a cloud run', async () => {
+    mocks.apiGet.mockResolvedValueOnce({ workflow: { id: 'stored', name: 'QC', nodes: [], edges: [] } });
+    await load();
+    mocks.apiGet.mockRejectedValueOnce(new Error('offline'));
+    await load();
+    await load({}, run({ workflow_id: 'saved', options: { cloud: true } } as Partial<RunRecord>));
+    expect(['opened', 'stored', 'saved'].filter(id => foreignContent.has(id))).toEqual([]);
   });
 });
 

@@ -409,7 +409,7 @@ const es = {
     queueModeInstant: 'Instantáneo',
     queueModePaused: '{{mode}}, en pausa',
     queuePausedRoom: 'En pausa mientras este flujo de trabajo está compartido: lo que cambian otras personas no se ejecuta solo. Pulsa Ejecutar para ejecutarlo.',
-    queuePausedForeign: 'En pausa: este flujo de trabajo tiene contenido que no se hizo aquí (de un archivo, un enlace, una sesión compartida o el asistente). Pulsa Ejecutar una vez para ejecutarlo; después, tus propios cambios lo vuelven a ejecutar.',
+    queuePausedForeign: 'En pausa: este flujo de trabajo tiene contenido que no se hizo aquí (de un archivo, un enlace, una ejecución anterior, una sesión compartida o el asistente). Pulsa Ejecutar una vez para ejecutarlo; después, tus propios cambios lo vuelven a ejecutar.',
     batchFromSheet: 'Lote desde hoja...',
     runOnCloud: 'Ejecutar en la nube',
     aiAssistant: 'Asistente de IA',
