@@ -29,7 +29,7 @@ import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefini
 import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import { templateLinkFillsOpenTab } from '../components/panels/templateReplace';
-import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import { CloudSaveQueue, LIVE_ROOM_WINS, STAMP_WAIT_MS, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
 import { WorkflowDocuments, type WorkflowHistorySnapshot } from '../features/workflow/documents';
 import { emptyWorkflow, normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';
@@ -242,6 +242,15 @@ async function press(id: string, label: string) {
   await act(async () => { action.onClick(`cloud-save-${id}`); });
 }
 
+/** The rule from before a room's stamp decided: in a live room every row counts as a save of the room. */
+function withLiveRoomWinning(cases: () => void) {
+  describe('while a live room wins over every row (LIVE_ROOM_WINS)', () => {
+    beforeEach(() => { CloudSaveQueue.liveRoomWins = true; });
+    afterEach(() => { CloudSaveQueue.liveRoomWins = LIVE_ROOM_WINS; });
+    cases();
+  });
+}
+
 describe('a cloud run executes what the tab held when Run was pressed', () => {
   const loaded = workflow('wf', 'Loaded', 4);
   const outside = workflow('wf', 'Loaded', 64);
@@ -254,7 +263,61 @@ describe('a cloud run executes what the tab held when Run was pressed', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('in a live room, after a write to the row from outside the room: the tab\'s content is written first and is what runs', async () => {
+  it('K13 in a live room, right after a colleague\'s save: the tab\'s content is written first and is what runs', async () => {
+    const { queue, documents, run } = editor();
+    queue.trackServerRow(loaded, START);
+    queue.setShared('wf');
+    // A colleague in the room saved their form of the merged content, and their tab stamped the room with it.
+    site.saveElsewhere(outside);
+    const theirs = site.revision();
+    documents.noteRoomStamp('wf', theirs);
+
+    const record = await run(loaded);
+    expect(record.run_id).toBe('run-2');
+    expect(site.runs).toEqual([
+      { status: 409, expected: START },
+      { status: 200, expected: site.revision(), ranName: 'Loaded', ranThreads: 4, ranNodes: ['align'] },
+    ]);
+    expect(site.puts).toEqual([{ status: 200, id: 'wf', name: 'Loaded', expected: theirs }]);
+    expect(documents.isConflicted('wf')).toBe(false);
+    expectSavedStateIsTrue(documents, site);
+  });
+
+  it('K13 in a live room, after a write to the row from outside the room: no run, nothing is written, and the tab is in conflict', async () => {
+    const { queue, documents, run } = editor();
+    queue.trackServerRow(loaded, START);
+    queue.setShared('wf');
+    // update_workflow from an MCP conversation, or an editor that is not in the room: no stamp follows it.
+    site.saveElsewhere(outside);
+    const theirs = site.revision();
+
+    const refused = expect(run(loaded)).rejects.toThrow('This workflow was changed elsewhere');
+    await settle(STAMP_WAIT_MS + 200);
+    await refused;
+    expect(site.accepted()).toEqual([]);
+    expect(site.puts).toEqual([]);
+    expect(documents.isConflicted('wf')).toBe(true);
+    expect(site.row()!.updatedAt).toBe(theirs);
+  });
+
+  it('K13 in a live room, a colleague\'s stamp that arrives a moment after the refusal lets the run go on', async () => {
+    const { queue, documents, run } = editor();
+    queue.trackServerRow(loaded, START);
+    queue.setShared('wf');
+    site.saveElsewhere(outside);
+    const theirs = site.revision();
+
+    const started = run(loaded);
+    await settle(300);
+    documents.noteRoomStamp('wf', theirs);
+    await settle(200);
+    await started;
+    expect(site.accepted()).toHaveLength(1);
+    expect(site.puts).toEqual([{ status: 200, id: 'wf', name: 'Loaded', expected: theirs }]);
+    expect(documents.isConflicted('wf')).toBe(false);
+  });
+
+  withLiveRoomWinning(() => it('in a live room, after a write to the row from outside the room: the tab\'s content is written first and is what runs', async () => {
     const { queue, documents, run } = editor();
     queue.trackServerRow(loaded, START);
     queue.setShared('wf');
@@ -275,7 +338,7 @@ describe('a cloud run executes what the tab held when Run was pressed', () => {
     expect(documents.savedKey('wf')).toBe(workflowSaveKey(loaded));
     expect(documents.updatedAt('wf')).toBe(site.revision());
     expectSavedStateIsTrue(documents, site);
-  });
+  }));
 
   it('in a live room, still runs against a row that a room save only wrote again', async () => {
     const { queue, documents, run } = editor();
@@ -298,6 +361,7 @@ describe('a cloud run executes what the tab held when Run was pressed', () => {
     queue.setShared('wf');
     site.saveElsewhere(outside);
     const theirs = site.revision();
+    documents.noteRoomStamp('wf', theirs);
     website.saveCloudWorkflow.mockRejectedValue(new TypeError('Failed to fetch'));
 
     await expect(run(loaded)).rejects.toThrow('Failed to fetch');
@@ -329,9 +393,10 @@ describe('a cloud run executes what the tab held when Run was pressed', () => {
     const { queue, documents, run } = editor();
     queue.trackServerRow(loaded, START);
     queue.setShared('wf');
-    // Written during the session by someone the room did not hand to this tab.
+    // Written during the session by someone the room did not hand to this tab; the room's stamp names that save.
     site.saveElsewhere(outside);
     const left = site.revision();
+    documents.noteRoomStamp('wf', left);
     queue.setShared(null);
     await settle();
     // The tab is not moved to a revision that holds something else.
@@ -395,6 +460,7 @@ describe('a cloud run executes what the tab held when Run was pressed', () => {
     queue.setShared('wf');
     site.saveElsewhere({ ...loaded, name: 'Saved by the room' });
     const theirs = site.revision();
+    documents.noteRoomStamp('wf', theirs);
     // The refused save is sent again against the room's revision, and that request is lost.
     const save = website.saveCloudWorkflow.getMockImplementation()!;
     website.saveCloudWorkflow
@@ -429,7 +495,20 @@ describe('a cloud run from the editor\'s Run, in a live room', () => {
   });
   afterEach(() => dismissAllNotifications());
 
-  it('executes the workflow on screen after a write from outside the room, and leaves the tab saved', async () => {
+  it('starts no run after a write from outside the room, and says that someone else changed the workflow', async () => {
+    const { result } = cloudEditor();
+    await waitFor(() => expect(result.current.activeWorkflow.name).toBe('Loaded'));
+    act(() => result.current.setSharedWorkflow('wf'));
+    site.saveElsewhere(workflow('wf', 'Loaded', 64));
+    const outside = site.revision();
+
+    await act(async () => { await result.current.submitRun(result.current.activeWorkflow).catch(() => undefined); });
+    expect(site.accepted()).toEqual([]);
+    expect(site.row()!.updatedAt).toBe(outside);
+    expect(result.current.saveStateOf('wf')).toBe('conflict');
+  }, 15_000);
+
+  withLiveRoomWinning(() => it('executes the workflow on screen after a write from outside the room, and leaves the tab saved', async () => {
     const { result } = cloudEditor();
     await waitFor(() => expect(result.current.activeWorkflow.name).toBe('Loaded'));
     act(() => result.current.setSharedWorkflow('wf'));
@@ -442,7 +521,7 @@ describe('a cloud run from the editor\'s Run, in a live room', () => {
     expect(site.runs).toHaveLength(2);
     expect(result.current.dirtyIds.size).toBe(0);
     expect(notice('wf')).toBeUndefined();
-  });
+  }));
 });
 
 describe('a tab whose room was left while the row could not be read', () => {
@@ -469,9 +548,9 @@ describe('a tab whose room was left while the row could not be read', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('is no longer fed by its room', async () => {
+  it('stays marked as fed by its room, at its own revision: the next refused save is judged by what the room is known to have saved', async () => {
     const { documents } = await afterFailedLeave();
-    expect(documents.isRoomFed('wf')).toBe(false);
+    expect(documents.isRoomFed('wf')).toBe(true);
     expect(documents.updatedAt('wf')).toBe(START);
   });
 
@@ -511,7 +590,6 @@ describe('a tab whose room was left while the row could not be read', () => {
     await expect(run(loaded)).rejects.toThrow('This workflow was changed elsewhere');
     expect(site.accepted()).toEqual([]);
     expect(site.puts).toEqual([]);
-    expect(documents.isRoomFed('wf')).toBe(false);
     expect(documents.isConflicted('wf')).toBe(true);
   });
 
@@ -544,6 +622,7 @@ describe('a tab whose room was left while the row could not be read', () => {
     queue.setShared('wf');
     expect(documents.isRoomFed('wf')).toBe(true);
     site.saveElsewhere({ ...loaded, name: 'Saved by the room' });
+    documents.noteRoomStamp('wf', site.revision());
     queue.sync([{ ...loaded, name: 'Merged' }], true);
     await settle(1200);
     expect(site.puts.map(put => put.status)).toEqual([409, 200]);

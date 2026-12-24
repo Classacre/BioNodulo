@@ -63,7 +63,13 @@ export interface RoomHost {
    * (roomContentId). Not `confirmed`: the room may never have got some of it.
    */
   noteMatched: (content: string, confirmed: boolean) => void;
-  /** The tab's content is about to be replaced: what it holds becomes an undo step. */
+  /**
+   * The tab is about to take an empty room that nobody ever filled: what it
+   * holds becomes an undo step, so one Undo brings it back. Not called for
+   * any other room: what a tab takes from a room that holds something, or
+   * that was emptied and saved so, is the room's change, never a step of this
+   * person's.
+   */
   beforeReplace: () => void;
   /** `moot`: aborted when there is nothing left to ask; the question is then closed and answered with null. */
   ask: (question: RoomQuestion, moot?: AbortSignal) => Promise<RoomAnswer>;
@@ -78,6 +84,11 @@ export interface RoomHost {
   keepCopy: (workflow: Workflow, of: 'mine' | 'session') => void;
   /** The tab and the room hold the same from here on. */
   onBound?: () => void;
+  /**
+   * The room's content has arrived again in a tab that is bound: after a
+   * reconnect, or when its tab is back on screen.
+   */
+  onRoomSeen?: () => void;
 }
 
 /** The workflow a save key (workflowSaveKey) was made of, as a row holding it would be read. It has no id. */
@@ -181,6 +192,7 @@ export class RoomSync {
   markSynced(): void {
     this.here = true;
     if (this.state === 'waiting') this.decide();
+    else if (this.state === 'bound') this.host.onRoomSeen?.();
     else this.lookAgain?.();
   }
 
@@ -539,9 +551,16 @@ export class RoomSync {
   }
 
   private replaceTab(tab: Workflow, content: RoomContent): void {
-    // Nothing of the person's is replaced in an empty tab, and an undo step
-    // back to it would empty the room for everyone.
-    if (!isBlank(tab)) this.host.beforeReplace();
+    // What the tab takes from a room that holds something reaches it as a
+    // change of the room (applyRemote), which the undo history follows without
+    // a step: a step back to what the tab held would be written into the room
+    // like any edit, and would take the session's work from everybody and
+    // from the saved row. The person's own earlier steps stay theirs. Only an
+    // empty room that nobody ever filled is taken as a step, so that one Undo
+    // brings the person's workflow back into a room nobody else wrote; a room
+    // with a stamp was emptied by the people in it and saved so. Nothing of
+    // the person's is replaced in an empty tab.
+    if (!isBlank(tab) && isRoomEmpty(this.doc) && readRoomStamp(this.doc) === null) this.host.beforeReplace();
     if (tab.nodes.length === 0) createRemoteFillFit(true, () => this.host.onRemoteFill?.())(0, content.nodes.length);
     this.host.applyRemote(() => content);
   }

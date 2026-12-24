@@ -256,8 +256,10 @@ export class DocumentHistory {
    * revision that replaced it. It becomes a step of its own, so the next undo
    * does not take it along with the user's own edit. Content that only grew
    * while away becomes the first step when there is nothing to go back to;
-   * content that was replaced always leaves what it replaced one undo away,
-   * also when the room brought it (a tab that takes the room it joins).
+   * content that was replaced always leaves what it replaced one undo away.
+   * What a tab takes from the room it joins is not replaced content: the
+   * history follows it like any change of the room. Only an empty room that
+   * nobody ever filled is taken as a step (see RoomSync.replaceTab).
    */
   resume(workflow: Workflow): void {
     const replaced = this.replaced;
@@ -398,6 +400,8 @@ export class WorkflowDocuments {
   private localSavedAt: number | undefined;
   private sharedId: string | null = null;
   private roomFed = new Set<string>();
+  // Per tab, the revision its room's stamp named when the tab last saw it.
+  private roomStamps = new Map<string, string>();
   // Draft ids whose row was created, to the row's id, oldest first; read from
   // storage when first needed. The key is the storage scope's: none outside
   // any account, where they are kept for this page only.
@@ -428,6 +432,7 @@ export class WorkflowDocuments {
     this.localSavedAt = undefined;
     this.sharedId = null;
     this.roomFed.clear();
+    this.roomStamps.clear();
     this.renamed = null;
     this.viewports = null;
     this.changed();
@@ -543,6 +548,23 @@ export class WorkflowDocuments {
   }
 
   /**
+   * What the stamp of the tab's room says, read from the room's document
+   * while the tab is bound to it: the revision of the row the room was last
+   * saved as, or null for a room without a stamp. Kept after the tab has left
+   * its room: a save that is refused later is judged by the last stamp the
+   * tab saw.
+   */
+  noteRoomStamp(id: string, revision: string | null): void {
+    if (revision === null) this.roomStamps.delete(id);
+    else this.roomStamps.set(id, revision);
+  }
+
+  roomStamp(id: string): { revision: string } | null {
+    const revision = this.roomStamps.get(id);
+    return revision === undefined ? null : { revision };
+  }
+
+  /**
    * The row is at this revision and the tab's saves name it from here on. A
    * row that only moved still holds what the tab saved. `savedKey` is given
    * when it holds something else that the tab's next save may replace: that
@@ -648,6 +670,11 @@ export class WorkflowDocuments {
       this.baselines.set(to, baseline);
     }
     if (this.roomFed.delete(from)) this.roomFed.add(to);
+    const stamp = this.roomStamps.get(from);
+    if (stamp !== undefined) {
+      this.roomStamps.delete(from);
+      this.roomStamps.set(to, stamp);
+    }
     foreignContent.rename(from, to);
     const status = this.statuses.get(from);
     if (status) {
@@ -730,6 +757,9 @@ export class WorkflowDocuments {
     }
     for (const id of this.roomFed) {
       if (!openIds.has(id)) this.roomFed.delete(id);
+    }
+    for (const id of this.roomStamps.keys()) {
+      if (!openIds.has(id)) this.roomStamps.delete(id);
     }
     if (dropped) this.changed();
   }
@@ -865,13 +895,18 @@ export class WorkflowDocuments {
     for (const listener of this.leaveListeners) listener();
   }
 
-  /** Registers who wants to know that a tab was bound to its room (announceRoomTaken). */
+  /** Registers who wants to know what the room of a bound tab holds (announceRoomTaken). */
   onRoomTaken(listener: (id: string, revision: string) => void): () => void {
     this.roomTakenListeners.add(listener);
     return () => { this.roomTakenListeners.delete(listener); };
   }
 
-  /** The tab was bound to its room: it holds the row as it was saved at this revision, and what was done in the room and here since. */
+  /**
+   * The tab is bound to its room, whose stamp names this revision: the tab
+   * holds the row as it was saved there, and what was done in the room and
+   * here since. Said when the two are bound, when the room's content has
+   * arrived again, and when the stamp changes.
+   */
   announceRoomTaken(id: string, revision: string): void {
     for (const listener of this.roomTakenListeners) listener(id, revision);
   }

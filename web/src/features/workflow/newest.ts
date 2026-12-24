@@ -1,0 +1,94 @@
+// Which of a shared room and the saved row of its workflow is the newer one.
+//
+// Three things hold a workflow that people share: each open tab, the room, and
+// the saved row. Whenever one of them is about to replace another, the facts
+// that cannot lie decide, and nothing else does:
+// - the revision of the saved row, as the website names it;
+// - the stamp of the room: the revision a team member's bound tab last saved,
+//   and the id of that content. It is written into the same document the
+//   saver's edits went into, so whoever holds the stamp holds everything the
+//   saver had put into the room before that save.
+//
+// Asked by: the first sync of a team member (collab/firstSync.ts), the stamp
+// a bound tab writes (collab/CollabLayer.tsx), and the save queue for a
+// refused save, a refused run and a room that was left (cloudSaveQueue.ts).
+
+import { inLinkOrder, linksPerInput } from '../../utils/inputLinks';
+import type { Workflow } from '../../types';
+import { stableJson } from './openWorkflow';
+
+/**
+ * - room: the stamp is at the row's revision or a later one. The room is that
+ *   revision plus what was done since.
+ * - row: the stamp is older and the room holds exactly the stamped content.
+ *   The row moved on without the room.
+ * - unknown: nothing says. Never a reason to replace anything: the person is
+ *   asked, a copy is kept, or the save is held as a conflict.
+ */
+export type Newest = 'room' | 'row' | 'unknown';
+
+/**
+ * `roomContent` is the id of what the room holds (roomContentId), given by a
+ * caller that has the room's document; without it an older stamp says nothing.
+ */
+export function newestOf(
+  rowRevision: string | undefined,
+  stamp: { revision: string; content?: string } | null | undefined,
+  roomContent?: string,
+): Newest {
+  if (!stamp || !rowRevision) return 'unknown';
+  const stamped = Date.parse(stamp.revision);
+  const saved = Date.parse(rowRevision);
+  if (!Number.isFinite(stamped) || !Number.isFinite(saved)) return 'unknown';
+  if (stamped >= saved) return 'room';
+  return roomContent !== undefined && roomContent === stamp.content ? 'row' : 'unknown';
+}
+
+/** Whether two revisions name the same moment, however each is written. */
+export function sameInstant(a: string | undefined, b: string | undefined): boolean {
+  return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
+}
+
+const ABSENT = '';
+
+/** Everything a workflow holds that a save can change, each thing by a key of its own with the text it is compared by. */
+function comparedParts(workflow: Workflow): Map<string, string> {
+  const parts = new Map<string, string>();
+  for (const node of workflow.nodes ?? []) parts.set(`node ${node.id}`, stableJson(node));
+  const edges = inLinkOrder(workflow.edges ?? []);
+  // A link is compared by its rank among the links into its input: the numbers
+  // differ between a row saved before links had places and a tab that gave them some.
+  const ranks = new Map<number, number>();
+  for (const indexes of linksPerInput(edges)) indexes.forEach((index, rank) => ranks.set(index, rank));
+  edges.forEach((edge, index) => {
+    if (!edge?.from || !edge.to) return;
+    const ends = `link ${edge.from.node}:${edge.from.output}->${edge.to.node}:${edge.to.input}`;
+    parts.set(ends, stableJson({ ...edge, order: ranks.get(index) }));
+  });
+  for (const comment of workflow.comments ?? []) parts.set(`comment ${comment.id}`, stableJson(comment));
+  parts.set('name', stableJson(workflow.name));
+  parts.set('description', stableJson(workflow.description || null));
+  parts.set('parameters', stableJson(workflow.parameters ?? []));
+  return parts;
+}
+
+/**
+ * For a refused save: whether `mine`, the content being saved, already holds
+ * everything the row changed since `base`, the content this tab last saved.
+ * True when every node, link, comment, the name, the description and the
+ * parameters are in the row as they were in `base` or as they are in `mine`.
+ * Writing `mine` over such a row loses nothing, whoever saved it. Something
+ * the row lacks counts as a value too: a deletion made elsewhere of a thing
+ * `mine` still holds answers false. All three are read the same way (as a row
+ * that stored them is read back).
+ */
+export function holdsRow(base: Workflow, mine: Workflow, row: Workflow): boolean {
+  const before = comparedParts(base);
+  const here = comparedParts(mine);
+  const there = comparedParts(row);
+  for (const key of new Set([...before.keys(), ...here.keys(), ...there.keys()])) {
+    const value = there.get(key) ?? ABSENT;
+    if (value !== (before.get(key) ?? ABSENT) && value !== (here.get(key) ?? ABSENT)) return false;
+  }
+  return true;
+}
