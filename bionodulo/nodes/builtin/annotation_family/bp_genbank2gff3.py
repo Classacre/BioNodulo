@@ -35,7 +35,7 @@ class BpGenbank2Gff3Node(CommandNode):
     VERSION = "1.1"
     SHELL = True
 
-    SOFILE_OPTIONS = ["__none__", "live", "url"]
+    SOFILE_OPTIONS = ["__none__", "url", "file"]
     ERROR_THRESHOLDS = ["0", "1", "2", "3"]
     MODELS = ["--CDS", "--noCDS"]
 
@@ -70,8 +70,8 @@ class BpGenbank2Gff3Node(CommandNode):
         sofile = cls._sofile(inputs)
         if sofile == "url":
             cmd.extend(["--sofile", str(inputs.get("so_url", ""))])
-        elif sofile == "live":
-            cmd.extend(["--sofile", "live"])
+        elif sofile == "file":
+            cmd.extend(["--sofile", str(inputs.get("so_file", ""))])
         cmd.extend(
             [
                 "--outdir",
@@ -99,10 +99,27 @@ class BpGenbank2Gff3Node(CommandNode):
         if not str(inputs.get("genbank", "")).strip():
             return "genbank is required"
         sofile = cls._sofile(inputs)
+        if sofile == "live":
+            return (
+                "sofile 'live' cannot be used: its download address is retired and the script writes its "
+                "messages into the GFF3; use __none__, or file with a downloaded so.obo in so_file"
+            )
         if sofile not in cls.SOFILE_OPTIONS:
             return f"sofile must be one of: {', '.join(cls.SOFILE_OPTIONS)}"
-        if sofile == "url" and not str(inputs.get("so_url", "")).strip():
-            return "so_url is required when sofile is url"
+        if sofile == "url":
+            so_url = str(inputs.get("so_url", "")).strip()
+            if not so_url:
+                return "so_url is required when sofile is url"
+            if "://" in so_url:
+                return (
+                    f"bp_genbank2gff3 cannot download '{so_url}'; download the OBO file, "
+                    "set sofile to file and connect it to so_file"
+                )
+        so_file = str(inputs.get("so_file", "") or "").strip()
+        if sofile == "file" and not so_file:
+            return "so_file is required when sofile is file"
+        if sofile != "file" and so_file:
+            return f"so_file is read only when sofile is file, not '{sofile}'; set sofile to file or remove so_file"
         ethresh = cls._ethresh(inputs)
         if ethresh not in cls.ERROR_THRESHOLDS:
             return f"ethresh must be one of: {', '.join(cls.ERROR_THRESHOLDS)}"
@@ -129,12 +146,19 @@ class BpGenbank2Gff3Node(CommandNode):
                     {
                         "default": "__none__",
                         "options": cls.SOFILE_OPTIONS,
-                        "description": "Sequence Ontology source",
+                        "description": "Sequence Ontology source: none, or a local OBO file",
                     },
                 ),
                 "so_url": (
                     "STRING",
-                    {"default": "", "description": "Sequence Ontology OBO URL when sofile is url"},
+                    {
+                        "default": "",
+                        "description": "Path of a local OBO file when sofile is url; web addresses cannot be read",
+                    },
+                ),
+                "so_file": (
+                    "FILE",
+                    {"default": "", "description": "Sequence Ontology OBO file when sofile is file"},
                 ),
                 "ethresh": (
                     "STRING",

@@ -327,25 +327,26 @@ def test_bp_genbank2gff3_renders_sequence_ontology_and_alternate_model_options()
             "genbank": "sequence record.gb",
             "infer_subfeatures": False,
             "sofile": "url",
-            "so_url": "http://example.org/so.obo",
+            "so_url": "ontology/so.obo",
             "ethresh": "3",
             "model": "--noCDS",
             "typesource": "chromosome",
             "output": "/work/bp_genbank2gff3",
         }
     ) == (
-        "bp_genbank2gff3.pl --noinfer --sofile http://example.org/so.obo "
+        "bp_genbank2gff3.pl --noinfer --sofile ontology/so.obo "
         "--outdir - --ethresh 3 --noCDS --typesource chromosome 'sequence record.gb' "
         "> /work/bp_genbank2gff3/gff3.gff3"
     )
     assert node_class.render_command(
         {
             "genbank": "seq.gb",
-            "sofile": "live",
+            "sofile": "file",
+            "so_file": "so.obo",
             "output": "/work/bp_genbank2gff3",
         }
     ) == (
-        "bp_genbank2gff3.pl --sofile live --outdir - --ethresh 1 --CDS "
+        "bp_genbank2gff3.pl --sofile so.obo --outdir - --ethresh 1 --CDS "
         "--typesource contig seq.gb > /work/bp_genbank2gff3/gff3.gff3"
     )
 
@@ -355,7 +356,7 @@ def test_bp_genbank2gff3_validates_required_inputs_and_select_options() -> None:
 
     assert node_class.VALIDATE_INPUTS({}) == "genbank is required"
     assert node_class.VALIDATE_INPUTS({"genbank": "seq.gb", "sofile": "bad"}) == (
-        "sofile must be one of: __none__, live, url"
+        "sofile must be one of: __none__, url, file"
     )
     assert node_class.VALIDATE_INPUTS({"genbank": "seq.gb", "sofile": "url"}) == (
         "so_url is required when sofile is url"
@@ -1415,7 +1416,7 @@ def test_evidencemodeler_renders_gene_structure_command_outputs_and_validation(t
         "EVidenceModeler --sample_id galaxy --genome ./input_genome.fasta --gene_predictions ./input_predictions.gff "
         "--weights ./input_weights.txt --protein_alignments ./input_proteins.gff --segmentSize 100000 --overlapSize 10000 "
         "--stop_codons TAA,TGA,TAG --min_intron_length 20 --search_long_introns 0 --re_search_intergenic 0 "
-        "--terminal_intergenic_re_search 0 && cp galaxy.EVM.gff3 /work/evidencemodeler/galaxy.EVM.gff3 "
+        "--terminal_intergenic_re_search 10000 && cp galaxy.EVM.gff3 /work/evidencemodeler/galaxy.EVM.gff3 "
         "&& cp galaxy.EVM.pep /work/evidencemodeler/galaxy.EVM.pep"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
