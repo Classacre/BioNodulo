@@ -437,6 +437,10 @@ def generate(program_name: str, program: dict, existing: set[str],
     unknown = sorted(set(input_corrections) - declared_names)
     if unknown:
         raise SystemExit(f"emboss_corrections: {node_id}: {program_name} has no input {unknown}")
+    new_inputs: dict[str, dict] = correction.get("new_inputs") or {}
+    taken = sorted(set(new_inputs) & declared_names)
+    if taken:
+        raise SystemExit(f"emboss_corrections: {node_id}: {program_name} already has an input {taken}")
 
     class_name = "Emboss" + "".join(part.capitalize() for part in program_name.split("_")) + "Node"
     doc = (correction.get("description")
@@ -601,6 +605,8 @@ def generate(program_name: str, program: dict, existing: set[str],
             description = f"{description.rstrip('.')}. Has no effect: {asked['no_effect']}"
         line = f'                {name!r}: ({declared_type}, {{"description": {description!r}}}),'
         (req_lines if name in required_input_names else opt_lines).append(line)
+    for name, added in new_inputs.items():
+        opt_lines.append(f'                {name!r}: ({added["type"]!r}, {{"description": {added["description"]!r}}}),')
     required_block = "\n".join(req_lines)
     optional_block = "\n".join(opt_lines)
 
@@ -636,8 +642,9 @@ def generate(program_name: str, program: dict, existing: set[str],
         *(f"        {line}" for line in check_body),
         "        return super().VALIDATE_INPUTS(inputs)", ""])
     member_lines = "" if not correction.get("members") else "\n".join(
-        ["", *(f"    {line}" for line in correction["members"]), ""])
-    path_import = "from pathlib import Path\n" if not_required else ""
+        ["", *(f"    {line}".rstrip() for line in correction["members"]), ""])
+    uses_path = bool(not_required) or "Path(" in member_lines
+    path_import = "from pathlib import Path\n" if uses_path else ""
     skipped_paths = tuple(name for name in no_effect_names if name in path_names)
     path_lines = [
         "        for name in cls.PATH_INPUTS:",
@@ -656,10 +663,11 @@ def generate(program_name: str, program: dict, existing: set[str],
                        '                text = "@" + text']
     path_lines.append('            command.extend([f"-{name}", text])')
     path_loop = "\n".join(path_lines)
-    no_effect_settings = tuple(name for name in no_effect_names if name not in skipped_paths)
-    no_effect_skip = ("" if not no_effect_settings else
-                      f"                if name in {no_effect_settings!r}:\n"
-                      "                    continue\n")
+    # Settings that are never written on the command line.
+    unpassed = (*(name for name in no_effect_names if name not in skipped_paths), *new_inputs)
+    unpassed_skip = ("" if not unpassed else
+                     f"                if name in {unpassed!r}:\n"
+                     "                    continue\n")
 
     package_list = json.dumps(["emboss", *EXTRA_CONDA_PACKAGES.get(program_name, [])])
     deprecation_lines = DEPRECATION_LINES.get(program_name, "")
@@ -737,7 +745,7 @@ class {class_name}(EmbossBase):
             for name, spec in declared_types.get(category, {{}}).items():
                 if name in cls.PATH_INPUTS:
                     continue
-{no_effect_skip}                value = inputs.get(name)
+{unpassed_skip}                value = inputs.get(name)
                 if value in (None, ""):
                     continue
                 declared = spec[0] if isinstance(spec, (list, tuple)) else spec

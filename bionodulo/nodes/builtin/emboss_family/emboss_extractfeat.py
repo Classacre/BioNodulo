@@ -43,7 +43,7 @@ class EmbossExtractfeatNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'sequence': ((("FASTA", "FILE")), {"description": 'Sequence with its feature table (EMBL, GenBank or GFF); a plain FASTA file has no features, so nothing is extracted'}),
             },
             "optional": {
                 "before": ('INT', {'default': 0, 'description': 'Amount of sequence before feature to extract'}),

@@ -52,7 +52,7 @@ class EmbossHmomentNode(EmbossBase):
                 "aangle": ('INT', {'default': 100, 'description': 'Alpha helix angle (degrees)'}),
                 "bangle": ('INT', {'default': 160, 'description': 'Beta sheet angle (degrees)'}),
                 "baseline": ('FLOAT', {'default': 0.35, 'description': 'Graph marker line'}),
-                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Produce graphic'}),
+                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Produce graphic. With Y the graph is drawn instead of the table, and outfile is empty; only the page of the first sequence is returned'}),
                 "double": ('BOOLEAN', {'default': False, 'description': 'Plot two graphs'}),
             },
             "hidden": {"output": ("STRING", {})},

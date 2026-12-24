@@ -1,4 +1,4 @@
-"""EMBOSS listor: Write a list file of the logical OR of two sets of sequences.
+"""EMBOSS listor: Write a list file of two sets of sequences combined with OR, AND, XOR or NOT.
 
 Generated from the suite's own ACD definition for listor in the pinned
 emboss==6.6.0 image. ACD SHA-256: f5a9f7f60e98dfd215209d6d53039be8b80fab7e102e82036e163eda035f77bd
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossListorNode(EmbossBase):
-    """Write a list file of the logical OR of two sets of sequences"""
+    """Write a list file of two sets of sequences combined with OR, AND, XOR or NOT"""
 
     NODE_ID = 'emboss_listor'
     DISPLAY_NAME = 'EMBOSS listor'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Write a list file of the logical OR of two sets of sequences'
+    DESCRIPTION = 'Write a list file of two sets of sequences combined with OR, AND, XOR or NOT'
     SEARCH_ALIASES = ["emboss", 'listor']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('outfile',)

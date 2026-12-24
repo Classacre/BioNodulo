@@ -51,7 +51,7 @@ class EmbossFreakNode(EmbossBase):
                 "letters": ('STRING', {'default': 'gc', 'description': 'Residue letters'}),
                 "step": ('INT', {'default': 1, 'description': 'Stepping value'}),
                 "window": ('INT', {'default': 30, 'description': 'Averaging window'}),
-                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Produce graphic'}),
+                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Produce graphic. With Y the graph is drawn instead of the table, and outfile is empty; only the page of the first sequence is returned'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

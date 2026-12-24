@@ -43,7 +43,7 @@ class EmbossFeatreportNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "features": ('STRING', {'description': 'features'}),
+                "features": ('STRING', {'description': 'File with the feature table of the sequence (GFF, EMBL or GenBank features): type its full path'}),
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
@@ -51,6 +51,12 @@ class EmbossFeatreportNode(EmbossBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("features") is not None and not str(inputs["features"]).strip():
+            return "features is empty: type the full path of the feature table file"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

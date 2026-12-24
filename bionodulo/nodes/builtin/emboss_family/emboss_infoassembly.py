@@ -43,8 +43,8 @@ class EmbossInfoassemblyNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "assembly": ('STRING', {'description': 'assembly'}),
-                'refsequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                "assembly": ('STRING', {'description': 'Sequence assembly to report on (BAM or SAM file): type its full path'}),
+                'refsequence': ((("FASTA", "FILE")), {"description": 'Reference sequences of the assembly (FASTA)'}),
             },
             "optional": {
                 "windowsize": ('INT', {'default': 100, 'description': 'Window size'}),
@@ -52,6 +52,12 @@ class EmbossInfoassemblyNode(EmbossBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("assembly") is not None and not str(inputs["assembly"]).strip():
+            return "assembly is empty: type the full path of the BAM or SAM file"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

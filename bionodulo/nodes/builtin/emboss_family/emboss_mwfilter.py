@@ -46,12 +46,19 @@ class EmbossMwfilterNode(EmbossBase):
                 'infile': ("FILE", {"description": 'Molecular weights file'}),
             },
             "optional": {
-                "tolerance": ('FLOAT', {'default': 50.0, 'description': 'Ppm tolerance'}),
+                "tolerance": ('FLOAT', {'default': 50.0, 'description': 'Tolerance in whole ppm; the program drops the decimals'}),
                 "showdel": ('BOOLEAN', {'default': False, 'description': 'Output deleted mwts'}),
                 'datafile': ("FILE", {"description": 'Molecular weight standards data file'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        tolerance = inputs.get("tolerance")
+        if isinstance(tolerance, (int, float)) and not (tolerance >= 0 and float(tolerance).is_integer()):
+            return f"tolerance must be a whole number of ppm, 0 or more, not {tolerance}: the program drops the decimals"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

@@ -53,6 +53,12 @@ class EmbossFuzznucNode(EmbossBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("pattern") is not None and not str(inputs["pattern"]).strip():
+            return "pattern is empty: type the pattern to search for"
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['fuzznuc']
         for name in cls.PATH_INPUTS:
