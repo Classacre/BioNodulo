@@ -1662,7 +1662,7 @@ const es = {
     desktop: '{{files}}. Comprueba que el archivo sigue ahí, indica una dirección web en un paso de entrada o pulsa Ejecutar para ejecutarlo en este ordenador.',
     inText: 'Un archivo nombrado dentro de un texto más largo no se puede enviar a la nube. {{files}}. Ejecuta este flujo de trabajo en tu propio ordenador.',
     onlyInCloudTitle: 'Esta ejecución necesita un archivo que está en la nube',
-    onlyInCloud: '{{files}}. Guárdalo primero en este ordenador: en Archivos, Nube, haz clic derecho en el archivo y elige Descargar; después elige el archivo guardado en el paso. O pulsa Ejecutar en la nube.',
+    onlyInCloud: '{{files}}. Guárdalo primero en este ordenador (Archivos, Nube, clic derecho, Descargar) y elige el archivo guardado en el paso, o pulsa Ejecutar en la nube.',
   },
   cloudRunQuestion: {
     title: '¿Ejecutar «{{name}}» en BioNodulo Cloud?',

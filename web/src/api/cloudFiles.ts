@@ -157,7 +157,7 @@ async function finishRelayedUpload(key: string, storeId: string): Promise<string
 
 /**
  * HEAD a local workspace file to get its size (for the presign size check and
- * the Run-on-Cloud >50 MB prompt) without downloading it.
+ * the question before a run in the cloud) without downloading it.
  */
 export async function localFileSize(path: string): Promise<number> {
   const res = await apiRequest(`/workspace/download?path=${encodeURIComponent(path)}`, { method: 'HEAD' });

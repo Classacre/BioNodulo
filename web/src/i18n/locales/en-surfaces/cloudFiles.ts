@@ -13,6 +13,6 @@ export default addSurfaceStrings({
     desktop: '{{files}}. Check that the file is still there, give a web address in an input step, or press Run to run on this computer.',
     inText: 'A file named inside a longer text cannot be sent to the cloud. {{files}}. Run this workflow on your own computer.',
     onlyInCloudTitle: 'This run needs a file that is in the cloud',
-    onlyInCloud: '{{files}}. Save it to this computer first: in Files, Cloud, right-click the file and choose Download, then choose the saved file in the step. Or press Run on cloud.',
+    onlyInCloud: '{{files}}. Save it to this computer first (Files, Cloud, right-click, Download) and choose the saved file in the step, or press Run on cloud.',
   },
 });

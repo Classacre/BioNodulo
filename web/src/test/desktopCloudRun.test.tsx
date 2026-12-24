@@ -381,7 +381,7 @@ describe('a cloud file on the canvas', () => {
       expect(await run()).toEqual([]);
       expect(askedFor('POST /api/runs')).toEqual([]);
       expect(said()).toEqual([['error', 'This run needs a file that is in the cloud',
-        "'patient.csv' in Input File, field File. Save it to this computer first: in Files, Cloud, right-click the file and choose Download, then choose the saved file in the step. Or press Run on cloud."]]);
+        "'patient.csv' in Input File, field File. Save it to this computer first (Files, Cloud, right-click, Download) and choose the saved file in the step, or press Run on cloud."]]);
       // It says so of the file, not of the website, which is not asked.
       expect(sent.filter(request => request.site === 'website')).toEqual([]);
     });
