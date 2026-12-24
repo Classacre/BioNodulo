@@ -24,6 +24,7 @@ class Bowtie2Node(Bowtie2CommandNode):
     REQUIRED_CONDA_PACKAGES = ["bowtie2", "samtools"]
     PACKAGE_CONSTRAINTS = ("bowtie2==2.5.5", "samtools==1.23.1")
     PACKAGE_CONSTRAINT = "; ".join(PACKAGE_CONSTRAINTS)
+    CACHE_VERSION = "2.5.5-allreads"
     UPSTREAM_WRAPPER = "bowtie2"
     UPSTREAM_SOURCE = "bt2_search.cpp"
     SOURCE_PATHS = ("MANUAL.markdown", "bowtie2", "bt2_search.cpp", "bowtie2-build", "bt2_build.cpp")
@@ -35,7 +36,7 @@ class Bowtie2Node(Bowtie2CommandNode):
     OUTPUT_FORMATS = ("bam", "sam", "input_order_bam")
     LEGACY_OUTPUT_FORMATS = {"qname_input_sorted_bam": "input_order_bam"}
     READ_FORMATS = ("fastq", "fasta")
-    COMPRESSIONS = ("", "gz", "bz2", "lz4")
+    COMPRESSIONS = ("", "gz", "bz2")
     PRESETS = (
         "no_presets",
         "--very-fast",
@@ -68,7 +69,7 @@ class Bowtie2Node(Bowtie2CommandNode):
                     {
                         "default": "",
                         "options": list(cls.COMPRESSIONS),
-                        "description": "Compression for optional aligned/unaligned read artifacts",
+                        "description": "Compression for optional aligned/unaligned read files",
                     },
                 ),
                 "preset": ("STRING", {"default": "no_presets", "options": list(cls.PRESETS)}),
@@ -86,8 +87,7 @@ class Bowtie2Node(Bowtie2CommandNode):
     def _reads(cls, inputs: dict[str, Any]) -> list[str]:
         if str(inputs.get("library_type", "single") or "single") == "paired_collection":
             return path_list(inputs.get("input_1"), mapping_keys=("forward", "reverse"))
-        reads = path_list(inputs.get("input_1"))
-        return reads[:1]
+        return path_list(inputs.get("input_1"))
 
     @classmethod
     def _artifact_extension(cls, inputs: dict[str, Any]) -> str:
@@ -147,6 +147,11 @@ class Bowtie2Node(Bowtie2CommandNode):
             return f"library_type must be one of: {', '.join(cls.LIBRARY_TYPES)}"
         reads = cls._reads(inputs)
         expected = 2 if library_type == "paired_collection" else 1
+        if library_type == "single" and len(reads) > 1:
+            return (
+                f"library_type single takes one read file, not {len(reads)}; "
+                "for a read pair set library_type to paired_collection"
+            )
         if len(reads) != expected:
             return f"{library_type} mode requires exactly {expected} read input(s)"
         source = str(inputs.get("reference_source_selector", "indexed") or "indexed")
@@ -157,9 +162,13 @@ class Bowtie2Node(Bowtie2CommandNode):
                 find_index_bundle(str(inputs["ref_file"]), label="Bowtie2", suffix_families=BOWTIE2_SUFFIX_FAMILIES)
             except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
                 return str(exc)
+        # bowtie2 writes lz4 files through an lz4 program that its packages do not install.
+        if str(inputs.get("reads_compression", "") or "") == "lz4":
+            if inputs.get("unaligned_file", False) or inputs.get("aligned_file", False):
+                return "reads_compression lz4 needs a program that bowtie2 does not bring; use gz or bz2"
         for name, options, default in (
             ("reads_format", cls.READ_FORMATS, "fastq"),
-            ("reads_compression", cls.COMPRESSIONS, ""),
+            ("reads_compression", (*cls.COMPRESSIONS, "lz4"), ""),
             ("preset", cls.PRESETS, "no_presets"),
         ):
             if str(inputs.get(name, default) or default) not in options:
@@ -223,14 +232,14 @@ class Bowtie2Node(Bowtie2CommandNode):
             (
                 inputs.get("unaligned_file", False),
                 "unaligned_reads",
-                {"": "--un", "gz": "--un-gz", "bz2": "--un-bz2", "lz4": "--un-lz4"},
-                {"": "--un-conc", "gz": "--un-conc-gz", "bz2": "--un-conc-bz2", "lz4": "--un-conc-lz4"},
+                {"": "--un", "gz": "--un-gz", "bz2": "--un-bz2"},
+                {"": "--un-conc", "gz": "--un-conc-gz", "bz2": "--un-conc-bz2"},
             ),
             (
                 inputs.get("aligned_file", False),
                 "aligned_reads",
-                {"": "--al", "gz": "--al-gz", "bz2": "--al-bz2", "lz4": "--al-lz4"},
-                {"": "--al-conc", "gz": "--al-conc-gz", "bz2": "--al-conc-bz2", "lz4": "--al-conc-lz4"},
+                {"": "--al", "gz": "--al-gz", "bz2": "--al-bz2"},
+                {"": "--al-conc", "gz": "--al-conc-gz", "bz2": "--al-conc-bz2"},
             ),
         ):
             if not enabled:
