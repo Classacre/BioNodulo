@@ -6,7 +6,9 @@ and filtering with bcftools and VCFtools.
 # ruff: noqa: E402,F401
 from __future__ import annotations
 
+import gzip
 import shlex
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -815,15 +817,35 @@ class _SURVIVORMergeContract(VariantEvidenceContract):
     VERSION = "1.0.7"
 
     @classmethod
-    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        out_dir = Path(str(inputs.get("output", ".")))
-        out_dir.mkdir(parents=True, exist_ok=True)
+    def _listed_files(cls, inputs: dict[str, Any], out_dir: Path) -> list[tuple[str, str]]:
+        """Each callset with the path SURVIVOR gets: it reads plain text only, so a .gz is listed unpacked."""
         vcf_files = inputs.get("vcf_files", [])
         if isinstance(vcf_files, str):
             vcf_files = [vcf_files]
+        listed = []
+        for number, vcf in enumerate(str(item) for item in vcf_files):
+            packed = vcf.lower().endswith(".gz")
+            listed.append((vcf, str(out_dir / "unpacked" / f"{number}_{Path(vcf).name[:-3]}") if packed else vcf))
+        return listed
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        out_dir = Path(str(inputs.get("output") or outputs[0].parent))
+        for source, listed in cls._listed_files(inputs, out_dir):
+            if listed != source:
+                Path(listed).parent.mkdir(parents=True, exist_ok=True)
+                with gzip.open(source, "rb") as packed, open(listed, "wb") as plain:
+                    shutil.copyfileobj(packed, plain)
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        out_dir = Path(str(inputs.get("output", ".")))
+        out_dir.mkdir(parents=True, exist_ok=True)
 
         sample_list = out_dir / "sample_files.txt"
-        sample_list.write_text("".join(f"{vcf}\n" for vcf in vcf_files), encoding="utf-8")
+        sample_list.write_text(
+            "".join(f"{listed}\n" for _, listed in cls._listed_files(inputs, out_dir)), encoding="utf-8"
+        )
 
         return [
             "SURVIVOR",
@@ -833,6 +855,8 @@ class _SURVIVORMergeContract(VariantEvidenceContract):
             str(inputs.get("min_callers", 1)),
             str(inputs.get("use_type", 1)),
             str(inputs.get("use_strand", 1)),
+            # "Estimate distance from the SV size": SURVIVOR 1.0.7 needs the value but always reads it as off.
+            "0",
             str(inputs.get("min_sv_size", 30)),
             str(out_dir / "merged_sv.vcf"),
         ]
@@ -841,7 +865,10 @@ class _SURVIVORMergeContract(VariantEvidenceContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "vcf_files": ("VCF_GZ", {"description": "List of VCF files to merge"}),
+                "vcf_files": (("VCF_GZ", "VCF"), {
+                    "multiple": True,
+                    "description": "VCF files to merge. To connect several callsets, join them with a Merge node first",
+                }),
                 "max_distance": ("INT", {"default": 1000, "min": 0, "label": "Max Breakpoint Distance (bp)"}),
                 "min_callers": ("INT", {"default": 1, "min": 1, "label": "Min Supporting Callers"}),
             },
