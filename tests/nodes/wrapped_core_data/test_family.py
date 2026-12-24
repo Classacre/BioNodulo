@@ -131,7 +131,7 @@ def test_datamash_operation_revisions_and_shell_contracts_are_exact() -> None:
             "operations": [{"op_name": "mean", "op_column": 3}],
             "output": "/work/datamash_ops",
         }
-    ) == "datamash -t , --group 2 mean 3 < scores.csv > /work/datamash_ops/out_file.tsv"
+    ) == "datamash -t , --output-delimiter '\t' --group 2 mean 3 < scores.csv > /work/datamash_ops/out_file.tsv"
     assert family.DatamashTransposeNode.PACKAGE_CONSTRAINTS == (
         "datamash=1.9",
         "coreutils=9.5",

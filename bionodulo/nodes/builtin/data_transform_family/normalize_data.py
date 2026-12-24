@@ -86,7 +86,17 @@ class NormalizeDataNode(PythonDataTransformNode):
             },
             "optional": {
                 "id_columns": ("STRING", {"default": ""}),
-                "axis": ("STRING", {"default": "columns", "options": ["columns", "rows"]}),
+                "axis": (
+                    "STRING",
+                    {
+                        "default": "columns",
+                        "options": ["columns", "rows"],
+                        "description": (
+                            "columns scales each row across its columns, rows scales each column; "
+                            "ignored for quantile, cpm and the log transforms"
+                        ),
+                    },
+                ),
                 "pseudocount": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1000.0}),
                 "min_max_range": ("STRING", {"default": "0,1"}),
                 "output_type": ("STRING", {"default": "AUTO", "options": ["AUTO", "CSV", "TSV"]}),

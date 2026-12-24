@@ -36,6 +36,7 @@ class SplitFileNode(PythonDataTransformNode):
     RETURN_NAMES = ("chunks_dir",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-sequence-records"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/split_file.py"
     PRODUCT_SOURCE_SYMBOL = "SplitFileNode"
@@ -77,7 +78,15 @@ class SplitFileNode(PythonDataTransformNode):
             "optional": {
                 "lines_per_chunk": ("INT", {"default": 1000, "min": 1, "max": 10000000}),
                 "split_column": ("STRING", {"default": ""}),
-                "max_size_mb": ("FLOAT", {"default": 100.0, "min": 1.0, "max": 10000.0}),
+                "max_size_mb": (
+                    "FLOAT",
+                    {
+                        "default": 100.0,
+                        "min": 1.0,
+                        "max": 10000.0,
+                        "description": "Approximate chunk size for by_file_size; FASTA and FASTQ chunks end on a whole record",
+                    },
+                ),
                 "records_per_chunk": ("INT", {"default": 1000, "min": 1, "max": 10000000}),
                 "has_header": ("BOOLEAN", {"default": True}),
                 "output_type": ("STRING", {"default": "AUTO", "options": ["AUTO", "CSV", "TSV", "FASTQ", "FASTA"]}),
@@ -230,13 +239,20 @@ class SplitFileNode(PythonDataTransformNode):
     @staticmethod
     def _split_by_file_size(input_path: Path, output_dir: Path, extension: str, max_size_mb: float) -> None:
         max_bytes = max(1, int(max_size_mb * 1024 * 1024))
+        suffix = input_path.suffix.lower()
         index = 1
         current_size = 0
         out_fh = None
         try:
             with input_path.open("rb") as source:
-                for line in source:
-                    if out_fh is None or (current_size > 0 and current_size + len(line) > max_bytes):
+                for number, line in enumerate(source):
+                    if suffix in {".fq", ".fastq"}:
+                        at_record_start = number % 4 == 0
+                    elif suffix in {".fa", ".fasta", ".fna"}:
+                        at_record_start = line.startswith(b">")
+                    else:
+                        at_record_start = True
+                    if out_fh is None or (at_record_start and current_size > 0 and current_size + len(line) > max_bytes):
                         if out_fh is not None:
                             out_fh.close()
                         out_fh = (output_dir / f"{input_path.stem}.chunk_{index:03d}{extension}").open("wb")

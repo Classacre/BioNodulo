@@ -8,6 +8,12 @@ from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
+
+def _delimiter(inputs: dict[str, Any]) -> str:
+    """The field delimiter the helper script splits on: a typed backslash-t is a tab."""
+    return str(inputs.get("delimiter", "\\t") or "\\t").replace("\\t", "\t")
+
+
 class AddInputNameAsColumnNode(CommandNode):
     """Add the input dataset name as an appended or prepended tabular column."""
 
@@ -164,6 +170,7 @@ class ColumnRemoveByHeaderNode(CommandNode):
     CITATION_URLS = [COLUMN_REMOVE_BY_HEADER_CITATION_URL]
     CITATION_TEXT = COLUMN_REMOVE_BY_HEADER_CITATION_TEXT
     VERSION = "1.0"
+    CACHE_VERSION = "1.0-tab-delimiter"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -194,7 +201,7 @@ class ColumnRemoveByHeaderNode(CommandNode):
             "-o",
             cls._output_path(inputs),
             "-d",
-            str(inputs.get("delimiter", "\\t") or "\\t"),
+            _delimiter(inputs),
         ]
         if inputs.get("keep_columns"):
             cmd.append("--keep")
@@ -239,7 +246,10 @@ class ColumnRemoveByHeaderNode(CommandNode):
                     "STRING",
                     {
                         "is_list": True,
-                        "description": "Header names to remove, or to keep when keep_columns is enabled",
+                        "description": (
+                            "Header names to remove, or to keep when keep_columns is enabled; "
+                            "write a non-ASCII letter or a backslash as an escape sequence such as \\xf6"
+                        ),
                     },
                 ),
             },
@@ -258,7 +268,7 @@ class ColumnRemoveByHeaderNode(CommandNode):
                         "description": "Leading characters to strip from the first header before comparison",
                     },
                 ),
-                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter"}),
+                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter; write \\t for a tab"}),
                 "script_path": (
                     "FILE",
                     {
@@ -297,6 +307,7 @@ class ColumnOrderHeaderSortNode(CommandNode):
     CITATION_URLS = [COLUMN_ORDER_HEADER_SORT_CITATION_URL]
     CITATION_TEXT = COLUMN_ORDER_HEADER_SORT_CITATION_TEXT
     VERSION = "0.0.1"
+    CACHE_VERSION = "0.0.1-tab-delimiter"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -317,8 +328,8 @@ class ColumnOrderHeaderSortNode(CommandNode):
             str(script),
             str(inputs.get("input_tabular", "")),
             cls._output_path(inputs),
-            str(inputs.get("delimiter", "\\t") or "\\t"),
-            str(inputs.get("key_column", 0)),
+            _delimiter(inputs),
+            str(inputs.get("key_column", 0)) if int(inputs.get("key_column", 0) or 0) else "None",
         ]
         return _shell_join(cmd)
 
@@ -362,7 +373,7 @@ class ColumnOrderHeaderSortNode(CommandNode):
                         "description": "Optional 1-based identifier column to keep leftmost; 0 disables it",
                     },
                 ),
-                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter"}),
+                "delimiter": ("STRING", {"default": "\\t", "description": "ASCII field delimiter; write \\t for a tab"}),
                 "script_path": (
                     "FILE",
                     {

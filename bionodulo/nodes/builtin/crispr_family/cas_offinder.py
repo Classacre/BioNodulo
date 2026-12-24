@@ -55,7 +55,7 @@ class CasOffinderNode(CrisprCommandNode):
                 "mismatches": ("INT", {"default": 3, "min": 0, "max": cls.MAX_MISMATCHES}),
             },
             "optional": {
-                "pam_sequence": ("STRING", {"default": "NNG", "description": "IUPAC PAM pattern"}),
+                "pam_sequence": ("STRING", {"default": "NGG", "description": "IUPAC PAM pattern; the default NGG is the SpCas9 PAM"}),
                 "device": (
                     "STRING",
                     {"default": "C", "description": "C, G, or A with optional device IDs/ranges"},

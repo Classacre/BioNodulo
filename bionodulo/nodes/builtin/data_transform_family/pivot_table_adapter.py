@@ -21,6 +21,7 @@ class PivotTableNode(PythonDataTransformNode):
     RETURN_NAMES = ("reshaped_table",)
     REQUIRES_EXTERNAL_TOOLS = False
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-var-name"
     PRODUCT_SOURCE_COMMIT = "45518cfd3754b40ae44304bd65bc17d5ee6e2816"
     PRODUCT_SOURCE_PATH = "bionodulo/nodes/builtin/data_transform_family/pivot_table.py"
     PRODUCT_SOURCE_SYMBOL = "PivotTableNode"
@@ -102,7 +103,7 @@ class PivotTableNode(PythonDataTransformNode):
                 rows,
                 self._first_value(kwargs, "id_columns", "id_vars"),
                 self._first_value(kwargs, "value_columns", "value_vars"),
-                self._first_value(kwargs, "variable_name", "var_name", default="variable"),
+                self._first_value(kwargs, "var_name", "variable_name", default="variable"),
                 str(kwargs.get("value_name", "value") or "value"),
             )
         elif operation == "pivot_table_agg":
@@ -340,6 +341,8 @@ class ReshapeTableNode(PivotTableNode):
 
         direction = str(kwargs.get("direction", "long") or "long").lower()
         if direction == "long":
+            if not str(kwargs.get("id_vars", "") or "").strip():
+                raise ValueError("id_vars is required when direction is long")
             suffix = "long"
             out_fields, out_rows = self._melt_long(
                 fieldnames,

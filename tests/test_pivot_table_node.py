@@ -334,3 +334,33 @@ async def test_reshape_table_rejects_unknown_direction(tmp_path: Path) -> None:
             id_vars="gene",
             context=_context(tmp_path, "reshape-invalid"),
         )
+
+
+@pytest.mark.asyncio
+async def test_melt_long_names_the_variable_column_from_var_name(tmp_path: Path) -> None:
+    table = tmp_path / "wide.tsv"
+    _write_table(table, [{"id": "a", "x": "1", "y": "2"}])
+    node = builtin_node_class("pivot_table")
+    defaults = {"variable_name": "variable"}
+
+    result = await node().run(
+        table=str(table), operation="melt_long", id_columns="id", var_name="gene", **defaults,
+        context=_context(tmp_path, "var-name"),
+    )
+    assert list(_read_table(result[0])[0]) == ["id", "gene", "value"]
+    result = await node().run(
+        table=str(table), operation="melt_long", id_columns="id", variable_name="gene2",
+        context=_context(tmp_path, "variable-name"),
+    )
+    assert list(_read_table(result[0])[0]) == ["id", "gene2", "value"]
+
+
+@pytest.mark.asyncio
+async def test_reshape_table_long_without_id_vars_names_its_own_input(tmp_path: Path) -> None:
+    table = tmp_path / "wide.tsv"
+    _write_table(table, [{"id": "a", "x": "1"}])
+
+    with pytest.raises(ValueError, match="id_vars is required when direction is long"):
+        await builtin_node_class("reshape_table")().run(
+            table=str(table), direction="long", id_vars="", context=_context(tmp_path, "no-id")
+        )
