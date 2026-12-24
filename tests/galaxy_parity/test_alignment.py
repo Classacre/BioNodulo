@@ -1077,7 +1077,7 @@ def test_mmseqs2_easy_cluster_renders_cascaded_cluster_command_and_outputs(tmp_p
         "--realign 1 --realign-score-bias -0.1 --realign-max-seqs 5000 --corr-score-weight 0.2 "
         "--alignment-mode 3 -e 1e-06 --min-seq-id 0.55 -c 0.9 --cov-mode 2 --max-rejected 200 "
         "--max-accept 150 --cluster-mode 2 --max-iterations 100 --similarity-type 1 "
-        "--rescore-mode 2 --shuffle 0 --id-offset 10 --threads 12 --max-seq-len 50000 "
+        "--shuffle 0 --id-offset 10 --threads 12 --max-seq-len 50000 "
         "--filter-hits 1 --sort-results 1"
     )
     assert node_class.render_command(
@@ -1181,8 +1181,8 @@ def test_mmseqs2_easy_linclust_renders_linear_cluster_command_and_outputs(tmp_pa
         "--corr-score-weight 0.25 --alignment-mode 2 -e 1e-05 --min-seq-id 0.5 -c 0.85 --cov-mode 1 "
         "--max-rejected 100 --max-accept 80 --cluster-mode 2 --max-iterations 120 --similarity-type 1 "
         "--cluster-weight-threshold 0.95 --kmer-per-seq 30 --hash-shift 99 --include-only-extendable 1 "
-        "--ignore-multi-kmer 1 --rescore-mode 3 --shuffle 0 --id-offset 5 --threads 16 --max-seq-len 70000 "
-        "--filter-hits 1 --sort-results 1"
+        "--ignore-multi-kmer 1 --shuffle 0 --id-offset 5 --threads 16 --max-seq-len 70000 "
+        "--sort-results 1"
     )
     assert node_class.render_command(
         {
