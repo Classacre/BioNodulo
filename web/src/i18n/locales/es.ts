@@ -1668,8 +1668,9 @@ const es = {
   cloudFiles: {
     title: 'La nube no tiene estos archivos',
     place: "'{{file}}' en {{step}}, campo {{input}}",
-    hosted: 'No se ha iniciado ni cobrado nada. {{files}}. Sube el archivo en Archivos y elígelo en el paso, indica una dirección web en un paso de entrada o vacía el campo si el paso no lo necesita.',
-    desktop: 'No se ha iniciado ni cobrado nada. {{files}}. Comprueba que el archivo sigue ahí, indica una dirección web en un paso de entrada o pulsa Ejecutar para ejecutarlo en este ordenador.',
+    nothingStarted: 'No se ha iniciado ni cobrado nada.',
+    hosted: '{{files}}. Sube el archivo en Archivos y elígelo en el paso, indica una dirección web en un paso de entrada o vacía el campo si el paso no lo necesita.',
+    desktop: '{{files}}. Comprueba que el archivo sigue ahí, indica una dirección web en un paso de entrada o pulsa Ejecutar para ejecutarlo en este ordenador.',
     inText: 'Un archivo nombrado dentro de un texto más largo no se puede enviar a la nube. {{files}}. Ejecuta este flujo de trabajo en tu propio ordenador.',
   },
   lostRun: {
@@ -2338,6 +2339,13 @@ const es = {
     empty: 'Sin incidencias. Listo para ejecutar.',
     engine: '{{text}}',
     cycle: 'Conexión en círculo: {{nodes}}. Quita uno de los enlaces entre ellos.',
+    address: {
+      s3Input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Usa S3 Download en su lugar.',
+      input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Elige un archivo o indica una dirección https.',
+      text: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: solo abre archivos. Indica archivos que pueda abrir.',
+      tool: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y la mayoría de las herramientas no puede abrirla. Pon delante Input File, o el paso de entrada para este tipo de archivo, y enlaza los dos.',
+      toolS3: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y la mayoría de las herramientas no puede abrirla. Pon delante S3 Download y enlaza los dos.',
+    },
     locate: 'Localizar',
     locateTitle: 'Seleccionar {{node}} y mostrarlo',
     viewLog: 'Ver registro',
@@ -2487,6 +2495,10 @@ const es = {
     queueRuns_other: 'Encolar {{count}} ejecuciones',
     paramOptionLabel: '{{node}} -> {{param}}',
     workflowParamOptionLabel: 'Parámetro de flujo de trabajo -> {{param}}',
+    machine_one: 'Máquina para la ejecución: {{machine}}, {{each}} créditos por hora.',
+    machine_other: 'Máquina para cada ejecución: {{machine}}, {{each}} créditos por hora. Si las {{count}} se ejecutan a la vez: {{all}} créditos por hora.',
+    rowPlace: 'Fila {{row}} ({{name}}): {{place}}',
+    stoppedAt: 'Desde la fila {{row}} ({{name}}) no se ha iniciado ninguna ejecución: {{reason}}',
     errors: {
       emptySheet: 'Pega o sube primero una hoja de muestras CSV/TSV.',
       noRows: 'La hoja de muestras no tiene filas de datos.',

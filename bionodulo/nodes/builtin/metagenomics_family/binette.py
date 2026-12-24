@@ -46,8 +46,10 @@ class BinetteNode(CommandNode):
         input_dir = f"{out}/input"
         output_dir = f"{out}/output"
         cmd = ["mkdir", "-p", input_dir, output_dir]
+        linked_tables: list[str] = []
         for index, table in enumerate(_as_list(inputs.get("contig2bin_tables", inputs.get("bins")))):
-            cmd.extend(["&&", "ln", "-s", table, f"{input_dir}/bin_table_{index}.tsv"])
+            linked_tables.append(f"{input_dir}/bin_table_{index}.tsv")
+            cmd.extend(["&&", "ln", "-s", table, linked_tables[-1]])
         cmd.extend(["&&", "ln", "-s", str(inputs.get("contigs", "")), f"{out}/input_contigs.fasta"])
         if str(inputs.get("database_type", "cached")) == "his":
             cmd.extend(["&&", "ln", "-s", str(inputs.get("checkm2_db", "")), f"{out}/input_database.dmnd"])
@@ -58,7 +60,7 @@ class BinetteNode(CommandNode):
                 "&&",
                 "binette",
                 "-b",
-                f"{input_dir}/*.tsv",
+                *linked_tables,
                 "-c",
                 f"{out}/input_contigs.fasta",
             ]
@@ -70,7 +72,7 @@ class BinetteNode(CommandNode):
                 "--min_completeness",
                 str(inputs.get("min_completeness", 40)),
                 "-t",
-                f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+                str(inputs.get("threads", 1)),
                 "-o",
                 f"{output_dir}/",
                 "-w",

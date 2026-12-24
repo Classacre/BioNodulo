@@ -102,8 +102,8 @@ class ABySSPENode(CommandNode):
         cmd.extend([
             "abyss-pe",
             "name=abyss",
-            f"j=${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
-            f"B=$(( ${{GALAXY_MEMORY_MB:-{inputs.get('memory_mb', 2048)}}} * 9 / 10 ))M",
+            f"j={inputs.get('threads', 1)}",
+            f"B={int(inputs.get('memory_mb', 2048)) * 9 // 10}M",
             f"k={inputs.get('k', 41)}",
         ])
         for key, default in cls.PARAM_DEFAULTS.items():

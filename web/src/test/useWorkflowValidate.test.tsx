@@ -78,6 +78,22 @@ describe('useWorkflow validate', () => {
     expect(found()).toEqual(['newer']);
   });
 
+  it('lists an address of a warning, and nothing for an answer without one', async () => {
+    const { result } = renderHook(() => useWorkflow());
+    const reading: Workflow = { ...workflow, nodes: [{ id: 'index', type: 'samtools_faidx', position: [0, 0], params: {} }] };
+    const about = "Node 'index' (samtools_faidx): 'reference' holds an address that begins with https://, which most tools cannot open. Put Input File, or the input step for this kind of file, in front of it and link the two.";
+    const answer = (warnings: string[]) => ({ valid: true, errors: [], warnings, node_errors: {}, graph_errors: [] });
+    const listed = () => getDefaultStore().get(engineIssuesAtom).found.map(({ issue }) => [issue.nodeId, issue.severity]);
+
+    clientMocks.apiPost.mockResolvedValueOnce(answer(['Self-loop on node \'index\'', about]));
+    await act(async () => { await expect(result.current.validate(reading)).resolves.toMatchObject({ valid: true }); });
+    expect(listed()).toEqual([['index', 'warning']]);
+
+    clientMocks.apiPost.mockResolvedValueOnce(answer(['Self-loop on node \'index\'']));
+    await act(async () => { await result.current.validate(reading); });
+    expect(listed()).toEqual([]);
+  });
+
   it('says what is wrong with a required value that holds only asterisks, and asks for one that is not set', async () => {
     const { result } = renderHook(() => useWorkflow());
     const answer = (message: string) => ({

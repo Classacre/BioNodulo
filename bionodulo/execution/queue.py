@@ -44,7 +44,7 @@ from bionodulo.execution.events import (
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.execution.run_store import TERMINAL_STATUSES, RunStore
 from bionodulo.workflow.graph import edge_source, edge_target, reachable, topological_sort
-from bionodulo.workflow.ui_nodes import is_ui_only
+from bionodulo.workflow.ui_nodes import is_ui_only, node_flag
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
@@ -154,7 +154,10 @@ def covering_checkpoint(
     included, must have finished, by the statuses *recorded* for the run that is
     repeated: a step can write its checkpoint and then fail its output check. A
     step without a recorded status counts as finished only when it is the
-    checkpoint's own or one the checkpoint was written after.
+    checkpoint's own or one the checkpoint was written after. A run that was
+    killed recorded nothing, so a step without a status that the stored workflow
+    marks as muted or bypassed counts as recorded that way; what reads a muted
+    step is not guessed at, and keeps such a run from being resumed.
 
     A skipped step is finished when every step it waits for is: what skipped it,
     a mute or a branch not taken, will skip it again. Behind a failure, a cancel
@@ -171,6 +174,13 @@ def covering_checkpoint(
     full = _plan_for_resume(registry, workflow, base)
     if full is None:
         return None
+    marked = {
+        node_id: flag
+        for flag in ("bypassed", "muted")
+        for node_id, node in full.nodes.items()
+        if node_flag(node, flag)
+    }
+    recorded = {**marked, **recorded}
     finished: set[str] = set()
     for node_id in full.order:
         status = recorded.get(node_id)

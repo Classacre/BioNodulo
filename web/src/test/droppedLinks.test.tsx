@@ -53,6 +53,12 @@ const nested = () => make([subgraph('s', [
   node('x'), node('y'), subgraph('t', [node('a'), node('b')], [link('a', 'b'), ...BROKEN]),
 ], [link('x', 'y'), { source: 'x', target: 'y' }])], []);
 
+const flat = (from: string, to: string) => ({ id: `${from}-${to}`, source: from, source_output: 'value', target: to, target_input: 'value' });
+/** Two flat links at the top, one in a subgraph and one in the subgraph inside that. */
+const flatAtEveryLevel = () => make([node('a'), node('b'), subgraph('s', [
+  node('x'), node('y'), subgraph('t', [node('p'), node('q')], [flat('p', 'q')]),
+], [flat('x', 'y')])], [flat('a', 'b'), flat('b', 's')]);
+
 const told = () => getNotificationsSnapshot().map(({ id, tone, title, message, expiresAt }) => ({ id, tone, title, message, expiresAt }));
 const nothingTold = async () => {
   await act(async () => { await new Promise(resolve => { setTimeout(resolve, 20); }); });
@@ -135,6 +141,25 @@ describe('opening a file', () => {
     act(() => { result.current.actions.importWorkflow(nested()); });
     expect(() => checkGraph(result.current.tabs.activeWorkflow, {} as ObjectInfo)).not.toThrow();
     await waitFor(() => expect(told()).toEqual([expect.objectContaining({ title: '4 links of "Mapping" were left out' })]));
+  });
+
+  it('whose links are written flat has them at every level, without a message', async () => {
+    const { result } = editor();
+    act(() => { result.current.actions.importWorkflow(flatAtEveryLevel()); });
+
+    const { nodes, edges } = result.current.tabs.activeWorkflow;
+    const outer = nodes[2].params.workflow as Workflow;
+    expect(edges).toEqual([link('a', 'b'), link('b', 's')]);
+    expect(outer.edges).toEqual([link('x', 'y')]);
+    expect((outer.nodes[2].params.workflow as Workflow).edges).toEqual([link('p', 'q')]);
+    await nothingTold();
+  });
+
+  it('with flat links and broken ones keeps the first and counts the second', async () => {
+    const { result } = editor();
+    act(() => { result.current.actions.importWorkflow(make([node('a'), node('b')], [flat('a', 'b'), ...BROKEN])); });
+    expect(result.current.tabs.activeWorkflow.edges).toEqual([link('a', 'b')]);
+    await waitFor(() => expect(told()).toEqual([expect.objectContaining({ title: '3 links of "Mapping" were left out' })]));
   });
 
   it('whose links are whole says nothing and does not load the message', async () => {
@@ -230,6 +255,23 @@ describe('a cloud workflow whose row holds such links', () => {
     await act(async () => { await result.current.saveCloudWorkflowNow(result.current.activeWorkflow as never); });
     expect(website.saveCloudWorkflow).toHaveBeenCalledOnce();
     expect(ids(website.saveCloudWorkflow.mock.calls[0][0] as Workflow)).toEqual(['a-b']);
+  });
+
+  it('with flat links opens with them, says nothing, and is no unsaved change', async () => {
+    website.getCloudWorkflow.mockImplementation(async (id: string) => ({ ...flatAtEveryLevel(), id }));
+    const { result } = cloudEditor();
+    await waitFor(() => expect(result.current.cloudRestored).toBe(true));
+    expect(result.current.activeWorkflow.edges).toEqual([link('a', 'b'), link('b', 's')]);
+
+    await act(async () => { await result.current.openCloudWorkflow('second'); });
+    expect(result.current.activeWorkflow).toMatchObject({ id: 'second', edges: [link('a', 'b'), link('b', 's')] });
+    await act(async () => { expect(await result.current.loadLatest('second')).toBe(true); });
+    expect(result.current.activeWorkflow.edges).toEqual([link('a', 'b'), link('b', 's')]);
+
+    // The engine reads the stored row the same way: a run has nothing to write first.
+    await act(async () => { await result.current.saveCloudWorkflowNow(result.current.activeWorkflow as never); });
+    expect(website.saveCloudWorkflow).not.toHaveBeenCalled();
+    await nothingTold();
   });
 
   it('is told of when it is opened, handed over or loaded again', async () => {
