@@ -15,23 +15,22 @@ Three demonstrations in one run:
    Workflow Run RO-Crate with ContractCheck records.
 
 Usage:
-    python scripts/execute_contract_chain.py
+    python -m scripts.execute_contract_chain
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT))
+from bionodulo.execution.headless import build_executor
+from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.nodes.semantic_contracts import SemanticContractLibrary
+from bionodulo.workflow.semantic_checks import check_workflow_semantics
 
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-from bionodulo.nodes.semantic_contracts import SemanticContractLibrary  # noqa: E402
-from bionodulo.workflow.semantic_checks import check_workflow_semantics  # noqa: E402
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def counts_fixture() -> Path:
@@ -78,13 +77,11 @@ def executable_workflow() -> dict:
 
 
 async def run_engine(workflow: dict) -> tuple[dict, Path]:
-    from bionodulo.execution.executor import WorkflowExecutor
-
     registry = NodeRegistry.create_isolated()
     registry.load_builtin_nodes()
     run_dir = REPO_ROOT / "reports" / "contract_demo" / "real_run"
-    executor = WorkflowExecutor(
-        workspace_dir=run_dir,
+    executor = build_executor(
+        run_dir,
         cache_dir=run_dir.parent / "cache",
         registry=registry,
         settings=SimpleNamespace(
