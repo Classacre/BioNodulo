@@ -9,13 +9,20 @@ SemanticState and ContractCheck layer.
 from __future__ import annotations
 
 import json
+import time
+from datetime import datetime, timedelta
+from typing import Any
 
+import pytest
+
+from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.provenance.rocrate_export import (
     BIONODULO_TERMS_NAMESPACE,
     build_run_crate,
     write_run_crate,
 )
 from bionodulo.workflow.semantic_checks import check_workflow_semantics
+from tests.support.executor_doubles import StubRegistry, execution_settings
 
 
 WORKFLOW = {
@@ -97,6 +104,46 @@ def test_create_actions_have_resolvable_instruments() -> None:
 
     root = entities["./"]
     assert {"@id": "#run-align"} in root["mentions"]
+
+
+class _Writes:
+    RETURN_NAMES = ("out",)
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {}, "hidden": {}}
+
+    def run(self, context: Any) -> dict[str, Any]:
+        return {"outputs": {"out": "done"}}
+
+
+@pytest.mark.asyncio
+async def test_the_crate_of_a_run_holds_the_times_the_engine_records(tmp_path) -> None:
+    executor = WorkflowExecutor(
+        workspace_dir=tmp_path,
+        cache_dir=tmp_path / "cache",
+        registry=StubRegistry({"writes": _Writes}),
+        settings=execution_settings(env_isolation="off"),
+    )
+    workflow = {"nodes": [{"id": "step", "type": "writes"}], "edges": []}
+
+    before = time.time()
+    assert (await executor.execute("timed", workflow))["status"] == "completed"
+    after = time.time()
+
+    crate = json.loads((tmp_path / "runs" / "timed" / "ro-crate" / "ro-crate-metadata.json").read_text(encoding="utf-8"))
+    action = _entities_by_id(crate)["#run-step"]
+    started, finished = (datetime.fromisoformat(action[key]) for key in ("startTime", "endTime"))
+    assert started.utcoffset() == finished.utcoffset() == timedelta(0)
+    # Microseconds are what the text holds, so allow for its rounding.
+    assert before - 0.001 <= started.timestamp() <= finished.timestamp() <= after + 0.001
+
+
+def test_a_step_recorded_without_times_has_none() -> None:
+    crate = build_run_crate(WORKFLOW, run_summary={"nodes": {"align": {"status": "cached"}}})
+
+    action = _entities_by_id(crate)["#run-align"]
+    assert "startTime" not in action and "endTime" not in action
 
 
 def test_semantic_states_and_contract_checks_are_recorded() -> None:
