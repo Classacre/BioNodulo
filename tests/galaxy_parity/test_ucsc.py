@@ -562,7 +562,7 @@ def test_ucsc_wigtobigwig_renders_history_full_and_indexed_preset_commands(tmp_p
     assert history_command.startswith(
         "mkdir -p /work/ucsc_wigtobigwig && "
         "grep -v '^track' 'signal track.wig' > /work/ucsc_wigtobigwig/trackless && "
-        "wigToBigWig /work/ucsc_wigtobigwig/trackless 'hg17 lengths.len' "
+        "{ wigToBigWig /work/ucsc_wigtobigwig/trackless 'hg17 lengths.len' "
         "/work/ucsc_wigtobigwig/out_file1.bw -blockSize=256 -itemsPerSlot=1024 -clip"
     )
     assert "needLargeMem: trying to allocate 0 bytes|^Error" in history_command
@@ -578,7 +578,7 @@ def test_ucsc_wigtobigwig_renders_history_full_and_indexed_preset_commands(tmp_p
     assert indexed_command.startswith(
         "mkdir -p /work/ucsc_wigtobigwig && "
         "grep -v '^track' signal.bedgraph > /work/ucsc_wigtobigwig/trackless && "
-        "wigToBigWig /work/ucsc_wigtobigwig/trackless /indexes/hg17.len "
+        "{ wigToBigWig /work/ucsc_wigtobigwig/trackless /indexes/hg17.len "
         "/work/ucsc_wigtobigwig/out_file1.bw -clip"
     )
     assert "needLargeMem: trying to allocate 0 bytes|^Error" in indexed_command
