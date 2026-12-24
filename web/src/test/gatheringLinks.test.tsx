@@ -494,4 +494,39 @@ describe('making a subgraph of a report and unpacking it', () => {
     act(() => bench.now.view.unpackSubgraphNode(host.id));
     expect(bench.links()).toBe('c a b');
   });
+
+  // Inside, the run takes the ports first, in their order, then the links there
+  // (test_gathering_inputs.py); unpacked, the report has to get the same list.
+  it.each([
+    ['the ports before the links inside', ['p', 'q'], [], 'x y c d'],
+    ['that also where the links from outside have places of their own', ['p', 'q'], [0, 1], 'x y c d'],
+    ['the order of the ports, not of the links onto them', ['q', 'p'], [], 'y x c d'],
+  ])('unpacked it keeps %s', (_, ports, [first, second], expected) => {
+    const inner = [link('c', 'report', 'tables', 0), link('d', 'report', 'tables', 1), link('a', 'report', 'images', 4)];
+    const bench = open({ nodes: [node('x'), node('y'), hosted(inner, ports)], edges: [link('x', 'sub', 'p', first), link('y', 'sub', 'q', second)] });
+    act(() => bench.now.view.unpackSubgraphNode('sub'));
+    expect(bench.links()).toBe(expected);
+    expect(bench.tab().edges.filter(edge => edge.to.input === 'tables').map(edge => edge.order)).toEqual([0, 1, 2, 3]);
+    // An input no port leads to keeps the places it has.
+    expect(bench.tab().edges.find(edge => edge.to.input === 'images')).toEqual(inner[2]);
+    // A link drawn next still comes last.
+    bench.draw('b');
+    expect(bench.links()).toBe(`${expected} b`);
+  });
+
+  it('a link drawn inside meanwhile stays behind the ones that came from outside', () => {
+    const bench = open();
+    bench.draw('a');
+    bench.draw('b');
+    // Put in another order, the links have the places 2 and 3; the one drawn inside, behind two ports, gets 2.
+    act(() => bench.now.edits.orderLinks(bench.tab().edges.map(edge => edge.id).reverse()));
+    act(() => bench.now.view.convertSelection(['report', 'd']));
+    const host = bench.tab().nodes.find(item => item.type === 'subgraph')!;
+    bench.enter(host.id);
+    bench.draw(`${host.id}.d`, `${host.id}.report`);
+    expect(innerEdges(bench).map(edge => [edge.from.node, edge.order])).toEqual([['d', 2]]);
+    act(() => store.set(resetSubgraphNavAtom));
+    act(() => bench.now.view.unpackSubgraphNode(host.id));
+    expect(bench.links()).toBe('b a d');
+  });
 });
