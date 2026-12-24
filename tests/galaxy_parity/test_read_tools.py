@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.execution.engine.dry_run import planned_output_map
 from bionodulo.execution.engine.inputs import list_input_ports
+from bionodulo.nodes.planned_outputs import outputs_by_name
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -116,7 +116,7 @@ def test_bax2bam_hands_each_file_to_the_port_of_its_read_type(
 ) -> None:
     node_class = _node_class("bax2bam")
 
-    mapped = planned_output_map(node_class, node_class.PLAN_OUTPUTS({"readtype": readtype}, tmp_path))
+    mapped = outputs_by_name(node_class, node_class.PLAN_OUTPUTS({"readtype": readtype}, tmp_path))
 
     assert mapped == {port: str(tmp_path / "bax2bam" / name) for port, name in ports.items()}
 

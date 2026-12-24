@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from bionodulo.execution.engine.dry_run import planned_output_map
+from bionodulo.nodes.planned_outputs import outputs_by_name
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -161,7 +161,7 @@ def test_allegro_hands_each_file_to_its_own_port(
 ) -> None:
     node_class = _node_class("allegro")
 
-    mapped = planned_output_map(node_class, node_class.PLAN_OUTPUTS(inputs, tmp_path))
+    mapped = outputs_by_name(node_class, node_class.PLAN_OUTPUTS(inputs, tmp_path))
 
     assert mapped == {port: str(tmp_path / "allegro" / name) for port, name in ports.items()}
 
