@@ -395,11 +395,26 @@ describe('whether this person may only view the session', () => {
   it('on the app\'s backend, a guest viewer who made a link for a workflow of their own is no viewer there, and still one in the room they joined', () => {
     transport.COLLAB_TRANSPORT = 'local';
     const joined = { workflowId: 'wf', role: 'viewer' };
-    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined, invite: { workflowId: 'own', inviteToken: 'inv' } });
+    store.set(collabSessionAtom, {
+      ...IDLE_COLLAB_SESSION, status: 'active', joined, invite: { workflowId: 'own', inviteToken: 'inv' }, shared: ['own'],
+    });
     expect(answers()).toEqual({ shared: { canWrite: false, viewer: true }, beside: { canWrite: true, viewer: false } });
     // The invitation they came with says nothing of the kind about the room it is for.
-    store.set(collabSessionAtom, { ...IDLE_COLLAB_SESSION, status: 'active', joined, invite: { workflowId: 'wf', inviteToken: 'inv' } });
+    store.set(collabSessionAtom, {
+      ...IDLE_COLLAB_SESSION, status: 'active', joined, invite: { workflowId: 'wf', inviteToken: 'inv' }, shared: [],
+    });
     expect(answers()).toEqual({ shared: { canWrite: false, viewer: true }, beside: { canWrite: true, viewer: true } });
+  });
+
+  it('on the app\'s backend, a guest viewer who made links for two workflows of their own may write in the first of them', () => {
+    transport.COLLAB_TRANSPORT = 'local';
+    // The last link was for another workflow; the one on screen was the first.
+    store.set(collabSessionAtom, {
+      ...IDLE_COLLAB_SESSION, status: 'active', joined: { workflowId: 'wf', role: 'viewer' },
+      invite: { workflowId: 'later', inviteToken: 'inv-later' }, shared: ['own', 'later'],
+    });
+
+    expect(answers()).toEqual({ shared: { canWrite: false, viewer: true }, beside: { canWrite: true, viewer: false } });
   });
 
   it.each([

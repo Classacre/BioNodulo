@@ -39,8 +39,10 @@ const store = getDefaultStore();
 
 type Values = Record<string, unknown>;
 const isRecord = (value: unknown): value is Values => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-/** A value that only names a run parameter; whether that one is a password is asked of the parameter. */
-const isReference = (value: unknown) => typeof value === 'string' && /^\s*\{\{[^{}]*\}\}\s*$/.test(value);
+const REFERENCE = /^\s*\{\{([^{}]*)\}\}\s*$/;
+/** The run parameter a value that is nothing but `{{name}}` points at, or null. */
+const referencedParameter = (value: unknown): string | null =>
+  (typeof value === 'string' ? REFERENCE.exec(value)?.[1].trim() || null : null);
 
 /** What a subgraph node holds beside values: its steps and its own parameters are read one by one, and its ports hold names. */
 const SUBGRAPH_STRUCTURE: ReadonlySet<string> = new Set(['workflow', 'input_ports', 'output_ports']);
@@ -57,6 +59,15 @@ export function passwordPlaces(workflow: Workflow, parameters: Values, objectInf
     places.add(i18n.t('cloudRunQuestion.place', { step, field: paramLabel(name, spec) }));
   };
   const read = ({ nodes, parameters: declared }: Partial<Workflow>, around: readonly string[], given: Values) => {
+    const declaredHere = Array.isArray(declared) ? declared : [];
+    const parameterTitle = around.join(' / ') || i18n.t('parameters.runPromptTitle');
+    /** Whether the parameter `name` of this level has a value, so there is one to send. */
+    const referenceHasAValue = (name: string): boolean => {
+      const parameter = declaredHere.find(entry => entry?.name === name);
+      return [given[name], parameter?.value, parameter?.default].some(
+        value => value !== undefined && value !== null && value !== '',
+      );
+    };
     for (const node of nodes ?? []) {
       const meta = objectInfo[node.type] ?? node.node_info ?? null;
       const titles = [...around, nodeTitleOf(node, meta)];
@@ -69,16 +80,24 @@ export function passwordPlaces(workflow: Workflow, parameters: Values, objectInf
         const own = Object.fromEntries(Object.entries(values).filter(([name]) => !inner || !SUBGRAPH_STRUCTURE.has(name)));
         const masked = (redactSecrets({ type: node.type, params: own }) as { params: Values }).params;
         for (const [name, value] of Object.entries(own)) {
-          if (isReference(value) || JSON.stringify(masked[name]) === JSON.stringify(value)) continue;
-          add(titles.join(' / '), name, meta?.input_types?.required?.[name] ?? meta?.input_types?.optional?.[name]);
+          if (JSON.stringify(masked[name]) === JSON.stringify(value)) continue;
+          const reference = referencedParameter(value);
+          if (reference === null) {
+            add(titles.join(' / '), name, meta?.input_types?.required?.[name] ?? meta?.input_types?.optional?.[name]);
+          } else if (referenceHasAValue(reference)) {
+            // A field the rule hides that holds nothing but {{name}} carries no
+            // password itself: the parameter it names does, whatever its own
+            // name sounds like, and it is sent with the workflow all the same.
+            add(parameterTitle, reference);
+          }
         }
       }
     }
-    for (const parameter of Array.isArray(declared) ? declared : []) {
+    for (const parameter of declaredHere) {
       if (!parameter?.name) continue;
       const held = [given[parameter.name], parameter.value, parameter.default];
       const masked = held.map(value => redactSecrets(value, parameter.name));
-      if (JSON.stringify(masked) !== JSON.stringify(held)) add(around.join(' / ') || i18n.t('parameters.runPromptTitle'), parameter.name);
+      if (JSON.stringify(masked) !== JSON.stringify(held)) add(parameterTitle, parameter.name);
     }
   };
   read(workflow, [], parameters);
