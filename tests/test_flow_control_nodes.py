@@ -6,6 +6,7 @@ import importlib
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -460,6 +461,9 @@ async def test_wait_for_timeout_can_pass_through(monkeypatch: pytest.MonkeyPatch
         sleeps.append(seconds)
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    # The wait is measured with the clock, so the clock moves with the faked sleeps.
+    module = sys.modules[builtin_node_class("wait_for").run.__module__]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: 100.0 + sum(sleeps)))
 
     result = await builtin_node_class("wait_for")().run(
         condition="file_exists",
@@ -3176,3 +3180,61 @@ def test_best_so_far_sequence_join_tolerates_missing_pool(tmp_path):
     )
     best = json.loads(Path(best_path).read_text(encoding="utf-8"))
     assert "best_cds" not in best
+
+
+@pytest.mark.parametrize(
+    ("error", "name"),
+    [
+        ("Command failed (exit 1): samtools: could not open in.bam", "tool_error"),
+        ("Command failed (exit 1): the server connection timed out", "tool_error"),
+        ("Node timed out after 5s", "timeout"),
+        ("HTTP request failed: timed out", "timeout"),
+        ("Input validation failed: input_bam is required", "validation"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_try_catch_catches_the_errors_real_steps_raise(error: str, name: str) -> None:
+    node = builtin_node_class("try_catch")()
+
+    result = await node.run(
+        try_input="sample.bam", catch_errors=name, _phase="try_result", _try_error=error
+    )
+
+    assert result["flow_control"]["phase"] == "catching"
+    assert result["flow_control"]["error_type"] == name
+
+
+@pytest.mark.parametrize(
+    ("error", "name"),
+    [
+        ("Command failed (exit 2): no such file", "command failed (exit 2)"),
+        ("Node timed out after 5s", "runtime"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_try_catch_still_catches_what_a_saved_name_caught(error: str, name: str) -> None:
+    node = builtin_node_class("try_catch")()
+
+    result = await node.run(
+        try_input="sample.bam", catch_errors=name, _phase="try_result", _try_error=error
+    )
+
+    assert result["flow_control"]["phase"] == "catching"
+
+
+@pytest.mark.asyncio
+async def test_wait_for_times_out_with_a_poll_interval_of_zero(tmp_path: Path) -> None:
+    node = builtin_node_class("wait_for")()
+
+    result = await asyncio.wait_for(
+        node.run(
+            condition="file_exists",
+            path=str(tmp_path / "never-written"),
+            poll_interval=0,
+            timeout=0.05,
+            on_timeout="pass_through",
+        ),
+        timeout=20,
+    )
+
+    assert result["outputs"]["triggered"] is False

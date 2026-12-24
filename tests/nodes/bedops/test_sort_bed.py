@@ -54,7 +54,7 @@ def test_bedops_sort_bed_validates_native_argv_and_outputs(tmp_path: Path) -> No
     ("inputs", "message"),
     [
         ({"inputs": []}, "at least one BED input is required"),
-        ({"inputs": ["a.bed"], "memory_mb": 0}, "memory_mb must be a positive integer"),
+        ({"inputs": ["a.bed"], "memory_mb": 0}, "memory_mb 0 is not accepted by sort-bed: use a whole number of at least 500"),
         (
             {"inputs": ["a.bed"], "unique": True, "duplicates": True},
             "unique and duplicates modes are mutually exclusive",

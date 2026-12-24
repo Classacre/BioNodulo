@@ -100,8 +100,8 @@ class BEDOPSSortBedBase(CommandNode):
         if inputs.get("unique") and inputs.get("duplicates"):
             return "unique and duplicates modes are mutually exclusive"
         memory_mb = inputs.get("memory_mb", 1024)
-        if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or memory_mb < 1:
-            return "memory_mb must be a positive integer"
+        if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or memory_mb < 500:
+            return f"memory_mb {memory_mb} is not accepted by sort-bed: use a whole number of at least 500"
         try:
             tmpdir = os.fsdecode(os.fspath(inputs.get("tmpdir") or "."))
         except TypeError:
@@ -119,7 +119,7 @@ class BEDOPSSortBedBase(CommandNode):
             "optional": {
                 "unique": ("BOOLEAN", {"default": False}),
                 "duplicates": ("BOOLEAN", {"default": False}),
-                "memory_mb": ("INT", {"default": 1024, "min": 1}),
+                "memory_mb": ("INT", {"default": 1024, "min": 500}),
                 "tmpdir": ("DIRECTORY", {"default": ".", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
