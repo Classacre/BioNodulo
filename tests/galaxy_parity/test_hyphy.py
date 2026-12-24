@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from bionodulo.nodes.scripts import script_path
 from tests.galaxy_parity._helpers import _galaxy_helper, _hyphy_started, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -3245,3 +3249,53 @@ def test_hyphy_cfel_returns_the_intermediate_fits_it_writes(tmp_path: Path) -> N
 
     assert [path.name for path in planned] == ["cfel_output.json", "cfel_stdout.md", "intermediate_fits.json"]
     assert node_class.RETURN_NAMES[len(planned) - 1] == "intermediate_fits"
+
+
+def _stasis_run(tmp_path: Path, rows: list[list[float]]) -> tuple[subprocess.CompletedProcess[str], Path]:
+    pytest.importorskip("scipy")
+    source = tmp_path / "b_still.json"
+    source.write_text(json.dumps({"MLE": {"content": {"0": rows}}}), encoding="utf-8")
+    output = tmp_path / "clusters.json"
+    ran = subprocess.run(
+        [sys.executable, str(script_path("infer_stasis_clusters.py")), str(source), "--output", str(output)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return ran, output
+
+
+@pytest.mark.parametrize(("codons", "stasis"), [(20, 0), (20, 2), (6, 6)])
+def test_hyphy_infer_stasis_clusters_writes_an_empty_result_when_there_is_nothing_to_cluster(
+    tmp_path: Path, codons: int, stasis: int
+) -> None:
+    rows = [[0.0] * 12 + [100.0 if index < stasis else 1.0] for index in range(codons)]
+
+    ran, output = _stasis_run(tmp_path, rows)
+
+    assert ran.returncode == 0, ran.stderr
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["clusters"] == []
+    assert result["summary"] == {
+        "gene_length": codons,
+        "total_stasis_sites": stasis,
+        "critical_p_value": None,
+        "num_clusters": 0,
+    }
+
+
+def test_hyphy_infer_stasis_clusters_stops_on_a_file_without_b_still_sites(tmp_path: Path) -> None:
+    ran, output = _stasis_run(tmp_path, [])
+
+    assert ran.returncode != 0
+    assert "no site results" in ran.stdout
+    assert not output.exists()
+
+
+def test_hyphy_strike_ambigs_offers_a_field_for_its_helper_script() -> None:
+    info = shared_builtin_registry().object_info()["hyphy_strike_ambigs"]
+
+    kind, options = info["input"]["optional"]["batch_file"]
+    assert kind == "FILE"
+    assert options["default"] == ""
+    assert "strike-ambigs.bf" in options["description"]

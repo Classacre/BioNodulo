@@ -285,7 +285,9 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                     "BOOLEAN",
                     {
                         "default": True,
-                        "description": "Experimental, and off in HyPhy itself: add a rate class that absorbs alignment errors",
+                        "description": (
+                            "Experimental, and off in HyPhy itself: add a rate class that absorbs alignment errors"
+                        ),
                         "advanced": True,
                     },
                 ),
@@ -293,7 +295,9 @@ class HyPhyBUSTEDNode(ToolsIUCCommandContract):
                     "BOOLEAN",
                     {
                         "default": False,
-                        "description": "Save the alternative BUSTED model fit, a NEXUS file with a HyPhy block (not a Newick tree)",
+                        "description": (
+                            "Save the alternative BUSTED model fit, a NEXUS file with a HyPhy block (not a Newick tree)"
+                        ),
                     },
                 ),
                 "mss_enabled": (

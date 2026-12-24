@@ -216,7 +216,13 @@ class HyPhyFADENode(ToolsIUCCommandContract):
                 ),
                 "chains": (
                     "INT",
-                    {"default": 5, "min": 2, "max": 20, "description": "Number of MCMC chains for Metropolis-Hastings (Collapsed-Gibbs runs one)", "advanced": True},
+                    {
+                        "default": 5,
+                        "min": 2,
+                        "max": 20,
+                        "description": "Number of MCMC chains for Metropolis-Hastings (Collapsed-Gibbs runs one)",
+                        "advanced": True,
+                    },
                 ),
                 "chain_length": (
                     "INT",

@@ -5,7 +5,15 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode, SITE_LIST_NOTE, branch_selection_error, hyphy_library, hyphy_start, site_list_argument, site_list_error
+from .absrel import (
+    SITE_LIST_NOTE,
+    HyPhyABSRELNode,
+    branch_selection_error,
+    hyphy_library,
+    hyphy_start,
+    site_list_argument,
+    site_list_error,
+)
 
 class HyPhyFELNode(ToolsIUCCommandContract):
     """Detect pervasive site-level selection with HyPhy FEL."""
@@ -173,7 +181,10 @@ class HyPhyFELNode(ToolsIUCCommandContract):
         if multiple_hits != "None":
             site_multihit = str(inputs.get("site_multihit", "Estimate") or "Estimate")
             if site_multihit == "No":
-                return "HyPhy-FEL has no site_multihit choice 'No'; use 'Global' (the estimate from the global fit) or 'Estimate'"
+                return (
+                    "HyPhy-FEL has no site_multihit choice 'No'; "
+                    "use 'Global' (the estimate from the global fit) or 'Estimate'"
+                )
             if site_multihit not in cls.SITE_MULTIHIT:
                 return f"Unsupported HyPhy-FEL site-multihit mode: {site_multihit}"
         srv = str(inputs.get("srv", "Yes") or "Yes")
@@ -253,7 +264,9 @@ class HyPhyFELNode(ToolsIUCCommandContract):
                     {
                         "default": "Estimate",
                         "options": cls.SITE_MULTIHIT,
-                        "description": "With multiple hits on: Estimate the rates at each site, or Global to use those of the global fit",
+                        "description": (
+                            "With multiple hits on: Estimate the rates at each site, or Global to use those of the global fit"
+                        ),
                         "advanced": True,
                     },
                 ),
@@ -295,14 +308,19 @@ class HyPhyFELNode(ToolsIUCCommandContract):
                     "STRING",
                     {
                         "default": "null",
-                        "description": f"Comma-separated 1-based sites to analyze when restrict_sites is on (no ranges). {SITE_LIST_NOTE}",
+                        "description": (
+                            f"Comma-separated 1-based sites to analyze when restrict_sites is on (no ranges). {SITE_LIST_NOTE}"
+                        ),
                     },
                 ),
                 "save_lf_for_sites": (
                     "STRING",
                     {
                         "default": "null",
-                        "description": f"Comma-separated sites to save likelihood functions for when restrict_sites is on (no ranges). {SITE_LIST_NOTE}",
+                        "description": (
+                            "Comma-separated sites to save likelihood functions for when restrict_sites is on (no ranges). "
+                            f"{SITE_LIST_NOTE}"
+                        ),
                     },
                 ),
                 "precision": (

@@ -5,7 +5,15 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HyPhyABSRELNode, SITE_LIST_NOTE, branch_selection_error, hyphy_library, hyphy_start, site_list_argument, site_list_error
+from .absrel import (
+    SITE_LIST_NOTE,
+    HyPhyABSRELNode,
+    branch_selection_error,
+    hyphy_library,
+    hyphy_start,
+    site_list_argument,
+    site_list_error,
+)
 
 class HyPhyMEMENode(ToolsIUCCommandContract):
     """Detect pervasive or episodic site-level diversifying selection with HyPhy MEME."""
@@ -201,7 +209,10 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
         if multiple_hits != "None":
             site_multihit = str(inputs.get("site_multihit", "Estimate") or "Estimate")
             if site_multihit == "No":
-                return "HyPhy-MEME has no site_multihit choice 'No'; use 'Global' (the estimate from the global fit) or 'Estimate'"
+                return (
+                    "HyPhy-MEME has no site_multihit choice 'No'; "
+                    "use 'Global' (the estimate from the global fit) or 'Estimate'"
+                )
             if site_multihit not in cls.SITE_MULTIHIT:
                 return f"Unsupported HyPhy-MEME site-multihit mode: {site_multihit}"
         precision = str(inputs.get("precision", "standard") or "standard")
@@ -290,7 +301,9 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
                     {
                         "default": "Estimate",
                         "options": cls.SITE_MULTIHIT,
-                        "description": "With multiple hits on: Estimate the rates at each site, or Global to use those of the global fit",
+                        "description": (
+                            "With multiple hits on: Estimate the rates at each site, or Global to use those of the global fit"
+                        ),
                         "advanced": True,
                     },
                 ),
@@ -324,14 +337,19 @@ class HyPhyMEMENode(ToolsIUCCommandContract):
                     "STRING",
                     {
                         "default": "null",
-                        "description": f"Comma-separated 1-based sites to analyze when restrict_sites is on (no ranges). {SITE_LIST_NOTE}",
+                        "description": (
+                            f"Comma-separated 1-based sites to analyze when restrict_sites is on (no ranges). {SITE_LIST_NOTE}"
+                        ),
                     },
                 ),
                 "save_lf_for_sites": (
                     "STRING",
                     {
                         "default": "null",
-                        "description": f"Comma-separated sites to save likelihood functions for when restrict_sites is on (no ranges). {SITE_LIST_NOTE}",
+                        "description": (
+                            "Comma-separated sites to save likelihood functions for when restrict_sites is on (no ranges). "
+                            f"{SITE_LIST_NOTE}"
+                        ),
                     },
                 ),
                 "full_model": (
