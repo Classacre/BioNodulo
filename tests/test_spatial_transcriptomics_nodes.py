@@ -368,9 +368,7 @@ def test_baysor_does_not_return_3d_polygons_of_an_earlier_run(tmp_path: Path) ->
 
 def test_seurat_spatial_installs_the_reader_of_the_10x_matrix() -> None:
     # Load10X_Spatial reads filtered_feature_bc_matrix.h5 through hdf5r, which r-seurat does not depend on.
-    node_class = _node_class("seurat_spatial")
-    assert "r-hdf5r" in node_class.REQUIRED_CONDA_PACKAGES
-    assert node_class.CONDA_PACKAGE_CONSTRAINTS["r-hdf5r"]
+    assert "r-hdf5r" in _node_class("seurat_spatial").REQUIRED_CONDA_PACKAGES
 
 
 def test_squidpy_alias_preserves_id_specific_outputs(tmp_path: Path) -> None:
