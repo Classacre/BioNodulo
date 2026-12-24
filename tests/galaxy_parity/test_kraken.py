@@ -34,7 +34,7 @@ def test_kraken_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
     assert info["input"]["required"]["input_type"][1]["options"] == ["single", "paired", "paired_collection"]
     assert info["input"]["required"]["db"][0] == "DIRECTORY"
     assert info["input"]["required"]["input_sequences"][0] == "FASTQ"
-    assert info["input"]["optional"]["input_format"][1]["options"] == ["fastq", "fasta"]
+    assert info["input"]["optional"]["input_format"][1]["options"] == ["auto", "fastq", "fasta"]
     assert info["input"]["optional"]["split_reads"][1]["default"] is False
     assert info["input"]["optional"]["only_classified_output"][1]["default"] is False
     assert info["input"]["optional"]["quick"][1]["default"] == "no"
@@ -84,15 +84,15 @@ def test_kraken_renders_paired_quick_split_command_and_outputs(tmp_path: Path) -
     ) == (
         "kraken --threads 8 --db '/db/kraken legacy' --quick --min-hits 3 --fastq-input "
         "'sample R1.fastq' 'sample R2.fastq' --paired --check-names "
-        "--classified-out /work/kraken/classified_reads.fastq "
-        "--unclassified-out /work/kraken/unclassified_reads.fastq "
+        "--classified-out /work/kraken/classified_reads.fasta "
+        "--unclassified-out /work/kraken/unclassified_reads.fasta "
         "> /work/kraken/classification.kraken"
     )
 
     assert node_class.PLAN_OUTPUTS({"split_reads": True, "input_format": "fastq"}, tmp_path) == [
         tmp_path / "kraken" / "classification.kraken",
-        tmp_path / "kraken" / "classified_reads.fastq",
-        tmp_path / "kraken" / "unclassified_reads.fastq",
+        tmp_path / "kraken" / "classified_reads.fasta",
+        tmp_path / "kraken" / "unclassified_reads.fasta",
     ]
 
 
