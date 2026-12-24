@@ -113,7 +113,7 @@
   "cooler": {"chrom_sizes": "@"},
   "crispresso2": {"amplicon_seq": "ACGTACGTACGTACGTACGT"},
   "csvtk_sample": {"proportion": 0.5},
-  "customize_metaphlan_database": {"new_marker_sequences": "@", "marker_name": "m1", "marker_length": 100, "genome_lengths": [1000], "kingdom_names": ["made up"], "kingdom_ids": [1], "phylum_names": ["made up"], "phylum_ids": [1], "class_names": ["made up"], "class_ids": [1], "order_names": ["made up"], "order_ids": [1], "family_names": ["made up"], "family_ids": [1], "genus_names": ["made up"], "genus_ids": [1], "species_names": ["made up"], "species_ids": [1], "strain_names": ["made up"], "customizemetadata_script": "@customizemetadata.py", "genbank_accessions": ["GCA_000001"]},
+  "customize_metaphlan_database": {"new_marker_sequences": "@", "marker_name": "m1", "marker_length": 100, "genome_lengths": [1000], "kingdom_names": ["made up"], "kingdom_ids": [1], "phylum_names": ["made up"], "phylum_ids": [1], "class_names": ["made up"], "class_ids": [1], "order_names": ["made up"], "order_ids": [1], "family_names": ["made up"], "family_ids": [1], "genus_names": ["made up"], "genus_ids": [1], "species_names": ["made up"], "species_ids": [1], "strain_names": ["made up"], "customizemetadata_script": "@customizemetadata.py"},
   "delly": {"bam_index": "@bam.bam.bai"},
   "delly_call": {"bam_index": "@bam.bam.bai"},
   "dorado_demux": {"kit_name": "SQK-NBD114-24"},
@@ -226,7 +226,7 @@
    }
   },
   "no argument without a value": {
-   "at_most": 63,
+   "at_most": 64,
    "nodes": {
     "Add_a_column1 --non-computable-default": "a real value of this option",
     "amrfinderplus --gff": "starts without an input this setting needs",
@@ -266,6 +266,7 @@
     "bigscape --anchorfile": "passes an optional text on when it is empty",
     "charts -c": "passes an optional text on when it is empty",
     "charts -s": "passes an optional text on when it is empty",
+    "customize_metaphlan_database --gca": "a place argument of its own script",
     "freyja_aggregate_plot argument": "starts without an input this setting needs",
     "freyja_boot -sf": "starts without an input this setting needs",
     "freyja_demix -sf": "starts without an input this setting needs",
