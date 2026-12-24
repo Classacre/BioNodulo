@@ -1,4 +1,4 @@
-"""``seqkit bam``: monitoring and online histograms of BAM record features.
+"""``seqkit bam``: monitoring and online histograms of BAM record features; the result is what seqk.
 
 Generated from the tool's own --help output in the pinned seqkit v2.13.0 image.
 Help page SHA-256: cb7ad6e862216244635e3e88057c4e00bcd12c63fd0527bbf6b90b99cd59e5b8
@@ -19,17 +19,17 @@ from .adapter import SeqkitBase
 
 
 class SeqkitBamNode(ExtraFiles, SeqkitBase):
-    """monitoring and online histograms of BAM record features"""
+    """monitoring and online histograms of BAM record features; the result is what seqkit prints, BAM with pass or tool, or a folder of BAM files with bundle"""
 
     NODE_ID = 'seqkit_bam'
     DISPLAY_NAME = 'seqkit bam'
     SUBCOMMAND = 'bam'
-    DESCRIPTION = 'monitoring and online histograms of BAM record features'
+    DESCRIPTION = 'monitoring and online histograms of BAM record features; the result is what seqkit prints, BAM with pass or tool, or a folder of BAM files with bundle'
     SEARCH_ALIASES = ['seqkit', 'bam']
     RETURN_TYPES = ("FILE", "FILE", "FILE")
     RETURN_NAMES = ("output", "count", "img")
     OUTPUT_FILENAMES = ('seqkit_bam.out', 'seqkit_bam.count', 'seqkit_bam.img')
-    CACHE_VERSION = '2.13.0-files'
+    CACHE_VERSION = '2.13.0-results'
     EXTRA_FILES = ('count', 'img')
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
@@ -64,8 +64,8 @@ class SeqkitBamNode(ExtraFiles, SeqkitBase):
                 "prim_only": ('BOOLEAN', {'description': 'filter out non-primary alignment records', 'default': False}),
                 "print_freq": ('INT', {'description': 'print/report after this many records (-1 for print after EOF)', 'default': -1}),
                 "quiet_mode": ('BOOLEAN', {'description': 'supress all plotting to stderr', 'default': False}),
-                "range_max": ('FLOAT', {'description': 'discard record with field (-f) value greater than this flag', 'default': 0.0}),
-                "range_min": ('FLOAT', {'description': 'discard record with field (-f) value less than this flag', 'default': 0.0}),
+                "range_max": ('FLOAT', {'description': 'discard record with field (-f) value greater than this flag. 0, the shown default, sets no limit.', 'default': 0.0}),
+                "range_min": ('FLOAT', {'description': 'discard record with field (-f) value less than this flag. 0, the shown default, sets no limit.', 'default': 0.0}),
                 "reset": ('BOOLEAN', {'description': 'reset histogram after every report', 'default': False}),
                 "silent_mode": ('BOOLEAN', {'description': 'supress TSV output to stderr', 'default': False}),
                 "stat": ('BOOLEAN', {'description': 'print BAM satistics of the input files', 'default': False}),
@@ -119,5 +119,27 @@ class SeqkitBamNode(ExtraFiles, SeqkitBase):
         if inputs.get('img'):
             command.extend(['--img', str(output_dir / str(inputs['img']))])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        path = command[-1]
+        tool = "".join(character for character in str(inputs.get("tool") or "") if character not in " \t\n\"'")
+        if any(inputs.get(name) for name in ("idx_stat", "stat", "idx_count")):
+            stream = "stderr"
+        elif tool:
+            # With Sink the toolbox writes no BAM, and help only lists the tools: both report on stderr.
+            stream = "stderr" if tool == "help" or "sink:true" in tool.lower() else "stdout"
+        elif inputs.get("bundle"):
+            stream = "-o"
+        elif inputs.get("list_fields"):
+            stream = "stdout"
+        else:
+            stream = "-o" if inputs.get("pass") else "stderr"
+        if stream == "stdout":
+            command[-2:] = [">", path]
+        elif stream == "stderr":
+            # tee keeps the text in the step's log, so that a failure still says why.
+            from shlex import quote
+
+            command[-2:] = ["2>", f">(tee {quote(path)} >&2)"]
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    SHELL = True
