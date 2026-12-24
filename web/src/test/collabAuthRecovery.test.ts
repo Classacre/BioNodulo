@@ -7,8 +7,7 @@ function recorder() {
   return {
     calls,
     deps: {
-      clearToken: () => calls.push('clear'),
-      setAuthUser: () => calls.push('null'),
+      dropSignIn: () => calls.push('drop'),
       requestCollabAuth: () => calls.push('reprompt'),
     },
   };
@@ -32,11 +31,11 @@ it('keeps the identity when the host refuses to create a link', () => {
   expect(collabErrorMessage(refused)).toBe('Only the owner can create share links');
 });
 
-it('clears token and reprompts on auth rejection', () => {
+it('drops the refused sign-in and reprompts on auth rejection', () => {
   const { calls, deps } = recorder();
   const handled = recoverAndReprompt(new ApiError('x', 401, 'Unauthorized', null), { ...deps, action: { type: 'create' } });
   expect(handled).toBe(true);
-  expect(calls).toEqual(['clear', 'null', 'reprompt']);
+  expect(calls).toEqual(['drop', 'reprompt']);
 });
 
 it('asks a guest to sign in again when the join rejects its token', () => {
@@ -46,7 +45,7 @@ it('asks a guest to sign in again when the join rejects its token', () => {
     action: { type: 'join', target: joinTarget },
   });
   expect(handled).toBe(true);
-  expect(calls).toEqual(['clear', 'null', 'reprompt']);
+  expect(calls).toEqual(['drop', 'reprompt']);
 });
 
 it('keeps the identity when the host refuses the join', () => {

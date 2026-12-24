@@ -6,7 +6,7 @@
 import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { closeEvents, connectEvents } from '../api/events';
-import { getToken } from '../auth/authStorage';
+import { collabToken } from '../api/remoteBase';
 import { refreshHostStatus } from '../features/issues/issuesStore';
 import { isDesktop } from '../desktop/host';
 import { useRunQueueBootstrap } from '../features/runs/useRunQueueBootstrap';
@@ -97,7 +97,7 @@ export function useBootSequence({
   useEffect(() => {
     if (!hostFeaturesEnabled) return;
     connectEvents(() => {
-      const token = getToken();
+      const token = collabToken(null);
       return appWebSocketUrl('/ws', token ? `?token=${encodeURIComponent(token)}` : '');
     });
     return closeEvents;

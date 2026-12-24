@@ -230,6 +230,17 @@ describe('BottomConsole i18n', () => {
     expect(screen.queryByText('HTML')).not.toBeInTheDocument();
   });
 
+  it('names an output by its file, also from a Windows path', async () => {
+    const { derivePreviews } = await import('../components/layout/console/ConsolePreviewGrid');
+    const windowsRun = runRecord({
+      run_id: 'win', status: 'completed',
+      previews: { plot: String.raw`C:\runs\win\plot\plot.png`, report: String.raw`C:\runs\win\report\report.html` },
+    });
+    const previews = derivePreviews([windowsRun], ((key: string) => key) as never);
+    expect(previews.images.map(image => image.filename)).toEqual(['plot.png']);
+    expect(previews.html.map(item => item.filename)).toEqual(['report.html']);
+  });
+
   it('renders missing log run and node labels from the active locale', async () => {
     const { default: BottomConsole } = await import('../components/layout/BottomConsole');
     const { setLanguage } = await import('../i18n');

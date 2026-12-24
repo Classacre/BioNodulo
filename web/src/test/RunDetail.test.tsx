@@ -132,6 +132,49 @@ describe('RunDetail', () => {
     expect(apiMocks.apiGet).toHaveBeenCalledWith('/api/runs/run-7');
   });
 
+  describe('of a run of which only the summary is listed', () => {
+    const summary: RunRecord = { ...failedRun, execution_plan: [], node_statuses: [] };
+    const record = {
+      ...storedRun, execution_plan: ['trim', 'align', 'sort', 'report'],
+      previews: { trim: 'D:/work/runs/run-7/trim/report.html' }, artifacts: { trim: 'D:/work/runs/run-7/trim/report.html' },
+    };
+    const titles = () => [...document.querySelectorAll('.run-detail-node-title')].map(title => title.textContent);
+    const chips = () => [...document.querySelectorAll('.run-detail-chip')].map(chip => chip.textContent);
+
+    it('shows the steps in the order of the stored plan, the outputs and the folder', async () => {
+      apiMocks.apiGet.mockResolvedValue(record);
+      await renderDetail(summary);
+      expect(titles()).toEqual(['Fastp', 'Align reads', 'Samtools Sort', 'report']);
+      expect(screen.getByRole('img', { name: 'Not run' })).toBeInTheDocument();
+      expect(chips()).toEqual(['report.html']);
+      expect(screen.getByTitle('D:/work/runs/run-7')).toBeInTheDocument();
+      expect(apiMocks.apiGet).toHaveBeenCalledOnce();
+    });
+
+    it('says that it is loading, then only the error when the record cannot be read', async () => {
+      let fail: (reason: Error) => void = () => {};
+      apiMocks.apiGet.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+      await renderDetail(summary);
+      expect(screen.getByText('Loading this run…')).toBeInTheDocument();
+      await act(async () => { fail(new Error('offline')); });
+      expect(screen.getByRole('alert')).toHaveTextContent('Could not load the details of this run.');
+      expect(screen.queryByText('Loading this run…')).not.toBeInTheDocument();
+      expect(screen.queryByText('This run has no node plan.')).not.toBeInTheDocument();
+    });
+
+    it('says that a run has no plan once its record has none either', async () => {
+      apiMocks.apiGet.mockResolvedValue({});
+      await renderDetail(summary);
+      expect(screen.getByText('This run has no node plan.')).toBeInTheDocument();
+    });
+
+    it('does not add stored outputs to those a run has of its own', async () => {
+      apiMocks.apiGet.mockResolvedValue(record);
+      await renderDetail({ ...failedRun, artifacts: { align: 'D:/work/runs/run-7/align/out.bam' } });
+      expect(chips()).toEqual(['out.bam']);
+    });
+  });
+
   it('disables Show node with a hint when the open workflow is another one', async () => {
     getDefaultStore().set(canvasRunScopeAtom, { workflow: workflow('wf-other', ['align']), editorMode: false, cloudSources: new Map() });
     await renderDetail(failedRun);
