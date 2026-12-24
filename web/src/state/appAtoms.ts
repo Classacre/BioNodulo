@@ -40,6 +40,16 @@ export interface CloudConfig {
 /** null = not yet fetched. Populated once on boot by useCloudConfig. */
 export const cloudConfigAtom = atom<CloudConfig | null>(null);
 
+/**
+ * Whether there is a website to ask for this person: the hosted editor (and an
+ * MCP host) always has one; the desktop app once the configuration has named
+ * it and a cloud account is signed in. A guest is nobody to the website.
+ */
+export const cloudAccountReadyAtom = atom(get => {
+  const config = get(cloudConfigAtom);
+  return Boolean(config && (config.editorMode || (config.accountUrl && get(authUserAtom)?.kind === 'account')));
+});
+
 /** The signed-in team's plan and credit balance from the website's billing API. */
 export interface CloudAccount {
   plan: string | null;
@@ -52,6 +62,12 @@ export interface CloudAccount {
  * cannot supply this: the hosted editor and the desktop app have no plan there.
  */
 export const cloudAccountAtom = atom<CloudAccount | null>(null);
+
+/** Whether the poller's last request for the credits failed. */
+export const cloudCreditsFailedAtom = atom(false);
+
+/** Counts the presses of Try again: each asks the website for the account and its credits at once. */
+export const cloudAskAgainAtom = atom(0);
 
 // Selected cloud compute spec for the next run (set in the Compute panel).
 // Persisted to localStorage so it survives reloads. Defaults to a small custom

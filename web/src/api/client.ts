@@ -11,7 +11,7 @@
 // no auto-toast. Add those in domain hooks if/when they actually become
 // needed.
 
-import { getToken, refreshToken } from '../auth/authStorage';
+import { accountToken, getToken, refreshToken } from '../auth/authStorage';
 import { appPath } from '../utils/appBase';
 import { collabToken, getCollabHost, type CollabHost } from '../api/remoteBase';
 import { getMcpRuntime } from '../mcp/runtime';
@@ -27,7 +27,8 @@ export interface ApiRequestInit extends Omit<RequestInit, 'body' | 'headers'> {
   anonymous?: boolean;
   /**
    * Send the token of the cloud account, also while the app's own backend has
-   * issued one of its own: the backend passes it on to the website.
+   * issued one of its own: the backend passes it on to the website. Nothing
+   * is sent for a guest, whose token the website did not issue.
    */
   account?: boolean;
   /**
@@ -80,7 +81,8 @@ function buildHeaders(init: ApiRequestInit, host: CollabHost | null): Headers {
     headers.set('Content-Type', 'application/json');
   }
   if (!init.anonymous) {
-    const token = init.account ? getToken() : collabToken(host);
+    // The hosted editor's page holds its token without a stored user.
+    const token = !init.account ? collabToken(host) : EDITOR_API_BASE ? getToken() : accountToken();
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
     }
@@ -136,11 +138,15 @@ function buildUrl(path: string, host: CollabHost | null): string {
  * Strictly once, and never for an explicitly anonymous call: a genuine 401
  * must still surface rather than loop. A 401 means the request was not
  * admitted, so resending a POST cannot duplicate it.
+ *
+ * `renew` gets the new token, or null when there is none to try.
  */
-export async function sendWithAuthRetry(send: () => Promise<Response>, anonymous = false): Promise<Response> {
+export async function sendWithAuthRetry(
+  send: () => Promise<Response>, anonymous = false, renew: () => Promise<string | null> = refreshToken,
+): Promise<Response> {
   const response = await send();
   if (response.status !== 401 || anonymous) return response;
-  const refreshed = await refreshToken();
+  const refreshed = await renew();
   return refreshed ? send() : response;
 }
 

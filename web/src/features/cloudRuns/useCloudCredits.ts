@@ -4,40 +4,47 @@
 // (cross-origin bearer).
 
 import { useEffect } from 'react';
-import { useSetAtom } from 'jotai';
+import { useStore } from 'jotai';
 import { getCloudCredits } from '../../api/website';
-import { cloudAccountAtom } from '../../state/appAtoms';
+import { cloudAccountAtom, cloudAskAgainAtom, cloudCreditsFailedAtom } from '../../state/appAtoms';
 import {
   CLOUD_CREDITS_POLL_HIDDEN_MS,
   CLOUD_CREDITS_POLL_VISIBLE_MS,
   startVisibilityAwarePolling,
 } from '../../utils/pollingPolicy';
 
-export function useCloudCredits({ eligible, teamId }: {
+export function useCloudCredits({ eligible, teamId, accountId = null }: {
   /** There is a cloud account to ask. */
   eligible: boolean;
   /** The open team; another team starts over. */
   teamId: string | null;
+  /** The desktop app's account, whose team is not known here; another account starts over. */
+  accountId?: string | null;
 }): void {
-  const setCloudAccount = useSetAtom(cloudAccountAtom);
+  const store = useStore();
   useEffect(() => {
     if (!eligible) return;
     let cancelled = false;
     const refresh = async () => {
       const credits = await getCloudCredits();
-      if (!cancelled && credits) {
-        setCloudAccount({
+      if (cancelled) return;
+      store.set(cloudCreditsFailedAtom, !credits);
+      if (credits) {
+        store.set(cloudAccountAtom, {
           plan: credits.plan || null,
           credits: { remaining: credits.remaining, total: credits.monthlyCredits },
         });
       }
     };
     const stopPolling = startVisibilityAwarePolling(refresh, CLOUD_CREDITS_POLL_VISIBLE_MS, CLOUD_CREDITS_POLL_HIDDEN_MS);
+    const stopAsking = store.sub(cloudAskAgainAtom, () => { void refresh(); });
     return () => {
       cancelled = true;
       stopPolling();
+      stopAsking();
       // Another team or a sign-out must not keep showing this team's plan.
-      setCloudAccount(null);
+      store.set(cloudAccountAtom, null);
+      store.set(cloudCreditsFailedAtom, false);
     };
-  }, [eligible, teamId, setCloudAccount]);
+  }, [eligible, teamId, accountId, store]);
 }

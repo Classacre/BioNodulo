@@ -15,6 +15,7 @@ export default addSurfaceStrings({
     cloudEmpty: 'No cloud files yet.',
     cloudListError: 'Could not list cloud files.',
     cloudListCut: 'Your team has more files than this list shows ({{count}} shown). Files are listed by storage key, so a file you are looking for may be missing here; it can still be used where it is already in a workflow.',
+    uploadBlocked: 'This window could not send the file. Put it into the workspace folder, then right-click it under Local and choose Send to cloud.',
     listError: 'Could not list workspace files.',
     rootLabel: 'Workspace Root',
     openSettings: 'Open settings',

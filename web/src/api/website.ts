@@ -26,6 +26,8 @@ import type {
   WorkflowWrite,
 } from '@bionodulo/contract';
 import type { Workflow } from '../types';
+import { cloudAccount, pauseAccountRenewal, renewAccountToken } from '../auth/authStorage';
+import i18n from '../i18n';
 import { framesFromLegacyGroups } from '../features/workflow/legacyGroups';
 import { parseCloudRunContext } from '../utils/cloudRunStatus';
 import { getMcpRuntime } from '../mcp/runtime';
@@ -102,22 +104,53 @@ export async function call<T>(path: string, init: RequestInit = {}): Promise<T> 
   return body.data as T;
 }
 
-/** A request to the website, sent the way api/session.ts decides; the answer as it came. */
+/**
+ * A request to the website, sent the way api/session.ts decides; the answer as
+ * it came. In the desktop app only a cloud account asks: for anybody else the
+ * answer is the website's 401, given here without a request.
+ */
 export async function websiteRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const session = getCloudSession();
   const host = session.kind === 'none' ? getMcpRuntime() : undefined;
   if (host) return host.request('website', path, init);
-  const send = async () => fetch(`${websiteApiBase()}${path}`, {
+  const bearer = session.kind === 'bearer';
+  let credential = await session.authHeader();
+  const send = () => fetch(`${websiteApiBase()}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...await session.authHeader(),
+      ...credential,
       ...(init.headers as Record<string, string> | undefined),
     },
-    credentials: session.kind === 'cookie' ? 'include' : 'omit',
+    credentials: bearer ? 'omit' : 'include',
+    // A redirect would carry the token on to wherever it leads.
+    ...(bearer ? { redirect: 'error' as const } : {}),
   });
-  // A bearer token is short-lived and can lapse between refreshes.
-  return session.kind === 'bearer' ? sendWithAuthRetry(send) : send();
+  if (!bearer) return send();
+
+  if (!credential.Authorization) {
+    // The token's own time is over, or nobody is signed in.
+    if (await renewAccountToken() === 'unreachable') throw new TypeError(i18n.t('errors.network'));
+    credential = await session.authHeader();
+    if (!credential.Authorization) {
+      return new Response(JSON.stringify({ success: false, error: i18n.t('console.actions.cloudSignInRequired') }), { status: 401 });
+    }
+  }
+  const account = cloudAccount()?.id;
+  let resent = false;
+  const response = await sendWithAuthRetry(send, false, async () => {
+    const refused = credential.Authorization;
+    let next = await session.authHeader();
+    // Another request, or another window, may have renewed it since.
+    if (next.Authorization === refused && await renewAccountToken(true) === 'renewed') next = await session.authHeader();
+    // Nothing newer to try, or somebody else is signed in by now: not theirs to send.
+    if (!next.Authorization || next.Authorization === refused || cloudAccount()?.id !== account) return null;
+    credential = next;
+    resent = true;
+    return next.Authorization;
+  });
+  if (resent && response.status === 401) pauseAccountRenewal();
+  return response;
 }
 
 /** Raw bytes from the authenticated, bounded, checksum-verifying preview proxy. */

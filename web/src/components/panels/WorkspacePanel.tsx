@@ -9,13 +9,17 @@ import ContextMenu, { type MenuItem } from '../ui/ContextMenu';
 import { apiGet, apiGetText, ApiError } from '../../api/client';
 import { logError } from '../../state/logging';
 import { useSetting } from '../../settings/store';
-import { authUserAtom, cloudConfigAtom } from '../../state/appAtoms';
+import { authUserAtom, cloudAccountReadyAtom, cloudConfigAtom } from '../../state/appAtoms';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
 import type { CloudFile } from '@bionodulo/contract';
 import { listCloudFiles } from '../../api/cloudFileList';
-import { finishUpload, startCloudDownload, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud } from '../../api/cloudFiles';
+import {
+  finishUpload, startCloudDownload, StorageUnreachableError, uploadBrowserFileToCloud, uploadWorkspaceFileToCloud,
+} from '../../api/cloudFiles';
+import { cloudTrouble } from '../../features/cloudRuns/accountNotices';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
+import '../../i18n/locales/en-surfaces/accountNotices';
 import '../../i18n/locales/en-surfaces/workspace';
 
 interface FileEntry {
@@ -29,6 +33,10 @@ interface WorkspacePanelProps {
   onOpenSettings?: () => void;
   onImportWorkflow?: (wf: any) => void;
 }
+
+const TROUBLE_TEXT = {
+  noAnswer: 'accountNotices.noAnswer', refused: 'accountNotices.refused', noTeam: 'accountNotices.noTeam',
+} as const;
 
 const runtimeIdentities = new WeakMap<object, number>();
 let nextRuntimeIdentity = 0;
@@ -44,7 +52,10 @@ export default function WorkspacePanel(props: WorkspacePanelProps) {
   const invite = useAtomValue(cloudInviteSessionAtom);
   const runtime = getMcpRuntime();
   const nonMemberInvite = Boolean(invite && !invite.member);
-  const cloudAllowed = !nonMemberInvite && Boolean(runtime || authUser || (config?.user?.id && config?.team?.id));
+  const accountReady = useAtomValue(cloudAccountReadyAtom);
+  // In the desktop app only a cloud account has files there, a name for sharing has none.
+  const cloudAllowed = !nonMemberInvite && Boolean(runtime
+    || (config?.editorMode ? authUser || (config.user?.id && config.team?.id) : accountReady));
   const owner = JSON.stringify([authUser?.id, config?.user?.id, config?.team?.id, runtime?.teamId,
     runtimeIdentity(runtime), nonMemberInvite, config?.editorMode]);
   // A new owner gets a fresh component before paint. Old async closures retain
@@ -70,11 +81,11 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const lastSelectedRef = useRef<string | null>(null);
 
   // Cloud tab: only offered when signed into a BioNodulo account.
-  const authUser = useAtomValue(authUserAtom);
   const cloudConfig = useAtomValue(cloudConfigAtom);
+  const accountReady = useAtomValue(cloudAccountReadyAtom);
   const runtime = getMcpRuntime();
   const cloudOnly = Boolean(runtime || cloudConfig?.editorMode);
-  const cloudAvailable = cloudOnly || Boolean(authUser) || Boolean(cloudConfig?.user);
+  const cloudAvailable = cloudOnly || accountReady;
   const [tab, setTab] = useState<'local' | 'cloud'>(() => cloudOnly ? 'cloud' : 'local');
   const [cloudFiles, setCloudFiles] = useState<CloudFile[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
@@ -106,11 +117,11 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       logError('workspace.cloud.list', err);
       setCloudError(runtime
         ? 'Could not list cloud files. Reconnect the MCP host and retry.'
-        : t('workspace.cloudListError'));
+        : cloudOnly ? t('workspace.cloudListError') : t(TROUBLE_TEXT[cloudTrouble(err)]));
       setCloudFiles([]);
     }
     if (alive.current && generation === listGeneration.current) setCloudLoading(false);
-  }, [t, runtime, cloudAllowed]);
+  }, [t, runtime, cloudOnly, cloudAllowed]);
 
   useEffect(() => {
     if (tab === 'cloud' && cloudAvailable) loadCloudFiles();
@@ -135,14 +146,16 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     } catch (err) {
       if (!alive.current) return;
       logError('workspace.cloud.upload', err);
-      setCloudError(err instanceof Error ? err.message : 'Could not upload the selected file.');
+      setCloudError(!cloudOnly && err instanceof StorageUnreachableError ? t('workspace.uploadBlocked')
+        : !cloudOnly && err instanceof TypeError ? t('accountNotices.noAnswer')
+          : err instanceof Error ? err.message : 'Could not upload the selected file.');
     } finally {
       if (alive.current) {
         setUploading(false);
         if (uploadInputRef.current) uploadInputRef.current.value = '';
       }
     }
-  }, [loadCloudFiles, cloudAllowed]);
+  }, [t, loadCloudFiles, cloudOnly, cloudAllowed]);
 
   const downloadCloudFile = useCallback(async (file: CloudFile) => {
     if (!alive.current || !cloudAllowed) return;
@@ -377,14 +390,16 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                     className="workspace-file-row"
                     onContextMenu={(e) => openCloudMenu(e, f)}
                     onDoubleClick={() => { if (f.verificationPending) void verifyPendingUpload(f); else void downloadCloudFile(f); }}
-                    draggable={isUsableCloudUpload(f)}
+                    // On this computer a step could not read the file: the row names a key of the
+                    // cloud's storage, and Run on Cloud is not offered in the desktop app yet.
+                    draggable={cloudOnly && isUsableCloudUpload(f)}
                     onDragStart={e => {
-                      if (!alive.current || !cloudAllowed || !isUsableCloudUpload(f)) return;
+                      if (!alive.current || !cloudAllowed || !cloudOnly || !isUsableCloudUpload(f)) return;
                       e.dataTransfer.setData('application/bionodulo-workspace-file', f.key);
                       e.dataTransfer.setData('text/plain', f.key);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    title={f.verificationPending ? 'Upload needs verification; double-click to retry' : f.key.startsWith('uploads/') ? 'Drag onto the canvas to use as an input file; double-click to download' : t('workspace.download')}
+                    title={f.verificationPending ? 'Upload needs verification; double-click to retry' : cloudOnly && f.key.startsWith('uploads/') ? 'Drag onto the canvas to use as an input file; double-click to download' : t('workspace.download')}
                   >
                     <span className="workspace-file-icon">☁️</span>
                     <span className="workspace-file-name">{f.name}</span>
