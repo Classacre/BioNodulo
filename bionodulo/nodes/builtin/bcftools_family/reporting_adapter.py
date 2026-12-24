@@ -185,6 +185,7 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
     STDOUT_OUTPUT_INDEX = 0
     DOCUMENTATION_URL = "https://www.htslib.org/doc/bcftools.html#consensus"
     UPSTREAM_SOURCE = "consensus.c"
+    CACHE_VERSION = "1.24-iupac-optin"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -200,7 +201,15 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
                 "samples": ("STRING", {"default": ""}),
                 "samples_file": ("FILE", {"default": ""}),
                 "haplotype": ("STRING", {"default": ""}),
-                "iupac_codes": ("BOOLEAN", {"default": True}),
+                "iupac_codes": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Write ambiguity codes (-I); cannot be combined with haplotype unless it is I, 1pIu or 2pIu"
+                        ),
+                    },
+                ),
                 "masks": ("FILE", {"default": [], "multiple": True}),
                 "mask_with": (
                     "STRING_LIST",
@@ -237,6 +246,17 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
         validation = validate_data_index(inputs)
         if validation is not True:
             return validation
+        haplotype = str(inputs.get("haplotype") or "")
+        if (
+            inputs.get("iupac_codes")
+            and haplotype
+            and haplotype.lower() != "i"
+            and not haplotype.lower().endswith("piu")
+        ):
+            return (
+                f"iupac_codes cannot be combined with haplotype '{haplotype}': bcftools would write ambiguity codes "
+                "and ignore the haplotype, so turn iupac_codes off"
+            )
         masks = as_list(inputs.get("masks"))
         replacements = _mask_replacements(inputs.get("mask_with"))
         if replacements and not masks:
@@ -265,7 +285,7 @@ class BCFtoolsConsensusNode(CoreBCFtoolsCommandNode):
         if validation is not True:
             raise ValueError(str(validation))
         command = ["bcftools", "consensus", "--fasta-ref", str(inputs["reference"])]
-        if inputs.get("iupac_codes", True):
+        if inputs.get("iupac_codes"):
             command.append("-I")
         add_value(command, "--include", inputs.get("include"))
         add_value(command, "--exclude", inputs.get("exclude"))
@@ -453,7 +473,16 @@ class BCFtoolsGTcheckNode(CoreBCFtoolsCommandNode):
                         "description": "Apply the staged sample file to the query or genotype VCF",
                     },
                 ),
-                "use": ("STRING", {"default": "", "description": "Ordered GT,PL tag preference"}),
+                "use": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "description": (
+                            "Tag for the query file, then for the genotype file, for example PL,GT; "
+                            "a single tag is used for both"
+                        ),
+                    },
+                ),
                 "include": COMMON_FILTER_INPUTS["include"],
                 "exclude": COMMON_FILTER_INPUTS["exclude"],
                 "regions": COMMON_FILTER_INPUTS["regions"],
