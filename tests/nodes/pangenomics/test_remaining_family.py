@@ -422,9 +422,9 @@ def test_panacus_contract_contains_only_033_histgrowth_options() -> None:
         "panacus", "histgrowth", "pan.gfa", "--count", "bp", "--coverage", "1,2", "--quorum",
         "0.1,0.9", "--groupby-sample", "--hist", "-t", "6", ">", "/tmp/stats/rarefaction.tsv",
     ]
-    without_hist = PangenomeStatsNode.render_command(
+    without_hist = posix(PangenomeStatsNode.render_command(
         {"graph": "pan.gfa", "shell_threshold": 0.0, "output": "/tmp/stats"}
-    )
+    ))
     assert without_hist[without_hist.index(">") + 1] == "/tmp/stats/histgrowth.tsv"
     assert without_hist[-4:] == ["--shell-threshold", "0.0", "--growth-table", "/tmp/stats/rarefaction.tsv"]
     assert "--gff" not in command

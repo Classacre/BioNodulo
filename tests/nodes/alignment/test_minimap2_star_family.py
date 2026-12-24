@@ -188,7 +188,8 @@ def test_star_align_renders_paired_compressed_reads_and_actual_bam_name(tmp_path
         "12",
     ])
     assert STARAlignNode.PLAN_OUTPUTS(inputs, tmp_path) == [
-        tmp_path / "star_align" / "Aligned.sortedByCoord.out.bam"
+        tmp_path / "star_align" / "Aligned.sortedByCoord.out.bam",
+        tmp_path / "star_align" / "Chimeric.out.junction",
     ]
 
 
