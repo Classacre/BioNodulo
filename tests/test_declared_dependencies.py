@@ -39,6 +39,7 @@ APPLICATION_ENTRY_POINTS = (ROOT / "server.py", ROOT / "main.py")
 WORKER_START_MODULES = (
     "bionodulo.contract.progress",
     "bionodulo.contract.run_events",
+    "bionodulo.core.credentials",
     "bionodulo.environments.pixi",
     "bionodulo.environments.plan",
     "bionodulo.environments.provision",
