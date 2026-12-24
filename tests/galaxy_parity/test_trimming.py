@@ -485,9 +485,10 @@ def test_flash_renders_individual_reads_command_and_outputs(tmp_path: Path) -> N
         "-p",
         "33",
         "-z",
-        "--output-prefix",
-        "/work/flash/out",
-        "--output-suffix=",
+        "-d",
+        "/work/flash",
+        "-o",
+        "out",
         ">",
         "/work/flash/flash.log",
     ]
@@ -539,9 +540,10 @@ def test_flash_renders_collection_reads_command_and_validates_inputs(tmp_path: P
         "collection_R2.fastq",
         "-p",
         "64",
-        "--output-prefix",
-        "/work/flash/out",
-        "--output-suffix=",
+        "-d",
+        "/work/flash",
+        "-o",
+        "out",
     ]
     assert node_class.PLAN_OUTPUTS({"allow_outies": False, "generate_histogram": False, "save_log": False}, tmp_path) == [
         tmp_path / "flash" / "out.extendedFrags.fastq",
