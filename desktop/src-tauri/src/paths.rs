@@ -94,9 +94,7 @@ pub fn venv_was_built_by(venv: &Path, bundled: &Path) -> bool {
     let Ok(bundled) = bundled.canonicalize() else {
         return recorded.iter().all(|p| p.exists());
     };
-    recorded
-        .iter()
-        .all(|p| matches!(p.canonicalize(), Ok(p) if same_path(&p, &bundled)))
+    recorded.iter().all(|p| matches!(p.canonicalize(), Ok(p) if same_path(&p, &bundled)))
 }
 
 /// Compare two already-canonical paths.
@@ -108,9 +106,7 @@ pub fn venv_was_built_by(venv: &Path, bundled: &Path) -> bool {
 /// because the filesystem is.
 fn same_path(a: &Path, b: &Path) -> bool {
     if cfg!(target_os = "windows") {
-        a.as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+        a.as_os_str().to_string_lossy().eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
     } else {
         a == b
     }
@@ -129,20 +125,17 @@ pub fn recorded_interpreters(venv: &Path) -> Vec<PathBuf> {
     };
 
     let value_of = |key: &str| -> Option<String> {
-        cfg.lines().find_map(|line| {
-            // Split on the FIRST `=` only: a Windows path contains no `=`, but
-            // "C:\Program Files\..." must survive intact.
-            let (k, v) = line.split_once('=')?;
-            (k.trim() == key).then(|| v.trim().to_string())
-        })
-        .filter(|v| !v.is_empty())
+        cfg.lines()
+            .find_map(|line| {
+                // Split on the FIRST `=` only: a Windows path contains no `=`, but
+                // "C:\Program Files\..." must survive intact.
+                let (k, v) = line.split_once('=')?;
+                (k.trim() == key).then(|| v.trim().to_string())
+            })
+            .filter(|v| !v.is_empty())
     };
 
-    let exe_name = if cfg!(target_os = "windows") {
-        "python.exe"
-    } else {
-        "python"
-    };
+    let exe_name = if cfg!(target_os = "windows") { "python.exe" } else { "python" };
 
     let mut found: Vec<PathBuf> = Vec::new();
     for key in ["base-executable", "executable"] {
@@ -164,9 +157,7 @@ fn is_dev() -> bool {
 /// Dev assets tree (desktop/assets), used when running unbundled.
 fn dev_assets_root() -> PathBuf {
     // CARGO_MANIFEST_DIR = desktop/src-tauri; assets live one level up.
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("assets")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("assets")
 }
 
 pub fn resources_root(app: &AppHandle) -> PathBuf {
@@ -198,16 +189,9 @@ pub fn embedded_python_dir(app: &AppHandle) -> PathBuf {
 }
 
 pub fn uv_exe(app: &AppHandle) -> PathBuf {
-    let dir = if is_dev() {
-        dev_assets_root().join("uv").join(os_key())
-    } else {
-        resources_root(app).join("uv")
-    };
-    dir.join(if cfg!(target_os = "windows") {
-        "uv.exe"
-    } else {
-        "uv"
-    })
+    let dir =
+        if is_dev() { dev_assets_root().join("uv").join(os_key()) } else { resources_root(app).join("uv") };
+    dir.join(if cfg!(target_os = "windows") { "uv.exe" } else { "uv" })
 }
 
 fn cloudflared_bin_name() -> &'static str {
@@ -320,10 +304,7 @@ mod tests {
             let venv = tmp("base-exec");
             write_cfg(&venv, "home = C:\\py\nbase-executable = C:\\py\\python.exe\n");
 
-            assert_eq!(
-                recorded_base_interpreter(&venv),
-                Some(PathBuf::from("C:\\py\\python.exe"))
-            );
+            assert_eq!(recorded_base_interpreter(&venv), Some(PathBuf::from("C:\\py\\python.exe")));
         }
 
         #[test]
@@ -342,20 +323,14 @@ mod tests {
             let venv = tmp("spacing");
             write_cfg(&venv, "base-executable=/opt/py/bin/python\n");
 
-            assert_eq!(
-                recorded_base_interpreter(&venv),
-                Some(PathBuf::from("/opt/py/bin/python"))
-            );
+            assert_eq!(recorded_base_interpreter(&venv), Some(PathBuf::from("/opt/py/bin/python")));
         }
 
         #[test]
         fn keeps_a_path_containing_spaces_intact() {
             // "Program Files" — split on the first `=` only.
             let venv = tmp("spaces");
-            write_cfg(
-                &venv,
-                "base-executable = C:\\Program Files\\BioNodulo\\python.exe\n",
-            );
+            write_cfg(&venv, "base-executable = C:\\Program Files\\BioNodulo\\python.exe\n");
 
             assert_eq!(
                 recorded_base_interpreter(&venv),
@@ -374,10 +349,7 @@ mod tests {
         fn collects_every_key_that_can_name_an_interpreter() {
             // Because they can disagree, and uv reads whichever it likes.
             let venv = tmp("all-keys");
-            write_cfg(
-                &venv,
-                "home = /a\nbase-executable = /b/python\nexecutable = /c/python\n",
-            );
+            write_cfg(&venv, "home = /a\nbase-executable = /b/python\nexecutable = /c/python\n");
 
             let found = recorded_interpreters(&venv);
             assert_eq!(found.len(), 3, "{found:?}");
@@ -422,10 +394,7 @@ mod tests {
             let bundled = interpreter(&dir, "python-bundled");
             let venv = dir.join("venv");
             std::fs::create_dir_all(&venv).unwrap();
-            write_cfg(
-                &venv,
-                &format!("base-executable = {}\n", bundled.to_string_lossy()),
-            );
+            write_cfg(&venv, &format!("base-executable = {}\n", bundled.to_string_lossy()));
 
             assert!(venv_was_built_by(&venv, &bundled));
         }
@@ -439,10 +408,7 @@ mod tests {
             let other = interpreter(&dir, "python-elsewhere");
             let venv = dir.join("venv");
             std::fs::create_dir_all(&venv).unwrap();
-            write_cfg(
-                &venv,
-                &format!("base-executable = {}\n", other.to_string_lossy()),
-            );
+            write_cfg(&venv, &format!("base-executable = {}\n", other.to_string_lossy()));
 
             assert!(!venv_was_built_by(&venv, &bundled));
         }
@@ -507,10 +473,7 @@ mod tests {
 
             let dead = dir.join("venv-dead");
             std::fs::create_dir_all(&dead).unwrap();
-            write_cfg(
-                &dead,
-                &format!("base-executable = {}\n", absent.to_string_lossy()),
-            );
+            write_cfg(&dead, &format!("base-executable = {}\n", absent.to_string_lossy()));
 
             let missing_bundle = dir.join("no-such-python");
             assert!(venv_was_built_by(&ok, &missing_bundle));

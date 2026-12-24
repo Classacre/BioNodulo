@@ -78,8 +78,7 @@ pub fn local_execution_was_on(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
     text.match_indices(KEY).any(|(at, _)| {
         let rest = text[at + KEY.len()..].trim_start();
-        rest.strip_prefix(':')
-            .is_some_and(|value| value.trim_start().starts_with("true"))
+        rest.strip_prefix(':').is_some_and(|value| value.trim_start().starts_with("true"))
     })
 }
 
@@ -123,10 +122,7 @@ pub fn quarantine_if_corrupt(path: &Path, timestamp: u64) -> Option<PathBuf> {
 }
 
 fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 pub fn get(app: &AppHandle, key: &str) -> Value {
@@ -181,10 +177,7 @@ mod tests {
 
         let moved = quarantine_if_corrupt(&file, 1_700_000_000).expect("moved");
 
-        assert_eq!(
-            moved.file_name().unwrap().to_string_lossy(),
-            format!("{STORE_FILE}.corrupt-1700000000")
-        );
+        assert_eq!(moved.file_name().unwrap().to_string_lossy(), format!("{STORE_FILE}.corrupt-1700000000"));
         assert!(!file.exists(), "the store must start from defaults");
         assert_eq!(std::fs::read(&moved).unwrap(), b"{\"firstRun\": fal");
     }

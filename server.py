@@ -95,7 +95,10 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         run_queue: RunQueue | None = getattr(app.state, "run_queue", None)
         if run_queue is not None:
-            await run_queue.shutdown()
+            try:
+                await run_queue.shutdown()
+            except Exception:
+                logger.exception("Error shutting down the run queue")
 
         cloud_transfers = getattr(app.state, "cloud_transfers", None)
         if cloud_transfers is not None:
@@ -116,11 +119,14 @@ async def _app_lifespan(app: FastAPI) -> AsyncIterator[None]:
             tunnel_output.cancel()
         tunnel_process = getattr(app.state, "collab_tunnel_process", None)
         if tunnel_process is not None and tunnel_process.returncode is None:
-            tunnel_process.terminate()
             try:
-                await asyncio.wait_for(tunnel_process.wait(), timeout=3)
-            except Exception:
-                tunnel_process.kill()
+                tunnel_process.terminate()
+                try:
+                    await asyncio.wait_for(tunnel_process.wait(), timeout=3)
+                except Exception:
+                    tunnel_process.kill()
+            except Exception as exc:
+                logger.warning("Error stopping the collaboration tunnel: %s", exc)
 
         if not app.state.cloud_settings.editor_mode:
             from bionodulo.collab.yjs_native_handler import stop_room_cache_cleanup

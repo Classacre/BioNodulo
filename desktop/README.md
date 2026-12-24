@@ -92,7 +92,7 @@ apply to the window `main` only:
 | `get_desktop_info` | none | `{ version, backendUrl, platform, localExecution, address }`: `platform` is `windows`, `macos` or `linux`; `localExecution` says whether workflows can run on this computer (always true outside Windows, and on Windows once local execution is set up); `address` is `{ port, home_port }` or `null`, and the two differ on a temporary address |
 | `check_for_update` | none | `{ available, version?, notes?, currentVersion }`; a failed check answers `available: false` |
 | `request_update_install` | none | `false` when the person said "Not now"; rejects with a text when there is no update or it could not be downloaded or installed; otherwise the app restarts |
-| `get_local_execution_status` | none | `{ supported, requiresWsl, enabled, state, message, userFixable, registered }`: `state` is `ready`, `wsl-missing`, `reboot-required`, `distro-missing`, `wsl-v1` or `engine-missing`; `registered` says whether the `BioNodulo` distribution is on this PC, whatever state it is in |
+| `get_local_execution_status` | none | `{ supported, requiresWsl, enabled, state, message, userFixable, registered }`: `state` is `ready`, `wsl-missing`, `wsl-not-answering`, `reboot-required`, `distro-missing`, `wsl-v1` or `engine-missing`; `registered` says whether the `BioNodulo` distribution is known to be on this PC, whatever state it is in. While `enabled` is `false` nothing is run in the distribution, so `ready` then says that it is registered as WSL 2 and not that its engine is there (see "Readiness") |
 | `take_pending_deep_link` | none | the waiting `bionodulo://open?...` link as a string, or `null`; each link is handed out once |
 | `open_external` | `{ url }` | `true`, or `false` for anything but `http`, `https`, `mailto` and `bionodulo` addresses |
 | `open_in_window` | `{ url, title }` | nothing; rejects unless the address (relative ones included) is on the backend's origin |
@@ -146,15 +146,18 @@ The stages are `check_env`, `update_components` (only when the packages have to
 be brought up to date, see "One environment, kept in step with the app"),
 `start_process` and `health_wait`.
 A failed start is classified (missing module, port in use, missing Python, WSL
-unavailable, timeout, exited, setup failed) into a headline, a detail and,
+unavailable, WSL not answering, timeout, exited, setup failed) into a headline, a detail and,
 where one helps, a fix: "Repair environment" reinstalls the packages of the
 runtime the backend runs in (the venv inside the WSL2 distribution when local
 execution is on, the native venv otherwise) and is also what a failed update
 of the components offers; "Run setup again" returns to the wizard, which also
 installs the engine into a distribution that is already there; "Open local
 execution setup" is offered when local execution is on but WSL or the
-distribution is not ready (see "Local execution setup"). Retry always
-goes through the loading page. A notice that did not stop the start (settings
+distribution is not ready (see "Local execution setup"). The fix is the main
+button and Retry stands beside it, except when WSL did not answer (kind
+`wsl_not_answering`, "WSL did not answer"), as just after the PC woke up: that
+passes by itself most of the time, so Retry is the main button there. Retry
+always goes through the loading page. A notice that did not stop the start (settings
 that could not be read) is shown on the error page, or once in a message box
 when the start succeeds. Every backend line is appended to `backend.log`
 (rotated at 5 MB, three files kept) in the platform log directory
@@ -164,9 +167,18 @@ own `shell.log`; "Open logs" opens that folder.
 Both logs, the loading page, the setup progress lines and "Copy diagnostics"
 mask credentials before they keep or show a line (`log_mask.rs`): the values
 of `token`, `access_token`, `refresh_token`, `id_token`, `code`, `password`,
-`sig` and `signature` query parameters, `Bearer` values, the user info of a
-URL (`https://user:password@host`), the password of curl's `-u` / `--user`,
-and values written after a password, secret, token or API key word. The
+`sig` and `signature` query parameters, `Bearer` values, the value of an
+`Authorization` header behind its scheme (with `Digest` and
+`AWS4-HMAC-SHA256` the whole list of parameters), the values of `Cookie` and
+the first one of `Set-Cookie`, the user info of a URL
+(`https://user:password@host`), the password of curl's `-u` / `--user` and on
+the `-p` of `mysql` and its tools, `sshpass` and `docker login`, and values
+written after a password, secret, token or API key word, also in escaped
+quotes. The mask reads one line at a time and knows single forms, not a
+command's grammar. Not covered: a password on a line of its own below its name
+(a YAML block), one on a flag of any other program (`unzip -P x`,
+`redis-cli -a x`), one of those programs called by its path
+(`/usr/bin/mysql -px`), and a URL password that holds a `/`. The
 backend also masks the query
 values of its own request lines (`bionodulo/api/log_masking.py`), because
 uvicorn logs the editor's event socket as `/ws?token=<access token>`. Log files
@@ -241,6 +253,8 @@ does this once for every installation. A failure is the error page with
 Python gets a writable bytecode cache (`PYTHONPYCACHEPREFIX`: `pycache/` in the
 app data directory, `/opt/bionodulo/pycache` in the distribution), because the
 sources are in the install directory, which a standard user cannot write to.
+Only the backend itself uses it: the tools it starts do not inherit the
+variable.
 
 ### Setup events
 
@@ -301,7 +315,19 @@ Readiness (`get_local_execution_status`, and every start with local execution
 on) reads `wsl --status`, our own row of `wsl --list --verbose` (the WSL
 version of the `BioNodulo` distribution, not WSL's default version), and
 whether `/opt/bionodulo/venv/bin/python` exists. A distribution without its
-venv is `engine-missing`, not `ready`. The installer's "restart pending" flag
+venv is `engine-missing`, not `ready`. The last of the three runs a command in
+the distribution, which starts the WSL virtual machine (seconds of waiting and
+about a gigabyte of memory). The status therefore leaves it out while local
+execution is off, and `ready` then means only that the distribution is
+registered as WSL 2; a start, a repair and setup always look inside, so "Turn
+on" still installs an engine that is missing.
+
+A WSL that has worked on this installation (or is set up: local execution is
+on) and now fails `wsl --status` or takes longer than 20 s is
+`wsl-not-answering`, and so is one whose list does not come or ends in an error
+code of the WSL service. Its message says to wait and try again, and setup
+neither downloads nor imports anything in that state. Where WSL never answered,
+the same silence is `wsl-missing`. The installer's "restart pending" flag
 counts only until `wsl --status` has succeeded once on this installation (kept
 as `wslHasAnswered` in the settings): the flag stays in the registry until the
 app is uninstalled. A start that finds local execution on but not ready shows

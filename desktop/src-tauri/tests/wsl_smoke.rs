@@ -31,11 +31,7 @@ const STAMP: &str = "5a0c0ffee5a0c0ffee5a0c0ffee5a0c0ffee5a0c0ffee5a0c0ffee5a0c0
 
 /// Repository root: this crate is at desktop/src-tauri.
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .expect("repository root")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().expect("repository root")
 }
 
 fn scratch() -> PathBuf {
@@ -74,19 +70,18 @@ async fn set_up() -> Vec<SetupPhase> {
         }
         SetupEvent::Log(line) => eprintln!("[smoke]   {line}"),
     };
-    wsl::runtime::provision(&scratch(), &mut report)
-        .await
-        .expect("provision the distribution");
-    wsl::runtime::install_backend(&repo_root(), STAMP, &mut report)
-        .await
-        .expect("install the engine");
+    wsl::runtime::provision(&scratch(), &mut report).await.expect("provision the distribution");
+    wsl::runtime::install_backend(&repo_root(), STAMP, &mut report).await.expect("install the engine");
     phases
 }
 
 async fn assert_wsl_is_usable() {
-    let state = wsl::runtime::readiness(false).await.state;
+    let state = wsl::runtime::readiness(false, true).await.state;
     assert!(
-        !matches!(state, WslReadiness::NotInstalled | WslReadiness::RebootRequired),
+        !matches!(
+            state,
+            WslReadiness::NotInstalled | WslReadiness::NotAnswering | WslReadiness::RebootRequired
+        ),
         "WSL2 is not usable on this machine: {}",
         state.message()
     );
@@ -95,7 +90,12 @@ async fn assert_wsl_is_usable() {
 /// Launch the backend through the same argument builder the app uses, bound
 /// to `bind_host` inside the distribution, wait until one of `urls` answers,
 /// and stop it the way the app does. Returns the address that answered.
-async fn launch_and_reach(bind_host: &str, port: u16, vm_ip: Option<&str>, urls: &[String]) -> Option<String> {
+async fn launch_and_reach(
+    bind_host: &str,
+    port: u16,
+    vm_ip: Option<&str>,
+    urls: &[String],
+) -> Option<String> {
     let root = repo_root();
     let workdir = wsl::to_wsl_path(&root).expect("translate the repository path");
     let script = wsl::to_wsl_path(&root.join("main.py")).expect("translate the entry script");
@@ -130,10 +130,7 @@ async fn launch_and_reach(bind_host: &str, port: u16, vm_ip: Option<&str>, urls:
         .spawn()
         .expect("spawn the backend");
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-        .expect("http client");
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().expect("http client");
 
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut reached = None;
@@ -222,12 +219,9 @@ async fn setting_up_again_keeps_the_distribution_and_fails_nothing() {
     );
     let (_, kept) = in_distribution(&format!("cat {}/.smoke-kept", wsl::linux_workspace())).await;
     assert_eq!(kept, "kept", "the workspace did not survive a second setup");
-    assert!(
-        !wsl::import_archive(&scratch()).exists(),
-        "the archive was kept next to the disk image"
-    );
+    assert!(!wsl::import_archive(&scratch()).exists(), "the archive was kept next to the disk image");
 
-    let readiness = wsl::runtime::readiness(true).await;
+    let readiness = wsl::runtime::readiness(true, true).await;
     assert_eq!(readiness.state, WslReadiness::Ready);
     assert_eq!(readiness.stamp.as_deref(), Some(STAMP));
 }
@@ -240,14 +234,14 @@ async fn a_removed_venv_is_reported_and_setup_brings_it_back() {
 
     let (removed, _) = in_distribution(&format!("rm -rf {}", wsl::venv_path())).await;
     assert!(removed, "could not remove the venv");
-    let readiness = wsl::runtime::readiness(true).await;
+    let readiness = wsl::runtime::readiness(true, true).await;
     assert_eq!(readiness.state, WslReadiness::EngineMissing);
     assert_eq!(readiness.stamp, None);
 
     let phases = set_up().await;
     assert!(phases.contains(&SetupPhase::System), "the venv was not created again: {phases:?}");
     assert!(!phases.contains(&SetupPhase::Import), "{phases:?}");
-    assert_eq!(wsl::runtime::readiness(true).await.state, WslReadiness::Ready);
+    assert_eq!(wsl::runtime::readiness(true, true).await.state, WslReadiness::Ready);
 }
 
 #[tokio::test]
@@ -265,8 +259,5 @@ async fn the_workspace_is_writable_and_lives_on_ext4() {
     let (ok, fstype) = in_distribution(&script).await;
 
     assert!(ok, "probe failed: {fstype}");
-    assert!(
-        fstype.contains("ext4"),
-        "workspace is on {fstype:?}, expected ext4"
-    );
+    assert!(fstype.contains("ext4"), "workspace is on {fstype:?}, expected ext4");
 }

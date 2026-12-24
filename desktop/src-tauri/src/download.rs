@@ -66,7 +66,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 async fn hash_file_in_background(path: PathBuf) -> Result<(Sha256, u64), String> {
     tokio::task::spawn_blocking(move || {
         let mut hasher = Sha256::new();
-        let length = hash_into(&path, &mut hasher).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let length =
+            hash_into(&path, &mut hasher).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         Ok((hasher, length))
     })
     .await
@@ -111,10 +112,7 @@ pub async fn fetch_verified(
             }
         }
     }
-    Err(format!(
-        "The download of {} failed after {ATTEMPTS} attempts: {last_error}",
-        source.what
-    ))
+    Err(format!("The download of {} failed after {ATTEMPTS} attempts: {last_error}", source.what))
 }
 
 /// One request: continue `partial` when the server allows it, start over when
@@ -170,8 +168,7 @@ async fn attempt_once(
             .map_err(|_| "the connection stalled".to_string())?
             .map_err(|e| e.to_string())?;
         let Some(chunk) = chunk else { break };
-        file.write_all(&chunk)
-            .map_err(|e| format!("cannot write {}: {e}", partial.display()))?;
+        file.write_all(&chunk).map_err(|e| format!("cannot write {}: {e}", partial.display()))?;
         hasher.update(&chunk);
         have += chunk.len() as u64;
         on_progress(have, total);
@@ -188,10 +185,7 @@ async fn attempt_once(
     if got != source.sha256 {
         // Nothing of a file that failed its check is worth continuing from.
         let _ = std::fs::remove_file(partial);
-        return Err(format!(
-            "checksum mismatch: expected sha256 {}, got {got}",
-            source.sha256
-        ));
+        return Err(format!("checksum mismatch: expected sha256 {}, got {got}", source.sha256));
     }
     Ok(())
 }
@@ -404,7 +398,8 @@ mod tests {
         let dir = scratch("whole-partial");
         let dest = dir.join("rootfs.tar.gz");
         std::fs::write(partial_path(&dest), BODY).unwrap();
-        let (url, seen) = serve(|_, _| Reply { status: "416 Range Not Satisfiable", declared: 0, body: Vec::new() });
+        let (url, seen) =
+            serve(|_, _| Reply { status: "416 Range Not Satisfiable", declared: 0, body: Vec::new() });
 
         let (result, _) = fetch(&url, &sha256_hex(BODY), &dest).await;
 
@@ -417,7 +412,8 @@ mod tests {
     async fn a_server_error_is_reported_after_the_last_attempt() {
         let dir = scratch("error");
         let dest = dir.join("rootfs.tar.gz");
-        let (url, seen) = serve(|_, _| Reply { status: "503 Service Unavailable", declared: 0, body: Vec::new() });
+        let (url, seen) =
+            serve(|_, _| Reply { status: "503 Service Unavailable", declared: 0, body: Vec::new() });
 
         let (result, _) = fetch(&url, &sha256_hex(BODY), &dest).await;
 

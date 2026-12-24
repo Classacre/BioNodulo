@@ -90,14 +90,10 @@ def test_cloud_upload_blocked_in_editor_mode_and_relays_in_full_mode(
         local_path: Path,
         _url: str,
         _content_type: str,
-        *,
-        remove_after: bool = False,
     ) -> None:
         completed.append(local_path)
         transfer["loaded"] = local_path.stat().st_size
         transfer["status"] = "done"
-        if remove_after:
-            local_path.unlink(missing_ok=True)
 
     monkeypatch.setattr(cloud_transfer, "_sync_s3_put", fake_put)
 

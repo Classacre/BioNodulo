@@ -26,8 +26,8 @@ pub mod wsl;
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 use once_cell::sync::Lazy;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use tauri::{Manager, RunEvent};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
@@ -221,11 +221,8 @@ fn show_notices(app: &tauri::AppHandle, notices: Vec<String>) {
     if notices.is_empty() {
         return;
     }
-    let mut dialog = app
-        .dialog()
-        .message(notices.join("\n\n"))
-        .title("BioNodulo")
-        .kind(MessageDialogKind::Warning);
+    let mut dialog =
+        app.dialog().message(notices.join("\n\n")).title("BioNodulo").kind(MessageDialogKind::Warning);
     if let Some(window) = app.get_webview_window(main_window::LABEL) {
         dialog = dialog.parent(&window);
     }
@@ -276,9 +273,8 @@ pub fn show_local_page(app: &tauri::AppHandle, page: &str) {
 /// editor, which the backend serves, it would name a page of the backend, so
 /// the bundled page's full address is used there.
 fn local_page_target(page: &str, current: Option<&tauri::Url>) -> String {
-    let on_bundled_page = current.map_or(true, |url| {
-        url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
-    });
+    let on_bundled_page =
+        current.map_or(true, |url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"));
     if on_bundled_page {
         page.to_string()
     } else {
@@ -287,11 +283,7 @@ fn local_page_target(page: &str, current: Option<&tauri::Url>) -> String {
 }
 
 /// Where Tauri serves the bundled pages (no development server is configured).
-const BUNDLED_PAGES_ORIGIN: &str = if cfg!(windows) {
-    "http://tauri.localhost"
-} else {
-    "tauri://localhost"
-};
+const BUNDLED_PAGES_ORIGIN: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
 
 /// Navigate the main window on the main thread (Tauri window ops want it there).
 fn navigate_main(app: &tauri::AppHandle, url: &str) {
@@ -359,9 +351,7 @@ pub fn open_in_browser(app: &tauri::AppHandle, url: &tauri::Url) {
 fn urlencoding_min(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
             other => format!("%{other:02X}"),
         })
         .collect()
@@ -387,10 +377,16 @@ const WSL_HAS_ANSWERED: &str = "wslHasAnswered";
 /// Remembers the first time WSL answers. The installer's "restart pending"
 /// flag stays in the registry until the app is uninstalled, so only an
 /// installation where WSL never worked may read a failure as a pending
-/// restart.
-pub async fn local_execution_readiness(app: &tauri::AppHandle) -> wsl::runtime::Readiness {
+/// restart. Local execution is recorded as on only after a setup that finished,
+/// so WSL also worked where it is on: an installation from before the answer
+/// was remembered is one of those.
+///
+/// `look_inside` also looks for the engine, which starts the WSL virtual
+/// machine; see [`wsl::runtime::readiness`].
+pub async fn local_execution_readiness(app: &tauri::AppHandle, look_inside: bool) -> wsl::runtime::Readiness {
     let answered_before = matches!(settings::get(app, WSL_HAS_ANSWERED), serde_json::Value::Bool(true));
-    let readiness = wsl::runtime::readiness(answered_before).await;
+    let worked_before = answered_before || wsl_mode_enabled(app);
+    let readiness = wsl::runtime::readiness(worked_before, look_inside).await;
     if readiness.wsl_answers && !answered_before {
         settings::set_internal(app, WSL_HAS_ANSWERED, serde_json::Value::Bool(true));
     }
@@ -432,11 +428,7 @@ mod tests {
             serde_json::json!([]),
             "the main window is built in main_window.rs, where no scheme is chosen"
         );
-        let expected = if cfg!(windows) {
-            "http://tauri.localhost"
-        } else {
-            "tauri://localhost"
-        };
+        let expected = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
         assert_eq!(BUNDLED_PAGES_ORIGIN, expected);
     }
 
