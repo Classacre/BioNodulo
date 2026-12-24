@@ -93,7 +93,7 @@ class BeagleNode(CommandNode):
                 f"ap={cls._bool_text(inputs.get('ap'), False)}",
                 f"gp={cls._bool_text(inputs.get('gp'), False)}",
                 f"out={out}/out",
-                f"nthreads=${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+                f"nthreads={inputs.get('threads', 1)}",
             ]
         )
         if str(inputs.get("out_format", "vcf")) == "vcf_bgzip":

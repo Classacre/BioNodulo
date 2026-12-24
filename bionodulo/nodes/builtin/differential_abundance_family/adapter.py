@@ -388,8 +388,11 @@ class ANCOMBCNode(CommandNode):
             str(inputs.get("zero_cut", 0.1)),
             "--lib_cut",
             str(inputs.get("lib_cut", 0)),
-            "--group",
-            str(inputs.get("group", "")),
+        ]
+        # Without the option the script hands ancombc() no group, its own default; an empty text would name a column.
+        if inputs.get("group"):
+            cmd.extend(["--group", str(inputs["group"])])
+        cmd += [
             "--struc_zero",
             cls._bool_arg(inputs, "struc_zero", False),
             "--neg_lb",

@@ -91,7 +91,7 @@ class BiGSCAPENode(CommandNode):
         cmd.extend(["--outputdir", result_dir])
         if inputs.get("label"):
             cmd.extend(["--label", str(inputs.get("label"))])
-        cmd.extend(["--pfam_dir", pfam_dir, "--cores", f"${{GALAXY_SLOTS:-{inputs.get('threads', 8)}}}"])
+        cmd.extend(["--pfam_dir", pfam_dir, "--cores", str(inputs.get("threads", 8))])
         if inputs.get("verbose"):
             cmd.append("--verbose")
         if inputs.get("include_singletons"):

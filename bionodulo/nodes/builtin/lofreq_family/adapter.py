@@ -634,7 +634,7 @@ class LoFreqViterbiNode(CommandNode):
                 "sort",
                 "--no-PG",
                 "-T",
-                "${TMPDIR:-.}",
+                f"{out}/sort",
                 "-@",
                 str(inputs.get("threads", 1)),
                 "-O",
