@@ -933,7 +933,7 @@ def test_hyphy_fel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
     assert info["input"]["optional"]["multiple_hits"][1]["default"] == "None"
     assert info["input"]["optional"]["multiple_hits"][1]["options"] == ["None", "Double", "Double+Triple"]
     assert info["input"]["optional"]["site_multihit"][1]["default"] == "Estimate"
-    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "No"]
+    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "Global"]
     assert info["input"]["optional"]["srv"][1]["default"] == "Yes"
     assert info["input"]["optional"]["srv"][1]["options"] == ["Yes", "No"]
     assert info["input"]["optional"]["pvalue"][1]["default"] == 0.1
@@ -987,7 +987,7 @@ def test_hyphy_fel_renders_advanced_mpi_command_without_tree() -> None:
             "branch_sel": "specify",
             "branch_label": "Foreground clade",
             "multiple_hits": "Double+Triple",
-            "site_multihit": "No",
+            "site_multihit": "Global",
             "srv": "No",
             "pvalue": 0.05,
             "ci": True,
@@ -1007,9 +1007,9 @@ def test_hyphy_fel_renders_advanced_mpi_command_without_tree() -> None:
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI fel --alignment ./input.nex --code Vertebrate-mtDNA --multiple-hits Double+Triple "
-        "--branches 'Foreground clade' --srv No --pvalue 0.05 --resample 25 --limit-to-sites 1,2,3 "
-        "--save-lf-for-sites 4,5 --precision reduced --ci Yes --output /work/hyphy_fel/fel_output.json "
-        "--site-multihit No --kill-zero-lengths Constrain > /work/hyphy_fel/fel_stdout.md"
+        "--branches 'Foreground clade' --srv No --pvalue 0.05 --resample 25 --limit-to-sites ,1,2,3 "
+        "--save-lf-for-sites ,4,5 --precision reduced --ci Yes --output /work/hyphy_fel/fel_output.json "
+        "--site-multihit Global --kill-zero-lengths Constrain > /work/hyphy_fel/fel_stdout.md"
     )
     assert "--tree" not in command
     assert "--full-model" not in command
@@ -1035,8 +1035,8 @@ def test_hyphy_fel_validates_wrapper_inputs() -> None:
         "Unsupported HyPhy-FEL multiple-hits mode: Triple"
     )
     assert node_class.VALIDATE_INPUTS(
-        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Global"}
-    ) == "Unsupported HyPhy-FEL site-multihit mode: Global"
+        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Local"}
+    ) == "Unsupported HyPhy-FEL site-multihit mode: Local"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "srv": "Maybe"}) == (
         "Unsupported HyPhy-FEL synonymous rate variation setting: Maybe"
     )
@@ -1624,15 +1624,15 @@ def test_hyphy_meme_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
     assert info["input"]["optional"]["multiple_hits"][1]["default"] == "None"
     assert info["input"]["optional"]["multiple_hits"][1]["options"] == ["None", "Double", "Double+Triple"]
     assert info["input"]["optional"]["site_multihit"][1]["default"] == "Estimate"
-    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "No"]
+    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "Global"]
     assert info["input"]["optional"]["impute_states"][1]["default"] is False
     assert info["input"]["optional"]["precision"][1]["default"] == "standard"
     assert info["input"]["optional"]["precision"][1]["options"] == ["standard", "reduced"]
     assert info["input"]["optional"]["kill_zero_lengths"][1]["default"] == "Yes"
     assert info["input"]["optional"]["kill_zero_lengths"][1]["options"] == ["Yes", "Constrain", "No"]
     assert info["input"]["optional"]["restrict_sites"][1]["default"] is False
-    assert info["input"]["optional"]["limit_to_sites"][1]["default"] == ""
-    assert info["input"]["optional"]["save_lf_for_sites"][1]["default"] == ""
+    assert info["input"]["optional"]["limit_to_sites"][1]["default"] == "null"
+    assert info["input"]["optional"]["save_lf_for_sites"][1]["default"] == "null"
     assert info["input"]["optional"]["full_model"][1]["default"] is True
     assert info["input"]["optional"]["threads"][1]["default"] == 4
 
@@ -1677,7 +1677,7 @@ def test_hyphy_meme_renders_advanced_mpi_command_without_tree() -> None:
             "resample": 25,
             "rates": 4,
             "multiple_hits": "Double+Triple",
-            "site_multihit": "No",
+            "site_multihit": "Global",
             "impute_states": True,
             "precision": "reduced",
             "kill_zero_lengths": "Constrain",
@@ -1694,9 +1694,9 @@ def test_hyphy_meme_renders_advanced_mpi_command_without_tree() -> None:
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI meme --alignment ./input.nex --code Vertebrate-mtDNA --branches 'Foreground clade' "
-        "--pvalue 0.05 --resample 25 --rates 4 --multiple-hits Double+Triple --site-multihit No "
-        "--impute-states Yes --precision reduced --kill-zero-lengths Constrain --limit-to-sites 1,2,3 "
-        "--save-lf-for-sites 4,5 --output /work/hyphy_meme/meme_output.json --full-model No "
+        "--pvalue 0.05 --resample 25 --rates 4 --multiple-hits Double+Triple --site-multihit Global "
+        "--impute-states Yes --precision reduced --kill-zero-lengths Constrain --limit-to-sites ,1,2,3 "
+        "--save-lf-for-sites ,4,5 --output /work/hyphy_meme/meme_output.json --full-model No "
         "> /work/hyphy_meme/meme_stdout.md"
     )
     assert "--tree" not in command
@@ -1731,8 +1731,8 @@ def test_hyphy_meme_validates_wrapper_inputs() -> None:
         "Unsupported HyPhy-MEME multiple-hits mode: Triple"
     )
     assert node_class.VALIDATE_INPUTS(
-        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Global"}
-    ) == "Unsupported HyPhy-MEME site-multihit mode: Global"
+        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Local"}
+    ) == "Unsupported HyPhy-MEME site-multihit mode: Local"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "precision": "exact"}) == (
         "Unsupported HyPhy-MEME optimization precision: exact"
     )
@@ -2868,8 +2868,8 @@ def test_hyphy_cfel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "site-wise selection",
         "phylogenetics",
     ]
-    assert info["output"] == ["JSON", "TEXT"]
-    assert info["output_name"] == ["cfel_output", "cfel_md_report"]
+    assert info["output"] == ["JSON", "TEXT", "JSON"]
+    assert info["output_name"] == ["cfel_output", "cfel_md_report", "intermediate_fits"]
     assert info["required_executables"] == ["HYPHYMPI", "mpirun"]
     assert info["required_conda_packages"] == ["hyphy"]
     assert info["documentation_url"] == "http://www.hyphy.org/methods/other/contrast-fel/"
@@ -2925,7 +2925,7 @@ def test_hyphy_cfel_renders_default_mpi_command_and_outputs(tmp_path: Path) -> N
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
         "HYPHYMPI contrast-fel --alignment input.fasta --tree input.nhx --code Universal "
         "--branch-set 'Internal branches' --branch-set 'Terminal branches' --srv Yes --permutations No "
-        "--pvalue 0.05 --qvalue 0.2 --kill-zero-lengths Yes "
+        "--p-value 0.05 --q-value 0.2 --kill-zero-lengths Yes "
         "--output /work/hyphy_cfel/cfel_output.json > /work/hyphy_cfel/cfel_stdout.md"
     )
 
@@ -2949,7 +2949,7 @@ def test_hyphy_cfel_renders_advanced_command_without_tree() -> None:
             "pvalue": 0.01,
             "qvalue": 0.1,
             "limit_to_sites": "1,3,5",
-            "save_lf_for_sites": "2-4",
+            "save_lf_for_sites": "2,4",
             "intermediate_fits": True,
             "kill_zero_lengths": "Constrain",
             "threads": 8,
@@ -2962,7 +2962,7 @@ def test_hyphy_cfel_renders_advanced_command_without_tree() -> None:
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI contrast-fel --alignment input.nex --code Vertebrate-mtDNA "
         "--branch-set Test --branch-set 'Reference group' --srv No --permutations Yes "
-        "--pvalue 0.01 --qvalue 0.1 --limit-to-sites 1,3,5 --save-lf-for-sites 2-4 "
+        "--p-value 0.01 --q-value 0.1 --limit-to-sites ,1,3,5 --save-lf-for-sites ,2,4 "
         "--intermediate-fits /work/hyphy_cfel/intermediate_fits.json --kill-zero-lengths Constrain "
         "--output /work/hyphy_cfel/cfel_output.json > /work/hyphy_cfel/cfel_stdout.md"
     )
@@ -3230,3 +3230,12 @@ def test_hyphy_cln_validates_wrapper_inputs() -> None:
             "threads": 4,
         }
     ) is True
+
+
+def test_hyphy_cfel_returns_the_intermediate_fits_it_writes(tmp_path: Path) -> None:
+    node_class = _node_class("hyphy_cfel")
+
+    planned = node_class.PLAN_OUTPUTS({"intermediate_fits": True}, tmp_path)
+
+    assert [path.name for path in planned] == ["cfel_output.json", "cfel_stdout.md", "intermediate_fits.json"]
+    assert node_class.RETURN_NAMES[len(planned) - 1] == "intermediate_fits"

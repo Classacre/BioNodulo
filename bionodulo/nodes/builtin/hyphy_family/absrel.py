@@ -69,6 +69,39 @@ def branch_selection_error(node_name: str, branch_sel: str) -> str:
     return f"Unsupported {node_name} branch selection: {branch_sel}"
 
 
+def _site_numbers(value: Any) -> list[int] | None:
+    """The sites a comma-separated list names, none for a blank one or "null"; None for any other text."""
+    text = "" if value is None else str(value).strip()
+    if text in ("", "null"):
+        return []
+    parts = [part.strip() for part in text.split(",") if part.strip()]
+    if not parts or not all(part.isdecimal() and int(part) > 0 for part in parts):
+        return None
+    return [int(part) for part in parts]
+
+
+def site_list_argument(value: Any) -> str:
+    """``value`` as --limit-to-sites and --save-lf-for-sites take it: "null" for no sites, else ",5,10".
+
+    HyPhy finds a site in the list only behind a comma, so the first site needs one too.
+    """
+    sites = _site_numbers(value)
+    if sites is None:
+        return str(value)
+    return "".join(f",{site}" for site in sites) or "null"
+
+
+def site_list_error(node_name: str, input_name: str, value: Any) -> str | None:
+    """The refusal of a site list HyPhy would not read as written."""
+    if _site_numbers(value) is None:
+        return f"{node_name} {input_name} '{value}' is not a list of site numbers; write them like 5,6,7 (no ranges)"
+    return None
+
+
+# HyPhy 2.5.96 looks for ",<site>" in the list, so a site also matches where its number only begins a listed one.
+SITE_LIST_NOTE = "HyPhy also takes a site whose number begins a listed one: 10 also selects site 1"
+
+
 class HyPhyABSRELNode(ToolsIUCCommandContract):
     """Detect episodic diversifying selection with HyPhy aBSREL."""
 
