@@ -17,8 +17,9 @@ npm ci
 ```
 
 Optional extras: `cloud` adds boto3 for the S3-compatible environment-lock and
-reference caches, and `nanopore` adds pod5 for in-process ONT signal reading
-(for example `pip install -e ".[dev,nanopore]"`).
+reference caches, and `nanopore` adds pod5 for the tests of the POD5
+Subset step (for example `pip install -e ".[dev,nanopore]"`); a workflow gets
+pod5 from its own environment.
 
 ### Dependencies and locks
 
@@ -71,7 +72,7 @@ Python quality, Python and Frontend jobs.
 | Area | Command | Directory |
 | --- | --- | --- |
 | Python tests | `python -m pytest tests/ -q --tb=short` | repository root |
-| Python lint | `python -m ruff check bionodulo tests` | repository root |
+| Python lint | `python -m ruff check bionodulo scripts tests` | repository root |
 | Python type-check baseline | `python scripts/mypy_ratchet.py` | repository root |
 | Frontend tests | `npm test` | `web/` |
 | Frontend lint | `npm run lint` | `web/` |

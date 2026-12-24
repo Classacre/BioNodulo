@@ -1,6 +1,6 @@
 """Re-layout template workflows and emit thumbnail PNGs with embedded workflow.
 
-Each `templates/*.json` is re-laid-out into columns by topological depth, then
+Each template named is re-laid-out into columns by topological depth, then
 rendered as a 640x400 thumbnail. The original JSON is embedded into the PNG via
 the BioNodulo tEXt chunk used everywhere else in the codebase, so the thumbnail
 itself can be drag-and-dropped to load the workflow. A template with frames
@@ -19,8 +19,14 @@ of them on a node with ``ALWAYS_SHOWN_PARAMS`` or fewer).
 tests/templates/test_thumbnails.py fails when
 a constant here and there differ.
 
+``--render-only`` draws the thumbnail from the JSON as it stands, without moving
+a node: the way to redraw a template with frames, or one laid out by hand.
+
 Usage:
-    python scripts/relayout_templates.py [--dry-run]
+    python -m scripts.relayout_templates [--dry-run] [template.json ...]
+    python -m scripts.relayout_templates --render-only template.json [...]
+
+Naming no template takes all of them, which replaces hand-made layouts.
 """
 
 from __future__ import annotations
@@ -31,8 +37,12 @@ import math
 import re
 import sys
 from collections import defaultdict, deque
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from bionodulo import __version__
+from bionodulo.provenance.workflow_embed import _embed_in_png
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = REPO_ROOT / "templates"
@@ -62,30 +72,29 @@ COL_GAP = 360  # column-to-column distance in workflow space
 ROW_GAP = 60   # vertical gap between stacked nodes in the same column
 ORIGIN_X = 80
 ORIGIN_Y = 80
-# A frame's size when it has none of its own (web/src/utils/workflowThumbnail.ts).
+# A frame's size when it has none of its own (GROUP_DEFAULT_SIZE in web/src/utils/nodeColor.ts).
 FRAME_DEFAULT_W = 320
 FRAME_DEFAULT_H = 200
 FRAME_DEFAULT_COLOR = "#6366f1"
-
-sys.path.insert(0, str(REPO_ROOT))
-from bionodulo.provenance.workflow_embed import _embed_in_png  # noqa: E402
-from bionodulo.nodes.registry import NodeRegistry  # noqa: E402
-
-
-# Build the same node registry the API uses so we can read each node's
-# input_types and return_types, which drive the real rendered height.
-_registry = NodeRegistry.create_isolated()
-try:
-    _registry.load_builtin_nodes()
-except Exception as exc:  # pragma: no cover - best-effort
-    print(f"warning: could not load builtin nodes: {exc}", file=sys.stderr)
-_OBJECT_INFO: dict[str, dict[str, Any]] = _registry.object_info() if _registry else {}
 
 try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError as exc:  # pragma: no cover - dev tooling
     print(f"Pillow is required: {exc}", file=sys.stderr)
     sys.exit(1)
+
+
+@lru_cache(maxsize=1)
+def _object_info() -> dict[str, dict[str, Any]]:
+    """The catalogue the API serves: each node's inputs and outputs drive its drawn height.
+
+    Loaded on first use, because it imports every node module.
+    """
+    from bionodulo.nodes.registry import NodeRegistry
+
+    registry = NodeRegistry.create_isolated()
+    registry.load_builtin_nodes()
+    return registry.object_info()
 
 
 def is_note(node: dict[str, Any]) -> bool:
@@ -209,7 +218,7 @@ def wrapped_line_count(text: str, width: float) -> int:
 
 def _node_meta(node_type: str) -> dict[str, Any]:
     """Return a frontend-shaped metadata dict for a node type."""
-    raw = _OBJECT_INFO.get(node_type) or {}
+    raw = _object_info().get(node_type) or {}
     if "input_types" in raw:
         return raw
     inputs = raw.get("input") or {}
@@ -261,7 +270,7 @@ def estimate_node_height(node: dict[str, Any], linked: frozenset[str] = frozense
 
     # A type outside the catalogue (a subgraph) is described by the metadata saved with the node.
     node_type = node.get("type") or ""
-    meta = _node_meta(node_type) if node_type in _OBJECT_INFO else node.get("node_info") or _node_meta(node_type)
+    meta = _node_meta(node_type) if node_type in _object_info() else node.get("node_info") or _node_meta(node_type)
     input_types = meta.get("input_types") or {}
     required = input_types.get("required") or {}
     all_specs = {**required, **(input_types.get("optional") or {})}
@@ -673,7 +682,7 @@ _KEYWORD_RULES: list[tuple[str, str]] = [
 
 
 def _color_for_type(node_type: str) -> str:
-    meta = _OBJECT_INFO.get(node_type) or {}
+    meta = _object_info().get(node_type) or {}
     category = meta.get("category") or ""
     if category in _CATEGORY_COLORS:
         return _CATEGORY_COLORS[category]
@@ -690,26 +699,36 @@ def write_thumbnail_with_workflow(
     img = render_thumbnail(workflow, measurements=measurements)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, format="PNG")
-    _embed_in_png(out_path, {"workflow": workflow, "bionodulo_version": "2.0"})
+    _embed_in_png(out_path, {"workflow": workflow, "bionodulo_version": __version__})
 
 
-def process_one(path: Path, *, dry_run: bool, measurements: dict[str, Any] | None = None) -> str:
+def process_one(
+    path: Path, *, dry_run: bool, measurements: dict[str, Any] | None = None, render_only: bool = False,
+) -> str:
     workflow = json.loads(path.read_text(encoding="utf-8"))
-    repositioned = relayout(workflow, measurements)
-    if dry_run:
-        return f"  dry-run: would update {path.name}"
-    path.write_text(json.dumps(repositioned, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
     thumbnail_path = path.with_suffix(".png")
-    write_thumbnail_with_workflow(repositioned, thumbnail_path, measurements)
+    if render_only:
+        if dry_run:
+            return f"  dry-run: would redraw {thumbnail_path.name}"
+    else:
+        workflow = relayout(workflow, measurements)
+        if dry_run:
+            return f"  dry-run: would update {path.name}"
+        path.write_text(json.dumps(workflow, indent=2, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")
+    write_thumbnail_with_workflow(workflow, thumbnail_path, measurements)
     return f"  ok: {path.name} -> {thumbnail_path.name}"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="Report what would change without writing.")
+    parser.add_argument("--render-only", action="store_true",
+                        help="Redraw the thumbnail of the named templates; their JSON is not touched.")
     parser.add_argument("--measurements", type=Path, help="JSON mapping of template filenames to measured node dimensions.")
     parser.add_argument("templates", nargs="*", help="Specific template JSON files (default: all).")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.render_only and not args.templates:
+        parser.error("--render-only needs the templates to redraw")
     measurements = json.loads(args.measurements.read_text(encoding="utf-8")) if args.measurements else {}
 
     targets: list[Path]
@@ -718,13 +737,14 @@ def main() -> None:
     else:
         targets = sorted(TEMPLATES_DIR.glob("*.json"))
 
-    print(f"Re-laying out {len(targets)} templates in {TEMPLATES_DIR}")
+    print(f"{'Redrawing' if args.render_only else 'Re-laying out'} {len(targets)} templates in {TEMPLATES_DIR}")
     for target in targets:
         if not target.exists():
             print(f"  skip (missing): {target}")
             continue
         try:
-            print(process_one(target, dry_run=args.dry_run, measurements=measurements.get(target.name)))
+            print(process_one(target, dry_run=args.dry_run, measurements=measurements.get(target.name),
+                              render_only=args.render_only))
         except Exception as exc:  # noqa: BLE001 - dev tool, report per-file
             print(f"  fail: {target.name}: {exc}")
 

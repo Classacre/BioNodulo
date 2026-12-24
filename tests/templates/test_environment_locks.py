@@ -28,8 +28,6 @@ from scripts.audit_template_environment_locks import (
 from tests.support.templates import load_template, template_paths
 
 LOCKS_DIR = Path(__file__).resolve().parents[2] / "bionodulo" / "environments" / "locks"
-# ROBUST Designer has no lock yet; CI passes the same name to the audit.
-NO_LOCK = {"robust_designer"}
 VARIANT_TEMPLATES = ("variant_calling_pipeline", "wgs_variant_pipeline")
 
 SAMTOOLS = WorkflowEnvironmentPlan(default_packages=("samtools",))
@@ -284,10 +282,10 @@ def test_the_audit_reads_a_template_at_every_level_as_its_environment_plan_does(
 def test_the_committed_locks_cover_the_shipped_templates(builtin_registry: NodeRegistry) -> None:
     report = audit_template_environment_locks(registry=builtin_registry)
 
-    assert gate_problems(report, frozenset(f"{name}.json" for name in NO_LOCK)) == [], format_report(report)
+    assert gate_problems(report) == [], format_report(report)
 
 
-@pytest.mark.parametrize("name", [path.stem for path in template_paths() if path.stem not in NO_LOCK])
+@pytest.mark.parametrize("name", [path.stem for path in template_paths()])
 def test_a_template_installs_exactly_the_committed_lock(
     name: str, tmp_path: Path, builtin_registry: NodeRegistry
 ) -> None:

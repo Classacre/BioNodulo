@@ -13,6 +13,13 @@ installation failures, and candidates outside an explicit processing budget.
 The registry's total record count remains a separate denominator: scanning one
 upstream source does not establish executable coverage of all bio.tools records.
 
+The same command has three subcommands for work that is not tied to one
+repository: `generate` builds the [packaged definition catalog](GENERATED_REGISTRY_TOOLBOX.md)
+from a verified snapshot, `acquire-links` fetches the CWL sources a snapshot
+links to, and `audit <catalog.json> <output-dir>` validates every document of a
+generated catalog with the cwltool named by `BIONODULO_CWLTOOL` and probes its
+runtime, writing `audit.json` when it has been through all of them.
+
 ## Execution architecture
 
 An admitted descriptor becomes a data-only `NodeSpec.cwl_reference` containing

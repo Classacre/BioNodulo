@@ -46,7 +46,6 @@ const LOCAL_DIRECTORIES = new Set([
 export const BUILD_ONLY_FILES = new Set([
   "bionodulo/nodes/generated/baseline-ledger.json",
   "bionodulo/nodes/generated/biotools_links.json",
-  "bionodulo/nodes/generated/inferred_contracts.json",
 ]);
 
 export function isBackendFile(relativePath) {

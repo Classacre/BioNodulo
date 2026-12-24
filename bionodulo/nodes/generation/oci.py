@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 from collections.abc import Callable
+from email.message import Message
 from typing import Any
-from urllib.error import HTTPError
-from urllib.parse import quote, urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
-from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
+from bionodulo.nodes.contract.artifacts import StrictFrozenModel
 from bionodulo.nodes.contract.cwl_oci import CwlOciImportError, canonical_image
 from bionodulo.nodes.contract.environments import ExecutionPlatform
+from bionodulo.nodes.generation.source_links import PrivateTargetError, connect_pinned, public_address
 
 
 _INDEX_TYPES = {
@@ -26,6 +27,9 @@ _MANIFEST_TYPES = {
 }
 _ACCEPT = ", ".join(sorted(_INDEX_TYPES | _MANIFEST_TYPES))
 _MAX_METADATA_BYTES = 8 * 1024 * 1024
+_MAX_REDIRECTS = 5
+_REDIRECTS = frozenset({301, 302, 303, 307, 308})
+_TIMEOUT_SECONDS = 20
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _BEARER_RE = re.compile(r'^Bearer realm="(?P<realm>https://[^\"]+)",service="(?P<service>[^\"]+)"(?:,scope="(?P<scope>[^\"]+)")?$', re.I)
 
@@ -34,7 +38,7 @@ class OciResolutionError(ValueError):
     """A tag cannot be bound to a verified platform image digest."""
 
 
-class OciResolution(_StrictFrozenModel):
+class OciResolution(StrictFrozenModel):
     source_pull: str
     image_index: str
     image_platform: str
@@ -67,45 +71,82 @@ def _verified_digest(content: bytes, expected: str, *, label: str) -> None:
         raise OciResolutionError(f"{label} digest does not match registry bytes")
 
 
-def _public_fetch(url: str, accept: str) -> bytes:
-    """Fetch bounded public metadata, authenticating anonymously if challenged."""
-
-    def read(request_url: str, *, authorization: str | None = None) -> bytes:
-        headers = {"Accept": accept, "Accept-Encoding": "identity", "User-Agent": "BioNodulo-OCI-Discovery/1"}
-        if authorization:
-            headers["Authorization"] = authorization
-        with urlopen(Request(request_url, headers=headers), timeout=20) as response:
-            payload = response.read(_MAX_METADATA_BYTES + 1)
-            if len(payload) > _MAX_METADATA_BYTES:
-                raise OciResolutionError("OCI registry metadata exceeds 8 MiB")
-            return payload
-
-    if urlsplit(url).scheme != "https":
-        raise OciResolutionError("OCI registry metadata requires HTTPS")
+def _get(url: str, headers: dict[str, str]) -> tuple[int, Message, bytes]:
+    """One GET to a public HTTPS host. A redirect is returned, never followed."""
     try:
-        return read(url)
-    except HTTPError as error:
-        if error.code != 401:
-            raise OciResolutionError(f"OCI registry returned HTTP {error.code}") from error
-        challenge = error.headers.get("WWW-Authenticate", "")
-    match = _BEARER_RE.fullmatch(challenge)
+        parsed = urlsplit(url)
+        host, port = parsed.hostname, parsed.port or 443
+        if parsed.scheme != "https" or not host or parsed.username is not None or parsed.password is not None:
+            raise OciResolutionError("OCI registry metadata requires credential-free HTTPS")
+        # Connect to the address that was checked, so a second DNS answer cannot
+        # send the request somewhere else.
+        connection = connect_pinned(host, public_address(host), _TIMEOUT_SECONDS, port)
+        try:
+            connection.request("GET", (parsed.path or "/") + ("?" + parsed.query if parsed.query else ""),
+                               headers=headers)
+            response = connection.getresponse()
+            return response.status, response.headers, response.read(_MAX_METADATA_BYTES + 1)
+        finally:
+            connection.close()
+    except OciResolutionError:
+        raise
+    except PrivateTargetError as error:
+        raise OciResolutionError("OCI registry target is not public") from error
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        # The exception text may name a token URL; keep only its type.
+        raise OciResolutionError(f"OCI registry network error: {type(error).__name__}") from error
+
+
+def _public_fetch(url: str, accept: str) -> bytes:
+    """Fetch bounded public metadata, authenticating anonymously if challenged.
+
+    Every address the registry sends us to is checked like the first one, so a
+    redirect cannot reach a private host or drop to plain HTTP.
+    """
+
+    def read(request_url: str, *, authorization: str | None = None) -> tuple[int, Message, bytes]:
+        headers = {"Accept": accept, "Accept-Encoding": "identity", "User-Agent": "BioNodulo-OCI-Discovery/1"}
+        current = request_url
+        for _ in range(_MAX_REDIRECTS + 1):
+            # The token is for the registry that asked for it, not for the
+            # storage host a blob request is redirected to.
+            same_host = urlsplit(current).netloc == urlsplit(request_url).netloc
+            sent = dict(headers, Authorization=authorization) if authorization and same_host else headers
+            status, received, payload = _get(current, sent)
+            if status not in _REDIRECTS:
+                if len(payload) > _MAX_METADATA_BYTES:
+                    raise OciResolutionError("OCI registry metadata exceeds 8 MiB")
+                return status, received, payload
+            location = received.get("Location")
+            if not location:
+                raise OciResolutionError(f"OCI registry returned HTTP {status} without a Location")
+            current = urljoin(current, location)
+        raise OciResolutionError("OCI registry redirected too often")
+
+    status, received, payload = read(url)
+    if status == 200:
+        return payload
+    if status != 401:
+        raise OciResolutionError(f"OCI registry returned HTTP {status}")
+    match = _BEARER_RE.fullmatch(received.get("WWW-Authenticate", ""))
     if match is None:
         raise OciResolutionError("OCI registry did not supply a supported anonymous Bearer challenge")
     realm = match.group("realm")
-    if urlsplit(realm).scheme != "https" or urlsplit(realm).username or urlsplit(realm).password:
-        raise OciResolutionError("OCI token realm must be credential-free HTTPS")
     query = {"service": match.group("service")}
     if match.group("scope"):
         query["scope"] = match.group("scope")
     separator = "&" if "?" in realm else "?"
-    token_data = _bounded_json(read(realm + separator + urlencode(query)), label="OCI token")
+    status, _, token_payload = read(realm + separator + urlencode(query))
+    if status != 200:
+        raise OciResolutionError(f"OCI token service returned HTTP {status}")
+    token_data = _bounded_json(token_payload, label="OCI token")
     token = token_data.get("token", token_data.get("access_token"))
     if not isinstance(token, str) or not token or len(token) > 16_384:
         raise OciResolutionError("OCI registry did not return a bounded anonymous token")
-    try:
-        return read(url, authorization="Bearer " + token)
-    except HTTPError as error:
-        raise OciResolutionError(f"OCI registry returned HTTP {error.code} after authentication") from error
+    status, _, payload = read(url, authorization="Bearer " + token)
+    if status != 200:
+        raise OciResolutionError(f"OCI registry returned HTTP {status} after authentication")
+    return payload
 
 
 def resolve_oci_pull(

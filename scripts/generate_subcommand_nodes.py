@@ -19,17 +19,17 @@ Generation is not admission. A generated node renders a command; it is not evide
 that the command installs, runs, or produces correct science.
 
 Usage:
-    python scripts/generate_subcommand_nodes.py \
+    python -m scripts.generate_subcommand_nodes \
         --help-dir artifacts/csvtk-help \
         --binary csvtk \
         --family bionodulo/nodes/builtin/csvtk_family \
-        --manifest reports/node-expansion/csvtk-generated.json \
-        --snapshot reports/biotools_registry/current/registry.jsonl
+        --manifest reports/node-expansion/csvtk-generated.json
 """
 from __future__ import annotations
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -223,10 +223,6 @@ def parse_help(text: str) -> dict:
     return {"description": description, "usage": usage, "flags": flags}
 
 
-def python_literal(value) -> str:
-    return repr(value)
-
-
 def detect_output(parsed: dict, fallback_flag: str, mode: str) -> dict:
     """Work out how this subcommand names its output.
 
@@ -404,7 +400,7 @@ def render_written_name_checks(binary: str, sub: str, written: dict[str, list[st
 
 
 def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str,
-               family_module: str, required_longs: frozenset[str] = frozenset(),
+               required_longs: frozenset[str] = frozenset(),
                options: dict | None = None) -> tuple[str, dict]:
     options = options or {}
     base_class = options.get("base_class", "CsvtkBase")
@@ -443,7 +439,7 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     skipped: list[str] = []
     # The detected output flag must not also be exposed as an ordinary parameter,
     # or render_command emits it twice.
-    reserved = {output["flag"][2:] for _ in (0,) if output["flag"]}
+    reserved = {output["flag"][2:]} if output["flag"] else set()
     # Some tools take their input through a flag rather than a positional argument
     # (vcflib's GPAT tools all use --file). That flag becomes the node's input port,
     # so it must not also appear as a parameter, or the command names the input twice.
@@ -563,7 +559,6 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
         '        if mode == "tab":\n'
         '            command.append("--tabs")\n'
     ) if tabular else ""
-    skip_names = '("delimiter", ' + repr(input_port) + ')' if tabular else '(' + repr(input_port) + ',)'
     # How the run reports its output. ``stdout`` passes the flag's own dash value
     # and lets the executor capture stdout into the planned file; ``dir`` declares a
     # directory the tool fills, so no filename can be promised in advance.
@@ -572,7 +567,7 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
         output_block = f'        command.extend([{output["flag"]!r}, "-"])\n'
         stdout_line = "    STDOUT_OUTPUT_INDEX = 0\n"
         return_types, return_names = '("FILE",)', '("output",)'
-        output_filenames = python_literal((f"{node_id}.out",))
+        output_filenames = repr((f"{node_id}.out",))
     elif output_kind == "dir":
         # CommandNode.run injects output_dir as the node's own planned directory.
         # A prefix needs a basename inside it; an out-dir flag names it directly.
@@ -590,13 +585,13 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
                         f'str(output_dir / cls.OUTPUT_FILENAMES[0])])\n')
         stdout_line = ""
         return_types, return_names = '("FILE",)', '("output",)'
-        output_filenames = python_literal((f"{node_id}.out",))
+        output_filenames = repr((f"{node_id}.out",))
     else:
         # No output flag declared: the tool writes to stdout by default (seqfu).
         output_block = ""
         stdout_line = "    STDOUT_OUTPUT_INDEX = 0\n"
         return_types, return_names = '("FILE",)', '("output",)'
-        output_filenames = python_literal((f"{node_id}.out",))
+        output_filenames = repr((f"{node_id}.out",))
 
     check_imports, needs_os, validate_block = render_written_name_checks(
         binary, sub, written, overwrite_switches, input_port)
@@ -717,15 +712,9 @@ def main() -> None:
     parser.add_argument("--binary", required=True)
     parser.add_argument("--family", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--snapshot", type=Path, default=None,
-                        help="Retained for call-site compatibility. The generator no "
-                             "longer reads the 107 MB registry snapshot: it parsed it "
-                             "into an `accessions` set that nothing consumed.")
     parser.add_argument("--commit", default="")
     parser.add_argument("--required-dir", type=Path, default=None,
                         help="Directory of empirical required-flag probes (see parse_required).")
-    parser.add_argument("--base-module", default=".adapter",
-                        help="Relative import providing the family base class.")
     parser.add_argument("--base-class", default="CsvtkBase",
                         help="Family base class name every generated node subclasses.")
     parser.add_argument("--input-port", default="table",
@@ -787,7 +776,6 @@ def main() -> None:
             results.append({"subcommand": sub, "status": "skipped_no_help"})
             continue
         text = page.read_text(encoding="utf-8", errors="replace")
-        import hashlib
         sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
         parsed = parse_help(text)
         node_id = f"{args.binary}_{sub.replace('-', '_')}"
@@ -807,9 +795,8 @@ def main() -> None:
             results.append({"subcommand": sub, "node_id": node_id,
                             "status": "skipped_non_data_command"})
             continue
-        body, info = build_node(args.binary, sub, parsed, sha, args.commit, args.family.name,
+        body, info = build_node(args.binary, sub, parsed, sha, args.commit,
                                 frozenset(required.get(sub, [])), {
-                                    "base_module": args.base_module,
                                     "base_class": args.base_class,
                                     "input_port": args.input_port,
                                     "input_description": args.input_description,

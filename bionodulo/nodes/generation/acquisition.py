@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote, urlparse
 import yaml
 
 from bionodulo.nodes._strict_yaml import load_strict_yaml
+from bionodulo.nodes.generation.discovery import _verified_records
 
 
 @dataclass
@@ -156,35 +157,11 @@ def package_identity(document: dict) -> tuple[str, str, str, tuple[str, ...]]:
 
 
 def read_verified_snapshot(path: Path, manifest_path: Path) -> tuple[dict[str, dict], dict]:
+    """Every record of a verified snapshot by case-folded accession, and its manifest."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if (
-        type(manifest) is not dict
-        or type(manifest.get("sha256")) is not str
-        or re.fullmatch(r"[0-9a-f]{64}", manifest["sha256"]) is None
-        or type(manifest.get("records")) is not int
-        or manifest["records"] < 0
-        or manifest.get("complete") is not True
-    ):
+    if type(manifest) is not dict:
         raise ValueError("registry snapshot manifest is malformed or incomplete")
-    digest = hashlib.sha256()
-    records: dict[str, dict] = {}
-    with path.open("rb") as stream:
-        for line in stream:
-            digest.update(line)
-            record = json.loads(line)
-            if type(record) is not dict:
-                raise ValueError("registry snapshot record must be an object")
-            accession = record.get("biotoolsID")
-            if not isinstance(accession, str) or not accession:
-                raise ValueError("registry record has no bio.tools accession")
-            key = accession.casefold()
-            if key in records:
-                raise ValueError(f"duplicate registry accession: {accession}")
-            records[key] = record
-    if digest.hexdigest() != manifest.get("sha256"):
-        raise ValueError("registry snapshot SHA-256 does not match manifest")
-    if len(records) != manifest.get("records"):
-        raise ValueError("registry snapshot count/completeness does not match manifest")
+    records = {record["biotoolsID"].casefold(): record for record in _verified_records(path, manifest)}
     return records, manifest
 
 

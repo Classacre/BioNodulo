@@ -78,14 +78,12 @@ that one environment.
 
 ## Committed locks and the cloud
 
-- No committed bundle changes. ROBUST Designer, the only shipped template with
-  subgraphs, moves from "no packages" to environment `abe4be5848158d47`
-  (awscli, numpy, ont-modkit, pod5, samtools, viennarna), for which no bundle is
-  committed yet. The template audit reports it as missing (before: invalid,
-  because it did not know the node types `group` and `subgraph`); CI keeps
-  `--known-failure robust_designer.json` until a bundle is solved
-  (`scripts/solve_env_lock.py`), reviewed and committed, and then drops the
-  option.
+- ROBUST Designer, the only shipped template with subgraphs, has environment
+  `db446556e9c86920` (awscli, numpy, ont-modkit, pod5, samtools, viennarna). Its
+  lock is committed like every other template's, so CI runs the template audit
+  without an exception. The cloud still cannot run the template: a cloud machine
+  has neither its files under `data/` nor the disk for its POD5 file, as the
+  template's own note says.
 - In the cloud the website's preflight asks the editor image for the run's
   environment and, when no lock exists, has its manifest solved and published
   to the lock cache; the worker computes the same plan and installs that lock.
