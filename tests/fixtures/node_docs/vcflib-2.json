@@ -300,5 +300,150 @@
   ],
   "why": "The tool stores the number and always compares within 50 bp.",
   "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfroc.cpp"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1: 10-20\nchr1:10 - 20, chr2 : 5 .. 9"
+  },
+  "has": [
+   "vcfintersect\n--region\nchr1:10-20\n--region\nchr1:10-20\n--region\nchr2:5..9\n{tmp}/a.vcf"
+  ],
+  "why": "Blanks beside ':' and '-' do not end a region; the tool read these texts as one.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:10,chr1:30-,chr2:5..,HLA-B 2"
+  },
+  "has": [
+   "vcfintersect\n--region\nchr1:10\n--region\nchr1:30-\n--region\nchr2:5..\n--region\nHLA-B\n--region\n2\n{tmp}/a.vcf"
+  ],
+  "why": "A single position, an open end and a name with '-' are regions too.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:1,000..2,000"
+  },
+  "refuses": "write positions without commas",
+  "why": "The tool reads '..' as a range as well, and a position up to the first comma.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:10-20;chr2:1-5"
+  },
+  "refuses": "holds 'chr1:10-20;chr2:1-5'",
+  "why": "The tool reads the end up to the ';' and drops chr2.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1;chr2"
+  },
+  "refuses": "holds 'chr1;chr2'",
+  "why": "The tool looks for a sequence of this name and finds none.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:10-20-30"
+  },
+  "refuses": "holds 'chr1:10-20-30'",
+  "why": "The tool drops the third number.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1:start-20"
+  },
+  "refuses": "holds 'chr1:start-20'",
+  "why": "The tool reads a word as position 0.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0767",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": "chr1 10-20"
+  },
+  "refuses": "holds '10-20'",
+  "why": "The tool would take all of chr1 and look for a sequence named 10-20.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0765",
+  "node": "vcflib_vcfintersect",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "region": " , "
+  },
+  "refuses": "holds no region",
+  "why": "A text without a region gives a header and no records.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/BedReader.h"
+ },
+ {
+  "finding": "N0742",
+  "node": "vcflib_vcfremovesamples",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "samples": " , "
+  },
+  "refuses": "Input 'samples' is ' , ', which holds no name",
+  "why": "Without a name the tool returns every sample.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfremovesamples.cpp"
+ },
+ {
+  "finding": "N0739",
+  "node": "vcflib_vcfkeepgeno",
+  "inputs": {
+   "input": "{tmp}/a.vcf",
+   "fields": ","
+  },
+  "refuses": "Input 'fields' is ',', which holds no name",
+  "why": "Without a name the tool drops all genotypes.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/vcfkeepgeno.cpp"
+ },
+ {
+  "finding": "N0745",
+  "node": "vcflib_vcfnullgenofields",
+  "inputs": {
+   "input": "{tmp}/a.vcf.gz"
+  },
+  "refuses": "use an uncompressed VCF file",
+  "why": "The tool reads standard input as plain text and finds no header in a compressed file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/Variant.h"
+ },
+ {
+  "finding": "N0745",
+  "node": "vcflib_vcfnullgenofields",
+  "inputs": {
+   "input": "{tmp}/a.vcf.bgz"
+  },
+  "refuses": "use an uncompressed VCF file",
+  "why": "The tool reads standard input as plain text and finds no header in a compressed file.",
+  "source": "https://raw.githubusercontent.com/vcflib/vcflib/v1.0.15/src/Variant.h"
  }
 ]

@@ -13,6 +13,10 @@ def _listed_names(first: str, name: str, names: str, **more: Any) -> dict[str, A
             "input": {"description": first},
             name: {"type": "STRING", "separate": True, "description": f"{names}, separated by commas"},
         },
+        "check": f"""
+            if not parts(inputs[{name!r}]):
+                return f"Input '{name}' is {{inputs[{name!r}]!r}}, which holds no name; give one or more, separated by commas"
+        """,
         **more,
     }
 
@@ -114,14 +118,40 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             ("needs", "union_vcf", "reference"),
         ),
         "check": """
-            region = str(inputs.get("region") or "")
-            pieces = region.replace(",", " ").split()
-            rests = [piece.split("-")[0] for before, piece in zip(pieces, pieces[1:]) if ":" in before]
-            if any(len(rest) == 3 and rest.isdigit() for rest in rests):
-                return f"Input 'region' is {region!r}; write positions without commas, which separate the regions"
+            try:
+                cls._regions(inputs.get("region"))
+            except ValueError as error:
+                return str(error)
         """,
         "prepare": """
-            inputs["region"] = str(inputs.get("region") or "").replace(",", " ").split()
+            inputs["region"] = cls._regions(inputs.get("region"))
+        """,
+        "members": r"""
+            @staticmethod
+            def _regions(value: Any) -> list[str]:
+                import re
+
+                region = str(value or "")
+                # The tool skips blanks beside ':' and the range sign, so they do not end a region.
+                text = re.sub(r"[^\S\r\n]*:[^\S\r\n]*", ":", region)
+                text = re.sub(r"(:[0-9]+)[^\S\r\n]*(-|\.\.)[^\S\r\n]*", r"\1\2", text)
+                pieces = text.replace(",", " ").split()
+                if region and not pieces:
+                    raise ValueError(f"Input 'region' is {region!r}, which holds no region; write regions such as chr1:10-20")
+                rests = [re.split(r"-|\.\.", piece)[0] for before, piece in zip(pieces, pieces[1:]) if ":" in before]
+                if any(re.fullmatch("[0-9]{3}", rest) for rest in rests):
+                    raise ValueError(
+                        f"Input 'region' is {region!r}; write positions without commas or blanks, which separate the regions"
+                    )
+                for piece in pieces:
+                    known = re.fullmatch(r"[^:;]+(:[0-9]+((-|\.\.)[0-9]*)?)?", piece)
+                    # A range alone has lost its sequence name.
+                    if not known or re.fullmatch(r"[0-9]*(-|\.\.)[0-9]*", piece):
+                        raise ValueError(
+                            f"Input 'region' holds {piece!r}, which is no region; "
+                            "write chr1, chr1:10, chr1:10- or chr1:10-20, separated by commas"
+                        )
+                return pieces
         """,
         "cache": "1.0.15-regions",
     },
@@ -163,8 +193,13 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {"reference": {"required": True, "path": "file"}},
     },
     "vcflib_vcfnullgenofields": {
-        "inputs": {"input": {"flag": "<"}},
-        # The tool reads standard input only, whatever its usage line says.
+        "inputs": {"input": {"flag": "<", "description": "Input VCF file, not compressed"}},
+        # The tool reads standard input only, whatever its usage line says, and that as plain text.
+        "check": """
+            path = str(inputs.get("input") or "")
+            if path.lower().endswith((".gz", ".bgz")):
+                return f"Input 'input' is {path!r}, and vcfnullgenofields reads no compressed file; use an uncompressed VCF file"
+        """,
         "members": "SHELL = True",
     },
     "vcflib_vcfnumalt": {

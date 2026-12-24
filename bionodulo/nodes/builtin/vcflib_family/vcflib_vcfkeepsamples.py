@@ -53,6 +53,8 @@ class VcflibVcfkeepsamplesNode(VcflibBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
+        if not parts(inputs['samples']):
+            return f"Input 'samples' is {inputs['samples']!r}, which holds no name; give one or more, separated by commas"
         return True
 
     @classmethod

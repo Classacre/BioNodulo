@@ -67,11 +67,10 @@ class VcflibVcfintersectNode(VcflibBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
-        region = str(inputs.get("region") or "")
-        pieces = region.replace(",", " ").split()
-        rests = [piece.split("-")[0] for before, piece in zip(pieces, pieces[1:]) if ":" in before]
-        if any(len(rest) == 3 and rest.isdigit() for rest in rests):
-            return f"Input 'region' is {region!r}; write positions without commas, which separate the regions"
+        try:
+            cls._regions(inputs.get("region"))
+        except ValueError as error:
+            return str(error)
         return True
 
     @classmethod
@@ -80,7 +79,7 @@ class VcflibVcfintersectNode(VcflibBase):
         # 'default 30' is how the page spells the default.
         if inputs.get('window_size') == 'default 30':
             inputs['window_size'] = ""
-        inputs["region"] = str(inputs.get("region") or "").replace(",", " ").split()
+        inputs["region"] = cls._regions(inputs.get("region"))
         command = ['vcfintersect']
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).
@@ -106,3 +105,29 @@ class VcflibVcfintersectNode(VcflibBase):
             command.extend(['--region', value])
         command.append(str(inputs.get('input', "")))
         return command
+
+    @staticmethod
+    def _regions(value: Any) -> list[str]:
+        import re
+
+        region = str(value or "")
+        # The tool skips blanks beside ':' and the range sign, so they do not end a region.
+        text = re.sub(r"[^\S\r\n]*:[^\S\r\n]*", ":", region)
+        text = re.sub(r"(:[0-9]+)[^\S\r\n]*(-|\.\.)[^\S\r\n]*", r"\1\2", text)
+        pieces = text.replace(",", " ").split()
+        if region and not pieces:
+            raise ValueError(f"Input 'region' is {region!r}, which holds no region; write regions such as chr1:10-20")
+        rests = [re.split(r"-|\.\.", piece)[0] for before, piece in zip(pieces, pieces[1:]) if ":" in before]
+        if any(re.fullmatch("[0-9]{3}", rest) for rest in rests):
+            raise ValueError(
+                f"Input 'region' is {region!r}; write positions without commas or blanks, which separate the regions"
+            )
+        for piece in pieces:
+            known = re.fullmatch(r"[^:;]+(:[0-9]+((-|\.\.)[0-9]*)?)?", piece)
+            # A range alone has lost its sequence name.
+            if not known or re.fullmatch(r"[0-9]*(-|\.\.)[0-9]*", piece):
+                raise ValueError(
+                    f"Input 'region' holds {piece!r}, which is no region; "
+                    "write chr1, chr1:10, chr1:10- or chr1:10-20, separated by commas"
+                )
+        return pieces

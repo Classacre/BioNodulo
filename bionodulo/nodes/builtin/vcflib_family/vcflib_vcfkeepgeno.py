@@ -54,6 +54,8 @@ class VcflibVcfkeepgenoNode(VcflibBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
+        if not parts(inputs['fields']):
+            return f"Input 'fields' is {inputs['fields']!r}, which holds no name; give one or more, separated by commas"
         return True
 
     @classmethod
