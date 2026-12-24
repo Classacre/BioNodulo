@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -96,6 +97,7 @@ def test_sirius_cli_places_options_under_their_documented_subcommands() -> None:
         "--ions-enforced",
         "[M+H]+",
         "zodiac",
+        "fingerprint",
         "structure",
         "--database",
         "ALL",
@@ -155,7 +157,6 @@ def test_mzmine_and_msdial_use_explicit_staged_state(tmp_path: Path) -> None:
             "output": "/work/msdial",
         }
     )) == [
-        "mono",
         "/tools/MsdialConsoleApp.exe",
         "lcmsdia",
         "-i",
@@ -169,6 +170,16 @@ def test_mzmine_and_msdial_use_explicit_staged_state(tmp_path: Path) -> None:
         "-target",
         "500.2",
     ]
+    with_mono = MSDIALProcessingNode.render_command(
+        {
+            "msdial_executable": "/tools/MsdialConsoleApp.exe",
+            "input_dir": "/inputs",
+            "parameter_file": "/params/method.txt",
+            "use_mono": True,
+            "output": "/work/msdial",
+        }
+    )
+    assert with_mono[:2] == ["mono", "/tools/MsdialConsoleApp.exe"]
 
 
 def test_metaboanalyst_script_matches_420_function_signatures(tmp_path: Path) -> None:
@@ -185,6 +196,7 @@ def test_metaboanalyst_script_matches_420_function_signatures(tmp_path: Path) ->
     )
     assert command == ["Rscript", str(output / "metaboanalyst_stats.R")]
     script = (output / "metaboanalyst_stats.R").read_text(encoding="utf-8")
+    assert "default.dpi = 72" in script
     assert "Ttests.Anal(" in script
     assert "nonpar = TRUE" in script
     assert "equal.var = FALSE" in script
@@ -192,3 +204,24 @@ def test_metaboanalyst_script_matches_420_function_signatures(tmp_path: Path) ->
     assert "mSet$analSet$tt" in script
     assert "feature = names(tt$p.value)" in script
     assert len(MetaboAnalystStatsNode.PLAN_OUTPUTS({"data_table": "metabolites.csv"}, tmp_path)) == 6
+
+
+def test_msdial_creates_the_result_folder_its_console_program_writes_into(tmp_path: Path) -> None:
+    class Context:
+        async def run_command(self, command: list[str], **kwargs: object) -> dict[str, object]:
+            results = Path(command[command.index("-o") + 1])
+            assert results.is_dir(), "the console program creates no folder"
+            (results / "sample.msdial").write_text("peaks\n", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    outputs = asyncio.run(
+        MSDIALProcessingNode().run(
+            msdial_executable="/tools/MsdialConsoleApp",
+            input_dir="/inputs",
+            parameter_file="/params/method.txt",
+            output_dir=str(tmp_path),
+            context=Context(),
+        )
+    )
+
+    assert Path(outputs[0]) == tmp_path / "msdial_processing" / "lcmsdda"
