@@ -153,6 +153,8 @@ class _Registry:
     def get(self, node_type: str) -> type | None:
         if node_type in {"step", "secrets"}:
             return {"step": _Step, "secrets": _Secrets}[node_type]
+        if node_type == "subgraph":
+            return None  # the executor runs it, no class does
         return builtin_node_class(node_type)
 
 
@@ -200,6 +202,201 @@ async def test_cache_control_does_not_count_a_run_to_a_chosen_step(tmp_path: Pat
     assert first["status"] == "completed"
     assert second["outputs"]["gate"]["cache_hit"] is False
     assert _Step.calls == ["second"]
+
+
+def _node(node_id: str, node_type: str, **inputs: Any) -> dict[str, Any]:
+    return {"id": node_id, "type": node_type, "inputs": {name: {"value": value} for name, value in inputs.items()}}
+
+
+def _edge(source: str, output: str, target: str, target_input: str) -> dict[str, str]:
+    return {"source_node": source, "source_output": output, "target_node": target, "target_input": target_input}
+
+
+def _gate(scope: str = "global", node_id: str = "gate") -> dict[str, Any]:
+    return _node(node_id, "cache_control", input="S1", cache_key="sample-s1", cache_scope=scope)
+
+
+def _guarded(scope: str = "global", max_retries: int = 0) -> dict[str, Any]:
+    """The gate and the step in the try branch."""
+    return {
+        "nodes": [
+            _node("guard", "try_catch", try_input="x", max_retries=max_retries, retry_delay=0),
+            _gate(scope),
+            _node("after", "step"),
+        ],
+        "edges": [
+            _edge("guard", "try", "gate", "input"),
+            _edge("gate", "output", "after", "value"),
+            _edge("after", "out", "guard", "_try_result"),
+        ],
+    }
+
+
+def _guard_behind_the_gate() -> dict[str, Any]:
+    return {
+        "nodes": [_gate(), _node("guard", "try_catch", max_retries=0), _node("after", "step")],
+        "edges": [
+            _edge("gate", "output", "guard", "try_input"),
+            _edge("guard", "try", "after", "value"),
+            _edge("after", "out", "guard", "_try_result"),
+        ],
+    }
+
+
+def _looped(loop: str = "foreach", **inputs: Any) -> dict[str, Any]:
+    """The gate and the step in the body of a loop over one item."""
+    return {
+        "nodes": [_node("loop", loop, items=["S1"], **inputs), _gate(), _node("after", "step")],
+        "edges": [_edge("loop", "iteration", "gate", "input"), _edge("gate", "output", "after", "value")],
+    }
+
+
+def _nested() -> dict[str, Any]:
+    """The step in a try branch in a loop body: the run's record says nothing of the try branch."""
+    return {
+        "nodes": [
+            _gate(),
+            _node("loop", "foreach"),
+            _node("guard", "try_catch", max_retries=0),
+            _node("after", "step"),
+        ],
+        "edges": [
+            _edge("gate", "output", "loop", "items"),
+            _edge("loop", "iteration", "guard", "try_input"),
+            _edge("guard", "try", "after", "value"),
+            _edge("after", "out", "guard", "_try_result"),
+            _edge("guard", "output", "loop", "body_result"),
+        ],
+    }
+
+
+def _survived_in_a_loop() -> dict[str, Any]:
+    workflow = _looped()
+    workflow["nodes"][-1]["meta"] = {"continueOnFail": True}
+    return workflow
+
+
+def _in_a_subgraph() -> dict[str, Any]:
+    inner = _guard_behind_the_gate()
+    inner["nodes"][0] = _node("start", "step", value="S1")
+    inner["edges"][0] = _edge("start", "out", "guard", "try_input")
+    ports = {"input_ports": [{"name": "value", "innerNodeId": "start", "innerSlot": "value"}], "output_ports": []}
+    return {
+        "nodes": [_gate(), {"id": "sub", "type": "subgraph", "params": {"workflow": inner, **ports}}],
+        "edges": [_edge("gate", "output", "sub", "value")],
+    }
+
+
+class _FailsAfterTheStart(_Step):
+    """Like the step, but a step named ``start`` always goes through."""
+
+    async def run(self, context: Any, value: Any) -> dict[str, Any]:
+        if context.node_id == "start":
+            return {"outputs": {"out": value}}
+        return await super().run(context, value)
+
+
+def _executor(tmp_path: Path) -> WorkflowExecutor:
+    return WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=_Registry())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        pytest.param(_guarded(), id="caught"),
+        pytest.param(_guard_behind_the_gate(), id="caught behind the gate"),
+        pytest.param(_looped(stop_on_error=False), id="collected by a loop"),
+        pytest.param(_looped("parallel_for"), id="collected by a parallel loop"),
+        pytest.param(_nested(), id="caught inside a loop"),
+        pytest.param(_survived_in_a_loop(), id="survived inside a loop"),
+        pytest.param(_in_a_subgraph(), id="caught inside a subgraph"),
+    ],
+)
+async def test_cache_control_does_not_count_a_run_that_handled_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workflow: dict[str, Any]
+) -> None:
+    get = _Registry.get
+    monkeypatch.setattr(_Registry, "get", lambda self, name: _FailsAfterTheStart if name == "step" else get(self, name))
+    executor = _executor(tmp_path)
+    monkeypatch.setattr(_FailsAfterTheStart, "calls", [])
+    monkeypatch.setattr(_FailsAfterTheStart, "fail", True)
+    first = await executor.execute("first", workflow)
+    _FailsAfterTheStart.fail = False
+    second = await executor.execute("second", workflow)
+
+    assert (first["status"], second["status"]) == ("completed", "completed"), first["node_results"]
+    assert set(_FailsAfterTheStart.calls) == {"first", "second"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "workflow",
+    [_guarded(), _guard_behind_the_gate(), _looped(), _looped("parallel_for"), _in_a_subgraph()],
+    ids=["try", "try behind the gate", "loop", "parallel loop", "subgraph"],
+)
+async def test_cache_control_counts_a_run_whose_bodies_got_through(tmp_path: Path, workflow: dict[str, Any]) -> None:
+    executor = _executor(tmp_path)
+    _Step.calls, _Step.fail = [], False
+    await executor.execute("first", workflow)
+    await executor.execute("second", workflow)
+
+    assert set(_Step.calls) == {"first"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [True, False])
+async def test_cache_control_looks_into_the_run_of_a_sub_workflow(tmp_path: Path, fails: bool) -> None:
+    inner = _guard_behind_the_gate()
+    inner["nodes"][0] = _node("start", "timer", input="S1")
+    inner["edges"][0] = _edge("start", "passthrough", "guard", "try_input")
+    path = tmp_path / "inner.json"
+    path.write_text(json.dumps(inner), encoding="utf-8")
+    workflow = {
+        "nodes": [_gate(), _node("sub", "sub_workflow", workflow_path=str(path))],
+        "edges": [_edge("gate", "output", "sub", "inputs")],
+    }
+    workflow["nodes"][0]["inputs"]["input"]["value"] = {}
+    executor = _executor(tmp_path)
+    _Step.calls, _Step.fail = [], fails
+    first = await executor.execute("first", workflow)
+    _Step.fail = False
+    await executor.execute("second", workflow)
+
+    assert first["status"] == "completed", first["node_results"]
+    assert _Step.calls == (["first_sub_sub", "second_sub_sub"] if fails else ["first_sub_sub"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["run", "global"])
+async def test_a_retry_runs_the_steps_behind_cache_control_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    attempts: list[Any] = []
+
+    async def fail_once(self: Any, context: Any, value: Any) -> dict[str, Any]:
+        attempts.append(value)
+        if len(attempts) == 1:
+            raise RuntimeError("the step failed")
+        return {"outputs": {"out": "done"}}
+
+    monkeypatch.setattr(_Step, "run", fail_once)
+    result = await _executor(tmp_path).execute("only", _guarded(scope, max_retries=1))
+
+    assert len(attempts) == 2
+    assert result["outputs"]["guard"]["succeeded"] is True
+    assert result["outputs"]["guard"]["output"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_a_key_stored_in_a_try_branch_does_not_count_outside_it(tmp_path: Path) -> None:
+    workflow = _guarded("run")
+    workflow["nodes"] += [_gate("run", "later"), _node("last", "step")]
+    workflow["edges"] += [_edge("guard", "error_info", "later", "input"), _edge("later", "output", "last", "value")]
+    _Step.calls, _Step.fail = [], True
+    result = await _executor(tmp_path).execute("only", workflow)
+
+    assert result["outputs"]["later"]["cache_hit"] is False
 
 
 def _finished(tmp_path: Path, run_id: str) -> None:
@@ -294,6 +491,28 @@ async def test_folders_and_lists_of_files_are_compared_by_content(tmp_path: Path
 async def test_a_path_that_does_not_exist_is_not_compared_as_text(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="result_b"):
         await _compare(str(tmp_path), str(tmp_path / "missing.tsv"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrap", [lambda f: {"f": f}, lambda f: [{"f": f}], lambda f: {"deep": [f]}])
+async def test_size_measures_the_files_under_names(tmp_path: Path, wrap: Any) -> None:
+    small, large, equal = (tmp_path / name for name in ("small", "large", "equal"))
+    small.write_bytes(b"1")
+    large.write_bytes(b"12345678")
+    equal.write_bytes(b"2")
+
+    report, match, _ = await _compare(wrap(str(small)), wrap(str(large)), comparison_method="size")
+    _, same, _ = await _compare(wrap(str(small)), wrap(str(equal)), comparison_method="size")
+
+    assert (report["size_a"], report["size_b"], match, same) == (1, 8, False, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["checksum", "size"])
+async def test_a_missing_file_under_a_name_is_not_compared_as_text(tmp_path: Path, method: str) -> None:
+    missing = {"f": str(tmp_path / "missing.tsv")}
+    with pytest.raises(ValueError, match="result_a.*missing.tsv"):
+        await _compare(missing, missing, comparison_method=method)
 
 
 @pytest.mark.asyncio
@@ -710,6 +929,28 @@ async def test_sub_workflow_fails_when_the_inner_run_fails(tmp_path: Path) -> No
 
     with pytest.raises(RuntimeError, match="Missing required workflow parameter: sample"):
         await _sub(tmp_path, executor, workflow_path=str(path))
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_sub_workflow_is_cancelled_and_not_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cancel(self: Any, context: Any, value: Any) -> dict[str, Any]:
+        context.cancel_event.set()
+        return {"outputs": {"out": value}}
+
+    monkeypatch.setattr(_Step, "run", cancel)
+    path = _write(
+        tmp_path / "inner.json",
+        {"nodes": [_node("a", "step", value="x"), _node("b", "step")], "edges": [_edge("a", "out", "b", "value")]},
+    )
+    outer = {"nodes": [_node("sub", "sub_workflow", workflow_path=str(path))], "edges": []}
+
+    result = await _executor(tmp_path).execute("only", outer)
+
+    assert result["status"] == "cancelled"
+    assert result["node_results"]["sub"]["status"] == "cancelled"
+    assert result["metadata"]["failed_nodes"] == []
 
 
 @pytest.mark.asyncio

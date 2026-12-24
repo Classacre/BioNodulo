@@ -29,10 +29,14 @@ from bionodulo.core.credentials import redact_tree
 from bionodulo.core.netguard import assert_safe_host_async, safe_request_event_hook
 from bionodulo.core.paths import TEMPLATES_DIR, file_name_problem, plain_name_problem, printable_name
 from bionodulo.execution.engine.inputs import bind_workflow_parameters
+from bionodulo.execution.engine.node_policy import continues_on_fail
+from bionodulo.execution.engine.plan import workflow_nodes
+from bionodulo.execution.errors import NodeCancelledError
 from bionodulo.execution.pause_state import PauseStateStore
 from bionodulo.nodes._fsutil import atomic_write_bytes
 from bionodulo.nodes.base import BaseNode
 from bionodulo.provenance.workflow_embed import SIDECAR_ENDING
+from bionodulo.workflow.ui_nodes import node_flag
 
 
 BIONODULO_SOURCE_COMMIT = "a32a426c03ce4c925bf7dcdbd2cf08fbdedd55e9"
@@ -1319,6 +1323,8 @@ class CompareResultsNode(WorkflowEnhancementContract):
     @classmethod
     def _check_paths_exist(cls, name: str, value: Any) -> None:
         """Refuse a full path that names nothing: comparing it as text would say nothing about the files."""
+        if isinstance(value, dict):
+            value = list(value.values())
         if isinstance(value, (list, tuple)):
             for item in value:
                 cls._check_paths_exist(name, item)
@@ -1397,8 +1403,8 @@ class CompareResultsNode(WorkflowEnhancementContract):
         files = self._folder_files(value)
         if files is not None:
             return sum(file.stat().st_size for _name, file in files)
-        if isinstance(value, (list, tuple)) and self._content(value) != value:
-            return sum(self._size_of(item) for item in value)
+        if isinstance(value, (dict, list, tuple)) and self._content(value) != value:
+            return sum(self._size_of(item) for item in (value.values() if isinstance(value, dict) else value))
         return len(self._canonical_bytes(value))
 
     def _statistical_compare(self, result_a: Any, result_b: Any, tolerance: float, report: dict[str, Any]) -> bool:
@@ -1826,6 +1832,12 @@ class MemoizeNode(WorkflowEnhancementContract):
         return base
 
 
+# Steps that run other steps: those of a loop or Try/Catch are in the same
+# workflow, those of the others in a workflow with a record of its own.
+_BODY_STEPS = frozenset({"foreach", "while_loop", "parallel_for", "try_catch"})
+_INNER_WORKFLOW_STEPS = frozenset({"subgraph", "sub_workflow"})
+
+
 class CacheControlNode(WorkflowEnhancementContract):
     """Store and retrieve a value through an explicit cache marker."""
 
@@ -1834,8 +1846,9 @@ class CacheControlNode(WorkflowEnhancementContract):
     CATEGORY = "workflow"
     DESCRIPTION = (
         "Skip the steps after this one when the same key was stored before by a run that finished without a "
-        "failed step; otherwise pass the data on and store the key. A run to a chosen step does not count. "
-        "Supports a time limit and invalidation rules"
+        "failed step; otherwise pass the data on and store the key. A run to a chosen step does not count, nor "
+        "one with a failure that a Try/Catch or a loop handled, or may have handled inside another loop or "
+        "Try/Catch. Supports a time limit and invalidation rules"
     )
     SEARCH_ALIASES = ["cache", "ttl", "invalidate", "store", "memo", "skip"]
     RETURN_TYPES = ("ANY", "BOOLEAN", "JSON")
@@ -1897,6 +1910,7 @@ class CacheControlNode(WorkflowEnhancementContract):
         )
         stored_here = f"{cache_dir}|{cache_key}"
         this_run = getattr(context, "run_metadata", None)
+        in_a_try = self._in_a_try_catch(context)
         now = time.time()
 
         from bionodulo.execution.cache import CacheStore
@@ -1910,8 +1924,14 @@ class CacheControlNode(WorkflowEnhancementContract):
             expired = ttl_seconds > 0 and age_seconds is not None and age_seconds > ttl_seconds
             # The key is stored before the steps after this one have run. From an
             # earlier run it counts only once that run is known to have got through.
+            # In a Try/Catch the attempt that stored it may be the one that failed.
             confirmed = bool(marker) and (
-                (isinstance(this_run, dict) and stored_here in this_run.get("cache_control_keys", []))
+                (
+                    isinstance(this_run, dict)
+                    and not in_a_try
+                    and stored_here in this_run.get("cache_control_keys", [])
+                    and not self._shows_a_failure(this_run)
+                )
                 or self._run_got_through(context, str((marker.get("params") or {}).get("run_id", "")))
             )
             cache_hit = bool(confirmed and not force_refresh and not expired)
@@ -1964,7 +1984,7 @@ class CacheControlNode(WorkflowEnhancementContract):
                 },
                 inputs={"input": data},
             )
-            if isinstance(this_run, dict):
+            if isinstance(this_run, dict) and not in_a_try:
                 this_run.setdefault("cache_control_keys", []).append(stored_here)
             cache_info.update({"status": status, "stored_at": now})
             _ctx_log(context, "info", f"Cache Control {status}: {cache_key}")
@@ -2001,20 +2021,62 @@ class CacheControlNode(WorkflowEnhancementContract):
         return f"cache_control_{safe_key}_{digest}"
 
     @staticmethod
-    def _run_got_through(context: Any, run_id: str) -> bool:
+    def _in_a_try_catch(context: Any) -> bool:
+        """Whether this step runs in a Try/Catch branch, also through a loop inside that branch."""
+        tags = getattr(context, "scope_tags", None) or {}
+        return "try_catch_parent" in tags or bool(re.search(r"@(try-\d+|catch)/", str(tags.get("scoped_id", ""))))
+
+    @staticmethod
+    def _shows_a_failure(record: dict[str, Any]) -> bool:
+        """Whether a run's record names a failed step, or a Try/Catch or loop that handled a failure."""
+        for step in (record.get("nodes") or {}).values():
+            said = step.get("output_summary") or {}
+            if step.get("status") == "failed" or said.get("succeeded") is False or said.get("all_succeeded") is False:
+                return True
+        return bool(record.get("failed_nodes"))
+
+    @classmethod
+    def _run_got_through(cls, context: Any, run_id: str) -> bool:
         """Whether the record of run *run_id* says it ran everything and no step failed."""
         workspace_dir = getattr(context, "workspace_dir", None)
         if not workspace_dir or not run_id or plain_name_problem(run_id) is not None:
             return False
+        runs = Path(workspace_dir) / "runs"
         try:
-            record = json.loads((Path(workspace_dir) / "runs" / run_id / "run_metadata.json").read_text("utf-8"))
-            return (
-                record.get("status") == "completed"
-                and not record.get("failed_nodes")
-                and not record.get("target_nodes")
-            )
-        except (OSError, ValueError, AttributeError):
+            record = json.loads((runs / run_id / "run_metadata.json").read_text("utf-8"))
+            return not record.get("target_nodes") and cls._record_got_through(record, runs, run_id, runs / run_id)
+        except (OSError, ValueError, AttributeError, TypeError):
             return False
+
+    @classmethod
+    def _record_got_through(cls, record: dict[str, Any], runs: Path, run_id: str, folder: Path) -> bool:
+        """Whether *record*, kept in *folder*, and those of the workflows inside it say that no step failed."""
+        if record.get("status") != "completed" or cls._shows_a_failure(record):
+            return False
+        steps = record.get("nodes") or {}
+        kinds = {step_id: cls._kind(step) for step_id, step in steps.items()}
+        for step_id, kind in kinds.items():
+            if steps[step_id].get("status") != "completed" or kind not in _INNER_WORKFLOW_STEPS:
+                continue
+            inner_id = run_id if kind == "subgraph" else f"{run_id}_sub_{step_id}"
+            inner = folder / step_id if kind == "subgraph" else runs / inner_id
+            inner_record = json.loads((inner / "run_metadata.json").read_text("utf-8"))
+            if not cls._record_got_through(inner_record, runs, inner_id, inner):
+                return False
+        if _BODY_STEPS.isdisjoint(kinds.values()):
+            return True
+        # The record leaves out the steps in the body of a loop or Try/Catch. One
+        # that may have hidden a failure there makes the run one that does not count.
+        workflow = json.loads((folder / "ro-crate" / "workflow" / "bionodulo-workflow.json").read_text("utf-8"))
+        return not any(
+            continues_on_fail(node) or cls._kind(node) in _BODY_STEPS | _INNER_WORKFLOW_STEPS
+            for node in workflow_nodes(workflow)
+            if node.get("id") not in steps and not node_flag(node, "muted") and not node_flag(node, "bypassed")
+        )
+
+    @staticmethod
+    def _kind(step: dict[str, Any]) -> str:
+        return str(step.get("type", "")).rsplit("/", 1)[-1]
 
     @staticmethod
     def _fingerprint(value: str) -> str:
@@ -3585,6 +3647,8 @@ class SubWorkflowNode(WorkflowEnhancementContract):
         metadata_file = self._write_metadata(node_dir, metadata)
         _ctx_emit(context, "sub_workflow_completed", metadata)
         _ctx_log(context, "info", f"Sub-workflow completed: {metadata['status']}")
+        if metadata["status"] == "cancelled":
+            raise NodeCancelledError(f"Sub-workflow '{metadata['workflow_name']}' was cancelled")
         if metadata["status"] != "completed":
             failures = "; ".join(
                 f"{node_id}: {step.get('error', 'failed')}"
