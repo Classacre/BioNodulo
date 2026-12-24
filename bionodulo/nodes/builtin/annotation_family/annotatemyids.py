@@ -65,7 +65,10 @@ class AnnotateMyIDsNode(CommandNode):
         "REFSEQ",
         "SYMBOL",
         "ZFIN",
+        "TAIR",
     ]
+    # AnnotationDbi has no such columns for Arabidopsis; its own id type is TAIR.
+    NOT_FOR_ARABIDOPSIS = ["ALIAS", "ENSEMBL", "ENSEMBLPROT", "ENSEMBLTRANS"]
     OUTPUT_COLUMNS = [
         "ALIAS",
         "ENSEMBL",
@@ -77,6 +80,7 @@ class AnnotateMyIDsNode(CommandNode):
         "GO",
         "ONTOLOGY",
         "PATH",
+        "TAIR",
     ]
     DEFAULT_OUTPUT_COLUMNS = ["ENSEMBL", "ENTREZID", "SYMBOL", "GENENAME"]
 
@@ -208,6 +212,15 @@ class AnnotateMyIDsNode(CommandNode):
         output_cols = cls._output_cols(inputs)
         if any(col not in cls.OUTPUT_COLUMNS for col in output_cols):
             return f"output_cols entries must be one of: {', '.join(cls.OUTPUT_COLUMNS)}"
+        if organism == "At":
+            unknown = [name for name in cls.NOT_FOR_ARABIDOPSIS if name == id_type or name in output_cols]
+            if unknown:
+                return (
+                    f"{', '.join(unknown)} does not exist for Arabidopsis (At); "
+                    "use TAIR for the locus ids and remove it from id_type and output_cols"
+                )
+        elif id_type == "TAIR" or "TAIR" in output_cols:
+            return f"TAIR ids exist only for Arabidopsis (At), not for organism {organism}; use ENSEMBL or ENTREZID"
         return True
 
     @classmethod
@@ -219,7 +232,14 @@ class AnnotateMyIDsNode(CommandNode):
             "optional": {
                 "file_has_header": ("BOOLEAN", {"default": False}),
                 "organism": ("STRING", {"default": "Hs", "options": cls.ORGANISMS}),
-                "id_type": ("STRING", {"default": "ENSEMBL", "options": cls.ID_TYPES}),
+                "id_type": (
+                    "STRING",
+                    {
+                        "default": "ENSEMBL",
+                        "options": cls.ID_TYPES,
+                        "description": "Type of the input identifiers; for Arabidopsis use TAIR, not ENSEMBL",
+                    },
+                ),
                 "output_cols": (
                     "STRING",
                     {
