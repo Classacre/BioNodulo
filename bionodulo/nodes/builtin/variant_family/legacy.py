@@ -538,7 +538,8 @@ class _Strelka2Contract(VariantEvidenceContract):
         validation = super().VALIDATE_INPUTS(inputs)
         if validation is not True:
             return validation
-        if str(inputs.get("mode", "") or "").lower() == "somatic" and not str(inputs.get("normal_bam", "") or "").strip():
+        somatic = str(inputs.get("mode", "") or "").lower() == "somatic"
+        if somatic and not str(inputs.get("normal_bam", "") or "").strip():
             return "Somatic mode needs a matched normal BAM: connect normal_bam or set mode to germline"
         return True
 
