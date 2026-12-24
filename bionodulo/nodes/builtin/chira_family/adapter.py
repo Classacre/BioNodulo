@@ -128,7 +128,14 @@ class _CheRRIEvalContract(CheRRIContractNode):
             "optional": {
                 "context": ("INT", {"default": 150, "min": 0}),
                 "use_structure": ("BOOLEAN", {"default": True}),
-                "hand_feat": ("BOOLEAN", {"default": False}),
+                "hand_feat": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Leave off: with hand-curated features CheRRI reads two feature files "
+                        "(<table>_pos.csv and <table>_neg.csv) that this node cannot pass",
+                    },
+                ),
                 "occupied_regions": (
                     "FILE",
                     {"default": "", "description": "Optional occupied-region Python object file"},
@@ -143,6 +150,11 @@ class _CheRRIEvalContract(CheRRIContractNode):
         for required in ("rris_table", "genome_fasta", "chrom_len_file", "model_tar"):
             if not str(inputs.get(required, "")).strip():
                 return f"{required} is required"
+        if cls._on_off(inputs.get("hand_feat"), False) == "on":
+            return (
+                "hand_feat=true cannot run: CheRRI then needs a <table>_pos.csv and a <table>_neg.csv "
+                "that this node cannot pass, so set hand_feat to false"
+            )
         try:
             context = int(inputs.get("context", 150))
         except (TypeError, ValueError):
@@ -530,6 +542,7 @@ class _ChiraMapContract(ChiRAContractNode):
     CITATION_URLS = [f"{DOI_URL}{CHIRA_CITATION_DOI}"]
     CITATION_TEXT = CHIRA_CITATION_TEXT
     VERSION = "1.4.3+galaxy0"
+    CACHE_VERSION = "1.4.3+galaxy0-clanhits"
     SHELL = True
 
     REF_TYPES = ["split", "single"]
@@ -607,6 +620,8 @@ class _ChiraMapContract(ChiRAContractNode):
                     str(inputs.get("align_score", 10)),
                     "-co",
                     str(inputs.get("chimeric_overlap", 2)),
+                    "-h2",
+                    str(inputs.get("nhits2", 100)),
                 ]
             )
         if cls._ref_type(inputs) == "single":
@@ -651,10 +666,27 @@ class _ChiraMapContract(ChiRAContractNode):
                 "gape1": ("INT", {"default": 1}),
                 "gapo2": ("INT", {"default": 100}),
                 "gape2": ("INT", {"default": 100}),
-                "nhits1": ("INT", {"default": 50}),
-                "nhits2": ("INT", {"default": 100}),
+                "nhits1": (
+                    "INT",
+                    {
+                        "default": 50,
+                        "description": "Has no effect: with BWA chira_map.py always keeps up to 50 hits for long "
+                        "and 100 for short alignments, and CLAN does not read this value",
+                    },
+                ),
+                "nhits2": (
+                    "INT",
+                    {
+                        "default": 100,
+                        "description": "Maximum hits per fragment with CLAN. Has no effect with BWA, which "
+                        "always keeps up to 50 (long) and 100 (short)",
+                    },
+                ),
                 "align_score": ("INT", {"default": 10, "min": 1, "description": "CLAN minimum fragment length"}),
-                "chimeric_overlap": ("INT", {"default": 2, "description": "Maximum overlap between chimeric read segments"}),
+                "chimeric_overlap": (
+                    "INT",
+                    {"default": 2, "min": 0, "description": "Maximum overlap between chimeric read segments"},
+                ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -697,8 +729,8 @@ class _ChiraMapContract(ChiRAContractNode):
                 if result is not True:
                     return result
         else:
-            for name in ["align_score", "chimeric_overlap"]:
-                result = cls._validate_int_min(inputs, name, 10 if name == "align_score" else 2, 1)
+            for name, default, minimum in (("align_score", 10, 1), ("chimeric_overlap", 2, 0), ("nhits2", 100, 1)):
+                result = cls._validate_int_min(inputs, name, default, minimum)
                 if result is not True:
                     return result
         result = cls._validate_int_min(inputs, "threads", 4, 1)
@@ -959,7 +991,7 @@ class _ChiraQuantifyContract(ChiRAContractNode):
             "optional": {
                 "crl_share": ("FLOAT", {"default": 0.7, "min": 0, "max": 1}),
                 "min_locus_size": ("INT", {"default": 10, "min": 1}),
-                "em_threshold": ("FLOAT", {"default": 0.00001, "min": 0}),
+                "em_threshold": ("FLOAT", {"default": 0.00001, "min": 0, "max": 1}),
                 "crl": ("BOOLEAN", {"default": True, "description": "Create and quantify CRLs"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -996,6 +1028,10 @@ class _ChiraQuantifyContract(ChiRAContractNode):
             return "em_threshold must be numeric"
         if em_threshold < 0:
             return "em_threshold must be >= 0"
+        if em_threshold > 1:
+            return "em_threshold must be <= 1"
+        if float(inputs.get("crl_share", 0.7)) == 1 and cls._bool_flag(inputs.get("crl", True)):
+            return "crl_share=1 makes chira_quantify.py divide by zero while crl is on: use a value below 1"
         return True
 
 class _ChiraExtractContract(ChiRAContractNode):
@@ -1141,8 +1177,8 @@ class _ChiraExtractContract(ChiRAContractNode):
                 "gtf": ("GTF", {"default": "", "description": "GTF/GFF annotation for genomic loci"}),
                 "fasta_source_selector": ("STRING", {"default": "history", "options": cls.FASTA_SOURCE_OPTIONS}),
                 "genomic_fasta": ("FASTA", {"default": "", "description": "Genomic FASTA for annotated hybridization"}),
-                "tpm_cutoff": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
-                "score_cutoff": ("FLOAT", {"default": 0, "min": 0, "max": 2}),
+                "tpm_cutoff": ("FLOAT", {"default": 0, "min": 0, "max": 1, "description": "TPM percentile, below 1"}),
+                "score_cutoff": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "chimeric_overlap": ("INT", {"default": 2, "min": 0}),
                 "ref_fasta1": ("FASTA", {"default": "", "description": "First split-reference FASTA"}),
                 "ref_fasta2": ("FASTA", {"default": "", "description": "Second split-reference FASTA"}),
@@ -1150,10 +1186,10 @@ class _ChiraExtractContract(ChiRAContractNode):
                 "hybridize": ("BOOLEAN", {"default": False}),
                 "intarna_mode": ("STRING", {"default": "H", "options": cls.INTARNA_MODES}),
                 "seed_interaction": ("BOOLEAN", {"default": True}),
-                "seed_bp": ("INT", {"default": 5, "min": 2, "max": 20}),
+                "seed_bp": ("INT", {"default": 5, "min": 2, "max": 19}),
                 "seed_min_pu": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "accessibility": ("BOOLEAN", {"default": False}),
-                "acc_width": ("INT", {"default": 150, "min": 0, "max": 99999}),
+                "acc_width": ("INT", {"default": 150, "min": 0, "max": 99998}),
                 "temperature": ("FLOAT", {"default": 37, "min": 0, "max": 100}),
                 "summarize": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 2, "min": 1, "max": 128, "display": "slider"}),
@@ -1206,17 +1242,19 @@ class _ChiraExtractContract(ChiRAContractNode):
                 )
         for name, default, minimum, maximum in [
             ("tpm_cutoff", 0, 0, 1),
-            ("score_cutoff", 0, 0, 2),
+            ("score_cutoff", 0, 0, 1),
             ("seed_min_pu", 0, 0, 1),
             ("temperature", 37, 0, 100),
         ]:
             result = cls._validate_float_range(inputs, name, default, minimum, maximum)
             if result is not True:
                 return result
+        if float(inputs.get("tpm_cutoff", 0)) == 1:
+            return "tpm_cutoff=1 makes chira_extract.py fail: use a value below 1"
         for name, default, minimum, maximum in [
             ("chimeric_overlap", 2, 0, 99999),
-            ("seed_bp", 5, 2, 20),
-            ("acc_width", 150, 0, 99999),
+            ("seed_bp", 5, 2, 19),
+            ("acc_width", 150, 0, 99998),
             ("threads", 2, 1, 128),
         ]:
             result = cls._validate_int_range(inputs, name, default, minimum, maximum)
