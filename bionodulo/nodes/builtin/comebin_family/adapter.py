@@ -31,6 +31,7 @@ class COMEBinNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1038/s41467-023-44290-z"]
     CITATION_TEXT = "COMEBin enables accurate and robust binning of metagenomic contigs using contrastive multi-view representation learning."
     VERSION = "1.0.4"
+    CACHE_VERSION = "1.0.4-bins"
     SHELL = True
 
     @classmethod
@@ -44,9 +45,16 @@ class COMEBinNode(CommandNode):
     @classmethod
     def _bam_identifiers(cls, inputs: dict[str, Any], bam_files: list[str]) -> list[str]:
         identifiers = _as_list(inputs.get("bam_identifiers"))
-        if identifiers:
-            return [_safe_identifier(identifier) for identifier in identifiers]
-        return [_safe_identifier(Path(path).stem) for path in bam_files]
+        identifiers.extend(Path(path).stem for path in bam_files[len(identifiers) :])
+        names: list[str] = []
+        for identifier in identifiers[: len(bam_files)]:
+            base = name = _safe_identifier(identifier)
+            number = 2
+            while name in names:
+                name = f"{base}_{number}"
+                number += 1
+            names.append(name)
+        return names
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -57,7 +65,7 @@ class COMEBinNode(CommandNode):
             _shell_join(["mkdir", "-p", out, "outputs", "bam_files"]),
             _shell_join(["ln", "-s", str(inputs.get("assembly_file", "")), assembly]),
         ]
-        for path, identifier in zip(bam_files, cls._bam_identifiers(inputs, bam_files), strict=False):
+        for path, identifier in zip(bam_files, cls._bam_identifiers(inputs, bam_files), strict=True):
             commands.append(_shell_join(["ln", "-s", path, f"./bam_files/{identifier}.bam"]))
         cmd = [
             "run_comebin.sh",
@@ -81,7 +89,7 @@ class COMEBinNode(CommandNode):
             str(inputs.get("batch", 1024)),
         ]
         commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-", "${GALAXY_SLOTS:-").replace("}'", "}"))
-        commands.append(_shell_join(["cp", "-r", "outputs/comebin_res/comebin_res_bins", f"{out}/bins"]))
+        commands.append(_shell_join(["cp", "-r", "outputs/comebin_res/comebin_res_bins/.", f"{out}/bins"]))
         return " && ".join(commands)
 
     @classmethod
@@ -104,10 +112,10 @@ class COMEBinNode(CommandNode):
                 ),
                 "bam_identifiers": (
                     "STRING",
-                    {"default": [], "multiple": True, "advanced": True, "description": "Galaxy collection element identifiers for BAMs"},
+                    {"default": [], "multiple": True, "advanced": True, "description": "Sample names for the BAM files, in their order (empty: the file names)"},
                 ),
                 "learning": ("INT", {"default": 6, "min": 1, "description": "Views for contrastive multi-view learning"}),
-                "loss": ("FLOAT", {"default": 0.15, "min": 0, "description": "Temperature in the contrastive loss function"}),
+                "loss": ("FLOAT", {"default": 0.15, "min": 0, "description": "Temperature in the contrastive loss function; COMEBin advises 0.07 for assemblies with an N50 above 10000 and 0.15 for others"}),
                 "emb_comebin": ("INT", {"default": 2048, "min": 1, "description": "Embedding size for the COMEBin network"}),
                 "emb_cov": ("INT", {"default": 2048, "min": 1, "description": "Embedding size for the coverage network"}),
                 "batch": ("INT", {"default": 1024, "min": 1, "description": "Batch size"}),
@@ -176,6 +184,12 @@ class COMEBinBamNode(CommandNode):
         return str(path).endswith(".gz")
 
     @classmethod
+    def _stage(cls, path: str, name: str) -> str:
+        if cls._is_gz(path):
+            return f"gunzip -c {shlex.quote(path)} > {name}"
+        return _shell_join(["ln", "-s", path, name])
+
+    @classmethod
     def _paired_reads(cls, inputs: dict[str, Any]) -> tuple[str, str]:
         reads = inputs.get("paired_reads")
         if isinstance(reads, dict):
@@ -190,29 +204,14 @@ class COMEBinBamNode(CommandNode):
         out = _out(inputs)
         commands = [_shell_join(["mkdir", "-p", "outputs", out])]
         assembly = str(inputs.get("assembly", ""))
-        if cls._is_gz(assembly):
-            commands.append(_shell_join(["ln", "-s", assembly, "assembly.fasta.gz"]))
-            commands.append(_shell_join(["gunzip", "assembly.fasta.gz"]))
-        else:
-            commands.append(_shell_join(["ln", "-s", assembly, "assembly.fasta"]))
+        commands.append(cls._stage(assembly, "assembly.fasta"))
         read_type = cls._read_type(inputs)
         if read_type == "normal":
             forward, reverse = cls._paired_reads(inputs)
-            if cls._is_gz(forward):
-                commands.append(_shell_join(["ln", "-s", forward, "read_1.fastq.gz"]))
-                commands.append(_shell_join(["ln", "-s", reverse, "read_2.fastq.gz"]))
-                commands.append(_shell_join(["gunzip", "read_1.fastq.gz"]))
-                commands.append(_shell_join(["gunzip", "read_2.fastq.gz"]))
-            else:
-                commands.append(_shell_join(["ln", "-s", forward, "read_1.fastq"]))
-                commands.append(_shell_join(["ln", "-s", reverse, "read_2.fastq"]))
+            commands.append(cls._stage(forward, "read_1.fastq"))
+            commands.append(cls._stage(reverse, "read_2.fastq"))
         else:
-            single_reads = str(inputs.get("single_reads", ""))
-            if cls._is_gz(single_reads):
-                commands.append(_shell_join(["ln", "-s", single_reads, "read.fastq.gz"]))
-                commands.append(_shell_join(["gunzip", "read.fastq.gz"]))
-            else:
-                commands.append(_shell_join(["ln", "-s", single_reads, "read.fastq"]))
+            commands.append(cls._stage(str(inputs.get("single_reads", "")), "read.fastq"))
         cmd = [
             "gen_cov_file.sh",
             "-a",
@@ -246,12 +245,12 @@ class COMEBinBamNode(CommandNode):
                 "read_type": ("STRING", {"default": "normal", "options": ["normal", "single"], "description": "Paired-end or single-end reads"}),
             },
             "optional": {
-                "input_type": ("STRING", {"default": "paired", "options": ["paired", "single"], "description": "Paired collection or separate reads"}),
+                "input_type": ("STRING", {"default": "paired", "options": ["paired", "single"], "description": "No effect: paired_reads is used when it holds two files, else forward and reverse"}),
                 "paired_reads": ("FASTQ_LIST", {"default": "", "description": "Paired read collection or [forward, reverse]"}),
                 "forward": ("FASTQ", {"default": "", "description": "Forward FASTQ for separate paired reads"}),
                 "reverse": ("FASTQ", {"default": "", "description": "Reverse FASTQ for separate paired reads"}),
                 "single_reads": ("FASTQ", {"default": "", "description": "Single-end FASTQ"}),
-                "length": ("INT", {"default": 1000, "min": 1, "description": "Minimum contig length"}),
+                "length": ("INT", {"default": 1000, "min": 1, "description": "No effect in COMEBin 1.0.4: gen_cov_file.sh reads the value but aligns to all contigs"}),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},

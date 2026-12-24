@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import shlex
 from pathlib import Path
 
@@ -602,7 +603,7 @@ def test_comebin_renders_binning_command_outputs_and_validation(tmp_path: Path) 
         "mkdir -p /work/comebin outputs bam_files && ln -s 'assembly file.fa' Sample_Assembly_1.fasta && "
         "ln -s 'sample A.bam' ./bam_files/sample_A.bam && ln -s sample/B.bam ./bam_files/sample_B.bam && "
         "run_comebin.sh -a Sample_Assembly_1.fasta -o outputs -p bam_files -t ${GALAXY_SLOTS:-10} "
-        "-l 0.07 -n 8 -e 1024 -c 512 -b 256 && cp -r outputs/comebin_res/comebin_res_bins /work/comebin/bins"
+        "-l 0.07 -n 8 -e 1024 -c 512 -b 256 && cp -r outputs/comebin_res/comebin_res_bins/. /work/comebin/bins"
     )
     assert node_class.render_command(
         {
@@ -614,7 +615,7 @@ def test_comebin_renders_binning_command_outputs_and_validation(tmp_path: Path) 
         "mkdir -p /work/comebin outputs bam_files && ln -s assembly.fa assembly.fa.fasta && "
         "ln -s sample.bam ./bam_files/sample.bam && run_comebin.sh -a assembly.fa.fasta -o outputs -p bam_files "
         "-t ${GALAXY_SLOTS:-12} -l 0.15 -n 6 -e 2048 -c 2048 -b 1024 && "
-        "cp -r outputs/comebin_res/comebin_res_bins /work/comebin/bins"
+        "cp -r outputs/comebin_res/comebin_res_bins/. /work/comebin/bins"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "comebin" / "bins",
@@ -650,9 +651,8 @@ def test_comebin_bam_renders_coverage_bam_command_outputs_and_validation(tmp_pat
             "output": "/work/comebin_bam",
         }
     ) == (
-        "mkdir -p outputs /work/comebin_bam && ln -s assembly.fa.gz assembly.fasta.gz && gunzip assembly.fasta.gz && "
-        "ln -s 'reads R1.fastq.gz' read_1.fastq.gz && ln -s 'reads R2.fastq.gz' read_2.fastq.gz && "
-        "gunzip read_1.fastq.gz && gunzip read_2.fastq.gz && gen_cov_file.sh -a assembly.fasta -o outputs "
+        "mkdir -p outputs /work/comebin_bam && gunzip -c assembly.fa.gz > assembly.fasta && "
+        "gunzip -c 'reads R1.fastq.gz' > read_1.fastq && gunzip -c 'reads R2.fastq.gz' > read_2.fastq && gen_cov_file.sh -a assembly.fasta -o outputs "
         "-t ${GALAXY_SLOTS:-4} -l 1500 read_1.fastq read_2.fastq && "
         "mv outputs/work_files/read.bam /work/comebin_bam/bam_file.bam"
     )
@@ -680,7 +680,7 @@ def test_comebin_bam_renders_coverage_bam_command_outputs_and_validation(tmp_pat
         }
     ) == (
         "mkdir -p outputs /work/comebin_bam && ln -s assembly.fa assembly.fasta && "
-        "ln -s single.fastq.gz read.fastq.gz && gunzip read.fastq.gz && "
+        "gunzip -c single.fastq.gz > read.fastq && "
         "gen_cov_file.sh -a assembly.fasta -o outputs -t ${GALAXY_SLOTS:-1} -l 1000 --single-end read.fastq && "
         "mv outputs/work_files/read.bam /work/comebin_bam/bam_file.bam"
     )
@@ -746,7 +746,6 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
             "S_algorithm": "fastANI",
             "greedy_secondary_clustering": True,
             "clusterAlg": "single",
-            "run_tertiary_clustering": True,
             "warn_dist": 0.2,
             "warn_sim": 0.97,
             "warn_aln": 0.3,
@@ -756,7 +755,7 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
     ) == (
         "mkdir -p /work/drep_compare && ln -s 001 001.fasta && ln -s 002 002.fasta && ln -s 003 003.fasta && "
         "dRep compare outdir -g 001.fasta 002.fasta 003.fasta --SkipMash --S_algorithm fastANI "
-        "--greedy_secondary_clustering --S_ani 0.99 --cov_thresh 0.1 --clusterAlg single --run_tertiary_clustering "
+        "--greedy_secondary_clustering --S_ani 0.99 --cov_thresh 0.1 --clusterAlg single "
         "--warn_dist 0.2 --warn_sim 0.97 --warn_aln 0.3 --processors ${GALAXY_SLOTS:-1} && "
         "cp outdir/log/logger.log /work/drep_compare/log.txt && "
         "cp outdir/data_tables/Cdb.csv /work/drep_compare/Cdb.csv && cp outdir/data_tables/Ndb.csv /work/drep_compare/Ndb.csv"
@@ -773,8 +772,8 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
             "output": "/work/drep_compare",
         }
     ) == (
-        "mkdir -p /work/drep_compare && ln -s a.fa a.fa.fasta && ln -s b.fa b.fa.fasta && "
-        "dRep compare outdir -g a.fa.fasta b.fa.fasta --MASH_sketch 2000 --P_ani 0.85 "
+        "mkdir -p /work/drep_compare && ln -s a.fa a.fa && ln -s b.fa b.fa && "
+        "dRep compare outdir -g a.fa b.fa --MASH_sketch 2000 --P_ani 0.85 "
         "--multiround_primary_clustering --primary_chunksize 200 --SkipSecondary --clusterAlg average "
         "--warn_dist 0.25 --warn_sim 0.98 --warn_aln 0.25 --processors ${GALAXY_SLOTS:-1} && "
         "cp outdir/log/logger.log /work/drep_compare/log.txt && cp outdir/data_tables/Mdb.csv /work/drep_compare/Mdb.csv"
@@ -795,7 +794,7 @@ def test_drep_compare_renders_genome_comparison_command_outputs_and_validation(t
         "comparison_steps must be one of: default, SkipMash, SkipSecondary"
     )
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"], "S_algorithm": "bad"}) == (
-        "S_algorithm must be one of: fastANI, ANImf, ANIn, gANI, goANI"
+        "S_algorithm must be one of: fastANI, ANImf, ANIn, skani"
     )
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"], "P_ani": 1.2}) == "P_ani must be between 0 and 1"
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"], "MASH_sketch": -1}) == "MASH_sketch must be >= 0"
@@ -844,12 +843,12 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
     ) == (
         "mkdir -p /work/drep_dereplicate && ln -s 'Genome A.fa' Genome_A.fasta && ln -s sample/B.fna sample_B.fasta && "
         "dRep dereplicate outdir -g Genome_A.fasta sample_B.fasta --length 60000 --completeness 80 --contamination 10 "
-        "--checkM_method taxonomy_wf --set_recurison 2000 --checkm_group_size 2000 --MASH_sketch 1000 --P_ani 0.9 "
+        "--checkM_method taxonomy_wf --set_recursion 2000 --checkm_group_size 2000 --MASH_sketch 1000 --P_ani 0.9 "
         "--primary_chunksize 5000 --S_algorithm ANImf --n_PRESET normal --coverage_method larger --S_ani 0.99 --cov_thresh 0.1 "
         "--clusterAlg average --completeness_weight 1 --contamination_weight 5 --strain_heterogeneity_weight 1 --N50_weight 0.5 "
-        "--size_weight 0 --centrality_weight 1 --warn_dist 0.25 --warn_sim 0.98 --warn_aln 0.25 --processors ${GALAXY_SLOTS:-8} "
+        "--size_weight 0 --centrality_weight 1 --gen_warnings --warn_dist 0.25 --warn_sim 0.98 --warn_aln 0.25 --processors ${GALAXY_SLOTS:-8} "
         "|| (rc=$?; ls -ltr `find outdir -type f`; cat outdir/data/checkM/checkM_outdir/checkm.log; "
-        "cat outdir/log/logger.log; exit $rc) && cp -r outdir/dereplicated_genomes /work/drep_dereplicate/dereplicated_genomes && "
+        "cat outdir/log/logger.log; exit $rc) && cp -r outdir/dereplicated_genomes/. /work/drep_dereplicate/dereplicated_genomes && "
         "cp outdir/log/logger.log /work/drep_dereplicate/log.txt && cp outdir/log/warnings.txt /work/drep_dereplicate/warnings.txt && "
         "cp outdir/figures/Primary_clustering_dendrogram.pdf /work/drep_dereplicate/Primary_clustering_dendrogram.pdf && "
         "cp outdir/figures/Clustering_scatterplots.pdf /work/drep_dereplicate/Clustering_scatterplots.pdf && "
@@ -881,7 +880,7 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
         "--size_weight 0.1 --centrality_weight 2 --extra_weight_table weights.tsv --warn_dist 0.25 --warn_sim 0.98 "
         "--warn_aln 0.25 --processors ${GALAXY_SLOTS:-1} || (rc=$?; ls -ltr `find outdir -type f`; "
         "cat outdir/data/checkM/checkM_outdir/checkm.log; cat outdir/log/logger.log; exit $rc) && "
-        "cp -r outdir/dereplicated_genomes /work/drep_dereplicate/dereplicated_genomes && "
+        "cp -r outdir/dereplicated_genomes/. /work/drep_dereplicate/dereplicated_genomes && "
         "cp outdir/log/logger.log /work/drep_dereplicate/log.txt && "
         "cp outdir/data/checkM/checkM_outdir/Chdb.tsv /work/drep_dereplicate/Chdb.tsv"
     )
@@ -893,8 +892,8 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
             "output": "/work/drep_dereplicate",
         }
     ).startswith(
-        "mkdir -p /work/drep_dereplicate && ln -s a.fa a.fa.fasta && ln -s b.fa b.fa.fasta && "
-        "dRep dereplicate outdir -g a.fa.fasta b.fa.fasta --length 50000 --completeness 75 --contamination 25 "
+        "mkdir -p /work/drep_dereplicate && ln -s a.fa a.fa && ln -s b.fa b.fa && "
+        "dRep dereplicate outdir -g a.fa b.fa --length 50000 --completeness 75 --contamination 25 "
         "--ignoreGenomeQuality"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -923,6 +922,39 @@ def test_drep_dereplicate_renders_dereplication_command_outputs_and_validation(t
         "strain_heterogeneity_weight must be between 0 and 1"
     )
     assert node_class.VALIDATE_INPUTS({"genomes": ["a.fa", "b.fa"]}) is True
+
+
+def test_drep_outputs_are_named_after_the_selected_files(tmp_path: Path) -> None:
+    for node_id in ("drep_compare", "drep_dereplicate"):
+        node_class = _node_class(node_id)
+        every = {"select_outputs": list(node_class.OUTPUTS)}
+        mapped = node_class.MAP_PLANNED_OUTPUTS(node_class.PLAN_OUTPUTS(every, tmp_path))
+        assert set(mapped) == set(node_class.RETURN_NAMES)
+
+        mapped = node_class.MAP_PLANNED_OUTPUTS(node_class.PLAN_OUTPUTS({}, tmp_path))
+        assert mapped["clustering_scatterplots"].name == "Clustering_scatterplots.pdf"
+        assert "secondary_clustering_dendrograms" not in mapped
+
+
+def test_drep_compare_returns_its_files_by_name(tmp_path: Path) -> None:
+    node_class = _node_class("drep_compare")
+
+    class Context:
+        async def run_command(self, _command: str, **_kwargs: object) -> dict[str, object]:
+            for path in node_class.PLAN_OUTPUTS({}, tmp_path):
+                path.write_text("", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    result = asyncio.run(
+        node_class().run(genomes=["a.fa", "b.fa"], context=Context(), output_dir=str(tmp_path))
+    )
+
+    assert {name: Path(path).name for name, path in result["outputs"].items()} == {
+        "log": "log.txt",
+        "warnings": "warnings.txt",
+        "primary_clustering_dendrogram": "Primary_clustering_dendrogram.pdf",
+        "clustering_scatterplots": "Clustering_scatterplots.pdf",
+    }
 
 
 def test_cami_amber_renders_evaluation_command_outputs_and_validation(tmp_path: Path) -> None:
