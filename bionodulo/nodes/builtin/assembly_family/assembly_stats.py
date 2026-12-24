@@ -32,6 +32,11 @@ class AssemblyStatsNode(CommandNode):
     ]
     RETURN_TYPES = ("HTML_REPORT", "JSON")
     RETURN_NAMES = ("output_html", "output_json")
+    OUTPUT_NAME_BY_BASENAME = {
+        "output.html": "output_html",
+        "output.json": "output_json",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["asm2stats.minmaxgc.pl"]
     DOCUMENTATION_URL = "https://github.com/rjchallis/assembly-stats"
     CITATION_DOIS = [ASSEMBLY_STATS_CITATION_DOI]

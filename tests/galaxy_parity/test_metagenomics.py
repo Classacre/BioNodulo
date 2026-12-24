@@ -244,15 +244,15 @@ def test_eukrep_renders_fasta_and_names_commands_and_outputs(tmp_path: Path) -> 
         }
     ) == (
         "ln -s contigs.fasta input.fasta && "
-        "EukRep -i input.fasta -o /work/eukrep/output.fa --min 3000 --kmer_len 5 "
-        "--prokarya /work/eukrep/output_prokarya.fa --seq_names -m balanced --tie euk"
+        "EukRep -i input.fasta -o /work/eukrep/eukaryote_names.txt --min 3000 --kmer_len 5 "
+        "--prokarya /work/eukrep/prokaryote_names.txt --seq_names -m balanced --tie euk"
     )
     assert node_class.PLAN_OUTPUTS({"prokarya": True, "seq_names": True}, tmp_path) == [
-        tmp_path / "eukrep" / "output.fa",
-        tmp_path / "eukrep" / "output_prokarya.fa",
+        tmp_path / "eukrep" / "eukaryote_names.txt",
+        tmp_path / "eukrep" / "prokaryote_names.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"prokarya": False, "seq_names": True}, tmp_path) == [
-        tmp_path / "eukrep" / "output.fa",
+        tmp_path / "eukrep" / "eukaryote_names.txt",
     ]
     assert node_class.VALIDATE_INPUTS({"input": ""}) == "input FASTA is required"
     assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "kmer_len": 2}) == "kmer_len must be between 3 and 6"
