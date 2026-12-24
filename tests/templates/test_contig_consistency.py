@@ -6,8 +6,8 @@ Nothing rejects it at submit time, so a spot VM boots, the pipeline runs for
 minutes, and the region node dies -- after the credit is spent.
 
 Contig names are asserted against the CONTIG WE EXPECT the pinned URL to serve,
-recorded here from a real download. That keeps the check offline and fast while
-still failing if either side drifts.
+recorded here from a real download (except the yeast genome, see its entry).
+That keeps the check offline and fast while still failing if either side drifts.
 """
 
 from __future__ import annotations
@@ -17,14 +17,16 @@ import pytest
 from tests.support.templates import load_template, template_paths
 
 # genome URL substring -> the contig names that FASTA actually contains.
-# Verified by downloading each and reading its headers.
+# Verified by downloading each and reading its headers, the yeast genome excepted.
 KNOWN_GENOME_CONTIGS = {
     "sarscov2/genome/genome.fasta": {"MT192765.1"},
     "CRISPResso2/2b4430da9d14adb1a2d1205f7cb6c1ba6ce8f5d9/tests/smallGenome/smallGenome.fa": {"chr9", "chr11"},
     # nf-core methylseq lambda reference: single contig literally named "chr".
     "test-datasets/e7e1fb8940fc14e2336101147a31ce8e0eda6264/reference/genome.fa": {"chr"},
     "zenodo.org/record/582600/files/wildtype.fna": {"Wildtype"},
-    # nf-core chipseq yeast genome, nuclear chromosomes.
+    # nf-core chipseq yeast genome. NOT read from the FASTA: the names come from
+    # the earlier ChIP-Seq template test (contigs I..XVI). The file has a 17th
+    # contig, which is not listed here.
     "test-datasets/dc342f94ec86799d7bd635e7192b1cbb3654b559/reference/genome.fa": {
         "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI",
     },
