@@ -335,7 +335,7 @@ describe('a sample sheet', () => {
     await run({ samples }, h);
 
     expect(toasts()).toEqual([['error', 'Sample sheet batch failed']]);
-    expect(logLines().at(-1)).toMatchObject({ level: 'error', message: 'Sample sheet batch failed: quota' });
+    expect(logLines().at(-1)).toMatchObject({ level: 'error', message: 'Sample sheet batch failed: From row 2 (Sample B) on, no run was started: quota' });
     expect(store.get(consoleOpenAtom)).toBe(false);
   });
 });

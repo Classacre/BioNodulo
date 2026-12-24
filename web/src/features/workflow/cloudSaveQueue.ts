@@ -214,6 +214,9 @@ export class CloudSaveQueue {
   private readonly serverIds = new Set<string>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly scheduledKeys = new Map<string, string>();
+  // Tabs whose debounced saves wait (see hold), and the save that fell due meanwhile.
+  private readonly holds = new Map<string, number>();
+  private readonly dueSaves = new Map<string, () => void>();
   private readonly queuedKeys = new Map<string, string>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly latestKeys = new Map<string, string>();
@@ -263,6 +266,7 @@ export class CloudSaveQueue {
     this.retired = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.dueSaves.clear();
   }
 
   // --- Save states ---------------------------------------------------------
@@ -312,6 +316,7 @@ export class CloudSaveQueue {
     const timer = this.timers.get(id);
     if (timer) clearTimeout(timer);
     this.timers.delete(id);
+    this.dueSaves.delete(id);
     this.scheduledKeys.delete(id);
   }
 
@@ -462,11 +467,40 @@ export class CloudSaveQueue {
     this.clearTimer(id);
     this.setState(id, { key, phase: 'pending' });
     this.scheduledKeys.set(id, key);
-    this.timers.set(id, setTimeout(() => {
-      this.timers.delete(id);
+    const send = () => {
       this.scheduledKeys.delete(id);
       void this.enqueue(wf, key).catch(() => undefined);
+    };
+    this.timers.set(id, setTimeout(() => {
+      this.timers.delete(id);
+      if (this.holds.has(id)) this.dueSaves.set(id, send);
+      else send();
     }, immediate ? 0 : SAVE_DELAY_MS));
+  }
+
+  /**
+   * Keeps the tab's debounced saves back until the returned function is
+   * called: one that falls due meanwhile stays scheduled and is sent then,
+   * unless a newer edit took its place. For a run whose definition was saved
+   * into the tab's row and is still to be read there. A save that is asked for
+   * (saveNow) is not kept back.
+   */
+  hold(id: string): () => void {
+    this.holds.set(id, (this.holds.get(id) ?? 0) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const others = (this.holds.get(id) ?? 1) - 1;
+      if (others > 0) {
+        this.holds.set(id, others);
+        return;
+      }
+      this.holds.delete(id);
+      const send = this.dueSaves.get(id);
+      this.dueSaves.delete(id);
+      send?.();
+    };
   }
 
   /**
