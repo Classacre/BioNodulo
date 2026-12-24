@@ -35,6 +35,7 @@ class UcscTwoBitToFaNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{UCSC_UTILS_CITATION_DOI}"]
     CITATION_TEXT = UCSC_UTILS_CITATION_TEXT
     VERSION = "482"
+    CACHE_VERSION = "482-range"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -73,11 +74,20 @@ class UcscTwoBitToFaNode(CommandNode):
             value = inputs.get(name, "")
             if str(value) != "" and int(value) < 0:
                 return f"{name} must be greater than or equal to 0"
-        if str(inputs.get("start", "")) != "" and str(inputs.get("end", "")) != "":
-            if int(inputs.get("end")) < int(inputs.get("start")):
-                return "end must be greater than or equal to start"
         if str(inputs.get("seq", "")) != "" and str(inputs.get("seqList", "")) != "":
             return "seq and seqList cannot both be set"
+        # twoBitToFa drops a range it cannot use and writes the whole sequence
+        # or the whole file instead.
+        start = int(inputs["start"]) if str(inputs.get("start", "")) != "" else 0
+        end = int(inputs["end"]) if str(inputs.get("end", "")) != "" else None
+        if start == 0 and end is None:
+            return True
+        if end is not None and end <= start:
+            return f"end must be greater than start, but the range is {start} to {end}"
+        if str(inputs.get("seq", "")) == "":
+            return "start and end need seq; name the sequence there, or write name:start-end lines into seqList"
+        if end is None:
+            return f"start needs end: without it twoBitToFa ignores start={start} and writes the whole sequence"
         return True
 
     @classmethod
@@ -93,11 +103,19 @@ class UcscTwoBitToFaNode(CommandNode):
                 ),
                 "start": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Zero-based start position within the selected sequence"},
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Zero-based start position within the sequence named in seq; needs end",
+                    },
                 ),
                 "end": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Non-inclusive end position within the selected sequence"},
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "Non-inclusive end position within the sequence named in seq, above start",
+                    },
                 ),
                 "seqList": (
                     "FILE",

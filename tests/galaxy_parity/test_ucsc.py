@@ -506,8 +506,10 @@ def test_ucsc_twobittofa_validates_required_input_coordinates_and_region_sources
         "end must be greater than or equal to 0"
     )
     assert node_class.VALIDATE_INPUTS({"twobit_input": "input.2bit", "start": 250, "end": 100}) == (
-        "end must be greater than or equal to start"
+        "end must be greater than start, but the range is 250 to 100"
     )
+    # A start of 0 without an end asks for the whole sequence, which the tool gives.
+    assert node_class.VALIDATE_INPUTS({"twobit_input": "input.2bit", "seq": "chr1", "start": 0}) is True
     assert node_class.VALIDATE_INPUTS({"twobit_input": "input.2bit", "seq": "chr1", "seqList": "regions.txt"}) == (
         "seq and seqList cannot both be set"
     )
