@@ -27,7 +27,9 @@ class VcflibVcffilterNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcffilter.out',)
     STDOUT_OUTPUT_INDEX = 0
-    INPUT_RULES = (('any_of', 'info_filter', 'genotype_filter'), ('needs', 'keep_info', 'genotype_filter'))
+    CACHE_VERSION = '1.0.15-samples'
+    FLAG_TOKENS = {'info_filter_2': '--info-filter'}
+    INPUT_RULES = (('any_of', 'info_filter', 'genotype_filter'), ('needs', 'keep_info', 'genotype_filter'), ('only_one', 'filter_sites', 'genotype_filter'), ('only_one', 'filter_sites', 'tag_pass'), ('only_one', 'filter_sites', 'tag_fail'), ('only_one', 'filter_sites', 'allele_tag'), ('needs', 'info_filter_2', 'info_filter'), ('needs', 'invert', 'info_filter'), ('needs', 'tag_pass', 'info_filter'), ('needs', 'tag_fail', 'info_filter'), ('needs', 'allele_tag', 'info_filter'))
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcffilter']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -43,14 +45,15 @@ class VcflibVcffilterNode(VcflibBase):
                 "info_filter": ('STRING', {'description': 'a filter on the INFO fields of records, such as DP > 10; removes alleles that do not pass. This or genotype_filter is needed', 'default': ''}),
                 "genotype_filter": ('STRING', {'description': 'a filter on the genotype fields of records, such as GT = 1|1', 'default': ''}),
                 "keep_info": ('BOOLEAN', {'description': 'with genotype_filter: keeps variant info, but removes the genotype', 'default': False}),
-                "filter_sites": ('BOOLEAN', {'description': 'filter entire records, not just alleles', 'default': False}),
-                "tag_pass": ('STRING', {'description': 'tag vcf records as positively filtered with this tag, print all records', 'default': ''}),
-                "tag_fail": ('STRING', {'description': 'tag vcf records as negatively filtered with this tag, print all records', 'default': ''}),
+                "filter_sites": ('BOOLEAN', {'description': 'filter entire records, not just alleles. Not with a tag or genotype_filter: the tool then writes the records without their samples.', 'default': False}),
+                "tag_pass": ('STRING', {'description': 'tag vcf records as positively filtered with this tag, print all records. Works with info_filter.', 'default': ''}),
+                "tag_fail": ('STRING', {'description': 'tag vcf records as negatively filtered with this tag, print all records. Works with info_filter and needs tag_pass or allele_tag.', 'default': ''}),
                 "append_filter": ('BOOLEAN', {'description': "append the existing filter tag, don't just replace it", 'default': False}),
-                "allele_tag": ('STRING', {'description': 'apply -t on a per-allele basis.  adds or sets the corresponding INFO field tag', 'default': ''}),
-                "invert": ('BOOLEAN', {'description': 'inverts the filter, e.g. grep -v', 'default': False}),
-                "or": ('BOOLEAN', {'description': 'use logical OR instead of AND to combine filters', 'default': False}),
+                "allele_tag": ('STRING', {'description': 'write the result of each allele into this INFO field instead of the FILTER column: the text of tag_pass (PASS when that is empty) or of tag_fail. Works with info_filter', 'default': ''}),
+                "invert": ('BOOLEAN', {'description': 'inverts the filter, e.g. grep -v. Applies to the INFO filters only.', 'default': False}),
+                "or": ('BOOLEAN', {'description': 'a record needs to pass only one of info_filter and info_filter_2, not both. Does not apply to genotype_filter', 'default': False}),
                 "region": ('STRING', {'description': 'specify a region on which to target the filtering, requires a BGZF compressed file which has been indexed with tabix.  any number of regions may be specified.', 'default': ''}),
+                "info_filter_2": ('STRING', {'description': 'a second filter on the INFO fields; both must pass, or one of them with or', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -63,6 +66,8 @@ class VcflibVcffilterNode(VcflibBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
+        if inputs.get("tag_fail") and not (inputs.get("tag_pass") or inputs.get("allele_tag")):
+            return "Input 'tag_fail' works only together with 'tag_pass' or 'allele_tag'; set one of them too or leave 'tag_fail' out"
         return True
 
     @classmethod

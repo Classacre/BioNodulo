@@ -2,7 +2,7 @@
 
 from typing import Any
 
-_VCF = "Input VCF file"
+_PHASED_VCF = "Input VCF file, phased and bgzipped, with its .tbi index beside it"
 
 
 def _table_by_f(description: str) -> dict[str, Any]:
@@ -38,11 +38,19 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                        "the target group.",
     },
     "vcflib_genotypesummary": {
+        "description": "Counts the genotypes of each target individual over the bi-allelic SNVs and indels: not called, "
+                       "homozygous reference, heterozygous and homozygous alternate.",
         "inputs": {"ancestral": {"switch": True}},
         "cache": "1.0.15-switch",
     },
     "vcflib_ihs": {
-        "inputs": {"input": {"description": "Input VCF file, phased and bgzipped, with its .tbi index beside it"}},
+        "inputs": {"input": {"description": _PHASED_VCF}},
+    },
+    "vcflib_meltehh": {
+        "description": "meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. "
+                       "The columns of its table are position, EHH, allele (0 is the reference) and direction.",
+        "inputs": {"input": {"description": _PHASED_VCF}, "position": {"flag": "--pos"}},
+        "cache": "1.0.15-position",
     },
     "vcflib_normalize_ihs": _table_by_f("Output of iHS or XP-EHH"),
     "vcflib_permutegpat": {
@@ -70,6 +78,14 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_pfst": {
         "cache": "1.0.15-switch",
     },
+    "vcflib_pvst": {
+        "description": "pVst calculates vst, a measure of CNV stratification. In 1.0.15 the table lists the copy numbers of "
+                       "the background group before those of the target group.",
+        "inputs": {
+            "cpu": {"no_effect": "with more than one CPU the tool leaves out the last records, so it always runs with one"},
+        },
+        "cache": "1.0.15-records",
+    },
     "vcflib_segmentfst": _table_by_f("Output of wcFst"),
     "vcflib_segmentihs": {
         **_table_by_f("Output of normalize-iHS"),
@@ -91,7 +107,21 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcf2dag": {
         "inputs": {"reference": {"required": True, "path": "file"}},
     },
+    "vcflib_vcf2tsv": {
+        "description": "Converts VCF to a tab-delimited table with one row per alternate allele, or with genotypes one row "
+                       "per allele and sample. Empty values are written as a dot.",
+        "inputs": {
+            "genotypes": {"type": "BOOLEAN", "default": False,
+                          "description": "write one row per sample, with its genotype fields"},
+        },
+    },
     "vcflib_vcfaddinfo": _second_file("VCF file that gets the INFO fields", "VCF file the INFO fields are taken from"),
+    "vcflib_vcfallelicprimitives": {
+        "description": "Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into "
+                       "multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are "
+                       "handled. Deletion alleles will result in haploid (missing allele) genotypes. The authors keep this "
+                       "tool for older workflows only and recommend vcfwave instead.",
+    },
     "vcflib_vcfannotate": {
         "inputs": {
             "bed": {"required": True, "path": "file"},
@@ -123,12 +153,29 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcfcommonsamples": _second_file("VCF file to take samples out of", "VCF file that names the samples to keep"),
     "vcflib_vcfentropy": {
         "inputs": {"fasta_reference": {"required": True, "path": "file"}, "window_size": {"required": True}},
+        "check": """
+            size = str(inputs.get("window_size") or "0").strip()
+            if not size.isdecimal() or int(size) < 1:
+                return f"Input 'window_size' is {size!r}; use a whole number of 1 or more"
+        """,
     },
     "vcflib_vcfevenregions": {
         "inputs": {
             "fasta_reference": {"required": True, "path": "file",
                                 "description": "FASTA reference file; its sequence lengths end the last regions"},
+            "number_of_regions": {"note": "Leave it empty when number_of_positions is set"},
+            "number_of_positions": {"note": "Leave it empty when number_of_regions is set"},
         },
+        # 0 positions is the value of the tool for "not set".
+        "check": """
+            positions = str(inputs.get("number_of_positions") or "").strip()
+            if positions not in ("", "0") and str(inputs.get("number_of_regions") or "").strip():
+                return "Inputs number_of_regions and number_of_positions cannot be used together; set only one of them"
+        """,
+    },
+    "vcflib_vcffixup": {
+        "description": "Counts the genotypes of the samples and writes AC, AF, AN and NS into each record. Values that are "
+                       "already there are replaced.",
     },
     "vcflib_vcffilter": {
         "inputs": {
@@ -136,8 +183,37 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                                            "not pass. This or genotype_filter is needed"},
             "genotype_filter": {"description": "a filter on the genotype fields of records, such as GT = 1|1"},
             "keep_info": {"description": "with genotype_filter: keeps variant info, but removes the genotype"},
+            "info_filter_2": {"type": "STRING", "flag": "--info-filter",
+                              "description": "a second filter on the INFO fields; both must pass, or one of them with or"},
+            "filter_sites": {"note": "Not with a tag or genotype_filter: the tool then writes the records without their "
+                                     "samples"},
+            "tag_pass": {"note": "Works with info_filter"},
+            "tag_fail": {"note": "Works with info_filter and needs tag_pass or allele_tag"},
+            "allele_tag": {"description": "write the result of each allele into this INFO field instead of the FILTER column: "
+                                          "the text of tag_pass (PASS when that is empty) or of tag_fail. Works with "
+                                          "info_filter"},
+            "invert": {"note": "Applies to the INFO filters only"},
+            "or": {"description": "a record needs to pass only one of info_filter and info_filter_2, not both. Does not "
+                                  "apply to genotype_filter"},
         },
-        "rules": (("any_of", "info_filter", "genotype_filter"), ("needs", "keep_info", "genotype_filter")),
+        "rules": (
+            ("any_of", "info_filter", "genotype_filter"),
+            ("needs", "keep_info", "genotype_filter"),
+            ("only_one", "filter_sites", "genotype_filter"),
+            ("only_one", "filter_sites", "tag_pass"),
+            ("only_one", "filter_sites", "tag_fail"),
+            ("only_one", "filter_sites", "allele_tag"),
+            ("needs", "info_filter_2", "info_filter"),
+            ("needs", "invert", "info_filter"),
+            ("needs", "tag_pass", "info_filter"),
+            ("needs", "tag_fail", "info_filter"),
+            ("needs", "allele_tag", "info_filter"),
+        ),
+        "check": """
+            if inputs.get("tag_fail") and not (inputs.get("tag_pass") or inputs.get("allele_tag")):
+                return "Input 'tag_fail' works only together with 'tag_pass' or 'allele_tag'; set one of them too or leave 'tag_fail' out"
+        """,
+        "cache": "1.0.15-samples",
     },
     "vcflib_vcfgeno2haplo": {
         "inputs": {"reference": {"required": True, "path": "file"}},

@@ -53,6 +53,9 @@ class VcflibVcfentropyNode(VcflibBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
+        size = str(inputs.get("window_size") or "0").strip()
+        if not size.isdecimal() or int(size) < 1:
+            return f"Input 'window_size' is {size!r}; use a whole number of 1 or more"
         return True
 
     @classmethod
