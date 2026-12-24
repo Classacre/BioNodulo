@@ -525,31 +525,39 @@ def resolve_inputs(
     for edge in edge_map.get(node_id, []):
         edge_count[edge_target_port(edge)] = edge_count.get(edge_target_port(edge), 0) + 1
     collected_list: dict[str, list[Any]] = {}
+    linked: set[str] = set()
     for edge in edge_map.get(node_id, []):
         tgt_port = edge_target_port(edge)
         value = edge_value(edge, node_outputs)
         if value is NO_VALUE:
             continue
+        linked.add(tgt_port)
         if tgt_port in list_ports and edge_count.get(tgt_port, 0) > 1:
-            bucket = collected_list.setdefault(tgt_port, [])
-            if isinstance(value, (list, tuple)):
-                bucket.extend(value)
-            else:
-                bucket.append(value)
+            collected_list.setdefault(tgt_port, []).append(value)
         else:
             inputs[tgt_port] = value
 
     for port, values in collected_list.items():
-        inputs[port] = values
+        inputs[port] = gathered(values)
 
-    # Explicit per-node overrides win over everything resolved above
-    # (used to map a subgraph's parent inputs onto its inner nodes).
-    if input_overrides:
-        node_overrides = input_overrides.get(node_id)
-        if node_overrides:
-            inputs.update(node_overrides)
+    # What the subgraph around this node hands in through its ports wins over
+    # everything resolved above, except where the input gathers: there the
+    # ports' values come first and those of the links inside after them.
+    for port, value in ((input_overrides or {}).get(node_id) or {}).items():
+        inputs[port] = gathered([value, inputs[port]]) if port in list_ports and port in linked else value
 
     return inputs
+
+
+def gathered(values: list[Any]) -> list[Any]:
+    """The values of several connections into one gathering input as one flat list, in their order."""
+    flat: list[Any] = []
+    for value in values:
+        if isinstance(value, (list, tuple)):
+            flat.extend(value)
+        else:
+            flat.append(value)
+    return flat
 
 
 def list_input_ports(registry: Any, node: dict[str, Any]) -> set[str]:

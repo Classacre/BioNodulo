@@ -4,10 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureWebsiteApi, getCloudSession, websiteApiBase } from '../api/session';
 import { listCloudWorkflows } from '../api/website';
-import { registerTokenRefresher, setToken } from '../auth/authStorage';
+import { registerTokenRefresher, setAuthUser, setToken } from '../auth/authStorage';
 import { installMcpRuntime, type McpCloudRuntime } from '../mcp/runtime';
 
 const TOKEN_KEY = 'bionodulo_auth_token';
+const signIn = () => setAuthUser({ id: 'user_ada', name: 'Ada', color: '#123456', kind: 'account' });
 
 function fetchAnswering(...statuses: number[]) {
   const fetchMock = vi.fn(async () => {
@@ -64,6 +65,7 @@ describe('the desktop app signed in to an account', () => {
 
   it('sends the account token to the account\'s website and no cookie', async () => {
     setToken('desktop-token');
+    signIn();
     const session = getCloudSession();
     expect(session.kind).toBe('bearer');
     await expect(session.authHeader()).resolves.toEqual({ Authorization: 'Bearer desktop-token' });
@@ -78,6 +80,7 @@ describe('the desktop app signed in to an account', () => {
 
   it('asks for a new token once when the website refuses a lapsed one, and sends that one', async () => {
     setToken('lapsed-token');
+    signIn();
     registerTokenRefresher(async () => {
       setToken('fresh-token');
       return 'fresh-token';

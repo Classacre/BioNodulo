@@ -27,7 +27,7 @@ def test_the_editor_s_workflow_has_the_fields_every_workflow_has() -> None:
 
 def test_each_part_of_the_workflow_is_read_with_the_names_a_saved_document_uses() -> None:
     assert {"id", "type", "position", "params", "ui", "node_info", "parentId"} <= editor_workflow_fields("WorkflowNode")
-    assert editor_workflow_fields("WorkflowEdge") == {"id", "from", "to"}
+    assert editor_workflow_fields("WorkflowEdge") == {"id", "from", "to", "order"}
     assert editor_workflow_fields("WorkflowParameter") == set(contract.WorkflowParameter.model_fields)
 
 

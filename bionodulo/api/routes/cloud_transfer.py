@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 from typing import Any
 
@@ -167,8 +166,10 @@ async def cloud_upload_directory(request: Request, state: State) -> dict[str, An
 async def cloud_download(request: Request, state: State) -> dict[str, Any]:
     """Relay a cloud file down to the local workspace via a presigned GET.
 
-    Saves under workspace/cloud-downloads/. Returns a transfer id + the relative
-    save path.
+    Saves under workspace/cloud-downloads/, never over another file. Returns a
+    transfer id and the relative path chosen now; the transfer's own record
+    (``save_path``) has the final one, which differs when a file of that name
+    came there while the download ran.
     """
     settings = state.settings
     body = await request.json()
@@ -177,17 +178,16 @@ async def cloud_download(request: Request, state: State) -> dict[str, Any]:
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
     service.validate_s3_url(url)
-    # Sanitize the name so it cannot escape the downloads dir.
-    name = os.path.basename(raw_name).replace("..", "_").strip() or "download"
+    # One path segment, so it cannot leave the downloads folder.
+    name = service.download_file_name(raw_name)
     downloads_root = (settings.project_root / "cloud-downloads").resolve()
-    save_path = (downloads_root / name).resolve()
-    # Resolve links and require the file to remain inside cloud-downloads.
-    if (downloads_root.parent != settings.project_root.resolve()
-            or save_path.parent != downloads_root):
+    # A link in the folder's place would lead out of the workspace. A link in
+    # the file's place is a name that is taken: it is neither followed nor replaced.
+    if downloads_root.parent != settings.project_root.resolve():
         raise HTTPException(status_code=400, detail="Invalid save path")
 
-    transfer = state.cloud_transfers.start_download(name, url, save_path)
-    return {"transfer_id": transfer["transfer_id"], "save_path": f"cloud-downloads/{name}"}
+    transfer = state.cloud_transfers.start_download(name, url, downloads_root / name)
+    return {"transfer_id": transfer["transfer_id"], "save_path": transfer["save_path"]}
 
 
 @router.get("/workspace/cloud-transfer/{tid}")

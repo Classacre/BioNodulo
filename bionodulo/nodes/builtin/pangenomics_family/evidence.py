@@ -158,7 +158,15 @@ NODE_EVIDENCE.update(
             documentation_url=(
                 f"https://github.com/ComparativeGenomicsToolkit/cactus/blob/{CACTUS_COMMIT}/doc/pangenome.md"
             ),
-            package_constraints=("cactus==2.9.9",),
+            package_constraints=(
+                "cactus==2.9.9",
+                "vg==1.63.1",
+                "hal2vg==1.1.8",
+                "gfaffix==0.2.1",
+                "vcfbub==0.1.1",
+                "odgi==0.9.2",
+                "mash==2.3",
+            ),
             source_ref="v2.9.9",
         ),
         "cactus_cactus": PangenomicsEvidence(
@@ -183,7 +191,7 @@ NODE_EVIDENCE.update(
             documentation_url=(
                 f"https://github.com/galaxyproject/tools-iuc/blob/{TOOLS_IUC_COMMIT}/tools/cactus/cactus_export.xml"
             ),
-            package_constraints=("cactus==2.9.9", "tar>=1.34"),
+            package_constraints=("cactus==2.9.9", "hal2vg==1.1.8", "tar>=1.34"),
             source_ref="v2.9.9 runtime with Tools-IUC wrapper 2.7.1+galaxy0",
             wrapper_version="2.7.1+galaxy0",
             wrapper_commit=TOOLS_IUC_COMMIT,

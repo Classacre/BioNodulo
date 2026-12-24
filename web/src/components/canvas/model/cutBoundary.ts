@@ -4,7 +4,8 @@
 // The cut keeps them with the copy, and Paste with links on the same level
 // puts them back on the pasted nodes, as they were.
 import type { WorkflowEdge, WorkflowNode } from '../../../types';
-import { normalizePort, resolveLevel, viewPrefix, writeLevelBack } from '../../../utils/subgraphView';
+import { sameInput, sameLink } from '../../../utils/inputLinks';
+import { getInnerWorkflow, normalizePort, resolveLevel, viewPrefix, writeLevelBack } from '../../../utils/subgraphView';
 
 interface Graph { nodes: WorkflowNode[]; edges: WorkflowEdge[] }
 
@@ -70,12 +71,14 @@ export function boundaryOfCut(root: Graph, path: readonly string[], gone: Readon
  * when the paste is on the level the cut was made on. A port whose name is
  * taken, or whose slot something else feeds now, stays away, and so does a
  * link whose other end is gone or is no longer of its type, or whose input
- * another link feeds. `missing` counts the recorded links on the level above,
+ * another link feeds. An input that `gathers` values takes a port or a link
+ * beside the ones it has. `missing` counts the recorded links on the level above,
  * into the copy and out of it, that were not made again: every link of a port
  * that stays away, and each link of a restored port that does.
  */
 export function restoreBoundary(
   root: Graph, path: readonly string[], boundary: CutBoundary | undefined, idMap: ReadonlyMap<string, string>,
+  gathers: (node: WorkflowNode | undefined, input: string) => boolean = () => false,
 ): Graph & { missing: number } {
   const ports = boundary?.ports ?? [];
   let missing = 0;
@@ -85,7 +88,7 @@ export function restoreBoundary(
   const host = containing?.nodes.find(node => node.id === hostId && node.type === 'subgraph');
   if (!containing || !host) return { ...root, missing: ports.reduce((sum, port) => sum + port.links.length, 0) };
   const prefix = viewPrefix([...path]);
-  const inner = (host.params?.workflow as { edges?: WorkflowEdge[] } | undefined)?.edges ?? [];
+  const inner = getInnerWorkflow(host);
   const typeOf = new Map(containing.nodes.map(node => [node.id, node.type]));
   const lists = { input: [...portEntries(host, 'input')], output: [...portEntries(host, 'output')] };
   let levelEdges = containing.edges;
@@ -95,7 +98,8 @@ export function restoreBoundary(
     const name = normalizePort(port.entry)?.name;
     const list = lists[port.direction];
     const taken = list.some(entry => normalizePort(entry)?.name === name);
-    const fed = port.direction === 'input' && inner.some(edge => edge.to.node === pasted && edge.to.input === port.slot);
+    const fed = port.direction === 'input' && !gathers(inner?.nodes.find(node => node.id === pasted), port.slot)
+      && inner?.edges.some(edge => edge.to.node === pasted && edge.to.input === port.slot);
     if (!pasted || !name || taken || fed) {
       missing += port.links.length;
       continue;
@@ -106,7 +110,8 @@ export function restoreBoundary(
     for (const { otherType, ...link } of port.links) {
       const input = port.direction === 'input';
       const atPort = input ? link.to.node === hostId && link.to.input === name : link.from.node === hostId && link.from.output === name;
-      const inputTaken = levelEdges.some(edge => edge.to.node === link.to.node && edge.to.input === link.to.input);
+      const several = gathers(containing.nodes.find(node => node.id === link.to.node), link.to.input);
+      const inputTaken = levelEdges.some(edge => (several ? sameLink : sameInput)(edge, link));
       if (atPort && typeOf.get(input ? link.from.node : link.to.node) === otherType && !inputTaken) levelEdges = [...levelEdges, link];
       else missing += 1;
     }

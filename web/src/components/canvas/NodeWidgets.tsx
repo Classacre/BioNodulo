@@ -32,7 +32,8 @@ import {
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import type { NodeMetadata } from '../../types';
+import type { InputSpec, NodeMetadata } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
 import { isInteractiveWidgetSpec, type WidgetEntry } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { drawnParams, type ParamLayers, type ParamsExpanded } from '../../utils/paramVisibility';
@@ -48,7 +49,8 @@ const LAYERS: readonly Layer[] = ['shown', 'more', 'advanced'];
 
 // A parameter's connection point: a native target <Handle> whose id is the
 // parameter key, so an edge into it sets the parameter.
-function WidgetHandle({ pKey, type, linked }: { pKey: string; type: string; linked: boolean }) {
+function WidgetHandle({ pKey, spec, linked }: { pKey: string; spec: InputSpec; linked: boolean }) {
+  const type = spec.type || '';
   return (
     <Handle
       type="target"
@@ -58,6 +60,7 @@ function WidgetHandle({ pKey, type, linked }: { pKey: string; type: string; link
       style={portColorVars(type) as CSSProperties}
       data-port={`in:${pKey}`}
       data-type={type}
+      data-gathers={gathersLinks(spec) ? '' : undefined}
     />
   );
 }
@@ -136,7 +139,7 @@ function NodeWidgetsComponent({ nodeId, meta, params, linked, layers, expanded }
     const isLinked = linked.includes(key);
     return (
       <div className={`bio-widget-wrap${isLinked ? ' is-linked' : ''}`} key={key} data-widget={key}>
-        {isInteractiveWidgetSpec(spec) && (!low || isLinked) && <WidgetHandle pKey={key} type={spec.type || ''} linked={isLinked} />}
+        {isInteractiveWidgetSpec(spec) && (!low || isLinked) && <WidgetHandle pKey={key} spec={spec} linked={isLinked} />}
         {isLinked ? (
           <div className="bio-widget bio-widget-linked">
             <span className="bio-widget-label">{paramLabel(key, spec)}</span>

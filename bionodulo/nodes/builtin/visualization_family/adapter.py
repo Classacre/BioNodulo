@@ -2497,6 +2497,38 @@ def _read_igv_annotations(path_value: Any, *, region: tuple[str, int, int]) -> l
     return annotations
 
 
+async def _coverage_bins_of_step(
+    path: Path,
+    *,
+    region: tuple[str, int, int],
+    window_size: int,
+    context: Any,
+    alignment_index: Path | None = None,
+    reference_path: Path | None = None,
+) -> list[CoverageBin]:
+    """Read a coverage track, a BAM, CRAM or BigWig one with the step's environment when it has one.
+
+    The app's own Python has neither pysam nor pyBigWig.
+    """
+    binary_suffixes = {".bam", ".cram", ".bw", ".bigwig"}
+    if getattr(context, "env_prefix", None) and {suffix.lower() for suffix in path.suffixes} & binary_suffixes:
+        return await _read_coverage_bins_in_environment(
+            path,
+            region=region,
+            window_size=window_size,
+            alignment_index=alignment_index,
+            reference_path=reference_path,
+            context=context,
+        )
+    return _read_coverage_bins(
+        path,
+        region=region,
+        window_size=window_size,
+        alignment_index=alignment_index,
+        reference_path=reference_path,
+    )
+
+
 def _gtf_attribute(attributes: str, key: str) -> str:
     for part in attributes.split(";"):
         text = part.strip()
@@ -2509,11 +2541,17 @@ def _gtf_attribute(attributes: str, key: str) -> str:
     return ""
 
 
-def _read_igv_coverage(path_value: Any, *, region: tuple[str, int, int], window: int) -> list[CoverageBin]:
-    if not str(path_value or "").strip():
+async def _read_igv_coverage(
+    path_value: str,
+    *,
+    region: tuple[str, int, int],
+    window: int,
+    context: Any,
+) -> list[CoverageBin]:
+    if not path_value:
         return []
     path = _require_track_file(path_value)
-    return _read_coverage_bins(path, region=region, window_size=max(window, 1))
+    return await _coverage_bins_of_step(path, region=region, window_size=window, context=context)
 
 
 def _line_dasharray(line_style: str) -> str:
@@ -7887,26 +7925,14 @@ class _CoveragePlotContract(VisualizationNode):
             stage_reference_bundle(kwargs, out_dir / "inputs")
             reference_path = Path(str(kwargs["reference"]))
 
-        binary_suffixes = {".bam", ".cram", ".bw", ".bigwig"}
-        if context is not None and getattr(context, "env_prefix", None) and (
-            {suffix.lower() for suffix in alignment_path.suffixes} & binary_suffixes
-        ):
-            bins = await _read_coverage_bins_in_environment(
-                alignment_path,
-                region=region,
-                window_size=window_size,
-                alignment_index=alignment_index,
-                reference_path=reference_path,
-                context=context,
-            )
-        else:
-            bins = _read_coverage_bins(
-                alignment_path,
-                region=region,
-                window_size=window_size,
-                alignment_index=alignment_index,
-                reference_path=reference_path,
-            )
+        bins = await _coverage_bins_of_step(
+            alignment_path,
+            region=region,
+            window_size=window_size,
+            alignment_index=alignment_index,
+            reference_path=reference_path,
+            context=context,
+        )
         bounds = _coverage_bounds(bins, region)
         width_px, height_px = _pixel_dimensions(
             kwargs.get("width", 12.0),
@@ -8264,6 +8290,16 @@ class _IGVSnapshotContract(VisualizationNode):
 
     LEGACY_NODE_ID = "igv_snapshot"
     OUTPUT_PATTERNS = ("igv_snapshot.{format}",)
+    REQUIRED_CONDA_PACKAGES = ["pysam", "pybigwig"]
+    CONDA_PACKAGE_CONSTRAINTS = {
+        "pysam": PYSAM_AUDIT_VERSION,
+        "pybigwig": PYBIGWIG_AUDIT_VERSION,
+    }
+    PACKAGE_CONSTRAINTS = (
+        f"pysam=={PYSAM_AUDIT_VERSION}",
+        f"pybigwig=={PYBIGWIG_AUDIT_VERSION}",
+    )
+    PACKAGE_CONSTRAINT = "; ".join(PACKAGE_CONSTRAINTS)
     OPTIONAL_PYSAM_AUDIT_VERSION = PYSAM_AUDIT_VERSION
     OPTIONAL_PYSAM_GIT_COMMIT = PYSAM_GIT_COMMIT
     OPTIONAL_PYSAM_SOURCE_URL = PYSAM_SOURCE_URL
@@ -8311,12 +8347,9 @@ class _IGVSnapshotContract(VisualizationNode):
         region = _parse_region(str(kwargs.get("region", "") or ""))
         window = max(_coerce_int(kwargs.get("window", 50), 50), 1)
         coverage: list[CoverageBin] = []
-        bam_track = str(kwargs.get("bam_track", "") or "").strip()
-        bigwig_track = str(kwargs.get("bigwig_track", "") or "").strip()
-        if bam_track:
-            coverage.extend(_read_igv_coverage(bam_track, region=region, window=window))
-        if bigwig_track:
-            coverage.extend(_read_igv_coverage(bigwig_track, region=region, window=window))
+        for name in ("bam_track", "bigwig_track"):
+            track = str(kwargs.get(name, "") or "").strip()
+            coverage.extend(await _read_igv_coverage(track, region=region, window=window, context=context))
         variants = _read_igv_variants(kwargs.get("variant_track", ""), region=region)
         annotations = _read_igv_annotations(kwargs.get("annotation_track", ""), region=region)
         if not coverage and not variants and not annotations:
