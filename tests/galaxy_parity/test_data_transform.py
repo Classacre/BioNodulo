@@ -357,7 +357,7 @@ def test_datamash_ops_renders_grouped_operations_csv_and_outputs(tmp_path: Path)
             "output": "/work/datamash_ops",
         }
     ) == (
-        "datamash --header-in --header-out --sort --full --ignore-case --narm -t , "
+        "datamash --header-in --header-out --sort --full --ignore-case --narm -t , --output-delimiter '\t' "
         "--group 2 sum 3 mean 3 < scores.csv > /work/datamash_ops/out_file.tsv"
     )
     assert node_class.render_command(
@@ -371,7 +371,7 @@ def test_datamash_transpose_and_reverse_render_commands_and_outputs(tmp_path: Pa
     reverse = _node_class("datamash_reverse")
 
     assert transpose.render_command({"in_file": "matrix.csv", "input_ext": "csv", "output": "/work/datamash_transpose"}) == (
-        "datamash transpose -t , < matrix.csv > /work/datamash_transpose/out_file.tsv"
+        "datamash transpose -t , --output-delimiter '\t' < matrix.csv > /work/datamash_transpose/out_file.tsv"
     )
     assert transpose.render_command(
         {"in_file": "large matrix.tsv", "large_file_mode": True, "chunk_count": 4, "output": "/work/datamash_transpose"}
@@ -384,7 +384,7 @@ def test_datamash_transpose_and_reverse_render_commands_and_outputs(tmp_path: Pa
         "datamash reverse < matrix.tsv > /work/datamash_reverse/out_file.tsv"
     )
     assert reverse.render_command({"in_file": "matrix.csv", "input_ext": "csv", "output": "/work/datamash_reverse"}) == (
-        "datamash reverse -t , < matrix.csv > /work/datamash_reverse/out_file.tsv"
+        "datamash reverse -t , --output-delimiter '\t' < matrix.csv > /work/datamash_reverse/out_file.tsv"
     )
     assert transpose.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "datamash_transpose" / "out_file.tsv"]
     assert reverse.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "datamash_reverse" / "out_file.tsv"]
@@ -396,7 +396,8 @@ def test_datamash_nodes_validate_inputs_operations_and_ranges() -> None:
     reverse = _node_class("datamash_reverse")
 
     assert ops.VALIDATE_INPUTS({}) == "in_file is required"
-    assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "operations": []}) == "at least one operation is required"
+    assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "operations": ["count"]}) == "at least one operation is required"
+    assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "operations": []}) is True
     assert ops.VALIDATE_INPUTS({"in_file": "scores.tsv", "grouping": "1,a"}) == (
         "grouping must be a comma-separated list of integer fields"
     )

@@ -60,5 +60,44 @@
     ],
     "why": "key_column 0 means no identifier column, but the tool turns the number 0 into the last column and puts the whole line first; an unset column is sent as None.",
     "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da/tools/column_order_header_sort/column_order_header_sort.py"
+  },
+  {
+    "finding": "N0914",
+    "node": "datamash_ops",
+    "inputs": {
+      "in_file": "{tmp}/in.tsv",
+      "op_name": "mean",
+      "op_column": 3
+    },
+    "make": {
+      "in.tsv": "a\tb\t3\n"
+    },
+    "has": [
+      "datamash mean 3 <"
+    ],
+    "lacks": [
+      "datamash count 1"
+    ],
+    "why": "The operation set in op_name and op_column was never used, because the filled-in default list of operations always won, so the node counted column 1.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da/tools/datamash/datamash-ops.xml"
+  },
+  {
+    "finding": "N0915",
+    "node": "datamash_ops",
+    "inputs": {
+      "in_file": "{tmp}/in.csv",
+      "input_ext": "csv",
+      "op_name": "sum",
+      "op_column": 2
+    },
+    "make": {
+      "in.csv": "a,1\nb,2\n"
+    },
+    "has": [
+      "-t ,",
+      "--output-delimiter '\t'"
+    ],
+    "why": "With -t datamash writes its result with the same delimiter, so a comma file gave comma-separated text in a file that is typed and named as tab-separated.",
+    "source": "https://manpages.debian.org/unstable/datamash/datamash.1.en.html"
   }
 ]
