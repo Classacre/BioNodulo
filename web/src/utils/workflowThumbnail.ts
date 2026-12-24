@@ -168,6 +168,12 @@ export interface RenderOptions {
   body?: NodeBodyPainter;
   /** How large a picture pixel is where the picture is shown: 1 for a file, less for a card that shows it smaller. Read only by the painter. */
   shownScale?: number;
+  /**
+   * Draw a header never lower than its title, and a node at the lower edge
+   * high enough for its title to be whole. Without it a very small header ends
+   * inside the title, as on the cards.
+   */
+  wholeTitles?: boolean;
 }
 
 // Compact SVG thumbnail used to stamp recents in localStorage. SVG is plain
@@ -299,17 +305,27 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
       continue;
     }
     const nh = estimateOf(node);
-    const [x0, y0] = toScreen(node.position[0], node.position[1]);
+    let [x0, y0] = toScreen(node.position[0], node.position[1]);
     const w = drawnWidth(node) * scale;
-    const h = nh * scale;
+    let h = nh * scale;
+    let headerH = Math.max(6, NODE_HEADER_H * scale);
     const radius = Math.max(2, 8 * scale);
+    const fontSize = Math.max(9, 11 * scale);
+    // From the node's top to its title's baseline.
+    const titleDrop = Math.max(10, NODE_HEADER_H * scale * 0.65);
+    if (options.wholeTitles) {
+      // Below the baseline stands a quarter of the size: the letters' tails and a little air.
+      const titleH = titleDrop + fontSize * 0.25;
+      headerH = Math.max(headerH, titleH);
+      h = Math.max(h, headerH);
+      y0 = Math.min(y0, height - titleH - 1);
+    }
     if (isNote(node)) {
       body.push(
         `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ` +
         `rx="${radius.toFixed(1)}" fill="rgba(245,158,11,0.18)" stroke="#f59e0b" stroke-width="1"/>`,
       );
     } else {
-      const headerH = Math.max(6, NODE_HEADER_H * scale);
       body.push(
         `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ` +
         `rx="${radius.toFixed(1)}" fill="${esc(theme.surface)}" stroke="${esc(color)}" stroke-width="1.2"/>`,
@@ -323,12 +339,11 @@ export function renderWorkflowThumbnail(workflow: Workflow, options: RenderOptio
     const label = ui.title || metaOf(node)?.display_name || node.type || i18n.t('workflowThumbnail.nodeFallback');
     const maxChars = Math.max(6, Math.floor((drawnWidth(node) - 12) * scale / 6));
     const text = label.length > maxChars ? label.slice(0, maxChars - 1) + '…' : label;
-    const fontSize = Math.max(9, 11 * scale);
     // As on the canvas: dark on a light header, white on a dark one; a note's
     // title sits on its pale tint over the background, in the theme's text colour.
     const fill = isNote(node) ? esc(theme.text) : textColorOn(color);
     body.push(
-      `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + Math.max(10, NODE_HEADER_H * scale * 0.65)).toFixed(1)}" ` +
+      `<text x="${(x0 + 6).toFixed(1)}" y="${(y0 + titleDrop).toFixed(1)}" ` +
       `font-family="Inter, sans-serif" font-weight="600" font-size="${fontSize.toFixed(1)}" fill="${fill}">` +
       `${esc(text)}</text>`,
     );

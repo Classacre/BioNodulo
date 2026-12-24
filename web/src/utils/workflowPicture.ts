@@ -198,9 +198,8 @@ function textMeasure(size: number): (text: string) => number {
   }));
 }
 
-/** `text`, or as much of its start as fits in `room` with an ellipsis; empty when nothing fits. */
-function cut(text: string, room: number, measure: (text: string) => number): string {
-  if (measure(text) <= room) return text;
+/** As much of the start of `text`, never all of it, as fits in `room` with an ellipsis; empty when nothing fits. */
+function shortened(text: string, room: number, measure: (text: string) => number): string {
   const characters = [...text];
   let fits = 0;
   let tooLong = characters.length;
@@ -210,6 +209,30 @@ function cut(text: string, room: number, measure: (text: string) => number): str
     if (measure(start(middle)) <= room) fits = middle; else tooLong = middle;
   }
   return fits > 0 ? start(fits) : '';
+}
+
+/** `text`, or its start with an ellipsis where it does not fit in `room`. */
+const cut = (text: string, room: number, measure: (text: string) => number) => (
+  measure(text) <= room ? text : shortened(text, room, measure));
+
+/**
+ * `text`, one of a node's port names, cut to `room`. Where the start that fits
+ * is also the start of another of `names`, the cut goes into the middle and the
+ * end stays, as many whole words of it as no other name with that start ends
+ * with ("Transp…TSV"). The canvas cuts such names at the end all the same:
+ * there the port has a tooltip and the node can be made wider, a picture has neither.
+ */
+function cutPort(text: string, room: number, measure: (text: string) => number, names: readonly string[]): string {
+  const atEnd = cut(text, room, measure);
+  const readsLike = (start: string, end: string) => names.some(name => name !== text && name.startsWith(start) && name.endsWith(end));
+  if (!atEnd || atEnd === text || !readsLike(atEnd.slice(0, -1), '')) return atEnd;
+  for (const { index } of [...text.matchAll(/[ _-](?=[^ _-])/g)].reverse()) {
+    const end = text.slice(index + 1);
+    const start = shortened(text.slice(0, index), room - measure(end), measure);
+    if (!start) break;
+    if (!readsLike(start.slice(0, -1), end)) return start + end;
+  }
+  return atEnd;
 }
 
 /** A port or parameter row keeps this much of the node's edge for its dot, in canvas pixels. */
@@ -272,8 +295,8 @@ export function nodeBodyPainter({ objectInfo, theme, quality = 1, shownScale = 1
       if (needs[0] + needs[1] > both) needs = [0, 0];
       const roomBeside = (other: BodyRow | undefined, own: number, others: number) => (
         other ? Math.max(own, Math.min(both / 2, both - others), both - measure(other.label)) : row);
-      if (input) parts.push(text(input, cut(input.label, roomBeside(output, needs[0], needs[1]), measure)));
-      if (output) parts.push(text(output, cut(output.label, roomBeside(input, needs[1], needs[0]), measure), true));
+      if (input) parts.push(text(input, cutPort(input.label, roomBeside(output, needs[0], needs[1]), measure, portNames)));
+      if (output) parts.push(text(output, cutPort(output.label, roomBeside(input, needs[1], needs[0]), measure, portNames), true));
     }
     // No control is drawn beside a parameter's name, so it has the whole row, not only the canvas's label column.
     for (const field of fields) parts.push(text(field, cut(field.label, row, measure)));
@@ -378,7 +401,7 @@ function smallestScaleOf(workflow: Workflow, objectInfo: ObjectInfo | undefined)
 export function exportPicture(workflow: Workflow, options: Omit<RenderOptions, 'width' | 'height'> = {}): ExportPicture {
   const described = withSubgraphsDescribed(workflow, options.objectInfo);
   const size = pictureSize(smallestScaleOf(described, options.objectInfo));
-  return { svg: workflowPicture(described, { ...options, ...size }), ...size };
+  return { svg: workflowPicture(described, { ...options, ...size, wholeTitles: true }), ...size };
 }
 
 /**

@@ -37,6 +37,19 @@ export const WORKFLOW_COMMANDS: Command[] = [
     },
   },
   {
+    // As Ungroup: the frame a menu was opened on, otherwise every selected frame.
+    id: 'canvas.fitFrame',
+    titleKey: 'canvas.group.fit',
+    group: COMMAND_GROUPS.Workflow,
+    icon: 'maximize',
+    scope: 'canvas',
+    enabled: ctx => !ctx.readOnlyViewer && (ctx.canvas?.getSelectedFrameIds().length ?? 0) > 0,
+    run: (ctx, args) => {
+      const nodeId = (args as { nodeId?: unknown } | undefined)?.nodeId;
+      ctx.canvas?.actions.fitFrames(typeof nodeId === 'string' ? [nodeId] : ctx.canvas.getSelectedFrameIds());
+    },
+  },
+  {
     id: 'workflow.saveSnippet',
     titleKey: 'snippets.savePromptTitle',
     descriptionKey: 'snippets.saveCommandDescription',

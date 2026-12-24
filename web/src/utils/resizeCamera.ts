@@ -176,7 +176,7 @@ export function cameraAfterResize({ before, after, camera, windowResized, shown,
   moved = { ...moved, x: moved.x + dx, y: moved.y + dy };
 
   // What changed is what can cover it: across, a panel; down, the console.
-  // (The corner overlays give way to it themselves, features/layout/canvasOverlays.ts,
+  // (The corner overlays give way to it themselves, features/layout/canvasOverlayRule.ts,
   // and the island along the bottom was there before.)
   const across = before.cover.width !== after.cover.width || before.origin.x !== after.origin.x
     || before.cover.edges.left !== after.cover.edges.left || before.cover.edges.right !== after.cover.edges.right;

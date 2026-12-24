@@ -1,7 +1,8 @@
 // Making, checking and moving links. Inside a subgraph, a link that touches a
 // boundary panel edits the host node's ports instead of adding an edge. A link
 // let go of on a node's body goes to the first free port of that node that
-// fits it; one let go of in empty canvas opens Quick Add for it. A link that
+// fits it; one let go of in empty canvas opens Quick Add for it. Both hold for
+// a link drawn from a boundary panel's port or its '+' too. A link that
 // is refused, on a port or on a node's body, says why (connectionRules), and
 // a link that takes over an input says which link it replaced, with Undo.
 import { useCallback, useMemo, useRef } from 'react';
@@ -12,7 +13,7 @@ import { choosePort, portsOfNode, type PortDirection } from '../../../features/c
 import { isEmptyCanvasTarget, openQuickAdd } from '../../../features/canvasInput/quickAdd';
 import { dismissNotification, toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowEdge } from '../../../types';
-import { ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, isIOPanelNode, isIOPanelNodeId, viewPrefix, wirePort } from '../../../utils/subgraphView';
+import { ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, isIOPanelNode, viewPrefix, wirePort } from '../../../utils/subgraphView';
 import type { FlowPoint } from '../canvasModel';
 import { REFUSAL_TOAST_ID, explainRefusal, type LinkAttempt, type LinkGraph, type Refusal } from '../connectionRules';
 import { adjacencyOf, connectionTypeWarning } from '../model/connections';
@@ -255,9 +256,9 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
   }, [refs, emitEdges, onPushHistory]);
 
   // A new link (or a moved link end) let go of: on a port that refuses it,
-  // say why; off any port, a node's body or empty canvas decides. Links of a
-  // subgraph's boundary panels keep to their ports: those edit the host
-  // node's port list.
+  // say why; off any port, a node's body or empty canvas decides, also for a
+  // link of a subgraph's boundary panel. The panel's '+' has no type yet, so
+  // any port fits a link from it.
   const onConnectEnd = useCallback((event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
     const { fromNode, fromHandle, toHandle } = state;
     // Let go of on the port it started from: a link given up, not one refused
@@ -278,8 +279,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       return;
     }
     if (reconnecting.current || state.isValid || toHandle) return;
-    if (!fromNode || !fromHandle?.id || fromHandle.id === ADD_PORT_HANDLE) return;
-    if (isIOPanelNodeId(fromNode.id, viewPrefix(refs.path.current))) return;
+    if (!fromNode || !fromHandle?.id) return;
     const point = pointerOf(event);
     if (!point) return;
     const fromOutput = fromHandle.type === 'source';

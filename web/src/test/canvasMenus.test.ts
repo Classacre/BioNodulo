@@ -124,6 +124,7 @@ describe('canvas menu items', () => {
     expect(items.map(({ key, commandId }) => [key, commandId])).toEqual([
       ['rename', 'canvas.rename'],
       ['ungroup', 'canvas.ungroup'],
+      ['fitFrame', 'canvas.fitFrame'],
       ['selectContents', 'canvas.selectGroupContents'],
       ['sep1', undefined],
       ['deleteFrame', 'canvas.deleteFrame'],
