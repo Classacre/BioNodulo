@@ -77,7 +77,7 @@ class _BrackenEstAbundanceContract(ToolsIUCCommandContract):
             "-o",
             cls._report_path(inputs),
             "--out-report",
-            "bracken.report",
+            cls._kraken_report_path(inputs),
         ]
         if inputs.get("logfile_output", False):
             cmd.extend(["|", "tee", cls._logfile_path(inputs)])
@@ -140,11 +140,11 @@ class _BrackenEstAbundanceContract(ToolsIUCCommandContract):
                 ),
                 "out_report": (
                     "BOOLEAN",
-                    {"default": False, "description": "Plan the optional Kraken-style Bracken report output"},
+                    {"default": False, "description": "Also return the Kraken-style report with the new estimates"},
                 ),
                 "logfile_output": (
                     "BOOLEAN",
-                    {"default": False, "description": "Capture Bracken stdout and stderr into a log file"},
+                    {"default": False, "description": "Save what Bracken prints (stdout) in a log file"},
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -177,8 +177,19 @@ class _MagicBlastContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{MAGICBLAST_CITATION_DOI}"]
     CITATION_TEXT = MAGICBLAST_CITATION_TEXT
     VERSION = "1.7.0+galaxy2"
+    CACHE_VERSION = "1.7.0-reftype"
     SHELL = True
 
+    RESTRICTIONS = (
+        "gilist",
+        "negative_gilist",
+        "seqidlist",
+        "negative_seqidlist",
+        "taxids",
+        "taxidlist",
+        "negative_taxids",
+        "negative_taxidlist",
+    )
     DB_OPTIONS = ["histdb", "db", "file"]
     OUTFMTS = ["bam", "tabular"]
     SORT_OPTIONS = ["coordinate", "name", "unsorted"]
@@ -238,8 +249,8 @@ class _MagicBlastContract(ToolsIUCCommandContract):
     def _add_restrict_search(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         for key in ("gilist", "negative_gilist", "seqidlist", "negative_seqidlist", "taxidlist", "negative_taxidlist"):
             _add_if_value(cmd, f"-{key}", inputs.get(key))
-        _add_if_value(cmd, "--taxids", inputs.get("taxids"))
-        _add_if_value(cmd, "--negative_taxids", inputs.get("negative_taxids"))
+        _add_if_value(cmd, "-taxids", inputs.get("taxids"))
+        _add_if_value(cmd, "-negative_taxids", inputs.get("negative_taxids"))
 
     @classmethod
     def _samtools_bam_conversion(cls, input_sam: str, output_bam: str, sort_mode: str) -> str:
@@ -282,7 +293,7 @@ class _MagicBlastContract(ToolsIUCCommandContract):
         for key, default in (
             ("word_size", 18),
             ("gapopen", 0),
-            ("gapextend", 0),
+            ("gapextend", 4),
             ("penalty", -4),
             ("max_intron_length", 500000),
         ):
@@ -290,7 +301,9 @@ class _MagicBlastContract(ToolsIUCCommandContract):
         if inputs.get("lcase_masking"):
             cmd.append("-lcase_masking")
         cmd.extend(["-validate_seqs", cls._bool_text(inputs.get("validate_seqs"), True)])
-        cmd.extend(["-limit_lookup", cls._bool_text(inputs.get("limit_lookup"), True)])
+        # -splice and -limit_lookup are always written, and win over -reftype.
+        transcriptome = inputs.get("reftype") == "transcriptome"
+        cmd.extend(["-limit_lookup", "false" if transcriptome else cls._bool_text(inputs.get("limit_lookup"), True)])
         cmd.extend(["-max_db_word_count", str(inputs.get("max_db_word_count", 30))])
         cmd.extend(["-lookup_stride", str(inputs.get("lookup_stride", 0))])
         cls._add_restrict_search(cmd, inputs)
@@ -298,7 +311,7 @@ class _MagicBlastContract(ToolsIUCCommandContract):
         max_edit_dist = int(inputs.get("max_edit_dist", 0) or 0)
         if max_edit_dist > 0:
             cmd.extend(["-max_edit_dist", str(max_edit_dist)])
-        cmd.extend(["-splice", cls._bool_text(inputs.get("splice"), True)])
+        cmd.extend(["-splice", "false" if transcriptome else cls._bool_text(inputs.get("splice"), True)])
         cmd.extend(["-reftype", str(inputs.get("reftype", "genome") or "genome")])
 
         report_unaligned = str(inputs.get("report_unaligned", "yes") or "yes")
@@ -376,15 +389,27 @@ class _MagicBlastContract(ToolsIUCCommandContract):
             return f"reftype must be one of: {', '.join(cls.REFTYPES)}"
         if int(inputs.get("word_size", 18) or 18) < 12:
             return "word_size must be >= 12"
-        for key in ("gapopen", "gapextend", "max_intron_length", "max_db_word_count", "lookup_stride", "score", "max_edit_dist"):
+        for key in ("gapopen", "gapextend", "max_intron_length", "lookup_stride", "score", "max_edit_dist"):
             if int(inputs.get(key, 0) or 0) < 0:
                 return f"{key} must be >= 0"
+        word_count = inputs.get("max_db_word_count", 30)
+        if word_count not in (None, "") and not 2 <= int(word_count) <= 255:
+            return f"max_db_word_count={word_count} is not accepted by Magic-BLAST; use a value from 2 to 255 (the default is 30)"
+        restrictions = [key for key in cls.RESTRICTIONS if inputs.get(key) not in (None, "")]
+        if len(restrictions) > 1:
+            return f"{restrictions[0]} and {restrictions[1]} exclude each other; fill only one input that restricts the search"
+        if restrictions and db_selector == "file":
+            return (
+                f"{restrictions[0]} restricts a database search only; clear it, "
+                "or set db_opts_selector to db or histdb"
+            )
         if int(inputs.get("penalty", -4) or -4) > 0:
             return "penalty must be <= 0"
         return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
+        restriction = "Restricts a database search; only one of the restriction inputs can be filled"
         return {
             "required": {
                 "query": (
@@ -411,32 +436,48 @@ class _MagicBlastContract(ToolsIUCCommandContract):
                     },
                 ),
                 "db_opts_selector": ("STRING", {"default": "histdb", "options": cls.DB_OPTIONS}),
-                "histdb": ("DIRECTORY", {"default": "", "description": "History BLAST database directory"}),
+                "histdb": (
+                    "DIRECTORY",
+                    {
+                        "default": "",
+                        "description": (
+                            "Folder of a BLAST database whose files are named blastdb.*, as Galaxy names them; "
+                            "for another name set db_opts_selector to db"
+                        ),
+                    },
+                ),
                 "database": ("FILE", {"default": "", "description": "Locally installed nucleotide BLAST database path"}),
                 "subject": ("FASTA", {"default": "", "description": "Subject FASTA file to search instead of a database"}),
                 "subject_type": ("STRING", {"default": "", "options": ["", "fasta", "fasta.gz"], "advanced": True}),
                 "word_size": ("INT", {"default": 18, "min": 12}),
                 "gapopen": ("INT", {"default": 0, "min": 0}),
-                "gapextend": ("INT", {"default": 0, "min": 0}),
+                "gapextend": ("INT", {"default": 4, "min": 0}),
                 "penalty": ("INT", {"default": -4, "max": 0}),
                 "max_intron_length": ("INT", {"default": 500000, "min": 0}),
                 "lcase_masking": ("BOOLEAN", {"default": False}),
                 "validate_seqs": ("BOOLEAN", {"default": True}),
-                "limit_lookup": ("BOOLEAN", {"default": True}),
-                "max_db_word_count": ("INT", {"default": 30, "min": 0}),
+                "limit_lookup": ("BOOLEAN", {"default": True, "description": "Off when reftype is transcriptome"}),
+                "max_db_word_count": ("INT", {"default": 30, "min": 2, "max": 255}),
                 "lookup_stride": ("INT", {"default": 0, "min": 0}),
-                "gilist": ("TSV", {"default": ""}),
-                "negative_gilist": ("TSV", {"default": ""}),
-                "seqidlist": ("TSV", {"default": ""}),
-                "negative_seqidlist": ("TSV", {"default": ""}),
-                "taxids": ("STRING", {"default": ""}),
-                "taxidlist": ("TSV", {"default": ""}),
-                "negative_taxids": ("STRING", {"default": ""}),
-                "negative_taxidlist": ("TSV", {"default": ""}),
+                "gilist": ("TSV", {"default": "", "description": restriction}),
+                "negative_gilist": ("TSV", {"default": "", "description": restriction}),
+                "seqidlist": ("TSV", {"default": "", "description": restriction}),
+                "negative_seqidlist": ("TSV", {"default": "", "description": restriction}),
+                "taxids": ("STRING", {"default": "", "description": restriction}),
+                "taxidlist": ("TSV", {"default": "", "description": restriction}),
+                "negative_taxids": ("STRING", {"default": "", "description": restriction}),
+                "negative_taxidlist": ("TSV", {"default": "", "description": restriction}),
                 "score": ("INT", {"default": 0, "min": 0}),
                 "max_edit_dist": ("INT", {"default": 0, "min": 0}),
-                "splice": ("BOOLEAN", {"default": True}),
-                "reftype": ("STRING", {"default": "genome", "options": cls.REFTYPES}),
+                "splice": ("BOOLEAN", {"default": True, "description": "Off when reftype is transcriptome"}),
+                "reftype": (
+                    "STRING",
+                    {
+                        "default": "genome",
+                        "options": cls.REFTYPES,
+                        "description": "transcriptome also turns splice and limit_lookup off",
+                    },
+                ),
                 "report_unaligned": ("STRING", {"default": "yes", "options": ["yes", "no"]}),
                 "report_unaligned_separately": ("STRING", {"default": "no", "options": ["no", "yes"]}),
                 "unaligned_fmt": ("STRING", {"default": "bam", "options": cls.UNALIGNED_FORMATS}),
@@ -476,6 +517,7 @@ class _BMTaggerContract(ToolsIUCCommandContract):
     CITATION_URLS = [BMTAGGER_CITATION_URL]
     CITATION_TEXT = BMTAGGER_CITATION_TEXT
     VERSION = "3.101+galaxy0"
+    CACHE_VERSION = "3.101-remove"
     SHELL = True
 
     SEQUENCE_TYPES = ["single", "paired"]
@@ -526,7 +568,9 @@ class _BMTaggerContract(ToolsIUCCommandContract):
 
     @classmethod
     def _output_suffix(cls, inputs: dict[str, Any]) -> str:
-        return ".fastq.gz" if cls._is_gzip(inputs.get("reads"), cls._reads_ext(inputs)) else ".fastq"
+        reads, reads_ext = inputs.get("reads"), cls._reads_ext(inputs)
+        suffix = ".fasta" if cls._is_fasta(reads, reads_ext) else ".fastq"
+        return f"{suffix}.gz" if cls._is_gzip(reads, reads_ext) else suffix
 
     @classmethod
     def _single_output_path(cls, inputs: dict[str, Any]) -> str:
@@ -615,18 +659,17 @@ class _BMTaggerContract(ToolsIUCCommandContract):
         commands.append(_shell_join(tagger_cmd))
 
         gzip_pipe = " | gzip -c" if gzipped_reads else ""
+        # host_ids lists the reads that matched the host; -remove writes all the others.
+        extract = f"extract_fullseq host_ids -remove {'-fasta' if fasta_reads else '-fastq'}"
         if sequence_type == "single":
             commands.append(
-                f"extract_fullseq host_ids -keep -fastq -single forward{gzip_pipe} > "
-                f"{shlex.quote(cls._single_output_path(inputs))}"
+                f"{extract} -single forward{gzip_pipe} > {shlex.quote(cls._single_output_path(inputs))}"
             )
         else:
             commands.extend(
                 [
-                    f"extract_fullseq host_ids -keep -fastq -mate1 forward{gzip_pipe} > "
-                    f"{shlex.quote(cls._forward_output_path(inputs))}",
-                    f"extract_fullseq host_ids -keep -fastq -mate2 reverse{gzip_pipe} > "
-                    f"{shlex.quote(cls._reverse_output_path(inputs))}",
+                    f"{extract} -mate1 forward{gzip_pipe} > {shlex.quote(cls._forward_output_path(inputs))}",
+                    f"{extract} -mate2 reverse{gzip_pipe} > {shlex.quote(cls._reverse_output_path(inputs))}",
                 ]
             )
 
@@ -742,7 +785,7 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
         "centrifuge": ("-f", ".out", "SHEL"),
         "clark": ("-r", ".csv", "SHEL"),
         "generic": ("-g", "", "GENERIC"),
-        "lmat": ("-l", "", "LMAT"),
+        "lmat": ("-l", "_output.out", "LMAT"),
         "kraken": ("-k", ".krk", "KRAKEN"),
     }
 
@@ -758,8 +801,17 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
         names: list[str] = []
         for index, input_file in enumerate(input_files):
             label = labels[index] if index < len(labels) and labels[index] else Path(input_file).name
-            names.append(f"{cls._input_identifier(label)}{extension}")
+            stem = cls._input_identifier(label)
+            name, number = f"{stem}{extension}", 1
+            while name in names:
+                number += 1
+                name = f"{stem}_{number}{extension}"
+            names.append(name)
         return names
+
+    @classmethod
+    def _taxids(cls, inputs: dict[str, Any], key: str) -> list[str]:
+        return [part.strip() for item in _as_list(inputs.get(key)) for part in item.split(",") if part.strip()]
 
     @classmethod
     def _log_path(cls, inputs: dict[str, Any]) -> str:
@@ -781,6 +833,12 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
             return "Unsupported Recentrifuge extra output format"
         if str(inputs.get("summary", "ADD")) not in {"ADD", "ONLY", "AVOID"}:
             return "Unsupported Recentrifuge summary mode"
+        for key in ("exclude_taxa_name", "include_taxa_name"):
+            for taxid in cls._taxids(inputs, key):
+                if not taxid.isdigit():
+                    return f"{key} takes NCBI tax IDs separated by commas, such as 9606,10090; {taxid!r} is not one"
+        if inputs.get("avoidcross") and str(inputs.get("controls") or 0) != "0":
+            return "avoidcross and controls exclude each other; turn avoidcross off or set controls to 0"
         return True
 
     @classmethod
@@ -795,29 +853,34 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
             for input_file, input_name in zip(input_files, input_names, strict=False)
         )
 
-        cmd = [
-            "rcf",
-            "-n",
-            str(inputs.get("database_name", "")),
-            input_flag,
-            "input_dir",
-        ]
+        cmd = ["rcf", "-n", str(inputs.get("database_name", ""))]
+        # LMAT reads a whole folder as one sample, so each of its files is named on its own.
+        samples = [f"input_dir/{name}" for name in input_names] if filetype == "lmat" else ["input_dir"]
+        for sample in samples:
+            cmd.extend([input_flag, sample])
         if filetype == "generic":
             cmd.extend(["--format", str(inputs.get("format", ""))])
-        cmd.extend(["-e", str(inputs.get("extra", "CSV")), "-o", "output"])
+        cmd.extend(["-e", str(inputs.get("extra", "CSV")), "-o", f"{_out(inputs)}/output"])
         if inputs.get("nohtml", False):
             cmd.append("--nohtml")
 
-        _add_if_value(cmd, "--controls", inputs.get("controls"))
+        def add_unless_zero(flag: str, key: str) -> None:
+            # 0 was this node's default for these flags; the tool wants them left out instead.
+            if str(inputs.get(key) or 0) not in {"0", "0.0"}:
+                cmd.extend([flag, str(inputs[key])])
+
+        add_unless_zero("--controls", "controls")
         cmd.extend(["--scoring", str(inputs.get("scoring") or default_scoring)])
-        _add_if_value(cmd, "--minscore", inputs.get("minscore_value"))
-        _add_if_value(cmd, "--mintaxa", inputs.get("mintaxa"))
-        _add_if_value(cmd, "--exclude", inputs.get("exclude_taxa_name"))
-        _add_if_value(cmd, "--include", inputs.get("include_taxa_name"))
+        add_unless_zero("--minscore", "minscore_value")
+        add_unless_zero("--mintaxa", "mintaxa")
+        for taxid in cls._taxids(inputs, "exclude_taxa_name"):
+            cmd.extend(["--exclude", taxid])
+        for taxid in cls._taxids(inputs, "include_taxa_name"):
+            cmd.extend(["--include", taxid])
         if inputs.get("avoidcross", False):
             cmd.append("--avoidcross")
-        _add_if_value(cmd, "--ctrlminscore", inputs.get("ctrlminscore"))
-        _add_if_value(cmd, "--ctrlmintaxa", inputs.get("ctrlmintaxa"))
+        add_unless_zero("--ctrlminscore", "ctrlminscore")
+        add_unless_zero("--ctrlmintaxa", "ctrlmintaxa")
         cmd.extend(["--summary", str(inputs.get("summary", "ADD"))])
         if inputs.get("takeoutroot", False):
             cmd.append("--takeoutroot")
@@ -921,7 +984,15 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
                     "BOOLEAN",
                     {"default": False, "description": "Suppress the Galaxy logfile output"},
                 ),
-                "controls": ("INT", {"default": 0, "min": 0, "advanced": True}),
+                "controls": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "advanced": True,
+                        "description": "Number of first samples treated as negative controls; not with avoidcross",
+                    },
+                ),
                 "scoring": (
                     "STRING",
                     {
@@ -930,8 +1001,25 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
                         "description": "Override Recentrifuge scoring; blank uses the wrapper default for the input type",
                     },
                 ),
-                "minscore_value": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "mintaxa": ("INT", {"default": 0, "min": 0, "advanced": True}),
+                "minscore_value": (
+                    "FLOAT",
+                    {
+                        "min": 0,
+                        "advanced": True,
+                        "description": "Lowest score of a read to count; empty or 0 lets all pass",
+                    },
+                ),
+                "mintaxa": (
+                    "INT",
+                    {
+                        "min": 0,
+                        "advanced": True,
+                        "description": (
+                            "Fewest reads that keep a taxon from being folded into its parent; "
+                            "empty or 0 lets Recentrifuge choose, 1 keeps every taxon"
+                        ),
+                    },
+                ),
                 "exclude_taxa_name": (
                     "STRING",
                     {"default": "", "description": "Comma-separated NCBI tax IDs to exclude", "advanced": True},
@@ -944,8 +1032,22 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
                     "BOOLEAN",
                     {"default": False, "description": "Avoid cross analysis", "advanced": True},
                 ),
-                "ctrlminscore": ("INT", {"default": 0, "min": 0, "advanced": True}),
-                "ctrlmintaxa": ("INT", {"default": 0, "min": 0, "advanced": True}),
+                "ctrlminscore": (
+                    "FLOAT",
+                    {
+                        "min": 0,
+                        "advanced": True,
+                        "description": "Lowest score of a read in the controls; empty or 0 uses minscore_value",
+                    },
+                ),
+                "ctrlmintaxa": (
+                    "INT",
+                    {
+                        "min": 0,
+                        "advanced": True,
+                        "description": "mintaxa for the controls; empty or 0 lets Recentrifuge choose",
+                    },
+                ),
                 "summary": (
                     "STRING",
                     {
@@ -1072,6 +1174,11 @@ class _TaxpastaContract(ToolsIUCCommandContract):
         action = str(inputs.get("action", "standardise"))
         if action not in {"standardise", "merge"}:
             return f"Unsupported Taxpasta action: {action}"
+        profiles = len(_as_list(inputs.get("infile")))
+        if action == "standardise" and profiles > 1:
+            return f"standardise takes exactly one profile, not {profiles}; set action to merge"
+        if action == "merge" and profiles < 2:
+            return "merge needs two or more profiles; add one or set action to standardise"
         profiler = str(inputs.get("profiler", ""))
         if not profiler:
             return "Taxpasta profiler is required"
@@ -1106,7 +1213,10 @@ class _TaxpastaContract(ToolsIUCCommandContract):
                 ),
                 "infile": (
                     "TSV",
-                    {"multiple": True, "description": "One or more taxonomic reports from the same profiler"},
+                    {
+                        "multiple": True,
+                        "description": "Reports from the same profiler: one for standardise, two or more for merge",
+                    },
                 ),
                 "taxonomy": (
                     "DIRECTORY",
