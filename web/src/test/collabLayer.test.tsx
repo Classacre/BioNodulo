@@ -466,6 +466,49 @@ describe('whether this person may only view the session', () => {
   });
 });
 
+describe('what the room of a bound tab says about its saves', () => {
+  const SAVED = '2026-12-24T08:00:00.000Z';
+  const taken = vi.fn();
+  let stop = () => undefined as void;
+  beforeEach(() => {
+    workflowDocuments.reset();
+    taken.mockReset();
+    stop = workflowDocuments.onRoomTaken(taken);
+  });
+  afterEach(() => stop());
+
+  /** A team member's tab is bound to its room; a colleague's bound tab then stamps the room with a save. */
+  function stampedByAColleague() {
+    const { props } = shell();
+    const doc = new Y.Doc();
+    render(<CollabLayer {...props} />);
+    act(() => report({ room: { doc, workflowId: 'wf' }, connected: true, synced: true }));
+    expect((connection.docs as RoomDocs).get('wf')?.sync?.bound).toBe(true);
+    expect(workflowDocuments.roomStamp('wf')).toBeNull();
+    act(() => doc.transact(() => doc.getMap('meta').set('saved', { revision: SAVED, content: 'what they saved' }), 'remote'));
+    return doc;
+  }
+
+  it('hands on a stamp another client writes while the tab is bound', () => {
+    const doc = stampedByAColleague();
+    expect(workflowDocuments.roomStamp('wf')).toEqual({ revision: SAVED });
+    expect(taken.mock.calls).toEqual([['wf', SAVED]]);
+    // Another key of the same map is no news about a save.
+    act(() => doc.transact(() => doc.getMap('meta').set('name', 'Renamed'), 'remote'));
+    expect(taken).toHaveBeenCalledTimes(1);
+  });
+
+  it('says it once more when the connection of a bound tab closed and the room\'s content has arrived again', () => {
+    stampedByAColleague();
+    taken.mockClear();
+    act(() => report({ connected: false, synced: false }));
+    expect(taken).not.toHaveBeenCalled();
+    act(() => report({ connected: true, synced: true }));
+    expect(taken.mock.calls).toEqual([['wf', SAVED]]);
+    expect(workflowDocuments.roomStamp('wf')).toEqual({ revision: SAVED });
+  });
+});
+
 describe('what the save queue is told about a live cloud room', () => {
   function liveRoom() {
     const { props } = shell();

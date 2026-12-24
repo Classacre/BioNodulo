@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { holdsRow, newestOf, sameInstant } from '../features/workflow/newest';
+import { roomRule } from '../features/workflow/documents';
+import { holdsRow, newestOf } from '../features/workflow/newest';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
 
 const EARLIER = '2026-12-24T08:00:00.000Z';
@@ -25,10 +26,10 @@ describe('which of a room and a saved row is newer', () => {
     expect(newestOf('2026-12-24T09:00:00Z', { revision: LATER })).toBe('room');
     expect(newestOf(LATER, { revision: '2026-12-24T09:00:00Z' })).toBe('room');
     expect(newestOf(LATER, { revision: '2026-12-24T10:00:00+01:00' })).toBe('room');
-    expect(sameInstant(LATER, '2026-12-24T09:00:00Z')).toBe(true);
-    expect(sameInstant(LATER, EARLIER)).toBe(false);
-    expect(sameInstant(LATER, undefined)).toBe(false);
-    expect(sameInstant('yesterday', 'yesterday')).toBe(false);
+  });
+
+  it('is what the save queue asks, once this file is loaded', () => {
+    expect(roomRule.current).toEqual({ newestOf, holdsRow });
   });
 });
 

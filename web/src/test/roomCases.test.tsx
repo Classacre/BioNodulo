@@ -14,7 +14,7 @@ import * as Y from 'yjs';
 import { RoomSync } from '../collab/roomSync';
 import { roomContentId } from '../collab/yjsDoc';
 import { arrived, node, roomHost, roomNodes, roomOf, tabNodes, workflow, type TabRef } from './helpers/roomHost';
-import { Client, nodesOf, rng, roomNodesOf, rowNodesOf, seedRow, Sim, startClock, useSim } from './helpers/roomSim';
+import { Client, nodesOf, rng, roomNodesOf, rowNodesOf, seedRow, Sim, startClock, installSim } from './helpers/roomSim';
 
 vi.mock('../state/logging', () => ({ logError: () => undefined }));
 
@@ -33,7 +33,7 @@ afterEach(() => { vi.unstubAllEnvs(); });
 
 function start(seed: number, nodes: Record<string, string>, delay?: [number, number]): Sim {
   const sim = new Sim(rng(seed), delay);
-  useSim(sim);
+  installSim(sim);
   seedRow(sim, nodes);
   return sim;
 }

@@ -18,6 +18,7 @@ import { submitCloudRun, type CloudRunHost } from '../api/runs';
 import type { WorkflowRow } from '@bionodulo/contract';
 import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import '../features/workflow/newest';
 import { RoomSync, rowBase } from '../collab/roomSync';
 import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
 import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';

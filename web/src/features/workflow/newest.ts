@@ -11,10 +11,13 @@
 //
 // Asked by: the first sync of a team member (collab/firstSync.ts), the stamp
 // a bound tab writes (collab/CollabLayer.tsx), and the save queue for a
-// refused save, a refused run and a room that was left (cloudSaveQueue.ts).
+// refused save, a refused run, a room that was left and the end of a conflict
+// (cloudSaveQueue.ts). This file is loaded with the collaboration unit, so the
+// save queue, which the editor starts with, reaches it through `roomRule`.
 
 import { inLinkOrder, linksPerInput } from '../../utils/inputLinks';
 import type { Workflow } from '../../types';
+import { roomRule } from './documents';
 import { stableJson } from './openWorkflow';
 
 /**
@@ -42,11 +45,6 @@ export function newestOf(
   if (!Number.isFinite(stamped) || !Number.isFinite(saved)) return 'unknown';
   if (stamped >= saved) return 'room';
   return roomContent !== undefined && roomContent === stamp.content ? 'row' : 'unknown';
-}
-
-/** Whether two revisions name the same moment, however each is written. */
-export function sameInstant(a: string | undefined, b: string | undefined): boolean {
-  return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
 }
 
 const ABSENT = '';
@@ -92,3 +90,5 @@ export function holdsRow(base: Workflow, mine: Workflow, row: Workflow): boolean
   }
   return true;
 }
+
+roomRule.current = { newestOf, holdsRow };

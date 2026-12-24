@@ -30,6 +30,7 @@ import type { WorkflowCanvasRef } from '../components/canvas/canvasModel';
 import WorkflowCanvas from '../components/canvas/WorkflowCanvas';
 import { templateLinkFillsOpenTab } from '../components/panels/templateReplace';
 import { CloudSaveQueue, LIVE_ROOM_WINS, STAMP_WAIT_MS, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import '../features/workflow/newest';
 import { WorkflowDocuments, type WorkflowHistorySnapshot } from '../features/workflow/documents';
 import { emptyWorkflow, normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
 import { useOwnedWorkflowHistory } from '../hooks/workflow/useOwnedWorkflowHistory';

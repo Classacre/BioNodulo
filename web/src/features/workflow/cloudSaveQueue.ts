@@ -60,9 +60,8 @@ import {
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
-import type { DocumentBaseline, SaveStatus, WorkflowDocuments } from './documents';
+import { roomRule, type DocumentBaseline, type SaveStatus, type WorkflowDocuments } from './documents';
 import { inLinkOrder } from '../../utils/inputLinks';
-import { holdsRow, newestOf, sameInstant } from './newest';
 import { createRequestId, isSubstantiveDraft, normalizeWorkflow, stableJson, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
 
 /**
@@ -155,6 +154,10 @@ export function clearCloudDrafts(storageKey: string | null): void {
   } catch (err) {
     logError('cloud.workflows.drafts', err);
   }
+}
+
+function sameInstant(a: string | undefined, b: string | undefined): boolean {
+  return Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
 }
 
 // Two independent 32-bit hashes and the length: enough to tell content apart,
@@ -762,7 +765,9 @@ export class CloudSaveQueue {
       const revision = cloudWorkflowRevision(row);
       if (!revision) return null;
       if (CloudSaveQueue.liveRoomWins && this.documents.isShared(id)) return row;
-      const stamped = () => newestOf(revision, this.documents.roomStamp(id)) === 'room';
+      const rule = roomRule.current;
+      if (!rule) return null;
+      const stamped = () => rule.newestOf(revision, this.documents.roomStamp(id)) === 'room';
       if (stamped() || this.holdsRowsChanges(id, key, row)) return row;
       do {
         if (!this.documents.isShared(id) || Date.now() >= until) return null;
@@ -783,11 +788,12 @@ export class CloudSaveQueue {
 
   /** Whether the content being saved holds everything this row changed since the tab's last save (see roomsRow). */
   private holdsRowsChanges(id: string, key: string, row: Workflow): boolean {
+    const rule = roomRule.current;
     const savedKey = this.documents.savedKey(id);
-    if (savedKey === undefined || !this.documents.isRoomFed(id)) return false;
+    if (!rule || savedKey === undefined || !this.documents.isRoomFed(id)) return false;
     const stamp = this.documents.roomStamp(id);
-    if (stamp && newestOf(stamp.revision, { revision: this.documents.updatedAt(id) ?? '' }) !== 'room') return false;
-    return holdsRow(storedWorkflow(savedKey), storedWorkflow(key), storedWorkflow(workflowSaveKey(row)));
+    if (stamp && rule.newestOf(stamp.revision, { revision: this.documents.updatedAt(id) ?? '' }) !== 'room') return false;
+    return rule.holdsRow(storedWorkflow(savedKey), storedWorkflow(key), storedWorkflow(workflowSaveKey(row)));
   }
 
   /**
@@ -901,7 +907,7 @@ export class CloudSaveQueue {
       }
       if (!this.alive() || this.documents.isShared(id)) return;
       const revision = row && cloudWorkflowRevision(row);
-      const rooms = Boolean(revision) && newestOf(revision as string, this.documents.roomStamp(id)) === 'room';
+      const rooms = Boolean(revision) && roomRule.current?.newestOf(revision as string, this.documents.roomStamp(id)) === 'room';
       const savedKey = this.documents.savedKey(id);
       const latest = this.latestKeys.get(id);
       const unedited = latest === undefined || latest === savedKey;
@@ -945,7 +951,9 @@ export class CloudSaveQueue {
       // The person may have loaded the newer revision meanwhile.
       if (!this.alive() || !this.documents.isConflicted(id)) return;
       const revision = cloudWorkflowRevision(row);
-      if (!revision || !sameInstant(revision, held)) return;
+      const newestOf = roomRule.current?.newestOf;
+      // At the row's revision, and not later.
+      if (!revision || newestOf?.(revision, { revision: held }) !== 'room' || newestOf(held, { revision }) !== 'room') return;
       this.sent.delete(id);
       // The saved state is the row as it was read, with any link the tab leaves out.
       this.rowDiffers.delete(id);

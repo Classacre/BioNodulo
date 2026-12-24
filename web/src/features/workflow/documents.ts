@@ -106,6 +106,13 @@ export interface RoomChanges {
 export const roomSteps: { track: (() => RoomChanges) | null } = { track: null };
 
 /**
+ * The rule for which of a room and a saved row is newer (newest.ts), there
+ * once the collaboration unit is loaded. Before that no tab was ever in a
+ * room, and no row is a room's save.
+ */
+export const roomRule: { current: Pick<typeof import('./newest'), 'newestOf' | 'holdsRow'> | null } = { current: null };
+
+/**
  * The undo steps of one open document. A step goes from one graph to another.
  * In a document its room has changed a step is taken back entry by entry in
  * the document as it is by then, and what the room put into the document is

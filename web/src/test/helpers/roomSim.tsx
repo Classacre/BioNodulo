@@ -1,4 +1,8 @@
-// Throwaway review harness: several people in one cloud room, each with the editor's own modules.
+// Several people in one cloud room, each of them the editor's own modules
+// (tabs, undo, save queue, the collaboration unit, y-websocket) loaded apart
+// from the others'. Stood in for: the website (rows with its 409 rule, room
+// tokens, joining by link), the socket (delay, offline, a line that dies
+// without a word) and the room. Fake timers and a seed make a run repeatable.
 import { act, render } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import * as decoding from 'lib0/decoding';
@@ -45,6 +49,8 @@ export class Sim {
   tokenLife = 15 * 60;
   worker: 'new' | 'old' = 'new';
   saves = 0;
+  /** Told of every save the website stored, with who sent it. */
+  onSaved: ((who: Client | undefined) => void) | null = null;
   private lastRevision = 0;
   constructor(readonly random: Rng, public delay: [number, number] = [5, 60]) {}
 
@@ -126,6 +132,7 @@ export class Sim {
         const same = JSON.stringify([next.name, next.description, jsonb(next.definition)]) === JSON.stringify([row.name, row.description, jsonb(row.definition)]);
         Object.assign(row, next, same ? {} : { updatedAt: this.revision() });
         this.saves += 1;
+        if (!same) this.onSaved?.(who);
         this.say(`site: ${who?.key} PUT ${row.id} -> ${row.updatedAt.slice(11)} ${JSON.stringify(((row.definition.nodes ?? []) as WorkflowNode[]).map(n => `${n.id}=${String(n.params.v)}`))}`);
         return ok({ id: row.id, name: row.name, description: row.description, updatedAt: row.updatedAt, version: 1 });
       }
@@ -248,7 +255,7 @@ export class Room {
 }
 
 let currentSim: Sim;
-export const useSim = (sim: Sim) => { currentSim = sim; vi.stubGlobal('fetch', sim.fetch); vi.stubGlobal('WebSocket', SimSocket); };
+export const installSim = (sim: Sim) => { currentSim = sim; vi.stubGlobal('fetch', sim.fetch); vi.stubGlobal('WebSocket', SimSocket); };
 
 export class SimSocket {
   static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;

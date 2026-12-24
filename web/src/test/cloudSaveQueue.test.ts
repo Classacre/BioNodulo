@@ -11,7 +11,8 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import type { WorkflowRow } from '@bionodulo/contract';
 import { rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
-import { CloudSaveQueue, cloudDraftsKey, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import { CloudSaveQueue, cloudDraftsKey, LIVE_ROOM_WINS, STAMP_WAIT_MS, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import '../features/workflow/newest';
 import { WorkflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
 
@@ -702,6 +703,185 @@ describe('CloudSaveQueue', () => {
     next.queue.retry(editedDirty);
     await settle();
     expect(website.saveCloudWorkflow).toHaveBeenCalledExactlyOnceWith(editedDirty, { ...CONTEXT, expectedUpdatedAt: REV_2 });
+  });
+
+  describe('a refused save of a tab that took content from a room', () => {
+    const node = (id: string, threads = 4) => ({ id, type: 'bwa_mem', position: [0, 0] as [number, number], params: { threads } });
+    const loaded = { ...workflow('a'), nodes: [node('x'), node('y')] };
+    const mine = { ...loaded, nodes: [node('x', 8), node('y')] };
+
+    /** The tab's save is refused once; the row is then read as `theirs`, and a second save is stored. */
+    function refusedFor(theirs: Workflow, shared: boolean) {
+      const tab = setup();
+      tab.queue.trackServerRow(loaded, REV_1);
+      if (shared) tab.queue.setShared('a');
+      else tab.documents.noteRoomContent('a');
+      website.saveCloudWorkflow.mockReset()
+        .mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409))
+        .mockResolvedValue({ updatedAt: REV_3 });
+      website.getCloudWorkflow.mockResolvedValue(row(theirs, REV_2));
+      return tab;
+    }
+    const outside = { ...loaded, nodes: [node('x'), node('y', 64)] };
+    const sentAgain = () => website.saveCloudWorkflow.mock.calls.slice(1).map(call => call[1].expectedUpdatedAt);
+
+    it('alone, a row later than the room\'s stamp: a conflict, and nothing is sent again', async () => {
+      const { queue, documents } = refusedFor(outside, false);
+      documents.noteRoomStamp('a', REV_1);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(documents.updatedAt('a')).toBe(REV_1);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it.each([[false], [true]])('a row at the stamp\'s revision is the room\'s save: the tab goes on from it and its save is sent again (in a live room: %s)', async shared => {
+      const { queue, documents } = refusedFor(outside, shared);
+      documents.noteRoomStamp('a', REV_2);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(1);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(mine), updatedAt: REV_3, conflict: false });
+    });
+
+    it('in a live room, a stamp that arrives 300 ms after the refusal: sent again, once, against the row as it is by then', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([]);
+      await settle(300);
+      documents.noteRoomStamp('a', REV_2);
+      await settle(200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(2);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('in a live room, a row that was saved again while the stamp was waited for: the save names the newer revision', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200);
+      // A second colleague saves meanwhile, and both stamps arrive.
+      website.getCloudWorkflow.mockResolvedValue(row({ ...outside, name: 'again' }, REV_3));
+      website.saveCloudWorkflow.mockResolvedValue({ updatedAt: '2026-11-19T10:12:00.000Z' });
+      documents.noteRoomStamp('a', REV_3);
+      await settle(200);
+      expect(sentAgain()).toEqual([REV_3]);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('in a live room, no stamp within the wait: a conflict (LIVE_ROOM_WINS is off)', async () => {
+      expect(LIVE_ROOM_WINS).toBe(false);
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200 + STAMP_WAIT_MS - 200);
+      expect(documents.isConflicted('a')).toBe(false);
+      await settle(400);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+      expect(queue.getStates().a).toMatchObject({ phase: 'error', conflict: true });
+    });
+
+    it('in a live room with LIVE_ROOM_WINS on, every row is the room\'s: sent again at once, without a stamp', async () => {
+      CloudSaveQueue.liveRoomWins = true;
+      try {
+        const { queue, documents } = refusedFor(outside, true);
+        queue.sync([mine], true);
+        await settle(1200);
+        expect(sentAgain()).toEqual([REV_2]);
+        expect(documents.isConflicted('a')).toBe(false);
+      } finally {
+        CloudSaveQueue.liveRoomWins = LIVE_ROOM_WINS;
+      }
+    });
+
+    it.each([[false], [true]])('without a stamp, a row whose change the tab already holds: sent again at once (in a live room: %s)', async shared => {
+      // A colleague changed y, the room handed it to this tab, and they saved and left before their stamp was written.
+      const theirs = { ...loaded, nodes: [node('x'), node('y', 64)] };
+      const { queue, documents } = refusedFor(theirs, shared);
+      queue.sync([{ ...loaded, nodes: [node('x', 8), node('y', 64)] }], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(1);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('without a stamp, a row with one more change that the tab lacks: a conflict', async () => {
+      const theirs = { ...loaded, nodes: [node('x'), node('y', 64), node('z')] };
+      const { queue, documents } = refusedFor(theirs, false);
+      queue.sync([{ ...loaded, nodes: [node('x', 8), node('y', 64)] }], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it('a tab at a revision from before the stamp it knows: a conflict although the row holds what the tab last saved', async () => {
+      // The tab took a room saved at REV_2; somebody outside then put the row back to what this tab had loaded.
+      const { queue, documents } = refusedFor(loaded, false);
+      website.getCloudWorkflow.mockResolvedValue(row(loaded, REV_3));
+      documents.noteRoomStamp('a', REV_2);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it('a tab that never took anything from a room goes on from a row that holds what it last saved, as before', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      website.saveCloudWorkflow.mockReset()
+        .mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409))
+        .mockResolvedValue({ updatedAt: REV_3 });
+      website.getCloudWorkflow.mockResolvedValue(row(loaded, REV_2));
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('leaving a room whose stamp does not cover the row: the row is not taken for the room\'s, and the tab\'s next save is judged anew', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.setShared('a');
+      documents.noteRoomStamp('a', REV_1);
+      website.getCloudWorkflow.mockResolvedValue(row(outside, REV_2));
+      queue.setShared(null);
+      await settle();
+      expect(documents.isRoomFed('a')).toBe(true);
+      expect(documents.updatedAt('a')).toBe(REV_1);
+
+      website.saveCloudWorkflow.mockReset().mockRejectedValue(new WebsiteApiError('Workflow changed since it was opened.', 409));
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaving a room with an edit that is not saved yet keeps the tab marked, so a colleague\'s save of what the tab holds is no conflict', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.setShared('a');
+      documents.noteRoomStamp('a', REV_1);
+      // The colleague's edit is in the tab, and a change of this person's own.
+      const tab = { ...loaded, nodes: [node('x', 8), node('y', 64)] };
+      queue.sync([tab], true);
+      website.getCloudWorkflow.mockResolvedValue(row(loaded, REV_1));
+      queue.setShared(null);
+      await settle();
+      expect(documents.isRoomFed('a')).toBe(true);
+
+      // The colleague, who has left, saves their edit first.
+      website.saveCloudWorkflow.mockReset()
+        .mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409))
+        .mockResolvedValue({ updatedAt: REV_3 });
+      website.getCloudWorkflow.mockResolvedValue(row({ ...loaded, nodes: [node('x'), node('y', 64)] }, REV_2));
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(documents.isRoomFed('a')).toBe(false);
+    });
   });
 
   it('creates and saves nothing without an account', async () => {
