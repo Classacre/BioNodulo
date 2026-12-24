@@ -33,15 +33,36 @@ export function usableEdges(wf: Partial<Pick<Workflow, 'edges' | 'nodes' | 'name
 const given = (value: unknown) => value !== undefined && value !== null && value !== '';
 
 /**
+ * The flat names of the two ends, in the engine's own order and lists
+ * (`_SOURCE_KEYS` and the rest in workflow/graph.py).
+ */
+const FLAT_KEYS = [
+  'source', 'from_node', 'source_node', 'fromNode',
+  'target', 'to_node', 'target_node', 'toNode',
+  'source_output', 'from_output', 'output', 'fromOutput', 'source_port',
+  'target_input', 'to_input', 'input', 'toInput', 'target_port',
+] as const;
+
+/**
  * A link in one of the flat forms the engine reads too, in the form of the
  * editor. The names and their order are the engine's (edge_ref in
  * workflow/graph.py): `source`, `from_node`, `source_node` and `fromNode` for
  * the node a link starts at, and so on; `from` and `to` may be plain ids. A
- * link that has the editor's form, or of which a part is missing, comes back
- * as it is.
+ * link of which a part is missing comes back as it is.
+ *
+ * A link that already has the editor's form keeps it, and loses the flat names
+ * beside it: a file made by a script can carry both, naming other steps in the
+ * second, and then the engine would read the saved file the other way round.
+ * Only the names of the ends go; `id`, `order` and anything else stay.
  */
 function nestedLink(edge: WorkflowEdge): WorkflowEdge {
-  if ([edge?.from?.node, edge?.from?.output, edge?.to?.node, edge?.to?.input].every(given)) return edge;
+  if ([edge?.from?.node, edge?.from?.output, edge?.to?.node, edge?.to?.input].every(given)) {
+    const named = (edge ?? {}) as unknown as Record<string, unknown>;
+    if (!FLAT_KEYS.some(key => key in named)) return edge;
+    const once = { ...named };
+    for (const key of FLAT_KEYS) delete once[key];
+    return once as unknown as WorkflowEdge;
+  }
   const held = (edge ?? {}) as unknown as Record<string, unknown>;
   const end = (side: 'from' | 'to', flat: 'source' | 'target', Port: 'Output' | 'Input') => {
     const port = Port.toLowerCase();

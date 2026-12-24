@@ -35,8 +35,8 @@ class EdgeRef(NamedTuple):
     target_port: str | None
 
 
-# Flat keys first, in the order the engine has always read them; the nested
-# ``from``/``to`` objects of the editor come after.
+# The editor's own ``from``/``to`` objects first where they name both ends in
+# full; otherwise the flat keys, in the order the engine has always read them.
 _SOURCE_KEYS = ("source", "from_node", "source_node", "fromNode")
 _TARGET_KEYS = ("target", "to_node", "target_node", "toNode")
 _SOURCE_PORT_KEYS = ("source_output", "from_output", "output", "fromOutput", "source_port")
@@ -57,53 +57,91 @@ def _first(edge: Any, keys: tuple[str, ...]) -> Any:
     return None
 
 
-def _node_of(edge: Any, flat: tuple[str, ...], nested: str) -> str | None:
-    value = _first(edge, flat)
-    if value is None and isinstance(edge, dict) and nested in edge:
-        end = edge[nested]
-        value = end.get("node") if isinstance(end, dict) else end
+def _nested_complete(edge: Any) -> bool:
+    """Whether the editor's own form names BOTH ends of *edge* in full.
+
+    The same rule as ``nestedLink`` in web/src/utils/workflowEdges.ts, and both
+    ends together, not one at a time: a link that carries the editor's form and
+    flat keys that name other steps is then read as the editor draws it, so the
+    two sides never run a connection the other does not see. A per-end rule
+    would disagree with the editor on a link whose nested form is complete at
+    one end only. Only a file made by a script carries both forms.
+    """
+    if not isinstance(edge, dict):
+        return False
+    for side, port in (("from", "output"), ("to", "input")):
+        end = edge.get(side)
+        if not isinstance(end, dict):
+            return False
+        if any(end.get(key) is None or end.get(key) == "" for key in ("node", port)):
+            return False
+    return True
+
+
+def _nested_node(edge: Any, nested: str) -> Any:
+    if not isinstance(edge, dict) or nested not in edge:
+        return None
+    end = edge[nested]
+    return end.get("node") if isinstance(end, dict) else end
+
+
+def _nested_port(edge: Any, nested: str, name: str) -> Any:
+    if isinstance(edge, dict) and isinstance(edge.get(nested), dict):
+        return edge[nested].get(name)
+    return None
+
+
+def _node_of(edge: Any, flat: tuple[str, ...], nested: str, nested_first: bool = False) -> str | None:
+    value = _nested_node(edge, nested) if nested_first else None
+    if value is None or value == "":
+        value = _first(edge, flat)
+    if value is None or value == "":
+        value = _nested_node(edge, nested)
     return None if value is None or value == "" else str(value)
 
 
-def _port_of(edge: Any, flat: tuple[str, ...], nested: str, name: str) -> str | None:
-    value = _first(edge, flat)
-    if value is None and isinstance(edge, dict) and isinstance(edge.get(nested), dict):
-        value = edge[nested].get(name)
+def _port_of(edge: Any, flat: tuple[str, ...], nested: str, name: str, nested_first: bool = False) -> str | None:
+    value = _nested_port(edge, nested, name) if nested_first else None
+    if value is None or value == "":
+        value = _first(edge, flat)
+    if value is None or value == "":
+        value = _nested_port(edge, nested, name)
     return None if value is None or value == "" else str(value)
 
 
 def edge_ref(edge: Any) -> EdgeRef | None:
     """Return the ends of *edge* in any shape a workflow writes, or None when it names no source or no target."""
-    source = _node_of(edge, _SOURCE_KEYS, "from")
-    target = _node_of(edge, _TARGET_KEYS, "to")
+    nested_first = _nested_complete(edge)
+    source = _node_of(edge, _SOURCE_KEYS, "from", nested_first)
+    target = _node_of(edge, _TARGET_KEYS, "to", nested_first)
     if source is None or target is None:
         return None
     return EdgeRef(
         source,
-        _port_of(edge, _SOURCE_PORT_KEYS, "from", "output"),
+        _port_of(edge, _SOURCE_PORT_KEYS, "from", "output", nested_first),
         target,
-        _port_of(edge, _TARGET_PORT_KEYS, "to", "input"),
+        _port_of(edge, _TARGET_PORT_KEYS, "to", "input", nested_first),
     )
 
 
 def edge_source(edge: Any) -> str:
     """Return the source node id of *edge*, or "" when it names none."""
-    return _node_of(edge, _SOURCE_KEYS, "from") or ""
+    return _node_of(edge, _SOURCE_KEYS, "from", _nested_complete(edge)) or ""
 
 
 def edge_target(edge: Any) -> str:
     """Return the target node id of *edge*, or "" when it names none."""
-    return _node_of(edge, _TARGET_KEYS, "to") or ""
+    return _node_of(edge, _TARGET_KEYS, "to", _nested_complete(edge)) or ""
 
 
 def edge_source_port(edge: Any, default: str = "default") -> str:
     """Return the output port *edge* leaves from, or *default* when it names none."""
-    return _port_of(edge, _SOURCE_PORT_KEYS, "from", "output") or default
+    return _port_of(edge, _SOURCE_PORT_KEYS, "from", "output", _nested_complete(edge)) or default
 
 
 def edge_target_port(edge: Any, default: str = "default") -> str:
     """Return the input port *edge* goes into, or *default* when it names none."""
-    return _port_of(edge, _TARGET_PORT_KEYS, "to", "input") or default
+    return _port_of(edge, _TARGET_PORT_KEYS, "to", "input", _nested_complete(edge)) or default
 
 
 def listed_edges(workflow: Mapping[str, Any]) -> list[Any]:
