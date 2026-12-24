@@ -46,9 +46,10 @@ class MetaBAT2Node(CommandNode):
 
     @staticmethod
     def _copy_bins(pattern: str, folder: str) -> str:
-        """Copy the numbered bins into the output folder, which exists already; MetaBAT2 may have made none."""
+        """Make the bin folder after the tool ran and copy the numbered bins into it; MetaBAT2 may have made none."""
         target = shlex.quote(f"{folder}/")
-        return f'for bin in bins/{pattern}; do [ ! -e "$bin" ] || cp "$bin" {target} || exit 1; done'
+        make = _shell_join(["mkdir", "-p", folder])
+        return f'{make} && for bin in bins/{pattern}; do [ ! -e "$bin" ] || cp "$bin" {target} || exit 1; done'
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -291,6 +292,8 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
             # The tool writes <bam>.depth beside each BAM, so it reads them through links in this step's folder.
             links = [f"{out}/bam/{number}/{Path(bam).name}" for number, bam in enumerate(bams, start=1)]
             cmd.extend(["mkdir", "-p", *(f"{out}/bam/{number}" for number in range(1, len(bams) + 1)), "&&"])
+            # The folder of the depth files is made after the tool ran: planning makes the node's own and none below.
+            collect.extend(["&&", "mkdir", "-p", f"{out}/per_base_depth"])
             for number, (bam, link) in enumerate(zip(bams, links, strict=True), start=1):
                 cmd.extend(["ln", "-s", bam, link, "&&"])
                 collect.extend(["&&", "mv", f"{link}.depth", f"{out}/per_base_depth/{number}_{Path(bam).name}.depth"])
@@ -337,7 +340,6 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
         if cls._use_reference(inputs) == "yes":
             outputs.extend([out / "outputGC.tsv", out / "outputReadStats.tsv", out / "outputKmers.tsv"])
         if inputs.get("showDepth"):
-            (out / "per_base_depth").mkdir(parents=True, exist_ok=True)
             outputs.append(out / "per_base_depth")
         return outputs
 

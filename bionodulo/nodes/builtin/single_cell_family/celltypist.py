@@ -36,14 +36,11 @@ class CellTypistNode(CommandNode):
     RETURN_NAMES = ("anndata_out", "out_png", "out_pdf", "out_svg")
     OUTPUT_NAME_BY_BASENAME = {
         "anndata.h5ad": "anndata_out",
-        "majority_voting.png": "out_png",
-        "predicted_labels.png": "out_png",
-        "majority_voting.pdf": "out_pdf",
-        "predicted_labels.pdf": "out_pdf",
-        "majority_voting.svg": "out_svg",
-        "predicted_labels.svg": "out_svg",
+        # celltypist.dotplot saves through savefig_or_show("CellTypist_dotplot_"), so the format is the whole name.
+        "CellTypist_dotplot_.png": "out_png",
+        "CellTypist_dotplot_.pdf": "out_pdf",
+        "CellTypist_dotplot_.svg": "out_svg",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://www.celltypist.org/"
     CITATION_DOIS = [CELLTYPIST_CITATION_DOI]

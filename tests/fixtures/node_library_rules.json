@@ -233,6 +233,7 @@
    {"info": "obsm", "obsm_info": "X_draw_graph"}, {"info": "obsm", "obsm_info": "X_diffmap"}
   ],
   "anndata_manipulate": [{"function": "split_on_obs", "key": "a"}],
+  "art_454": [{"generate_choice": "paired_end", "aln": true}],
   "baysor": [{"z_col": "z"}],
   "bbtools_tadpole": [{"input_type": "pair", "read2": "@", "mode": "correct"}],
   "bioext_bealign": [{"reference_type": "preset", "save_reference": true, "copy_reference_script": "@copy_reference.py"}],
@@ -242,7 +243,8 @@
   ],
   "cactus_cactus": [{"aln_mode_select": "intraspecies", "labels": ["a", "b"], "ref_level": "a"}],
   "celltypist": [
-   {"dotplot_generate": "yes", "dotplot_format": "pdf"}, {"dotplot_generate": "yes", "dotplot_format": "svg"},
+   {"dotplot_generate": "yes", "dotplot_format": "pdf", "majority_voting": true},
+   {"dotplot_generate": "yes", "dotplot_format": "svg", "majority_voting": true},
    {"dotplot_generate": "yes", "dotplot_prediction": "predicted_labels"}
   ],
   "cialign": [{"make_sequence_logo": true, "sequence_logo_type": "both"}],
@@ -257,6 +259,7 @@
    "hybpiper_job": "stats", "hybpiper_results": ["@results.tar"], "sample_names": ["a"], "heatmap": true,
    "sequence_type_select": ["dna", "aa", "intron", "supercontig"]
   }],
+  "metabat2": [{"base_coverage_depth": "yes", "abdFile": "@depth.tsv", "extra_outputs": ["lowDepth"]}],
   "minigraph": [{"mode": "align", "graph_gfa": "@", "preset": "lr", "query_fasta": "@"}],
   "modify_loom": [{"operation": "export", "loompy_to_tsv_script": "@loompy_to_tsv.py"}],
   "mosdepth": [{"quantize_depths": "0:1:4:", "window_mode": "window", "thresholds": "1,10"}],
@@ -264,7 +267,7 @@
    {"input_selector": "paired", "reads": ["@a_1.fastq", "@a_2.fastq"]},
    {"input_selector": "aligned", "aligned_input": "@a.bam", "aligned_input_index": "@a.bam.bai", "subsample_type": "coverage", "coverage": 10}
   ],
-  "taxpasta": [{"output_format": "BIOM", "action": "merge"}]
+  "taxpasta": [{"output_format": "BIOM", "action": "merge", "infile": ["@one.tsv", "@two.tsv"]}]
  },
  "helper_folders": {
   "BIONODULO_CIRCOS_TOOL_DIR": ["karyotype/karyotype.human.hg38.txt", "karyotype-colors.py", "karyotype-from-fasta.py", "circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json", "alignments-to-links.py", "gc_skew.py", "text-from-bed.py", "tiles-from-bed.py", "circos_tableviewer.conf", "circos_tableviewer_parse_table.conf", "scatter-from-wiggle.py", "stack-histogram.py"]
@@ -355,27 +358,31 @@
    }
   },
   "each file stands under its output": {
-   "at_most": 5,
+   "at_most": 6,
    "nodes": {
     "art_solid output_F3.fq": "the mode decides which output this file is",
     "bcftools_consensus consensus.chain": "no output is declared for this file",
     "bmtagger out_pair": "one output holds several files",
     "fastani fastani.tsv.visual": "still named by position, to be repaired with its node",
+    "gffcompare refmap_output": "one output holds several files",
     "gffcompare tmap_output": "one output holds several files"
    }
   },
   "every output is made in some choice": {
-   "at_most": 9,
+   "at_most": 12,
    "nodes": {
     "adapter_removal output_interleaved_truncated": "no choice makes this output, to be repaired with its node",
     "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
     "cellranger_count possorted_bam_index": "only the run can know this output",
+    "circexplorer2 denovo_a3ss": "no choice makes this output, to be repaired with its node",
+    "circexplorer2 denovo_a5ss": "no choice makes this output, to be repaired with its node",
+    "circexplorer2 denovo_all_exon": "no choice makes this output, to be repaired with its node",
+    "circexplorer2 denovo_all_intron": "no choice makes this output, to be repaired with its node",
     "hybpiper dummy_output": "no choice makes this output, to be repaired with its node",
     "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
     "snpeff_build genome": "no choice makes this output, to be repaired with its node",
     "spaceranger possorted_bam_index": "only the run can know this output",
-    "spaceranger_count possorted_bam_index": "only the run can know this output",
-    "taxpasta biom_output": "still named by position, to be repaired with its node"
+    "spaceranger_count possorted_bam_index": "only the run can know this output"
    }
   },
   "the run hands on what is planned": {

@@ -47,7 +47,6 @@ class AnnDataManipulateNode(CommandNode):
         "anndata.h5ad": "anndata",
         "output_split": "output_h5ad_split",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://anndata.readthedocs.io/en/latest/generated/anndata.AnnData.html"
     CITATION_DOIS = [ANNDATA_SCANPY_CITATION_DOI]

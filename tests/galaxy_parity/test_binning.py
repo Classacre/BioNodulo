@@ -1165,6 +1165,7 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
         "--minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --minRecruitingSize 10 --minCV 1.0 "
         "--minCVSum 1.0 --seed 345678 --minClsSize 200000 --numThreads ${GALAXY_SLOTS:-12} --unbinned "
         "> process_log.txt && mv process_log.txt /work/metabat2/process_log.txt && "
+        "mkdir -p /work/metabat2/bins && "
         "for bin in bins/bin.[0-9]*.fa; do [ ! -e \"$bin\" ] || cp \"$bin\" /work/metabat2/bins/ || exit 1; done && "
         "cp bins/bin.lowDepth.fa /work/metabat2/bin.lowDepth.fa && cp bins/bin.tooShort.fa /work/metabat2/bin.tooShort.fa && "
         "cp bins/bin.unbinned.fa /work/metabat2/bin.unbinned.fa"
@@ -1186,7 +1187,7 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
         "--minCV 0.1 --minCVSum 0.2 --seed 0 --minClsSize 200000 --numThreads ${GALAXY_SLOTS:-4} --fullHeader "
         "--saveCls --noBinOut > process_log.txt && cp bins/bin.MemberMatrix.txt /work/metabat2/bin.MemberMatrix.txt"
     )
-    assert node_class.render_command(
+    only_label = node_class.render_command(
         {
             "inFile": "assembly.fa",
             "base_coverage_depth": "yes",
@@ -1195,9 +1196,15 @@ def test_metabat2_renders_binning_command_outputs_and_validation(tmp_path: Path)
             "noAdd": True,
             "output": "/work/metabat2",
         }
-    ).startswith(
+    )
+    assert only_label.startswith(
         "mkdir -p bins /work/metabat2 && metabat2 --inFile assembly.fa --outFile bins/bin --abdFile coverage.tsv --cvExt "
         "--minContig 2500 --minSmallContig 1000 --maxP 95 --minS 60 --maxEdges 200 --pTNF 0 --noAdd"
+    )
+    # PLAN_OUTPUTS makes the node folder and nothing below it, so the copy makes the bin folder itself.
+    assert only_label.endswith(
+        "mkdir -p /work/metabat2/bin_onlyLabel && "
+        "for bin in bins/bin.[0-9]*; do [ ! -e \"$bin\" ] || cp \"$bin\" /work/metabat2/bin_onlyLabel/ || exit 1; done"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "metabat2" / "bins",
@@ -1269,6 +1276,8 @@ def test_metabat2_jgi_depths_renders_contig_depth_command_outputs_and_validation
         "--outputGC /work/metabat2_depths/outputGC.tsv --gcWindow 250 --outputReadStats /work/metabat2_depths/outputReadStats.tsv "
         "--outputKmers /work/metabat2_depths/outputKmers.tsv --shredLength 12000 --shredDepth 8 --minContigLength 1000 "
         "--minContigDepth 0.2 /work/metabat2_depths/bam/1/sample.bam && "
+        # Planning makes the node's own folder and none below it, so the depth folder is made after the tool.
+        "mkdir -p /work/metabat2_depths/per_base_depth && "
         "mv /work/metabat2_depths/bam/1/sample.bam.depth /work/metabat2_depths/per_base_depth/1_sample.bam.depth"
     )
     assert node_class.render_command(

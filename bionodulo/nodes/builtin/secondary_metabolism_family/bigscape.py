@@ -34,7 +34,6 @@ class BiGSCAPENode(CommandNode):
         "network_files": "network_files",
         "bigscape.log": "logfile",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["bigscape", "hmmpress"]
     DOCUMENTATION_URL = "https://github.com/medema-group/BiG-SCAPE"
     CITATION_DOIS = ["10.1038/s41589-019-0400-9"]

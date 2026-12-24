@@ -46,7 +46,6 @@ class VSearchSearchNode(VSearchNodeBase):
         "alignments",
         "unmatched",
     )
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["vsearch"]
     DOCUMENTATION_URL = "https://github.com/torognes/vsearch"
     CITATION_DOIS = ["10.7717/peerj.2584"]

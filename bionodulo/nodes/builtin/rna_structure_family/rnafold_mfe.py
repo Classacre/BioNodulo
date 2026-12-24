@@ -32,6 +32,14 @@ class RNAfoldMFENode(RNAStructureCommandNode):
     RETURN_TYPES = ("STRING", "STRING", "JSON", "TSV")
     RETURN_NAMES = ("structure", "raw_output", "energies", "per_record")
     OUTPUT_FILENAMES = ("fold_stdout.txt", "structure.dbn", "energies.json", "per_record.tsv")
+    # By position the text RNAfold printed would be the structure; the dot-bracket file is the structure.
+    OUTPUT_NAME_BY_BASENAME = {
+        "fold_stdout.txt": "raw_output",
+        "structure.dbn": "structure",
+        "energies.json": "energies",
+        "per_record.tsv": "per_record",
+    }
+    CACHE_VERSION = "2.7.0-structure"
     STDOUT_OUTPUT_INDEX = 0
     REQUIRED_SEQUENCE_INPUTS = ("fasta", "sequence")
     REQUIRED_EXECUTABLES = ["RNAfold"]

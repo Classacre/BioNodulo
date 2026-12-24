@@ -32,6 +32,13 @@ class RNAfoldPartitionNode(RNAStructureCommandNode):
     RETURN_TYPES = ("STRING", "STRING", "JSON")
     RETURN_NAMES = ("structure", "raw_output", "ensemble")
     OUTPUT_FILENAMES = ("fold_stdout.txt", "structure.dbn", "ensemble.json")
+    # By position the text RNAfold printed would be the structure; the dot-bracket file is the structure.
+    OUTPUT_NAME_BY_BASENAME = {
+        "fold_stdout.txt": "raw_output",
+        "structure.dbn": "structure",
+        "ensemble.json": "ensemble",
+    }
+    CACHE_VERSION = "2.7.0-structure"
     STDOUT_OUTPUT_INDEX = 0
     REQUIRED_SEQUENCE_INPUTS = ("fasta", "sequence")
     REQUIRED_EXECUTABLES = ["RNAfold"]

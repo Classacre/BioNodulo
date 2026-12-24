@@ -102,7 +102,6 @@ class AnnDataInspectNode(CommandNode):
         "obsm_X_diffmap.tsv": "obsm_X_diffmap",
         "varm_PCs.tsv": "varm_PCs",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://anndata.readthedocs.io/en/latest/generated/anndata.AnnData.html"
     CITATION_DOIS = [ANNDATA_SCANPY_CITATION_DOI]
