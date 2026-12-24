@@ -55,10 +55,7 @@ pub fn wsl_phase_event(phase: wsl::SetupPhase, label: &str, within: f64) -> Phas
 }
 
 fn phase(app: &AppHandle, id: &str, label: &str, fraction: Option<f64>) {
-    let _ = app.emit(
-        PHASE_EVENT,
-        PhaseEvent { id: id.to_string(), label: label.to_string(), fraction },
-    );
+    let _ = app.emit(PHASE_EVENT, PhaseEvent { id: id.to_string(), label: label.to_string(), fraction });
 }
 
 fn log_line(app: &AppHandle, line: &str) {
@@ -233,7 +230,8 @@ pub(crate) fn diagnostics(app: &AppHandle) -> String {
         bundled.display(),
         mark(&bundled),
     );
-    let short = |stamp: Option<String>| stamp.map_or_else(|| "none".to_string(), |s| s.chars().take(12).collect());
+    let short =
+        |stamp: Option<String>| stamp.map_or_else(|| "none".to_string(), |s| s.chars().take(12).collect());
     out.push_str(&format!(
         "\n  deps:    installed {}, bundled {}",
         short(installed_stamp(&venv)),
@@ -289,13 +287,7 @@ async fn rebuild_venv(app: &AppHandle) -> Result<(), String> {
     let selector = python_selector(app);
     run_uv(
         app,
-        &[
-            "venv".into(),
-            venv.to_string_lossy().into_owned(),
-            "--python".into(),
-            selector,
-            "--seed".into(),
-        ],
+        &["venv".into(), venv.to_string_lossy().into_owned(), "--python".into(), selector, "--seed".into()],
     )
     .await
 }
@@ -359,12 +351,7 @@ async fn install_with_recovery(app: &AppHandle, upgrade: bool) -> Result<(), Str
     // would be superstition, so stop trying to make that step work and stop
     // performing it.
     log::warn!("[provision] build isolation is broken on this machine; installing without it");
-    phase(
-        app,
-        "deps",
-        "Retrying without an isolated build environment…",
-        Some(0.6),
-    );
+    phase(app, "deps", "Retrying without an isolated build environment…", Some(0.6));
     install_without_build_isolation(app).await
 }
 
@@ -456,18 +443,9 @@ async fn verify(app: &AppHandle) -> Result<(), String> {
     let venv = paths::venv_path(app);
     let python = paths::venv_python(&venv);
     if !python.exists() {
-        return Err(format!(
-            "venv interpreter missing after setup: {}",
-            python.display()
-        ));
+        return Err(format!("venv interpreter missing after setup: {}", python.display()));
     }
-    run_stream(
-        app,
-        python.to_string_lossy().as_ref(),
-        &["-c".into(), wsl::VERIFY_IMPORTS.into()],
-        &[],
-    )
-    .await
+    run_stream(app, python.to_string_lossy().as_ref(), &["-c".into(), wsl::VERIFY_IMPORTS.into()], &[]).await
 }
 
 fn python_selector(app: &AppHandle) -> String {
@@ -482,10 +460,7 @@ fn python_selector(app: &AppHandle) -> String {
 async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
     let uv = paths::uv_exe(app);
     if !uv.exists() {
-        return Err(format!(
-            "Bundled uv binary not found at \"{}\".",
-            uv.display()
-        ));
+        return Err(format!("Bundled uv binary not found at \"{}\".", uv.display()));
     }
     let venv = paths::venv_path(app);
     let extra = [
@@ -502,13 +477,7 @@ async fn run_uv(app: &AppHandle, args: &[String]) -> Result<(), String> {
         // knowledge of environments belonging to installations that are gone.
         // Costs one re-download after upgrading, and buys a machine whose past
         // cannot reach into this install.
-        (
-            "UV_CACHE_DIR",
-            paths::data_root(app)
-                .join("uv-cache")
-                .to_string_lossy()
-                .into_owned(),
-        ),
+        ("UV_CACHE_DIR", paths::data_root(app).join("uv-cache").to_string_lossy().into_owned()),
     ];
     run_stream(app, uv.to_string_lossy().as_ref(), args, &extra).await
 }
@@ -551,9 +520,7 @@ async fn run_stream(
     }
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to launch {exe}: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("failed to launch {exe}: {e}"))?;
 
     if let Some(out) = child.stdout.take() {
         let app2 = app.clone();
@@ -681,8 +648,7 @@ mod tests {
     /// declares that.
     #[test]
     fn build_requirements_cover_the_backend() {
-        let pyproject = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../pyproject.toml");
+        let pyproject = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pyproject.toml");
         let text = std::fs::read_to_string(&pyproject)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", pyproject.display()));
 
@@ -702,10 +668,7 @@ mod tests {
 
         assert!(!declared.is_empty(), "parsed no requirements at all");
         for requirement in &declared {
-            let name = requirement
-                .split(['>', '<', '=', '!', '~', '[', ' '])
-                .next()
-                .unwrap_or(requirement);
+            let name = requirement.split(['>', '<', '=', '!', '~', '[', ' ']).next().unwrap_or(requirement);
             assert!(
                 super::BUILD_REQUIREMENTS.contains(&name),
                 "the backend declares {name:?} but the fallback install seeds only {:?}",
@@ -725,7 +688,7 @@ mod tests {
     }
 
     use super::{
-        before_start, deps_stamp, installed_stamp, log_event, stamp_of, wsl_phase_event, write_stamp,
+        before_start, deps_stamp, installed_stamp, log_event, stamp_of, write_stamp, wsl_phase_event,
         BeforeStart, NativeVenv, Runtime,
     };
     use crate::wsl::SetupPhase;
@@ -779,7 +742,11 @@ mod tests {
         const BUNDLED: &str = "new";
         for runtime in [Runtime::Native(NativeVenv::Usable), Runtime::Distribution] {
             assert_eq!(before_start(runtime, Some("new"), BUNDLED), BeforeStart::Start, "{runtime:?}");
-            assert_eq!(before_start(runtime, Some("old"), BUNDLED), BeforeStart::UpdateComponents, "{runtime:?}");
+            assert_eq!(
+                before_start(runtime, Some("old"), BUNDLED),
+                BeforeStart::UpdateComponents,
+                "{runtime:?}"
+            );
             assert_eq!(before_start(runtime, None, BUNDLED), BeforeStart::UpdateComponents, "{runtime:?}");
         }
     }
@@ -870,12 +837,8 @@ mod tests {
     fn does_not_rebuild_for_unrelated_failures() {
         // Rebuilding costs minutes and discards a working environment, so a
         // network or resolver failure must not trigger it.
-        assert!(!is_dead_environment(
-            "error: Failed to fetch: https://pypi.org/simple/fastapi/"
-        ));
-        assert!(!is_dead_environment(
-            "error: No solution found when resolving dependencies"
-        ));
+        assert!(!is_dead_environment("error: Failed to fetch: https://pypi.org/simple/fastapi/"));
+        assert!(!is_dead_environment("error: No solution found when resolving dependencies"));
     }
 
     #[test]
@@ -934,12 +897,7 @@ mod tests {
 
     #[test]
     fn keeps_every_captured_line_in_order() {
-        let msg = format_failure(
-            "uv.exe",
-            &args(&["pip"]),
-            Some(2),
-            &args(&["first", "second", "third"]),
-        );
+        let msg = format_failure("uv.exe", &args(&["pip"]), Some(2), &args(&["first", "second", "third"]));
 
         let body = msg.split_once(":\n").expect("no reason section").1;
         assert_eq!(body, "first\nsecond\nthird");
