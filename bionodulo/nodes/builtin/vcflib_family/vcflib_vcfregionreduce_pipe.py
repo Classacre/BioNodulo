@@ -44,6 +44,17 @@ class VcflibVcfregionreducePipeNode(VcflibBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        for name in ("input", "directory"):
+            value = str(inputs.get(name) or "")
+            if any(character.isspace() for character in value):
+                return f"Input '{name}' is {value!r}, which holds a space, and the script cannot read such a path; use one without"
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['vcfregionreduce_pipe']
         # Required flags must be rendered too. Iterating only "optional" silently

@@ -33,7 +33,7 @@ class VcflibVcfnullgenofieldsNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Input VCF file, not compressed'}),
 
             },
             "optional": {
@@ -41,6 +41,16 @@ class VcflibVcfnullgenofieldsNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        path = str(inputs.get("input") or "")
+        if path.lower().endswith((".gz", ".bgz")):
+            return f"Input 'input' is {path!r}, and vcfnullgenofields reads no compressed file; use an uncompressed VCF file"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -69,5 +79,7 @@ class VcflibVcfnullgenofieldsNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.append(str(inputs.get('input', "")))
+        command.extend(['<', str(inputs.get('input', ""))])
         return command
+
+    SHELL = True

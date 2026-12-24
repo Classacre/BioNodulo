@@ -17,11 +17,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfremapNode(VcflibBase):
-    """For each alternate allele, attempt to realign against the reference with lowered gap open penalty."""
+    """For each alternate allele, attempt to realign against the reference with lowered gap open penalty. The output is a report for reading: alignments and """
 
     NODE_ID = 'vcflib_vcfremap'
     DISPLAY_NAME = 'vcfremap'
-    DESCRIPTION = 'For each alternate allele, attempt to realign against the reference with lowered gap open penalty.'
+    DESCRIPTION = 'For each alternate allele, attempt to realign against the reference with lowered gap open penalty. The output is a report for reading: alignments and CIGAR strings stand between the VCF records, so other steps cannot read it as a VCF file.'
     SEARCH_ALIASES = ['vcfremap']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -48,7 +48,7 @@ class VcflibVcfremapNode(VcflibBase):
                 "gap_extend_penalty": ('STRING', {'description': 'gap extension penalty for SW algorithm', 'default': ''}),
                 "entropy_gap_open": ('BOOLEAN', {'description': 'use entropy scaling for the gap open penalty', 'default': False}),
                 "repeat_gap_extend": ('STRING', {'description': 'penalize non-repeat-unit gaps in repeat sequence', 'default': ''}),
-                "adjust_vcf": ('STRING', {'description': 'supply a new cigar as TAG in the output VCF', 'default': ''}),
+                "adjust_vcf": ('STRING', {'description': 'print each record a second time, adjusted, with its new CIGAR in an INFO field of this name', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }

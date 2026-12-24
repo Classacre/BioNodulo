@@ -238,6 +238,7 @@
     "mmseqs2",
     "modeltest-ng",
     "mono",
+    "moreutils",
     "mosdepth",
     "msfragger",
     "multiprocess",
