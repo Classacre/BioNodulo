@@ -42,13 +42,16 @@ class DrepCompareNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{DREP_CITATION_DOI}"]
     CITATION_TEXT = DREP_CITATION_TEXT
     VERSION = "3.6.2"
+    CACHE_VERSION = "3.6.2-outputs"
     SHELL = True
 
+    TERTIARY_CLUSTERING = False
     COMPARISON_STEPS = ["default", "SkipMash", "SkipSecondary"]
-    SECONDARY_ALGORITHMS = ["fastANI", "ANImf", "ANIn", "gANI", "goANI"]
+    SECONDARY_ALGORITHMS = ["fastANI", "ANImf", "ANIn", "skani"]
+    ALGORITHMS_NOT_INSTALLED = {"gANI": "ANIcalculator", "goANI": "nsimscan"}
     NUCMER_PRESETS = ["normal", "tight"]
     COVERAGE_METHODS = ["larger", "total"]
-    CLUSTER_ALGORITHMS = ["average", "ward", "single", "median", "centroid", "weighted"]
+    CLUSTER_ALGORITHMS = ["average", "ward", "single", "median", "centroid", "weighted", "complete"]
     DEFAULT_OUTPUTS = ["log", "warnings", "Primary_clustering_dendrogram", "Clustering_scatterplots"]
     OUTPUTS = {
         "log": ("outdir/log/logger.log", "log.txt"),
@@ -82,11 +85,34 @@ class DrepCompareNode(CommandNode):
         return [_safe_identifier(identifier) for identifier in identifiers[: len(genomes)]]
 
     @classmethod
+    def _genome_names(cls, inputs: dict[str, Any], genomes: list[str]) -> list[str]:
+        """The names dRep sees; tables that list genomes refer to them, so a FASTA file keeps its name."""
+        return [
+            identifier if identifier.lower().endswith((".fasta", ".fa", ".fna")) else f"{identifier}.fasta"
+            for identifier in cls._genome_identifiers(inputs, genomes)
+        ]
+
+    @classmethod
+    def _undrawn_figures(cls, inputs: dict[str, Any]) -> set[str]:
+        """Figures dRep leaves out with these settings."""
+        undrawn: set[str] = set()
+        comparison_steps = str(inputs.get("comparison_steps", inputs.get("select", "default")) or "default")
+        if comparison_steps == "SkipMash":
+            undrawn.update({"Primary_clustering_dendrogram", "Clustering_scatterplots"})
+        elif inputs.get("multiround_primary_clustering"):
+            if len(cls._genomes(inputs)) > int(inputs.get("primary_chunksize") or 5000):
+                undrawn.add("Primary_clustering_dendrogram")
+        if comparison_steps == "SkipSecondary":
+            undrawn.update({"Secondary_clustering_dendrograms", "Secondary_clustering_MDS", "Clustering_scatterplots"})
+        elif str(inputs.get("S_algorithm", "")) == "fastANI" and inputs.get("greedy_secondary_clustering"):
+            undrawn.update({"Secondary_clustering_dendrograms", "Secondary_clustering_MDS"})
+        return undrawn
+
+    @classmethod
     def _selected_outputs(cls, inputs: dict[str, Any]) -> list[str]:
-        selected = _as_list(inputs.get("select_outputs"))
-        if not selected:
-            return cls.DEFAULT_OUTPUTS.copy()
-        return [output for output in selected if output in cls.OUTPUTS]
+        selected = _as_list(inputs.get("select_outputs")) or cls.DEFAULT_OUTPUTS
+        undrawn = cls._undrawn_figures(inputs)
+        return [output for output in selected if output in cls.OUTPUTS and output not in undrawn]
 
     @classmethod
     def _add_mash_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -119,7 +145,7 @@ class DrepCompareNode(CommandNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         genomes = cls._genomes(inputs)
-        genome_names = [f"{identifier}.fasta" for identifier in cls._genome_identifiers(inputs, genomes)]
+        genome_names = cls._genome_names(inputs, genomes)
         commands = [_shell_join(["mkdir", "-p", out])]
         for genome, genome_name in zip(genomes, genome_names, strict=False):
             commands.append(_shell_join(["ln", "-s", genome, genome_name]))
@@ -136,8 +162,6 @@ class DrepCompareNode(CommandNode):
             cls._add_mash_options(cmd, inputs)
             cmd.append("--SkipSecondary")
         cmd.extend(["--clusterAlg", str(inputs.get("clusterAlg", "average"))])
-        if inputs.get("run_tertiary_clustering"):
-            cmd.append("--run_tertiary_clustering")
         cmd.extend(["--warn_dist", str(inputs.get("warn_dist", 0.25))])
         cmd.extend(["--warn_sim", str(inputs.get("warn_sim", 0.98))])
         cmd.extend(["--warn_aln", str(inputs.get("warn_aln", 0.25))])
@@ -155,6 +179,18 @@ class DrepCompareNode(CommandNode):
         return [out / cls.OUTPUTS[output][1] for output in cls._selected_outputs(inputs)]
 
     @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        names = {filename: output.lower() for output, (_source, filename) in cls.OUTPUTS.items()}
+        return {names.get(path.name, path.name): path for path in planned_paths}
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        if not isinstance(result, tuple):
+            return result
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        return {"outputs": {name: str(path) for name, path in mapped.items()}}
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -163,7 +199,7 @@ class DrepCompareNode(CommandNode):
             "optional": {
                 "genome_identifiers": (
                     "STRING",
-                    {"default": [], "multiple": True, "advanced": True, "description": "Galaxy collection element identifiers"},
+                    {"default": [], "multiple": True, "advanced": True, "description": "Names for the genomes, in the order of the files (empty: the file names)"},
                 ),
                 "comparison_steps": (
                     "STRING",
@@ -184,7 +220,7 @@ class DrepCompareNode(CommandNode):
                     "BOOLEAN",
                     {"default": False, "description": "Use greedy secondary clustering with fastANI"},
                 ),
-                "n_PRESET": ("STRING", {"default": "normal", "options": cls.NUCMER_PRESETS, "description": "Nucmer preset"}),
+                "n_PRESET": ("STRING", {"default": "normal", "options": cls.NUCMER_PRESETS, "description": "No effect in dRep 3.6.2: it does not pass the preset on to nucmer"}),
                 "coverage_method": (
                     "STRING",
                     {"default": "larger", "options": cls.COVERAGE_METHODS, "description": "Alignment coverage calculation"},
@@ -192,13 +228,13 @@ class DrepCompareNode(CommandNode):
                 "S_ani": ("FLOAT", {"default": 0.99, "min": 0, "max": 1, "description": "ANI threshold for secondary clusters"}),
                 "cov_thresh": ("FLOAT", {"default": 0.1, "min": 0, "max": 1, "description": "Minimum overlap for secondary comparisons"}),
                 "clusterAlg": ("STRING", {"default": "average", "options": cls.CLUSTER_ALGORITHMS, "description": "SciPy linkage algorithm"}),
-                "run_tertiary_clustering": ("BOOLEAN", {"default": False, "description": "Run an additional clustering pass"}),
+                "run_tertiary_clustering": ("BOOLEAN", {"default": False, "description": "Cluster the chosen genomes once more; works only in dRep dereplicate"}),
                 "warn_dist": ("FLOAT", {"default": 0.25, "min": 0, "max": 1, "description": "Distance from threshold for cluster warnings"}),
-                "warn_sim": ("FLOAT", {"default": 0.98, "min": 0, "max": 1, "description": "Similarity threshold for warnings"}),
-                "warn_aln": ("FLOAT", {"default": 0.25, "min": 0, "max": 1, "description": "Minimum aligned fraction for warnings"}),
+                "warn_sim": ("FLOAT", {"default": 0.98, "min": 0, "max": 1, "description": "No effect: dRep uses it only on a comparison of the winners, which this workflow does not make"}),
+                "warn_aln": ("FLOAT", {"default": 0.25, "min": 0, "max": 1, "description": "No effect: dRep uses it only on a comparison of the winners, which this workflow does not make"}),
                 "select_outputs": (
                     "STRING_LIST",
-                    {"default": cls.DEFAULT_OUTPUTS.copy(), "options": list(cls.OUTPUTS), "description": "Galaxy dRep outputs to collect"},
+                    {"default": cls.DEFAULT_OUTPUTS.copy(), "options": list(cls.OUTPUTS), "description": "dRep files to collect; a figure that dRep does not draw with these settings is left out"},
                 ),
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
             },
@@ -213,14 +249,20 @@ class DrepCompareNode(CommandNode):
         if comparison_steps not in cls.COMPARISON_STEPS:
             return "comparison_steps must be one of: default, SkipMash, SkipSecondary"
         algorithm = str(inputs.get("S_algorithm", "ANImf") or "ANImf")
-        if algorithm not in cls.SECONDARY_ALGORITHMS:
-            return "S_algorithm must be one of: fastANI, ANImf, ANIn, gANI, goANI"
+        if algorithm in cls.ALGORITHMS_NOT_INSTALLED:
+            if comparison_steps != "SkipSecondary":
+                return (
+                    f"S_algorithm {algorithm} needs the program {cls.ALGORITHMS_NOT_INSTALLED[algorithm]}, which is not "
+                    f"part of the dRep package. Use one of: {', '.join(cls.SECONDARY_ALGORITHMS)}"
+                )
+        elif algorithm not in cls.SECONDARY_ALGORITHMS:
+            return f"S_algorithm must be one of: {', '.join(cls.SECONDARY_ALGORITHMS)}"
         if str(inputs.get("n_PRESET", "normal") or "normal") not in cls.NUCMER_PRESETS:
             return "n_PRESET must be one of: normal, tight"
         if str(inputs.get("coverage_method", "larger") or "larger") not in cls.COVERAGE_METHODS:
             return "coverage_method must be one of: larger, total"
         if str(inputs.get("clusterAlg", "average") or "average") not in cls.CLUSTER_ALGORITHMS:
-            return "clusterAlg must be one of: average, ward, single, median, centroid, weighted"
+            return f"clusterAlg must be one of: {', '.join(cls.CLUSTER_ALGORITHMS)}"
         for name, minimum in {"MASH_sketch": 0, "primary_chunksize": 1, "threads": 1}.items():
             raw = inputs.get(name)
             if raw is None or str(raw) == "":
@@ -241,6 +283,8 @@ class DrepCompareNode(CommandNode):
                 return f"{name} must be a number"
             if not 0 <= value <= 1:
                 return f"{name} must be between 0 and 1"
+        if inputs.get("run_tertiary_clustering") and not cls.TERTIARY_CLUSTERING:
+            return "run_tertiary_clustering works only in dRep dereplicate; switch it off to run dRep compare"
         return super().VALIDATE_INPUTS(inputs)
 
 class DrepDereplicateNode(DrepCompareNode):
@@ -284,8 +328,10 @@ class DrepDereplicateNode(DrepCompareNode):
     CITATION_URLS = [f"{DOI_URL}{DREP_CITATION_DOI}"]
     CITATION_TEXT = DREP_CITATION_TEXT
     VERSION = "3.6.2"
+    CACHE_VERSION = "3.6.2-outputs"
     SHELL = True
 
+    TERTIARY_CLUSTERING = True
     QUALITY_SOURCES = ["checkm", "genomeInfo", "ignoreGenomeQuality"]
     CHECKM_METHODS = ["lineage_wf", "taxonomy_wf"]
     DEFAULT_OUTPUTS = [
@@ -317,7 +363,7 @@ class DrepDereplicateNode(DrepCompareNode):
         if source == "checkm":
             cmd.extend(["--checkM_method", str(inputs.get("checkM_method", "lineage_wf"))])
             if str(inputs.get("set_recursion", "")) != "":
-                cmd.extend(["--set_recurison", str(inputs.get("set_recursion"))])
+                cmd.extend(["--set_recursion", str(inputs.get("set_recursion"))])
             cmd.extend(["--checkm_group_size", str(inputs.get("checkm_group_size", 2000))])
         elif source == "genomeInfo":
             cmd.extend(["--genomeInfo", str(inputs.get("genomeInfo", ""))])
@@ -339,7 +385,7 @@ class DrepDereplicateNode(DrepCompareNode):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         genomes = cls._genomes(inputs)
-        genome_names = [f"{identifier}.fasta" for identifier in cls._genome_identifiers(inputs, genomes)]
+        genome_names = cls._genome_names(inputs, genomes)
         commands = [_shell_join(["mkdir", "-p", out])]
         for genome, genome_name in zip(genomes, genome_names, strict=False):
             commands.append(_shell_join(["ln", "-s", genome, genome_name]))
@@ -361,6 +407,8 @@ class DrepDereplicateNode(DrepCompareNode):
         if inputs.get("run_tertiary_clustering"):
             cmd.append("--run_tertiary_clustering")
         cls._add_scoring_options(cmd, inputs)
+        if "warnings" in cls._selected_outputs(inputs):
+            cmd.append("--gen_warnings")
         cmd.extend(["--warn_dist", str(inputs.get("warn_dist", 0.25))])
         cmd.extend(["--warn_sim", str(inputs.get("warn_sim", 0.98))])
         cmd.extend(["--warn_aln", str(inputs.get("warn_aln", 0.25))])
@@ -370,7 +418,7 @@ class DrepDereplicateNode(DrepCompareNode):
             + " || (rc=$?; ls -ltr `find outdir -type f`; cat outdir/data/checkM/checkM_outdir/checkm.log; "
             "cat outdir/log/logger.log; exit $rc)"
         )
-        commands.append(_shell_join(["cp", "-r", "outdir/dereplicated_genomes", f"{out}/dereplicated_genomes"]))
+        commands.append(_shell_join(["cp", "-r", "outdir/dereplicated_genomes/.", f"{out}/dereplicated_genomes"]))
         for output in cls._selected_outputs(inputs):
             source, filename = cls.OUTPUTS[output]
             commands.append(_shell_join(["cp", source, f"{out}/{filename}"]))
@@ -398,7 +446,7 @@ class DrepDereplicateNode(DrepCompareNode):
                 "checkM_method": ("STRING", {"default": "lineage_wf", "options": cls.CHECKM_METHODS, "description": "CheckM workflow"}),
                 "set_recursion": ("INT", {"default": "", "min": 1, "advanced": True, "description": "Optional Python recursion limit"}),
                 "checkm_group_size": ("INT", {"default": 2000, "min": 1, "description": "Number of genomes passed to CheckM at a time"}),
-                "genomeInfo": ("CSV", {"default": "", "description": "CSV quality information for genomes"}),
+                "genomeInfo": ("CSV", {"default": "", "description": "CSV with the columns genome (the file name, or the name given in genome_identifiers), completeness and contamination; in that name every character other than a letter, a digit, _, - or . becomes _, .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold the resulting name"}),
                 "completeness_weight": ("FLOAT", {"default": 1, "description": "Scoring weight for completeness"}),
                 "contamination_weight": ("FLOAT", {"default": 5, "description": "Scoring weight for contamination"}),
                 "strain_heterogeneity_weight": (
@@ -408,10 +456,23 @@ class DrepDereplicateNode(DrepCompareNode):
                 "N50_weight": ("FLOAT", {"default": 0.5, "description": "Scoring weight for log genome N50"}),
                 "size_weight": ("FLOAT", {"default": 0, "description": "Scoring weight for log genome size"}),
                 "centrality_weight": ("FLOAT", {"default": 1, "description": "Scoring weight for cluster centrality"}),
-                "extra_weight_table": ("TSV", {"default": "", "description": "Genome-specific extra scoring weights"}),
+                "extra_weight_table": ("TSV", {"default": "", "description": "Extra score per genome: the file name (or the name given in genome_identifiers), a tab and the score; in that name every character other than a letter, a digit, _, - or . becomes _, .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold the resulting name"}),
+                "run_tertiary_clustering": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Cluster the chosen genomes once more"},
+                ),
+                "warn_dist": (
+                    "FLOAT",
+                    {
+                        "default": 0.25,
+                        "min": 0,
+                        "max": 1,
+                        "description": "Distance from threshold for cluster warnings; used when warnings is collected",
+                    },
+                ),
                 "select_outputs": (
                     "STRING_LIST",
-                    {"default": cls.DEFAULT_OUTPUTS.copy(), "options": list(cls.OUTPUTS), "description": "Galaxy dRep outputs to collect"},
+                    {"default": cls.DEFAULT_OUTPUTS.copy(), "options": list(cls.OUTPUTS), "description": "dRep files to collect; a figure that dRep does not draw with these settings is left out"},
                 ),
             }
         )

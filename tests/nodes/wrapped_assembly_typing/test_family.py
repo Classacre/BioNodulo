@@ -23,9 +23,10 @@ EXPECTED_OUTPUTS = {
     "bandage_info": ("out.tab",),
     "checkm2": ("output/quality_report.tsv", "output/protein_files", "output/diamond_output"),
     "checkm_analyze": (
-        "output/bins/hmmer_analyze",
+        "hmmer_analyze",
         "output/storage/bin_stats.analyze.tsv",
         "output/storage/checkm_hmm_info.pkl.gz",
+        "output/storage/aai_qa",
     ),
     "checkm_lineage_set": ("marker.tsv",),
     "checkm_lineage_wf": ("results.tsv",),
@@ -37,7 +38,7 @@ EXPECTED_OUTPUTS = {
     "checkm_tree": (
         "output/storage/phylo_hmm_info.pkl.gz",
         "output/storage/bin_stats.tree.tsv",
-        "output/bins/hmmer_tree",
+        "hmmer_tree",
         "output/storage/tree/concatenated.fasta",
         "output/storage/tree/concatenated.tre",
     ),

@@ -44,6 +44,7 @@ class ALDEx2Node(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in ALDEX2_CITATION_DOIS]
     CITATION_TEXT = ALDEX2_CITATION_TEXT
     VERSION = "1.26.0+galaxy0"
+    CACHE_VERSION = "1.26.0-features"
     SHELL = True
 
     ANALYSIS_TYPES = [
@@ -57,9 +58,9 @@ class ALDEx2Node(CommandNode):
         "aldex_ttest",
     ]
     DENOM_OPTIONS = ["all", "median", "iqlr", "zero", "lvha"]
-    ALDEX_TEST_OPTIONS = ["t", "kw", "corr"]
+    ALDEX_TEST_OPTIONS = ["t", "kw"]
     PLOT_TYPES = ["MA", "MW"]
-    PLOT_TESTS = ["welch", "wilcox", "kruskal"]
+    PLOT_TESTS = ["welch", "wilcox", "effect", "both"]
     OUTPUT_FILES = {
         "aldex": "output_aldex.tsv",
         "aldex_corr": "output_aldex_corr.tsv",
@@ -229,12 +230,31 @@ class ALDEx2Node(CommandNode):
                 return "group_nums and num_cols_in_groups must have the same length"
         if analysis_type == "aldex_plot_feature" and not str(inputs.get("feature_name", "")).strip():
             return "feature_name is required for aldex_plot_feature"
-        if str(inputs.get("aldex_test", "t") or "t") not in cls.ALDEX_TEST_OPTIONS:
+        aldex_test = str(inputs.get("aldex_test", "t") or "t")
+        # A choice that only fails in another analysis may still stand in a saved workflow.
+        if analysis_type in {"aldex", "aldex_plot"} and aldex_test == "corr":
+            return "aldex_test corr does not work here; for a correlation choose analysis_type aldex_corr"
+        if aldex_test not in {*cls.ALDEX_TEST_OPTIONS, "corr"}:
             return f"aldex_test must be one of: {', '.join(cls.ALDEX_TEST_OPTIONS)}"
         if str(inputs.get("plot_type", "MA") or "MA") not in cls.PLOT_TYPES:
             return f"plot_type must be one of: {', '.join(cls.PLOT_TYPES)}"
-        if str(inputs.get("plot_test", "welch") or "welch") not in cls.PLOT_TESTS:
+        plot_test = str(inputs.get("plot_test", "welch") or "welch")
+        if plot_test not in {*cls.PLOT_TESTS, "kruskal"}:
             return f"plot_test must be one of: {', '.join(cls.PLOT_TESTS)}"
+        if analysis_type == "aldex_plot":
+            if plot_test == "kruskal":
+                return "plot_test kruskal cannot be drawn: the plot needs effect sizes, which only aldex_test t gives"
+            if aldex_test != "t":
+                return f"aldex_plot needs effect sizes, which aldex_test {aldex_test} does not give; use aldex_test t"
+            if cls._bool_arg(inputs, "effect", True) != "true":
+                return "aldex_plot draws effect sizes; switch effect on"
+            if plot_test in {"effect", "both"}:
+                try:
+                    cutoff_effect = float(inputs.get("cutoff_effect", 1))
+                except (TypeError, ValueError):
+                    return "cutoff_effect must be a number"
+                if cutoff_effect < 1:
+                    return f"cutoff_effect must be at least 1 with plot_test {plot_test}, not {cutoff_effect:g}"
         return True
 
     @classmethod
@@ -266,7 +286,7 @@ class ALDEx2Node(CommandNode):
                 ),
                 "aldex_test": (
                     "STRING",
-                    {"default": "t", "options": cls.ALDEX_TEST_OPTIONS, "description": "Statistical tests for aldex/aldex.plot"},
+                    {"default": "t", "options": cls.ALDEX_TEST_OPTIONS, "description": "Statistical tests for aldex; aldex_plot needs t"},
                 ),
                 "effect": ("BOOLEAN", {"default": True, "description": "Calculate abundances and effect sizes"}),
                 "include_sample_summary": (
@@ -285,10 +305,10 @@ class ALDEx2Node(CommandNode):
                 "plot_type": ("STRING", {"default": "MA", "options": cls.PLOT_TYPES, "description": "ALDEx plot type"}),
                 "plot_test": (
                     "STRING",
-                    {"default": "welch", "options": cls.PLOT_TESTS, "description": "Significance test for aldex.plot"},
+                    {"default": "welch", "options": cls.PLOT_TESTS, "description": "What marks a feature in the plot: a test, the effect size, or both (Welch and effect size)"},
                 ),
                 "cutoff_pval": ("FLOAT", {"default": 0.1, "min": 0, "description": "Benjamini-Hochberg FDR cutoff"}),
-                "cutoff_effect": ("INT", {"default": 1, "min": 0, "description": "Effect-size cutoff for plotting"}),
+                "cutoff_effect": ("INT", {"default": 1, "min": 0, "description": "Effect-size cutoff for the plot, used with plot_test effect and both; at least 1"}),
                 "xlab": ("STRING", {"default": "", "description": "Optional x-axis label for aldex.plot"}),
                 "ylab": ("STRING", {"default": "", "description": "Optional y-axis label for aldex.plot"}),
                 "feature_name": ("STRING", {"default": "", "description": "Feature name for aldex.plotFeature"}),
@@ -338,6 +358,7 @@ class ANCOMBCNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in ANCOMBC_CITATION_DOIS]
     CITATION_TEXT = ANCOMBC_CITATION_TEXT
     VERSION = "1.4.0+galaxy0"
+    CACHE_VERSION = "1.4.0-numbers"
     SHELL = True
 
     P_ADJ_METHODS = ["holm", "hochberg", "hommel", "bonferroni", "BH", "BY", "fdr", "none"]
@@ -385,7 +406,7 @@ class ANCOMBCNode(CommandNode):
             "--p_adj_method",
             str(inputs.get("p_adj_method", "holm")),
             "--zero_cut",
-            str(inputs.get("zero_cut", 0.1)),
+            str(inputs.get("zero_cut", 0.9)),
             "--lib_cut",
             str(inputs.get("lib_cut", 0)),
         ]
@@ -462,7 +483,7 @@ class ANCOMBCNode(CommandNode):
         if p_adj_method not in cls.P_ADJ_METHODS:
             return f"p_adj_method must be one of: {', '.join(cls.P_ADJ_METHODS)}"
         for name, default, minimum, maximum in [
-            ("zero_cut", 0.1, 0, 1),
+            ("zero_cut", 0.9, 0, 1),
             ("lib_cut", 0, 0, None),
             ("tol", 0.00001, 0, None),
             ("alpha", 0.05, 0, None),
@@ -497,7 +518,12 @@ class ANCOMBCNode(CommandNode):
                 ),
                 "zero_cut": (
                     "FLOAT",
-                    {"default": 0.1, "min": 0, "max": 1, "description": "Minimum taxa prevalence retained"},
+                    {
+                        "default": 0.9,
+                        "min": 0,
+                        "max": 1,
+                        "description": "Taxa with this fraction of zero counts or more are dropped (0.9 keeps taxa found in more than 10% of the samples)",
+                    },
                 ),
                 "lib_cut": (
                     "INT",
