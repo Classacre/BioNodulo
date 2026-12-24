@@ -78,7 +78,7 @@
         "verbose"
       ],
       "output_kind": "file",
-      "output_flag": "--out-file",
+      "output_flag": "",
       "source_sha256": "2ac733d9b09a8fa068afc6a3790f419cfe3090d79ef6f963bf30b6e7c4cc3ccb",
       "flags_renamed": {},
       "status": "generated",

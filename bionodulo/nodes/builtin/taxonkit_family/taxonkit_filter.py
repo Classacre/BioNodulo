@@ -38,7 +38,7 @@ class TaxonkitFilterNode(TaxonkitBase):
 
             },
             "optional": {
-                "black_list": ('STRING', {'description': 'black list of ranks to discard, e.g., \'-B "no rank" -B "clade"', 'default': ''}),
+                "black_list": ('STRING', {'description': 'comma list of ranks to discard, e.g. no rank,clade', 'default': ''}),
                 "discard_noranks": ('BOOLEAN', {'description': 'discard all ranks without order, type "taxonkit filter --help" for details', 'default': False}),
                 "discard_root": ('BOOLEAN', {'description': 'discard root taxid, defined by --root-taxid', 'default': False}),
                 "equal_to": ('STRING', {'description': 'output TaxIds with rank equal to some ranks, multiple values can be separated with comma "," (e.g., -E "genus,species"), or give multiple times (e.g., -E genus -E species)', 'default': ''}),
@@ -54,6 +54,15 @@ class TaxonkitFilterNode(TaxonkitBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        if str(inputs.get("black_list") or "").lstrip().startswith("-"):
+            return "Input 'black_list' is a comma list of rank names, not options; write no rank,clade"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
