@@ -34,7 +34,7 @@ paths = [
   '''^tests/nodes/protein_database/test_alphafold_db_contract\.py$''',
   '''^tests/nodes/services/test_remaining_services\.py$''',
   '''^tests/test_run_report_null_cache_key\.py$''',
-  '''^tests/test_galaxy_parity_nodes\.py$''',
+  '''^tests/galaxy_parity/test_taxonomy\.py$''',
 ]
 regexes = [
   '''=\s*(<redacted>|placeholder|changeme|your-[a-z-]+|xxx+)''',
