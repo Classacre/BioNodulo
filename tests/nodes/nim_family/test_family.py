@@ -532,8 +532,13 @@ def test_boltz2_sends_only_documented_keys_and_expands_copies_into_chains(
 def test_boltz2_refuses_ids_and_letters_the_service_refuses() -> None:
     validate = nim_boltz2_predict.NimBoltz2PredictNode.VALIDATE_INPUTS
     assert "chain_A" in validate({"polymers": '{"chain_A": {"type": "protein", "sequence": "MVL"}}'})
-    assert "'inhib'" in validate(
-        {"polymers": '{"A": {"type": "protein", "sequence": "MVL"}}', "ligands": '{"inhib": {"smiles": "CCO"}}'}
+    assert "'inhib'" in validate({"polymers": '{"inhib": {"type": "protein", "sequence": "MVL"}}'})
+    assert (
+        validate({"polymers": '{"A": {"type": "protein", "sequence": "MVL"}}', "ligands": '{"inhib": {"smiles": "CCO"}}'})
+        is True
+    )
+    assert "'a ligand'" in validate(
+        {"polymers": '{"A": {"type": "protein", "sequence": "MVL"}}', "ligands": '{"a ligand": {"smiles": "CCO"}}'}
     )
     assert "invalid characters for dna: U" in validate({"polymers": '{"A": {"type": "dna", "sequence": "ACGU"}}'})
     assert "invalid characters for rna: T" in validate({"polymers": '{"A": {"type": "rna", "sequence": "ACGT"}}'})

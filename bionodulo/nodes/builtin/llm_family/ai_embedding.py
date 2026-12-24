@@ -31,6 +31,7 @@ class AIEmbeddingNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["numpy", "biopython", "torch", "transformers", "litellm"]
     EXPERIMENTAL = True
     VERSION = "4.57.1"
+    CACHE_VERSION = "4.57.1-protein"
     DOCUMENTATION_URL = "https://huggingface.co/docs/transformers/v4.57.1/en/model_doc/auto"
     GIT_URL = "https://github.com/huggingface/transformers"
     GIT_COMMIT = "8cb5963cc22174954e7dca2c0a3320b7dc2f4edc"

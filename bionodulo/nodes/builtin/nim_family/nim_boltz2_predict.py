@@ -45,8 +45,11 @@ BOLTZ2_MAX_LIGANDS = 20
 MOLECULE_TYPES = ("protein", "dna", "rna")
 PROTEIN_ALPHABET = frozenset("ARNDCQEGHILKMFPSTWYVXBOU")
 ALPHABETS = {"protein": PROTEIN_ALPHABET, "dna": frozenset("ACGT"), "rna": frozenset("ACGU")}
-_SAFE_ID = re.compile(r"^[A-Za-z0-9]{1,4}$")
-_ID_RULE = "must be 1-4 letters or digits"
+_SAFE_POLYMER_ID = re.compile(r"^[A-Za-z0-9]{1,4}$")
+_POLYMER_ID_RULE = "must be 1-4 letters or digits"
+# The service puts a pattern on the polymer id only; a ligand id is a free chain name.
+_SAFE_LIGAND_ID = re.compile(r"^[A-Za-z0-9_.-]{1,16}$")
+_LIGAND_ID_RULE = "must be 1-16 letters, digits, underscore, dot or hyphen"
 MOCK_MMCIF_PREFIX = "data_fixture_structure\n#\n"
 
 
@@ -56,8 +59,8 @@ def parse_polymers(value: Any) -> list[dict[str, Any]]:
         raise ValueError("polymers must be a non-empty JSON object of {name: {type, sequence, count}}")
     polymers: list[dict[str, Any]] = []
     for name, spec in parsed.items():
-        if not _SAFE_ID.fullmatch(str(name)):
-            raise ValueError(f"polymer id {name!r} {_ID_RULE}")
+        if not _SAFE_POLYMER_ID.fullmatch(str(name)):
+            raise ValueError(f"polymer id {name!r} {_POLYMER_ID_RULE}")
         spec_map = spec if isinstance(spec, dict) else {}
         molecule_type = str(spec_map.get("type", "protein") or "protein").lower()
         if molecule_type not in MOLECULE_TYPES:
@@ -82,8 +85,8 @@ def parse_ligands(value: Any) -> list[dict[str, Any]]:
         return []
     ligands: list[dict[str, Any]] = []
     for name, spec in parsed.items():
-        if not _SAFE_ID.fullmatch(str(name)):
-            raise ValueError(f"ligand id {name!r} {_ID_RULE}")
+        if not _SAFE_LIGAND_ID.fullmatch(str(name)):
+            raise ValueError(f"ligand id {name!r} {_LIGAND_ID_RULE}")
         spec_map = spec if isinstance(spec, dict) else {}
         ccd = str(spec_map.get("ccd", "") or "").strip()
         smiles = str(spec_map.get("smiles", "") or "").strip()
@@ -185,7 +188,8 @@ class NimBoltz2PredictNode(NimInferenceNode):
                         "default": "",
                         "multiline": True,
                         "description": (
-                            'JSON object {"ATP": {"ccd": "ATP", "count": 1}} or {"LIG": {"smiles": "CCO...", "count": 1}}. '
+                            'JSON object {"ATP": {"ccd": "ATP", "count": 1}} or {"inhib": {"smiles": "CCO...", "count": 1}}. '
+                            "The key is the chain id (up to 16 letters, digits, underscore, dot or hyphen). "
                             "Give ccd or smiles, not both. count is the number of copies, as for polymers"
                         ),
                     },

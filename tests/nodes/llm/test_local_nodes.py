@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from bionodulo.execution.engine.node_policy import cache_version
 from bionodulo.nodes.builtin.llm_family import ai_embedding, ai_sequence_classification
 from bionodulo.nodes.builtin.llm_family.ai_embedding import AIEmbeddingNode
 from bionodulo.nodes.builtin.llm_family.ai_sequence_classification import (
@@ -372,6 +373,12 @@ async def test_embedding_refuses_dna_for_a_protein_model_and_a_layer_the_model_l
             fallback_backend="auto",
             context=context(tmp_path),
         )
+
+
+def test_embedding_cache_version_separates_the_refused_dna_embeddings() -> None:
+    for node_class in (AIEmbeddingNode, EmbeddingGenerationNode):
+        assert node_class.CACHE_VERSION == "4.57.1-protein"
+        assert cache_version(node_class) != node_class.VERSION
 
 
 def test_embedding_texts_say_the_checkpoint_must_be_cached() -> None:
