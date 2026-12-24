@@ -183,6 +183,12 @@ def test_a_named_environment_has_versions_of_its_own(monkeypatch: pytest.MonkeyP
     assert before[1] != after[1]
 
 
+def test_the_coverage_report_gets_the_versions_its_script_reads(builtin_registry: NodeRegistry) -> None:
+    identity = node_environment_identity({"type": "CoverageReport2"}, builtin_registry)
+    assert identity is not None
+    assert (identity["packages"]["bedtools"], identity["packages"]["samtools"]) == ("2.17.0", "0.1.18")
+
+
 def test_a_package_can_come_from_one_channel() -> None:
     plan = WorkflowEnvironmentPlan(default_packages=("argparse",))
     assert tomllib.loads(_manifest_text_for_plan(plan))["dependencies"] == {

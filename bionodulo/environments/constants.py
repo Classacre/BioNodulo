@@ -626,6 +626,17 @@ ENVIRONMENT_PACKAGE_VERSIONS: dict[str, dict[str, str]] = {
         "scipy": "1.7.3",
         "umi_tools": "1.0.0",
     },
+    # The report's script reads what these versions of bedtools and samtools
+    # print. With newer ones it ends without an error and gives wrong numbers.
+    "coverage-report": {
+        "bedtools": "2.17.0",
+        "libcurl": "7.87.0",
+        "openssl": "1.1.1w",
+        "perl-number-format": "1.76",
+        "r-base": "4.2.2",
+        "samtools": "0.1.18",
+        "tectonic": "0.12.0",
+    },
     "hap-py": {"hap.py": "0.3.15", "samtools": "1.18"},
     "hyphy-stasis": {"numpy": "1.26.4", "scipy": "1.13.1"},
 }
