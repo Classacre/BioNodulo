@@ -28,7 +28,7 @@ import {
 } from './cloudSaveQueue';
 import { workflowDocuments } from './documents';
 import {
-  createRequestId, emptyWorkflow, isSubstantiveDraft, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
+  createRequestId, emptyWorkflow, isSubstantiveDraft, noteDroppedLinks, openedFromOutside, workflowSaveKey, type OpenWorkflow,
 } from './openWorkflow';
 import { useMcpRevisionPoller } from './useMcpRevisionPoller';
 
@@ -297,11 +297,11 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         }
 
         const loaded = await Promise.all(ids.map(id => getCloudWorkflow(id)
-          .then(row => ({ wf: normalizeWorkflow(row), revision: cloudWorkflowRevision(row) }))
+          .then(row => ({ ...openedFromOutside(row), revision: cloudWorkflowRevision(row) }))
           .catch(() => null)));
         if (!queue.alive()) return;
         const rows = loaded.filter((row): row is NonNullable<typeof row> => row !== null);
-        const opened = rows.map(row => row.wf);
+        const opened = rows.map(row => row.workflow);
         if (opened.length === 0) {
           // A transient fetch failure must not replace the remembered tabs
           // with the local placeholder on the next visit.
@@ -345,7 +345,9 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
           return next;
         });
         for (const row of rows) {
-          if (!openRows.has(row.wf.id)) queue.trackServerRow(row.wf, row.revision);
+          if (openRows.has(row.workflow.id)) continue;
+          queue.trackServerRow(row.workflow, row.revision, row.dropped > 0);
+          noteDroppedLinks(row.workflow.id, row.workflow.name, row.dropped);
         }
         tabRecordReady.current = opened.length === ids.length;
         if (opened.length === ids.length) setLoadError(0);
@@ -442,13 +444,14 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
 
   const addCloudWorkflow = useCallback((wf: Workflow) => {
     if (!wf.id) throw new Error('A cloud workflow must have a server ID');
-    const added = normalizeWorkflow(wf);
-    queue.trackServerRow(added, cloudWorkflowRevision(wf));
+    const { workflow: added, dropped } = openedFromOutside(wf);
+    queue.trackServerRow(added, cloudWorkflowRevision(wf), dropped > 0);
     workflowDocuments.announceLeave();
     setWorkflows(prev => {
       setActiveIndex(prev.length);
       return [...prev, added];
     });
+    noteDroppedLinks(added.id, added.name, dropped);
   }, [queue, setWorkflows, setActiveIndex]);
 
   // Open a DB-backed cloud workflow as a tab. If it's already open, just focus
@@ -464,8 +467,8 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     try {
       const row = await getCloudWorkflow(id);
       if (!queue.alive()) return false;
-      const wf = normalizeWorkflow(row);
-      queue.trackServerRow(wf, cloudWorkflowRevision(row));
+      const { workflow: wf, dropped } = openedFromOutside(row);
+      queue.trackServerRow(wf, cloudWorkflowRevision(row), dropped > 0);
       setLoadError(0);
       workflowDocuments.announceLeave();
       setWorkflows(prev => {
@@ -474,6 +477,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         setActiveIndex(prev.length);
         return [...prev, wf];
       });
+      noteDroppedLinks(wf.id, wf.name, dropped);
       return true;
     } catch (err) {
       if (!queue.alive()) return false;
@@ -503,11 +507,13 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
    * The row's content replaces the tab's, whatever the tab held. The tab's
    * open room gets it too: a later edit writes only what it changed.
    */
-  const adopt = useCallback((remote: OpenWorkflow, revision?: string) => {
+  const adopt = useCallback((row: Workflow, revision?: string) => {
+    const { workflow: remote, dropped } = openedFromOutside(row);
     workflowDocuments.contentReplaced(remote.id, current.current.find(wf => wf.id === remote.id));
-    queue.adopt(remote, revision);
+    queue.adopt(remote, revision, dropped > 0);
     setWorkflows(previous => previous.map(wf => wf.id === remote.id ? remote : wf));
     if (getDefaultStore().get(collabRoomIdAtom) === remote.id) collabRoom.current?.replaceWorkflow(remote);
+    noteDroppedLinks(remote.id, remote.name, dropped);
   }, [queue, current, setWorkflows]);
 
   /**
@@ -530,7 +536,7 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
         row = await getCloudWorkflow(id);
       }
       if (!queue.alive()) return false;
-      adopt(normalizeWorkflow(row), cloudWorkflowRevision(row));
+      adopt(row, cloudWorkflowRevision(row));
       return true;
     } catch (error) {
       logError('cloud.workflows.reload', error);

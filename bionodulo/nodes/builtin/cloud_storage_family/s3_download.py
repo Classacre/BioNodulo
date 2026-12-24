@@ -5,11 +5,13 @@ import asyncio
 import json
 import os
 import shutil
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from bionodulo.core.paths import step_path, step_path_refusal
+from bionodulo.execution.errors import NodeError
 
 from .adapter import (
     S3BaseNode,
@@ -27,6 +29,13 @@ from .adapter import (
 # ranged parallel streams restore line rate, matching aws-cli behaviour.
 PARALLEL_THRESHOLD_BYTES = 256 * 1024 * 1024
 PARALLEL_STREAMS = 8
+
+# Short, with what to do first: the editor cuts a failure message at 300
+# characters, and the engine puts the step's name in front.
+REFUSED_MESSAGE = (
+    "The bucket refused the download. If it is public, check 'bucket' and 'key'. If not, use a computer where "
+    "the AWS CLI is signed in: there is none here, so no credentials were sent. A cloud run has no AWS credentials."
+)
 
 
 class S3DownloadNode(S3BaseNode):
@@ -122,6 +131,9 @@ class S3DownloadNode(S3BaseNode):
                 for part in transfer_path.parent.glob(f"{transfer_path.name}.part*"):
                     part.unlink(missing_ok=True)
                 transfer_path.unlink(missing_ok=True)
+                refused = isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403)
+                if refused and not self._truthy(run_inputs.get("anonymous")):
+                    raise NodeError(REFUSED_MESSAGE) from exc
                 raise RuntimeError(
                     f"S3 Download anonymous HTTPS failed (aws CLI not installed "
                     f"on this host): {exc}"

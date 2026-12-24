@@ -2,7 +2,7 @@ import { ApiError } from '../api/client';
 import type { CollabAuthAction } from '../state/collabSession';
 
 /**
- * The app's own backend rejected the sign-in token itself (401): the person signs in again
+ * The app's own backend rejected the sign-in token itself (401): the person gives a name again
  * and the action is retried. A refusal for this identity (403: not the owner,
  * removed from the room, an invite that no longer works) is the host's answer.
  * A new identity would only sidestep it, so the token is kept and the reason
@@ -15,15 +15,14 @@ export function asksForNewIdentity(err: unknown): boolean {
 export function recoverAndReprompt(
   err: unknown,
   deps: {
-    clearToken: () => void;
-    setAuthUser: (u: null) => void;
+    /** Forgets the sign-in that was refused, and no other one. */
+    dropSignIn: () => void;
     requestCollabAuth: (action: CollabAuthAction) => void;
     action: CollabAuthAction;
   },
 ): boolean {
   if (!asksForNewIdentity(err)) return false;
-  deps.clearToken();
-  deps.setAuthUser(null);
+  deps.dropSignIn();
   deps.requestCollabAuth(deps.action);
   return true;
 }

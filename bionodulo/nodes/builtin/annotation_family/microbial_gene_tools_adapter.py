@@ -47,7 +47,7 @@ class FragGeneScanNode(CommandNode):
             complete,
             "-train",
             str(inputs.get("train", "454_5")),
-            f"-thread=${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}",
+            f"-thread={inputs.get('threads', 4)}",
         ]
 
     @classmethod
@@ -406,7 +406,7 @@ class GAMMANode(CommandNode):
 
     LEGACY_NODE_ID = "gamma"
     DISPLAY_NAME = "GAMMA"
-    REQUIRED_CONDA_PACKAGES = ["GAMMA"]
+    REQUIRED_CONDA_PACKAGES = ["gamma"]
     CATEGORY = "annotation"
     DESCRIPTION = "Find and annotate gene matches in microbial assemblies using protein-coding identity with GAMMA."
     SEARCH_ALIASES = [
@@ -500,7 +500,7 @@ class GAMMASNode(CommandNode):
 
     LEGACY_NODE_ID = "gamma_s"
     DISPLAY_NAME = "GAMMA-S"
-    REQUIRED_CONDA_PACKAGES = ["GAMMA"]
+    REQUIRED_CONDA_PACKAGES = ["gamma"]
     CATEGORY = "annotation"
     DESCRIPTION = "Find gene matches in microbial assemblies using nucleotide identity with GAMMA-S."
     SEARCH_ALIASES = [

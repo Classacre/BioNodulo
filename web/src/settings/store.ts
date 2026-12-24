@@ -98,7 +98,7 @@ function coerce(definition: StoredSettingDefinition, raw: unknown): unknown {
       return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : definition.default;
     }
     case 'select':
-      return typeof raw === 'string' && definition.options.some(option => option.value === raw) ? raw : definition.default;
+      return typeof raw === 'string' && definition.values.includes(raw) ? raw : definition.default;
     case 'secret':
       return typeof raw === 'string' && raw !== '' ? SECRET_IS_SET : '';
     case 'string':

@@ -13,7 +13,7 @@ import { workflowDocuments } from '../../features/workflow/documents';
 import { offerLocalDraftImport } from '../../features/workflow/importLocalDrafts';
 import { loadLocalWorkflows, LocalWorkflowWriter } from '../../features/workflow/localWorkflowStore';
 import {
-  createRequestId, emptyWorkflow, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
+  createRequestId, emptyWorkflow, normalizeWorkflow, noteDroppedLinks, workflowSaveKey, type OpenWorkflow,
 } from '../../features/workflow/openWorkflow';
 import { isHostedEditorBuild } from '../../hostedBuild';
 import { cloudSaveState, isStored, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
@@ -29,6 +29,7 @@ import { toast } from '../../state/notifications';
 import { forgetNodeStatusAtoms } from '../../state/runs';
 import type { Workflow } from '../../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
+import { withReadableLinks } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
 import { distinctWorkflowName } from '../../utils/workflowNaming';
 import { queueContentOpened } from './useQueueMode';
@@ -322,8 +323,10 @@ export function useWorkflow() {
   const addWorkflow = useCallback((wf: Workflow, options: { distinctName?: boolean } = {}): string => {
     const name = options.distinctName && wf.name
       ? distinctWorkflowName(wf.name, current.current.map(open => open.name || '')) : wf.name;
-    const added = tabFor(name === wf.name ? wf : { ...wf, name });
+    const { workflow, dropped } = withReadableLinks(name === wf.name ? wf : { ...wf, name });
+    const added = tabFor(workflow);
     appendTab(added);
+    noteDroppedLinks(added.id, added.name, dropped);
     return added.id;
   }, [tabFor, appendTab]);
 
@@ -498,6 +501,10 @@ export function useWorkflow() {
       if (editorMode && tab && err instanceof CloudRunSubmissionError && err.status === 404) void queue.noteMissingRow(tab);
       throw err;
     };
+    // A row of a sample sheet is saved into the tab's own cloud workflow. The
+    // tab's save of its own content waits until the website has read the row,
+    // or the run would be refused for a workflow that moved on.
+    const release = editorMode && options?.sheetRow && wf.id ? queue.hold(wf.id) : undefined;
     return submitCloudRun(wf, options, {
       ensureOwner: () => {
         if (editorMode && !queue.alive()) {
@@ -512,7 +519,7 @@ export function useWorkflow() {
       // On the desktop the tab is not the row: the next run finds the row
       // gone, forgets it and stores a new one (persistRunOnCloudTarget).
       deletedMessageKey: editorMode ? undefined : 'cloudSave.runTargetDeletedMessage',
-    }).catch(noteGone);
+    }).catch(noteGone).finally(release);
   }, [editorMode, queue, persistForRun, revisionForRun, accountId, teamId, runTargetsKey]);
 
   // Workflows a signed-out visitor left in this browser are offered to the

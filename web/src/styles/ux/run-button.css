@@ -175,11 +175,11 @@
 }
 /* The count sits on the button's corner, out of its layout: the button keeps
    one width and its label the middle, whatever the count. The side padding
-   keeps the widest count ("99+") clear of the label. */
+   keeps the widest count ("99+") and its ring 2 px clear of the label. */
 .topbar .runs-button {
   position: relative;
-  padding-left: 20px;
-  padding-right: 20px;
+  padding-left: 22px;
+  padding-right: 22px;
 }
 .runs-button-badge[data-idle] {
   visibility: hidden;

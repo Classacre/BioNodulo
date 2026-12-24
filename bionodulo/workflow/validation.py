@@ -14,7 +14,8 @@ or ``graph_errors``. The codes are stable; the editor marks nodes by them:
 ========================== =====================================================
 missing_required_input     a required port nothing feeds (``input`` names it)
 missing_required_value     a required parameter without a value, or any input that holds
-                           only ``***`` where a credential belongs (``input``)
+                           only ``***`` where a credential belongs, or an
+                           address its step cannot fetch (``input``)
 unregistered_type          a node type the catalogue does not have
 unknown_port               a link from or into a port the node does not have
 invalid_node_id            a node id that cannot be the name of a folder
@@ -26,12 +27,15 @@ missing_type               a node without a type
 invalid_type               a node whose type is not text
 invalid_node_values        a node whose params, widgets or inputs is not an object
 unknown_parameter          a ``{{name}}`` no workflow parameter defines
-cycle                      a cycle, in the graph or inside a control node's body
+cycle                      a cycle, in the graph or inside a control node's body (``node_ids``
+                           names the nodes of one circle, in link order), or a step inside a loop
+                           that reads the results of that loop (without ``node_ids``)
 missing_subgraph_workflow  a subgraph node without its embedded workflow
 invalid_subgraph_port      a subgraph port list that is malformed or names a missing node
 semantic_violation         a link that breaks a declared data contract
 invalid_nodes              ``nodes`` is neither a list nor an object
 invalid_edges              ``edges`` is not a list
+invalid_edge               a link that is not an object or does not name both its ends
 invalid_parameter          a malformed workflow parameter definition
 unknown_node               a link to or from a node the workflow does not have
 unknown_target_node        a run of selected nodes names a node the workflow does not have
@@ -54,13 +58,17 @@ from typing import Any, NamedTuple
 
 from bionodulo.core.credentials import is_only_a_mask
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs
+from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs, own_result_text
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
+    broken_link_text,
     cycle_message,
+    cycle_path,
+    edge_ref,
     edge_source,
     edge_target,
+    listed_edges,
     topological_order,
     cycle_nodes,
     upstream_nodes,
@@ -92,12 +100,17 @@ MAX_SUBGRAPH_DEPTH = 8
 
 
 class Issue(NamedTuple):
-    """One error: the node it concerns (None for the whole graph), its code, its text and the input it names."""
+    """One error: the node it concerns (None for the whole graph), its code, its text, the input and the circle it names.
+
+    *node_ids* are the nodes of a circle, each feeding the next; one inside a
+    subgraph is ``<subgraph id>/<node id>``.
+    """
 
     node_id: str | None
     code: str
     message: str
     input: str | None = None
+    node_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -109,8 +122,8 @@ class ValidationResult:
     warnings: list[str] = field(default_factory=list)
     sorted_node_order: list[str] = field(default_factory=list)
     semantics: dict[str, Any] = field(default_factory=dict)
-    node_errors: dict[str, list[dict[str, str]]] = field(default_factory=dict)
-    graph_errors: list[dict[str, str]] = field(default_factory=list)
+    node_errors: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    graph_errors: list[dict[str, Any]] = field(default_factory=list)
 
 
 class _Report:
@@ -120,17 +133,21 @@ class _Report:
         self.issues: list[Issue] = []
         self.warnings: list[str] = []
 
-    def node(self, node_id: str, code: str, message: str, input: str | None = None) -> None:
-        self.issues.append(Issue(node_id, code, message, input))
+    def node(
+        self, node_id: str, code: str, message: str, input: str | None = None, *, node_ids: Iterable[str] = (),
+    ) -> None:
+        self.issues.append(Issue(node_id, code, message, input, tuple(node_ids)))
 
-    def graph(self, code: str, message: str) -> None:
-        self.issues.append(Issue(None, code, message))
+    def graph(self, code: str, message: str, *, node_ids: Iterable[str] = ()) -> None:
+        self.issues.append(Issue(None, code, message, node_ids=tuple(node_ids)))
 
     def result(self, sorted_order: list[str], semantics: dict[str, Any]) -> ValidationResult:
-        node_errors: dict[str, list[dict[str, str]]] = {}
-        graph_errors: list[dict[str, str]] = []
+        node_errors: dict[str, list[dict[str, Any]]] = {}
+        graph_errors: list[dict[str, Any]] = []
         for issue in self.issues:
-            entry = {"code": issue.code, "message": issue.message}
+            entry: dict[str, Any] = {"code": issue.code, "message": issue.message}
+            if issue.node_ids:
+                entry["node_ids"] = list(issue.node_ids)
             if issue.node_id is None:
                 graph_errors.append(entry)
                 continue
@@ -154,12 +171,18 @@ def validate_workflow(
     registry: Any,
     *,
     extra_parameters: Iterable[str] = (),
+    parameters: dict[str, Any] | None = None,
+    uploaded: Collection[str] = (),
 ) -> ValidationResult:
     """Validate a workflow for structural and semantic correctness.
 
+    *parameters* are the values a run gives the workflow parameters, None when
+    they are not known, and *uploaded* the texts a cloud run replaces by an
+    uploaded file; both only decide which addresses check 8 can judge.
+
     Checks:
     1. The workflow can be read: nodes are objects with ids, values are
-       objects, links are a list.
+       objects, links are a list and each names both its ends.
     2. Node ids are plain names, unique at their level also after case
        folding (see :func:`node_id_errors`), and node types are registered
        (``subgraph`` nodes instead carry an embedded workflow that is
@@ -174,8 +197,11 @@ def validate_workflow(
     6. ``{{name}}`` references name a workflow parameter or one of
        *extra_parameters* (the values a run supplies).
     7. The declared data contracts of the links hold.
+    8. No step that is sure to run holds an address it cannot fetch; one in a
+       tool step, which may open it by itself, is a warning.
     """
     report, graph, sorted_order = _check_level(workflow, registry, frozenset(extra_parameters), depth=0)
+    _report_addresses(report, workflow, registry, parameters, uploaded)
     return _with_semantics(report, graph, sorted_order, workflow, registry)
 
 
@@ -283,6 +309,10 @@ def _check_level(
                 )
 
     # Check 2: Edges reference valid nodes and ports
+    #
+    # Imported here: the engine imports this module.
+    from bionodulo.execution.engine.node_policy import error_output_ports
+
     control = graph.control
     for edge in graph.unreadable_edges:
         for end, label in ((edge_source(edge), "source"), (edge_target(edge), "target")):
@@ -330,6 +360,8 @@ def _check_level(
             output_names = _subgraph_port_names(nodes[src], "output_ports") | {"subgraph_dir"}
         else:
             output_names = getattr(graph.node_class(src), "RETURN_NAMES", ()) or ()
+        if output_names:
+            output_names = {*output_names, *error_output_ports(nodes[src])}
         # Loop control nodes drive their body through a virtual ``iteration``
         # output the executor provides at run time; it is not part of the
         # node's declared RETURN_NAMES, so exempt it here.
@@ -365,11 +397,28 @@ def _check_level(
     waits = [EdgeRef(provider, None, control_id, None) for provider, control_id in control.waits]
     held_back = cycle_nodes(outer_ids, [*refs, *waits])
     if held_back:
-        report.graph("cycle", f"Cycle detected: {cycle_message(held_back)}")
+        report.graph(
+            "cycle", f"Cycle detected: {cycle_message(held_back)}", node_ids=cycle_path(outer_ids, [*refs, *waits])
+        )
 
     if control.circled:
         # Control nodes that each sit in the other's body: nothing starts them.
-        report.graph("cycle", f"Cycle detected: {cycle_message(control.circled)}")
+        # No circle is named where the bodies as they end up do not show one: a
+        # try branch narrowed to its result can leave out the step that closed it.
+        runs = [
+            EdgeRef(control.owner_of[nid], None, nid, None)
+            for nid in nodes if nid in control.circled and nid in control.owner_of
+        ]
+        report.graph(
+            "cycle",
+            f"Cycle detected: {cycle_message(control.circled)}",
+            node_ids=cycle_path([nid for nid in nodes if nid in control.circled], runs),
+        )
+
+    # Not inside a subgraph that does not run: the engine never plans that level.
+    if fed_inputs is not None:
+        for read in control.own_results:
+            report.node(read.reader, "cycle", own_result_text(read))
 
     # The list of steps starts with the nodes no control node reaches by
     # itself. A provider a loop pulled into its body is one of them: it is
@@ -388,6 +437,7 @@ def _check_level(
                     control_id,
                     "cycle",
                     f"Cycle detected inside control body of '{control_id}': {cycle_message(body_held_back)}",
+                    node_ids=cycle_path(*in_order(body)),
                 )
                 break
         sorted_order.extend(topological_order(*in_order(control.steps[control_id])))
@@ -463,6 +513,48 @@ def _report_masks(
             "Enter the real value: a run would send the asterisks.",
             str(name),
         )
+
+
+def _report_addresses(
+    report: _Report,
+    workflow: dict[str, Any],
+    registry: Any,
+    parameters: dict[str, Any] | None,
+    uploaded: Collection[str] = (),
+) -> None:
+    """An error for each address a step is sure to fail on, a warning for one in a tool step.
+
+    The texts name the scheme and never the address, which can hold a key. The
+    editor reads the sentences (web/src/features/issues/engineIssues.ts);
+    tests/fixtures/address_messages.json holds both sides to them. A search
+    that fails must not fail the validation.
+    """
+    from bionodulo.workflow.cloud_files import unfetchable_addresses
+
+    try:
+        found = unfetchable_addresses(workflow, registry, parameters=parameters, uploaded=uploaded)
+    except Exception:
+        logger.warning("Could not look for addresses no step can fetch", exc_info=True)
+        return
+    for address in found:
+        *hosts, node_id = address.path
+        from_s3 = address.scheme == "s3"
+        if not address.certain:
+            source = "S3 Download" if from_s3 else "Input File, or the input step for this kind of file,"
+            outcome = f"which most tools cannot open. Put {source} in front of it and link the two."
+        elif not address.fetches:
+            outcome = "which this step cannot fetch: it opens files only. Name files it can open."
+        else:
+            advice = "Use S3 Download in its place." if from_s3 else "Choose a file or give an https address."
+            outcome = f"which this step cannot fetch: it fetches http, https and ftp. {advice}"
+        message = "".join(f"Subgraph '{host}': " for host in hosts) + (
+            f"Node '{node_id}' ({address.type}): '{address.input}' holds an address that begins with "
+            f"{address.scheme}://, {outcome}"
+        )
+        if address.certain:
+            report.node(address.path[0], "missing_required_value", message, None if hosts else address.input)
+        else:
+            report.warnings.append(message)
 
 
 def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
@@ -687,7 +779,12 @@ def _validate_subgraph_node(
     )
     inner = _with_semantics(inner_report, inner_graph, inner_order, inner_workflow, registry)
     for issue in inner_report.issues:
-        report.node(node_id, issue.code, f"Subgraph '{node_id}': {issue.message}")
+        report.node(
+            node_id,
+            issue.code,
+            f"Subgraph '{node_id}': {issue.message}",
+            node_ids=[f"{node_id}/{inner_id}" for inner_id in issue.node_ids],
+        )
     for warning in inner.warnings:
         report.warnings.append(f"Subgraph '{node_id}': {warning}")
 
@@ -874,7 +971,8 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
 
     The same part the executor plans (``bionodulo.execution.engine.plan.upstream_closure``).
     A target the workflow does not have refuses the run there, and here
-    (ValueError).
+    (ValueError). An ``edges`` that is no list stays as it is, for the check
+    of the part to refuse.
     """
     targets = [str(node_id) for node_id in target_nodes]
     raw = workflow.get("nodes", [])
@@ -891,26 +989,47 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
         if isinstance(raw, dict)
         else [node for node in raw or [] if isinstance(node, dict) and str(node.get("id")) in scope]
     )
-    edges = [
-        edge for edge in workflow.get("edges", []) or []
-        if edge_source(edge) in scope and edge_target(edge) in scope
-    ]
+    edges: Any = workflow.get("edges") or []
+    if isinstance(edges, list):
+        edges = [edge for edge in edges if edge_source(edge) in scope and edge_target(edge) in scope]
     return {**workflow, "nodes": nodes, "edges": edges}
 
 
+def _broken_links_of_selection(workflow: dict[str, Any], scope: dict[str, Any]) -> list[Issue]:
+    """An ``invalid_edge`` error for each link of *workflow* that cannot be read and may have fed a node of *scope*.
+
+    :func:`run_scope` leaves such links out, so the part alone does not show
+    them. One that names a target outside the part cannot have fed it.
+    """
+    part = WorkflowGraph.read(scope).nodes
+    return [
+        Issue(None, "invalid_edge", broken_link_text(position, edge))
+        for position, edge in enumerate(listed_edges(workflow), 1)
+        if edge_ref(edge) is None and (not edge_target(edge) or edge_target(edge) in part)
+    ]
+
+
 def validate_selection(
-    workflow: dict[str, Any], registry: Any, target_nodes: Iterable[str]
+    workflow: dict[str, Any],
+    registry: Any,
+    target_nodes: Iterable[str],
+    *,
+    parameters: dict[str, Any] | None = None,
+    uploaded: Collection[str] = (),
 ) -> tuple[ValidationResult, dict[str, Any] | None]:
     """Validate what a run of *target_nodes* executes (the whole workflow when there are none).
+
+    *parameters* and *uploaded* as in :func:`validate_workflow`.
 
     Returns the result and the part validated, None when a target is not in
     the workflow. The engine refuses a node id that is no plain name before
     anything runs, wherever in the workflow that node is, so those errors of
-    the whole workflow are part of the result.
+    the whole workflow are part of the result, and so is every link that
+    cannot be read and may have fed one of the nodes.
     """
     targets = list(target_nodes)
     if not targets:
-        return validate_workflow(workflow, registry), workflow
+        return validate_workflow(workflow, registry, parameters=parameters, uploaded=uploaded), workflow
     try:
         scope = run_scope(workflow, targets)
     except ValueError as exc:
@@ -919,7 +1038,11 @@ def validate_selection(
         return report.result([], {}), None
     report, graph, sorted_order = _check_level(scope, registry, frozenset(), depth=0)
     known = {issue.message for issue in report.issues}
-    report.issues[:0] = [issue for issue in _node_id_issues(workflow, 0) if issue.message not in known]
+    report.issues[:0] = [
+        *(issue for issue in _node_id_issues(workflow, 0) if issue.message not in known),
+        *_broken_links_of_selection(workflow, scope),
+    ]
+    _report_addresses(report, scope, registry, parameters, uploaded)
     return _with_semantics(report, graph, sorted_order, scope, registry), scope
 
 
@@ -968,7 +1091,8 @@ def validate_for_run(
     The structure is checked by :func:`validate_workflow`, the same function
     ``POST /api/workflow/validate`` uses, over the part of the workflow a run
     of ``options["target_nodes"]`` executes, with the run's
-    ``options["parameters"]`` counted as defined. The data contracts are then
+    ``options["parameters"]`` counted as defined, and an address a step cannot
+    fetch is looked for with the values the run will use. The data contracts are then
     checked once, by *check_semantics* (the engine's
     ``WorkflowExecutor.check_semantics``), with the values the run will use;
     without one (no engine at hand) they are not checked here.
@@ -993,6 +1117,9 @@ def validate_for_run(
         report.graph("unknown_target_node", str(exc))
         return RunRefusal("invalid", report.result([], {}))
     report, _graph, sorted_order = _check_level(scope, registry, extra, depth=0)
+    if target_nodes:
+        report.issues[:0] = _broken_links_of_selection(workflow, scope)
+    _report_addresses(report, scope, registry, parameters if isinstance(parameters, dict) else {})
     if report.issues:
         return RunRefusal("invalid", report.result(sorted_order, {}))
 
@@ -1034,7 +1161,7 @@ def preflight_facts(
 
     def visit(level: dict[str, Any], prefix: str, depth: int) -> None:
         graph = WorkflowGraph.read(level, registry)
-        edges = level.get("edges", [])
+        edges = listed_edges(level)
         for node_id, node in graph.nodes.items():
             if graph.is_ui_only(node_id) or _does_not_run(node):
                 continue
@@ -1045,7 +1172,7 @@ def preflight_facts(
                 continue
             if not getattr(graph.node_class(node_id), "REQUIRES_GPU", False):
                 continue
-            if explicit_dorado_cpu_mode(node, edges, nested=depth > 0):
+            if explicit_dorado_cpu_mode(node, edges, nested=depth > 0, node_id=node_id):
                 continue
             gpu_nodes.append({"id": f"{prefix}{node_id}", "type": graph.node_type(node_id)})
 

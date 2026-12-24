@@ -3,27 +3,56 @@ import en from './englishStrings';
 import es from '../i18n/locales/es';
 import {
   DEFAULT_SETTINGS,
-  SETTINGS,
+  STORED_SETTINGS,
+  getSettingDefinition,
+  type StoredSettingDefinition,
+} from '../settings/schema';
+import {
+  SETTING_ROWS,
   SETTINGS_SECTIONS,
   settingMatches,
   settingRows,
-  type SettingDefinition,
+  type SettingRowDefinition,
   type SettingsContext,
-} from '../settings/schema';
+} from '../settings/settingRows';
 import { getSetting } from '../settings/store';
 
 function lookup(tree: unknown, key: string): unknown {
   return key.split('.').reduce<unknown>((node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined), tree);
 }
 
-const entries = SETTINGS as readonly SettingDefinition[];
+const stored: readonly StoredSettingDefinition[] = STORED_SETTINGS;
+const entries: readonly SettingRowDefinition[] = SETTING_ROWS;
 const desktop: SettingsContext = { editorMode: false, collabActive: false, hasShareLink: false, desktop: false };
 const cloudEditor: SettingsContext = { ...desktop, editorMode: true };
 
 describe('settings schema', () => {
   it('has unique keys', () => {
-    const keys = entries.map(entry => entry.key);
-    expect(new Set(keys).size).toBe(keys.length);
+    for (const table of [stored, entries]) {
+      const keys = table.map(entry => entry.key);
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+  });
+
+  it('gives every stored setting a row of its own type and choices, except those that have none', () => {
+    const rowOf = new Map(entries.map(entry => [entry.key, entry]));
+    const withoutRow: string[] = [];
+    for (const setting of stored) {
+      const row = rowOf.get(setting.key);
+      if (!row) {
+        withoutRow.push(setting.key);
+        continue;
+      }
+      expect(row.type, setting.key).toBe(setting.type);
+      if (setting.type === 'select' && row.type === 'select') {
+        expect(row.options.map(option => option.value), setting.key).toEqual(setting.values);
+      }
+    }
+    // Toggled from commands, menus or dialogs.
+    expect(withoutRow).toEqual(['bionodulo.showMinimap', 'bionodulo.linksHidden', 'bionodulo.collab.enabled']);
+    for (const entry of entries) {
+      if (!getSettingDefinition(entry.key)) expect(entry.type, entry.key).toBe('custom');
+    }
   });
 
   it('names only strings the English locale defines', () => {
@@ -43,10 +72,10 @@ describe('settings schema', () => {
 
   it('gives every row a section and a label, and every section a row', () => {
     for (const entry of entries) {
-      if (entry.section) expect(entry.labelKey, entry.key).toBeTruthy();
-      if (entry.type === 'custom') expect(entry.section, entry.key).toBeTruthy();
+      expect(entry.section, entry.key).toBeTruthy();
+      expect(entry.labelKey, entry.key).toBeTruthy();
     }
-    const used = new Set(entries.map(entry => entry.section).filter(Boolean));
+    const used = new Set(entries.map(entry => entry.section));
     expect(SETTINGS_SECTIONS.map(section => section.id).filter(id => !used.has(id))).toEqual([]);
   });
 
@@ -57,20 +86,21 @@ describe('settings schema', () => {
   });
 
   it('has defaults that its own rules accept', () => {
-    for (const entry of entries) {
-      if (entry.type === 'number') {
-        expect(Number.isFinite(entry.default), entry.key).toBe(true);
-        if (entry.min !== undefined) expect(entry.default / (entry.displayScale ?? 1), entry.key).toBeGreaterThanOrEqual(entry.min);
-        if (entry.max !== undefined) expect(entry.default / (entry.displayScale ?? 1), entry.key).toBeLessThanOrEqual(entry.max);
-      }
-      if (entry.type === 'select') expect(entry.options.map(option => option.value), entry.key).toContain(entry.default);
-      if (entry.type === 'boolean') expect(typeof entry.default, entry.key).toBe('boolean');
-      if (entry.type === 'secret') expect(entry.default, entry.key).toBe('');
+    for (const setting of stored) {
+      if (setting.type === 'number') expect(Number.isFinite(setting.default), setting.key).toBe(true);
+      if (setting.type === 'select') expect(setting.values, setting.key).toContain(setting.default);
+      if (setting.type === 'boolean') expect(typeof setting.default, setting.key).toBe('boolean');
+      if (setting.type === 'secret') expect(setting.default, setting.key).toBe('');
+    }
+    for (const row of entries) {
+      if (row.type !== 'number') continue;
+      const shown = Number(getSettingDefinition(row.key)?.default) / (row.displayScale ?? 1);
+      if (row.min !== undefined) expect(shown, row.key).toBeGreaterThanOrEqual(row.min);
+      if (row.max !== undefined) expect(shown, row.key).toBeLessThanOrEqual(row.max);
     }
   });
 
   it('derives the defaults from the table and nothing else', () => {
-    const stored = entries.filter(entry => entry.type !== 'custom');
     expect(Object.keys(DEFAULT_SETTINGS).sort()).toEqual(stored.map(entry => entry.key).sort());
     expect(DEFAULT_SETTINGS['bionodulo.canvas.showComments']).toBe(true);
     expect(DEFAULT_SETTINGS['bionodulo.llm.maxTokens']).toBe(4096);

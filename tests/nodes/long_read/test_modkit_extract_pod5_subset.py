@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -12,6 +13,7 @@ from bionodulo.nodes.builtin.long_read_family import (
     ModkitExtractNode,
     Pod5SubsetNode,
 )
+from bionodulo.nodes.builtin.long_read_family.pod5_subset import SUBSET_PROGRAM
 
 
 def test_modkit_extract_pins_modkit_064_source_and_package() -> None:
@@ -177,10 +179,10 @@ def test_modkit_extract_prepares_bam_and_reference_sibling_pairs(tmp_path: Path)
 
 
 def test_pod5_subset_pinned_package_and_validation_contract() -> None:
-    assert Pod5SubsetNode.REQUIRES_EXTERNAL_TOOLS is False
+    assert Pod5SubsetNode.REQUIRES_EXTERNAL_TOOLS is True
     assert Pod5SubsetNode.REQUIRED_CONDA_PACKAGES == ["pod5"]
-    assert Pod5SubsetNode.PACKAGE_CONSTRAINT == "pod5 = 0.3.44"
-    assert Pod5SubsetNode.GIT_COMMIT == "23346e11be006f8f7c4047172d10e542172b7af6"
+    assert Pod5SubsetNode.PACKAGE_CONSTRAINT == "pod5 = 0.3.49"
+    assert Pod5SubsetNode.GIT_COMMIT == "3f3f240a91c02ce9499e291991c02402ef925529"
     assert Pod5SubsetNode.VALIDATE_INPUTS({"pod5_path": "reads.pod5", "num_reads": 10, "seed": 1}) is True
     assert Pod5SubsetNode.VALIDATE_INPUTS(
         {"pod5_path": "reads.pod5", "num_reads": 50_000_001}
@@ -197,14 +199,17 @@ def test_pod5_subset_pinned_package_and_validation_contract() -> None:
 
 
 def test_pod5_subset_index_selection_is_deterministic() -> None:
-    first = Pod5SubsetNode.selected_indices(1000, 100, 42)
-    second = Pod5SubsetNode.selected_indices(1000, 100, 42)
+    program: dict[str, Any] = {"__name__": "subset_program"}
+    exec(SUBSET_PROGRAM, program)
+    selected_indices = program["selected_indices"]
+    first = selected_indices(1000, 100, 42)
+    second = selected_indices(1000, 100, 42)
     assert first == second == sorted(first)
     assert len(first) == 100 == len(set(first))
-    assert Pod5SubsetNode.selected_indices(1000, 100, 43) != first
-    assert Pod5SubsetNode.selected_indices(10, 10 ** 9, 5) == list(range(10))
-    assert Pod5SubsetNode.selected_indices(0, 10, 5) == []
-    assert Pod5SubsetNode.selected_indices(1, 1_000_000, 0) == [0]
+    assert selected_indices(1000, 100, 43) != first
+    assert selected_indices(10, 10 ** 9, 5) == list(range(10))
+    assert selected_indices(0, 10, 5) == []
+    assert selected_indices(1, 1_000_000, 0) == [0]
 
 
 def _write_tiny_pod5(path: Path, n_reads: int) -> None:

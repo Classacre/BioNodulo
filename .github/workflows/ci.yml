@@ -52,7 +52,9 @@ jobs:
 
   python:
     name: Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    # Named, not "latest": the sandbox tests of the Python Code node use the
+    # image's bubblewrap and skip themselves without it.
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -77,6 +79,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,nanopore]" "$PYDANTIC_PIN"
+
+      - name: Check that the sandbox tests can run
+        run: bwrap --version
 
       - name: Compile Python sources
         run: python -m compileall bionodulo server.py main.py
@@ -108,7 +113,7 @@ jobs:
           python -m pip install -e ".[dev]" "$PYDANTIC_PIN"
 
       - name: Ruff lint
-        run: python -m ruff check bionodulo tests server.py main.py
+        run: python -m ruff check bionodulo scripts tests server.py main.py
 
       # Fail if the error count grows; lower the baseline when it improves.
       - name: Mypy ratchet
@@ -121,11 +126,9 @@ jobs:
         run: python scripts/compile_catalog.py --check
 
       # Cloud workers never solve an environment, so every template must
-      # resolve to a committed lock. ROBUST Designer is the known exception:
-      # environment plans do not look inside subgraphs yet, so the tools in
-      # its subgraph have no lock. The audit fails as soon as it passes.
+      # resolve to a committed lock.
       - name: Check template environment locks
-        run: python scripts/audit_template_environment_locks.py --known-failure robust_designer.json
+        run: python scripts/audit_template_environment_locks.py
 
       # The worker image installs with `pixi install --locked`, so a manifest
       # change without a regenerated lock must fail here, before a release.
@@ -192,7 +195,9 @@ jobs:
   e2e:
     name: Browser E2E
     needs: frontend
-    runs-on: ubuntu-latest
+    # Named, not "latest": Playwright installs its browser only on releases it
+    # knows, and the locked version does not know Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Check out repository
@@ -293,6 +298,11 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
+        with:
+          components: rustfmt
+
+      - name: Check the formatting of the desktop code
+        run: cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml
 
       - uses: swatinem/rust-cache@v2
         with:

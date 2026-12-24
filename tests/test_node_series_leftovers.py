@@ -358,6 +358,7 @@ PYTHONSAFEPATH_FILES = {
     "anndata_family/anndata_manipulate.py": "own folder",
     "anndata_family/io_adapter.py": "own folder",  # anndata_export, anndata_import
     "long_read_family/nanoplot.py": "first entry off",
+    "long_read_family/pod5_subset.py": "first entry off",
     "protein_structure_design_family/adapter.py": "own folder",  # esmfold_predict (python <=3.9)
     "single_cell_family/celltypist.py": "own folder",
     "single_cell_family/modify_loom.py": "own folder",

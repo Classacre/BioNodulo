@@ -173,7 +173,8 @@ def test_pheatmap_uses_native_filename_output_and_explicit_annotation(tmp_path) 
     assert PheatmapNode.render_command(inputs)[0:2] == ["Rscript", "--vanilla"]
     assert 'annotation_data <- read.csv(' in script
     assert 'annotation_col = annotation_data' in script
-    assert f'filename = "{outputs[0]}"' in script
+    # An R string writes a backslash the way JSON does.
+    assert f"filename = {json.dumps(str(outputs[0]))}" in script
     assert "width = 9.0" in script
     assert "height = 7.0" in script
     assert "readr" not in script

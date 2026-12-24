@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterator
@@ -66,7 +67,12 @@ class ValueText(str):
     __slots__ = ()
 
     def __str__(self) -> str:
-        return self
+        # pathlib gives str(part) to sys.intern, which refuses a subclass of str.
+        # Only its own code gets plain text: what comes out of a path is unmarked anyway.
+        # The 3.11 pathlib interns the argument of with_name, match and glob without
+        # str(), so a node gives those a text of its own there, never a bare value.
+        caller = sys._getframe(1).f_globals.get("__name__") or ""
+        return str.__str__(self) if caller == "pathlib" or caller.startswith("pathlib.") else self
 
     def __format__(self, format_spec: str) -> str:
         return self if not format_spec else ValueText(str.__format__(self, format_spec))

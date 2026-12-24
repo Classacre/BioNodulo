@@ -7,7 +7,7 @@ import { derivePreviews } from '../console/ConsolePreviewGrid';
 import MiddlePath from './MiddlePath';
 import ShowInFolderButton from './ShowInFolderButton';
 import {
-  copyText, runDetailNodes, runNodeStateLabel, runSkipReasonLabel, useRunDetail, type RunDetailNode, type RunNodeState,
+  copyText, hasStoredDetail, runDetailNodes, runNodeStateLabel, runSkipReasonLabel, useRunDetail, type RunDetailNode, type RunNodeState,
 } from '../../../features/runs/runDetail';
 import { canvasRunScopeAtom } from '../../../state/runs';
 import { htmlPreviewStateAtom, openLightboxAtom } from '../../../state/lightboxAtoms';
@@ -80,7 +80,10 @@ export default function RunDetail({ run, id, names, objectInfo, outputFolder, t,
   const openLightbox = useSetAtom(openLightboxAtom);
   const setHtmlPreview = useSetAtom(htmlPreviewStateAtom);
   const nodes = useMemo(() => runDetailNodes(run, detail), [run, detail]);
-  const previews = useMemo(() => derivePreviews([run], t), [run, t]);
+  // Of an older run only the summary is listed: its outputs are in the stored record.
+  const ownOutputs = Object.keys(run.previews ?? {}).length > 0 || Object.keys(run.artifacts ?? {}).length > 0;
+  const outputs = ownOutputs ? run : { ...run, previews: detail?.previews ?? {}, artifacts: detail?.artifacts ?? {} };
+  const previews = derivePreviews([outputs], t);
 
   const name = (nodeId: string, type?: string) => nodeTitle(nodeId, {
     naming: detail?.naming.get(nodeId) ?? names?.get(nodeId), type, objectInfo,
@@ -93,14 +96,18 @@ export default function RunDetail({ run, id, names, objectInfo, outputFolder, t,
   const sameWorkflow = Boolean(workflow) && (!run.workflow_id || run.workflow_id === workflow?.id);
   const onCanvas = (nodeId: string) => sameWorkflow && Boolean(workflow?.nodes.some(node => node.id === nodeId));
 
-  const artifacts = Object.entries(run.artifacts ?? {})
-    .filter(([nodeId, path]) => path && run.previews?.[nodeId] !== path);
+  const artifacts = Object.entries(outputs.artifacts ?? {})
+    .filter(([nodeId, path]) => path && outputs.previews?.[nodeId] !== path);
   const runDir = outputFolder ? detail?.runDir : undefined;
 
   return (
     <div className="run-detail" id={id}>
       {nodes.length === 0
-        ? <div className="run-detail-empty">{t('runDetail.noNodes')}</div>
+        ? !detailFailed && (
+          <div className="run-detail-empty">
+            {!detail && hasStoredDetail(run) ? t('runDetail.loading') : t('runDetail.noNodes')}
+          </div>
+        )
         : (
           <ol className="run-detail-nodes" aria-label={t('runDetail.nodesLabel')}>
             {nodes.map(node => {

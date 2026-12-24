@@ -54,10 +54,10 @@ outputs are scientifically validated.
 
 ```powershell
 python -m scripts.sync_biotools_registry --output-dir <snapshot-directory> --workers 2
-python -m scripts.generate_registry_toolbox --snapshot <snapshot-directory>/registry.jsonl --manifest <snapshot-directory>/manifest.json
+python -m bionodulo.nodes.generate_registry generate --snapshot <snapshot-directory>/registry.jsonl --manifest <snapshot-directory>/manifest.json
 python -m scripts.verify_registry_toolbox --snapshot <snapshot-directory>/registry.jsonl --manifest <snapshot-directory>/manifest.json --report reports/registry-toolbox/coverage.json
-python -m scripts.probe_registry_toolbox_api --base-url http://127.0.0.1:8187 --report reports/registry-toolbox/api-coverage.json
-python -m scripts.acquire_typed_cwl_links --help
+python -m scripts.verify_registry_toolbox --api http://127.0.0.1:8000 --report reports/registry-toolbox/api-coverage.json
+python -m bionodulo.nodes.generate_registry acquire-links --help
 ```
 
 Generation validates the complete source digest, count and case-insensitive

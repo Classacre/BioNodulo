@@ -11,7 +11,7 @@
 // no auto-toast. Add those in domain hooks if/when they actually become
 // needed.
 
-import { refreshToken } from '../auth/authStorage';
+import { accountToken, getToken, refreshToken } from '../auth/authStorage';
 import { appPath } from '../utils/appBase';
 import { collabToken, getCollabHost, type CollabHost } from '../api/remoteBase';
 import { getMcpRuntime } from '../mcp/runtime';
@@ -25,6 +25,12 @@ export interface ApiRequestInit extends Omit<RequestInit, 'body' | 'headers'> {
   headers?: Record<string, string>;
   /** Skip the auth header even when a token is available. */
   anonymous?: boolean;
+  /**
+   * Send the token of the cloud account, also while the app's own backend has
+   * issued one of its own: the backend passes it on to the website. Nothing
+   * is sent for a guest, whose token the website did not issue.
+   */
+  account?: boolean;
   /**
    * The host this request is for: one reached through its tunnel, or null for
    * the app's own backend. Left out, a collaboration request goes to the host
@@ -75,7 +81,8 @@ function buildHeaders(init: ApiRequestInit, host: CollabHost | null): Headers {
     headers.set('Content-Type', 'application/json');
   }
   if (!init.anonymous) {
-    const token = collabToken(host);
+    // The hosted editor's page holds its token without a stored user.
+    const token = !init.account ? collabToken(host) : EDITOR_API_BASE ? getToken() : accountToken();
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
     }
@@ -131,11 +138,15 @@ function buildUrl(path: string, host: CollabHost | null): string {
  * Strictly once, and never for an explicitly anonymous call: a genuine 401
  * must still surface rather than loop. A 401 means the request was not
  * admitted, so resending a POST cannot duplicate it.
+ *
+ * `renew` gets the new token, or null when there is none to try.
  */
-export async function sendWithAuthRetry(send: () => Promise<Response>, anonymous = false): Promise<Response> {
+export async function sendWithAuthRetry(
+  send: () => Promise<Response>, anonymous = false, renew: () => Promise<string | null> = refreshToken,
+): Promise<Response> {
   const response = await send();
   if (response.status !== 401 || anonymous) return response;
-  const refreshed = await refreshToken();
+  const refreshed = await renew();
   return refreshed ? send() : response;
 }
 
@@ -143,7 +154,7 @@ export async function sendWithAuthRetry(send: () => Promise<Response>, anonymous
 export async function apiRequest(path: string, init: ApiRequestInit = {}): Promise<Response> {
   const mcp = getMcpRuntime();
   if (mcp) {
-    const { json, body, anonymous: _anonymous, collabHost: _collabHost, ...rest } = init;
+    const { json, body, anonymous: _anonymous, account: _account, collabHost: _collabHost, ...rest } = init;
     const response = await mcp.request('editor', path.startsWith('/') ? path : `/${path}`, {
       ...rest, body: json !== undefined ? JSON.stringify(json) : body,
     });
@@ -153,7 +164,7 @@ export async function apiRequest(path: string, init: ApiRequestInit = {}): Promi
   // Decided once, so the retry goes out with the token of the address it goes to.
   const host = hostFor(path, init);
   const url = buildUrl(path, host);
-  const { json, body, anonymous, collabHost: _collabHost, ...rest } = init;
+  const { json, body, anonymous, account: _account, collabHost: _collabHost, ...rest } = init;
   const send = () => fetch(url, {
     ...rest,
     headers: buildHeaders(init, host),

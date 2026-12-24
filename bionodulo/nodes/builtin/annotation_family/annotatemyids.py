@@ -21,6 +21,7 @@ class AnnotateMyIDsNode(CommandNode):
         "bioconductor-org.gg.eg.db",
         "bioconductor-org.bt.eg.db",
     ]
+    ENVIRONMENT = {"type": "pixi", "name": "annotatemyids"}
     CATEGORY = "annotation"
     DESCRIPTION = "Annotate a generic set of gene identifiers using Bioconductor organism annotation databases."
     SEARCH_ALIASES = [

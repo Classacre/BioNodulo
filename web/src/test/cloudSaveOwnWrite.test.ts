@@ -25,7 +25,8 @@ import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../featur
 import { useMcpRevisionPoller } from '../features/workflow/useMcpRevisionPoller';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { WorkbenchHost } from '../mcp/hostUtils';
-import { installMcpRuntime, McpCloudRuntime } from '../mcp/runtime';
+import { McpCloudRuntime } from '../mcp/cloudRuntime';
+import { installMcpRuntime } from '../mcp/runtime';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
@@ -463,6 +464,19 @@ describe('a run does not write a workflow that has no unsaved change', () => {
     expect(site.puts).toEqual([]);
     expect(documents.isConflicted('wf')).toBe(false);
     expect(documents.updatedAt('wf')).toBe(site.revision());
+    expect(queue.getStates()).toEqual({});
+  });
+
+  it('does not submit a run again whose refusal was not about the row, as when it was cancelled while its inputs were copied', async () => {
+    const { queue, documents, run } = editor();
+    queue.trackServerRow(loaded, START);
+    website.submitCloudRun.mockRejectedValue(
+      new CloudRunSubmissionError('The run ended before its worker was dispatched.', false, 'wf', 409),
+    );
+
+    await expect(run(loaded)).rejects.toThrow('The run ended before its worker was dispatched.');
+    expect(website.submitCloudRun).toHaveBeenCalledOnce();
+    expect(documents.isConflicted('wf')).toBe(false);
     expect(queue.getStates()).toEqual({});
   });
 

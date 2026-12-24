@@ -1,10 +1,10 @@
 {
   "schema": "bionodulo.catalog-lock/v3",
-  "catalog_digest": "sha256:ba53309d7251f7d625362876b6cf2829c37b284b032e906a5a9b720b775c0205",
+  "catalog_digest": "sha256:74da5f1c4fdbe2867bd36547028c09010fb8f864dbff443b13d4ba8f1db2f3fb",
   "node_count": 1370,
   "inputs": {
     "node_index": "sha256:ee2e73134bb43941d3e997a2ccb57eecf714fe82a12c0f20a3af2ee4fb14fd7b",
-    "node_metadata": "sha256:769e4d0a803009ce2fff8aca865a5dc5d7686a1c9873c3c585648c09a452d8ce",
+    "node_metadata": "sha256:db26980ce0934498dd628f24f1949f8dff3dba19fb441b2a227c2063e36855e2",
     "semantic_contracts": "sha256:19ec2e29ff5252b41f7b4490d45b116b62d63c963c6cab594181d0f3965d379d"
   }
 }

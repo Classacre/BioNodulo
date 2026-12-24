@@ -381,14 +381,15 @@
 /* The name asked for before a collaboration session: an ordinary dialog,
    its actions in the footer. */
 .auth-dialog-form { display: flex; flex-direction: column; gap: 12px; }
-.auth-dialog-text { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.auth-dialog-text { display: grid; gap: 8px; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.auth-dialog-text p { margin: 0; }
 .auth-dialog-field { display: grid; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
 .auth-dialog-field :is(.text-input, .select-input) { width: 100%; box-sizing: border-box; }
 .auth-dialog-error {
   padding: 8px 12px; border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--danger); font-size: 12px;
+  color: var(--danger); font-size: 12px; overflow-wrap: anywhere;
 }
 .auth-dialog-account { margin-right: auto; }
 

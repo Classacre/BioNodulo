@@ -10,6 +10,7 @@ from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAG
 from bionodulo.nodes.builtin.phylogeny_family.iqtree import IQTREENode
 from bionodulo.nodes.builtin.phylogeny_family.mafft import MAFFTNode
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 def test_focused_phylogeny_nodes_are_source_pinned_and_discoverable() -> None:
@@ -133,7 +134,7 @@ def test_iqtree_renders_official_cli_and_native_treefile(tmp_path: Path) -> None
         "seed": 17,
         "output": "/work/iqtree",
     }
-    assert IQTREENode.render_command(inputs) == [
+    assert posix(IQTREENode.render_command(inputs)) == posix([
         "iqtree2",
         "-s",
         str(alignment),
@@ -151,7 +152,7 @@ def test_iqtree_renders_official_cli_and_native_treefile(tmp_path: Path) -> None
         "1000",
         "--seed",
         "17",
-    ]
+    ])
     assert IQTREENode.PLAN_OUTPUTS(inputs, tmp_path) == [tmp_path / "iqtree" / "tree.treefile"]
     assert IQTREENode.REQUIRED_EXECUTABLES == ["iqtree2"]
 

@@ -1,7 +1,9 @@
 import type { Workflow } from '../../types';
 import { workflowDefinition } from '../../api/website';
 import i18n from '../../i18n';
-import { usableEdges, withEdgeIds } from '../../utils/workflowEdges';
+import { inLinkOrder } from '../../utils/inputLinks';
+import { logError } from '../../state/logging';
+import { usableEdges, withEdgeIds, withReadableLinks } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
 import { framesFromLegacyGroups } from './legacyGroups';
 import { placeNodes } from './placeNodes';
@@ -17,7 +19,8 @@ function isUsableNode(node: Workflow['nodes'][number] | null | undefined): boole
 /**
  * Bring a workflow into the shape every tab holds: every node with a place
  * (placeNodes.ts), the frames an older build listed as groups among them
- * (legacyGroups.ts). A workflow that already has that shape comes back as the
+ * (legacyGroups.ts), and the links into one input in their order
+ * (inputLinks.ts). A workflow that already has that shape comes back as the
  * same object, and unchanged nodes and edges keep their arrays, so an edit
  * elsewhere does not invalidate every memo keyed on them.
  */
@@ -31,7 +34,23 @@ export function normalizeWorkflow(wf: Workflow): OpenWorkflow {
   const parameters = Array.isArray(wf.parameters) ? wf.parameters : [];
   const unchanged = id === wf.id && nodes === wf.nodes && edges === wf.edges && parameters === wf.parameters;
   const shaped = framesFromLegacyGroups(unchanged ? wf as OpenWorkflow : { ...wf, id, nodes, edges, parameters });
-  return normalizeWorkflowPortAliases<OpenWorkflow>(shaped);
+  const named = normalizeWorkflowPortAliases<OpenWorkflow>(shaped);
+  // Last: two links can meet in one input only once its older name is gone.
+  const ordered = inLinkOrder(named.edges);
+  return ordered === named.edges ? named : { ...named, edges: ordered };
+}
+
+/** A workflow that comes from outside as its tab holds it, and how many links were left out of it. */
+export function openedFromOutside(received: Workflow): { workflow: OpenWorkflow; dropped: number } {
+  const { workflow, dropped } = withReadableLinks(received);
+  return { workflow: normalizeWorkflow(workflow), dropped };
+}
+
+/** Says how many links were left out of a workflow that just opened, if any were. */
+export function noteDroppedLinks(id: string, name: string, dropped: number): void {
+  if (dropped === 0) return;
+  import('./droppedLinks').then(unit => unit.tellOfDroppedLinks(id, name, dropped))
+    .catch((error: unknown) => logError('workflow.droppedLinks', error));
 }
 
 export function emptyWorkflow(): OpenWorkflow {

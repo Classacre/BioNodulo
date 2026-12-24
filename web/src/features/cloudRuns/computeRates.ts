@@ -1,13 +1,14 @@
 // The prices and limits the website applies to a cloud run, for the Compute
 // panel: POST /api/billing/estimate answers the rates it bills with and the
 // plan's largest machine. Asked once per account, team and plan; until it has
-// answered, and when it cannot, the panel shows the editor's own copy.
+// answered, when it cannot, and for a person without a cloud account, the
+// panel shows the editor's own copy.
 
 import { useEffect, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import type { ComputeCaps, ComputeEstimate, ComputeRates } from '@bionodulo/contract';
 import { websiteRequest } from '../../api/website';
-import { authUserAtom, cloudAccountAtom, cloudConfigAtom, computeRatesAtom } from '../../state/appAtoms';
+import { authUserAtom, cloudAccountAtom, cloudAccountReadyAtom, cloudConfigAtom, computeRatesAtom } from '../../state/appAtoms';
 import { logError } from '../../state/logging';
 import { capsForPlanName } from '../../utils/computeSpec';
 
@@ -62,6 +63,7 @@ export function forgetComputeTerms(): void {
 export function useComputeTerms(): { rates: ComputeRates; caps: Pick<ComputeCaps, 'maxVcpu' | 'maxRamGb'>; plan: string | null } {
   const config = useAtomValue(cloudConfigAtom);
   const user = useAtomValue(authUserAtom);
+  const ready = useAtomValue(cloudAccountReadyAtom);
   const accountPlan = useAtomValue(cloudAccountAtom)?.plan ?? null;
   const rates = useAtomValue(computeRatesAtom);
   const setRates = useSetAtom(computeRatesAtom);
@@ -69,6 +71,7 @@ export function useComputeTerms(): { rates: ComputeRates; caps: Pick<ComputeCaps
   const [terms, setTerms] = useState<{ key: string; value: ComputeTerms } | null>(null);
 
   useEffect(() => {
+    if (!ready) return;
     let current = true;
     loadTerms(key).then(value => {
       if (!current) return;
@@ -76,9 +79,9 @@ export function useComputeTerms(): { rates: ComputeRates; caps: Pick<ComputeCaps
       setTerms({ key, value });
     }, error => logError('cloud.computeRates', error));
     return () => { current = false; };
-  }, [key, setRates]);
+  }, [ready, key, setRates]);
 
-  const answered = terms?.key === key ? terms.value : null;
+  const answered = ready && terms?.key === key ? terms.value : null;
   const plan = accountPlan ?? answered?.plan ?? null;
   return { rates, caps: answered?.caps ?? capsForPlanName(plan), plan };
 }

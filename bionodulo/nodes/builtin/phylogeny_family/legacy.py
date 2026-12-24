@@ -279,7 +279,7 @@ class _ClustalOContract(CommandNode):
     RETURN_TYPES = ("ALIGNMENT",)
     RETURN_NAMES = ("alignment",)
     REQUIRED_EXECUTABLES = ["clustalo"]
-    REQUIRED_CONDA_PACKAGES = ['clustal-omega']
+    REQUIRED_CONDA_PACKAGES = ['clustalo']
     DOCUMENTATION_URL = "http://www.clustal.org/omega/"
     # Crossref-checked 2026-09-28.
     CITATION_DOIS = ["10.1038/msb.2011.75"]

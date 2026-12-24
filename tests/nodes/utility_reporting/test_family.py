@@ -24,6 +24,7 @@ from bionodulo.nodes.builtin.utility_preview_family.view_text_file import ViewTe
 from bionodulo.nodes.builtin.utils import TextPreviewNode as FacadeTextPreviewNode
 from bionodulo.nodes.registry import NodeRegistry
 from scripts.compile_catalog import EXPECTED_NODE_COUNT  # live catalog size: sealed ledger + declared post-baseline nodes
+from tests.support.paths import posix
 
 
 NODE_MODULES = {
@@ -128,7 +129,7 @@ def test_merge_vcf_uses_documented_no_index_argv_and_native_filename() -> None:
         "output": "/work/merge_vcf",
     }
 
-    assert MergeVCFNode.render_command(inputs) == [
+    assert posix(MergeVCFNode.render_command(inputs)) == [
         "bcftools",
         "merge",
         "--no-index",

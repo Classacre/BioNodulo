@@ -1,6 +1,6 @@
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeEvents, connectEvents, onEvent } from '../api/events';
+import { closeEvents, connectEvents, onEvent, retryEvents } from '../api/events';
 import { connectionStatusAtom } from '../state/runs';
 import { FakeWebSocket, installFakeWebSocket } from './helpers/fakeWebSocket';
 
@@ -63,6 +63,31 @@ describe('event socket', () => {
     expect(auth.refreshToken).toHaveBeenCalledTimes(1);
     expect(FakeWebSocket.instances).toHaveLength(2);
     expect(status()).toBe('closed');
+  });
+
+  it('opens again on request after it gave up, with the token of now; an open or a closed one is left alone', async () => {
+    let token = 'refused';
+    connectEvents(() => `ws://host/ws?token=${token}`);
+    for (const count of [1, 2]) {
+      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(count));
+      FakeWebSocket.latest().open();
+      FakeWebSocket.latest().drop(4401);
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(status()).toBe('closed');
+
+    token = 'issued';
+    retryEvents();
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    expect(FakeWebSocket.latest().url).toBe('ws://host/ws?token=issued');
+    FakeWebSocket.latest().open();
+    FakeWebSocket.latest().send({ type: 'connected' });
+    expect(status()).toBe('open');
+
+    retryEvents();
+    closeEvents();
+    retryEvents();
+    expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
   it('allows another token refresh once a stream was authorised', async () => {

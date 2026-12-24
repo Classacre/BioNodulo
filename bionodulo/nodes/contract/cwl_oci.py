@@ -16,7 +16,7 @@ from typing import Annotated, Any, Self
 from pydantic import Field, StringConstraints, model_validator
 
 from bionodulo.nodes.contract._common import validate_source_uri
-from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
+from bionodulo.nodes.contract.artifacts import StrictFrozenModel
 from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_reference import (
     CwlReferenceInspection,
@@ -38,10 +38,21 @@ _IMAGE_RE = re.compile(
     r"(?:@sha256:(?P<digest>[0-9a-f]{64}))?$"
 )
 _MAX_SOURCE_BYTES = 4 * 1024 * 1024
+# 10.0.0.1, 127.1, 2130706433 and 0x7f000001 are all addresses to a resolver.
+_ADDRESS_RE = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*")
+# Names that only mean something on one machine or one private network.
+_LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
 
 
 class CwlOciImportError(ValueError):
     """The source cannot enter the digest-locked container profile."""
+
+
+def _refuse_local_registry(registry: str) -> None:
+    """A source document must not point the resolver at an address or a local host."""
+    host = registry.partition(":")[0].rstrip(".")
+    if "." not in host or host.endswith(_LOCAL_SUFFIXES) or _ADDRESS_RE.fullmatch(host):
+        raise CwlOciImportError(f"Docker registry must be a public host name: {registry!r}")
 
 
 def canonical_image(value: str) -> tuple[str, str | None, str | None]:
@@ -58,6 +69,7 @@ def canonical_image(value: str) -> tuple[str, str | None, str | None]:
     first, separator, rest = name.partition("/")
     if separator and ("." in first or ":" in first or first == "localhost"):
         registry, repository = first, rest
+        _refuse_local_registry(registry)
     else:
         registry, repository = "registry-1.docker.io", name
         if "/" not in repository:
@@ -103,7 +115,7 @@ def _parse_source(source: bytes | str) -> tuple[bytes, str, dict[str, Any]]:
         raise CwlOciImportError(str(error)) from error
 
 
-class CwlOciContract(_StrictFrozenModel):
+class CwlOciContract(StrictFrozenModel):
     source_uri: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
     source_text: Annotated[str, StringConstraints(min_length=1)]
     source_sha256: Sha256Digest

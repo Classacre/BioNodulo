@@ -17,8 +17,9 @@ npm ci
 ```
 
 Optional extras: `cloud` adds boto3 for the S3-compatible environment-lock and
-reference caches, and `nanopore` adds pod5 for in-process ONT signal reading
-(for example `pip install -e ".[dev,nanopore]"`).
+reference caches, and `nanopore` adds pod5 for the tests of the POD5
+Subset step (for example `pip install -e ".[dev,nanopore]"`); a workflow gets
+pod5 from its own environment.
 
 ### Dependencies and locks
 
@@ -71,7 +72,7 @@ Python quality, Python and Frontend jobs.
 | Area | Command | Directory |
 | --- | --- | --- |
 | Python tests | `python -m pytest tests/ -q --tb=short` | repository root |
-| Python lint | `python -m ruff check bionodulo tests` | repository root |
+| Python lint | `python -m ruff check bionodulo scripts tests` | repository root |
 | Python type-check baseline | `python scripts/mypy_ratchet.py` | repository root |
 | Frontend tests | `npm test` | `web/` |
 | Frontend lint | `npm run lint` | `web/` |
@@ -89,6 +90,13 @@ memory.
 
 ### Python tests
 
+- BioNodulo ships with Python 3.11 (the hosted editor's image) and 3.12 (the
+  cloud worker and the desktop app). Run the tests on one of the two before a
+  release, on Linux where you can: a run on 3.13 alone hides faults, because the
+  standard library differs. For example, `pathlib` splits a path in C on 3.13
+  and in Python code on 3.11 and 3.12.
+- A test under `tests/nodes` that looks up a host name or connects to another
+  machine fails; give the node a stand-in for the program or the request.
 - The registry with every builtin node is built once per test process: take the
   `builtin_registry` fixture, or `builtin_node_class("<node id>")` from
   `tests/support/builtin_registry.py`. A test that registers, unregisters or

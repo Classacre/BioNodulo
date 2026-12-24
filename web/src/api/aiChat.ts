@@ -136,6 +136,8 @@ export async function streamAIChat(
       method: 'POST',
       json: request,
       headers: { Accept: 'text/event-stream' },
+      // The hosted assistant answers the account: the backend asks it with this token.
+      account: true,
       signal: controller.signal,
     });
     if (!(response.headers.get('Content-Type') || '').includes('text/event-stream')) {

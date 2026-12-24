@@ -73,8 +73,8 @@ verification guide. The registry API offers paginated public GET responses with
 checked 2026-09-25). Use the existing sync, then audit its completeness:
 
 ```sh
-python scripts/sync_biotools_registry.py --output-dir reports/biotools_registry/current --workers 2
-python scripts/audit_biotools_coverage.py --snapshot-dir reports/biotools_registry/current --output-dir reports/biotools_registry/current/coverage --check-imports
+python -m scripts.sync_biotools_registry --output-dir reports/biotools_registry/current --workers 2
+python -m scripts.audit_biotools_coverage --snapshot-dir reports/biotools_registry/current --output-dir reports/biotools_registry/current/coverage --check-imports
 python -c "import json; print(len(json.load(open('bionodulo/nodes/node_index.json'))))"
 ```
 
@@ -236,7 +236,7 @@ Implement and verify in this order:
 
 `python scripts/gen_node_index.py` refreshes both the builtin index and editor
 metadata; `python scripts/gen_node_index.py --check` detects drift. Run
-`python scripts/node_linter.py <node_id>` for focused node checks. Then
+`python -m scripts.node_linter <node_id>` for focused node checks. Then
 `python scripts/compile_catalog.py` refreshes the catalog lock (`--check` detects drift).
 Add each new node id, in sorted order, to `later_ids` in
 `tests/fixtures/node_id_baseline.json`: saved workflows name nodes by id, and

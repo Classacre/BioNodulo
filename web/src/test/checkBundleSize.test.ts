@@ -143,6 +143,10 @@ describe('check-bundle-size', () => {
     try {
       const { status, stdout, stderr } = spawnSync(process.execPath, [join(link, 'check-bundle-size.mjs')], { encoding: 'utf8' });
       expect(stdout).toContain('Start-up JavaScript:');
+      // The copy has neither packages nor sources to list; the total stays the last line.
+      const lines = stdout.trimEnd().split('\n');
+      expect(lines.filter(line => line.startsWith('No list of start-up modules: '))).toHaveLength(1);
+      expect(lines.at(-1)).toMatch(/^Start-up JavaScript:/);
       expect(stderr).toContain('FAIL zod-EEEEEEEE.js is loaded at start-up');
       expect(status).toBe(1);
     } finally {

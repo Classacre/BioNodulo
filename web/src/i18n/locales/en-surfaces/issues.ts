@@ -7,6 +7,14 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 export default addSurfaceStrings({
   issues: {
     engine: '{{text}}',
+    cycle: 'Wired in a circle: {{nodes}}. Remove one of the links between them.',
+    address: {
+      s3Input: '{{input}} holds an address that begins with {{scheme}}, which this step cannot fetch: it fetches http, https and ftp. Use S3 Download in its place.',
+      input: '{{input}} holds an address that begins with {{scheme}}, which this step cannot fetch: it fetches http, https and ftp. Choose a file or give an https address.',
+      text: '{{input}} holds an address that begins with {{scheme}}, which this step cannot fetch: it opens files only. Name files it can open.',
+      tool: '{{input}} holds an address that begins with {{scheme}}, which most tools cannot open. Put Input File, or the input step for this kind of file, in front of it and link the two.',
+      toolS3: '{{input}} holds an address that begins with {{scheme}}, which most tools cannot open. Put S3 Download in front of it and link the two.',
+    },
     sections: {
       connection: 'Connections',
       value: 'Values',

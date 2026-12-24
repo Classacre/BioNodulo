@@ -23,7 +23,8 @@ from fastmcp.exceptions import ToolError
 from .auth import AuthError, build_token_provider
 from .client import ApiError, CloudClient, DesktopClient
 from .config import DesktopLocator, env_flag, load_settings
-from .masking import mask_definition, may_hold_a_mask, restore_definition, with_words_for_masks
+from ._vendored.credentials import is_only_a_mask
+from .masking import mask_definition, mask_run, may_hold_a_mask, restore_definition, with_words_for_masks
 
 
 def _http_auth():
@@ -259,12 +260,13 @@ async def get_run_status(run_id: str) -> Any:
     """Get a run's current status snapshot.
 
     Returns id, status, recent logs, errorMessage (if failed), outputLocation,
-    durationMs, creditsUsed, createdAt and completedAt.
+    durationMs, creditsUsed, createdAt and completedAt. Passwords, tokens and
+    keys in the logs read ***.
 
     Args:
         run_id: The run id returned by submit_run or list_runs.
     """
-    return await _cloud_client().get(f"/api/runs/{run_id}")
+    return mask_run(await _cloud_client().get(f"/api/runs/{run_id}"))
 
 
 # A page of the website's event log holds at most 500 events (about 1 MiB);
@@ -283,7 +285,7 @@ async def get_run_events(
     Returns {events, nextAfterSeq, truncated}. truncated: true means stored
     events follow: call again with after_seq=nextAfterSeq. A failing node's
     node_error can lie behind many log events; give types=["node_error"] to
-    search several pages for it.
+    search several pages for it. Passwords, tokens and keys in the logs read ***.
 
     Args:
         run_id: The run id.
@@ -303,7 +305,7 @@ async def get_run_events(
         return found
 
     if not types:
-        return await page(after_seq, limit)
+        return mask_run(await page(after_seq, limit))
     wanted = set(types)
     events: list[dict[str, Any]] = []
     cursor = after_seq
@@ -315,11 +317,11 @@ async def get_run_events(
             events.append(event)
             if len(events) == limit:
                 more = index < len(found["events"]) - 1 or found.get("truncated") is True
-                return {"events": events, "nextAfterSeq": event.get("seq"), "truncated": more}
+                return mask_run({"events": events, "nextAfterSeq": event.get("seq"), "truncated": more})
         cursor = found.get("nextAfterSeq", cursor)
         if found.get("truncated") is not True:
-            return {"events": events, "nextAfterSeq": cursor, "truncated": False}
-    return {"events": events, "nextAfterSeq": cursor, "truncated": True}
+            return mask_run({"events": events, "nextAfterSeq": cursor, "truncated": False})
+    return mask_run({"events": events, "nextAfterSeq": cursor, "truncated": True})
 
 
 @_cloud_registration(mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": True}))
@@ -330,6 +332,7 @@ async def get_run_outputs(run_id: str) -> Any:
     Args:
         run_id: The run id.
     """
+    # Not masked: a download link carries its own signature and would not open without it.
     return await _cloud_client().get(f"/api/runs/{run_id}/outputs")
 
 
@@ -817,6 +820,8 @@ async def desktop_validate_workflow(workflow: dict[str, Any]) -> Any:
     """Validate a workflow definition locally (structure + environment readiness).
 
     A field that reads *** in a workflow from get_workflow counts as filled in.
+    preflight.cloud_missing_files of the answer names the files a cloud run
+    would not find unless they are uploaded with it.
 
     Args:
         workflow: Workflow JSON document ({nodes: [...], edges: [...], ...}).
@@ -837,7 +842,8 @@ async def desktop_submit_run(
     """Submit a workflow to the local desktop execution engine.
 
     Returns {run_id, status: "queued"} — poll with desktop_get_run. A workflow
-    with *** where a password, key or address belongs is refused, except in a dry run.
+    or a run parameter with *** where a password, key or address belongs is
+    refused, except in a dry run.
 
     Args:
         workflow: Workflow JSON document ({nodes: [...], edges: [...], ...}).
@@ -846,6 +852,14 @@ async def desktop_submit_run(
         no_cache: If true, bypass the result cache.
         parameters: Workflow parameter overrides.
     """
+    # The app checks the values of the steps, not the parameters of the run: it would run with the asterisks.
+    masked = [f"'{name}'" for name, value in (parameters or {}).items() if is_only_a_mask(value, name)]
+    if masked and not dry_run:
+        return {"ok": False, "error": (
+            f"Nothing was started: the run parameter {_some_of(masked)} holds *** where a credential belongs. "
+            "*** is what you read in place of a value the person typed. Ask the person for the value, "
+            "or to start the run in the app."
+        )}
     body: dict[str, Any] = {
         "workflow": with_words_for_masks(workflow) if dry_run else workflow,
         "name": name,
@@ -865,6 +879,7 @@ async def desktop_get_run(run_id: str) -> Any:
     Statuses: pending | running | completed | failed | cancelled | interrupted.
     The run's workflow is named (workflow_id, workflow_name) and counted
     (node_count), not returned: its node parameters can hold keys and passwords.
+    Passwords, tokens and keys in the run's parameters and texts read ***.
 
     Args:
         run_id: The local run id (from desktop_submit_run).
@@ -874,7 +889,7 @@ async def desktop_get_run(run_id: str) -> Any:
         workflow = run.pop("workflow")
         nodes = workflow.get("nodes") if isinstance(workflow, dict) else None
         run["node_count"] = len(nodes) if isinstance(nodes, (list, dict)) else 0
-    return run
+    return mask_run(run)
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
@@ -882,14 +897,16 @@ async def desktop_get_run(run_id: str) -> Any:
 async def desktop_get_run_logs(run_id: str, offset: int = 0, limit: int = 200) -> Any:
     """Get per-node stdout/stderr logs for a local run.
 
+    Passwords, tokens and keys in the logs read ***.
+
     Args:
         run_id: The local run id.
         offset: Log offset for pagination.
         limit: Maximum number of log entries.
     """
-    return await (await _desktop_client()).get(
+    return mask_run(await (await _desktop_client()).get(
         f"/api/runs/{run_id}/logs", params={"offset": offset, "limit": limit}
-    )
+    ))
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
@@ -940,9 +957,9 @@ async def credits_resource() -> str:
 
 @_cloud_registration(mcp.resource("bionodulo://runs"))
 async def runs_resource() -> str:
-    """Recent cloud workflow runs (up to 50)."""
+    """Recent cloud workflow runs (up to 50), without their logs and inputs (see get_run_status)."""
     try:
-        data = await _cloud_client().get("/api/runs")
+        data = await _cloud_client().get("/api/runs", params={"view": "summary"})
     except (ApiError, AuthError) as exc:
         data = {"error": str(exc)}
     return json.dumps(data, indent=2)

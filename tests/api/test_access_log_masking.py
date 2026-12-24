@@ -157,3 +157,33 @@ def test_a_real_server_built_by_create_app_logs_no_token(
     assert '"WebSocket /ws?token=***"' in error_log, error_log
     assert '"GET /api/health?token=*** HTTP/1.1" 200' in access_log, access_log
     assert TOKEN not in error_log + access_log
+
+
+def test_no_log_of_the_app_holds_the_authorization_header(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every request of the editor carries the person's sign-in; the assistant's is passed on to the website."""
+    from fastapi.testclient import TestClient
+
+    import server
+    from bionodulo.api import ai_routes
+
+    for name in ("BIONODULO_EDITOR_MODE", "BIONODULO_ALLOWED_HOSTS", "BIONODULO_ACCOUNT_URL", "BIONODULO_CLOUD_API_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path / "workspace"))
+    passed_on: list[str] = []
+
+    async def failing_chat(**kwargs: object) -> None:
+        passed_on.append(str(kwargs["api_key"]))
+        raise RuntimeError("the website is unreachable")
+
+    monkeypatch.setattr(ai_routes, "chat_with_tools", failing_chat)
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with caplog.at_level(logging.DEBUG), TestClient(server.create_app()) as client:
+        assert client.get("/api/config", headers=headers).status_code == 200
+        answer = client.post("/api/ai/chat/stream", headers=headers, json={"message": "hello"})
+        assert answer.status_code == 200 and '"type": "error"' in answer.text
+
+    assert passed_on == [TOKEN]
+    assert caplog.records and TOKEN not in caplog.text
+    assert not any(TOKEN in str(record.args) for record in caplog.records)

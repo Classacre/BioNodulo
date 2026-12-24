@@ -123,6 +123,10 @@ describe('the count on Runs', () => {
     expect(-px(value(badge, 'top')) + spread).toBeLessThanOrEqual(ABOVE_THE_BUTTON);
     // The side padding of the Runs button keeps "99+" clear of its label at this offset.
     expect(value(badge, 'right')).toBe('-6px');
+    // As much room on the other side, so that the label stays in the middle.
+    const button = rule(runButtonCss, '.topbar .runs-button');
+    expect(value(button, 'padding-left')).toBe('22px');
+    expect(value(button, 'padding-right')).toBe('22px');
   });
 });
 

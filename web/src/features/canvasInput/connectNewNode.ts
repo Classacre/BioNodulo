@@ -7,6 +7,7 @@ import { defaultsFor } from '../../utils';
 import { getVisibleInputSpecs } from '../../utils/nodeInputVisibility';
 import { NODE_HEADER_H, NODE_PIN_H, isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { resolveNodeOutputs } from '../../utils/nodeOutputs';
+import { joinInput, sameInput } from '../../utils/inputLinks';
 import { getSubgraphPorts } from '../../utils/subgraphView';
 import { typesCompatible } from '../../utils/typeCompat';
 import { createNodeFromMeta } from './createNode';
@@ -94,20 +95,23 @@ export interface NodeForLink {
   edges: WorkflowEdge[];
   /** The port the link went to, or null. */
   port: NodePort | null;
+  /** The link, or null. */
+  link: WorkflowEdge | null;
 }
 
 /**
  * A node made at `pointer` for Quick Add. With a dangling link, the node is
  * placed so the port the link goes to sits at the pointer, and the link is
  * added; an input already holding a link gives it up, as when a link is
- * dropped on the port itself. `prefix` names the level on screen (empty at the
- * workflow's root): ids at a subgraph level carry it.
+ * dropped on the port itself, unless it `gathers` values: then the new link
+ * comes behind the ones it has. `prefix` names the level on screen (empty at
+ * the workflow's root): ids at a subgraph level carry it.
  */
 export function nodeForLink(
   meta: NodeMetadata,
   pointer: FlowPoint,
   link: DanglingLink | undefined,
-  level: { prefix: string; edges: WorkflowEdge[] },
+  level: { prefix: string; edges: WorkflowEdge[]; gathers?: boolean },
 ): NodeForLink {
   const direction: PortDirection = link?.handleType === 'target' ? 'output' : 'input';
   const params = defaultsFor(meta);
@@ -119,10 +123,10 @@ export function nodeForLink(
   }
   const made = createNodeFromMeta(meta, { position });
   const node = level.prefix ? { ...made, id: `${level.prefix}${made.id}` } : made;
-  if (!link || !port) return { node, edges: level.edges, port: null };
+  if (!link || !port) return { node, edges: level.edges, port: null, link: null };
   const edge: WorkflowEdge = direction === 'input'
     ? { id: `${level.prefix}e_${node.id.slice(level.prefix.length)}_${port.name}`, from: { node: link.nodeId, output: link.handleId }, to: { node: node.id, input: port.name } }
     : { id: `${level.prefix}e_${node.id.slice(level.prefix.length)}_${port.name}`, from: { node: node.id, output: port.name }, to: { node: link.nodeId, input: link.handleId } };
-  const edges = level.edges.filter(existing => !(existing.to.node === edge.to.node && existing.to.input === edge.to.input));
-  return { node, edges: [...edges, edge], port };
+  const edges = level.gathers ? joinInput(level.edges, edge) : [...level.edges.filter(existing => !sameInput(existing, edge)), edge];
+  return { node, edges, port, link: edge };
 }

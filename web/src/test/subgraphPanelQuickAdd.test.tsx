@@ -15,7 +15,7 @@ import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import { setLanguage } from '../i18n';
 import { dismissAllNotifications, getNotificationsSnapshot } from '../state/notifications';
 import { resetSubgraphNavAtom } from '../state/subgraphNav';
-import type { NodeMetadata, WorkflowEdge, WorkflowNode } from '../types';
+import type { NodeMetadata, ObjectInfo, WorkflowEdge, WorkflowNode } from '../types';
 import {
   ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, deriveView, getInnerWorkflow, getSubgraphPorts,
 } from '../utils/subgraphView';
@@ -47,6 +47,11 @@ function host(inputPorts?: unknown[]): WorkflowNode {
 const outerLink = (input: string): WorkflowEdge => (
   { id: 'outer', from: { node: 'outside', output: 'trimmed' }, to: { node: 'sub1', input } });
 
+/** Trim with reads that take several links. */
+const gathering: ObjectInfo = {
+  trim: { ...trimInfo.trim, input_types: { required: { reads: { type: 'FASTQ', multiple: true } } } },
+};
+
 const link = (nodeId: string, handleId: string, dataType: string): DanglingLink => (
   { nodeId, handleId, handleType: nodeId === INPUTS ? 'source' : 'target', dataType });
 
@@ -64,7 +69,7 @@ describe('a link from a boundary panel let go of off any port', () => {
   afterEach(() => { document.elementFromPoint = elementFromPoint; });
 
   /** Lets go of a link from a panel's handle over `under`, at the level inside sub1. */
-  function letGo(from: DanglingLink, under: Element, root: Graph = { nodes: [host()], edges: [] }) {
+  function letGo(from: DanglingLink, under: Element, root: Graph = { nodes: [host()], edges: [] }, objectInfo: ObjectInfo = trimInfo) {
     const level = deriveView(root.nodes, root.edges, ['sub1'])!;
     const emitRoot = vi.fn<(graph: Graph) => void>();
     const emitEdges = vi.fn();
@@ -74,7 +79,7 @@ describe('a link from a boundary panel let go of off any port', () => {
     };
     const view = { stack: [], path: ['sub1'], nodes: level.nodes, edges: level.edges, refs, emitEdges, emitRoot } as unknown as SubgraphView;
     const { result } = renderHook(() => useConnections({
-      view, objectInfo: trimInfo, onPushHistory, screenToFlow: ({ x, y }) => ({ x: x + 1000, y: y + 1000 }),
+      view, objectInfo, onPushHistory, screenToFlow: ({ x, y }) => ({ x: x + 1000, y: y + 1000 }),
       outTypeByNodeOutput: new Map([[`${INPUTS}:in1`, 'FASTQ'], ['sub1.inner:trimmed', 'FASTQ'], ['sub1.spare:trimmed', 'FASTQ']]),
       inTypeByNodeInput: new Map([[`${OUTPUTS}:out1`, 'FASTQ'], ['sub1.inner:reads', 'FASTQ'], ['sub1.spare:reads', 'FASTQ']]),
     }));
@@ -125,6 +130,19 @@ describe('a link from a boundary panel let go of off any port', () => {
     expect(getInnerWorkflow(node)!.edges).toEqual([]);
   });
 
+  it('joins the link an input that gathers has already, where one for a single value has no room', () => {
+    const inner = { nodes: [trimNode('inner', 0, 0), trimNode('spare', 0, 300)], edges: [{ id: 'l', from: { node: 'inner', output: 'trimmed' }, to: { node: 'spare', input: 'reads' } }] };
+    const root = { nodes: [{ ...host([]), params: { ...host([]).params, workflow: inner } }], edges: [] };
+    const single = letGo(link(INPUTS, ADD_PORT_HANDLE, ''), element('react-flow__node', 'sub1.spare'), root);
+    expect(single.emitRoot).not.toHaveBeenCalled();
+
+    const { emitRoot, onPushHistory } = letGo(link(INPUTS, ADD_PORT_HANDLE, ''), element('react-flow__node', 'sub1.spare'), root, gathering);
+    const [node] = emitRoot.mock.calls[0][0].nodes;
+    expect(getSubgraphPorts(node, 'input_ports').map(port => [port.innerNodeId, port.innerSlot])).toEqual([['spare', 'reads']]);
+    expect(getInnerWorkflow(node)!.edges).toEqual(inner.edges);
+    expect(onPushHistory).toHaveBeenCalledOnce();
+  });
+
   it('does nothing on the body of a panel, its own or the other', () => {
     for (const id of [INPUTS, OUTPUTS]) {
       const { emitRoot } = letGo(link(INPUTS, 'in1', 'FASTQ'), element('react-flow__node', id));
@@ -141,9 +159,9 @@ describe('the node chosen for a link from a boundary panel', () => {
   };
 
   /** Inside sub1 with Quick Add open for `pending`; adds the node called `name`. */
-  async function addFor(pending: DanglingLink, root: Graph, name = 'Trim') {
+  async function addFor(pending: DanglingLink, root: Graph, name = 'Trim', objectInfo: ObjectInfo = trimInfo) {
     const harness = createRef<HarnessHandle>();
-    render(<CanvasHarness ref={harness} nodes={root.nodes} edges={root.edges} objectInfo={{ ...trimInfo, plain }} />);
+    render(<CanvasHarness ref={harness} nodes={root.nodes} edges={root.edges} objectInfo={{ ...objectInfo, plain }} />);
     act(() => harness.current!.canvas!.actions.enterSubgraph('sub1'));
     await waitFor(() => expect(document.querySelector('.react-flow__node[data-id="sub1.inner"]')).not.toBeNull());
     // Entering a level fits it, and a camera on the move closes Quick Add.
@@ -205,6 +223,17 @@ describe('the node chosen for a link from a boundary panel', () => {
     expect(harness.edges()).toEqual([outerLink('free')]);
     expect(inner.edges).toEqual([]);
     expect(steps).toBe(1);
+  });
+
+  it('chosen for an input inside that gathers comes beside the port that feeds it, with a message that offers nothing', async () => {
+    const pending: DanglingLink = { nodeId: 'sub1.inner', handleId: 'reads', handleType: 'target', dataType: 'FASTQ' };
+    const { inner, added, steps, inputs } = await addFor(pending, linked(), 'Trim', gathering);
+    expect(inputs).toEqual([IN1]);
+    expect(inner.edges.map(edge => [edge.from.node, edge.to.node])).toEqual([[added.id, 'inner']]);
+    expect(steps).toBe(1);
+    const [message] = getNotificationsSnapshot();
+    expect(message.title).toBe('Reads now has 2 links, used in the order they were drawn');
+    expect(message.actions).toEqual([]);
   });
 
   it('is added without a link, and says so, when none of its ports fits', async () => {

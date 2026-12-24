@@ -990,7 +990,12 @@ def test_bioext_bam2msa_renders_indexed_bam_alignment_command_outputs_and_valida
     assert node_class.VALIDATE_INPUTS({"input": "reads.bam", "region_start": 20, "region_end": 10}) == (
         "region_end must be greater than or equal to region_start"
     )
-    assert node_class.VALIDATE_INPUTS({"input": "reads.bam", "region_start": 0, "region_end": 0}) is True
+    assert node_class.VALIDATE_INPUTS({"input": "reads.bam", "region_start": 0, "region_end": 0}) == (
+        "bam_index is required: bam2msa reads an indexed alignment"
+    )
+    assert node_class.VALIDATE_INPUTS(
+        {"input": "reads.bam", "bam_index": "reads.bam.bai", "region_start": 0, "region_end": 0}
+    ) is True
 
 
 def test_bioext_bealign_renders_alignment_command_outputs_and_validation(tmp_path: Path) -> None:
@@ -1184,7 +1189,7 @@ def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path)
         "--pfam_dir",
         "/work/bigscape/pfam",
         "--cores",
-        "${GALAXY_SLOTS:-8}",
+        "8",
         "--verbose",
         "--include_singletons",
         "--domain_overlap_cutoff",

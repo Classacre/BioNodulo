@@ -11,6 +11,7 @@ from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAG
 from bionodulo.nodes.builtin.proteomics_family.percolator import PercolatorNode
 from bionodulo.nodes.builtin.proteomics_family.sage_search import SageSearchNode
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 def test_focused_proteomics_nodes_are_source_pinned_and_discoverable() -> None:
@@ -206,7 +207,7 @@ def test_percolator_renders_native_tabular_output_flags(tmp_path: Path) -> None:
         "protein_enzyme": "trypsin",
         "output": "/work/percolator",
     }
-    command = PercolatorNode.render_command(inputs)
+    command = posix(PercolatorNode.render_command(inputs))
     assert command == [
         "percolator",
         "--results-psms",

@@ -686,7 +686,7 @@ def test_ampligone_renders_primer_removal_command_and_optional_export(tmp_path: 
         "--primers",
         "/work/ampligone/primers.fasta",
         "--threads",
-        "${GALAXY_SLOTS:-8}",
+        "8",
         "--amplicon-type",
         "fragmented",
         "--fragment-lookaround-size",
