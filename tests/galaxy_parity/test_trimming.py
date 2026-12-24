@@ -35,6 +35,8 @@ def test_adapter_removal_exposes_galaxy_aligned_outputs() -> None:
         info["citation_text"]
         == "AdapterRemoval v2: rapid adapter trimming, identification, and read merging."
     )
+    # The manual of the pinned 2.3 series; the plain address opens that of 3.0.
+    assert info["documentation_url"] == "https://adapterremoval.readthedocs.io/en/2.3.x/"
 
 
 def test_adapter_removal_renders_single_read_defaults_and_outputs(tmp_path: Path) -> None:

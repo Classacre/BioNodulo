@@ -460,7 +460,7 @@ class _ChopperContract(_MappedOutputContract):
             validation = cls._validate_int_range(inputs, key, default, 0, 60)
             if validation is not True:
                 return validation
-        if str(inputs.get("maxqual", "")) != "":
+        if inputs.get("maxqual") not in (None, ""):
             validation = cls._validate_int_range(inputs, "maxqual", 93, 0, 93)
             if validation is not True:
                 return validation

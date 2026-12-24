@@ -1537,8 +1537,6 @@ class BBToolsBBMapNode(CommandNode):
                 return f"{key} must be an integer"
             if value < 1:
                 return f"{key} must be >= 1"
-        if not 0 <= float(inputs.get("idfilter", 0)) <= 100:
-            return "idfilter is a percentage from 0 to 100"
         try:
             minid = float(inputs.get("minid", 0.76))
         except (TypeError, ValueError):
@@ -1548,6 +1546,8 @@ class BBToolsBBMapNode(CommandNode):
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
+        if not 0 <= inputs.get("idfilter", 0) <= 100:
+            return "idfilter is a percentage from 0 to 100"
         return True
 
     @classmethod

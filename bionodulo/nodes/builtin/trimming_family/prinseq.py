@@ -264,8 +264,10 @@ class PrinseqNode(CommandNode):
             # A step of 0 never ends, and a window of 0 trims every read away.
             for name in ("trim_qual_window", "trim_qual_step"):
                 value = inputs.get(name)
-                if value not in (None, "") and int(value) < 1:
-                    return f"{name} must be 1 or more"
+                if value in (None, ""):
+                    continue
+                if not isinstance(value, int) or value < 1:
+                    return f"{name} must be a whole number of 1 or more"
         return True
 
     @classmethod
