@@ -7,6 +7,9 @@
   background: rgba(0,0,0,0.4); z-index: var(--z-modal);
   display: flex; align-items: center; justify-content: center;
 }
+/* Before a loading dialog is drawn: takes the clicks, shows nothing. */
+.modal-pending { position: fixed; inset: 0; outline: none; }
+.dialog-loading { display: flex; justify-content: center; }
 .modal-placement-top { align-items: flex-start; padding: 10vh 16px 16px; }
 .modal-placement-side { justify-content: flex-end; align-items: stretch; }
 .modal-placement-side > .modal-content { border-radius: 0; max-height: none !important; height: 100%; max-width: 100vw; }
@@ -22,8 +25,10 @@
    palette a person can apply (Dark 1.3:1, High contrast 1.06:1) and at over
    2.8:1 in every light one, so a dark palette draws the edge in its border
    colour and a light one keeps the shadow alone. dialogEdgeAndFocus.test.ts
-   computes this for every palette. */
+   computes this for every palette. A theme saved as light can have a dark
+   surface too: data-dark-surface (state/palettes.ts) goes by the colour. */
 .dark .modal-content { border: 1px solid var(--border); }
+[data-dark-surface] .modal-content { border: 1px solid var(--border); }
 @keyframes modalIn { from { transform: scale(0.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .modal-header { padding: 16px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .modal-header > span { min-width: 0; overflow-wrap: anywhere; }

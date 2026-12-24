@@ -5,9 +5,12 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import postcss, { type Rule } from 'postcss';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { specificity } from '../../scripts/css-diff.mjs';
-import { BUILT_IN_PALETTES, completePalette, type ThemePalette } from '../state/palettes';
+import {
+  applyPalette, BUILT_IN_PALETTES, clearPaletteOverrides, completePalette, getActivePaletteId, removeCustomPalette,
+  upsertCustomPalette, type ThemePalette,
+} from '../state/palettes';
 import { contrastRatio, parseColor } from '../utils/typeColors';
 
 const STYLES = resolve(__dirname, '../styles');
@@ -105,6 +108,36 @@ describe('the edge of a dialog on the dimmed page', () => {
       expect(ratio, `${set.id}: border ${set.tokens.border} on the dimmed canvas`).toBeGreaterThanOrEqual(1.5);
     }
   });
+
+  // Dark colours saved as a light theme: the class dark is not set for it.
+  const DARK_AS_LIGHT: ThemePalette = {
+    ...MAKER_DARK, id: 'custom-dark-as-light', mode: 'light', light: MAKER_DARK.dark, dark: {},
+  };
+  const startPalette = getActivePaletteId();
+  afterEach(() => {
+    removeCustomPalette(MAKER_DARK.id);
+    removeCustomPalette(DARK_AS_LIGHT.id);
+    applyPalette(startPalette);
+  });
+
+  it('follows the surface colour, whatever mode the palette was saved with', () => {
+    const [rule] = rulesFor(modalsCss, '[data-dark-surface] .modal-content');
+    expect(rule, 'no rule [data-dark-surface] .modal-content in modals.css').toBeDefined();
+    expect(declarations(rule).border).toBe('1px solid var(--border)');
+
+    upsertCustomPalette(MAKER_DARK);
+    upsertCustomPalette(DARK_AS_LIGHT);
+    const root = document.documentElement;
+    for (const { id, mode } of APPLIED) {
+      applyPalette(id);
+      expect(root.hasAttribute('data-dark-surface'), id).toBe(mode === 'dark');
+    }
+    applyPalette(DARK_AS_LIGHT.id);
+    expect(root.hasAttribute('data-dark-surface')).toBe(true);
+    expect(root.classList.contains('dark')).toBe(false);
+    clearPaletteOverrides();
+    expect(root.hasAttribute('data-dark-surface')).toBe(false);
+  });
 });
 
 const BASE_FOCUS = ":where(button, a[href], input, select, textarea, summary, [tabindex='0']):where(:focus-visible)";
@@ -168,6 +201,17 @@ describe('one focus mark for every control', () => {
       });
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('is drawn round a range slider too, clear of its thumb', () => {
+    const offenders: string[] = [];
+    postcss.parse(controlsCss).walkRules(rule => {
+      if (/input\[type="range"\]/.test(rule.selector) && /^(none|0)(\s|$)/.test(declarations(rule).outline ?? '')) offenders.push(rule.selector);
+    });
+    expect(offenders).toEqual([]);
+    const [rule] = rulesFor(controlsCss, 'input[type="range"]:focus-visible');
+    expect(rule, 'no focus rule for the range slider in controls.css').toBeDefined();
+    expect(declarations(rule)).toEqual({ 'outline-offset': '6px' });
   });
 
   it('shows the Run split button\'s ring once: on the wrapper, not on its halves', () => {

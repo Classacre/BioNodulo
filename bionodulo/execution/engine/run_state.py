@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from bionodulo.core.paths import own_run_file
 from bionodulo.execution.engine.artifacts import (
     collect_artifacts,
     output_summary,
@@ -281,6 +282,63 @@ def start_run(
     return state
 
 
+def embed_workflow(state: RunState, artifacts: list[dict[str, Any]]) -> None:
+    """Write the run's workflow into those of *artifacts* that are its own files, unless its options say not to."""
+    if not state.options.get("embed_provenance", True):
+        return
+    try:
+        from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs
+
+        embed_workflow_in_outputs(state.workflow, artifacts, run_dir=state.run_root)
+    except Exception:
+        logger.exception("Failed to embed workflow provenance for run %s", state.run_id)
+
+
+def _files_nobody_read(state: RunState, artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Those of *artifacts* a cancelled run may still write its workflow into.
+
+    Writing changes a picture's bytes, and the cache key of a step that read
+    it is made from those bytes. The run after the cancel, which may be the
+    recovery of a cloud machine that was taken away, must find every finished
+    step in the cache, so a picture one of them has read stays as it is. A
+    subgraph, or a control node with its body, may hold finished steps
+    without being finished itself: as a reader it counts once it has begun.
+    A step a control node runs is judged by that control node, unless it has
+    finished itself: a provider a loop pulled into its body may also have run
+    in the outer graph, before a loop that never began.
+
+    What a control node returns was made by its body, and a subgraph's inner
+    run did its own files, so neither is taken for the maker of a file; nor
+    is a step that hands on a file from outside its own folder.
+    """
+    plan = state.plan
+    control_nodes = set(plan.owner_of.values())
+
+    def runs_others(node_id: str) -> bool:
+        return node_id in control_nodes or plan.nodes.get(node_id, {}).get("type") == "subgraph"
+
+    def status_of(node_id: str) -> str | None:
+        return state.node_results.get(node_id, {}).get("status")
+
+    def has_read(node_id: str) -> bool:
+        finished = ("completed", "cached", "bypassed")
+        if status_of(node_id) in finished:
+            return True
+        while node_id in plan.owner_of:
+            node_id = plan.owner_of[node_id]
+        status = status_of(node_id)
+        return status in finished or (status in ("cancelled", "failed") and runs_others(node_id))
+
+    read = {edge_source(edge) for edge in plan.edges if has_read(edge_target(edge))}
+    return [
+        artifact
+        for artifact in artifacts
+        if artifact["node_id"] not in read
+        and not runs_others(artifact["node_id"])
+        and own_run_file(artifact["path"], state.run_root / artifact["node_id"]) is not None
+    ]
+
+
 async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
     """Give every planned node a final status, write the run's record and return its result."""
     executor, run_id, plan = state.executor, state.run_id, state.plan
@@ -323,6 +381,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
             write_metadata(executor.workspace_dir, run_id, run_metadata, meta_dir=state.run_root)
         except Exception:
             logger.exception("Failed to write metadata for cancelled run %s", run_id)
+        await asyncio.to_thread(lambda: embed_workflow(state, _files_nobody_read(state, artifacts)))
         state.emit(RUN_COMPLETE, {"run_id": run_id, "status": "cancelled"})
         return {**result("cancelled", artifacts), "cancelled_at": state.cancelled_at}
 
@@ -340,13 +399,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
         # Embedding rewrites image outputs and the crate hashes every
         # output file, so both run off the event loop. The crate is still
         # written before "complete" is emitted: clients fetch it right after.
-        if state.options.get("embed_provenance", True):
-            try:
-                from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs
-
-                embed_workflow_in_outputs(state.workflow, artifacts)
-            except Exception:
-                logger.exception("Failed to embed workflow provenance for run %s", run_id)
+        embed_workflow(state, artifacts)
 
         # Record the actual execution result, including failed or cached
         # nodes, after artifact publication. This is an inspectable draft

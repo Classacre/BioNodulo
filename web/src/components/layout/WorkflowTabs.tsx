@@ -305,7 +305,7 @@ function WorkflowTabs({ tabs, active, onChange, onClose, onCloseMany, onAdd, onR
       </button>
 
       {menuTab && (
-        <LazySurface name="workflow-tab-menu" onClose={() => setMenu(null)}>
+        <LazySurface name={t('workflowTabs.tabMenu')} onClose={() => setMenu(null)}>
           <WorkflowTabMenu
             tabs={tabs}
             index={menuIndex}

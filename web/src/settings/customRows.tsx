@@ -17,6 +17,7 @@ import {
   setTelemetryEnabled,
   subscribeTelemetry,
 } from '../state/telemetry';
+import { contrastRatio } from '../utils/typeColors';
 import { Switch } from '../components/ui/Switch';
 import type { CustomRowId, SettingRowDefinition } from './schema';
 import { SettingRowFrame, settingLabelId } from './SettingControl';
@@ -217,6 +218,12 @@ function PaletteMakerRow({ row }: CustomRowProps) {
               />
             </label>
           ))}
+        </div>
+        {/* Always there: a live region is read out when its text changes, not when it appears. */}
+        <div className="palette-maker-status" role="status">
+          {contrastRatio(colors.accent, colors.surface) < 3 && (
+            <p className="palette-maker-warning">{t('settings.appearance.makerAccentFaint')}</p>
+          )}
         </div>
       </div>
     </SettingRowFrame>

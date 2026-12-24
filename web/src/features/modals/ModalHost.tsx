@@ -52,20 +52,22 @@ function Previews() {
   const name = t('errorBoundary.dialogName');
   const closeLightbox = () => setLightboxOpen(false);
   const closeHtmlPreview = () => setHtmlPreview(null);
+  const closeCloudPreview = () => setCloudPreview(null);
+  const loading = (close: () => void) => <DelayedLoadingDialog title={t('common.loading')} onClose={close} />;
   return (
     <>
       {lightboxOpen && lightboxImages.length > 0 && (
-        <LazySurface name={name} onClose={closeLightbox}>
+        <LazySurface name={name} fallback={loading(closeLightbox)} onClose={closeLightbox}>
           <ImageLightbox images={lightboxImages} initialIndex={lightboxIndex} onClose={closeLightbox} />
         </LazySurface>
       )}
       {htmlPreview && (
-        <LazySurface name={name} onClose={closeHtmlPreview}>
+        <LazySurface name={name} fallback={loading(closeHtmlPreview)} onClose={closeHtmlPreview}>
           <HtmlPreviewModal src={htmlPreview.src} filename={htmlPreview.filename} onClose={closeHtmlPreview} />
         </LazySurface>
       )}
       {cloudPreview && (
-        <LazySurface name={name} onClose={() => setCloudPreview(null)}>
+        <LazySurface name={name} fallback={loading(closeCloudPreview)} onClose={closeCloudPreview}>
           <CloudOutputPreviewModal />
         </LazySurface>
       )}

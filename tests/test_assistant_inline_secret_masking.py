@@ -520,6 +520,12 @@ ENTRY_SHAPES = (
     lambda n, secret: f'curl -d "{{\\"password\\": \\"{secret}\\"}}" https://h{n}',
     lambda n, secret: f"Cookie: sid={secret}; host=h{n}host",
     lambda n, secret: f"psql postgresql://ada:p@{secret}@h{n}/reads",
+    lambda n, secret: {"host": f"h{n}", "config": f"user: ada\npass: {secret}"},
+    lambda n, secret: f"host: h{n}\npassword: |\n  {secret}",
+    lambda n, secret: f"export USER=ada\nexport PASS={secret}\nexport HOST=h{n}",
+    lambda n, secret: f"api_key:\n  {secret}\nhost: h{n}",
+    lambda n, secret: {"host": f"h{n}", "body": f'{{"password": "{secret}", "password": ""}}'},
+    lambda n, secret: f"INFO mysql -h h{n} -p{secret} reads",
 )
 # Nothing but the credential tells these entries apart.
 ALIKE_SHAPES = (
@@ -528,6 +534,7 @@ ALIKE_SHAPES = (
     lambda n, secret: {"name": "X-Auth", "value": secret},
     lambda n, secret: f"Authorization: Token {secret}",
     lambda n, secret: {"cmd": f"mysql -p{secret}"},
+    lambda n, secret: f"password: |\n  {secret}",
 )
 QUOTED = "hunter2hunter2"
 
