@@ -79,15 +79,15 @@ class AmpliCanNode(CommandNode):
         "unassigned_reads",
     ]
     OUTPUT_FILES = {
-        "config_summary": "config_summary.csv",
-        "barcode_reads": "barcode_reads_filters.csv",
-        "knit_reports": "reports/index.html",
-        "parameters": "RunParameters.txt",
-        "alignments_rds": "alignments/AlignmentsExperimentSet.rds",
-        "events_filtered_shifted": "alignments/events_filtered_shifted.csv",
-        "events_filtered_shifted_normalized": "alignments/events_filtered_shifted_normalized.csv",
-        "raw_events": "alignments/raw_events.csv",
-        "unassigned_reads": "alignments/unassigned_reads.csv",
+        "config_summary": "output_folder/config_summary.csv",
+        "barcode_reads": "output_folder/barcode_reads_filters.csv",
+        "knit_reports": "output_folder/reports/index.html",
+        "parameters": "output_folder/RunParameters.txt",
+        "alignments_rds": "output_folder/alignments/AlignmentsExperimentSet.rds",
+        "events_filtered_shifted": "output_folder/alignments/events_filtered_shifted.csv",
+        "events_filtered_shifted_normalized": "output_folder/alignments/events_filtered_shifted_normalized.csv",
+        "raw_events": "output_folder/alignments/raw_events.csv",
+        "unassigned_reads": "output_folder/alignments/unassigned_reads.csv",
     }
     ALIGNMENT_FORMATS = ["None", "txt", "fasta"]
 
@@ -215,9 +215,9 @@ class AmpliCanNode(CommandNode):
         outputs = [out / cls.OUTPUT_FILES[output] for output in cls._outputs(inputs) if output in cls.OUTPUT_FILES]
         write_alignment_format = str(inputs.get("write_alignment_format", "txt"))
         if write_alignment_format == "fasta":
-            outputs.append(out / "alignments" / "alignments.fasta")
+            outputs.append(out / "output_folder" / "alignments" / "alignments.fasta")
         elif write_alignment_format == "txt":
-            outputs.append(out / "alignments" / "alignments.txt")
+            outputs.append(out / "output_folder" / "alignments" / "alignments.txt")
         return outputs
 
     @classmethod

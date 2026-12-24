@@ -578,11 +578,11 @@ def test_amplican_renders_pipeline_command_and_outputs(tmp_path: Path) -> None:
         },
         tmp_path,
     ) == [
-        tmp_path / "amplican" / "config_summary.csv",
-        tmp_path / "amplican" / "reports" / "index.html",
-        tmp_path / "amplican" / "alignments" / "AlignmentsExperimentSet.rds",
-        tmp_path / "amplican" / "alignments" / "raw_events.csv",
-        tmp_path / "amplican" / "alignments" / "alignments.txt",
+        tmp_path / "amplican" / "output_folder" / "config_summary.csv",
+        tmp_path / "amplican" / "output_folder" / "reports" / "index.html",
+        tmp_path / "amplican" / "output_folder" / "alignments" / "AlignmentsExperimentSet.rds",
+        tmp_path / "amplican" / "output_folder" / "alignments" / "raw_events.csv",
+        tmp_path / "amplican" / "output_folder" / "alignments" / "alignments.txt",
     ]
 
 
@@ -590,11 +590,11 @@ def test_amplican_reduced_outputs_and_validation(tmp_path: Path) -> None:
     node_class = _node_class("amplican")
 
     assert node_class.PLAN_OUTPUTS({"outputs": ["config_summary"], "write_alignment_format": "fasta"}, tmp_path) == [
-        tmp_path / "amplican" / "config_summary.csv",
-        tmp_path / "amplican" / "alignments" / "alignments.fasta",
+        tmp_path / "amplican" / "output_folder" / "config_summary.csv",
+        tmp_path / "amplican" / "output_folder" / "alignments" / "alignments.fasta",
     ]
     assert node_class.PLAN_OUTPUTS({"outputs": ["config_summary"], "write_alignment_format": "None"}, tmp_path) == [
-        tmp_path / "amplican" / "config_summary.csv",
+        tmp_path / "amplican" / "output_folder" / "config_summary.csv",
     ]
     assert node_class.VALIDATE_INPUTS({"config_file": "", "fastq_files": ["reads.fastq"]}) == (
         "config_file is required"
