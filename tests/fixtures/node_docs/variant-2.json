@@ -1,0 +1,282 @@
+[
+  {
+    "finding": "N0675",
+    "node": "melt_mobile_elements",
+    "why": "a genome run was given -exome false, but MELT's Boolean options take no value",
+    "source": "https://melt.igs.umaryland.edu/ajax/MELT_MANUAL.md",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa",
+      "melt_jar": "MELT.jar",
+      "mei_list": "mei.txt",
+      "genome_annotation": "genes.bed"
+    },
+    "lacks": [
+      "-exome"
+    ]
+  },
+  {
+    "finding": "N0675",
+    "node": "melt_mobile_elements",
+    "why": "exome mode is the flag alone",
+    "source": "https://melt.igs.umaryland.edu/ajax/MELT_MANUAL.md",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa",
+      "melt_jar": "MELT.jar",
+      "mei_list": "mei.txt",
+      "genome_annotation": "genes.bed",
+      "exome": true
+    },
+    "has": [
+      "-exome"
+    ],
+    "lacks": [
+      "-exome\ntrue"
+    ]
+  },
+  {
+    "finding": "N0672",
+    "node": "smoove",
+    "why": "a genotyped run was expected under a name smoove never writes",
+    "source": "https://raw.githubusercontent.com/brentp/smoove/v0.2.8/svtyper/svtyper.go",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa"
+    },
+    "files": [
+      "sample-smoove.genotyped.vcf.gz"
+    ]
+  },
+  {
+    "finding": "N0672",
+    "node": "smoove",
+    "why": "without genotyping smoove writes another name",
+    "source": "https://raw.githubusercontent.com/brentp/smoove/v0.2.8/lumpy/lumpy.go",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa",
+      "sample_name": "NA12878",
+      "genotype": false
+    },
+    "files": [
+      "NA12878-smoove.vcf.gz"
+    ]
+  },
+  {
+    "finding": "N0664",
+    "node": "strelka2",
+    "why": "the germline workflow writes no indels.vcf.gz; SNVs and indels are both in variants.vcf.gz",
+    "source": "https://raw.githubusercontent.com/Illumina/strelka/v2.9.10/src/python/lib/strelkaGermlineWorkflow.py",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa"
+    },
+    "has": [
+      "bcftools view -v snps",
+      "bcftools view -v indels",
+      "results/variants/variants.vcf.gz",
+      "set -euo pipefail"
+    ],
+    "lacks": [
+      "results/variants/indels.vcf.gz"
+    ]
+  },
+  {
+    "finding": "N0665",
+    "node": "strelka2",
+    "why": "somatic mode without a normal BAM passed an empty file name",
+    "source": "https://raw.githubusercontent.com/Illumina/strelka/v2.9.10/src/python/bin/configureStrelkaSomaticWorkflow.py",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa",
+      "mode": "somatic"
+    },
+    "refuses": "normal_bam"
+  },
+  {
+    "finding": "N0670",
+    "node": "survivor_merge",
+    "why": "merge needs eight arguments; with seven it prints its usage and writes nothing",
+    "source": "https://raw.githubusercontent.com/fritzsedlazeck/SURVIVOR/1.0.7/src/SURVIVOR.cpp",
+    "inputs": {
+      "vcf_files": [
+        "{tmp}/manta.vcf.gz",
+        "{tmp}/delly.vcf"
+      ],
+      "min_sv_size": 50,
+      "use_strand": 0
+    },
+    "has": [
+      "sample_files.txt\n1000\n1\n1\n0\n0\n50\n"
+    ]
+  },
+  {
+    "finding": "N0671",
+    "node": "survivor_merge",
+    "why": "SURVIVOR reads each listed file as plain text, so a compressed VCF is listed as an unpacked copy",
+    "source": "https://raw.githubusercontent.com/fritzsedlazeck/SURVIVOR/1.0.7/src/vcfs/Merge_VCF.cpp",
+    "inputs": {
+      "vcf_files": [
+        "{tmp}/manta.vcf.gz",
+        "{tmp}/delly.vcf"
+      ]
+    },
+    "has": [
+      "{tmp}/run/survivor_merge/unpacked/0_manta.vcf\n{tmp}/delly.vcf\n"
+    ],
+    "lacks": [
+      "manta.vcf.gz"
+    ]
+  },
+  {
+    "finding": "N0666",
+    "node": "svim",
+    "why": "SVIM 2.0.0 has no --sequence_alleles and refuses it",
+    "source": "https://raw.githubusercontent.com/eldariont/svim/v2.0.0/src/svim/SVIM_input_parsing.py",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa"
+    },
+    "lacks": [
+      "--sequence_alleles",
+      "--symbolic_alleles"
+    ]
+  },
+  {
+    "finding": "N0666",
+    "node": "svim",
+    "why": "sequence alleles are turned off with --symbolic_alleles",
+    "source": "https://raw.githubusercontent.com/eldariont/svim/v2.0.0/src/svim/SVIM_input_parsing.py",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa",
+      "sequence_alleles": false
+    },
+    "has": [
+      "--symbolic_alleles"
+    ],
+    "lacks": [
+      "--sequence_alleles"
+    ]
+  },
+  {
+    "finding": "N0667",
+    "node": "svim",
+    "why": "SVIM writes its calls to variants.vcf",
+    "source": "https://raw.githubusercontent.com/eldariont/svim/v2.0.0/src/svim/SVIM_COMBINE.py",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa"
+    },
+    "files": [
+      "variants.vcf"
+    ]
+  },
+  {
+    "finding": "N0677",
+    "node": "vcf_comparison",
+    "why": "vcfeval refuses an empty sample name",
+    "source": "https://raw.githubusercontent.com/RealTimeGenomics/rtg-tools/3.12.1/src/com/rtg/vcf/eval/VcfEvalCli.java",
+    "inputs": {
+      "vcf_a": "truth.vcf.gz",
+      "vcf_b": "calls.vcf.gz",
+      "reference": "ref.fa"
+    },
+    "lacks": [
+      "--sample"
+    ]
+  },
+  {
+    "finding": "N0689",
+    "node": "vcf_comparison",
+    "why": "vcfeval needs a tabix index beside each VCF",
+    "source": "https://raw.githubusercontent.com/RealTimeGenomics/rtg-tools/3.12.1/src/com/rtg/launcher/CommonFlags.java",
+    "inputs": {
+      "vcf_a": "truth.vcf.gz",
+      "vcf_b": "calls.vcf.gz",
+      "reference": "ref.fa"
+    },
+    "has": [
+      "rtg index -f vcf"
+    ],
+    "lacks": [
+      "--baseline truth.vcf.gz",
+      "--calls calls.vcf.gz"
+    ]
+  },
+  {
+    "finding": "N0682",
+    "node": "gridss",
+    "why": "one step alone does not write both the VCF and the assembly BAM",
+    "source": "https://raw.githubusercontent.com/PapenfussLab/gridss/v2.13.2/scripts/gridss",
+    "inputs": {
+      "bams": "s.bam",
+      "reference": "ref.fa",
+      "steps": "call"
+    },
+    "refuses": "'call'"
+  },
+  {
+    "finding": "N0682",
+    "node": "gridss",
+    "why": "one step alone does not write both the VCF and the assembly BAM",
+    "source": "https://raw.githubusercontent.com/PapenfussLab/gridss/v2.13.2/scripts/gridss",
+    "inputs": {
+      "bams": "s.bam",
+      "reference": "ref.fa",
+      "steps": "assemble"
+    },
+    "refuses": "'assemble'"
+  },
+  {
+    "finding": "N0682",
+    "node": "gridss",
+    "why": "one step alone does not write both the VCF and the assembly BAM",
+    "source": "https://raw.githubusercontent.com/PapenfussLab/gridss/v2.13.2/scripts/gridss",
+    "inputs": {
+      "bams": "s.bam",
+      "reference": "ref.fa",
+      "steps": "preprocess"
+    },
+    "refuses": "'preprocess'"
+  },
+  {
+    "finding": "N0682",
+    "node": "gridss",
+    "why": "one step alone does not write both the VCF and the assembly BAM",
+    "source": "https://raw.githubusercontent.com/PapenfussLab/gridss/v2.13.2/scripts/gridss",
+    "inputs": {
+      "bams": "s.bam",
+      "reference": "ref.fa",
+      "steps": "setupreference"
+    },
+    "refuses": "'setupreference'"
+  },
+  {
+    "finding": "N0683",
+    "node": "sniffles2",
+    "why": "the default fixed the support at 10 instead of Sniffles' choice from coverage",
+    "source": "https://raw.githubusercontent.com/fritzsedlazeck/Sniffles/v2.5.3/src/sniffles/config.py",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa"
+    },
+    "lacks": [
+      "--minsupport"
+    ]
+  },
+  {
+    "finding": "N0684",
+    "node": "sniffles2_call",
+    "why": "the default fixed the support at 10 instead of Sniffles' choice from coverage",
+    "source": "https://raw.githubusercontent.com/fritzsedlazeck/Sniffles/v2.5.3/src/sniffles/config.py",
+    "inputs": {
+      "bam": "s.bam",
+      "reference": "ref.fa"
+    },
+    "lacks": [
+      "--minsupport"
+    ]
+  }
+]
