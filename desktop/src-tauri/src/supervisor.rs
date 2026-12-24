@@ -11,7 +11,7 @@ use tokio::process::{Child, Command};
 
 use crate::backend_log::BackendLog;
 use crate::discovery::{self, Discovery};
-use crate::failure::{ShellError, COMPONENTS_NOT_UPDATED, LOCAL_EXECUTION_NOT_READY, STOPPED_AFTER_START};
+use crate::failure::{local_execution_failure, ShellError, COMPONENTS_NOT_UPDATED, STOPPED_AFTER_START};
 use crate::provision::{self, BeforeStart, NativeVenv, Runtime};
 use crate::{paths, port, settings, wsl};
 
@@ -559,7 +559,7 @@ impl Supervisor {
         let envs = launch.env(py_path, venv_dir, pycache, cloudflared);
 
         let mut cmd = if via_wsl {
-            let mut c = Command::new("wsl.exe");
+            let mut c = wsl::runtime::wsl_command();
             c.args(wsl::backend_argv(&workdir, &wsl::linux_python(), &script, &app_args, &envs));
             c
         } else {
@@ -646,9 +646,9 @@ impl Supervisor {
         let backend = paths::backend_path(app);
         let bundled = provision::deps_stamp(&backend)?;
         let (runtime, installed) = if via_wsl {
-            let readiness = crate::local_execution_readiness(app).await;
+            let readiness = crate::local_execution_readiness(app, true).await;
             if readiness.state != wsl::WslReadiness::Ready {
-                return Err(format!("{LOCAL_EXECUTION_NOT_READY}: {}", readiness.state.message()));
+                return Err(local_execution_failure(&readiness.state));
             }
             // Versions that kept the archive the distribution was imported
             // from left it next to the disk image.

@@ -177,11 +177,22 @@ fn repair_failure_text(target: RepairTarget, error: &str) -> String {
 /// Reinstall the engine into the distribution's venv, the same install that
 /// local-execution setup runs.
 async fn repair_distribution(app: &AppHandle) -> Result<(), String> {
-    let readiness = crate::local_execution_readiness(app).await.state;
-    if readiness != crate::wsl::WslReadiness::Ready {
-        return Err(readiness.message());
-    }
+    let readiness = crate::local_execution_readiness(app, true).await.state;
+    repairable(&readiness)?;
     install_engine(app).await
+}
+
+/// Whether the engine can be installed into the distribution again, or what
+/// stands in the way. A WSL that did not answer says nothing about the
+/// environment, so the error page has to recognise it behind
+/// [`repair_failure_text`].
+fn repairable(readiness: &crate::wsl::WslReadiness) -> Result<(), String> {
+    use crate::wsl::WslReadiness::{NotAnswering, Ready};
+    match readiness {
+        Ready => Ok(()),
+        NotAnswering => Err(failure::local_execution_failure(readiness)),
+        _ => Err(readiness.message()),
+    }
 }
 
 /// Install the engine into the distribution and record which dependency set
@@ -365,6 +376,12 @@ pub fn show_logs(app: AppHandle) -> String {
 /// Only Windows needs the WSL2 path: bioconda publishes no win-64 packages, so
 /// nothing can be installed natively there. Every other platform already is
 /// the target platform and is always ready.
+///
+/// While local execution is off, only the list of distributions is read, which
+/// leaves WSL as it is: this is asked when a settings page opens and before a
+/// run, and a look inside the distribution would start its virtual machine.
+/// `ready` then means that the distribution is registered as WSL 2; turning
+/// local execution on installs what is missing in it.
 #[tauri::command]
 pub async fn get_local_execution_status(app: AppHandle) -> Value {
     let enabled = matches!(settings::get(&app, "localExecution"), Value::Bool(true));
@@ -381,7 +398,7 @@ pub async fn get_local_execution_status(app: AppHandle) -> Value {
         });
     }
 
-    let readiness = crate::local_execution_readiness(&app).await.state;
+    let readiness = crate::local_execution_readiness(&app, enabled).await.state;
     serde_json::json!({
         "supported": true,
         "requiresWsl": true,
@@ -409,7 +426,7 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
     // The pages that call this are shown with the backend stopped already.
     app.state::<Supervisor>().stop().await?;
 
-    let readiness = crate::local_execution_readiness(&app).await.state;
+    let readiness = crate::local_execution_readiness(&app, true).await.state;
     if needs_provisioning(&readiness)? {
         let data = paths::data_root(&app);
         crate::wsl::runtime::provision(&data, &mut |event| provision::report_wsl(&app, event)).await?;
@@ -428,14 +445,14 @@ pub async fn setup_local_execution(app: AppHandle) -> Result<(), String> {
 /// itself never imports over one that is registered.
 pub fn needs_provisioning(readiness: &crate::wsl::WslReadiness) -> Result<bool, String> {
     use crate::wsl::WslReadiness::{
-        DistroMissing, EngineMissing, NotInstalled, Ready, RebootRequired, Version1Only,
+        DistroMissing, EngineMissing, NotAnswering, NotInstalled, Ready, RebootRequired, Version1Only,
     };
     match readiness {
         Ready => Ok(false),
         DistroMissing | EngineMissing => Ok(true),
-        // Nothing the app can do without the user: enabling WSL, restarting
-        // Windows, or converting the distribution.
-        NotInstalled | RebootRequired | Version1Only => Err(readiness.message()),
+        // Nothing the app can do without the user: enabling WSL, waiting for
+        // it, restarting Windows, or converting the distribution.
+        NotInstalled | NotAnswering | RebootRequired | Version1Only => Err(readiness.message()),
     }
 }
 
@@ -938,11 +955,31 @@ mod tests {
 
     #[test]
     fn setup_stops_with_the_reason_when_only_the_user_can_go_on() {
-        for readiness in
-            [WslReadiness::NotInstalled, WslReadiness::RebootRequired, WslReadiness::Version1Only]
-        {
+        for readiness in [
+            WslReadiness::NotInstalled,
+            WslReadiness::NotAnswering,
+            WslReadiness::RebootRequired,
+            WslReadiness::Version1Only,
+        ] {
             assert_eq!(needs_provisioning(&readiness), Err(readiness.message()), "{readiness:?}");
         }
+    }
+
+    #[test]
+    fn a_repair_that_meets_a_silent_wsl_ends_on_the_page_for_it() {
+        let failed = |state: WslReadiness| {
+            let error = repairable(&state).unwrap_err();
+            failure::classify_failure(&repair_failure_text(RepairTarget::Distribution, &error), &[])
+        };
+        let silent = failed(WslReadiness::NotAnswering);
+        assert_eq!(silent.kind, failure::FailureKind::WslNotAnswering);
+        assert_eq!(silent.detail, WslReadiness::NotAnswering.message());
+
+        assert_eq!(
+            failed(WslReadiness::DistroMissing).headline,
+            "The Linux environment could not be rebuilt"
+        );
+        assert_eq!(repairable(&WslReadiness::Ready), Ok(()));
     }
 
     #[test]

@@ -194,3 +194,12 @@ test("the log toggle opens and closes the log", async () => {
   assert.ok(!page.$("log-body").classList.contains("open"));
   assert.equal(page.$("log-toggle").getAttribute("aria-expanded"), "false");
 });
+
+test("the first row names neither of the two runtimes it can be about", () => {
+  const page = loadPage("loading", {
+    commands: { get_startup_state: () => state(1, "check_env"), get_python_logs: () => ({ seq: 0, lines: [] }) },
+  });
+  const label = page.$("s-check_env").querySelector(".step-label").textContent;
+  assert.match(label, /environment/);
+  assert.doesNotMatch(label, /python|linux|wsl|windows/i);
+});

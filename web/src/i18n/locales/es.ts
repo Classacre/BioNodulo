@@ -1444,6 +1444,7 @@ const es = {
       on: 'Activada',
       off: 'Desactivada',
       wslMissing: 'Hace falta WSL2',
+      notAnswering: 'WSL no responde',
       rebootRequired: 'Reinicia Windows',
       distroMissing: 'Sin configurar',
       wslV1: 'Solo WSL 1',

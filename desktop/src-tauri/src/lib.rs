@@ -377,10 +377,16 @@ const WSL_HAS_ANSWERED: &str = "wslHasAnswered";
 /// Remembers the first time WSL answers. The installer's "restart pending"
 /// flag stays in the registry until the app is uninstalled, so only an
 /// installation where WSL never worked may read a failure as a pending
-/// restart.
-pub async fn local_execution_readiness(app: &tauri::AppHandle) -> wsl::runtime::Readiness {
+/// restart. Local execution is recorded as on only after a setup that finished,
+/// so WSL also worked where it is on: an installation from before the answer
+/// was remembered is one of those.
+///
+/// `look_inside` also looks for the engine, which starts the WSL virtual
+/// machine; see [`wsl::runtime::readiness`].
+pub async fn local_execution_readiness(app: &tauri::AppHandle, look_inside: bool) -> wsl::runtime::Readiness {
     let answered_before = matches!(settings::get(app, WSL_HAS_ANSWERED), serde_json::Value::Bool(true));
-    let readiness = wsl::runtime::readiness(answered_before).await;
+    let worked_before = answered_before || wsl_mode_enabled(app);
+    let readiness = wsl::runtime::readiness(worked_before, look_inside).await;
     if readiness.wsl_answers && !answered_before {
         settings::set_internal(app, WSL_HAS_ANSWERED, serde_json::Value::Bool(true));
     }

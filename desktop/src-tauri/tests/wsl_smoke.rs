@@ -76,9 +76,12 @@ async fn set_up() -> Vec<SetupPhase> {
 }
 
 async fn assert_wsl_is_usable() {
-    let state = wsl::runtime::readiness(false).await.state;
+    let state = wsl::runtime::readiness(false, true).await.state;
     assert!(
-        !matches!(state, WslReadiness::NotInstalled | WslReadiness::RebootRequired),
+        !matches!(
+            state,
+            WslReadiness::NotInstalled | WslReadiness::NotAnswering | WslReadiness::RebootRequired
+        ),
         "WSL2 is not usable on this machine: {}",
         state.message()
     );
@@ -218,7 +221,7 @@ async fn setting_up_again_keeps_the_distribution_and_fails_nothing() {
     assert_eq!(kept, "kept", "the workspace did not survive a second setup");
     assert!(!wsl::import_archive(&scratch()).exists(), "the archive was kept next to the disk image");
 
-    let readiness = wsl::runtime::readiness(true).await;
+    let readiness = wsl::runtime::readiness(true, true).await;
     assert_eq!(readiness.state, WslReadiness::Ready);
     assert_eq!(readiness.stamp.as_deref(), Some(STAMP));
 }
@@ -231,14 +234,14 @@ async fn a_removed_venv_is_reported_and_setup_brings_it_back() {
 
     let (removed, _) = in_distribution(&format!("rm -rf {}", wsl::venv_path())).await;
     assert!(removed, "could not remove the venv");
-    let readiness = wsl::runtime::readiness(true).await;
+    let readiness = wsl::runtime::readiness(true, true).await;
     assert_eq!(readiness.state, WslReadiness::EngineMissing);
     assert_eq!(readiness.stamp, None);
 
     let phases = set_up().await;
     assert!(phases.contains(&SetupPhase::System), "the venv was not created again: {phases:?}");
     assert!(!phases.contains(&SetupPhase::Import), "{phases:?}");
-    assert_eq!(wsl::runtime::readiness(true).await.state, WslReadiness::Ready);
+    assert_eq!(wsl::runtime::readiness(true, true).await.state, WslReadiness::Ready);
 }
 
 #[tokio::test]

@@ -46,6 +46,8 @@ pub enum WslReadiness {
     Ready,
     /// WSL itself is missing; enabling it requires an elevated command.
     NotInstalled,
+    /// WSL has worked here, or works, but did not answer this time.
+    NotAnswering,
     /// The installer enabled WSL, but Windows has not restarted yet.
     RebootRequired,
     /// WSL exists but our distribution has not been imported yet.
@@ -68,6 +70,14 @@ impl WslReadiness {
                  administrator rights: open PowerShell as administrator, run \
                  `wsl --install --no-distribution`, then restart Windows. Running on the \
                  cloud needs no setup at all."
+                .into(),
+            // One line: the error page quotes the first one. What helps nearly
+            // always comes first, the command for administrators last.
+            Self::NotAnswering => "WSL2, which runs workflows on this PC, did not answer. That \
+                 happens when the PC has just started or woken up, or while Windows updates WSL: \
+                 wait a moment and try again. If it stays like this, restart Windows. Only if WSL \
+                 was removed from this PC, enable it again: open PowerShell as administrator, run \
+                 `wsl --install --no-distribution`, then restart Windows."
                 .into(),
             Self::RebootRequired => "BioNodulo enabled WSL2 during installation, but \
                  Windows needs to restart before workflows can run on this PC. Until then \
@@ -95,6 +105,7 @@ impl WslReadiness {
         match self {
             Self::Ready => "ready",
             Self::NotInstalled => "wsl-missing",
+            Self::NotAnswering => "wsl-not-answering",
             Self::RebootRequired => "reboot-required",
             Self::DistroMissing => "distro-missing",
             Self::Version1Only => "wsl-v1",
@@ -106,11 +117,12 @@ impl WslReadiness {
     pub fn user_fixable(&self) -> bool {
         // A pending restart is the user's to perform, but not from inside this
         // wizard, so it is grouped with the states we cannot resolve here.
+        // Setup needs a WSL that answers, so it cannot help one that does not.
         matches!(self, Self::DistroMissing | Self::Version1Only | Self::EngineMissing)
     }
 
-    /// Whether our distribution is registered, so that removing it is on
-    /// offer.
+    /// Whether our distribution is known to be registered, so that removing it
+    /// is on offer.
     pub fn registered(&self) -> bool {
         matches!(self, Self::Ready | Self::Version1Only | Self::EngineMissing)
     }
@@ -121,6 +133,8 @@ impl WslReadiness {
 pub struct Probe {
     /// `wsl --status` succeeded.
     pub wsl_answers: bool,
+    /// `wsl --list --verbose` said which distributions there are.
+    pub list_answers: bool,
     /// The installer recorded that Windows has to restart for WSL.
     pub restart_flagged: bool,
     /// `wsl --status` has succeeded on this installation before.
@@ -128,7 +142,7 @@ pub struct Probe {
     /// The WSL version our distribution is registered with, when it is.
     pub version: Option<u8>,
     /// Whether the distribution's venv interpreter is there; `None` when the
-    /// distribution could not be asked.
+    /// distribution was not or could not be asked.
     pub engine_present: Option<bool>,
 }
 
@@ -136,15 +150,20 @@ pub struct Probe {
 pub fn readiness_of(probe: &Probe) -> WslReadiness {
     if !probe.wsl_answers {
         // The installer's flag is deleted only by the uninstaller. Once WSL
-        // has answered, a later failure has another cause, and a restart is
-        // no longer the advice to give.
-        return if probe.restart_flagged && !probe.worked_before {
+        // has answered, a later failure has another cause: neither a restart
+        // nor installing WSL is the advice to give. Where it never answered, a
+        // timeout counts as not installed, because the stub some versions of
+        // Windows ship as wsl.exe waits for a key press.
+        return if probe.worked_before {
+            WslReadiness::NotAnswering
+        } else if probe.restart_flagged {
             WslReadiness::RebootRequired
         } else {
             WslReadiness::NotInstalled
         };
     }
     match probe.version {
+        None if !probe.list_answers => WslReadiness::NotAnswering,
         None => WslReadiness::DistroMissing,
         Some(1) => WslReadiness::Version1Only,
         // A distribution that could not be asked is not called incomplete:
@@ -460,9 +479,24 @@ pub fn registered_version(listing: &str) -> Option<u8> {
     })
 }
 
+/// The error code of the WSL service in what wsl.exe printed, such as
+/// `Wsl/Service/E_UNEXPECTED`: WSL is there but does not work right now. A code
+/// that only says there is no such distribution is an answer and not one of
+/// these.
+pub fn service_error(output: &str) -> Option<&str> {
+    output.split_whitespace().map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric())).find(
+        |word| {
+            crate::failure::is_wsl_error_code(word)
+                && word.starts_with("Wsl/Service/")
+                && !word.ends_with("DISTRO_NOT_FOUND")
+        },
+    )
+}
+
 /// Decode what a wsl.exe invocation printed.
 ///
-/// wsl.exe writes its own messages (listings, errors) as UTF-16LE, while a
+/// An older wsl.exe that does not know `WSL_UTF8` (see `wsl_command`) writes
+/// its own messages (listings, errors) as UTF-16LE, while a
 /// program it runs inside the distribution writes UTF-8 through the same
 /// pipe. Text in UTF-16 has a NUL in every ASCII character, line ends
 /// included, and UTF-8 text from a Linux tool has none, so that tells them
@@ -610,11 +644,32 @@ pub fn write_stamp_script(stamp: &str) -> Result<String, String> {
 /// on.
 pub const VERIFY_IMPORTS: &str = "import bionodulo, uvicorn, fastapi";
 
-/// One line of a tool's output, as shown and kept: wsl.exe writes its own
-/// messages as UTF-16, whose NUL halves are dropped, and a line end or a
-/// byte-order mark is not part of the line. `None` for a line left empty.
+/// One line of a tool's output, as shown and kept, without its line end or a
+/// byte-order mark. `None` for a line left empty.
+///
+/// An older wsl.exe that does not know `WSL_UTF8` writes its own messages as
+/// UTF-16, and the reader cuts the stream behind every byte 0x0A: a line then
+/// ends in the first half of its line feed, and the next one starts with the
+/// second half, a NUL. (A UTF-16 character whose low byte is 0x0A is cut in two
+/// the same way, and stays garbled.)
 pub fn clean_line(bytes: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(bytes);
+    // Only the line feed goes here: the carriage return before it holds the
+    // one NUL of a line of Chinese or Russian text.
+    let mut line = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    if let [0, rest @ ..] = line {
+        // In a first line the NUL can be half of a letter such as U+0100: then
+        // the length is even, and the carriage return holds another one.
+        if line.len() % 2 != 0 || !rest.contains(&0) {
+            line = rest;
+        }
+    }
+    let text = if line.len() % 2 == 0 && line.contains(&0) {
+        let units: Vec<u16> =
+            line.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(line).into_owned()
+    };
     let line = text.replace(['\u{0}', '\u{feff}'], "");
     let line = line.trim_end();
     (!line.trim_start().is_empty()).then(|| line.to_string())
@@ -696,6 +751,7 @@ pub fn remove_import_archive(app_data: &Path) {
 pub mod runtime {
     use super::*;
     use std::collections::VecDeque;
+    use std::future::Future;
     use std::process::Stdio;
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
@@ -735,17 +791,23 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
     /// Lines of a failed step that are quoted back.
     const FAILURE_TAIL_LINES: usize = 12;
 
-    fn wsl_command() -> Command {
-        // Mutated only on Windows, where creation_flags suppresses the console
-        // window that would otherwise flash on every probe.
-        #[allow(unused_mut)]
+    /// wsl.exe without a console window, which would otherwise flash on every
+    /// probe, and writing its own messages as UTF-8 instead of UTF-16. The
+    /// variable does not reach the programs inside the distribution: WSL passes
+    /// on only what WSLENV names.
+    pub(crate) fn wsl_command() -> Command {
         let mut cmd = Command::new("wsl.exe");
+        cmd.env("WSL_UTF8", "1");
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         cmd
     }
 
-    async fn run(args: &[String], timeout: Duration) -> Result<(bool, String), String> {
+    /// Whether wsl.exe succeeded and what it printed, or why there is no
+    /// answer: it could not be started, or did not end in time.
+    type Answer = Result<(bool, String), String>;
+
+    async fn run(args: &[String], timeout: Duration) -> Answer {
         let mut cmd = wsl_command();
         cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
         let child = cmd.spawn().map_err(|e| format!("wsl.exe not available: {e}"))?;
@@ -756,6 +818,12 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         let mut text = decode_wsl_output(&out.stdout);
         text.push_str(&decode_wsl_output(&out.stderr));
         Ok((out.status.success(), text))
+    }
+
+    /// [`run`] in the form the checks below ask through, so that a test can
+    /// answer for wsl.exe and see what was asked.
+    async fn ask_wsl(args: Vec<String>, timeout: Duration) -> Answer {
+        run(&args, timeout).await
     }
 
     fn sh(script: String) -> Vec<String> {
@@ -873,39 +941,101 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
 
     /// Determine what, if anything, blocks local execution. `worked_before`
     /// says whether WSL has answered on this installation before.
-    pub async fn readiness(worked_before: bool) -> Readiness {
+    ///
+    /// Only with `look_inside` is a command run in the distribution, which
+    /// starts the WSL virtual machine. Without it `Ready` means that the
+    /// distribution is registered as WSL 2, and nothing is known about the
+    /// engine in it.
+    pub async fn readiness(worked_before: bool, look_inside: bool) -> Readiness {
+        readiness_through(&ask_wsl, reboot_pending(), worked_before, look_inside).await
+    }
+
+    /// [`readiness`], asking wsl.exe through `ask` and the registry through
+    /// `restart_flagged`.
+    async fn readiness_through<Ask, Reply>(
+        ask: &Ask,
+        restart_flagged: impl Future<Output = bool>,
+        worked_before: bool,
+        look_inside: bool,
+    ) -> Readiness
+    where
+        Ask: Fn(Vec<String>, Duration) -> Reply,
+        Reply: Future<Output = Answer>,
+    {
         // `--status` fails outright when the optional component is absent,
         // which is the only case needing administrator rights.
-        let wsl_answers = matches!(run(&["--status".to_string()], PROBE_TIMEOUT).await, Ok((true, _)));
-        let mut probe =
-            Probe { wsl_answers, restart_flagged: false, worked_before, version: None, engine_present: None };
+        let wsl_answers = matches!(ask(vec!["--status".to_string()], PROBE_TIMEOUT).await, Ok((true, _)));
+        let mut probe = Probe {
+            wsl_answers,
+            list_answers: false,
+            restart_flagged: false,
+            worked_before,
+            version: None,
+            engine_present: None,
+        };
         let mut stamp = None;
         if wsl_answers {
-            probe.version = registered_version_now().await;
-            if probe.version.is_some_and(|version| version != 1) {
-                (probe.engine_present, stamp) = engine_probe().await;
+            match registered_version_now(ask).await {
+                Ok(version) => {
+                    probe.list_answers = true;
+                    probe.version = version;
+                }
+                Err(error) => log::warn!("[wsl] {error}"),
+            }
+            if look_inside && probe.version.is_some_and(|version| version != 1) {
+                (probe.engine_present, stamp) = engine_probe(ask).await;
             }
         } else if !worked_before {
-            probe.restart_flagged = reboot_pending().await;
+            probe.restart_flagged = restart_flagged.await;
         }
         Readiness { state: readiness_of(&probe), wsl_answers, engine_present: probe.engine_present, stamp }
     }
 
-    async fn registered_version_now() -> Option<u8> {
-        match run(&["--list".into(), "--verbose".into()], PROBE_TIMEOUT).await {
-            Ok((true, listed)) => registered_version(&listed),
-            _ => None,
+    /// The WSL version our distribution is registered with; `None` when it is
+    /// not registered. An error means that nobody knows: wsl.exe did not
+    /// answer, or the WSL service behind it does not work.
+    async fn registered_version_now<Ask, Reply>(ask: &Ask) -> Result<Option<u8>, String>
+    where
+        Ask: Fn(Vec<String>, Duration) -> Reply,
+        Reply: Future<Output = Answer>,
+    {
+        let unknown = |reason: &str| format!("WSL did not list the Linux environments on this PC: {reason}");
+        let (ok, listed) = ask(vec!["--list".into(), "--verbose".into()], PROBE_TIMEOUT)
+            .await
+            .map_err(|error| unknown(&error))?;
+        // wsl.exe also ends with a failure code when no distribution is
+        // installed at all, which is an answer.
+        if let Some(code) = service_error(&listed).filter(|_| !ok) {
+            return Err(unknown(code));
         }
+        Ok(registered_version(&listed))
     }
 
-    async fn engine_probe() -> (Option<bool>, Option<String>) {
-        match run(&sh(engine_probe_script()), BOOT_TIMEOUT).await {
+    async fn engine_probe<Ask, Reply>(ask: &Ask) -> (Option<bool>, Option<String>)
+    where
+        Ask: Fn(Vec<String>, Duration) -> Reply,
+        Reply: Future<Output = Answer>,
+    {
+        match ask(sh(engine_probe_script()), BOOT_TIMEOUT).await {
             Ok((_, output)) => parse_engine_probe(&output),
             Err(error) => {
                 log::warn!("[wsl] the distribution could not be asked about its engine: {error}");
                 (None, None)
             }
         }
+    }
+
+    /// What setup still has to do. An error when WSL did not say which
+    /// distributions there are: importing over one that is there is refused by
+    /// wsl.exe, and only after a download of several hundred megabytes.
+    async fn plan_through<Ask, Reply>(ask: &Ask) -> Result<ProvisionPlan, String>
+    where
+        Ask: Fn(Vec<String>, Duration) -> Reply,
+        Reply: Future<Output = Answer>,
+    {
+        let registered = registered_version_now(ask).await?.is_some();
+        let engine_present = registered && engine_probe(ask).await.0 == Some(true);
+        Ok(provision_plan(registered, engine_present))
     }
 
     /// Import the private distribution and install its system Python, doing
@@ -922,9 +1052,7 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let archive = import_archive(app_data);
 
-        let registered = registered_version_now().await.is_some();
-        let engine_present = registered && engine_probe().await.0 == Some(true);
-        let plan = provision_plan(registered, engine_present);
+        let plan = plan_through(&ask_wsl).await?;
 
         if plan.import {
             if let Some(problem) = disk_space_problem(crate::paths::free_disk_space(&dir), &dir) {
@@ -1226,6 +1354,179 @@ ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz";
             }
             assert_eq!(seen, ["Collecting fastapi", "The operation timed out.", "no line end at the end"]);
         }
+
+        #[tokio::test]
+        async fn utf16_lines_keep_their_letters_wherever_they_stand() {
+            const LINES: [&str; 4] = [
+                "Die angeforderte Änderung wird ausgeführt…",
+                "No se encontró ninguna distribución con el nombre proporcionado.",
+                "操作超时",
+                "Fertig für heute",
+            ];
+            let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
+            let mut bytes: Vec<u8> =
+                LINES.iter().flat_map(|line| utf16_bytes(&format!("{line}\r\n"))).collect();
+            // A tool inside the distribution writes UTF-8 down the same pipe,
+            // in a line of odd length and in one of even length.
+            bytes.extend_from_slice("één\nzwei\n".as_bytes());
+            forward_lines(&bytes[..], sender).await;
+            let mut seen = Vec::new();
+            while let Some(line) = lines.recv().await {
+                seen.push(line);
+            }
+            assert_eq!(seen[..4], LINES);
+            assert_eq!(seen[4..], ["één", "zwei"]);
+        }
+
+        fn utf16_bytes(text: &str) -> Vec<u8> {
+            text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+        }
+
+        #[test]
+        fn wsl_exe_is_asked_to_write_utf8() {
+            let cmd = wsl_command();
+            let envs: Vec<_> = cmd.as_std().get_envs().collect();
+            assert_eq!(cmd.as_std().get_program(), "wsl.exe");
+            assert_eq!(envs, [("WSL_UTF8".as_ref(), Some("1".as_ref()))]);
+        }
+
+        const LISTED: &str = "  NAME         STATE      VERSION\r\n* BioNodulo    Stopped    2\r\n";
+
+        /// Answers for wsl.exe, and remembers what it was asked.
+        struct StandIn {
+            status: Answer,
+            list: Answer,
+            asked: std::sync::Mutex<Vec<String>>,
+        }
+
+        impl StandIn {
+            fn new(status: Answer, list: Answer) -> Self {
+                StandIn { status, list, asked: Default::default() }
+            }
+
+            fn answer(&self, args: Vec<String>) -> std::future::Ready<Answer> {
+                let asked = args.join(" ");
+                let answer = match asked.as_str() {
+                    "--status" => self.status.clone(),
+                    "--list --verbose" => self.list.clone(),
+                    _ if asked.contains("--exec") => Ok((true, format!("{ENGINE_PRESENT}\n"))),
+                    _ => panic!("nothing should ask wsl.exe for {asked}"),
+                };
+                self.asked.lock().unwrap().push(asked);
+                std::future::ready(answer)
+            }
+
+            fn asked(&self) -> Vec<String> {
+                self.asked.lock().unwrap().clone()
+            }
+
+            async fn readiness(&self, restart_flagged: bool, worked_before: bool, inside: bool) -> Readiness {
+                let ask = |args, _| self.answer(args);
+                readiness_through(&ask, std::future::ready(restart_flagged), worked_before, inside).await
+            }
+
+            async fn plan(&self) -> Result<ProvisionPlan, String> {
+                plan_through(&|args, _| self.answer(args)).await
+            }
+        }
+
+        fn answered(text: &str) -> Answer {
+            Ok((true, text.to_string()))
+        }
+
+        fn failed(text: &str) -> Answer {
+            Ok((false, text.to_string()))
+        }
+
+        fn timed_out() -> Answer {
+            Err("wsl.exe timed out after 20s".into())
+        }
+
+        #[tokio::test]
+        async fn a_wsl_that_worked_before_and_is_silent_now_is_not_called_missing() {
+            for status in [timed_out(), failed("Error code: Wsl/Service/E_UNEXPECTED"), failed("")] {
+                for flagged in [false, true] {
+                    let readiness =
+                        StandIn::new(status.clone(), timed_out()).readiness(flagged, true, true).await;
+                    assert_eq!(readiness.state, WslReadiness::NotAnswering, "{status:?}");
+                    assert!(!readiness.wsl_answers);
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn a_wsl_that_never_answered_still_gets_the_advice_to_install_or_restart() {
+            for status in [timed_out(), failed("")] {
+                let wsl = StandIn::new(status, timed_out());
+                assert_eq!(wsl.readiness(false, false, true).await.state, WslReadiness::NotInstalled);
+                assert_eq!(wsl.readiness(true, false, true).await.state, WslReadiness::RebootRequired);
+            }
+        }
+
+        #[tokio::test]
+        async fn a_list_that_does_not_come_does_not_say_that_nothing_is_set_up() {
+            for list in [
+                timed_out(),
+                failed("Catastrophic failure\r\nError code: Wsl/Service/E_UNEXPECTED\r\n"),
+                failed("错误代码：Wsl/Service/0x8000ffff。"),
+            ] {
+                for worked_before in [true, false] {
+                    let wsl = StandIn::new(answered(""), list.clone());
+                    let readiness = wsl.readiness(false, worked_before, true).await;
+                    assert_eq!(readiness.state, WslReadiness::NotAnswering, "{list:?}");
+                    assert!(readiness.wsl_answers);
+                    assert_eq!(wsl.asked(), ["--status", "--list --verbose"]);
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn a_pc_without_any_distribution_is_one_where_nothing_is_set_up() {
+            // wsl.exe ends with a failure code then.
+            for list in [
+                failed("Windows Subsystem for Linux has no installed distributions.\r\n"),
+                failed("Error code: Wsl/WSL_E_DEFAULT_DISTRO_NOT_FOUND\r\n"),
+                failed("Error code: Wsl/Service/WSL_E_DEFAULT_DISTRO_NOT_FOUND\r\n"),
+                answered("  NAME      STATE      VERSION\r\n* Ubuntu    Stopped    2\r\n"),
+            ] {
+                let wsl = StandIn::new(answered(""), list.clone());
+                assert_eq!(
+                    wsl.readiness(false, true, true).await.state,
+                    WslReadiness::DistroMissing,
+                    "{list:?}"
+                );
+                assert_eq!(wsl.plan().await, Ok(provision_plan(false, false)), "{list:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn setup_plans_nothing_while_the_list_does_not_come() {
+            for list in [timed_out(), failed("Error code: Wsl/Service/E_UNEXPECTED")] {
+                let wsl = StandIn::new(answered(""), list);
+                let error = wsl.plan().await.unwrap_err();
+                assert!(error.starts_with("WSL did not list the Linux environments"), "{error}");
+                assert_eq!(wsl.asked(), ["--list --verbose"]);
+            }
+            let there = StandIn::new(answered(""), answered(LISTED));
+            assert_eq!(there.plan().await, Ok(provision_plan(true, true)));
+        }
+
+        #[tokio::test]
+        async fn only_a_look_inside_runs_a_command_in_the_distribution() {
+            let wsl = StandIn::new(answered(""), answered(LISTED));
+            let from_the_list = wsl.readiness(false, true, false).await;
+            assert_eq!(from_the_list.state, WslReadiness::Ready);
+            assert_eq!(from_the_list.engine_present, None);
+            assert_eq!(wsl.asked(), ["--status", "--list --verbose"]);
+
+            let wsl = StandIn::new(answered(""), answered(LISTED));
+            let looked_inside = wsl.readiness(false, true, true).await;
+            assert_eq!(looked_inside.state, WslReadiness::Ready);
+            assert_eq!(looked_inside.engine_present, Some(true));
+            let asked = wsl.asked();
+            assert_eq!(asked[..2], ["--status", "--list --verbose"]);
+            assert!(asked.len() == 3 && asked[2].contains("--exec"), "{asked:?}");
+        }
     }
 }
 
@@ -1500,10 +1801,22 @@ mod tests {
         for empty in [&b""[..], b"\n", b"\r\n", b"\0\n\0", b"   \n"] {
             assert_eq!(clean_line(empty), None, "{empty:?}");
         }
+        // The first half of a letter is no leftover of a line end.
+        assert_eq!(clean_line(&utf16("Āķis\r\n")).as_deref(), Some("Āķis"));
+        // What the cut left in front of a tool's own line, of either length.
+        assert_eq!(clean_line(b"\0abc\n").as_deref(), Some("abc"));
+        assert_eq!(clean_line(b"\0abcd\n").as_deref(), Some("abcd"));
     }
 
     fn probe(wsl_answers: bool, version: Option<u8>, engine_present: Option<bool>) -> Probe {
-        Probe { wsl_answers, restart_flagged: false, worked_before: false, version, engine_present }
+        Probe {
+            wsl_answers,
+            list_answers: wsl_answers,
+            restart_flagged: false,
+            worked_before: false,
+            version,
+            engine_present,
+        }
     }
 
     #[test]
@@ -1513,6 +1826,8 @@ mod tests {
         assert_eq!(readiness_of(&probe(true, Some(1), None)), WslReadiness::Version1Only);
         assert_eq!(readiness_of(&probe(true, Some(2), Some(false))), WslReadiness::EngineMissing);
         assert_eq!(readiness_of(&probe(false, None, None)), WslReadiness::NotInstalled);
+        let without_a_list = Probe { list_answers: false, ..probe(true, None, None) };
+        assert_eq!(readiness_of(&without_a_list), WslReadiness::NotAnswering);
     }
 
     #[test]
@@ -1528,7 +1843,7 @@ mod tests {
         // The installer's flag stays in the registry for good. Once WSL has
         // worked here, a later failure is not a pending restart.
         let later = Probe { worked_before: true, ..flagged };
-        assert_eq!(readiness_of(&later), WslReadiness::NotInstalled);
+        assert_eq!(readiness_of(&later), WslReadiness::NotAnswering);
         // And a flag never hides a WSL that answers.
         let working = Probe { restart_flagged: true, ..probe(true, Some(2), Some(true)) };
         assert_eq!(readiness_of(&working), WslReadiness::Ready);
@@ -1773,6 +2088,7 @@ mod tests {
         let keys: Vec<_> = [
             WslReadiness::Ready,
             WslReadiness::NotInstalled,
+            WslReadiness::NotAnswering,
             WslReadiness::RebootRequired,
             WslReadiness::DistroMissing,
             WslReadiness::Version1Only,
@@ -1797,11 +2113,31 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_wsl_is_waited_for_before_anything_is_installed() {
+        let message = WslReadiness::NotAnswering.message();
+        let place = |part: &str| message.find(part).unwrap_or_else(|| panic!("{part} is not in {message}"));
+        assert!(place("did not answer") < place("try again"), "{message}");
+        assert!(place("try again") < place("restart Windows"), "{message}");
+        assert!(place("restart Windows") < place("Only if WSL was removed"), "{message}");
+        assert!(place("Only if WSL was removed") < place("as administrator"), "{message}");
+        assert!(place("as administrator") < place("`wsl --install --no-distribution`"), "{message}");
+        // The error page quotes one line.
+        assert!(!message.contains('\n'), "{message}");
+        assert!(!WslReadiness::NotAnswering.user_fixable(), "setup cannot help while WSL is silent");
+        assert_eq!(WslReadiness::NotAnswering.state_key(), "wsl-not-answering");
+    }
+
+    #[test]
     fn a_distribution_that_is_there_can_be_set_up_again_or_removed() {
         for state in [WslReadiness::Ready, WslReadiness::EngineMissing, WslReadiness::Version1Only] {
             assert!(state.registered(), "{state:?}");
         }
-        for state in [WslReadiness::DistroMissing, WslReadiness::NotInstalled, WslReadiness::RebootRequired] {
+        for state in [
+            WslReadiness::DistroMissing,
+            WslReadiness::NotInstalled,
+            WslReadiness::NotAnswering,
+            WslReadiness::RebootRequired,
+        ] {
             assert!(!state.registered(), "{state:?}");
         }
         assert!(WslReadiness::EngineMissing.user_fixable());
