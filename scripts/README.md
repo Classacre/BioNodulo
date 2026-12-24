@@ -1,41 +1,73 @@
 # Script map
 
-Run these commands from the repository root with the project Python environment.
-Use `--help` on a script with a command-line parser for its full options. Some
-scripts write generated files or reports, so review the command's inputs and
-output directory before running it.
+Run a script from the repository root as `python -m scripts.<name>`, with the
+project's Python environment. `--help` lists the options of the scripts that
+parse a command line. CI, `make` and the release workflows call the build gates
+by file path; both forms work there.
 
-| Task | Script or command | Notes |
-| --- | --- | --- |
-| Refresh bio.tools discovery metadata | `python scripts/sync_biotools_registry.py --output-dir reports/biotools_registry/current --workers 2` | Fresh, verified snapshot; see [registry sync guide](../reports/biotools_registry/SYNC.md). |
-| Compare registry records with app nodes | `python scripts/audit_biotools_coverage.py --snapshot-dir reports/biotools_registry/current --output-dir reports/biotools_registry/current/coverage --check-imports` | Produces a gap ledger and discovery JSON in the audit output directory. |
-| Build the per-accession expansion ledger | `python scripts/build_expansion_ledger.py --snapshot-dir reports/biotools_registry/current --output-dir reports/biotools_registry/current/ledger --cohort-size 40 --outcomes reports/biotools_registry/expansion-outcomes.json` | One parent row per accession with a terminal state and machine-readable blocker codes; see [the expansion report](../reports/biotools_registry/BUILTIN-EXPANSION-2026-09-25.md). Metadata-only: it never infers execution. |
-| Retain a real queue-run receipt | `python scripts/run_local_queue_receipt.py <template.json> --receipt-dir reports/run-receipts/<name>` | Runs through the ordinary `WorkflowExecutor` and keeps the workspace on disk, because `smoke_harness.py` deletes its own still-open cache on Windows (`WinError 32`) and loses the evidence. |
-| Run a node in a pinned container | `python scripts/run_container_receipt.py --node <id> --image <ref> --digest <sha256> --input-key <port> --fixture <file> --receipt-dir reports/run-receipts/<name>` | Executes the node's **own** `render_command` argv in an immutable digest-pinned image with `--network none`, and retains argv, digest, tool version and artifact hashes. Use when a Linux-only tool cannot run on the host. |
-| Run the samtools chain with output-honesty checks | `python scripts/run_samtools_chain.py --image <ref> --digest <sha256> --fixture tests/nodes/samtools/fixtures/mini_unsorted.sam --receipt-dir reports/run-receipts/samtools-chain` | Mirrors `PLAN_OUTPUTS`, `PREPARE_EXECUTION` and `STDOUT_OUTPUT_INDEX` around a container run and reports any planned output that never materialises. |
-| Compare two dated registry snapshots | `python scripts/diff_registry_snapshots.py --base-dir reports/biotools_registry/current --target-dir reports/biotools_registry/resync --output reports/biotools_registry/snapshot-diff.json` | Streaming merge join on accession: additions, removals, changed, unchanged. |
-| Extract Galaxy tool wrappers | `python scripts/fetch_galaxy_wrappers.py --repo artifacts/galaxy-tools-iuc-full --output-dir artifacts/galaxy-wrappers --manifest artifacts/galaxy-wrappers-manifest.json` | Reads the git tree and pulls only XML blobs, because a working-tree checkout fails on Windows: Galaxy test data contains `:` and `?` filenames. |
-| Census Galaxy wrapper features | `python scripts/analyze_galaxy_wrappers.py --wrappers-dir artifacts/galaxy-wrappers --manifest artifacts/galaxy-wrappers-manifest.json --output reports/galaxy-ingestion/wrapper-analysis.json` | Source-shape census: containers, requirements, Cheetah control flow, tests, citations. |
-| Convert Galaxy wrappers | `python scripts/convert_galaxy_wrappers.py --wrappers-dir artifacts/galaxy-wrappers --manifest artifacts/galaxy-wrappers-manifest.json --output-dir reports/galaxy-ingestion` | Resolves the macro system before judging convertibility. See [the findings](../reports/galaxy-ingestion/GALAXY-INGESTION-FINDINGS.md): importing wrappers yields ~0 executable nodes, because a wrapper is a program for Galaxy's runtime, not a tool definition. |
-| Rank missing-tool candidates | `python scripts/find_node_gaps.py --snapshot reports/biotools_registry/current/registry.jsonl --node-metadata bionodulo/nodes/node_metadata.json --node-index bionodulo/nodes/node_index.json --output reports/node-expansion/gap-candidates.json` | Measured worklist of bio.tools records no builtin covers, ranked by documentation, publications and EDAM annotation. A worklist, not a capability claim. |
-| Generate EMBOSS nodes from ACD | `python scripts/generate_emboss_nodes.py --acd-dir artifacts/emboss-acd --nodes-dir bionodulo/nodes/builtin/emboss_family --manifest reports/node-expansion/emboss-generated.json --snapshot reports/biotools_registry/current/registry.jsonl` | Reads the suite's own machine-readable parameter definitions for documentation, typed parameters, outputs and EDAM relations. See [the findings](../reports/node-expansion/EMBOSS-EXPANSION-FINDINGS.md). |
-| Smoke-run generated nodes | `python scripts/verify_emboss_nodes.py --manifest reports/node-expansion/emboss-generated.json --nodes emboss_seqret,emboss_getorf --fixture tests/nodes/emboss_family/fixtures/dna.fasta --image quay.io/biocontainers/emboss:6.6.0--h0f19ade_14 --digest <sha256> --receipt-dir reports/run-receipts/emboss-batch` | Runs each node's own argv in the pinned image and checks exit zero **and** that every declared output appeared. `--input-port` overrides the primary port for non-ACD families. |
-| Generate subcommand-CLI nodes | `python scripts/generate_subcommand_nodes.py --help-dir artifacts/csvtk-help --binary csvtk --family bionodulo/nodes/builtin/csvtk_family --manifest reports/node-expansion/csvtk-generated.json --snapshot reports/biotools_registry/current/registry.jsonl --commit v0.31.0 --required-dir artifacts/csvtk-required` | Parses cobra `--help` flag tables into one node per subcommand. `--required-dir` supplies empirically-probed required flags, because cobra does not mark them. See [the findings](../reports/node-expansion/SUBCOMMAND-EXPANSION-FINDINGS.md). |
-| Curate registry links and inferred contracts | `link_biotools.py`, `infer_contracts.py`, `acquire_typed_cwl_links.py` | Research and curation tools; inspect their inputs before writing evidence. |
-| Generate and verify registry toolbox | `generate_registry_toolbox.py`, `verify_registry_toolbox.py`, `probe_registry_toolbox_api.py` | See [generated toolbox guide](../docs/GENERATED_REGISTRY_TOOLBOX.md). |
-| Refresh node discovery files and the catalog lock | `python scripts/gen_node_index.py` then `python scripts/compile_catalog.py` (`--check` on either detects drift) | Called by `make catalog`. The lock pins `catalog_digest`, which the release workflow gives the worker image and the website. |
-| Rebuild the sealed migration ledger | `build_catalog_ledger.py` | Historical evidence; nothing in the build reads it. |
-| Audit a generated CWL catalog | `audit_generated_catalog.py` | Validates each generated CWL document and probes its declared runtime. |
-| Check node and environment conformance | `node_linter.py`, `smoke_harness.py`, `audit_template_environment_locks.py`, `solve_env_lock.py`, `solve_macos_locks.py` | The smoke harness and lock solvers may invoke external tools. |
-| Refresh template layout and thumbnails | `python scripts/relayout_templates.py --dry-run` then `python scripts/relayout_templates.py <template.json>` | The second command writes the template JSON and its PNG thumbnail. |
-| Check source and migration evidence | `node_migration_ledger_validation.py`, `audit_oci_reference_coverage.py`, `run_oci_ucsc_oracle.py` | `node_source_identity.py` and `oci_twobit_oracle.py` are support modules for these checks. |
-| Run thesis demonstrations and evaluation | `run_contract_demo.py`, `execute_contract_chain.py`, `roundtrip_fidelity.py`, `evaluation/agent_arm.py`, `evaluation/adjudicate.py` | Read each script's docstring for fixture and output requirements. |
-| Maintain release and type checks | `set_version.py`, `mypy_ratchet.py` | `mypy_ratchet.py` runs in CI. |
-| Release a green main commit to the cloud | `python scripts/cloud_sync.py --help` | The steps of `.github/workflows/cloud-sync.yml`, run from the folder that holds both checkouts; tests in `tests/ci`. |
+Status: **gate** fails a build when it fails; **release** runs in a release;
+**operator** is run by hand when its subject changes; **research** produces
+evidence and is not part of the product; **pending** waits for a decision on
+whether it stays.
 
-The former `crawl_biotools_registry.py` was a resumable crawler that could keep
-stale metadata. It was retired in favor of `sync_biotools_registry.py`; the
-existing `reports/biotools_registry/completeness_report.json` and
-`inference_agreement.json` remain historical evidence, not current registry
-coverage or scientific validation. The former `replace_html_reports.py` was a
-completed template migration. The `html_report` node itself remains available.
+## Build gates and releases
+
+| Script | What it does | Status | Used by |
+| --- | --- | --- | --- |
+| `gen_node_index.py` | Writes `node_index.json`, `node_metadata.json` and `node_deferred_imports.json`; `--check` detects drift | gate | `make catalog`, CI, desktop release, tests |
+| `compile_catalog.py` | Writes the catalog lock whose `catalog_digest` the release gives the worker image and the website; `--check` detects drift. Run it after `gen_node_index.py` | gate | `make catalog`, CI, tests |
+| `audit_template_environment_locks.py` | Every bundled template resolves to a committed environment lock | gate | `make`, CI, tests |
+| `mypy_ratchet.py` | The mypy error count may not grow | gate | `make typecheck`, CI |
+| `node_linter.py` | Structural rules every builtin node keeps. `--bypass` reports tools whose bypass looks as if it passes the wrong data on (a report, not a gate) | gate | tests |
+| `set_version.py` | Writes the product version into every file that declares it | release | tests (consistency) |
+| `cloud_sync.py` | Releases a green main commit to the cloud; `--help` lists the steps | release | `.github/workflows/cloud-sync.yml`, `tests/ci` |
+
+## Generators
+
+| Script | What it does | Status | Used by |
+| --- | --- | --- | --- |
+| `generate_subcommand_nodes.py` | One node per subcommand from cobra `--help` flag tables (csvtk, seqkit, seqfu, taxonkit, unikmer). `--required-dir` supplies probed required flags | operator | tests (regenerates the committed nodes) |
+| `generate_vcflib_nodes.py` | Nodes for the vcflib binaries from their `--help` pages | operator | tests (same) |
+| `generate_emboss_nodes.py` | EMBOSS nodes from the suite's ACD parameter definitions | operator | [findings](../reports/node-expansion/EMBOSS-EXPANSION-FINDINGS.md) |
+| `dump_tool_help.py` | Captures the `--help` pages the generators read, from a digest-pinned image | operator | `generate_vcflib_nodes.py` |
+| `solve_env_lock.py` | Solves one workflow environment and publishes its lock to the shared cache | operator | by hand |
+| `solve_macos_locks.py` | Records which platforms each committed environment solves for, in `bionodulo/environments/platform_support.py`; `--check` reports a stale table | operator | by hand |
+| `relayout_templates.py` | Lays out templates and draws their thumbnails. Naming no template rewrites all of them, hand-made layouts included; `--render-only` redraws a picture without moving a node | operator | tests (thumbnails) |
+
+The captured inputs of the three node generators are retained in
+`reports/node-expansion/generator-inputs.zip`. Unpack them first, then use the
+commands in [GENERATION.md](../reports/node-expansion/GENERATION.md):
+
+```sh
+python -c "import zipfile; zipfile.ZipFile('reports/node-expansion/generator-inputs.zip').extractall('reports/node-expansion/generator-inputs')"
+python -m scripts.generate_subcommand_nodes \
+    --help-dir reports/node-expansion/generator-inputs/artifacts/csvtk-help --binary csvtk \
+    --family bionodulo/nodes/builtin/csvtk_family --manifest reports/node-expansion/csvtk-generated.json \
+    --commit v0.31.0 --required-dir reports/node-expansion/generator-inputs/artifacts/csvtk-required \
+    --skip-subcommands version
+```
+
+## Research and receipts
+
+| Script | What it does | Status | Used by |
+| --- | --- | --- | --- |
+| `sync_biotools_registry.py` | Downloads a verified bio.tools snapshot; `--search` looks through one | operator | [registry sync guide](../reports/biotools_registry/SYNC.md) |
+| `audit_biotools_coverage.py` | Coverage of a snapshot against the nodes, the per-accession expansion ledger and the ranked worklist of uncovered tools | research | [expansion handbook](../docs/builtin-expansion-playbook.md), tests |
+| `diff_registry_snapshots.py` | Additions, removals and changes between two snapshots | research | tests |
+| `verify_registry_toolbox.py` | Every snapshot record has a definition that cannot run; `--api` checks the same through a running local app | operator | [toolbox guide](../docs/GENERATED_REGISTRY_TOOLBOX.md) |
+| `run_local_queue_receipt.py` | Runs a template (or `--all`) through the executor and keeps the receipt; `--provision` installs its environment first | research | `reports/run-receipts` |
+| `run_container_receipt.py` | Runs one node's own command in a digest-pinned container without network | research | `reports/run-receipts` |
+| `run_samtools_chain.py` | The samtools chain in one container, reporting planned outputs that never appear | research | `reports/run-receipts` |
+| `verify_emboss_nodes.py` | Runs generated nodes in the pinned image and checks exit status and declared outputs | research | `reports/run-receipts` |
+| `roundtrip_fidelity.py` | Exports each template to other workflow formats, imports it again and scores the loss | research | tests |
+| `execute_contract_chain.py`, `run_contract_demo.py`, `evaluation/` | Thesis demonstrations and evaluation; each docstring names its fixtures | pending | tests (`evaluation/`) |
+| `build_catalog_ledger.py`, `node_source_identity.py` | The sealed legacy-node ledger; nothing in the build reads it | pending | `tests/catalog/test_ledger.py` |
+
+`_receipt_common.py` holds what the receipt scripts share. The declarative CWL
+commands are not here: see `python -m bionodulo.nodes.generate_registry --help`,
+and `python -m bionodulo.nodes.generation.oci_audit --help` for the OCI image
+audit.
+
+`reports/biotools_registry/completeness_report.json` and
+`inference_agreement.json` are historical evidence from retired tools, not
+current registry coverage or scientific validation.
