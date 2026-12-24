@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tests.galaxy_parity._helpers import _node_class
@@ -70,12 +71,20 @@ def test_seqkit_grep_renders_sequence_expression_command_and_output(tmp_path: Pa
         "--region",
         "1:120",
         "reads.fastq.gz",
-        ">",
+        "-o",
         "/work/seqkit_grep/grep.fastq.gz",
     ]
     assert node_class.PLAN_OUTPUTS({"output_ext": "fastq.gz"}, tmp_path) == [
         tmp_path / "seqkit_grep" / "grep.fastq.gz",
     ]
+
+
+def test_seqkit_grep_region_examples_have_both_ends() -> None:
+    # SeqKit refuses a region such as :100 (cmd/helper.go reRegion needs a number on each side).
+    text = _node_class("seqkit_grep").INPUT_TYPES()["optional"]["region"][1]["description"]
+    examples = re.findall(r"-?\d*:-?\d*\d", text)
+
+    assert examples and all(re.fullmatch(r"-?\d+:-?\d+", example) for example in examples)
 
 
 def test_seqkit_grep_renders_pattern_file_count_command_and_output(tmp_path: Path) -> None:
@@ -111,7 +120,7 @@ def test_seqkit_grep_renders_pattern_file_count_command_and_output(tmp_path: Pat
         "--delete-matched",
         "--invert-match",
         "records.fasta.gz",
-        ">",
+        "-o",
         "/work/seqkit_grep/count.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"count": True}, tmp_path) == [
@@ -183,7 +192,7 @@ def test_seqkit_fx2tab_renders_rich_conversion_command_and_output(tmp_path: Path
         }
     ) == (
         "ln -sf reads.fastq.gz input.fastqsanger.gz && "
-        "seqkit fx2tab input.fastqsanger.gz --alphabet --avg-qual -B AT -C AN --gc --gc-skew "
+        "seqkit fx2tab input.fastqsanger.gz --alphabet --avg-qual -B A,T -C A,N --gc --gc-skew "
         "--header-line --length --name --no-qual --only-id --qual-ascii-base 33 --seq-hash "
         "> /work/seqkit_fx2tab/fx2tab.tsv"
     )
@@ -268,6 +277,10 @@ def test_seqkit_locate_renders_expression_bed_command_and_output(tmp_path: Path)
 
 def test_seqkit_locate_renders_pattern_file_gtf_command_without_incompatible_fmi(tmp_path: Path) -> None:
     node_class = _node_class("seqkit_locate")
+    # seqkit refuses mismatches with degenerate motifs; the command below shows what is left out.
+    assert "max_mismatch" in node_class.VALIDATE_INPUTS(
+        {"input": "records.fasta", "pattern": "ACGR", "pattern_mode": "expression", "degenerate": True, "max_mismatch": 2}
+    )
 
     command = node_class.render_command(
         {

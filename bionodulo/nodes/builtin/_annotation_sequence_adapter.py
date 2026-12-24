@@ -2,6 +2,8 @@
 # ruff: noqa: E402,F401,F403,F405
 from __future__ import annotations
 
+import gzip
+
 from bionodulo.core.paths import file_name_refusal, helper_script, python_code_start
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._annotation_sequence_contracts import ToolsIUCCommandContract
@@ -2585,6 +2587,61 @@ class _SeqKitStatsContract(ToolsIUCCommandContract):
 
 
 
+_FASTA_SUFFIXES = {".fa", ".fas", ".fasta", ".faa", ".ffn", ".fna", ".frn"}
+_FASTQ_SUFFIXES = {".fq", ".fastq", ".fastqsanger", ".fastqillumina", ".fastqsolexa"}
+
+
+def _sequence_ext(value: Any, fallback: str) -> str:
+    """The name ending for records copied from *value*: SeqKit keeps the format of its input."""
+    files = _as_list(value)
+    if not files:
+        return fallback
+    name = Path(files[0]).name.lower()
+    packed = name.endswith((".gz", ".bz2", ".xz", ".zst"))
+    suffix = Path(name.rsplit(".", 1)[0] if packed else name).suffix
+    kind = "fasta" if suffix in _FASTA_SUFFIXES else "fastq" if suffix in _FASTQ_SUFFIXES else ""
+    if not kind:
+        # A name such as .out says nothing: the first character of the file does.
+        try:
+            with open(files[0], "rb") as handle:
+                packed = handle.read(2) == b"\x1f\x8b"
+            with (gzip.open if packed else open)(files[0], "rb") as handle:
+                kind = {b">": "fasta", b"@": "fastq"}.get(handle.read(1), "")
+        except (OSError, EOFError):
+            return fallback
+    if not kind:
+        return fallback
+    return f"{kind}.gz" if packed else kind
+
+
+def _one_file_refusal(value: Any) -> str | None:
+    count = len(_as_list(value))
+    if count > 1:
+        return f"Input 'input' takes one file, and {count} are given; use one step for each file"
+    return None
+
+
+def _first_file(value: Any) -> str:
+    files = _as_list(value)
+    return files[0] if files else ""
+
+
+def _pattern_source_file(inputs: dict[str, Any]) -> str | None:
+    """The pattern file a search reads, or None when it searches the typed pattern."""
+    pattern_file = str(inputs.get("pattern_file") or "")
+    if str(inputs.get("pattern_mode", "expression")) == "file" or (pattern_file and not inputs.get("pattern")):
+        return pattern_file
+    return None
+
+
+def _one_pattern(pattern: str) -> str:
+    """One pattern as SeqKit reads --pattern: a comma-separated list, where quotes keep an entry whole."""
+    if pattern.startswith('"') or not (',' in pattern or '"' in pattern):
+        return pattern
+    escaped = pattern.replace('"', '""')
+    return f'"{escaped}"'
+
+
 class _SeqKitGrepContract(ToolsIUCCommandContract):
     """Search FASTA/Q records by ID, name, or sequence with SeqKit grep."""
 
@@ -2602,23 +2659,49 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-search"
     SHELL = True
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
         if inputs.get("count"):
             return "count.txt"
-        ext = str(inputs.get("output_ext", "fasta.gz")).strip().lstrip(".") or "fasta.gz"
-        return f"grep.{ext}"
+        ext = str(inputs.get("output_ext") or "").strip().lstrip(".")
+        return f"grep.{ext or _sequence_ext(inputs.get('input'), 'fasta.gz')}"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        pattern_file = _pattern_source_file(inputs)
+        mismatches = int(inputs.get("max_mismatch") or 0)
+        if pattern_file == "":
+            return "Input 'pattern_file' is needed when pattern_mode is file"
+        # An empty pattern searched in the sequences finds the records without one.
+        if pattern_file is None and not inputs.get("pattern") and not inputs.get("by_seq"):
+            return "Give a pattern or a pattern_file: an empty pattern finds only records with an empty name"
+        # seqkit reads use_regexp here for a typed pattern only.
+        regexp = pattern_file is None and inputs.get("use_regexp")
+        if regexp and inputs.get("degenerate"):
+            return "Inputs use_regexp and degenerate cannot be used together; write the degenerate bases as a regular expression"
+        if regexp and mismatches > 0:
+            return "Inputs use_regexp and max_mismatch cannot be used together; set max_mismatch to 0 or leave use_regexp off"
+        if inputs.get("degenerate") and mismatches > 0:
+            return "Inputs degenerate and max_mismatch cannot be used together; set max_mismatch to 0 or leave degenerate off"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         cmd = ["seqkit", "grep", "--threads", str(inputs.get("threads", 4))]
-        pattern_mode = str(inputs.get("pattern_mode", "expression"))
-        if pattern_mode == "file":
-            cmd.extend(["--pattern-file", str(inputs.get("pattern_file", ""))])
+        pattern_file = _pattern_source_file(inputs)
+        if pattern_file is not None:
+            cmd.extend(["--pattern-file", pattern_file])
         else:
-            cmd.extend(["--pattern", str(inputs.get("pattern", ""))])
+            pattern = str(inputs.get("pattern", ""))
+            if inputs.get("use_regexp") or inputs.get("by_name"):
+                pattern = _one_pattern(pattern)
+            cmd.extend(["--pattern", pattern])
             if inputs.get("use_regexp"):
                 cmd.append("--use-regexp")
         for key, flag in (
@@ -2634,13 +2717,15 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
         ):
             if inputs.get(key):
                 cmd.append(flag)
-        if inputs.get("by_seq") and not inputs.get("degenerate"):
+        # A mismatch above 0 turns the sequence search on by itself.
+        if not inputs.get("degenerate") and (inputs.get("by_seq") or int(inputs.get("max_mismatch") or 0) > 0):
             cmd.extend(["--max-mismatch", str(inputs.get("max_mismatch", 0))])
         if inputs.get("only_positive_strand"):
             cmd.append("--only-positive-strand")
         if inputs.get("region"):
             cmd.extend(["--region", str(inputs.get("region"))])
-        cmd.extend([str(inputs.get("input", "")), ">", f"{_out(inputs)}/{cls._output_name(inputs)}"])
+        # SeqKit compresses by the name given to -o; what it prints to stdout is never compressed.
+        cmd.extend([*_as_list(inputs.get("input")), "-o", f"{_out(inputs)}/{cls._output_name(inputs)}"])
         return cmd
 
     @classmethod
@@ -2653,11 +2738,11 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input": ("FASTQ_LIST", {"description": "Input FASTA/FASTQ file"}),
+                "input": ("FASTQ_LIST", {"description": "Input FASTA/FASTQ file or files"}),
                 "pattern_mode": ("STRING", {"default": "expression", "options": ["expression", "file"], "description": "Pattern source"}),
             },
             "optional": {
-                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence"}),
+                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence. Without use_regexp and by_name, commas separate several. When empty, pattern_file is used"}),
                 "pattern_file": ("FILE", {"description": "Text file with one pattern per line"}),
                 "use_regexp": ("BOOLEAN", {"default": False, "description": "Interpret expression pattern as a regular expression"}),
                 "allow_duplicated_patterns": ("BOOLEAN", {"default": False, "advanced": True}),
@@ -2671,9 +2756,9 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
                 "invert_match": ("BOOLEAN", {"default": False, "description": "Select non-matching records"}),
                 "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches for sequence search"}),
                 "only_positive_strand": ("BOOLEAN", {"default": False, "description": "Search only the positive strand"}),
-                "region": ("STRING", {"default": "", "description": "Sequence region such as 1:30, :100, or -12:-1"}),
+                "region": ("STRING", {"default": "", "description": "Sequence region such as 1:30, 1:100 or -12:-1; both ends are needed. Searches the sequences"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
-                "output_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"], "description": "Sequence output extension"}),
+                "output_ext": ("STRING", {"default": "", "options": ["", "fasta.gz", "fasta", "fastq.gz", "fastq"], "description": "Name ending of the result; empty follows the input. It does not convert: the records keep their format"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2695,6 +2780,7 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-format"
     SHELL = True
 
     @classmethod
@@ -2704,8 +2790,15 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
-        ext = str(inputs.get("output_ext", "fastq.gz")).strip().lstrip(".") or "fastq.gz"
-        return f"head.{ext}"
+        ext = str(inputs.get("output_ext") or "").strip().lstrip(".")
+        return f"head.{ext or _sequence_ext(inputs.get('input'), 'fastq.gz')}"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        return _one_file_refusal(inputs.get("input")) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -2715,7 +2808,7 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
             [
                 "ln",
                 "-sf",
-                shlex.quote(str(inputs.get("input", ""))),
+                shlex.quote(_first_file(inputs.get("input"))),
                 shlex.quote(input_name),
                 "&&",
                 "seqkit",
@@ -2746,7 +2839,7 @@ class _SeqKitHeadContract(ToolsIUCCommandContract):
             "optional": {
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
                 "input_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"], "advanced": True}),
-                "output_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"]}),
+                "output_ext": ("STRING", {"default": "", "options": ["", "fasta.gz", "fasta", "fastq.gz", "fastq"], "description": "Name ending of the result; empty follows the input. It does not convert: the records keep their format"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2768,6 +2861,7 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-columns"
     SHELL = True
 
     @classmethod
@@ -2781,7 +2875,18 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
 
     @classmethod
     def _joined_bases(cls, value: Any) -> str:
-        return "".join(_as_list(value)).replace(",", "")
+        # Each entry is a column of its own: A,T gives two columns, AT one column for both.
+        return ",".join(part.strip() for item in _as_list(value) for part in item.split(",") if part.strip())
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        base = inputs.get("qual_ascii_base")
+        if base not in (None, "") and int(base) < 1:
+            return f"Input 'qual_ascii_base' is {base}; use 1 or more, 33 for Phred+33"
+        return _one_file_refusal(inputs.get("input")) or True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -2813,7 +2918,7 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
         if inputs.get("seq_hash"):
             cmd.append("--seq-hash")
         cmd.extend([">", f"{_out(inputs)}/{cls._output_name()}"])
-        return f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_name)} && " + " ".join(
+        return f"ln -sf {shlex.quote(_first_file(inputs.get('input')))} {shlex.quote(input_name)} && " + " ".join(
             shlex.quote(part) if part not in {">"} else part for part in cmd
         )
 
@@ -2831,8 +2936,8 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
                 "input_ext": ("STRING", {"default": "fastqsanger.gz", "options": ["fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"], "advanced": True}),
                 "alphabet": ("BOOLEAN", {"default": False, "description": "Output alphabet letters"}),
                 "avg_qual": ("BOOLEAN", {"default": False, "description": "Output average quality"}),
-                "base_percentages": ("STRING", {"default": "", "description": "Bases for percentage columns, e.g. A,T", "advanced": True}),
-                "base_counts": ("STRING", {"default": "", "description": "Bases for count columns, e.g. A,N", "advanced": True}),
+                "base_percentages": ("STRING", {"default": "", "description": "Bases for percentage columns, one column per entry, e.g. A,T; AT counts both in one column", "advanced": True}),
+                "base_counts": ("STRING", {"default": "", "description": "Bases for count columns, one column per entry, e.g. A,N; AT counts both in one column", "advanced": True}),
                 "gc": ("BOOLEAN", {"default": False, "description": "Output GC content"}),
                 "gc_skew": ("BOOLEAN", {"default": False, "description": "Output GC skew"}),
                 "header_line": ("BOOLEAN", {"default": False, "description": "Output a header line"}),
@@ -2840,7 +2945,7 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
                 "name": ("BOOLEAN", {"default": False, "description": "Output names instead of sequences and qualities"}),
                 "no_qual": ("BOOLEAN", {"default": False, "description": "Suppress quality column"}),
                 "only_id": ("BOOLEAN", {"default": False, "description": "Output sequence ID instead of full header"}),
-                "qual_ascii_base": ("INT", {"default": 33, "min": 0, "advanced": True}),
+                "qual_ascii_base": ("INT", {"default": 33, "min": 1, "advanced": True}),
                 "seq_hash": ("BOOLEAN", {"default": False, "description": "Output md5 hash of sequence"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -2944,6 +3049,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-motifs"
     SHELL = True
 
     @classmethod
@@ -2957,15 +3063,40 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
         return {"--bed": "locate.bed", "--gtf": "locate.gtf"}.get(output_mode, "locate.tsv")
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = _one_file_refusal(inputs.get("input"))
+        if refusal is not None:
+            return refusal
+        pattern_file = _pattern_source_file(inputs)
+        if pattern_file == "" or (pattern_file is None and not inputs.get("pattern")):
+            return "Give a pattern, or a pattern_file with the motifs in FASTA format"
+        mismatches = int(inputs.get("max_mismatch") or 0)
+        if inputs.get("degenerate"):
+            if mismatches > 0:
+                return "Inputs degenerate and max_mismatch cannot be used together; set max_mismatch to 0 or leave degenerate off"
+        elif pattern_file is None and inputs.get("use_regexp"):
+            if mismatches > 0:
+                return "Inputs use_regexp and max_mismatch cannot be used together; set max_mismatch to 0 or leave use_regexp off"
+            if inputs.get("use_fmi"):
+                return "Inputs use_regexp and use_fmi cannot be used together; leave one of them off"
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         input_name = cls._input_name(inputs)
         cmd = ["seqkit", "locate", "--threads", str(inputs.get("threads", 4))]
-        if str(inputs.get("pattern_mode", "expression")) == "file":
-            cmd.extend(["--pattern-file", str(inputs.get("pattern_file", ""))])
+        pattern_file = _pattern_source_file(inputs)
+        if pattern_file is not None:
+            cmd.extend(["--pattern-file", pattern_file])
         else:
-            cmd.extend(["--pattern", str(inputs.get("pattern", ""))])
+            pattern = str(inputs.get("pattern", ""))
             if inputs.get("use_regexp"):
-                cmd.append("--use-regexp")
+                cmd.extend(["--pattern", _one_pattern(pattern), "--use-regexp"])
+            else:
+                cmd.extend(["--pattern", pattern])
         output_mode = str(inputs.get("output_mode", ""))
         if output_mode:
             cmd.append(output_mode)
@@ -2989,7 +3120,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
             if inputs.get(key):
                 cmd.append(flag)
         cmd.extend(["--seq-type", str(inputs.get("seq_type", "auto")), input_name, ">", f"{_out(inputs)}/{cls._output_name(inputs)}"])
-        return f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_name)} && " + " ".join(
+        return f"ln -sf {shlex.quote(_first_file(inputs.get('input')))} {shlex.quote(input_name)} && " + " ".join(
             shlex.quote(part) if part != ">" else part for part in cmd
         )
 
@@ -3007,7 +3138,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
                 "pattern_mode": ("STRING", {"default": "expression", "options": ["expression", "file"], "description": "Pattern source"}),
             },
             "optional": {
-                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence"}),
+                "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence. Without use_regexp, commas separate several. When empty, pattern_file is used"}),
                 "pattern_file": ("FILE", {"description": "FASTA file with motif sequences"}),
                 "use_regexp": ("BOOLEAN", {"default": False, "description": "Interpret expression pattern as a regular expression"}),
                 "seq_type": ("STRING", {"default": "auto", "options": ["auto", "dna", "rna", "protein"], "description": "Sequence type"}),
@@ -3016,7 +3147,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
                 "degenerate": ("BOOLEAN", {"default": False, "description": "Pattern contains degenerate bases"}),
                 "hide_matched": ("BOOLEAN", {"default": False, "description": "Hide matched sequence column"}),
                 "ignore_case": ("BOOLEAN", {"default": False, "description": "Ignore case"}),
-                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches"}),
+                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches; above 0 cannot be used with degenerate or use_regexp"}),
                 "use_fmi": ("BOOLEAN", {"default": False, "description": "Use FM-index when degenerate matching is disabled", "advanced": True}),
                 "non_greedy": ("BOOLEAN", {"default": False, "description": "Use non-greedy matching", "advanced": True}),
                 "only_positive_strand": ("BOOLEAN", {"default": False, "description": "Search only the positive strand"}),
