@@ -153,3 +153,17 @@ def test_patmatmotifs_copies_the_whole_prosite_folder(tmp_path: Path) -> None:
     node.PREPARE_EXECUTION({"prosite": str(source), "output": str(step)}, [step / "out"])
     assert (step / "PROSITE" / "prosite.lines").exists()
     assert (step / "PROSITE" / "PS00001").exists()
+
+
+@pytest.mark.parametrize("node_id", ["emboss_pepinfo", "emboss_pepnet", "emboss_prettyplot"])
+def test_every_page_of_the_plot_is_collected_in_one_folder(node_id: str, tmp_path: Path) -> None:
+    """These programs start a new page, and only the first was returned."""
+    node = node_class(node_id)
+    step = tmp_path / "run" / node_id
+    step.mkdir(parents=True)
+
+    assert node.RETURN_NAMES[-1] == "pages"
+    assert node.RETURN_TYPES[-1] == "DIRECTORY"
+    assert node.OUTPUT_FILENAMES[-2:] == ("pages/graph.1.png", "pages")
+    node.PREPARE_EXECUTION({"output": str(step)}, [step / "out"])
+    assert (step / "pages").is_dir()

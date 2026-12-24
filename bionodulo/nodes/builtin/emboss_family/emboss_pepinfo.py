@@ -23,16 +23,17 @@ class EmbossPepinfoNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Plot amino acid properties of a protein sequence in parallel.'
     SEARCH_ALIASES = ["emboss", 'pepinfo']
-    RETURN_TYPES = ('FILE', 'FILE')
-    RETURN_NAMES = ('outfile', 'graph')
-    OUTPUT_FILENAMES = ('outfile.out', 'graph.1.png')
+    RETURN_TYPES = ('FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outfile', 'graph', 'pages')
+    OUTPUT_FILENAMES = ('outfile.out', 'pages/graph.1.png', 'pages')
     REQUIRED_EXECUTABLES = ['pepinfo']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
-    CACHE_VERSION = '6.6.0-graph'
+    CACHE_VERSION = '6.6.0-pages-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/pepinfo.html"
     PATH_INPUTS = ('sequence', 'aaproperties', 'aahydropathy')
     REQUIRED_PATH_INPUTS = ('sequence',)
+    OUTPUT_FOLDERS = ('pages',)
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/pepinfo',
@@ -60,7 +61,14 @@ class EmbossPepinfoNode(EmbossBase):
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in ('graph.1.png',)]
+        return [path for path in outputs if path.name not in ('pages/graph.1.png',)]
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name in cls.OUTPUT_FOLDERS:
+            (folder / name).mkdir(parents=True, exist_ok=True)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -73,18 +81,19 @@ class EmbossPepinfoNode(EmbossBase):
             command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
+        graph_base = 'pages/graph'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
         declared: list[str] = [] if False else list(['outfile', 'graph'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
-                command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])
+                command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / graph_base)])
             else:
                 command.extend([f"-{flag}", str(output_dir / cls.OUTPUT_FILENAMES[index])])
         # Request the plot even when it is not a required output, so EMBOSS does
         # not fall back to an interactive device and hang.
         if graph_flag and graph_flag not in declared:
-            command.extend([f"-{graph_flag}", "png", "-goutfile", str(output_dir / graph_flag)])
+            command.extend([f"-{graph_flag}", "png", "-goutfile", str(output_dir / graph_base)])
         # Required scalar parameters must be rendered too. Emitting only the
         # optional ones silently dropped inputs like fuzznuc's ``-pattern`` and
         # made the tool fail with "Bad value for '-pattern'".

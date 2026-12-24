@@ -352,7 +352,7 @@
     "finding": "N0335",
     "node": "emboss_pepinfo",
     "inputs": {"sequence": "{tmp}/protein.fa"},
-    "files": ["outfile.out", "graph.1.png"],
+    "files": ["outfile.out", "graph.1.png", "pages"],
     "why": "The property and hydropathy plots were drawn and then dropped.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/pepinfo.acd"
   },

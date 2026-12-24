@@ -32,12 +32,27 @@ CORRECTIONS: dict[str, dict] = {
             },
         },
     },
+    "emboss_pepinfo": {
+        "cache": "pages",
+        "outputs": {"graph": {"file": "pages/graph.1.png"}},
+        "more_outputs": [{"name": "pages", "file": "pages", "type": "DIRECTORY"}],
+    },
+    "emboss_pepnet": {
+        "cache": "pages",
+        "outputs": {"graph": {"file": "pages/graph.1.png"}},
+        "more_outputs": [{"name": "pages", "file": "pages", "type": "DIRECTORY"}],
+    },
     "emboss_preg": {
         "inputs": {
             "pattern": {
                 "description": "File holding the regular expression to search for; the expression is read from the file, not typed in this field",
             },
         },
+    },
+    "emboss_prettyplot": {
+        "cache": "pages",
+        "outputs": {"graph": {"file": "pages/graph.1.png"}},
+        "more_outputs": [{"name": "pages", "file": "pages", "type": "DIRECTORY"}],
     },
     "emboss_pscan": {
         "inputs": {
@@ -90,5 +105,12 @@ CORRECTIONS: dict[str, dict] = {
         "inputs": {
             "datafile": {"required": True, "description": ENZYME_FILE},
         },
+    },
+    "emboss_seqretsplit": {
+        "outputs": {"outseq": {"required": False}},
+        "more_outputs": [{"name": "sequences", "file": ".", "type": "DIRECTORY"}],
+        # outseq is declared ossingle, so every sequence goes to its own file in
+        # the working folder and the -outseq name is never written.
+        "members": ["RUN_IN_NODE_OUTPUT_DIR = True"],
     },
 }
