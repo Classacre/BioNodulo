@@ -216,7 +216,7 @@ class _CentrifugeContract(CentrifugeContractNode):
         db = str(inputs.get("db", ""))
         indexes = cls._folder_indexes(db)
         if indexes:
-            db = f"{db.rstrip('/' + chr(92))}/{indexes[0]}"
+            db = f"{db.rstrip('/\\')}/{indexes[0]}"
         cmd.extend(["-x", db])
 
         for read_path in _as_list(inputs.get("unpaired_reads")):
