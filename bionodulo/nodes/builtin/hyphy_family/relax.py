@@ -59,6 +59,13 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
             return value.lower() in {"true", "yes", "1", "on"}
         return bool(value)
 
+    @staticmethod
+    def _places(value: Any) -> list[str]:
+        """The entries of a list with its blank places kept: the lists belong together by position."""
+        if isinstance(value, (list, tuple)):
+            return ["" if item is None else str(item) for item in value]
+        return _as_list(value)
+
     @classmethod
     def _multiple_inputs(cls, inputs: dict[str, Any]) -> list[dict[str, str]]:
         raw = inputs.get("input_data_and_tree")
@@ -76,18 +83,16 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                 )
             return normalized
 
-        input_files = _as_list(inputs.get("input_files"))
-        input_exts = _as_list(inputs.get("input_exts"))
-        input_trees = _as_list(inputs.get("input_trees"))
+        input_files = cls._places(inputs.get("input_files"))
+        input_exts = cls._places(inputs.get("input_exts"))
+        input_trees = cls._places(inputs.get("input_trees"))
         normalized = []
         for index, input_file in enumerate(input_files):
-            normalized.append(
-                {
-                    "input_file": input_file,
-                    "input_ext": input_exts[index] if index < len(input_exts) else "fasta",
-                    "input_nhx": input_trees[index] if index < len(input_trees) else "",
-                }
-            )
+            input_ext = input_exts[index] if index < len(input_exts) else ""
+            input_nhx = input_trees[index] if index < len(input_trees) else ""
+            if not input_file.strip() and not input_nhx.strip():
+                continue
+            normalized.append({"input_file": input_file, "input_ext": input_ext or "fasta", "input_nhx": input_nhx})
         return normalized
 
     @classmethod
@@ -205,7 +210,8 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
     @staticmethod
     def _missing_tree_error(input_data_and_tree: list[dict[str, str]]) -> str | None:
         """The trees go to the files in list order, so a FASTA alignment without one takes another file's tree."""
-        if not any(input_data["input_nhx"].strip() for input_data in input_data_and_tree):
+        trees = sum(1 for input_data in input_data_and_tree if input_data["input_nhx"].strip())
+        if not trees:
             return None
         for number, input_data in enumerate(input_data_and_tree, start=1):
             name = Path(input_data["input_file"]).name
@@ -213,8 +219,16 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
             if not nexus and not input_data["input_nhx"].strip():
                 return (
                     f"HyPhy-RELAX alignment {number} ({name}) has no tree while another alignment has one; "
-                    "give every FASTA alignment its tree"
+                    "give every FASTA alignment its tree and put NEXUS files that hold their own tree last"
                 )
+        # HyPhy takes a single --tree for the first file, then asks for a tree at every
+        # other file, also at a NEXUS file that holds one; from two trees on it does not.
+        if trees == 1:
+            return (
+                f"HyPhy-RELAX has one tree for {len(input_data_and_tree)} alignments: HyPhy gives a single tree to the "
+                "first file and then stops at the next one, even a NEXUS file that holds its own tree; put the alignment "
+                "with the tree first and give the next one its tree as a file too"
+            )
         return None
 
     @classmethod
@@ -319,9 +333,10 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                         "default": [],
                         "multiple": True,
                         "description": (
-                            "Newick/NHX trees in the order of input_files; if one is given, every FASTA alignment needs one. "
-                            "Give none for a NEXUS file that holds its own tree: with two or more trees HyPhy uses the "
-                            "file's tree and hands the listed one to the next file"
+                            "Newick/NHX trees in the order of input_files; none, or at least two with one for every FASTA "
+                            "alignment. Put NEXUS files that hold their own tree last in input_files and give them no "
+                            "tree: HyPhy uses the file's tree and hands a listed one to the next file. With only one "
+                            "FASTA alignment, put it first and list a tree for the second file too"
                         ),
                     },
                 ),
