@@ -313,6 +313,15 @@ describe('a person signed in to the cloud, on a backend that cannot check their 
     expect(store.get(connectionStatusAtom)).toBe('open');
   });
 
+  it('finds the account\'s name in the field for a room at a tunnel too, also right after a start', async () => {
+    signInToCloud();
+    store.set(authUserAtom, null);
+    editor();
+    act(() => requestCollab({ type: 'join', target: { workflowId: 'room-1', inviteToken: 'inv', host: { base: TUNNEL, guest: null } } }));
+    expect(await nameField()).toHaveValue('Ada');
+    expect(sent).toEqual([]);
+  });
+
   it('is asked once for a room of their own while a session at a tunnel is open', async () => {
     signInToCloud();
     editor();

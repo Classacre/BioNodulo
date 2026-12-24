@@ -380,14 +380,18 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
 
   const { pending } = session;
   const guestRoom = pending?.type === 'join' && pending.target.host ? pending.target : null;
+  const dialogOpen = showAuthDialog || invitePrompt || Boolean(guestRoom);
+  // Right after a start a stored account is not in the page's state yet.
+  const known = dialogOpen ? authUser ?? accountBeside() : null;
+  const knownName = known && known.name !== known.id ? known.name : '';
 
   return {
     session,
     ready: settingsReady && authReady,
     authDialog: {
-      open: showAuthDialog || invitePrompt || Boolean(guestRoom),
+      open: dialogOpen,
       cloud: invitePrompt || editorMode,
-      name: editorMode || !authUser || authUser.name === authUser.id ? '' : authUser.name,
+      name: editorMode ? '' : knownName,
       onLogin: invitePrompt
         ? name => { setInvitePrompt(false); void redeemInvite(name); }
         : name => {
@@ -400,7 +404,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
         accountSignIn();
         inviteSignInPending.current = true;
       }),
-      room: guestRoom ? { target: guestRoom, name: authUser?.name ?? '', onGuest: joinAsGuest } : undefined,
+      room: guestRoom ? { target: guestRoom, name: knownName, onGuest: joinAsGuest } : undefined,
       onClose: invitePrompt ? () => setInvitePrompt(false) : closeAuthDialog,
     },
   };
