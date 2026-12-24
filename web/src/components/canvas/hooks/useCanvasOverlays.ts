@@ -1,4 +1,4 @@
-// Keeps the overlay rule (features/layout/canvasOverlays.ts) told what the
+// Keeps the overlay rule (features/layout/canvasOverlayRule.ts) told what the
 // person works on, through the watcher of canvasOverlaysWatch.ts, which is
 // loaded once the canvas is on screen: the selection, the view coming to rest,
 // the keyboard and the canvas's size each ask the rule again.

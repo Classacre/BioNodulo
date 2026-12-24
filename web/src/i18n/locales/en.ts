@@ -902,6 +902,7 @@ const en = {
       create: 'Group selection',
       createDescription: 'Wrap the selected nodes in a group',
       ungroup: 'Ungroup',
+      fit: 'Fit frame to its nodes',
       selectContents: 'Select contents',
       deleteFrame: 'Delete frame',
       delete: 'Delete frame and contents',

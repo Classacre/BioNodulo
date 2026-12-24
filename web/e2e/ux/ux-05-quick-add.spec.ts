@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { Locator, Page } from '@playwright/test';
 import { catalog, expect, test } from '../fixtures';
 import { libraryResult } from '../libraryResult';
-import { expectContrast, expectInside, expectNoOverlap, expectTextNotClipped, resizeTo, VIEWPORTS } from './look';
+import { expectContrast, expectInside, expectNoOverlap, expectTextNotClipped, resizeTo, settled, VIEWPORTS } from './look';
 
 const PKG = 'UX-05';
 const OUT = fileURLToPath(new URL(`../../test-results/ux/${PKG}/`, import.meta.url));
@@ -203,6 +203,60 @@ test('a link let go of in empty canvas opens Quick Add for nodes that fit; Enter
   await expect(fastqc).toHaveCount(0);
   await expect(edges).toHaveCount(0);
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
+});
+
+test('inside a subgraph, a link from the Subgraph inputs panel let go of in empty canvas opens Quick Add; the node is wired to that port, one Undo takes both back', async ({ editorHost, page }) => {
+  const inner = { id: 'qc', type: 'fastqc', position: [0, 0], params: {}, ui: { title: 'Quality' } };
+  const workflow = {
+    version: '2.0', app: 'bionodulo', name: 'Boundary', description: '', groups: [], edges: [],
+    nodes: [{
+      id: 'sub', type: 'subgraph', position: [0, 0], ui: { title: 'Inside' },
+      params: {
+        workflow: { nodes: [inner], edges: [] },
+        input_ports: [{ name: 'raw reads', type: 'FASTQ', innerNodeId: 'qc', innerSlot: 'reads' }], output_ports: [],
+      },
+    }],
+  };
+  editorHost.api({
+    '/workflow_templates': { templates: [{ id: 'boundary', name: 'Boundary', filename: 'boundary.json', description: '', category: 'Testing', tags: [], tools: [], node_count: 1 }] },
+    '/workflow_templates/boundary.json': workflow,
+  });
+  await editorHost.open('/?template=boundary');
+  await page.locator('.bio-node-subgraph-chip').dblclick();
+  await expect(page.locator('.subgraph-breadcrumb')).toContainText('Inside');
+  await settled(page);
+
+  const panel = page.locator('.bio-subgraph-io[data-io-kind="inputs"]');
+  const port = panel.locator('.react-flow__handle[data-handleid="raw reads"]');
+  const edges = page.locator('.react-flow__edge');
+  const existing = page.locator('.react-flow__node').filter({ has: page.locator('.bio-node-title', { hasText: /^Quality$/ }) });
+  await expect(edges).toHaveCount(1);
+  const nodesBefore = await page.locator('.react-flow__node').count();
+  const box = await paneBox(page);
+  const release = { x: Math.round(box.x + box.width * 0.45), y: Math.round(box.y + box.height * 0.78) };
+
+  await dragLink(page, port, release);
+  await expect(quickSearch(page)).toBeFocused();
+  await expect(quickAdd(page).locator('.quick-add-chip')).toContainText('accepts FASTQ');
+  await expect(page.locator('.quick-add-pending-link path')).toBeVisible();
+  await shoot(page, '6-from-subgraph-inputs');
+
+  await page.keyboard.type('fastqc');
+  await expect(options(page).first().locator('.quick-add-option-title')).toHaveText('FastQC');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.react-flow__node')).toHaveCount(nodesBefore + 1);
+  // The port leads to the new node now, and to that one alone.
+  await expect(edges).toHaveCount(1);
+  const added = page.locator('.react-flow__node.selected');
+  await expect(added).toHaveCount(1);
+  await expect(added.locator('.react-flow__handle.target[data-handleid="reads"]')).toHaveClass(/connected/);
+  await expect(existing.locator('.react-flow__handle.target[data-handleid="reads"]')).not.toHaveClass(/connected/);
+  await shoot(page, '6-wired-to-subgraph-input');
+
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.react-flow__node')).toHaveCount(nodesBefore);
+  await expect(edges).toHaveCount(1);
+  await expect(existing.locator('.react-flow__handle.target[data-handleid="reads"]')).toHaveClass(/connected/);
 });
 
 test('a link let go of on a node\'s body goes to its first input that fits', async ({ page }) => {

@@ -1770,6 +1770,7 @@ const es = {
       create: 'Agrupar selección',
       createDescription: 'Envuelve los nodos seleccionados en un grupo',
       ungroup: 'Desagrupar',
+      fit: 'Ajustar el marco a sus nodos',
       selectContents: 'Seleccionar contenido',
       deleteFrame: 'Eliminar marco',
       delete: 'Eliminar marco y contenido',
