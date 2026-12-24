@@ -78,6 +78,11 @@ async function serveCollabRoom(page: Page, nodes: Array<{ id: string; type: stri
   room.getMap('meta').set('name', 'Shared QC');
   for (const node of nodes) room.getMap('nodes').set(node.id, { ...node, params: {} });
   await page.routeWebSocket(url => url.pathname.startsWith('/ws/collab'), ws => {
+    // A room opens every connection by asking for the peer's state, which also says what it holds itself.
+    const hello = encoding.createEncoder();
+    encoding.writeVarUint(hello, 0);
+    syncProtocol.writeSyncStep1(hello, room);
+    ws.send(Buffer.from(encoding.toUint8Array(hello)));
     ws.onMessage(message => {
       if (typeof message === 'string') return;
       const decoder = decoding.createDecoder(new Uint8Array(message));

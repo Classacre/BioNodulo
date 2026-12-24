@@ -817,6 +817,8 @@ async def desktop_validate_workflow(workflow: dict[str, Any]) -> Any:
     """Validate a workflow definition locally (structure + environment readiness).
 
     A field that reads *** in a workflow from get_workflow counts as filled in.
+    preflight.cloud_missing_files of the answer names the files a cloud run
+    would not find unless they are uploaded with it.
 
     Args:
         workflow: Workflow JSON document ({nodes: [...], edges: [...], ...}).

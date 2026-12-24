@@ -620,8 +620,12 @@ def test_cwl_export_and_runner_name_a_node_type_they_cannot_find(monkeypatch: py
         registry._node_index = {}
         return registry
 
-    with pytest.raises(ValueError, match=r"\ACannot export unsupported node type 'normalize_data' to CWL\Z"):
-        export_to_cwl(_normalize_workflow(), registry=unindexed())
+    workflow = _normalize_workflow()
+    workflow["nodes"][0]["ui"] = {"title": "Normalize counts"}
+    with pytest.raises(ValueError, match=(
+        r"\ACWL export cannot carry 'Normalize counts' \(normalize_data\): this installation does not have that node type\Z"
+    )):
+        export_to_cwl(workflow, registry=unindexed())
 
     monkeypatch.setattr(cwl_node_runner, "NodeRegistry", SimpleNamespace(create_isolated=unindexed))
     with pytest.raises(ValueError, match=r"\AUnknown BioNodulo node type: normalize_data\Z"):

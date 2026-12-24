@@ -34,7 +34,10 @@
 // and the revision at which the row held it. A tab is never moved to a
 // revision that holds something else without that content becoming its saved
 // state, so a tab that counts as saved holds what a run of its revision
-// executes.
+// executes. One case is kept apart (rowDiffers): a row that holds links the
+// editor leaves out on opening. Its tab counts as saved, since the person
+// changed nothing, but a run would execute the row, so the next save or run
+// writes it although the tab was not edited.
 
 import type { WorkflowRow } from '@bionodulo/contract';
 import {
@@ -52,6 +55,7 @@ import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
 import type { DocumentBaseline, SaveStatus, WorkflowDocuments } from './documents';
+import { inLinkOrder } from '../../utils/inputLinks';
 import { createRequestId, isSubstantiveDraft, normalizeWorkflow, stableJson, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
 
 /**
@@ -158,6 +162,7 @@ export function digest(text: string): string {
  * key, and what a row that was read back holds. The website trims the name and
  * the description and its store reorders the keys of the definition, so the
  * save key of a row read back is not the key of the workflow that was sent.
+ * Nor has a row saved before links had a place the places its tab gives them.
  * It is short, so a tab can remember every write whose outcome it does not
  * know.
  */
@@ -166,7 +171,8 @@ export function storedContentId(saveKey: string): string {
   const stored = rowToWorkflow({
     id: '', name: sent.name.trim(), description: sent.description?.trim() || null, definition: sent.definition,
   });
-  return digest(stableJson([stored.name, stored.description || null, workflowDefinition(stored)]));
+  const definition = workflowDefinition({ ...stored, edges: inLinkOrder(stored.edges) });
+  return digest(stableJson([stored.name, stored.description || null, definition]));
 }
 
 function statusOf(state: CloudSaveState | undefined): SaveStatus {
@@ -202,6 +208,8 @@ export interface ParkedQueue {
   closedDraftIds: Set<string>;
   /** Per row, the content of the writes whose outcome was not known when the queue stopped. */
   sent: Map<string, Set<string>>;
+  /** The rows that hold links their tabs leave out. */
+  rowDiffers: Set<string>;
 }
 
 export class CloudSaveQueue {
@@ -218,6 +226,8 @@ export class CloudSaveQueue {
   // about this tab's own earlier write), and what the tab's room left in the
   // row when the tab left it.
   private readonly sent = new Map<string, Set<string>>();
+  // Rows that hold links their tab leaves out: not what the tab's saved state says.
+  private readonly rowDiffers = new Set<string>();
   // Rows that were deleted while their tab was open.
   private readonly gone = new Set<string>();
   private readonly createRequests = new Map<string, Promise<void>>();
@@ -319,10 +329,24 @@ export class CloudSaveQueue {
     return this.gone.has(id);
   }
 
-  /** A row this session read or was handed: the content it came with is its saved state. */
-  trackServerRow(wf: OpenWorkflow, revision?: string): void {
+  /**
+   * A row this session read or was handed: the content it came with is its
+   * saved state. With `rowDiffers` the row holds links the tab leaves out.
+   */
+  trackServerRow(wf: OpenWorkflow, revision?: string, rowDiffers = false): void {
     this.serverIds.add(wf.id);
+    this.noteRowDiffers(wf.id, rowDiffers);
     this.documents.markSaved(wf.id, workflowSaveKey(wf), revision);
+  }
+
+  private noteRowDiffers(id: string, differs: boolean): void {
+    if (differs) this.rowDiffers.add(id);
+    else this.rowDiffers.delete(id);
+  }
+
+  /** The row holds the content with this key, and the tab knows it: nothing has to be written. */
+  private rowHolds(id: string, key: string): boolean {
+    return this.documents.savedKey(id) === key && !this.documents.isConflicted(id) && !this.rowDiffers.has(id);
   }
 
   /** Unsaved against the row, or with a save still on its way. */
@@ -349,6 +373,7 @@ export class CloudSaveQueue {
       serverIds: new Set(this.serverIds), baselines, states: this.states,
       createdIds: new Map(this.createdIds), closedDraftIds: new Set(this.closedDraftIds),
       sent: new Map([...this.sent].map(([id, contents]) => [id, new Set(contents)])),
+      rowDiffers: new Set(this.rowDiffers),
     };
   }
 
@@ -363,6 +388,7 @@ export class CloudSaveQueue {
     for (const [draftId, rowId] of parked?.createdIds ?? []) this.createdIds.set(draftId, rowId);
     for (const id of parked?.closedDraftIds ?? []) this.closedDraftIds.add(id);
     for (const [id, contents] of parked?.sent ?? []) this.sent.set(id, new Set(contents));
+    for (const id of parked?.rowDiffers ?? []) this.rowDiffers.add(id);
     const states: Record<string, CloudSaveState> = { ...parked?.states };
     for (const [id, state] of Object.entries(states)) {
       if (state.gone) this.gone.add(id);
@@ -462,9 +488,7 @@ export class CloudSaveQueue {
       return saveCloudWorkflow(wf, this.writeContext).then(() => undefined);
     }
     const key = workflowSaveKey(wf);
-    if (this.documents.savedKey(id) === key && !this.queuedKeys.has(id) && !this.documents.isConflicted(id)) {
-      return Promise.resolve();
-    }
+    if (this.rowHolds(id, key) && !this.queuedKeys.has(id)) return Promise.resolve();
     this.latestKeys.set(id, key);
     this.clearTimer(id);
     this.setState(id, { key, phase: 'pending' });
@@ -495,7 +519,7 @@ export class CloudSaveQueue {
       // The row turned out to be deleted while this write waited.
       if (this.gone.has(id)) throw new Error(i18n.t('cloudSave.deletedMessage'));
       // An earlier write of the same content was confirmed while this one waited.
-      if (this.documents.savedKey(id) === key && !this.documents.isConflicted(id)) {
+      if (this.rowHolds(id, key)) {
         if (this.latestKeys.get(id) === key) this.clearStates([id]);
         return;
       }
@@ -582,6 +606,7 @@ export class CloudSaveQueue {
     this.gone.add(id);
     this.createFailed.add(id);
     this.sent.delete(id);
+    this.rowDiffers.delete(id);
     this.clearTimer(id);
     this.setState(id, this.failed(id, this.latestKeys.get(id) ?? key));
   }
@@ -589,6 +614,7 @@ export class CloudSaveQueue {
   /** The row holds the content with this key at this revision: the saved state from here on, so an Undo to an older state is unsaved again. */
   private confirm(id: string, key: string, revision: string | undefined): void {
     this.sent.delete(id);
+    this.rowDiffers.delete(id);
     this.documents.markSaved(id, key, revision);
     if (!this.documents.isShared(id)) this.documents.settleRoom(id);
     // Whatever key the state holds: the content may have gone back to this
@@ -604,6 +630,7 @@ export class CloudSaveQueue {
    */
   private rebase(id: string, revision: string, rowKey: string): void {
     this.sent.delete(id);
+    this.rowDiffers.delete(id);
     const savedKey = this.documents.savedKey(id);
     const moved = savedKey !== undefined && (savedKey === rowKey || storedContentId(savedKey) === storedContentId(rowKey));
     this.documents.rebase(id, revision, moved ? undefined : rowKey);
@@ -765,8 +792,10 @@ export class CloudSaveQueue {
    * saved state, and what the tab holds is sent like any edit. Behind the tab's
    * writes, since one of them may be the refused one.
    *
-   * The conflict stays when the row is at a later revision, which somebody
-   * outside the room saved, and when the row cannot be read.
+   * The conflict stays when the row is at another revision, and when it cannot
+   * be read. A later one somebody outside the room saved; an earlier one means
+   * that `held` names no save of this row, which a guest with a changed client
+   * can write into the room.
    */
   settleWithRoom(id: string, held: string): Promise<void> {
     const settled = (this.chains.get(id) ?? Promise.resolve()).then(async () => {
@@ -781,8 +810,10 @@ export class CloudSaveQueue {
       // The person may have loaded the newer revision meanwhile.
       if (!this.alive() || !this.documents.isConflicted(id)) return;
       const revision = cloudWorkflowRevision(row);
-      if (!revision || !(Date.parse(revision) <= Date.parse(held))) return;
+      if (!revision || !sameInstant(revision, held)) return;
       this.sent.delete(id);
+      // The saved state is the row as it was read, with any link the tab leaves out.
+      this.rowDiffers.delete(id);
       this.documents.restoreBaseline(id, { savedKey: workflowSaveKey(row), updatedAt: revision, conflict: false, rebased: true });
       // The row was just read: alone in its room, the tab meets a later save as a conflict again.
       if (!this.documents.isShared(id)) this.documents.settleRoom(id);
@@ -792,9 +823,13 @@ export class CloudSaveQueue {
     return settled;
   }
 
-  /** The row's newer content replaces the tab's: it is the saved state now, and nothing of the older content is sent. */
-  adopt(remote: OpenWorkflow, revision?: string): void {
+  /**
+   * The row's newer content replaces the tab's: it is the saved state now, and
+   * nothing of the older content is sent. `rowDiffers` as in trackServerRow.
+   */
+  adopt(remote: OpenWorkflow, revision?: string, rowDiffers = false): void {
     const id = remote.id;
+    this.noteRowDiffers(id, rowDiffers);
     this.clearTimer(id);
     this.latestKeys.set(id, workflowSaveKey(remote));
     this.sent.delete(id);
