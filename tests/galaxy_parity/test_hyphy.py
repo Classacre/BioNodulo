@@ -2141,7 +2141,7 @@ def test_hyphy_relax_validates_wrapper_inputs() -> None:
         "Unsupported HyPhy-RELAX run mode: Batch mode"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "grid_size": 5001}) == (
-        "HyPhy-RELAX grid size must be between 1 and 5000"
+        "HyPhy-RELAX grid size must be between 10 and 5000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "starting_points": 0}) == (
         "HyPhy-RELAX starting points must be between 1 and 1000"
@@ -2165,18 +2165,24 @@ def test_hyphy_relax_validates_wrapper_inputs() -> None:
         "HyPhy-RELAX threads must be a positive integer"
     )
     assert node_class.VALIDATE_INPUTS({"input_type": "multiple", "input_data_and_tree": []}) == (
-        "HyPhy-RELAX multiple-input mode requires at least one alignment"
+        "HyPhy-RELAX multiple-input mode requires at least two alignments; use single mode for one"
     )
     assert node_class.VALIDATE_INPUTS(
         {
             "input_type": "multiple",
-            "input_data_and_tree": [{"input_file": "alignment.fa", "input_ext": "stockholm"}],
+            "input_data_and_tree": [
+                {"input_file": "alignment.fa", "input_ext": "stockholm"},
+                {"input_file": "second.fa", "input_ext": "fasta"},
+            ],
         }
     ) == "Unsupported HyPhy-RELAX input extension: stockholm"
     assert node_class.VALIDATE_INPUTS(
         {
             "input_type": "multiple",
-            "input_data_and_tree": [{"input_file": "alignment.fa", "input_ext": "fasta"}],
+            "input_data_and_tree": [
+                {"input_file": "alignment.fa", "input_ext": "fasta"},
+                {"input_file": "second.fa", "input_ext": "fasta"},
+            ],
             "test": "TEST",
         }
     ) is True
