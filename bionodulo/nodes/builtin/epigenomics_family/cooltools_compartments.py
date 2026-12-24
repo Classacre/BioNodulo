@@ -17,7 +17,10 @@ class CooltoolsCompartmentsNode(EpigenomicsCommandNode):
 
     NODE_ID = "cooltools_compartments"
     DISPLAY_NAME = "cooltools Compartments"
-    DESCRIPTION = "Call A/B compartments with cooltools eigs-cis from a balanced Hi-C matrix."
+    DESCRIPTION = (
+        "Call A/B compartments with cooltools eigs-cis from a balanced Hi-C matrix. The sign of E1, and so which "
+        "side is A or B, only means something with a phasing track such as GC content."
+    )
     SEARCH_ALIASES = ["cooltools", "hic", "compartments", "eigs-cis", "eigenvector", "a/b compartments"]
     RETURN_TYPES = ("TSV", "TSV")
     RETURN_NAMES = ("compartment_track", "eigenvalues")
@@ -31,7 +34,15 @@ class CooltoolsCompartmentsNode(EpigenomicsCommandNode):
                 "cooler_uri": ("FILE", {"description": "Balanced .cool/.mcool URI, optionally with ::resolutions/bin"}),
             },
             "optional": {
-                "phasing_track": ("TSV", {"description": "BedGraph-like track, optionally path::value_column"}),
+                "phasing_track": (
+                    "TSV",
+                    {
+                        "description": (
+                            "BedGraph-like track such as GC content, optionally path::value_column. Without it the "
+                            "sign of E1, and so A or B, is arbitrary"
+                        )
+                    },
+                ),
                 "view_file": ("BED", {"description": "Sorted genomic view BED"}),
                 "n_eigs": ("INT", {"default": 3, "min": 1, "max": 10}),
                 "clr_weight_name": ("STRING", {"default": "weight"}),

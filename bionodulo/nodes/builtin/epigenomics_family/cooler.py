@@ -26,6 +26,7 @@ class CoolerNode(SparseOutputEpigenomicsNode):
     REQUIRED_EXECUTABLES = ["cooler"]
     REQUIRED_CONDA_PACKAGES = ["cooler"]
     TRANSITIVE_EXECUTABLES = ("sort", "bgzip", "pairix")
+    CACHE_VERSION = "0.10.2-cisonly"
     CONDITIONAL_OUTPUTS = {
         "cload": ("base_cool", "mcool"),
         "csort": ("sorted_pairs", "sorted_pairs_index"),
@@ -116,6 +117,8 @@ class CoolerNode(SparseOutputEpigenomicsNode):
         threads = str(inputs.get("threads", 4))
         if mode == "cload":
             balance_args = f"--nproc {threads} --convergence-policy error"
+            if inputs.get("cis_only", True):
+                balance_args += " --cis-only"
             return [
                 "cooler",
                 "cload",
