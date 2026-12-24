@@ -169,6 +169,7 @@
   color: var(--text-2);
   font-size: 11px;
   text-align: center;
+  text-wrap: balance;
 }
 .runs-older-failed {
   color: var(--danger);
