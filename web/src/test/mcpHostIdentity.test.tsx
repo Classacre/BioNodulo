@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../auth/authStorage';
 import { useCloudConfig } from '../hooks/cloud/useCloudConfig';
 import type { RecordValue, WorkbenchHost } from '../mcp/hostUtils';
-import { McpCloudRuntime, installMcpRuntime } from '../mcp/runtime';
+import { McpCloudRuntime } from '../mcp/cloudRuntime';
+import { installMcpRuntime } from '../mcp/runtime';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 
 vi.mock('../hooks/cloud/desktopOAuth', () => ({ initDesktopOAuth: vi.fn() }));
