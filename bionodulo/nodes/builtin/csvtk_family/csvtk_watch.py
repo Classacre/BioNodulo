@@ -54,7 +54,7 @@ class CsvtkWatchNode(ExtraFiles, CsvtkBase):
                 ),
                 "bins": ('INT', {'description': 'number of histogram bins', 'default': -1}),
                 "delay": ('INT', {'description': 'sleep this many seconds after plotting', 'default': 1}),
-                "dump": ('BOOLEAN', {'description': 'print histogram data to stderr instead of plotting', 'default': False}),
+                "dump": ('BOOLEAN', {'description': "print histogram data to stderr instead of plotting. Without it the output 'histogram' starts with the terminal's clear-screen code.", 'default': False}),
                 "image": ('STRING', {'description': "save the histogram to this PDF or image file, returned as the output 'image'", 'default': ''}),
                 "log": ('BOOLEAN', {'description': 'log10(x+1) transform numeric values', 'default': False}),
                 "pass": ('BOOLEAN', {'description': 'return the rows. Rows without a number in the watched field are left out. No effect: the rows are always returned.', 'default': False}),
@@ -82,6 +82,8 @@ class CsvtkWatchNode(ExtraFiles, CsvtkBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
+        if inputs.get("print_freq") in (0, "0"):
+            return "Input 'print_freq' is 0; use -1 to report once at the end, or 1 or more"
         return True
 
     @classmethod

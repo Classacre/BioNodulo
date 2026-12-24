@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from .adapter import (
+    COMMENT_CHAR_INPUT,
     CSVTK_OPERATION_FEATURE_SELECTION,
+    TABLE_DESCRIPTION,
     CsvtkStdoutNode,
 )
 
@@ -32,7 +34,7 @@ class CsvtkCutNode(CsvtkStdoutNode):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": "Input delimited text file"},
+                    {"description": TABLE_DESCRIPTION},
                 ),
                 "columns": (
                     "STRING",
@@ -52,6 +54,7 @@ class CsvtkCutNode(CsvtkStdoutNode):
                     "STRING",
                     {"default": "tab", "options": ["tab", "comma"]},
                 ),
+                "comment_char": COMMENT_CHAR_INPUT,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -72,5 +75,6 @@ class CsvtkCutNode(CsvtkStdoutNode):
             command.append("-m")
         if inputs.get("ignore_case", False):
             command.append("-i")
+        command.extend(cls.comment_flags(inputs))
         command.extend(["-f", ",".join(cls.split_fields(inputs.get("columns"))), str(inputs.get("table", ""))])
         return command

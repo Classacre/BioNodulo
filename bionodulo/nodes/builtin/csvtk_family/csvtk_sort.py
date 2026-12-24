@@ -48,7 +48,7 @@ class CsvtkSortNode(CsvtkBase):
                 ),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore-case', 'default': False}),
                 "keys": ('STRING', {'description': 'keys (multiple values supported). sort type supported, "N" for natural order, "n" for number, "u" for user-defined order and "r" for reverse. e.g., "-k 1" or "-k A:r" or ""-k 1:nr -k 2"', 'default': '1'}),
-                "levels": ('STRING', {'description': 'user-defined level file (one level per line, multiple values supported). format: <field>:<level-file>.  e.g., "-k name:u -L name:level.txt"', 'default': ''}),
+                "levels": ('STRING', {'description': 'user-defined level file (one level per line, multiple values supported). format: <field>:<level-file>.  e.g., "-k name:u -L name:level.txt". Give the full path of each level file.', 'default': ''}),
                 "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},

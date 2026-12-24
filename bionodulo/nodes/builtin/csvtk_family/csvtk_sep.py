@@ -29,6 +29,7 @@ class CsvtkSepNode(CsvtkBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_sep.out',)
     BLANK_TEXTS = ('sep',)
+    INPUT_RULES = (('only_one', 'drop', 'merge'),)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -52,7 +53,7 @@ class CsvtkSepNode(CsvtkBase):
                 ),
                 "drop": ('BOOLEAN', {'description': 'drop extra data, exclusive with --merge', 'default': False}),
                 "fields": ('STRING', {'description': 'select only these fields. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
-                "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
+                "ignore_case": ('BOOLEAN', {'description': 'ignore case. Only used with use_regexp.', 'default': False}),
                 "merge": ('BOOLEAN', {'description': 'only splits at most N times, exclusive with --drop', 'default': False}),
                 "na": ('STRING', {'description': 'content for filling NA data', 'default': ''}),
                 "num_cols": ('INT', {'description': 'preset number of new created columns'}),

@@ -1,4 +1,4 @@
-"""``csvtk round``: round float to n decimal places.
+"""``csvtk round``: round float to n decimal places; stops at a cell it would turn into 0.
 
 Generated from the tool's own --help output in the pinned csvtk v0.31.0 image.
 Help page SHA-256: fb3fe2453881a89d5c549ea88c8699af1bf860af47fa75fc386c8cfbd244f960
@@ -16,16 +16,17 @@ from .adapter import CsvtkBase
 
 
 class CsvtkRoundNode(CsvtkBase):
-    """round float to n decimal places"""
+    """round float to n decimal places; stops at a cell it would turn into 0"""
 
     NODE_ID = 'csvtk_round'
     DISPLAY_NAME = 'csvtk round'
     SUBCOMMAND = 'round'
-    DESCRIPTION = 'round float to n decimal places'
+    DESCRIPTION = 'round float to n decimal places; stops at a cell it would turn into 0'
     SEARCH_ALIASES = ['csvtk', 'round']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_round.out',)
+    CACHE_VERSION = '0.31.0-missing'
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -48,7 +49,7 @@ class CsvtkRoundNode(CsvtkBase):
                 ),
                 "all_fields": ('BOOLEAN', {'description': 'all fields, overides -f/--fields', 'default': False}),
                 "decimal_width": ('INT', {'description': 'limit floats to N decimal points', 'default': 2}),
-                "fields": ('STRING', {'description': 'select only these fields. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
+                "fields": ('STRING', {'description': "select only these fields. e.g -f 1,2 or -f columnA,columnB. csvtk 0.31.0 writes 0 for an empty cell, '.', '-' or a number with commas such as 1,234: the step stops when a field to round holds one.", 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
@@ -85,3 +86,13 @@ class CsvtkRoundNode(CsvtkBase):
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('table', "")))
         return command
+
+    async def run(self, **kwargs: Any) -> Any:
+        import asyncio
+
+        from ._round_cells import refuse_zeroed_cells
+
+        result = await super().run(**kwargs)
+        # Both tables are read whole: off the event loop, which serves the app meanwhile.
+        await asyncio.to_thread(refuse_zeroed_cells, kwargs, Path(result[0]))
+        return result
