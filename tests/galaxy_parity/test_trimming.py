@@ -133,6 +133,22 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
     ]
 
 
+def test_adapter_removal_passes_the_paired_output_switches() -> None:
+    command = _node_class("adapter_removal").render_command(
+        {
+            "input_type": "pair",
+            "read1": "r1.fq",
+            "read2": "r2.fq",
+            "combined_output": True,
+            "preserve5p": True,
+            "output": "/work/adapter_removal",
+        }
+    )
+
+    assert "--file2 read2fastqsanger --combined-output --threads" in command
+    assert " --preserve5p " in command
+
+
 def test_adapter_removal_identifies_adapters_in_a_run_of_its_own(tmp_path: Path) -> None:
     node_class = _node_class("adapter_removal")
     inputs = {
