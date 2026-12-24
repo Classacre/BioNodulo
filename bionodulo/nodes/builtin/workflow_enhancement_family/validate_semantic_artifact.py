@@ -33,6 +33,7 @@ class ValidateSemanticArtifactNode(BaseNode):
     REQUIRED_EXECUTABLES: list[str] = []
     REQUIRED_CONDA_PACKAGES: list[str] = []
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-cds-phase"
     ENVIRONMENT = {"python_stdlib_only": True}
     DOCUMENTATION_URL = "https://samtools.github.io/hts-specs/BEDv1.pdf"
     CITATION_URLS = [
