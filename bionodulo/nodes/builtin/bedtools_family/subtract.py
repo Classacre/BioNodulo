@@ -17,6 +17,7 @@ class BEDToolsSubtractNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("subtracted.bed",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/subtract.html"
     UPSTREAM_SOURCE = "src/subtractFile/subtractFile.cpp"
+    CACHE_VERSION = "2.31.1-eitherfraction"
     REQUIRED_PATH_INPUTS = ("inputA", "inputB")
     REMOVE_MODES = ("", "remove_feature", "remove_feature_sum")
 
@@ -46,6 +47,8 @@ class BEDToolsSubtractNode(BEDToolsStdoutNode):
             validation = cls.validate_choice(inputs.get(key, ""), choices, key)
             if validation is not True:
                 return validation
+        if inputs.get("remove_if_overlap") == "remove_feature_sum" and inputs.get("overlap") in (None, ""):
+            return "remove_feature_sum needs overlap: set the fraction of A that the B features together must cover"
         return cls.validate_overlap_options(inputs)
 
     @classmethod
