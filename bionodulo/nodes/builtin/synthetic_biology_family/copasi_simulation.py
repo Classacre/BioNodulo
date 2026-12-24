@@ -1,4 +1,4 @@
-"""COPASI 4.46 Build 300 batch simulation."""
+"""COPASI 4.45 Build 298 batch simulation."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ class COPASISimulationNode(SyntheticBiologyCommandNode):
         "materialized when the CPS task or selected SED-ML task defines report output."
     )
     EXIT_SEMANTICS = (
-        "A non-zero CopasiSE exit is fatal. Build 300 catches some CCopasiException paths without "
+        "A non-zero CopasiSE exit is fatal. Build 298 catches some CCopasiException paths without "
         "changing the return code, so BioNodulo additionally requires the configured report, saved "
         "CPS, and captured log to exist."
     )
