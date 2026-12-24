@@ -57,9 +57,10 @@ describe('cloud account in the Compute panel', () => {
     expect(Number(screen.getByRole('slider', { name: /vCPU/ }).getAttribute('max'))).toBeGreaterThan(4);
   });
 
-  it('shows Free caps while no paid plan is known', () => {
+  it('keeps to the Free caps while the plan is not known, without calling it free', () => {
     renderCompute(storeWith(null));
-    expect(screen.getByText(/Free plan is capped/)).toBeInTheDocument();
+    expect(screen.getByText(/Your plan is not known yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Free plan is capped/)).not.toBeInTheDocument();
     expect(Number(screen.getByRole('slider', { name: /vCPU/ }).getAttribute('max'))).toBe(4);
   });
 });
