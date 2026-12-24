@@ -595,6 +595,87 @@
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
  },
  {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.txt --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0540",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.txt --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0541",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true,
+   "degenerate": true
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "refuses": "use_regexp and degenerate",
+  "why": "seqkit refuses the pair for a pattern file as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0541",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.txt",
+   "use_regexp": true,
+   "max_mismatch": 1
+  },
+  "make": {
+   "re.txt": "^chr[0-9]+$\n"
+  },
+  "refuses": "use_regexp and max_mismatch",
+  "why": "seqkit refuses the pair for a pattern file as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
+  "finding": "N0571",
+  "node": "seqkit_grep",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "read 1",
+   "by_name": true,
+   "max_mismatch": 2
+  },
+  "refuses": "by_name and max_mismatch",
+  "why": "a mismatch above 0 makes seqkit search the sequences and ignore -n, so the names were not searched",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/grep.go"
+ },
+ {
   "finding": "N0542",
   "node": "seqkit_locate",
   "inputs": {
@@ -688,6 +769,74 @@
   },
   "refuses": "degenerate and max_mismatch",
   "why": "seqkit refuses -d with -m above 0; the mismatches were dropped",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0542",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.fa --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0542",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "has": [
+   "--pattern-file {tmp}/re.fa --use-regexp"
+  ],
+  "why": "seqkit reads -r for a pattern file too; without it the expressions were compared as plain text",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true,
+   "max_mismatch": 1
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "refuses": "use_regexp and max_mismatch",
+  "why": "seqkit refuses the pair for a pattern file as well",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern_mode": "file",
+   "pattern_file": "{tmp}/re.fa",
+   "use_regexp": true,
+   "use_fmi": true
+  },
+  "make": {
+   "re.fa": ">m\nA[TU]G\n"
+  },
+  "refuses": "use_regexp and use_fmi",
+  "why": "seqkit refuses the pair for a pattern file as well",
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
  },
  {

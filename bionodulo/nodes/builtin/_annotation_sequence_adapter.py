@@ -2681,14 +2681,15 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
         # An empty pattern searched in the sequences finds the records without one.
         if pattern_file is None and not inputs.get("pattern") and not inputs.get("by_seq"):
             return "Give a pattern or a pattern_file: an empty pattern finds only records with an empty name"
-        # seqkit reads use_regexp here for a typed pattern only.
-        regexp = pattern_file is None and inputs.get("use_regexp")
+        regexp = inputs.get("use_regexp")
         if regexp and inputs.get("degenerate"):
             return "Inputs use_regexp and degenerate cannot be used together; write the degenerate bases as a regular expression"
         if regexp and mismatches > 0:
             return "Inputs use_regexp and max_mismatch cannot be used together; set max_mismatch to 0 or leave use_regexp off"
         if inputs.get("degenerate") and mismatches > 0:
             return "Inputs degenerate and max_mismatch cannot be used together; set max_mismatch to 0 or leave degenerate off"
+        if inputs.get("by_name") and mismatches > 0:
+            return "Inputs by_name and max_mismatch cannot be used together: mismatches are for sequences; set max_mismatch to 0 or leave by_name off"
         return True
 
     @classmethod
@@ -2702,8 +2703,8 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
             if inputs.get("use_regexp") or inputs.get("by_name"):
                 pattern = _one_pattern(pattern)
             cmd.extend(["--pattern", pattern])
-            if inputs.get("use_regexp"):
-                cmd.append("--use-regexp")
+        if inputs.get("use_regexp"):
+            cmd.append("--use-regexp")
         for key, flag in (
             ("allow_duplicated_patterns", "--allow-duplicated-patterns"),
             ("by_name", "--by-name"),
@@ -2744,7 +2745,7 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
             "optional": {
                 "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence. Without use_regexp and by_name, commas separate several. When empty, pattern_file is used"}),
                 "pattern_file": ("FILE", {"description": "Text file with one pattern per line"}),
-                "use_regexp": ("BOOLEAN", {"default": False, "description": "Interpret expression pattern as a regular expression"}),
+                "use_regexp": ("BOOLEAN", {"default": False, "description": "Read the pattern, or each line of pattern_file, as a regular expression"}),
                 "allow_duplicated_patterns": ("BOOLEAN", {"default": False, "advanced": True}),
                 "by_name": ("BOOLEAN", {"default": False, "description": "Match against full sequence name/header"}),
                 "by_seq": ("BOOLEAN", {"default": False, "description": "Search sequence content"}),
@@ -2754,7 +2755,7 @@ class _SeqKitGrepContract(ToolsIUCCommandContract):
                 "delete_matched": ("BOOLEAN", {"default": False, "advanced": True}),
                 "ignore_case": ("BOOLEAN", {"default": False, "description": "Ignore case"}),
                 "invert_match": ("BOOLEAN", {"default": False, "description": "Select non-matching records"}),
-                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches for sequence search"}),
+                "max_mismatch": ("INT", {"default": 0, "min": 0, "description": "Allowed mismatches; above 0 searches the sequences and cannot be used with degenerate, use_regexp or by_name"}),
                 "only_positive_strand": ("BOOLEAN", {"default": False, "description": "Search only the positive strand"}),
                 "region": ("STRING", {"default": "", "description": "Sequence region such as 1:30, 1:100 or -12:-1; both ends are needed. Searches the sequences"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
@@ -3077,7 +3078,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
         if inputs.get("degenerate"):
             if mismatches > 0:
                 return "Inputs degenerate and max_mismatch cannot be used together; set max_mismatch to 0 or leave degenerate off"
-        elif pattern_file is None and inputs.get("use_regexp"):
+        elif inputs.get("use_regexp"):
             if mismatches > 0:
                 return "Inputs use_regexp and max_mismatch cannot be used together; set max_mismatch to 0 or leave use_regexp off"
             if inputs.get("use_fmi"):
@@ -3093,10 +3094,9 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
             cmd.extend(["--pattern-file", pattern_file])
         else:
             pattern = str(inputs.get("pattern", ""))
-            if inputs.get("use_regexp"):
-                cmd.extend(["--pattern", _one_pattern(pattern), "--use-regexp"])
-            else:
-                cmd.extend(["--pattern", pattern])
+            cmd.extend(["--pattern", _one_pattern(pattern) if inputs.get("use_regexp") else pattern])
+        if inputs.get("use_regexp"):
+            cmd.append("--use-regexp")
         output_mode = str(inputs.get("output_mode", ""))
         if output_mode:
             cmd.append(output_mode)
@@ -3140,7 +3140,7 @@ class _SeqKitLocateContract(ToolsIUCCommandContract):
             "optional": {
                 "pattern": ("STRING", {"default": "", "description": "Pattern or motif sequence. Without use_regexp, commas separate several. When empty, pattern_file is used"}),
                 "pattern_file": ("FILE", {"description": "FASTA file with motif sequences"}),
-                "use_regexp": ("BOOLEAN", {"default": False, "description": "Interpret expression pattern as a regular expression"}),
+                "use_regexp": ("BOOLEAN", {"default": False, "description": "Read the pattern, or each motif in pattern_file, as a regular expression"}),
                 "seq_type": ("STRING", {"default": "auto", "options": ["auto", "dna", "rna", "protein"], "description": "Sequence type"}),
                 "output_mode": ("STRING", {"default": "", "options": ["", "--gtf", "--bed"], "description": "Output format"}),
                 "circular": ("BOOLEAN", {"default": False, "description": "Treat sequences as circular", "advanced": True}),
