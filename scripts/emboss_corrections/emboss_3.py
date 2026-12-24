@@ -164,6 +164,15 @@ CORRECTIONS: dict[str, dict] = {
             "datafile": {"required": True, "description": ENZYME_FILE},
         },
     },
+    "emboss_showfeat": {
+        "inputs": {
+            # The ACD's own text breaks off mid-sentence and offers a joining
+            # order that is not a value of this list.
+            "sort": {
+                "description": "Order of the features; joinfeatures joins coding regions. Values: source, start = start position, type, nosort = input order",
+            },
+        },
+    },
     "emboss_seqretsplit": {
         "outputs": {"outseq": {"required": False}},
         "more_outputs": [{"name": "sequences", "file": ".", "type": "DIRECTORY"}],
