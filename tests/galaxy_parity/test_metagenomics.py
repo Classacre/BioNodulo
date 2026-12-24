@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from tests.galaxy_parity._helpers import _node_class
@@ -223,8 +224,8 @@ def test_eukrep_renders_fasta_and_names_commands_and_outputs(tmp_path: Path) -> 
             "output": "/work/eukrep",
         }
     ) == (
-        "ln -s 'metagenome scaffolds.fa.gz' input.fa.gz && "
-        "EukRep -i input.fa.gz -o /work/eukrep/output.fa --min 5000 --kmer_len 4 "
+        "gunzip -c 'metagenome scaffolds.fa.gz' > input.fa && "
+        "EukRep -i input.fa -o /work/eukrep/output.fa --min 5000 --kmer_len 4 "
         "--prokarya /work/eukrep/output_prokarya.fa -m strict --tie skip"
     )
     assert node_class.PLAN_OUTPUTS({"prokarya": True, "seq_names": False}, tmp_path) == [
@@ -244,24 +245,26 @@ def test_eukrep_renders_fasta_and_names_commands_and_outputs(tmp_path: Path) -> 
         }
     ) == (
         "ln -s contigs.fasta input.fasta && "
-        "EukRep -i input.fasta -o /work/eukrep/output.fa --min 3000 --kmer_len 5 "
-        "--prokarya /work/eukrep/output_prokarya.fa --seq_names -m balanced --tie euk"
+        "EukRep -i input.fasta -o /work/eukrep/eukaryote_names.txt --min 3000 --kmer_len 5 "
+        "--prokarya /work/eukrep/prokaryote_names.txt --seq_names -m balanced --tie euk"
     )
     assert node_class.PLAN_OUTPUTS({"prokarya": True, "seq_names": True}, tmp_path) == [
-        tmp_path / "eukrep" / "output.fa",
-        tmp_path / "eukrep" / "output_prokarya.fa",
+        tmp_path / "eukrep" / "eukaryote_names.txt",
+        tmp_path / "eukrep" / "prokaryote_names.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"prokarya": False, "seq_names": True}, tmp_path) == [
-        tmp_path / "eukrep" / "output.fa",
+        tmp_path / "eukrep" / "eukaryote_names.txt",
     ]
     assert node_class.VALIDATE_INPUTS({"input": ""}) == "input FASTA is required"
     assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "kmer_len": 2}) == "kmer_len must be between 3 and 6"
-    assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "min": -1}) == "min must be >= 0"
+    assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "min": -1}) == (
+        "min -1 does not work: EukRep cuts sequences into pieces of 5000 bases, use between 1 and 5000"
+    )
     assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "stringency": "bad"}) == (
         "stringency must be one of: strict, balanced, lenient"
     )
     assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "tie": "bad"}) == "tie must be one of: euk, prok, rand, skip"
-    assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "kmer_len": 5, "min": 0}) is True
+    assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "kmer_len": 5, "min": 1}) is True
 
 
 def test_nonpareil_exposes_galaxy_metadata_and_citation() -> None:
@@ -359,7 +362,7 @@ def test_nonpareil_renders_coverage_command_and_outputs(tmp_path: Path) -> None:
         "input_format must be one of: fasta, fastq"
     )
     assert node_class.VALIDATE_INPUTS({"input": "reads.fastq", "min_overlapping": 101}) == (
-        "min_overlapping must be between 0 and 100"
+        "min_overlapping must be between 1 and 100"
     )
     assert node_class.VALIDATE_INPUTS({"input": "reads.fastq", "threads": 0}) == "threads must be >= 1"
     assert node_class.VALIDATE_INPUTS({"input": "reads.fastq", "algo": "kmer", "input_format": "fastq"}) is True
@@ -1093,7 +1096,7 @@ def test_binette_renders_binning_refinement_command_outputs_and_validation(tmp_p
         "-o",
         "/work/binette/output/",
         "-w",
-        "2",
+        "2.0",
         "--checkm2_db",
         "/db/checkm2/current.dmnd",
     ]
@@ -1134,17 +1137,20 @@ def test_bin_refiner_renders_refinement_command_outputs_and_validation(tmp_path:
     assert "10.1093/bioinformatics/btx086" in info["citation_dois"]
     assert node_class.render_command(
         {
-            "input_bins": ["MetaBAT 17.fa.gz", "Concoct/bin 1.fasta", "MaxBin#2.fa"],
+            "input_bins": ["MetaBAT 17.fa.gz"],
+            "input_bins_2": ["Concoct/bin 1.fasta"],
+            "input_bins_3": ["MaxBin#2.fa"],
             "element_identifiers": ["MetaBAT 17", "Concoct/bin 1", ""],
             "input_exts": ["fasta.gz", "fasta", "fasta"],
             "m": 256,
             "output": "/work/bin_refiner",
         }
     ) == (
-        "mkdir -p /work/bin_refiner/input_bin_dir/bins && "
-        "gunzip -c 'MetaBAT 17.fa.gz' > /work/bin_refiner/input_bin_dir/bins/MetaBAT_17.fasta.gz && "
-        "ln -s 'Concoct/bin 1.fasta' /work/bin_refiner/input_bin_dir/bins/Concoct_bin_1.fasta && "
-        "ln -s 'MaxBin#2.fa' /work/bin_refiner/input_bin_dir/bins/MaxBin_2.fa.fasta && "
+        "mkdir -p /work/bin_refiner/input_bin_dir/bins_1 /work/bin_refiner/input_bin_dir/bins_2 "
+        "/work/bin_refiner/input_bin_dir/bins_3 && "
+        "gunzip -c 'MetaBAT 17.fa.gz' > /work/bin_refiner/input_bin_dir/bins_1/MetaBAT_17.fasta && "
+        "ln -s 'Concoct/bin 1.fasta' /work/bin_refiner/input_bin_dir/bins_2/Concoct_bin_1.fasta && "
+        "ln -s 'MaxBin#2.fa' /work/bin_refiner/input_bin_dir/bins_3/MaxBin_2.fasta && "
         "Binning_refiner -i /work/bin_refiner/input_bin_dir -p refined -m 256 && "
         "mv /work/bin_refiner/refined_Binning_refiner_outputs/refined_contigs.txt "
         "/work/bin_refiner/refined_contigs.tsv && "
@@ -1158,8 +1164,58 @@ def test_bin_refiner_renders_refinement_command_outputs_and_validation(tmp_path:
         tmp_path / "bin_refiner" / "sources_and_length.tsv",
     ]
     assert node_class.VALIDATE_INPUTS({"input_bins": []}) == "at least one binned FASTA is required"
-    assert node_class.VALIDATE_INPUTS({"input_bins": ["bin.fa"], "m": 0}) == "minimum refined bin size must be >= 1 Kbp"
-    assert node_class.VALIDATE_INPUTS({"input_bins": ["bin.fa"], "m": 1}) is True
+    assert node_class.VALIDATE_INPUTS({"input_bins": ["bin.fa"], "input_bins_2": ["bin.fa"], "m": 0}) == "minimum refined bin size must be >= 1 Kbp"
+    assert node_class.VALIDATE_INPUTS({"input_bins": ["bin.fa"], "input_bins_2": ["bin.fa"], "m": 1}) is True
+    assert "bin.fasta" in str(
+        node_class.VALIDATE_INPUTS({"input_bins": ["a/bin.fa", "b/bin.fasta"], "input_bins_2": ["bin.fa"]})
+    )
+
+
+def test_bin_refiner_runs_where_its_results_are_expected(tmp_path: Path) -> None:
+    """Binning_refiner writes its result folder into the working folder."""
+    node_class = _node_class("bin_refiner")
+    bins = tmp_path / "bin.fa"
+    bins.write_text(">c\nA\n", encoding="utf-8")
+
+    class Context:
+        node_dir = tmp_path / "run"
+
+        async def run_command(self, cmd: str, *, cwd: str, **_kwargs: object) -> dict[str, object]:
+            assert Path(cwd) == self.node_dir / "bin_refiner"
+            for name in ("refined_contigs.tsv", "sources_and_length.tsv"):
+                (Path(cwd) / name).write_text("", encoding="utf-8")
+            return {"returncode": 0}
+
+    result = asyncio.run(node_class().run(input_bins=[str(bins)], input_bins_2=[str(bins)], context=Context()))
+    assert Path(result[0]).name == "refined_refined_bins"
+
+
+def test_eukrep_returns_name_lists_on_the_name_outputs(tmp_path: Path) -> None:
+    node_class = _node_class("eukrep")
+    contigs = tmp_path / "c.fa"
+    contigs.write_text(">c\nA\n", encoding="utf-8")
+
+    class Context:
+        node_dir = tmp_path / "run"
+
+        async def run_command(self, cmd: str, **_kwargs: object) -> dict[str, object]:
+            for name in ("output.fa", "output_prokarya.fa", "eukaryote_names.txt", "prokaryote_names.txt"):
+                if name in cmd:
+                    (self.node_dir / "eukrep" / name).write_text("", encoding="utf-8")
+            return {"returncode": 0}
+
+    def ports(**inputs: object) -> dict[str, str]:
+        result = asyncio.run(node_class().run(input=str(contigs), context=Context(), **inputs))
+        return {name: Path(path).name for name, path in result["outputs"].items()}
+
+    assert ports(prokarya=True, seq_names=True) == {
+        "eukaryote_names": "eukaryote_names.txt",
+        "prokaryote_names": "prokaryote_names.txt",
+    }
+    assert ports(prokarya=True) == {
+        "eukaryote_sequences": "output.fa",
+        "prokaryote_sequences": "output_prokarya.fa",
+    }
 
 
 def test_biobox_add_taxid_renders_taxid_annotation_command_outputs_and_validation(tmp_path: Path) -> None:

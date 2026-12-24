@@ -294,34 +294,39 @@ class EukRepNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{EUKREP_CITATION_DOI}"]
     CITATION_TEXT = EUKREP_CITATION_TEXT
     VERSION = "0.6.7+galaxy0"
+    CACHE_VERSION = "0.6.7-names"
     SHELL = True
 
     @classmethod
     def _staged_input_name(cls, input_path: Any) -> str:
-        suffixes = Path(str(input_path or "")).suffixes
-        if len(suffixes) >= 2 and suffixes[-2:] == [".fa", ".gz"]:
-            return "input.fa.gz"
-        if len(suffixes) >= 2 and suffixes[-2:] == [".fasta", ".gz"]:
-            return "input.fasta.gz"
-        suffix = suffixes[-1] if suffixes else ".fa"
-        return f"input{suffix}"
+        path = Path(str(input_path or ""))
+        suffix = Path(path.stem).suffix if path.suffix.lower() == ".gz" else path.suffix
+        return f"input{suffix or '.fa'}"
+
+    @classmethod
+    def _result_names(cls, inputs: dict[str, Any]) -> tuple[str, str]:
+        if inputs.get("seq_names"):
+            return "eukaryote_names.txt", "prokaryote_names.txt"
+        return "output.fa", "output_prokarya.fa"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        staged = cls._staged_input_name(inputs.get("input"))
+        source = str(inputs.get("input", ""))
+        staged = cls._staged_input_name(source)
+        eukaryotes, prokaryotes = cls._result_names(inputs)
         cmd = [
             "EukRep",
             "-i",
             staged,
             "-o",
-            f"{_out(inputs)}/output.fa",
+            f"{_out(inputs)}/{eukaryotes}",
             "--min",
             str(inputs.get("min", 3000)),
             "--kmer_len",
             str(inputs.get("kmer_len", 5)),
         ]
         if inputs.get("prokarya"):
-            cmd.extend(["--prokarya", f"{_out(inputs)}/output_prokarya.fa"])
+            cmd.extend(["--prokarya", f"{_out(inputs)}/{prokaryotes}"])
         if inputs.get("seq_names"):
             cmd.append("--seq_names")
         cmd.extend(
@@ -332,16 +337,38 @@ class EukRepNode(CommandNode):
                 str(inputs.get("tie", "euk") or "euk"),
             ]
         )
-        return f"ln -s {shlex.quote(str(inputs.get('input', '')))} {staged} && {_shell_join(cmd)}"
+        if source.lower().endswith(".gz"):
+            stage = f"gunzip -c {shlex.quote(source)} > {staged}"
+        else:
+            stage = f"ln -s {shlex.quote(source)} {staged}"
+        return f"{stage} && {_shell_join(cmd)}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        outputs = [out / "output.fa"]
+        eukaryotes, prokaryotes = cls._result_names(inputs)
+        outputs = [out / eukaryotes]
         if inputs.get("prokarya"):
-            outputs.append(out / "output_prokarya.fa")
+            outputs.append(out / prokaryotes)
         return outputs
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        names = {
+            "output.fa": "eukaryote_sequences",
+            "output_prokarya.fa": "prokaryote_sequences",
+            "eukaryote_names.txt": "eukaryote_names",
+            "prokaryote_names.txt": "prokaryote_names",
+        }
+        return {names[path.name]: path for path in planned_paths}
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        if not isinstance(result, tuple):
+            return result
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        return {"outputs": {name: str(path) for name, path in mapped.items()}}
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -351,8 +378,8 @@ class EukRepNode(CommandNode):
             min_length = int(inputs.get("min", 3000))
         except (TypeError, ValueError):
             return "min must be an integer"
-        if min_length < 0:
-            return "min must be >= 0"
+        if not 1 <= min_length <= 5000:
+            return f"min {min_length} does not work: EukRep cuts sequences into pieces of 5000 bases, use between 1 and 5000"
         try:
             kmer_len = int(inputs.get("kmer_len", 5))
         except (TypeError, ValueError):
@@ -377,10 +404,10 @@ class EukRepNode(CommandNode):
                 "input": ("FASTA", {"description": "Metagenomic sequences in FASTA or FASTA.GZ format"}),
             },
             "optional": {
-                "min": ("INT", {"default": 3000, "min": 0, "description": "Minimum sequence length for prediction"}),
+                "min": ("INT", {"default": 3000, "min": 1, "max": 5000, "description": "Minimum sequence length for prediction"}),
                 "kmer_len": ("INT", {"default": 5, "min": 3, "max": 6, "description": "K-mer length"}),
-                "prokarya": ("BOOLEAN", {"default": False, "description": "Also output predicted prokaryotic sequences"}),
-                "seq_names": ("BOOLEAN", {"default": False, "description": "Output sequence headers instead of full FASTA records"}),
+                "prokarya": ("BOOLEAN", {"default": False, "description": "Also output all sequences not called eukaryotic, including those too short to classify; with seq_names only the names called prokaryotic"}),
+                "seq_names": ("BOOLEAN", {"default": False, "description": "Output only sequence names, on the two name outputs, instead of FASTA records"}),
                 "stringency": (
                     "STRING",
                     {
@@ -842,7 +869,8 @@ class NonpareilNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        staged = f"{out}/input"
+        source = str(inputs.get("input", ""))
+        staged = f"{out}/input.gz" if source.lower().endswith(".gz") else f"{out}/input"
         summary_path = f"{out}/{cls._summary_label(inputs)}"
         slots = f"${{GALAXY_SLOTS:-{inputs.get('threads', 2)}}}"
         memory = f"${{NONPAREIL_MAX_MEMORY:-{inputs.get('max_memory', 1024)}}}"
@@ -901,7 +929,7 @@ class NonpareilNode(CommandNode):
         command = _shell_join(cmd)
         command = command.replace(shlex.quote(memory), memory).replace(shlex.quote(slots), slots)
         parts = [
-            f"ln -s {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(staged)}",
+            f"ln -s {shlex.quote(source)} {shlex.quote(staged)}",
             command,
             f"cp {shlex.quote(summary_path)} {shlex.quote(f'{out}/summary.tsv')}",
         ]
@@ -936,8 +964,12 @@ class NonpareilNode(CommandNode):
                 value = float(inputs.get(key, {"subsampling": 0.7, "max_sampling_portion": 1, "sampling_portion_interval": 0.01}.get(key, 0)))
             except (TypeError, ValueError):
                 return f"{key} must be a number"
-            if value < 0:
-                return f"{key} must be >= 0"
+            if key == "subsampling" and not 0 <= value < 1:
+                return f"subsampling {value:g} does not work: use 0 or more, and below 1"
+            if key == "sampling_portion_interval" and not 0 < value <= 1:
+                return f"sampling_portion_interval {value:g} does not work: use a value above 0 and at most 1"
+            if not 0 <= value <= 1:
+                return f"{key} must be between 0 and 1"
         for key, default in (
             ("subsample_per_point", 1024),
             ("max_query_reads", 1000),
@@ -954,12 +986,16 @@ class NonpareilNode(CommandNode):
                 return f"{key} must be >= 0"
             if key in {"threads", "max_memory"} and value < 1:
                 return f"{key} must be >= 1"
+            if key == "subsample_per_point" and value < 1:
+                return "subsample_per_point must be at least 1"
+            if key == "kmer_size" and not 1 <= value <= 32:
+                return "kmer_size must be between 1 and 32"
         try:
             min_overlapping = int(inputs.get("min_overlapping", 50))
         except (TypeError, ValueError):
             return "min_overlapping must be an integer"
-        if not 0 <= min_overlapping <= 100:
-            return "min_overlapping must be between 0 and 100"
+        if not 1 <= min_overlapping <= 100:
+            return "min_overlapping must be between 1 and 100"
         for key in ("sim_thres", "proba"):
             if inputs.get(key) in (None, ""):
                 continue
@@ -967,8 +1003,10 @@ class NonpareilNode(CommandNode):
                 value = float(inputs.get(key))
             except (TypeError, ValueError):
                 return f"{key} must be a number"
-            if value < 0:
-                return f"{key} must be >= 0"
+            if key == "sim_thres" and not 0 < value <= 1:
+                return f"sim_thres {value:g} does not work: use a value above 0 and at most 1"
+            if not 0 <= value <= 1:
+                return f"{key} must be between 0 and 1"
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -983,19 +1021,19 @@ class NonpareilNode(CommandNode):
                 "input_format": ("STRING", {"default": "fastq", "options": ["fastq", "fasta"], "description": "Sequence file format"}),
             },
             "optional": {
-                "subsampling": ("FLOAT", {"default": 0.7, "min": 0, "description": "Iterative subsampling factor"}),
-                "subsample_per_point": ("INT", {"default": 1024, "min": 0, "description": "Subsamples per point"}),
-                "min_overlapping": ("INT", {"default": 50, "min": 0, "max": 100, "description": "Minimum aligned overlap percent"}),
+                "subsampling": ("FLOAT", {"default": 0.7, "min": 0, "max": 1, "description": "Iterative subsampling factor, below 1"}),
+                "subsample_per_point": ("INT", {"default": 1024, "min": 1, "description": "Subsamples per point"}),
+                "min_overlapping": ("INT", {"default": 50, "min": 1, "max": 100, "description": "Minimum aligned overlap percent"}),
                 "max_query_reads": ("INT", {"default": 1000, "min": 0, "description": "Maximum query reads"}),
                 "use_portion_in_output": ("BOOLEAN", {"default": False, "description": "Report sampled portions as fractions"}),
-                "min_sampling_portion": ("FLOAT", {"default": 0, "min": 0, "advanced": True}),
-                "max_sampling_portion": ("FLOAT", {"default": 1, "min": 0, "advanced": True}),
-                "sampling_portion_interval": ("FLOAT", {"default": 0.01, "min": 0, "advanced": True}),
+                "min_sampling_portion": ("FLOAT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "max_sampling_portion": ("FLOAT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
+                "sampling_portion_interval": ("FLOAT", {"default": 0.01, "min": 0, "max": 1, "advanced": True, "description": "Step between sampled portions, above 0"}),
                 "use_rev_comp": ("BOOLEAN", {"default": False, "description": "Do not use reverse-complement matching"}),
                 "n_as_mismatches": ("BOOLEAN", {"default": False, "description": "Treat Ns as mismatches"}),
-                "sim_thres": ("FLOAT", {"default": "", "min": 0, "description": "Similarity threshold"}),
-                "kmer_size": ("INT", {"default": 24, "min": 0, "description": "K-mer size"}),
-                "proba": ("FLOAT", {"default": "", "min": 0, "description": "Probability of using a sequence as query"}),
+                "sim_thres": ("FLOAT", {"default": "", "min": 0, "max": 1, "description": "Similarity threshold, above 0"}),
+                "kmer_size": ("INT", {"default": 24, "min": 1, "max": 32, "description": "K-mer size"}),
+                "proba": ("FLOAT", {"default": "", "min": 0, "max": 1, "description": "Probability of using a sequence as query"}),
                 "seed": ("INT", {"default": 1000, "min": 0, "description": "Random seed"}),
                 "threads": ("INT", {"default": 2, "min": 1, "max": 128}),
                 "max_memory": ("INT", {"default": 1024, "min": 1, "description": "Fallback maximum memory in MB"}),
