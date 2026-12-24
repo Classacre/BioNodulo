@@ -71,14 +71,13 @@ dev = [
 cloud = [
     "boto3>=1.43.50",
 ]
-# Reading ONT raw signal in-process (the pod5_subset node). A native wheel, so
-# it stays out of the default and dev installs. Of the automated installs only
-# CI's Python job passes it: the desktop, the worker and the editor image do
-# not, so the pod5_subset step of the ROBUST Designer template fails at run time
-# on the desktop and on cloud runs. tests/test_shipped_installs.py keeps the
-# list of such gaps.
+# The library behind the POD5 Subset step. A workflow gets pod5 from its own
+# environment, so no shipped install passes this extra. It is for the tests that
+# use the real library, and for running the step without an environment, in the
+# backend's own Python. A native wheel, so it stays out of the default and dev
+# installs.
 nanopore = [
-    "pod5>=0.3.44",
+    "pod5>=0.3.49",
 ]
 
 [project.scripts]
