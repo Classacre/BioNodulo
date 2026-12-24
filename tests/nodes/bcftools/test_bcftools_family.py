@@ -986,7 +986,7 @@ def test_bcftools_plugin_tag2tag_rejects_upstream_todo_modes(
         {"defaults": "AD:.", "conversion": "LPL-to-PL"},
         {"defaults": "PL:.", "conversion": "LAD-to-AD"},
         {"skip_nalt": 2, "conversion": "PL-to-GT"},
-        {"threshold": 0.2, "conversion": "PL-to-GT"},
+        {"threshold": 0.2, "conversion": "PL-to-GP"},
     ],
 )
 def test_bcftools_plugin_tag2tag_rejects_invalid_or_noop_controls(
@@ -1097,25 +1097,14 @@ def test_bcftools_plugin_mendelian_run_parser_has_no_plugin_separator(registry: 
         "father": "F",
         "mother": "M",
         "regions": "chr1",
-        "regions_overlap": "2",
         "targets": "chr1:10-20",
-        "targets_overlap": "0",
         "output": OUTPUT,
     }
     assert node_class.VALIDATE_INPUTS(inputs) is True
     command = node_class.render_command(inputs)
     assert "--" not in command
     assert command[-1] == "in.vcf.gz"
-    assert command[2:10] == [
-        "--regions",
-        "chr1",
-        "--regions-overlap",
-        "2",
-        "--targets",
-        "chr1:10-20",
-        "--targets-overlap",
-        "0",
-    ]
+    assert command[2:6] == ["--regions", "chr1", "--targets", "chr1:10-20"]
 
 
 @pytest.mark.parametrize(

@@ -42,5 +42,45 @@
     "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfroh.c",
     "inputs": {"input_file": "{tmp}/a.vcf.gz", "af_file": "{tmp}/freqs.tab.gz"},
     "refuses": "af_file_index"
+  },
+  {
+    "finding": "N0152",
+    "node": "bcftools_plugin_mendelian",
+    "why": "+mendelian2 lists --regions-overlap but has no case for it and stops with its usage text",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/plugins/mendelian2.c",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "child": "C", "father": "F", "mother": "M", "regions_overlap": "1"},
+    "refuses": "regions_overlap='1'"
+  },
+  {
+    "finding": "N0152",
+    "node": "bcftools_plugin_mendelian",
+    "why": "+mendelian2 lists --targets-overlap but has no case for it and stops with its usage text",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/plugins/mendelian2.c",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "child": "C", "father": "F", "mother": "M", "targets_overlap": "record"},
+    "refuses": "targets_overlap='record'"
+  },
+  {
+    "finding": "N0155",
+    "node": "bcftools_plugin_setgt",
+    "why": "the X branch of setGT writes unphased alleles whatever the p flag says, so Xp did not give phased genotypes",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/plugins/setGT.c",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "new_gt": "Xp"},
+    "refuses": "new_gt='Xp'"
+  },
+  {
+    "finding": "N0153",
+    "node": "bcftools_plugin_tag2tag",
+    "why": "the tool applies --threshold to every conversion that writes GT, not only the one from GP",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/plugins/tag2tag.c",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "conversion": "PL-to-GT", "threshold": 0.5},
+    "has": ["--PL-to-GT\n--threshold\n0.5"]
+  },
+  {
+    "finding": "N0153",
+    "node": "bcftools_plugin_tag2tag",
+    "why": "the tool applies --threshold to every conversion that writes GT, not only the one from GP",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/plugins/tag2tag.c",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "conversion": "GL-to-GT", "threshold": 0.01},
+    "has": ["--GL-to-GT\n--threshold\n0.01"]
   }
 ]
