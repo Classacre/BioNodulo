@@ -23,6 +23,7 @@ from bionodulo.nodes.builtin.variant_family.gatk_haplotype_caller import (
     GatkHaplotypeCallerNode,
 )
 from bionodulo.nodes.builtin.variant_family.mutect2 import Mutect2Node
+from tests.support.paths import posix
 
 
 GATK_COMMIT = "76edc75c26504da94bbaee66584e107e76ee15de"
@@ -418,7 +419,7 @@ def test_mutect2_renders_explicit_tumor_normal_and_resource_roles() -> None:
         }
     )
 
-    assert Mutect2Node.render_command(inputs) == [
+    assert posix(Mutect2Node.render_command(inputs)) == [
         "gatk",
         "Mutect2",
         "-R",

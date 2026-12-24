@@ -20,6 +20,7 @@ from bionodulo.nodes.builtin.rseqc_family.adapter import (
     RSeQCCommandNode,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 NO_DEFAULT = object()
@@ -383,7 +384,7 @@ def test_optional_boolean_flags_validate_and_follow_upstream_parser_order(
         "strand": "++,-+",
         "mapq": 20,
     }
-    assert bam2wig.render_command(bam2wig_inputs) == [
+    assert posix(bam2wig.render_command(bam2wig_inputs)) == [
         "bam2wig.py",
         "-i",
         "a.bam",
@@ -411,7 +412,7 @@ def test_optional_boolean_flags_validate_and_follow_upstream_parser_order(
         "mapq": 20,
         "single_read": 0.5,
     }
-    assert fpkm.render_command(fpkm_inputs) == [
+    assert posix(fpkm.render_command(fpkm_inputs)) == [
         "FPKM_count.py",
         "-i",
         "a.bam",

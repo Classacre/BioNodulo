@@ -42,6 +42,7 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
     TOOLS_IUC_GIT_COMMIT,
     asset_path,
 )
+from tests.support.paths import posix, posix_command
 
 
 EXPECTED_IDS = {
@@ -309,11 +310,12 @@ def test_database_backed_ucsc_nodes_use_an_isolated_home_and_pinned_default_conf
     node_class: type,
     inputs: dict[str, Any],
 ) -> None:
-    command = node_class.render_command({**inputs, "output": f"/work/{node_class.NODE_ID}"})
-    assert str(PUBLIC_UCSC_DB_CONFIG) in command
+    command = posix_command(node_class.render_command({**inputs, "output": f"/work/{node_class.NODE_ID}"}))
+    config = posix(str(PUBLIC_UCSC_DB_CONFIG))
+    assert config in command
     assert "ucsc-home/.hg.conf" in command
     assert "HOME=" in command
-    assert "ucsc_db_connection.conf" not in command.replace(str(PUBLIC_UCSC_DB_CONFIG), "")
+    assert "ucsc_db_connection.conf" not in command.replace(config, "")
 
 
 def test_maffrag_precreates_an_empty_valid_artifact_for_no_alignment_results() -> None:

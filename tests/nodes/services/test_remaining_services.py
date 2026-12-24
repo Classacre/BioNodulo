@@ -79,8 +79,14 @@ def test_cnvkit_commands_follow_upstream_optional_flag_semantics() -> None:
 
 
 @pytest.mark.asyncio
-async def test_s3_download_fails_if_aws_exits_zero_without_an_artifact(tmp_path: Path) -> None:
-    node = _node_class("s3_download")()
+async def test_s3_download_fails_if_aws_exits_zero_without_an_artifact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    node_class = _node_class("s3_download")
+    node = node_class()
+    # Without the program the node downloads over HTTPS itself instead of running it.
+    module = importlib.import_module(node_class.__module__)
+    monkeypatch.setattr(module.shutil, "which", lambda name, *_args, **_kwargs: f"/usr/bin/{name}")
 
     async def fake_run_command(_command: list[str], cwd: str) -> dict[str, Any]:
         assert cwd == str(tmp_path / "s3_download")
