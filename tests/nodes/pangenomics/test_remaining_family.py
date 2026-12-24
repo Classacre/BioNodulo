@@ -317,9 +317,9 @@ def test_vcf_decompose_uses_vcfwave_or_the_named_legacy_operation() -> None:
     normalized = VCFDecomposeNode.render_command(
         {"vcf": "graph.vcf.gz", "mode": "normalize", "threads": 4, "max_length": 10000, "output": "/tmp/vcf"}
     )
-    assert normalized[:18] == [
+    assert normalized[:17] == [
         "set", "-o", "pipefail", "&&", "bgzip", "-dc", "graph.vcf.gz", "|",
-        "vcfwave", "--threads", "4", "--max-length", "10000", "|", "bcftools", "sort", "-", "|",
+        "vcfwave", "--threads", "4", "--max-length", "10000", "|", "bash", "-o", "pipefail",
     ]
     legacy = VCFDecomposeNode.render_command(
         {"vcf": "graph.vcf", "mode": "decompose", "threads": 1, "keep_info": True, "output": "/tmp/vcf"}
@@ -334,6 +334,49 @@ def test_vcf_decompose_uses_vcfwave_or_the_named_legacy_operation() -> None:
     assert VCFDecomposeNode.VALIDATE_INPUTS({"vcf": "v.vcf", "mode": "bad"}) == (
         "Unsupported VCF decompose mode: bad"
     )
+
+
+@pytest.mark.parametrize("mode", ["normalize", "decompose"])
+@pytest.mark.parametrize("records_found", [True, False])
+def test_vcf_decompose_sorts_a_vcf_whose_header_declares_nothing(
+    mode: str, records_found: bool, tmp_path: Path
+) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    for name, script in (
+        ("vcfwave", 'cat "${@: -1}"'),
+        ("vcfallelicprimitives", 'cat "${@: -1}"'),
+        ("bgzip", "cat"),
+        ("tabix", ":"),
+        ("bcftools", 'echo "the header does not declare chr2" >&2; exit 255'),
+    ):
+        (programs / name).write_text(f"#!/bin/bash\n{script}\n", encoding="utf-8", newline="\n")
+        (programs / name).chmod(0o755)
+    header = ["##fileformat=VCFv4.2", '##source="a\\tb  %s"', "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"]
+    records = [
+        "chr2\t1000\tb\tA\tC\t.\tlow\tDP=3",
+        "chr2\t99\ta\tA\tG\t.\t.\tDP=1",
+        "chr10\t7\tz\tA\tG\t.\t.\tNOTE=two words",
+        "chr10\t7\tc\tA\tT\t.\t.\t.",
+        "chr2\t500\td\tA\tT\t.\t.\t.",
+    ] if records_found else []
+    vcf = tmp_path / "in.vcf"
+    vcf.write_text("\n".join([*header, *records]) + "\n", encoding="utf-8", newline="\n")
+    step = tmp_path / "step"
+    step.mkdir()
+    command, _shown = render_command_for_run(
+        VCFDecomposeNode, {"vcf": vcf.as_posix(), "mode": mode, "output": step.as_posix()}
+    )
+
+    done = subprocess.run(
+        [posix_shell_program(), "-c", f'PATH="$PWD/bin:$PATH"\n{command}'],
+        cwd=tmp_path, capture_output=True, text=True, check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    # Positions go up, contigs keep the order they came in, records at one position too.
+    expected = [records[number] for number in (1, 4, 0, 2, 3)] if records_found else []
+    assert (step / "decomposed_vcf.vcf.gz").read_text(encoding="utf-8").splitlines() == [*header, *expected]
 
 
 def test_pangenome_sv_deconstructs_a_real_xg_and_returns_the_tbi() -> None:

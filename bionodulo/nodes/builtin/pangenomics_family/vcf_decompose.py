@@ -8,6 +8,15 @@ from typing import Any
 from .common import _non_negative_int, _path_value, _positive_int
 from .evidence import PangenomicsCommandContract
 
+# bcftools sort stops on a contig, filter or field the header does not declare; vcflib and tabix do not need those lines.
+# Contigs keep the order in which they first appear.
+_SORT_RECORDS = r"""while IFS= read -r line; do
+  printf "%s\n" "$line"
+  [[ $line == "#CHROM"* ]] && break
+done
+awk -F "\t" -v OFS="\t" "!(\$1 in rank) { rank[\$1] = ++contigs } { print rank[\$1], \$0 }" |
+  LC_ALL=C sort -s -t $'\t' -k1,1n -k3,3n | cut -f2-"""
+
 
 class VCFDecomposeNode(PangenomicsCommandContract):
     """Decompose complex pangenome VCF records into primitive alleles."""
@@ -19,8 +28,8 @@ class VCFDecomposeNode(PangenomicsCommandContract):
     SEARCH_ALIASES = ["vcf", "decompose", "pangenome vcf", "primitive variants", "vcflib", "normalize"]
     RETURN_TYPES = ("VCF_GZ", "VCF_INDEX")
     RETURN_NAMES = ("decomposed_vcf", "decomposed_vcf_index")
-    REQUIRED_EXECUTABLES = ["vcfwave", "vcfallelicprimitives", "bcftools", "bgzip", "tabix"]
-    REQUIRED_CONDA_PACKAGES = ["vcflib", "bcftools", "htslib"]
+    REQUIRED_EXECUTABLES = ["vcfwave", "vcfallelicprimitives", "bgzip", "tabix"]
+    REQUIRED_CONDA_PACKAGES = ["vcflib", "htslib"]
     DOCUMENTATION_URL = "https://github.com/vcflib/vcflib"
     VERSION = "1.0.9"
     CACHE_VERSION = "1.0.9-sorted"
@@ -77,7 +86,7 @@ class VCFDecomposeNode(PangenomicsCommandContract):
         if not compressed:
             cmd.append(vcf)
 
-        cmd.extend(["|", "bcftools", "sort", "-", "|", "bgzip"])
+        cmd.extend(["|", "bash", "-o", "pipefail", "-c", _SORT_RECORDS, "|", "bgzip"])
         cmd.extend(["--threads", str(threads)])
         cmd.extend([
             "-c",

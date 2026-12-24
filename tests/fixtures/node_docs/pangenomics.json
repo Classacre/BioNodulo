@@ -280,7 +280,10 @@
       "vcf": "/d/x.vcf"
     },
     "has": [
-      "| bcftools sort - | bgzip"
+      "-k1,1n -k3,3n | cut -f2-' | bgzip"
+    ],
+    "lacks": [
+      "bcftools"
     ],
     "why": "The pieces of one record can lie behind the start of the next, and tabix refuses a VCF that is not sorted.",
     "source": "https://github.com/vcflib/vcflib/blob/fa6831e9c83059f1c2dc71218bb5b390c5fe917a/src/vcfwave.cpp"

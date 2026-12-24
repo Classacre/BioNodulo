@@ -108,7 +108,7 @@ NODE_EVIDENCE.update(
             documentation_url=(
                 f"https://github.com/vcflib/vcflib/blob/{VCFLIB_COMMIT}/doc/vcfwave.md"
             ),
-            package_constraints=("vcflib==1.0.9", "bcftools==1.24", "htslib==1.23.1"),
+            package_constraints=("vcflib==1.0.9", "htslib==1.23.1"),
             source_ref="v1.0.9",
             secondary_source_urls=(
                 "https://github.com/samtools/htslib/blob/d1a2a873552a4fb8c30b3a77620c5f8bef7a7143/bgzip.c",
