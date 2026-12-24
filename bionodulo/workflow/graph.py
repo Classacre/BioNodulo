@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from bionodulo.core.paths import printable_name
 from bionodulo.workflow.ui_nodes import is_ui_only
 
 if TYPE_CHECKING:
@@ -105,6 +106,20 @@ def edge_target_port(edge: Any, default: str = "default") -> str:
     return _port_of(edge, _TARGET_PORT_KEYS, "to", "input") or default
 
 
+def broken_link_text(position: int, edge: Any) -> str:
+    """Why :func:`edge_ref` cannot read *edge*, the link at *position* (from 1) in its workflow's list."""
+    if not isinstance(edge, dict):
+        return f"Link {position} is not an object"
+    edge_id = edge.get("id")
+    link = f"Link {position}" + (f" ('{printable_name(edge_id)}')" if isinstance(edge_id, str) and edge_id else "")
+    source, target = edge_source(edge), edge_target(edge)
+    if source:
+        return f"{link} from node '{printable_name(source)}' does not say which node it goes to"
+    if target:
+        return f"{link} into node '{printable_name(target)}' does not say which node it comes from"
+    return f"{link} names neither of its nodes"
+
+
 def _as_ref(edge: Any) -> EdgeRef | None:
     return edge if isinstance(edge, EdgeRef) else edge_ref(edge)
 
@@ -153,6 +168,33 @@ def topological_order(node_ids: Iterable[Any], edges: Iterable[Any]) -> list[str
 def cycle_nodes(node_ids: Iterable[Any], edges: Iterable[Any]) -> list[str]:
     """The nodes a cycle holds back (members of a cycle and what they feed), in declaration order."""
     return _kahn(node_ids, edges)[1]
+
+
+def cycle_path(node_ids: Iterable[Any], edges: Iterable[Any]) -> list[str]:
+    """The nodes of one circle, each feeding the next and the last the first; empty when there is none.
+
+    The node declared first stands first. Unlike :func:`cycle_nodes` it
+    leaves out what a circle only feeds, and of several circles it names one.
+    """
+    links = [ref for edge in edges if (ref := _as_ref(edge)) is not None]
+    held_back = cycle_nodes(node_ids, links)
+    if not held_back:
+        return []
+    position = {node_id: index for index, node_id in enumerate(held_back)}
+    # Every node that is held back waits for another one that is, so walking
+    # backwards from any of them comes round to a node it has passed.
+    waits_for: dict[str, str] = {}
+    for ref in links:
+        if ref.source in position and ref.target in position:
+            waits_for.setdefault(ref.target, ref.source)
+    trail: dict[str, int] = {}
+    node_id = held_back[0]
+    while node_id not in trail:
+        trail[node_id] = len(trail)
+        node_id = waits_for[node_id]
+    circle = list(trail)[trail[node_id]:][::-1]
+    first = circle.index(min(circle, key=position.__getitem__))
+    return circle[first:] + circle[:first]
 
 
 def reachable(start: Iterable[str], adjacency: Mapping[str, Iterable[str]]) -> set[str]:
@@ -312,10 +354,11 @@ class WorkflowGraph:
             raw_edges = []
         links: list[Link] = []
         unreadable: list[Any] = []
-        for edge in raw_edges:
+        for position, edge in enumerate(raw_edges, 1):
             ref = edge_ref(edge)
             if ref is None:
                 unreadable.append(edge)
+                problems.append(ReadProblem(None, "invalid_edge", broken_link_text(position, edge)))
             else:
                 links.append(Link(edge, ref))
         return cls(nodes=nodes, links=links, unreadable_edges=unreadable, registry=registry, problems=problems)
@@ -410,8 +453,8 @@ class WorkflowGraph:
                     names.add(str(name))
         return names
 
-    def literal_input_names(self, node_id: str) -> set[str]:
-        """The names under the node's ``inputs`` object that the engine runs with a value.
+    def literal_inputs(self, node_id: str) -> dict[str, Any]:
+        """The values under the node's ``inputs`` object that the engine runs with.
 
         The engine reads ``inputs`` before anything else: an entry is a value,
         or ``{"value": ...}`` around one. A dict without ``value`` is a type
@@ -420,19 +463,19 @@ class WorkflowGraph:
         """
         raw = self.nodes.get(node_id, {}).get("inputs")
         if not isinstance(raw, dict):
-            return set()
-        names: set[str] = set()
-        for name, entry in raw.items():
-            value = entry.get("value") if isinstance(entry, dict) else entry
-            if value is not None:
-                names.add(str(name))
-        return names
+            return {}
+        entries = {str(name): entry.get("value") if isinstance(entry, dict) else entry for name, entry in raw.items()}
+        return {name: value for name, value in entries.items() if value is not None}
+
+    def literal_input_names(self, node_id: str) -> set[str]:
+        """The names of :meth:`literal_inputs`."""
+        return set(self.literal_inputs(node_id))
 
     def values(self, node_id: str) -> dict[str, Any]:
         """The node's params, with its widgets over them.
 
         Only those two: the values a node holds under ``inputs`` are
-        :meth:`literal_input_names`.
+        :meth:`literal_inputs`.
         """
         node = self.nodes.get(node_id, {})
         values: dict[str, Any] = {}
@@ -442,8 +485,9 @@ class WorkflowGraph:
         return values
 
     def values_with_defaults(self, node_id: str) -> dict[str, Any]:
-        """:meth:`values` plus the defaults the node class declares for what the node does not set."""
-        values = self.values(node_id)
+        """What the node runs on where no link feeds it: :meth:`literal_inputs`, then :meth:`values`, then the defaults
+        its class declares."""
+        values = {**self.values(node_id), **self.literal_inputs(node_id)}
         for section in (self.input_types(node_id) or {}).values():
             if not isinstance(section, dict):
                 continue

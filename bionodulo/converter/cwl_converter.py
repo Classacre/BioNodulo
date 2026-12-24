@@ -275,7 +275,7 @@ def _node_to_builtin_runner_tool(
     node_id: str, node: dict[str, Any], connected_inputs: set[str], registry: NodeRegistry,
 ) -> dict[str, Any]:
     node_type = node.get("type", "unknown")
-    node_class = _registered_node_class(node_type, registry)
+    node_class = _registered_node_class(node, registry)
     widgets = node_option_widgets(node, connected_inputs=connected_inputs)
     input_types = node_class.INPUT_TYPES()
     specs = dict(_node_runner_input_specs(input_types))
@@ -342,7 +342,8 @@ def _node_to_builtin_runner_tool(
     }
 
 
-def _registered_node_class(node_type: str, registry: NodeRegistry) -> Any:
+def _registered_node_class(node: dict[str, Any], registry: NodeRegistry) -> Any:
+    node_type = node.get("type", "unknown")
     node_class = registry.get(node_type)
     if node_class is not None and not node_class.__module__.startswith("bionodulo.nodes.builtin."):
         # The exported tool runs cwl_node_runner, which knows builtin nodes
@@ -350,7 +351,9 @@ def _registered_node_class(node_type: str, registry: NodeRegistry) -> Any:
         # the id over in this registry.
         node_class = NodeRegistry.create_isolated().get(node_type)
     if node_class is None:
-        raise ValueError(f"Cannot export unsupported node type '{node_type}' to CWL")
+        raise ValueError(
+            f"CWL export cannot carry '{step_name(node)}' ({node_type}): this installation does not have that node type"
+        )
     return node_class
 
 

@@ -1247,7 +1247,11 @@
       "examples": [
         {
           "code": "cycle",
-          "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}"
+          "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}",
+          "node_ids": [
+            "a",
+            "b"
+          ]
         }
       ],
       "properties": {
@@ -1257,6 +1261,22 @@
         "message": {
           "title": "Message",
           "type": "string"
+        },
+        "node_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For the code cycle: the nodes of one circle, each feeding the next and the last the first; a node inside a subgraph as <subgraph id>/<node id>. Absent from a backend that does not name them.",
+          "title": "Node Ids"
         }
       },
       "required": [
@@ -1594,6 +1614,22 @@
           "description": "The same text as the entry of errors.",
           "title": "Message",
           "type": "string"
+        },
+        "node_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For the code cycle: the nodes of one circle, each feeding the next and the last the first; a node inside a subgraph as <subgraph id>/<node id>. Absent from a backend that does not name them.",
+          "title": "Node Ids"
         }
       },
       "required": [
@@ -3498,6 +3534,7 @@
         "semantic_violation",
         "invalid_nodes",
         "invalid_edges",
+        "invalid_edge",
         "invalid_parameter",
         "unknown_node",
         "unknown_target_node",

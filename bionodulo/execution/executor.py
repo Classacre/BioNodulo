@@ -25,7 +25,7 @@ from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.dry_run import preview_run
 from bionodulo.execution.engine.env_prefix import WorkflowEnv, resolve_workflow_env
-from bionodulo.execution.engine.inputs import resolve_workflow_parameters, with_defaults
+from bionodulo.execution.engine.inputs import bind_workflow_parameters, resolve_workflow_parameters, with_defaults
 from bionodulo.execution.engine.node_policy import cache_version, input_types_once_per_run, node_class_for
 from bionodulo.execution.engine.node_runner import process_node
 from bionodulo.execution.engine.plan import PlanError, build_execution_plan, nodes_for_semantic_check
@@ -91,6 +91,7 @@ class WorkflowExecutor:
                 **node,
                 "widgets": {},
                 "params": with_defaults(node, {}, node_class_for(self.registry, node), parameters),
+                **({"inputs": bind_workflow_parameters(node["inputs"], parameters)} if node.get("inputs") else {}),
             }
             for node in nodes.values()
         ]
@@ -134,7 +135,8 @@ class WorkflowExecutor:
             cancel_event: Asyncio event for cancellation signaling.
             emit: Callback for WebSocket events.
             input_overrides: Per-node input values applied after edge
-                resolution (override wins); used to feed a subgraph's mapped
+                resolution (override wins, but an input that gathers keeps its
+                links' values behind it); used to feed a subgraph's mapped
                 parent inputs to its inner nodes.
             _run_dir: Internal — artifact root for this (possibly nested)
                 execution; defaults to ``workspace/runs/<run_id>``.

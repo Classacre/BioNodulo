@@ -3,7 +3,8 @@
 // label as the node shows it (whole, where the node cuts it), its type in
 // words on the type's colour, and its description; a node's tool, what
 // it does and what it needs; a parameter's label, its raw name, description,
-// default and range, and where a link sets it from. It listens to one
+// default and range, and where the links set it from. An input that keeps
+// several links says so, and how many it has. It listens to one
 // pointermove on the canvas host and keeps one timer, and finds what is under
 // the pointer only when the pointer rests, through the attributes the canvas
 // puts there (data-port, data-node-title, data-widget). It stays away while
@@ -16,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { missingToolsOf } from '../../features/issues/issuesStore';
 import { getSetting } from '../../settings/store';
 import type { InputSpec, NodeMetadata } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
 import { paramLabel } from '../../utils/paramLabels';
 import { textColorOn, typeColor } from '../../utils/typeColors';
 import { TooltipBubble } from '../ui/Tooltip';
@@ -79,6 +81,11 @@ function MissingTools({ nodeId, t }: { nodeId: string; t: TFunction }) {
   );
 }
 
+/** The links into an input of a node, as the canvas draws them. */
+function linksInto(lookup: CanvasLookup, nodeId: string | undefined, input: string): RFEdge[] {
+  return lookup.edges().filter(edge => edge.target === nodeId && edge.targetHandle === input);
+}
+
 function nodeTitle(node: RFNode | undefined, fallback: string): string {
   return (node?.data as { g?: GraphNode } | undefined)?.g?.title ?? fallback;
 }
@@ -102,10 +109,16 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
     const spec = input ? specOf(g?.meta, name) : undefined;
     const description = firstLine(spec?.description || spec?.tooltip);
     const label = g ? portLabel(g, name, input ? 'in' : 'out') : name;
+    const links = handle?.dataset.gathers !== undefined ? linksInto(lookup, nodeId, name).length : undefined;
     return (
       <div className="canvas-tip">
         <div className="canvas-tip-head"><span>{label}</span><TypeBadge type={handle?.dataset.type ?? ''} t={t} /></div>
         {description && <div className="canvas-tip-line">{description}</div>}
+        {links !== undefined && (
+          <div className="canvas-tip-meta">
+            {links > 1 ? t('canvas.tooltip.severalLinks', { count: links }) : t('canvas.tooltip.takesSeveral')}
+          </div>
+        )}
       </div>
     );
   }
@@ -137,9 +150,8 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
     : spec?.min !== undefined ? t('canvas.tooltip.atLeast', { min: spec.min })
     : spec?.max !== undefined ? t('canvas.tooltip.atMost', { max: spec.max })
     : undefined;
-  const link = g.linkedParams.includes(key)
-    ? lookup.edges().find(edge => edge.target === nodeId && edge.targetHandle === key)
-    : undefined;
+  const found = g.linkedParams.includes(key) ? linksInto(lookup, nodeId, key) : [];
+  const links = gathersLinks(spec) ? found : found.slice(0, 1);
   return (
     <div className="canvas-tip">
       <div className="canvas-tip-head">
@@ -149,11 +161,11 @@ export function describeCanvasTarget(element: HTMLElement, lookup: CanvasLookup,
       {description && <div className="canvas-tip-line">{description}</div>}
       {fallback !== undefined && <div className="canvas-tip-meta">{t('canvas.tooltip.defaultValue', { value: fallback })}</div>}
       {range && <div className="canvas-tip-meta">{range}</div>}
-      {link && (
-        <div className="canvas-tip-meta">
+      {links.map(link => (
+        <div className="canvas-tip-meta" key={link.id}>
           {t('canvas.tooltip.linkedFrom', { node: nodeTitle(lookup.node(link.source), link.source), output: link.sourceHandle ?? '' })}
         </div>
-      )}
+      ))}
     </div>
   );
 }

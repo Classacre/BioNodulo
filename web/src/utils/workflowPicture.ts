@@ -15,6 +15,7 @@ import i18n from '../i18n';
 import { getSetting } from '../settings/store';
 import type { NodeMetadata, ObjectInfo, Workflow, WorkflowNode } from '../types';
 import { isDrawingOnly } from './drawingOnly';
+import { gathersLinks } from './inputLinks';
 import { getVisibleInputSpecs } from './nodeInputVisibility';
 import {
   NODE_FIELD_ROW_H, NODE_HEADER_H, NODE_LINKED_ROW_H, NODE_PIN_H, NODE_TEXT_BOX_TEXT_W, NODE_TEXT_LINE_H, NODE_WIDTH,
@@ -83,6 +84,8 @@ export interface BodyRow {
   label: string;
   top: number;
   height: number;
+  /** An input that keeps several links: its port is an upright pill on the canvas. */
+  gathers?: true;
 }
 
 export interface BodyRows {
@@ -117,9 +120,11 @@ export function nodeBodyRows(node: WorkflowNode, meta: NodeMetadata | null, link
   } else {
     const fieldKeys = new Set(getInteractiveWidgetEntries(meta, params).map(entry => entry.key));
     const visible = getVisibleInputSpecs(meta, params);
-    inputs = portRows(Object.entries({ ...visible.required, ...visible.optional })
+    const specs = { ...visible.required, ...visible.optional };
+    inputs = portRows(Object.entries(specs)
       .filter(([key, spec]) => !fieldKeys.has(key) || isInlineFileValueSpec(meta, key, spec))
-      .map(([key, spec]) => [key, paramLabel(key, spec)] as const));
+      .map(([key, spec]) => [key, paramLabel(key, spec)] as const))
+      .map(row => (gathersLinks(specs[row.key]) ? { ...row, gathers: true } : row));
     outputs = portRows(resolveNodeOutputs(meta, params).map(({ name }) => [name, paramLabel(String(name))] as const));
   }
 
@@ -267,6 +272,16 @@ export function nodeBodyPainter({ objectInfo, theme, quality = 1, shownScale = 1
     return rows;
   };
 
+  // The mark of an input that keeps several links, on the node's edge: a dot's
+  // width and 1.6 times its height, as on the canvas.
+  const dotRadius = (scale: number) => Math.max(1.5 / shown, 3 * scale);
+  const pill = (item: BodyRow, x: number, y: number, scale: number) => {
+    const radius = dotRadius(scale);
+    const height = 3.2 * radius;
+    return `<rect x="${(x - radius).toFixed(1)}" y="${(y + rowCentre(item) * scale - height / 2).toFixed(1)}" ` +
+      `width="${(2 * radius).toFixed(1)}" height="${height.toFixed(1)}" rx="${radius.toFixed(1)}"/>`;
+  };
+
   function names({ inputs, outputs, fields }: BodyRows, x: number, y: number, width: number, scale: number): string {
     // Rounded up to what is written, so that no name is drawn under the floor.
     const size = Math.ceil(Math.max(MIN_TEXT_PX / shown, getSetting('bionodulo.canvas.nodeFontSize') * scale) * 10) / 10;
@@ -300,11 +315,14 @@ export function nodeBodyPainter({ objectInfo, theme, quality = 1, shownScale = 1
     }
     // No control is drawn beside a parameter's name, so it has the whole row, not only the canvas's label column.
     for (const field of fields) parts.push(text(field, cut(field.label, row, measure)));
-    return `<g class="node-rows" font-family="Inter, sans-serif" font-size="${size.toFixed(1)}" fill="${esc(textInk!)}">${parts.join('')}</g>`;
+    // No other port has a mark beside its name: the pill says what the name does not.
+    const pills = markInk ? inputs.filter(input => input.gathers).map(input => pill(input, x, y, scale)).join('') : '';
+    return `<g class="node-rows" font-family="Inter, sans-serif" font-size="${size.toFixed(1)}" fill="${esc(textInk!)}">${parts.join('')}</g>` +
+      (pills && `<g class="node-pills" fill="${esc(markInk!)}">${pills}</g>`);
   }
 
   function marks({ inputs, outputs, fields }: BodyRows, x: number, y: number, width: number, scale: number): string {
-    const radius = Math.max(1.5 / shown, 3 * scale).toFixed(1);
+    const radius = dotRadius(scale).toFixed(1);
     const dot = (item: BodyRow, cx: number) =>
       `<circle cx="${cx.toFixed(1)}" cy="${(y + rowCentre(item) * scale).toFixed(1)}" r="${radius}"/>`;
     const thick = 1.5 / shown;
@@ -313,7 +331,7 @@ export function nodeBodyPainter({ objectInfo, theme, quality = 1, shownScale = 1
       return length <= 0 ? '' : `<rect x="${(x + GUTTER * scale).toFixed(1)}" y="${(y + rowCentre(item) * scale - thick / 2).toFixed(1)}" ` +
         `width="${length.toFixed(1)}" height="${thick.toFixed(1)}"/>`;
     };
-    return `<g class="node-rows" fill="${esc(markInk!)}">${inputs.map(item => dot(item, x)).join('')}` +
+    return `<g class="node-rows" fill="${esc(markInk!)}">${inputs.map(item => (item.gathers ? pill(item, x, y, scale) : dot(item, x))).join('')}` +
       `${outputs.map(item => dot(item, x + width)).join('')}${fields.map(bar).join('')}</g>`;
   }
 

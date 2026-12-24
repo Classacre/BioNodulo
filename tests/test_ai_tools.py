@@ -7,7 +7,8 @@ import pytest
 
 from bionodulo.ai.assistant import chat_with_tools
 from bionodulo.ai.hosted import HOSTED_MODEL, HOSTED_PROVIDER, hosted_api_base
-from bionodulo.ai.tools import ToolContext, execute_tool
+from bionodulo.ai.tools import ALL_TOOLS, ToolContext, execute_tool
+from tests.support.builtin_registry import shared_builtin_registry
 
 
 class DummyRegistry:
@@ -256,3 +257,68 @@ def test_read_workspace_file_tool_is_traversal_safe(tmp_path):
 
     escape = execute_tool("read_workspace_file", {"path": "../../../etc/passwd"}, ctx)
     assert escape["status"] == "error"
+
+
+def _wired_ctx(target_type: str) -> ToolContext:
+    """Two file inputs, the first linked into `target`, with the shipped catalogue."""
+    return ToolContext(
+        workflow={
+            "id": "wf-gather",
+            "nodes": [
+                {"id": "one", "type": "input_file", "position": [0, 0], "params": {}},
+                {"id": "two", "type": "input_file", "position": [0, 200], "params": {}},
+                {"id": "target", "type": target_type, "position": [300, 0], "params": {}},
+            ],
+            "edges": [],
+        },
+        workflow_id="wf-gather",
+        registry=shared_builtin_registry(),
+    )
+
+
+def _add_link(ctx: ToolContext, source: str, target_input: str) -> dict:
+    return execute_tool(
+        "add_edge", {"from_node": source, "from_output": "file", "to_node": "target", "to_input": target_input}, ctx
+    )
+
+
+def test_an_input_that_gathers_takes_a_second_link_after_the_first():
+    ctx = _wired_ctx("multiqc")
+
+    assert _add_link(ctx, "one", "reports")["status"] == "ok"
+    second = _add_link(ctx, "two", "reports")
+
+    assert second["status"] == "ok", second
+    assert [edge["from"]["node"] for edge in ctx.workflow["edges"]] == ["one", "two"]
+
+    again = _add_link(ctx, "one", "reports")
+    assert again["status"] == "error"
+    assert again["error"] == "That edge already exists"
+    assert len(ctx.workflow["edges"]) == 2
+
+
+def test_an_input_for_one_value_still_refuses_a_second_link():
+    ctx = _wired_ctx("data_validator")
+
+    assert _add_link(ctx, "one", "input")["status"] == "ok"
+    second = _add_link(ctx, "two", "input")
+
+    assert second["status"] == "error"
+    assert second["error"] == "Input 'input' on node 'target' is already connected"
+    assert len(ctx.workflow["edges"]) == 1
+
+
+def test_without_node_classes_a_second_link_is_refused_as_before():
+    ctx = _wired_ctx("multiqc")
+    ctx.registry = None
+
+    assert _add_link(ctx, "one", "reports")["status"] == "ok"
+
+    assert _add_link(ctx, "two", "reports")["error"] == "Input 'reports' on node 'target' is already connected"
+
+
+def test_the_assistant_is_told_which_inputs_take_several_links():
+    description = next(tool for tool in ALL_TOOLS if tool.name == "add_edge").description
+
+    assert "takes several links" in description
+    assert "in the order they were added" in description

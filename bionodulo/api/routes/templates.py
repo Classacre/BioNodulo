@@ -10,12 +10,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
-from bionodulo.core.paths import safe_child
+from bionodulo.core.paths import TEMPLATES_DIR, safe_child
 from bionodulo.workflow.ui_nodes import is_ui_only
 
 router = APIRouter()
-
-TEMPLATES_DIR = Path(__file__).resolve().parents[3] / "templates"
 
 
 def _derive_category(name: str, description: str, tools: list[str]) -> str:

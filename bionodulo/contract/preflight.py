@@ -141,10 +141,17 @@ class ValidationErrorCode(StrEnum):
     SEMANTIC_VIOLATION = "semantic_violation"
     INVALID_NODES = "invalid_nodes"
     INVALID_EDGES = "invalid_edges"
+    INVALID_EDGE = "invalid_edge"
     INVALID_PARAMETER = "invalid_parameter"
     UNKNOWN_NODE = "unknown_node"
     UNKNOWN_TARGET_NODE = "unknown_target_node"
     SUBGRAPH_TOO_DEEP = "subgraph_too_deep"
+
+
+_CIRCLE = (
+    "For the code cycle: the nodes of one circle, each feeding the next and the last the first; a node inside a "
+    "subgraph as <subgraph id>/<node id>. Absent from a backend that does not name them."
+)
 
 
 class NodeError(ContractModel):
@@ -159,6 +166,7 @@ class NodeError(ContractModel):
     code: ValidationErrorCode
     message: str = Field(description="The same text as the entry of errors.")
     input: str | None = Field(default=None, description="The input concerned, for the two missing_required codes.")
+    node_ids: list[str] | None = Field(default=None, description=_CIRCLE)
 
 
 class GraphError(ContractModel):
@@ -167,10 +175,12 @@ class GraphError(ContractModel):
     model_config = example({
         "code": "cycle",
         "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}",
+        "node_ids": ["a", "b"],
     })
 
     code: ValidationErrorCode
     message: str
+    node_ids: list[str] | None = Field(default=None, description=_CIRCLE)
 
 
 class PreflightReport(ContractModel):
