@@ -217,14 +217,15 @@ def test_calmd_and_ampliconclip_match_reference_and_output_contracts() -> None:
     assert "--no-PG" in calmd.render_command({**inputs, "no_pg": True})
 
     clip = _node("samtools_ampliconclip")
-    invalid_clip = {
+    stranded_both_ends = {
         "input_bed": "primers.bed",
         "input_bam": "a.bam",
         "threads": 2,
         "both_ends": True,
         "strand": True,
     }
-    assert clip.VALIDATE_INPUTS(invalid_clip) is not True
+    assert clip.VALIDATE_INPUTS(stranded_both_ends) is True
+    assert {"--strand", "--both-ends"} <= set(clip.render_command(stranded_both_ends))
     command = posix(clip.render_command(
         {
             "input_bed": "primers.bed",
@@ -258,7 +259,11 @@ def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) ->
     }
     assert fastx.VALIDATE_INPUTS(inputs) is True
     command = fastx.render_command(inputs)
-    assert command[:8] == [
+    assert command[:12] == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "collate",
         "-@",
@@ -411,15 +416,44 @@ def test_reheader_split_and_slice_keep_outputs_inside_declared_paths(tmp_path: P
     }
     assert slice_node.VALIDATE_INPUTS(slice_inputs) is True
     slice_command = slice_node.render_command(slice_inputs)
-    assert slice_command[:7] == [
+    assert slice_command[:12] == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "view",
         "-@",
         "1",
         "-u",
+        "-M",
         "-X",
         "a.bam",
     ]
+    for unreadable_with_m in ("HLA-A*01:01:01:01", "HLA-DRB1*12:17", "{chr1:1}:5-9", "chr1:100-", "."):
+        kept = slice_node.render_command({**slice_inputs, "regions": [unreadable_with_m, "chr2:20-30"]})
+        assert "-M" not in kept, unreadable_with_m
+        assert unreadable_with_m in kept
+    # -M cuts these contig names at the colon; the chromosomes method must pass them whole and without it.
+    named_like_regions = ["chr1:100-200", "chr1:500-600"]
+    by_name = slice_node.render_command(
+        {**slice_inputs, "slice_method": "chromosomes", "regions": [], "refs": named_like_regions}
+    )
+    assert "-M" not in by_name
+    assert by_name[by_name.index("/indexes/a.bai") + 1 : by_name.index("|")] == named_like_regions
+    regions_text = slice_node.INPUT_TYPES()["optional"]["regions"][1]["description"]
+    assert "chr1:100-200 is not found" in regions_text
+    assert "slice_method=chromosomes" in regions_text
+    for text, expected in (
+        ("chr1:1-10,chr2:20-30", ["chr1:1-10", "chr2:20-30"]),
+        ("chr1:1000-2000,100", ["chr1:1000-2000", "100"]),
+        ("chr1:5,100:1-2", ["chr1:5", "100:1-2"]),
+        ("chr1:1-100,200_alt", ["chr1:1-100", "200_alt"]),
+        ("chr-1,100", ["chr-1", "100"]),
+        ("chr7:55,019,017, chr8:1,000-2,000", ["chr7:55,019,017", "chr8:1,000-2,000"]),
+    ):
+        split = slice_node.render_command({**slice_inputs, "regions": text})
+        assert split[split.index("/indexes/a.bai") + 1 : split.index("|")] == expected, text
     assert "/indexes/a.bai" in slice_command
     assert "|" in slice_command
     assert slice_command[-1] == "-"
@@ -536,7 +570,7 @@ def test_sam_bam_aliases_preserve_ports_but_use_explicit_fai_inputs() -> None:
         "output": "/work/sam_to_bam",
     }
     assert sam_to_bam.VALIDATE_INPUTS(inputs) is True
-    assert sam_to_bam.render_command(inputs)[5:8] == ["-t", "ref.fa.fai", "a.sam"]
+    assert sam_to_bam.render_command(inputs)[9:12] == ["-t", "ref.fa.fai", "a.sam"]
 
     alias = _node("sam_to_bam")
     alias_inputs = {
@@ -549,7 +583,11 @@ def test_sam_bam_aliases_preserve_ports_but_use_explicit_fai_inputs() -> None:
     }
     assert alias.VALIDATE_INPUTS(alias_inputs) is True
     alias_command = alias.render_command(alias_inputs)
-    assert alias_command[:8] == [
+    assert alias_command[:12] == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "view",
         "-b",

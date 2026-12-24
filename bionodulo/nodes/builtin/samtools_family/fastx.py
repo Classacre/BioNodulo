@@ -38,6 +38,7 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
     CITATION_URLS = SAMTOOLS_GALAXY_CITATION_URLS
     CITATION_TEXT = SAMTOOLS_GALAXY_CITATION_TEXT
     VERSION = "1.23.1"
+    CACHE_VERSION = "1.23.1-pipefail"
     SHELL = True
     OUTPUT_FILENAMES = (
         "reads.fasta",
@@ -70,6 +71,10 @@ class SamtoolsFastxNode(SamtoolsCommandNode):
             fastx_input = input_path
         else:
             cmd = [
+                "set",
+                "-o",
+                "pipefail",
+                "&&",
                 "samtools",
                 "collate",
                 "-@",
