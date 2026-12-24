@@ -148,3 +148,20 @@ def test_vectorstrip_starts_with_either_a_vector_file_or_both_linkers(tmp_path: 
     command = node.render_command(dict(with_linkers))
     assert command[command.index("-alinker") + 1] == "ACGT"
     assert command[command.index("-blinker") + 1] == "TTGG"
+
+
+def test_transeq_still_takes_every_genetic_code_it_lists(tmp_path: Path) -> None:
+    """The check must refuse only the numbers the ACD list leaves out."""
+    module = importlib.import_module("bionodulo.nodes.builtin.emboss_family.transeq")
+    node = module.EmbossTranseqNode
+    sequence = tmp_path / "dna.fa"
+    sequence.write_text(">one\nATGGCCATTGTAATG\n", encoding="utf-8")
+    assert module.TRANSEQ_TABLES == (0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23)
+
+    for code in module.TRANSEQ_TABLES:
+        inputs = {"sequence": sequence.as_posix(), "table": code, "output": str(tmp_path)}
+        assert node.VALIDATE_INPUTS(dict(inputs)) is True, code
+    command = node.render_command(
+        {"sequence": sequence.as_posix(), "table": 11, "output": str(tmp_path)}
+    )
+    assert command[command.index("-table") + 1] == "11"

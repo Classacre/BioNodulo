@@ -9,6 +9,24 @@
     "refuses": "needs a Transfac database data file"
   },
   {
+    "finding": "N0369",
+    "node": "emboss_transeq",
+    "why": "transeq lists its genetic codes as 0-6, 9-16 and 21-23; 7 is not among them and the program stops.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/transeq.acd",
+    "make": {"dna.fa": ">one\nATGGCCATTGTAATG\n"},
+    "inputs": {"sequence": "{tmp}/dna.fa", "table": 7},
+    "refuses": "table 7 is not a genetic code"
+  },
+  {
+    "finding": "N0369",
+    "node": "emboss_transeq",
+    "why": "17 to 20 are not among the genetic codes transeq lists, so the number reached the tool and the run stopped.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/transeq.acd",
+    "make": {"dna.fa": ">one\nATGGCCATTGTAATG\n"},
+    "inputs": {"sequence": "{tmp}/dna.fa", "table": 17},
+    "refuses": "table 17 is not a genetic code"
+  },
+  {
     "finding": "N0371",
     "node": "emboss_vectorstrip",
     "why": "With readfile on, vectorstrip reads only the vector file and stops with 'vectors file not found' when there is none.",
