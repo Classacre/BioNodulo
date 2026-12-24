@@ -54,13 +54,15 @@ export interface RoomHost {
   savedBase: () => { content: RoomContent; revision: string | undefined; dirty: boolean } | null;
   /** roomContentId of the tab when it last held what this room held, if this editor remembers. */
   matched: () => string | undefined;
+  /** The same of a tab that left the room when that had not confirmed everything: the room may hold less. */
+  leftUnconfirmed: () => string | undefined;
   /** Whether the room is known to hold everything this person wrote into its document. */
   delivered: () => boolean;
   /**
-   * The tab leaves the room holding this content (roomContentId), or null
-   * when it holds edits the room may never have got.
+   * The tab is bound to the room, or leaves it, holding this content
+   * (roomContentId). Not `confirmed`: the room may never have got some of it.
    */
-  noteMatched: (content: string | null) => void;
+  noteMatched: (content: string, confirmed: boolean) => void;
   /** The tab's content is about to be replaced: what it holds becomes an undo step. */
   beforeReplace: () => void;
   /** `moot`: aborted when there is nothing left to ask; the question is then closed and answered with null. */
@@ -150,6 +152,8 @@ export class RoomSync {
    */
   private foundEmpty = false;
   private endHold: (() => void) | null = null;
+  /** Closes the question that is open. */
+  private question: AbortController | null = null;
   /** While a question about a room that somebody is filling is open: looks whether what has come since settles it. */
   private lookAgain: (() => void) | null = null;
   // The tab as it was when the room was opened: what it held before any edit
@@ -214,15 +218,23 @@ export class RoomSync {
   }
 
   /**
-   * Notes what the tab and the room agree on now, for the next time they
-   * meet: when the document is dropped, and when the page goes away. Nothing
-   * is agreed while the document holds edits the room has not confirmed: on a
-   * line that died unnoticed they are in this document only.
+   * Notes what the tab and the room hold now, for the next time they meet:
+   * once the two are bound, when the document is dropped, and when the page
+   * goes away. While the document holds edits the room has not confirmed they
+   * do not agree on it: on a line that died unnoticed those edits are in this
+   * document only. That is noted with it, and the room itself settles it the
+   * next time: one that holds exactly that content had got them after all.
    */
   remember(): void {
     if (this.state !== 'bound') return;
-    const agreed = this.host.delivered();
-    this.host.noteMatched(agreed ? docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }) : null);
+    this.host.noteMatched(
+      docContentId(this.doc, this.host.getWorkflow() ?? { name: '', parameters: [] }), this.host.delivered(),
+    );
+  }
+
+  /** Takes the open question off the screen: this document is about to be dropped, so no answer to it counts. */
+  closeQuestion(): void {
+    this.question?.abort();
   }
 
   stop(): void {
@@ -304,6 +316,9 @@ export class RoomSync {
         return this.push(tab);
       case 'adopt':
         return this.adopt(tab);
+      case 'adoptKeepMine':
+        this.host.keepCopy(tab, 'mine');
+        return this.adopt(tab);
       case 'merge':
         return this.merge(tab);
       case 'askSaved':
@@ -370,7 +385,7 @@ export class RoomSync {
     };
     this.lookAgain = lookSoon;
     this.doc.on('update', lookSoon);
-    const answer = await this.ask({ kind: 'session', workflowName: tab.name }, moot.signal);
+    const answer = await this.ask({ kind: 'session', workflowName: tab.name }, moot);
     this.lookAgain = null;
     clearTimeout(settling);
     this.doc.off('update', lookSoon);
@@ -391,11 +406,13 @@ export class RoomSync {
     }
     // Everyone else: what the tab held when the room was opened, if that was
     // something the room held too (nothing at all, what the invitation handed
-    // over, or what the tab held when it last matched this room).
+    // over, or what the tab held when it last matched this room). What the tab
+    // left with unconfirmed counts once the room is seen to hold exactly that.
     const start = this.startTab;
     if (!start) return { content: null, changed: true };
     const startContent = roomContentId(start);
-    const shared = isBlank(start) || this.host.role() === 'cloudGuest' || this.host.matched() === startContent;
+    const shared = isBlank(start) || this.host.role() === 'cloudGuest' || this.host.matched() === startContent
+      || (this.host.leftUnconfirmed() === startContent && docContentId(this.doc, start) === startContent);
     return shared ? { content: start, changed: startContent !== tabContent } : { content: null, changed: true };
   }
 
@@ -404,6 +421,8 @@ export class RoomSync {
     const base = this.base(tabContent);
     const roomEmpty = isRoomEmpty(this.doc);
     const counted = others ?? 1;
+    const roomContent = docContentId(this.doc, tab);
+    const lastHeld = this.host.matched() ?? this.host.leftUnconfirmed();
     return {
       role: this.host.role(),
       canWrite: this.host.canWrite(),
@@ -411,7 +430,8 @@ export class RoomSync {
       others: this.foundEmpty && !roomEmpty ? Math.max(counted, 1) : counted,
       roomEmpty,
       waited: this.waited,
-      roomContent: docContentId(this.doc, tab),
+      roomContent,
+      roomChanged: lastHeld !== undefined && lastHeld !== roomContent,
       tabContent,
       tabBlank: isBlank(tab),
       tabChanged: base.changed,
@@ -421,20 +441,22 @@ export class RoomSync {
     };
   }
 
-  private async ask(question: RoomQuestion, moot?: AbortSignal): Promise<RoomAnswer> {
+  private async ask(question: RoomQuestion, moot = new AbortController()): Promise<RoomAnswer> {
     this.state = 'asking';
     this.questionOpen = true;
+    this.question = moot;
     // Said when the question opens, not when it is closed: from here on the
     // tab waits for an answer, and the badge and the tab strip show it.
     this.setUnanswered(true);
     try {
-      const answer = await this.host.ask(question, moot);
+      const answer = await this.host.ask(question, moot.signal);
       // Not once this room was left: stop() said that nothing waits, and by
       // now the tab may be in the room again with a document of its own.
-      if (!this.stopped) this.setUnanswered(!answer && !moot?.aborted);
+      if (!this.stopped) this.setUnanswered(!answer && !moot.signal.aborted);
       return answer;
     } finally {
       this.questionOpen = false;
+      this.question = null;
     }
   }
 
@@ -554,6 +576,8 @@ export class RoomSync {
       if (!doc.getMap('meta').has('parameters')) bridge.onParametersChanged(tab.parameters);
     }
     this.takeLegacyGroups();
+    // Now, not only when the tab leaves: a page that is killed says nothing any more.
+    this.remember();
     host.onBound?.();
   }
 

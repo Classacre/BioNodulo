@@ -2024,6 +2024,10 @@ const es = {
       commenter: 'Comentarista',
       viewer: 'Lector',
     },
+    nowViewerTitle: 'Ahora solo puedes ver este flujo de trabajo',
+    nowViewerMessage: 'Lo que cambies desde ahora se queda en tu pantalla; los demás no lo ven.',
+    nowEditorTitle: 'Ahora puedes editar este flujo de trabajo',
+    viewerCopyKept: 'Tu versión se conservó en una pestaña propia',
     undoKept: {
       title: 'Una parte de ese paso se conservó',
       message: 'Alguien de la sesión la cambió después de ti, así que queda como la dejó.',

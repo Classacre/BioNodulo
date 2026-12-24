@@ -151,7 +151,11 @@ async function roomLine(page: Page) {
   };
 }
 
-/** Reloads the page and starts the session again for the workflow on screen: the browser still has the person's sign-in. */
+/**
+ * Reloads the page and starts the session again for the workflow on screen:
+ * the browser still has the person's sign-in. The dialog with the link opens
+ * after it, or waits behind a question.
+ */
 async function reloadAndCreateLink(page: Page, whileAway?: () => Promise<void>) {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator('#bn-boot').waitFor({ state: 'detached' });
@@ -159,7 +163,28 @@ async function reloadAndCreateLink(page: Page, whileAway?: () => Promise<void>) 
   await whileAway?.();
   await page.locator('.collab-badge').click();
   await page.getByRole('menuitem', { name: 'Create collaboration link' }).click();
-  await closeShareDialog(page);
+}
+
+const question = (page: Page) => page.getByRole('dialog', { name: 'Two versions of this workflow' });
+
+/** The person of this name in the room, by the backend's list of who is there; null when they are not. */
+function personIn(page: Page, workflowId: string, name: string): Promise<string | null> {
+  return page.evaluate(async ([id, who]) => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('bionodulo_auth_token')}` };
+    const { users } = await (await fetch('/api/collab/presence', { headers })).json() as {
+      users: Array<{ user_id: string; name: string; workflow_id: string }>;
+    };
+    return users.find(user => user.workflow_id === id && user.name === who)?.user_id ?? null;
+  }, [workflowId, name] as const);
+}
+
+/** The host gives somebody this role in the room, as the people list does. */
+function setRole(page: Page, workflowId: string, userId: string, role: 'viewer' | 'editor'): Promise<number> {
+  return page.evaluate(async body => (await fetch('/api/collab/share', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${localStorage.getItem('bionodulo_auth_token')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })).status, { workflow_id: workflowId, user_id: userId, role });
 }
 
 /** Ends the session, so the backend stops asking the next spec's editor for a sign-in. */
@@ -310,14 +335,17 @@ test.describe('a collaboration room on the app\'s own backend', () => {
     await expect(guest.page.locator('.react-flow__node')).toHaveCount(1);
 
     await reloadAndCreateLink(host.page);
-    const question = host.page.getByRole('dialog', { name: 'Two versions of this workflow' });
-    await expect(question).toBeVisible();
+    await expect(question(host.page)).toBeVisible();
+    // The dialog with the link is not in its way, also once its code has had time to come.
+    await host.page.waitForTimeout(1000);
+    await expect(host.page.getByRole('dialog')).toHaveCount(1);
     await expect(host.page.locator('.react-flow__node')).toHaveCount(2);
     await expect(host.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
     expect(Object.keys((await roomOf(host.page, 'e2e-host-silent')).nodes)).toHaveLength(1);
 
     // "Keep mine" takes the edit to the room.
-    await question.getByRole('button', { name: 'Keep mine' }).click();
+    await question(host.page).getByRole('button', { name: 'Keep mine' }).click();
+    await closeShareDialog(host.page);
     await expect(guest.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
 
     await guest.context.close();
@@ -333,13 +361,100 @@ test.describe('a collaboration room on the app\'s own backend', () => {
     await expect.poll(async () => (await storedTabs(host.page))[0]?.nodes.length).toBe(2);
 
     await reloadAndCreateLink(host.page, () => addNode(guest.page, 'debug'));
+    await closeShareDialog(host.page);
     await expect(host.page.locator('.react-flow__node')).toHaveCount(3);
     await expect(host.page.locator('.react-flow__node[data-id^="sleep_"]')).toHaveCount(1);
     await expect(host.page.locator('.collab-badge')).toContainText('2');
-    await expect(host.page.getByRole('dialog', { name: 'Two versions of this workflow' })).toHaveCount(0);
+    await expect(question(host.page)).toHaveCount(0);
 
     await guest.context.close();
     await stopSession(host.page);
     await host.context.close();
   });
+
+  test('a host who shares again alone is asked before what a guest added is replaced, and not when nobody added anything', async ({ browser, baseURL }) => {
+    const { host, guest, line } = await hostWithGuest(browser, baseURL, 'e2e-host-alone');
+    await addNode(host.page, 'sleep');
+    await expect(guest.page.locator('.react-flow__node')).toHaveCount(2);
+    await expect.poll(() => line.editConfirmed()).toBe(true);
+    await expect.poll(async () => (await storedTabs(host.page))[0]?.nodes.length).toBe(2);
+
+    // The guest adds a node and leaves; the host edits the tab outside the session.
+    await reloadAndCreateLink(host.page, async () => {
+      await addNode(guest.page, 'debug');
+      await expect.poll(async () => Object.keys((await roomOf(guest.page, 'e2e-host-alone')).nodes)).toHaveLength(3);
+      await guest.context.close();
+      await addNode(host.page, 'sleep');
+    });
+    await expect(question(host.page)).toBeVisible();
+    expect(Object.keys((await roomOf(host.page, 'e2e-host-alone')).nodes).some(id => id.startsWith('debug'))).toBe(true);
+    await question(host.page).getByRole('button', { name: "Use the session's version" }).click();
+    await closeShareDialog(host.page);
+    await expect(host.page.getByRole('tab')).toHaveText([/^Trim and QC/, /Trim and QC \(my copy\)/]);
+    await expect(host.page.locator('.react-flow__node[data-id^="debug_"]')).toHaveCount(1);
+    await stopSession(host.page);
+
+    // Nobody was in the room since: the host's next edit goes into it.
+    await addNode(host.page, 'sleep');
+    await host.page.locator('.collab-badge').click();
+    await host.page.getByRole('menuitem', { name: 'Create collaboration link' }).click();
+    await closeShareDialog(host.page);
+    await expect(host.page.locator('.collab-badge')).toContainText('Live');
+    await expect.poll(async () => Object.keys((await roomOf(host.page, 'e2e-host-alone')).nodes)).toHaveLength(4);
+    await expect(question(host.page)).toHaveCount(0);
+
+    await stopSession(host.page);
+    await host.context.close();
+  });
+
+  for (const [where, onSharedTab] of [['on the shared tab', true], ['on a tab of their own', false]] as const) {
+    test(`a guest who is made a viewer while they are ${where} can only view from then on, and is told so`, async ({ browser, baseURL }) => {
+      const id = `e2e-host-role-${onSharedTab ? 'here' : 'away'}`;
+      const host = await person(browser, baseURL, [hostWorkflow(id)]);
+      await open(host.page, '/');
+      const room = await createLink(host.page, 'Ada Host');
+      const guest = await person(browser, baseURL, [workflow('e2e-guest-role', 'My analysis', [text('string_primitive_own_1', 100, 'mine')])]);
+      await open(guest.page, `/?workflow=${encodeURIComponent(room.workflow_id)}&invite=${encodeURIComponent(room.invite_token)}`);
+      await signIn(guest.page, 'Grace Guest');
+      const badge = guest.page.locator('.collab-badge');
+      const nodes = guest.page.locator('.react-flow__node');
+      await expect(badge).toContainText('Live');
+      await expect(nodes).toHaveCount(1);
+      await expect(guest.page.getByRole('tab', { name: /Trim and QC/ })).toHaveAttribute('aria-selected', 'true');
+      // As an editor their node reaches the host.
+      await addNode(guest.page, 'debug');
+      await expect(host.page.locator('.react-flow__node')).toHaveCount(2);
+      await guest.page.waitForTimeout(1000);
+
+      const guestId = await personIn(host.page, id, 'Grace Guest');
+      expect(guestId).not.toBeNull();
+      const own = guest.page.getByRole('tab', { name: /My analysis/ });
+      if (onSharedTab) {
+        expect(await setRole(host.page, id, guestId!, 'viewer')).toBe(200);
+        await expect(badge).not.toContainText('Live');
+        await own.click();
+      } else {
+        // Out of the room by then: there is no socket to close.
+        await own.click();
+        await expect.poll(() => personIn(host.page, id, 'Grace Guest')).toBeNull();
+        expect(await setRole(host.page, id, guestId!, 'viewer')).toBe(200);
+      }
+      await expect(nodes).toHaveCount(1);
+      await guest.page.getByRole('tab', { name: /Trim and QC/ }).click();
+      await expect(guest.page.getByText('You can only view this workflow now').first()).toBeVisible();
+      await expect(badge).toContainText('Live');
+      await expect(nodes).toHaveCount(2);
+
+      await addNode(guest.page, 'sleep');
+      await guest.page.waitForTimeout(1500);
+      await expect(host.page.locator('.react-flow__node')).toHaveCount(2);
+      expect(Object.keys((await roomOf(host.page, id)).nodes)).toHaveLength(2);
+      await addNode(host.page, 'debug');
+      await expect(nodes).toHaveCount(4);
+
+      await guest.context.close();
+      await stopSession(host.page);
+      await host.context.close();
+    });
+  }
 });

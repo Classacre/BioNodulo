@@ -18,14 +18,15 @@ describe('what a room is known to hold', () => {
   it('is everything while nothing was written', () => {
     const { delivery } = room();
     expect(delivery.settled).toBe(true);
-    expect(delivery.untouched).toBe(true);
+    // Also for somebody the room takes nothing from.
+    delivery.accepted = false;
+    expect(delivery.settled).toBe(true);
   });
 
   it('does not include an edit just made', () => {
     const { delivery, write } = room();
     write();
     expect(delivery.settled).toBe(false);
-    expect(delivery.untouched).toBe(false);
   });
 
   it('includes an edit once a state request sent after it is answered', () => {
@@ -35,7 +36,28 @@ describe('what a room is known to hold', () => {
     expect(delivery.settled).toBe(false);
     delivery.answered();
     expect(delivery.settled).toBe(true);
-    expect(delivery.untouched).toBe(false);
+  });
+
+  it('does not include what the room refuses, however often it answers, and still includes what it had confirmed before', () => {
+    const { delivery, write } = room();
+    write();
+    delivery.requested();
+    delivery.answered();
+    delivery.accepted = false;
+    expect(delivery.settled).toBe(true);
+    write();
+    delivery.requested();
+    delivery.answered();
+    delivery.answered();
+    expect(delivery.settled).toBe(false);
+
+    // Those answers have used up their requests: once the room takes writes, only a new request counts.
+    delivery.accepted = true;
+    delivery.answered();
+    expect(delivery.settled).toBe(false);
+    delivery.requested();
+    delivery.answered();
+    expect(delivery.settled).toBe(true);
   });
 
   it('does not include an edit made between a request and its answer until the next answer', () => {
@@ -78,7 +100,8 @@ describe('what a room is known to hold', () => {
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(other), 'provider');
     expect(doc.getMap('nodes').has('theirs')).toBe(true);
     expect(delivery.settled).toBe(true);
-    expect(delivery.untouched).toBe(true);
+    delivery.accepted = false;
+    expect(delivery.settled).toBe(true);
   });
 
   it('is not changed by an answer nobody asked for', () => {

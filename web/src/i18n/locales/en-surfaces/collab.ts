@@ -9,6 +9,10 @@ export default addSurfaceStrings({
     cloudCollabOn: 'Live collaboration is on. Invite teammates to edit together.',
     sessionEndedTitle: 'The host ended the session',
     sessionEndedMessage: 'The workflow stays open in its tab, as it was. Changes you make now stay on this computer.',
+    nowViewerTitle: 'You can only view this workflow now',
+    nowViewerMessage: 'What you change from here on stays on your screen; the others do not see it.',
+    nowEditorTitle: 'You can edit this workflow now',
+    viewerCopyKept: 'Your version was kept in a tab of its own',
     undoKept: {
       title: 'Part of that step was kept',
       message: 'Someone in the session changed it after you did, so it stays as they left it.',
