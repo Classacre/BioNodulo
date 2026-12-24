@@ -2,11 +2,16 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
-from bionodulo.core.paths import helper_script
+from bionodulo.core.paths import helper_script, script_folder_made
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
+
+# The script imports anndata2ri, so it must not be called anndata2ri.py: Python
+# would import the script itself from its folder instead of the package.
+SCRIPT_NAME = "anndata2ri_convert.py"
+
 
 class Anndata2RiNode(CommandNode):
     """Convert between AnnData H5AD and R SingleCellExperiment RDS objects."""
@@ -54,7 +59,58 @@ class Anndata2RiNode(CommandNode):
         return f"{_out(inputs)}/{cls._output_name(inputs)}"
 
     @classmethod
+    def _script_body(cls, inputs: dict[str, Any]) -> str:
+        input_object = str(inputs.get("input_object", ""))
+        lines = [
+            "import anndata as ad",
+            "import anndata2ri",
+            "import rpy2.robjects as ro",
+            "from rpy2.rlike.container import OrdDict",
+            "ro.r('suppressPackageStartupMessages(library(SingleCellExperiment))')",
+        ]
+        if cls._direction(inputs) == "anndata2sce":
+            lines.extend(
+                [
+                    f"adata = ad.read_h5ad({input_object!r})",
+                    "with ro.conversion.localconverter(ro.default_converter + anndata2ri.converter):",
+                    "    sce = ro.conversion.py2rpy(adata)",
+                    "ro.r('saveRDS')(sce, 'outfile.rds')",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "def plain(value):",
+                    "    if isinstance(value, (OrdDict, dict)):",
+                    "        return {k: plain(v) for k, v in value.items()}",
+                    "    if isinstance(value, list):",
+                    "        return [plain(v) for v in value]",
+                    "    if isinstance(value, tuple):",
+                    "        return tuple(plain(v) for v in value)",
+                    "    return value",
+                    f"sce = ro.r('readRDS')({input_object!r})",
+                    "with ro.conversion.localconverter(ro.default_converter + anndata2ri.converter):",
+                    "    adata = ro.conversion.rpy2py(sce)",
+                    "adata.uns = plain(adata.uns)",
+                    "adata.obs.index = adata.obs.index.astype(str)",
+                    "adata.var.index = adata.var.index.astype(str)",
+                    "adata.write('outfile.h5ad', compression='gzip')",
+                ]
+            )
+        return "\n".join(lines)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        if str(inputs.get("script_path", "") or "").strip() in {"", "anndata2ri.py"}:
+            out = shlex.quote(_out(inputs))
+            # The script gets a folder made for it that holds nothing else, as in AnnDataExportNode.
+            return (
+                f"mkdir -p {out} && cd {out} && "
+                f"{script_folder_made('anndata2ri_convert')}"
+                f"cat > \"$script_folder/{SCRIPT_NAME}\" <<'PY' && "
+                f'PYTHONSAFEPATH=1 python "$script_folder/{SCRIPT_NAME}"\n'
+                f"{cls._script_body(inputs)}\nPY"
+            )
         script = helper_script(
             cls.NODE_ID,
             "anndata2ri.py",
@@ -110,7 +166,8 @@ class Anndata2RiNode(CommandNode):
                     {
                         "default": "anndata2ri.py",
                         "advanced": True,
-                        "description": "Path to the Galaxy anndata2ri helper script",
+                        "description": "Leave as it is to use the built-in conversion. To use your own Python script, "
+                        "give its absolute path; it is called with the direction, the input and the output file",
                     },
                 ),
             },

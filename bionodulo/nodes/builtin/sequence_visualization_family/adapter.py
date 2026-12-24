@@ -726,7 +726,10 @@ class _CiteSeqCountContract(_MappedOutputContract):
     ]
     ENVIRONMENT = {"type": "pixi", "name": "cite-seq-count"}
     CATEGORY = "single_cell"
-    DESCRIPTION = "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads."
+    DESCRIPTION = (
+        "Count CMO/HTO tags from raw CITE-seq or cell-hashing FASTQ reads. "
+        "The outputs named 'filtered' count UMIs and the others count reads, for the same cells."
+    )
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "CITE-seq-Count",
@@ -740,7 +743,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "UMI and read counts",
         "raw FASTQ CITE-seq",
     ]
-    RETURN_TYPES = ("YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV")
+    RETURN_TYPES = ("YAML", "TSV", "TSV", "FILE", "TSV", "TSV", "FILE", "TSV", "CSV")
     RETURN_NAMES = (
         "report",
         "output_features",
@@ -750,6 +753,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
         "output_barcodes_filtered",
         "output_matrix_filtered",
         "dense_output_matrix",
+        "unmapped_tags",
     )
     REQUIRED_EXECUTABLES = ["CITE-seq-Count", "gunzip"]
     DOCUMENTATION_URL = "https://hoohm.github.io/CITE-seq-Count/"
@@ -757,6 +761,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
     CITATION_URLS = [f"{DOI_URL}{CITE_SEQ_COUNT_CITATION_DOI}"]
     CITATION_TEXT = CITE_SEQ_COUNT_CITATION_TEXT
     VERSION = "1.4.4+galaxy0"
+    CACHE_VERSION = "1.4.4-unmapped"
     SHELL = True
 
     INPUT_TYPES_OPTIONS = ["repeat", "list_paired"]
@@ -770,6 +775,18 @@ class _CiteSeqCountContract(_MappedOutputContract):
         ("Results/umi_count/barcodes.tsv", "umi_count_barcodes.tsv"),
         ("Results/umi_count/matrix.mtx", "umi_count_matrix.mtx"),
     ]
+
+    OUTPUT_NAME_BY_BASENAME = {
+        "run_report.yaml": "report",
+        "read_count_features.tsv": "output_features",
+        "read_count_barcodes.tsv": "output_barcodes",
+        "read_count_matrix.mtx": "output_matrix",
+        "umi_count_features.tsv": "output_features_filtered",
+        "umi_count_barcodes.tsv": "output_barcodes_filtered",
+        "umi_count_matrix.mtx": "output_matrix_filtered",
+        "dense_umis.tsv": "dense_output_matrix",
+        "unmapped.csv": "unmapped_tags",
+    }
 
     @staticmethod
     def _bool_flag(value: Any) -> bool:
@@ -886,6 +903,8 @@ class _CiteSeqCountContract(_MappedOutputContract):
         commands.extend(_shell_join(["mv", source, target]) for source, target in cls.OUTPUT_MOVES)
         if cls._bool_flag(inputs.get("dense", False)):
             commands.append(_shell_join(["mv", "Results/dense_umis.tsv", "dense_umis.tsv"]))
+        if cls._bool_flag(inputs.get("unknown_tags_output", False)):
+            commands.append(_shell_join(["mv", "Results/unmapped.csv", "unmapped.csv"]))
         return " && ".join(commands)
 
     @classmethod
@@ -895,6 +914,8 @@ class _CiteSeqCountContract(_MappedOutputContract):
         outputs = [out / target for _, target in cls.OUTPUT_MOVES]
         if cls._bool_flag(inputs.get("dense", False)):
             outputs.append(out / "dense_umis.tsv")
+        if cls._bool_flag(inputs.get("unknown_tags_output", False)):
+            outputs.append(out / "unmapped.csv")
         return outputs
 
     @classmethod
@@ -974,15 +995,19 @@ class _CiteSeqCountContract(_MappedOutputContract):
             "optional": {
                 "input1": (
                     "FASTQ",
-                    {"default": [], "is_list": True, "description": "Barcode read 1 FASTQ files for repeat input"},
+                    {"default": [], "is_list": True, "description": "Barcode read 1 files for repeat input, gzip-compressed (.fastq.gz)"},
                 ),
                 "input2": (
                     "FASTQ",
-                    {"default": [], "is_list": True, "description": "HTO/CMO read 2 FASTQ files for repeat input"},
+                    {"default": [], "is_list": True, "description": "HTO/CMO read 2 files for repeat input, gzip-compressed (.fastq.gz)"},
                 ),
                 "input_collection": (
                     "JSON",
-                    {"default": {}, "description": "Paired collection with forward/read1 and reverse/read2 FASTQ entries"},
+                    {
+                        "default": {},
+                        "description": "Paired collection with forward/read1 and reverse/read2 entries, "
+                        "gzip-compressed (.fastq.gz)",
+                    },
                 ),
                 "chemistry": ("STRING", {"default": "v2", "options": cls.CHEMISTRY_OPTIONS}),
                 "cell_barcode_first_base": ("INT", {"default": 1, "min": 1, "advanced": True}),
@@ -999,7 +1024,7 @@ class _CiteSeqCountContract(_MappedOutputContract):
                 "sliding_window": ("BOOLEAN", {"default": False}),
                 "dense": ("BOOLEAN", {"default": False, "description": "Also emit dense UMI-count TSV output"}),
                 "first_n": ("INT", {"default": 0, "min": 0}),
-                "unknown_tags_output": ("BOOLEAN", {"default": False, "description": "Write top unmapped tags"}),
+                "unknown_tags_output": ("BOOLEAN", {"default": False, "description": "Give out a table of the most frequent unmapped tags"}),
                 "unknown_top_tags": ("INT", {"default": 100, "min": 1}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
             },

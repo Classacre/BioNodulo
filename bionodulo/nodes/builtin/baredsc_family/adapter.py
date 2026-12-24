@@ -6,6 +6,24 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_core_data_family.evidence import pin_contract
 
+# baredSC writes its files into the folder it runs in; what the other outputs do not take goes to other_outputs.
+KEEP_OTHER_OUTPUTS = "mv baredSC_* other_outputs"
+
+# The combine tools read these settings from the models they combine.
+MODEL_SETTINGS = (
+    "nnorm", "nsampMCMC", "automatic_restart", "minNeff", "burn_custom", "nsampBurnMCMC", "T0BurnMCMC",
+)
+
+
+def _without_effect(optional: dict[str, Any]) -> dict[str, Any]:
+    """The inputs ``optional`` of a combine node, with those of the model runs marked as unused."""
+    note = "Has no effect here: it belongs to the runs that made the models"
+    return {
+        name: (kind, {**options, "advanced": True, "description": note}) if name in MODEL_SETTINGS else (kind, options)
+        for name, (kind, options) in optional.items()
+    }
+
+
 class Baredsc1DNode(CommandNode):
     """Estimate a one-dimensional baredSC expression distribution."""
 
@@ -34,12 +52,27 @@ class Baredsc1DNode(CommandNode):
     CITATION_TEXT = BAREDSC_CITATION_TEXT
     VERSION = "1.1.3+galaxy0"
     SHELL = True
+    RUN_IN_NODE_OUTPUT_DIR = True
 
     FILETYPES = ["tabular", "anndata"]
     FILTER_COUNTS = ["0", "1", "2", "3"]
     SCALE_OPTIONS = ["Seurat", "log"]
     RESTART_OPTIONS = ["yes", "no"]
     IMAGE_FORMATS = ["png", "svg", "pdf"]
+
+    @staticmethod
+    def _log_scale_error(inputs: dict[str, Any], *names: str) -> str | None:
+        """Why the log scale cannot be used: its values are logs of fractions, so none is above 0."""
+        if str(inputs.get("xscale", "Seurat") or "Seurat") != "log":
+            return None
+        for name in names:
+            try:
+                value = float(inputs.get(name, 2.5))
+            except (TypeError, ValueError):
+                return f"{name} must be numeric"
+            if value > 0:
+                return f"{name} is {value:g}, but with xscale log it must be 0 or less"
+        return None
 
     @classmethod
     def _image_format(cls, inputs: dict[str, Any]) -> str:
@@ -157,14 +190,14 @@ class Baredsc1DNode(CommandNode):
         cmd.extend(["--output", "output", "--figure", f"baredSC.{image_format}", "--logevidence", "logevidence.txt"])
         commands = [
             _shell_join(cmd),
-            "mkdir QC output",
+            "mkdir -p QC output other_outputs",
             "mv baredSC_convergence.* QC",
             f"mv baredSC_p.{shlex.quote(image_format)} QC",
             "mv baredSC_corner.* QC",
             "mv baredSC_neff.txt output",
             "mv baredSC_pdf.txt output",
-            f"mv baredSC.{shlex.quote(image_format)} baredSC",
             "gunzip baredSC_means.txt.gz",
+            KEEP_OTHER_OUTPUTS,
         ]
         return " && ".join(commands)
 
@@ -214,7 +247,7 @@ class Baredsc1DNode(CommandNode):
                 return f"{name} must be numeric"
             if value < minimum:
                 return f"{name} must be greater than or equal to {minimum}"
-        return True
+        return cls._log_scale_error(inputs, "xmax") or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -235,7 +268,14 @@ class Baredsc1DNode(CommandNode):
                 "metadata3Values": ("STRING", {"default": ""}),
                 "xmin": ("FLOAT", {"default": 0}),
                 "xmax": ("FLOAT", {"default": 2.5}),
-                "xscale": ("STRING", {"default": "Seurat", "options": cls.SCALE_OPTIONS}),
+                "xscale": (
+                    "STRING",
+                    {
+                        "default": "Seurat",
+                        "options": cls.SCALE_OPTIONS,
+                        "description": "Scale of the axis; log needs an xmax of 0 or less",
+                    },
+                ),
                 "targetSum": ("FLOAT", {"default": 10000}),
                 "nx": ("INT", {"default": 100, "min": 1}),
                 "minScalex": ("FLOAT", {"default": 0.1}),
@@ -364,7 +404,7 @@ class Baredsc2DNode(Baredsc1DNode):
             cmd.extend(["--prettyBinsy", str(pretty_bins_y)])
         splity = str(inputs.get("splity", "") or "")
         if splity:
-            cmd.extend(["--splity", splity])
+            cmd.extend(["--splity", *splity.split()])
         if inputs.get("log1pColorScale", False):
             cmd.append("--log1pColorScale")
 
@@ -406,21 +446,15 @@ class Baredsc2DNode(Baredsc1DNode):
         cmd.extend(["--output", "output", "--figure", f"baredSC.{image_format}", "--logevidence", "logevidence.txt"])
         commands = [
             _shell_join(cmd),
-            "mkdir QC",
+            "mkdir -p QC output other_outputs",
             "mv baredSC_convergence.* QC",
             f"mv baredSC_p.{shlex.quote(image_format)} QC",
             "mv baredSC_corner.* QC",
-            "mkdir output",
             "mv baredSC_neff.txt output",
             "mv baredSC_pdf2d.txt output",
             "mv baredSC_pdf2d_flat.txt output",
-            f"mv baredSC.{shlex.quote(image_format)} baredSC",
+            KEEP_OTHER_OUTPUTS,
         ]
-        splity = str(inputs.get("splity", "") or "")
-        commands.extend(
-            _shell_join(["mv", f"baredSC_split{value}.txt", f"baredSC_split{value}_pdf.txt"])
-            for value in splity.split()
-        )
         return " && ".join(commands)
 
     @classmethod
@@ -472,7 +506,7 @@ class Baredsc2DNode(Baredsc1DNode):
                 return f"{name} must be numeric"
             if value < minimum:
                 return f"{name} must be greater than or equal to {minimum}"
-        return True
+        return cls._log_scale_error(inputs, "xmax", "ymax") or True
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -500,7 +534,14 @@ class Baredsc2DNode(Baredsc1DNode):
                 "ymax": ("FLOAT", {"default": 2.5}),
                 "ny": ("INT", {"default": 100, "min": 1}),
                 "minScaley": ("FLOAT", {"default": 0.1}),
-                "xscale": ("STRING", {"default": "Seurat", "options": cls.SCALE_OPTIONS}),
+                "xscale": (
+                    "STRING",
+                    {
+                        "default": "Seurat",
+                        "options": cls.SCALE_OPTIONS,
+                        "description": "Scale of both axes; log needs an xmax and a ymax of 0 or less",
+                    },
+                ),
                 "targetSum": ("FLOAT", {"default": 10000}),
                 "seed": ("INT", {"default": 1}),
                 "nnorm": ("INT", {"default": 2, "min": 1}),
@@ -514,7 +555,10 @@ class Baredsc2DNode(Baredsc1DNode):
                 "prettyBinsx": ("INT", {"default": -1, "min": -1}),
                 "prettyBinsy": ("INT", {"default": -1, "min": -1}),
                 "log1pColorScale": ("BOOLEAN", {"default": False}),
-                "splity": ("STRING", {"default": ""}),
+                "splity": (
+                    "STRING",
+                    {"default": "", "description": "Thresholds on the y gene, separated by spaces, for example 1 2.5"},
+                ),
                 "osampx": ("INT", {"default": 10, "min": 1, "advanced": True}),
                 "osampxpdf": ("INT", {"default": 4, "min": 1, "advanced": True}),
                 "osampy": ("INT", {"default": 10, "min": 1, "advanced": True}),
@@ -577,6 +621,11 @@ class BaredscCombine1DNode(Baredsc1DNode):
         )
 
     @classmethod
+    def _append_advanced(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        # The combine tool has no options for the burn phase.
+        super()._append_advanced(cmd, {**inputs, "burn_custom": "no"})
+
+    @classmethod
     def _output_paths(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         return [
@@ -594,7 +643,7 @@ class BaredscCombine1DNode(Baredsc1DNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         outputs = _as_list(inputs.get("outputs"))
-        commands = [_shell_join(["ln", "-s", output, f"{idx}.npz"]) for idx, output in enumerate(outputs)]
+        commands = [_shell_join(["ln", "-sf", output, f"{idx}.npz"]) for idx, output in enumerate(outputs)]
         image_format = cls._image_format(inputs)
         cmd = ["combineMultipleModels_1d"]
         cls._append_required_inputs(cmd, inputs)
@@ -607,10 +656,10 @@ class BaredscCombine1DNode(Baredsc1DNode):
         commands.extend(
             [
                 _shell_join(cmd),
-                "mkdir output",
+                "mkdir -p output other_outputs",
                 "mv baredSC_pdf.txt output",
-                f"mv baredSC.{shlex.quote(image_format)} baredSC",
                 "gunzip baredSC_means.txt.gz",
+                KEEP_OTHER_OUTPUTS,
             ]
         )
         return " && ".join(commands)
@@ -643,6 +692,7 @@ class BaredscCombine1DNode(Baredsc1DNode):
         required = {"outputs": ("FILE", {"is_list": True, "description": "baredSC 1D model archives to combine"})}
         required.update(base["required"])
         base["required"] = required
+        base["optional"] = _without_effect(base["optional"])
         return base
 
 class BaredscCombine2DNode(Baredsc2DNode):
@@ -738,7 +788,7 @@ class BaredscCombine2DNode(Baredsc2DNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         outputs = _as_list(inputs.get("outputs"))
-        commands = [_shell_join(["ln", "-s", output, f"{idx}.npz"]) for idx, output in enumerate(outputs)]
+        commands = [_shell_join(["ln", "-sf", output, f"{idx}.npz"]) for idx, output in enumerate(outputs)]
         image_format = cls._image_format(inputs)
         cmd = ["combineMultipleModels_2d"]
         cls._append_required_inputs(cmd, inputs)
@@ -751,16 +801,11 @@ class BaredscCombine2DNode(Baredsc2DNode):
         commands.extend(
             [
                 _shell_join(cmd),
-                "mkdir output",
+                "mkdir -p output other_outputs",
                 "mv baredSC_pdf2d.txt output",
                 "mv baredSC_pdf2d_flat.txt output",
-                f"mv baredSC.{shlex.quote(image_format)} baredSC",
+                KEEP_OTHER_OUTPUTS,
             ]
-        )
-        splity = str(inputs.get("splity", "") or "")
-        commands.extend(
-            _shell_join(["mv", f"baredSC_split{value}.txt", f"baredSC_split{value}_pdf.txt"])
-            for value in splity.split()
         )
         return " && ".join(commands)
 
@@ -793,7 +838,7 @@ class BaredscCombine2DNode(Baredsc2DNode):
         required = {"outputs": ("FILE", {"is_list": True, "description": "baredSC 2D model archives to combine"})}
         required.update(base["required"])
         base["required"] = required
-        optional = dict(base["optional"])
+        optional = _without_effect(base["optional"])
         optional["getPVal"] = (
             "BOOLEAN",
             {"default": False, "advanced": True, "description": "Use fewer samples to estimate the p-value"},

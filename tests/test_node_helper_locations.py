@@ -203,10 +203,13 @@ def _relative_scripts(command: str) -> list[str]:
     return found
 
 
+# anndata2ri holds the conversion itself, so a helper is only for a person who wants another one.
+HELPER_NEEDED = sorted(set(SCRIPT_CASES) - {"anndata2ri"})
+
 # --- the rule ------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case_id", sorted(SCRIPT_CASES))
+@pytest.mark.parametrize("case_id", HELPER_NEEDED)
 def test_without_a_helper_the_node_stops_before_any_command_and_names_it(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:
@@ -223,7 +226,7 @@ def test_without_a_helper_the_node_stops_before_any_command_and_names_it(
 
 
 @pytest.mark.parametrize("value", ["", "   ", None, "DEFAULT"])
-@pytest.mark.parametrize("case_id", sorted(SCRIPT_CASES))
+@pytest.mark.parametrize("case_id", HELPER_NEEDED)
 def test_the_declared_default_name_and_an_empty_value_both_mean_no_helper(
     registry: NodeRegistry, tmp_path: Path, case_id: str, value: str | None,
 ) -> None:
@@ -325,7 +328,7 @@ class _RecordingContext:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case_id", ["anndata2ri", "bam_to_scidx", "cemitool", "gfa_to_fa", "bigwig_outlier_bed"])
+@pytest.mark.parametrize("case_id", ["bam_to_scidx", "cemitool", "gfa_to_fa", "bigwig_outlier_bed"])
 async def test_a_run_without_a_helper_starts_no_command(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:
@@ -543,7 +546,7 @@ def test_the_stand_in_interpreter_starts_a_planted_file_as_the_real_one_does(tmp
 
 
 @pytest.mark.skipif(BASH is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("case_id", sorted(SCRIPT_CASES))
+@pytest.mark.parametrize("case_id", HELPER_NEEDED)
 def test_a_file_planted_under_the_helper_name_is_never_started(
     registry: NodeRegistry, tmp_path: Path, case_id: str,
 ) -> None:

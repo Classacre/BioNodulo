@@ -743,6 +743,10 @@ def _anndata_inspect_inputs(out: Path) -> dict[str, Any]:
     return {"input": "data.h5ad", "inspect": "general", "output": _posix(out)}
 
 
+def _anndata2ri_inputs(out: Path) -> dict[str, Any]:
+    return {"input_object": "data.rds", "output": _posix(out)}
+
+
 def _celltypist_inputs(out: Path) -> dict[str, Any]:
     return {"adata": "data.h5ad", "model_source": "cached", "cached_model": "Immune_All_High_v1",
             "dotplot_generate": "no", "output": _posix(out)}
@@ -753,6 +757,7 @@ def _modify_loom_inputs(out: Path) -> dict[str, Any]:
 
 
 HEREDOC_CASES = {
+    "anndata2ri": (_anndata2ri_inputs, "anndata2ri_convert.py"),
     "anndata_export": (_anndata_export_inputs, "anndata_export.py"),
     "anndata_import": (_anndata_import_inputs, "anndata_import.py"),
     "anndata_inspect": (_anndata_inspect_inputs, "anndata_inspect.py"),
