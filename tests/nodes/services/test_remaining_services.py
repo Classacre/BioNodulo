@@ -124,6 +124,11 @@ async def test_hpc_nodes_validate_and_fail_closed_without_an_adapter() -> None:
         await status.run(job_id="1234", scheduler="slurm")
 
 
+@pytest.mark.parametrize("node_id", ["hpc_submit_job", "hpc_check_status"])
+def test_hpc_nodes_say_that_the_app_has_no_scheduler(node_id: str) -> None:
+    assert _node_class(node_id).DESCRIPTION.startswith("Not available in this app:")
+
+
 @pytest.mark.asyncio
 async def test_hpc_nodes_return_typed_adapter_results() -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
