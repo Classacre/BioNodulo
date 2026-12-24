@@ -36,6 +36,16 @@ CSVTK_CITATION_TEXT = (
 # in the pinned release, tab output as well; ``-T`` is passed to make the output
 # delimiter explicit rather than incidental.
 DELIMITER_MODES = ("tab", "comma")
+# The texts of the hand-written nodes that read a table with its comment lines left out.
+TABLE_DESCRIPTION = "Input delimited text file. Lines that start with '#' are skipped, a header too; see comment_char"
+COMMENT_CHAR_INPUT: tuple[str, dict[str, Any]] = (
+    "STRING",
+    {
+        "default": "#",
+        "description": "character that marks a line to skip. Give one the table does not use, such as $, when its "
+                       "header starts with '#'",
+    },
+)
 DELIMITER_FLAGS: dict[str, tuple[str, ...]] = {
     "tab": ("-t", "-T"),
     "comma": (),
@@ -168,6 +178,12 @@ class CsvtkBase(CommandNode):
         if mode not in DELIMITER_FLAGS:
             raise ValueError(f"Unsupported delimiter: {mode}")
         return list(DELIMITER_FLAGS[mode])
+
+    @staticmethod
+    def comment_flags(inputs: Mapping[str, Any]) -> list[str]:
+        """The option for a comment character other than the tool's own '#'."""
+        value = str(inputs.get("comment_char") or "#")
+        return [] if value == "#" else ["--comment-char", value]
 
     @staticmethod
     def validate_choice(value: Any, choices: Sequence[str], key: str) -> bool | str:

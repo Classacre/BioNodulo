@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .adapter import CsvtkStdoutNode
+from .adapter import COMMENT_CHAR_INPUT, TABLE_DESCRIPTION, CsvtkStdoutNode
 
 
 class CsvtkHeadersNode(CsvtkStdoutNode):
@@ -25,7 +25,7 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": "Input delimited text file"},
+                    {"description": TABLE_DESCRIPTION},
                 ),
             },
             "optional": {
@@ -34,6 +34,7 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
                     "STRING",
                     {"default": "tab", "options": ["tab", "comma"]},
                 ),
+                "comment_char": COMMENT_CHAR_INPUT,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -47,5 +48,6 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
         command = ["csvtk", "headers", *cls.delimiter_flags(inputs)]
         if inputs.get("verbose", False):
             command.append("-v")
+        command.extend(cls.comment_flags(inputs))
         command.append(str(inputs.get("table", "")))
         return command

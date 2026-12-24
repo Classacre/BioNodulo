@@ -25,7 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .adapter import CsvtkBase
+from .adapter import COMMENT_CHAR_INPUT, TABLE_DESCRIPTION, CsvtkBase
 
 # target format -> (csvtk subcommand, output file extension)
 CONVERSIONS: dict[str, tuple[str, str]] = {
@@ -84,7 +84,7 @@ class CsvtkConvertNode(CsvtkBase):
             "required": {
                 "table": (
                     ("CSV", "TSV", "FILE"),
-                    {"description": "Input delimited text file"},
+                    {"description": TABLE_DESCRIPTION},
                 ),
                 "to": (
                     "STRING",
@@ -101,6 +101,7 @@ class CsvtkConvertNode(CsvtkBase):
                     {"default": "tab", "options": ["tab", "comma"],
                      "description": "Delimiter of the input file"},
                 ),
+                "comment_char": COMMENT_CHAR_INPUT,
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -124,6 +125,7 @@ class CsvtkConvertNode(CsvtkBase):
         subcommand, _extension = CONVERSIONS[target]
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         command = ["csvtk", subcommand, *cls.delimiter_flags(inputs)]
+        command.extend(cls.comment_flags(inputs))
         command.extend(["-o", str(output_dir / cls.output_name(inputs))])
         command.append(str(inputs.get("table", "")))
         return command
