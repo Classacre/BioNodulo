@@ -87,9 +87,8 @@ def _validate_ungapped_taxonomy(inputs: dict[str, Any]) -> bool | str:
         return True
     if str(inputs.get("lca_search", 0)) == "1":
         return "alignment_mode 4 (ungapped) cannot be used with lca_search 1; use alignment_mode 0 to 3 or lca_search 0."
-    # Nucleotides against nucleotides replace lca_mode 3 with the top hit.
-    nucleotides = inputs.get("database_type") == "nucleotides_tax" and _taxonomy_search_type(inputs) == "3"
-    if str(inputs.get("lca_mode", "3")) == "3" and not nucleotides:
+    # Nucleotides against nucleotides (search type 3) replace lca_mode 3 with the top hit.
+    if str(inputs.get("lca_mode", "3")) == "3" and _taxonomy_search_type(inputs) != "3":
         return "alignment_mode 4 (ungapped) cannot be used with lca_mode 3; use alignment_mode 0 to 3 or lca_mode 1 or 4."
     return True
 
