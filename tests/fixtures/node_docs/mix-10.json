@@ -510,6 +510,95 @@
     "refuses": "avoidcross and controls"
   },
   {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/kraken.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "kraken",
+      "controls": 1
+    },
+    "has": [
+      "-k input_dir/zz_control_out.krk -k input_dir/sample_out.krk ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-k input_dir "
+    ]
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/centrifuge.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "centrifuge",
+      "controls": 1
+    },
+    "has": [
+      "-f input_dir/zz_control_out.out -f input_dir/sample_out.out ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-f input_dir "
+    ]
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/clark.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "clark",
+      "controls": 1
+    },
+    "has": [
+      "-r input_dir/zz_control_out.csv -r input_dir/sample_out.csv ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-r input_dir "
+    ]
+  },
+  {
+    "finding": "N1171",
+    "node": "recentrifuge",
+    "why": "A folder is read in order of name, so sample.out was taken as the control instead of the first file.",
+    "source": "https://raw.githubusercontent.com/khyox/recentrifuge/v1.16.1/recentrifuge/generic.py",
+    "inputs": {
+      "input_file": [
+        "/a/zz_control.out",
+        "/a/sample.out"
+      ],
+      "database_name": "/db/taxonomy",
+      "filetype": "generic",
+      "format": "TYP:csv,TID:1,LEN:3,SCO:6,UNC:0",
+      "controls": 1
+    },
+    "has": [
+      "-g input_dir/zz_control_out -g input_dir/sample_out ",
+      "--controls 1"
+    ],
+    "lacks": [
+      "-g input_dir "
+    ]
+  },
+  {
     "finding": "N1159",
     "node": "taxpasta",
     "why": "standardise takes one profile.",

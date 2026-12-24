@@ -1126,7 +1126,8 @@ def test_recentrifuge_renders_kraken_csv_command_and_outputs(tmp_path: Path) -> 
         "mkdir -p input_dir && "
         "ln -s 'kraken sample.out' 'input_dir/Tumor sample_1.krk' && "
         "ln -s control.kraken input_dir/negative_control.krk && "
-        "rcf -n /db/ncbi_taxonomy -k input_dir -e CSV -o /work/recentrifuge/output --scoring KRAKEN "
+        "rcf -n /db/ncbi_taxonomy -k 'input_dir/Tumor sample_1.krk' -k input_dir/negative_control.krk "
+        "-e CSV -o /work/recentrifuge/output --scoring KRAKEN "
         "--summary ADD | tee /work/recentrifuge/logfile.txt"
     )
 
@@ -1158,7 +1159,8 @@ def test_recentrifuge_renders_centrifuge_tsv_command_and_suppressed_reports(tmp_
         "mkdir -p input_dir && "
         "ln -s centrifuge.out input_dir/centrifuge_out.out && "
         "ln -s 'centrifuge 2.out' 'input_dir/centrifuge 2_out.out' && "
-        "rcf -n /db/ncbi_taxonomy -f input_dir -e TSV -o /work/recentrifuge/output --nohtml "
+        "rcf -n /db/ncbi_taxonomy -f input_dir/centrifuge_out.out -f 'input_dir/centrifuge 2_out.out' "
+        "-e TSV -o /work/recentrifuge/output --nohtml "
         "--scoring LENGTH --summary ONLY --strain > /work/recentrifuge/logfile.txt"
     )
 
@@ -1196,7 +1198,7 @@ def test_recentrifuge_renders_generic_full_command_with_advanced_options(tmp_pat
     ) == (
         "mkdir -p input_dir && "
         "ln -s 'generic calls.tsv' 'input_dir/generic sample_tsv' && "
-        "rcf -n '/db/ncbi taxonomy' -g input_dir "
+        "rcf -n '/db/ncbi taxonomy' -g 'input_dir/generic sample_tsv' "
         "--format TYP:csv,TID:1,LEN:3,SCO:6,UNC:0 -e FULL -o /work/recentrifuge/output "
         "--controls 2 --scoring NORMA --minscore 5 --mintaxa 3 "
         "--exclude 9606 --exclude 10090 --include 2 --include 2157 "

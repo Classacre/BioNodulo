@@ -854,10 +854,10 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
         )
 
         cmd = ["rcf", "-n", str(inputs.get("database_name", ""))]
-        # LMAT reads a whole folder as one sample, so each of its files is named on its own.
-        samples = [f"input_dir/{name}" for name in input_names] if filetype == "lmat" else ["input_dir"]
-        for sample in samples:
-            cmd.extend([input_flag, sample])
+        # Each file is named on its own: rcf takes the first ones as the controls, and it would sort a folder
+        # by name, or read an LMAT folder as one sample.
+        for input_name in input_names:
+            cmd.extend([input_flag, f"input_dir/{input_name}"])
         if filetype == "generic":
             cmd.extend(["--format", str(inputs.get("format", ""))])
         cmd.extend(["-e", str(inputs.get("extra", "CSV")), "-o", f"{_out(inputs)}/output"])
@@ -990,7 +990,7 @@ class _RecentrifugeContract(ToolsIUCCommandContract):
                         "default": 0,
                         "min": 0,
                         "advanced": True,
-                        "description": "Number of first samples treated as negative controls; not with avoidcross",
+                        "description": "Number of input files, counted from the first, that are negative controls; not with avoidcross",
                     },
                 ),
                 "scoring": (
