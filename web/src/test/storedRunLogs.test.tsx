@@ -156,6 +156,87 @@ describe('the Runs panel', () => {
     await waitFor(() => expect(document.querySelector('[aria-expanded="true"][aria-controls="run-detail-r0"]')).not.toBeNull());
   });
 
+  describe('asked for a run that is open already', () => {
+    const openRow = () => document.querySelector('[aria-expanded="true"][aria-controls="run-detail-r0"]');
+    const search = () => screen.getByRole<HTMLInputElement>('searchbox');
+    const openAtR0 = async () => {
+      setRuns([run('r1'), run('r0', { status: 'error' })]);
+      answer({});
+      const view = render(<RunsDrawer open onClose={vi.fn()} />);
+      act(() => showRunInPanel('r0'));
+      await waitFor(() => expect(openRow()).not.toBeNull());
+      return view;
+    };
+
+    it('clears a search that hides it', async () => {
+      await openAtR0();
+      fireEvent.change(search(), { target: { value: 'nothing like it' } });
+      expect(openRow()).toBeNull();
+      act(() => showRunInPanel('r0'));
+      expect(openRow()).not.toBeNull();
+      expect(search().value).toBe('');
+    });
+
+    it('clears a status filter that hides it', async () => {
+      await openAtR0();
+      fireEvent.click(screen.getByRole('radio', { name: /^Finished/ }));
+      expect(openRow()).toBeNull();
+      act(() => showRunInPanel('r0'));
+      expect(openRow()).not.toBeNull();
+      expect(screen.getByRole('radio', { name: /^All/ })).toBeChecked();
+    });
+
+    it('unfolds its date section', async () => {
+      await openAtR0();
+      fireEvent.click(document.querySelector('.history-bucket-header')!);
+      expect(openRow()).toBeNull();
+      act(() => showRunInPanel('r0'));
+      expect(openRow()).not.toBeNull();
+    });
+
+    it('scrolls to it again when it is visible', async () => {
+      await openAtR0();
+      const scrollIntoView = vi.fn();
+      openRow()!.closest<HTMLElement>('.run-row')!.scrollIntoView = scrollIntoView;
+      act(() => showRunInPanel('r0'));
+      expect(scrollIntoView).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the filter when a row is folded and unfolded by hand', async () => {
+      await openAtR0();
+      fireEvent.change(search(), { target: { value: 'r1' } });
+      const toggle = () => document.querySelector<HTMLButtonElement>('.run-row-toggle')!;
+      for (const expanded of ['true', 'false', 'true']) {
+        fireEvent.click(toggle());
+        expect(toggle()).toHaveAttribute('aria-expanded', expanded);
+        expect(search().value).toBe('r1');
+      }
+    });
+  });
+
+  it('shows a run that is asked for before it is listed as soon as it is', async () => {
+    answer({});
+    render(<RunsDrawer open onClose={vi.fn()} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing like it' } });
+    act(() => showRunInPanel('late'));
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('nothing like it');
+    act(() => setRuns(previous => [run('late'), ...previous]));
+    await waitFor(() => expect(document.querySelector('[aria-expanded="true"][aria-controls="run-detail-late"]')).not.toBeNull());
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
+  });
+
+  it('does not repeat an earlier request when it is opened again', async () => {
+    answer({});
+    const view = render(<RunsDrawer open onClose={vi.fn()} />);
+    act(() => showRunInPanel('r1'));
+    await waitFor(() => expect(document.querySelector('[aria-controls="run-detail-r1"]')).not.toBeNull());
+    view.rerender(<RunsDrawer open={false} onClose={vi.fn()} />);
+    view.rerender(<RunsDrawer open onClose={vi.fn()} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing like it' } });
+    act(() => setRuns(previous => [run('new'), ...previous]));
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('nothing like it');
+  });
+
   it('lists the waiting runs in the order they start', () => {
     setRuns([run('third', { status: 'pending' }), run('second', { status: 'pending' }), run('first', { status: 'running' })]);
     answer({});

@@ -1,15 +1,17 @@
-// What the editor does as it starts: it moves the boot screen along and takes
-// it away once the settings and the node catalogue have settled; in the
-// desktop app it starts the desktop's part (desktop/session.ts); on a host of
-// its own it reads the host's prerequisites, the queue and the history, and
-// connects to the run events.
-import { useEffect, useRef } from 'react';
+// What the editor does as it starts: it shows the cloud account kept from the
+// last start; it moves the boot screen along and takes it away once the
+// settings and the node catalogue have settled; in the desktop app it starts
+// the desktop's part (desktop/session.ts); on a host of its own it reads the
+// host's prerequisites, the queue and the history, and connects to the run
+// events.
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { closeEvents, connectEvents } from '../api/events';
-import { getToken } from '../auth/authStorage';
+import { collabToken } from '../api/remoteBase';
 import { refreshHostStatus } from '../features/issues/issuesStore';
 import { isDesktop } from '../desktop/host';
 import { useRunQueueBootstrap } from '../features/runs/useRunQueueBootstrap';
+import { showStoredAccount } from '../hooks/cloud/desktopOAuth';
 import { useWorkflowMessages } from '../hooks/workflow/useWorkflowMessages';
 import { bootDone, bootProgress } from '../state/bootLoader';
 import { logError } from '../state/logging';
@@ -47,6 +49,10 @@ export interface BootState {
 export function useBootSequence({
   settingsReady, catalogueLoaded, configResolved, editorMode, cloudRestored, hostFeaturesEnabled, authUserId, t,
 }: BootSequenceInput): BootState {
+  // Read from this browser, so it does not wait for the configuration under
+  // which the sign-in is renewed.
+  useLayoutEffect(() => showStoredAccount(), []);
+
   // The boot screen (index.html) moves on as the settings and the catalogue
   // settle (both do even offline, so it never hangs on the backend).
   const bootDoneRef = useRef(false);
@@ -97,7 +103,7 @@ export function useBootSequence({
   useEffect(() => {
     if (!hostFeaturesEnabled) return;
     connectEvents(() => {
-      const token = getToken();
+      const token = collabToken(null);
       return appWebSocketUrl('/ws', token ? `?token=${encodeURIComponent(token)}` : '');
     });
     return closeEvents;

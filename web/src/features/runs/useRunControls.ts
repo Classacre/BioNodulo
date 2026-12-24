@@ -12,8 +12,8 @@ import type { WorkflowCanvasRef } from '../../components/canvas/canvasModel';
 import type { RunsDrawerHandlers } from '../../components/layout/RunsDrawer';
 import { toast } from '../../state/notifications';
 import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
-import { canvasRunScopeAtom, getRuns, setRuns, updateRun } from '../../state/runs';
-import type { ObjectInfo, Workflow } from '../../types';
+import { canvasRunScopeAtom, getRuns, olderRunsAtom, setRuns, updateRun } from '../../state/runs';
+import type { ObjectInfo, RunRecord, Workflow } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { locateNode } from '../issues/locateNode';
@@ -59,6 +59,12 @@ export interface RunControls {
 }
 
 const store = getDefaultStore();
+
+/** Changes every list of finished runs: a deleted or cleared run may be one read from the engine's store. */
+function updateFinishedRuns(update: (previous: RunRecord[]) => RunRecord[]): void {
+  setRuns(update);
+  store.set(olderRunsAtom, update);
+}
 
 export function useRunControls(input: RunControlsInput): RunControls {
   const latest = useRef(input);
@@ -112,14 +118,15 @@ export function useRunControls(input: RunControlsInput): RunControls {
     onRetryRun: retryRun,
     onLoadRunWorkflow: loadRunWorkflow,
     // The hosted editor has no queue of its own to reorder, clear or forget.
-    onDeleteHistoryEntry: editorMode ? undefined : createDeleteHistoryEntryHandler({ setRuns }),
+    onDeleteHistoryEntry: editorMode ? undefined : createDeleteHistoryEntryHandler({ setRuns: updateFinishedRuns }),
     onMoveRun: editorMode ? undefined : createMoveRunHandler({ getRuns, setRuns }),
     onClearQueue: editorMode ? undefined : submit.clearQueue,
-    onClearHistory: editorMode ? undefined : createClearHistoryHandler({ setRuns }),
+    onClearHistory: editorMode ? undefined : createClearHistoryHandler({ setRuns: updateFinishedRuns }),
     allowCompare: !editorMode,
     nodeNames,
     objectInfo,
     outputFolders: !editorMode,
+    olderRuns: !editorMode,
   }), [retryRun, loadRunWorkflow, editorMode, nodeNames, objectInfo, submit]);
 
   // The canvas paints the node states of one run (canvasRunAtom); which one

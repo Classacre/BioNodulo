@@ -830,7 +830,8 @@ mod tests {
 
     #[test]
     fn install_update_saves_before_it_stops() {
-        let source = include_str!("commands.rs");
+        // A Windows checkout may end the lines of the source with CRLF.
+        let source = include_str!("commands.rs").replace("\r\n", "\n");
         let start = source.find("async fn install_update(").expect("install_update is gone");
         let end = start + source[start..].find("\n}\n").expect("install_update has no end");
         let body = &source[start..end];

@@ -3,6 +3,7 @@ import { getDefaultStore, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { collabSessionAtom } from '../state/collabSession';
+import { ownSession } from './authStorage';
 import { cloudInviteSessionAtom } from './inviteSession';
 import { getUserColor } from './userColor';
 import { onQuickTunnel, readCollabLinkTarget } from '../collab/shareLinks';
@@ -16,8 +17,9 @@ export interface EditorIdentity {
 
 /**
  * The identity shown for this person in `workflowId`: the guest name a share
- * link gave for that workflow or the host of its room knows them by, else the
- * signed-in user, else an unnamed "You".
+ * link gave for that workflow or the host of its room knows them by, else, in
+ * a session on the app's own backend, the name they gave it beside their cloud
+ * account, else the signed-in user, else an unnamed "You".
  * Every person has a colour of their own, derived from their id.
  */
 export function useEditorIdentity(workflowId: string | null | undefined): EditorIdentity {
@@ -26,17 +28,22 @@ export function useEditorIdentity(workflowId: string | null | undefined): Editor
   const invite = useAtomValue(cloudInviteSessionAtom);
   const guestName = invite && invite.workflowId === workflowId ? invite.name : null;
   const session = useAtomValue(collabSessionAtom);
-  const hostGuest = session.joined?.workflowId === workflowId ? session.host?.guest?.user : undefined;
   const anonymousName = t('collab.anonymousUserName');
   return useMemo(() => {
     if (guestName) {
       const id = `guest:${guestName}`;
       return { id, name: guestName, color: getUserColor(id) };
     }
-    if (hostGuest) return { id: hostGuest.id, name: hostGuest.name, color: hostGuest.color };
+    // Read again with the session and the signed-in user: what the backend
+    // issued changes only together with one of them.
+    const { status, host, joined } = session;
+    const known = host
+      ? joined?.workflowId === workflowId ? host.guest?.user : undefined
+      : status === 'active' ? ownSession()?.user : undefined;
+    if (known) return { id: known.id, name: known.name, color: known.color };
     if (authUser) return { id: authUser.id, name: authUser.name, color: authUser.color || getUserColor(authUser.id) };
     return { id: 'anonymous', name: anonymousName, color: getUserColor('anonymous') };
-  }, [anonymousName, authUser, guestName, hostGuest]);
+  }, [anonymousName, authUser, guestName, session, workflowId]);
 }
 
 /**

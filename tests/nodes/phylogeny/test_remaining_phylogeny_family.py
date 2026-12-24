@@ -10,6 +10,7 @@ import pytest
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
 from bionodulo.nodes.builtin.phylogeny_family.evidence import NODE_EVIDENCE
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix, posix_command
 
 
 EXPECTED_OWNERS = {
@@ -110,7 +111,7 @@ def test_raxml_plans_the_supported_tree_for_each_mode(tmp_path: Path) -> None:
         "bootstrap": True,
         "output": "/work/raxml",
     }
-    assert node_class.render_command(inputs) == [
+    assert posix(node_class.render_command(inputs)) == [
         "raxmlHPC-PTHREADS",
         "-s",
         "alignment.phy",
@@ -123,7 +124,7 @@ def test_raxml_plans_the_supported_tree_for_each_mode(tmp_path: Path) -> None:
         "-T",
         "6",
         "-w",
-        "/work/raxml",
+        Path("/work/raxml").resolve().as_posix(),
         "-f",
         "a",
         "-x",
@@ -141,7 +142,7 @@ def test_raxml_plans_the_supported_tree_for_each_mode(tmp_path: Path) -> None:
 
 def test_astral_runtime_command_preserves_process_failure_status() -> None:
     node_class = _node_class("astral")
-    command = node_class.render_command(
+    command = posix_command(node_class.render_command(
         {
             "input": "gene trees.nwk",
             "branch_annotate": "16",
@@ -149,7 +150,7 @@ def test_astral_runtime_command_preserves_process_failure_status() -> None:
             "output": "/work/astral",
             "_runtime_contract": True,
         }
-    )
+    ))
     assert "2> /work/astral/log_output.txt" in command
     assert "| tee" not in command
     assert "mv ./output.tre" not in command
@@ -158,7 +159,7 @@ def test_astral_runtime_command_preserves_process_failure_status() -> None:
 
 def test_modeltest_runtime_command_and_native_outputs(tmp_path: Path) -> None:
     node_class = _node_class("modeltest_ng")
-    command = node_class.render_command(
+    command = posix(node_class.render_command(
         {
             "alignment": "alignment.phy",
             "datatype": "nt",
@@ -166,7 +167,7 @@ def test_modeltest_runtime_command_and_native_outputs(tmp_path: Path) -> None:
             "models": "GTR,HKY",
             "output": "/work/modeltest_ng",
         }
-    )
+    ))
     assert command == [
         "modeltest-ng",
         "-i",
