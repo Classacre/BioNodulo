@@ -71,5 +71,18 @@
       "--summary-out",
       "/run/amas_summary/summary.txt"
     ]
+  },
+  {
+    "finding": "N1178",
+    "node": "hybpiper",
+    "why": "fix_targetfile writes its three result files into the working folder, one level above the step folder where the node expects them, so the run always ended with missing outputs.",
+    "source": "https://github.com/mossmatters/HybPiper/wiki/Subcommands",
+    "inputs": {
+      "targetfile_dna": "{tmp}/targets.fasta",
+      "hybpiper_job": "check_and_fix_targetfile"
+    },
+    "has": [
+      "cp target_file_fixed.fasta hybpiper.ctl fix_targetfile_report.tsv"
+    ]
   }
 ]
