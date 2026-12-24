@@ -119,6 +119,7 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     }
     inputs["output"] = f"/work/{node_class.NODE_ID}"
     overrides = {
+        "biom_add_metadata": {"sample_metadata_fp": "/inputs/sample_metadata.tsv"},
         "bmtagger": {"host_source": "cached", "reference": "/db/host"},
         "hybpiper": {
             "hybpiper_job": "assemble",
