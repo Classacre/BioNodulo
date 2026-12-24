@@ -146,7 +146,7 @@ class GtfToBed12Node(CommandNode):
                     "BOOLEAN",
                     {
                         "default": False,
-                        "description": "Leave off: gtfToGenePred then only checks the columns and writes no genes, "
+                        "description": "Leave off. When on, gtfToGenePred only checks the columns and writes no genes, "
                         "so the node refuses it",
                     },
                 ),
