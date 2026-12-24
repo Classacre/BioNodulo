@@ -154,6 +154,8 @@
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
 }
+/* Nothing under it while the list is on its way: a line would cross the round corners. */
+.bn-ui-command-input-wrap:last-child { border-bottom-color: transparent; }
 .bn-ui-command-input,
 .bn-ui-shortcuts-search,
 .bn-ui-shortcut-input {
@@ -231,6 +233,11 @@
   color: var(--muted);
   font-size: 11px;
 }
+/* A palette whose code is on its way: unseen at first, but its search box has
+   the keys and its backdrop the clicks. */
+.modal-overlay:has(> .is-pending) { opacity: 0; }
+/* It takes the place of a waiting palette that was seen. */
+.modal-content.is-carried-on { animation: none; }
 .bn-ui-empty {
   padding: 24px 16px;
   color: var(--muted);

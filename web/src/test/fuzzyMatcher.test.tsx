@@ -68,12 +68,18 @@ interface Search {
   close: () => void;
 }
 
+/** The palette's body and Quick Add's search load on first use too; here they are there. */
+async function loadSearches() {
+  await (await import('../features/nodeSearch/searchesOnFirstUse')).loadNodeSearches();
+}
+
 const titles = (selector: string) => [...document.querySelectorAll(selector)].map(row => row.textContent ?? '');
 
 async function openPalette(catalogue: ObjectInfo): Promise<Search> {
   const { installTestCommands } = await import('./helpers/commands');
   const { CommandPaletteHost } = await import('../components/ui/CommandPalette');
   const { openCommandPalette, closeCommandPalette } = await import('../state/commandPalette');
+  await loadSearches();
   const added = vi.fn();
   installTestCommands({ services: { nodeCatalog: () => catalogue, addNode: added } });
   render(<CommandPaletteHost />);
@@ -92,6 +98,7 @@ async function openQuickAddSearch(catalogue: ObjectInfo): Promise<Search> {
   await import('../i18n');
   const { default: QuickAdd } = await import('../components/canvas/QuickAdd');
   const { openQuickAdd, closeQuickAdd } = await import('../features/canvasInput/quickAdd');
+  await loadSearches();
   const added = vi.fn();
   render(<ReactFlowProvider><QuickAdd objectInfo={catalogue} hostRef={{ current: null }} onAdd={added} /></ReactFlowProvider>);
   act(() => openQuickAdd({ flow: { x: 0, y: 0 }, screen: { x: 0, y: 0 } }));

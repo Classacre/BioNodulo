@@ -110,7 +110,7 @@ def test_a_run_s_pictures_and_sidecars_carry_an_empty_list(tmp_path: Path) -> No
     table.write_text("gene\tcount\n", encoding="utf-8")
     workflow = _workflow()
 
-    embedded = embed_workflow_in_outputs(workflow, [str(picture), {"path": str(table)}])
+    embedded = embed_workflow_in_outputs(workflow, [str(picture), {"path": str(table)}], run_dir=tmp_path)
 
     assert embedded == [str(picture), str(table)]
     for path in (picture, table):
@@ -148,7 +148,7 @@ def test_every_writer_keeps_a_list_a_workflow_still_holds(tmp_path: Path, monkey
     assert RESTORE["snakemake"](export_workflow(workflow, "snakemake"))["groups"] == listed
     picture = tmp_path / "plot.png"
     picture.write_bytes(_png())
-    embed_workflow_in_outputs(workflow, [str(picture)])
+    embed_workflow_in_outputs(workflow, [str(picture)], run_dir=tmp_path)
     assert extract_workflow(picture)["workflow"]["groups"] == listed
     write_run_crate(tmp_path / "crate", workflow)
     crate_file = tmp_path / "crate" / "workflow" / "bionodulo-workflow.json"
@@ -166,7 +166,7 @@ def test_writers_leave_the_workflow_they_are_given_as_it_was(tmp_path: Path) -> 
 
     export_workflow(workflow, "json")
     export_workflow(workflow, "snakemake")
-    embed_workflow_in_outputs(workflow, [str(picture)])
+    embed_workflow_in_outputs(workflow, [str(picture)], run_dir=tmp_path)
     write_run_crate(tmp_path / "crate", workflow)
 
     assert workflow == before

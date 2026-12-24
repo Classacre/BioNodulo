@@ -14,7 +14,7 @@ from bionodulo.core.credentials import (
     redact_secret_text,
     redact_tree,
 )
-from bionodulo.core.paths import plain_name_problem, printable_name
+from bionodulo.core.paths import lies_in_run, plain_name_problem, printable_name
 from bionodulo.execution import head_preview as head_preview_mod
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.events import PREVIEW
@@ -268,7 +268,11 @@ def maybe_head_preview(
         if primary is None:
             return None
 
-        out_dir = primary.parent / "_head_preview"
+        # Beside a file the step made. One it only handed on (a person's
+        # input, another step's or an earlier run's result) gets nothing
+        # new beside it: its preview goes into the step's own folder.
+        beside = primary.parent if lies_in_run(primary.parent, ctx.node_dir) else ctx.node_dir
+        out_dir = beside / "_head_preview"
         html_path = head_preview_mod.write_head_preview(primary, out_dir)
         if html_path is None:
             return None

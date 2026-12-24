@@ -5,6 +5,7 @@ import { registerCommands, type Command } from '../commands/registry';
 import { CommandPaletteHost } from '../components/ui/CommandPalette';
 import Icon from '../components/ui/Icon';
 import { loadFuzzyMatcher } from '../features/nodeSearch/fuzzyMatcher';
+import { loadNodeSearches } from '../features/nodeSearch/searchesOnFirstUse';
 import { setLanguage } from '../i18n';
 import {
   COMMAND_GROUPS,
@@ -51,8 +52,8 @@ function iconMarkup(name: string): string {
   return markup;
 }
 
-// The typo matcher loads on first use.
-beforeAll(() => loadFuzzyMatcher());
+// The palette's body and the typo matcher load on first use.
+beforeAll(async () => { await Promise.all([loadNodeSearches(), loadFuzzyMatcher()]); });
 
 describe('CommandPalette', () => {
   let commands: TestCommands;
