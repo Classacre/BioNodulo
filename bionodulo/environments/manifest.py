@@ -1,6 +1,7 @@
 """Workflow environments under their historical import path.
 
-The cloud worker image and scripts import these names from here. The code
+Cloud worker images built before the website moved to the modules below, and
+tests/nodes/samtools/test_adapter.py, import these names from here. The code
 lives in ``plan`` (packages, ids, manifest text), ``lockfiles`` (committed and
 cached locks, readiness), ``pixi`` (the pixi executable) and ``store`` (the
 workspace's environment folders); provisioning is ``provision``.

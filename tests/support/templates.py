@@ -8,7 +8,7 @@ them to the assert_* helpers here.
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -78,14 +78,13 @@ def assert_graph(
     outputs: Mapping[str, str],
 ) -> None:
     """The listed nodes have these types, the listed inputs are fed by exactly the listed
-    outputs (so nothing goes around a gate), and the listed outputs name these nodes."""
+    links, each standing once (so nothing goes around a gate or is wired twice), and the
+    listed outputs name these nodes."""
     types = node_types(workflow)
     assert {node_id: types.get(node_id) for node_id in nodes} == dict(nodes)
-    expected: defaultdict[str, set[str]] = defaultdict(set)
-    for link in wiring:
-        source, target = link.split(" -> ")
-        expected[target].add(source)
-    assert {target: sources_of(workflow, target) for target in expected} == dict(expected)
+    expected = Counter(wiring)
+    targets = {link.split(" -> ")[1] for link in expected}
+    assert Counter(link for link in edges(workflow) if link.split(" -> ")[1] in targets) == expected
     assert {name: workflow["outputs"].get(name) for name in outputs} == dict(outputs)
 
 

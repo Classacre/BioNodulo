@@ -42,6 +42,18 @@ def _ref(entity_id: str) -> dict[str, str]:
     return {"@id": entity_id}
 
 
+def _step_time(record: dict[str, Any], written: str, older: str) -> Any:
+    """A step's start or end as ISO 8601 in UTC.
+
+    The engine records seconds since 1970 under ``written``; a summary that
+    already holds the text under ``older`` is taken as it is.
+    """
+    seconds = record.get(written)
+    if isinstance(seconds, (int, float)):
+        return datetime.fromtimestamp(seconds, timezone.utc).isoformat()
+    return record.get(older)
+
+
 def _flatten_graph(graph: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """RO-Crate requires contextual entities at top level, linked by @id only."""
     flattened: list[dict[str, Any]] = []
@@ -100,8 +112,8 @@ def build_run_crate(
 
     ``workflow`` is a BioNodulo workflow dict (nodes + edges, either edge
     shape). ``run_summary`` optionally carries per-node execution records:
-    ``{"nodes": {"<id>": {"status": "...", "start_time": ..., "end_time": ...,
-    "command": ...}}}``. ``semantic_result`` is a
+    ``{"nodes": {"<id>": {"status": "...", "started_at": ..., "finished_at": ...,
+    "command": ...}}}``, as run_metadata.json does. ``semantic_result`` is a
     :class:`~bionodulo.workflow.semantic_checks.SemanticCheckResult`; its
     resolved states become ``bionodulo:hasSemanticState`` on outputs and its
     violations become failed ``ContractCheck`` records on the consuming
@@ -249,8 +261,8 @@ def build_run_crate(
         action_props: dict[str, Any] = {
             "instrument": tool_ref,
             "actionStatus": action_status,
-            "startTime": run_info.get("start_time"),
-            "endTime": run_info.get("end_time"),
+            "startTime": _step_time(run_info, "started_at", "start_time"),
+            "endTime": _step_time(run_info, "finished_at", "end_time"),
             "description": run_info.get("command"),
             "object": _ref(workflow_file_id),
             _BIONODULO_PREFIX + "executionStatus": status,
