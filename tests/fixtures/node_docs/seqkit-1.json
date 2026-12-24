@@ -664,6 +664,20 @@
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
  },
  {
+  "finding": "N0544",
+  "node": "seqkit_locate",
+  "inputs": {
+   "input": "{tmp}/r.fa",
+   "pattern": "ACGT",
+   "max_mismatch": 2
+  },
+  "has": [
+   "--pattern ACGT --max-mismatch 2 "
+  ],
+  "why": "without use_regexp the mismatches are passed as before",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/locate.go"
+ },
+ {
   "finding": "N0570",
   "node": "seqkit_locate",
   "inputs": {

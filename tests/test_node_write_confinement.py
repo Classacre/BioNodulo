@@ -513,6 +513,12 @@ def test_an_honest_generic_flag_runs_as_before_inside_the_step_folder(
     ran = _run_in_shell(place, command)
 
     assert ran.returncode == 0, ran.stderr
+    if node_id == "seqkit_bam":
+        # A shell writes what seqkit bam prints to stderr into the result, which stands in the step's own folder.
+        command = shlex.split(command)
+        redirect = command.index("2>")
+        assert Path(command[redirect + 2]) == Path(inputs["output"]) / "seqkit_bam.out"
+        del command[redirect:redirect + 4]
     assert isinstance(command, list)
     given = command[command.index(flag) + 1]
     assert Path(given) == folder / value if returned else given == value

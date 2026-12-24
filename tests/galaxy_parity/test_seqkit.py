@@ -257,7 +257,7 @@ def test_seqkit_locate_renders_expression_bed_command_and_output(tmp_path: Path)
             "circular": True,
             "hide_matched": True,
             "ignore_case": True,
-            "max_mismatch": 1,
+            "max_mismatch": 0,
             "only_positive_strand": True,
             "id_ncbi": True,
             "seq_type": "dna",
@@ -267,7 +267,7 @@ def test_seqkit_locate_renders_expression_bed_command_and_output(tmp_path: Path)
     ) == (
         "ln -sf genome.fasta.gz input.fasta.gz && "
         "seqkit locate --threads 8 --pattern 'A[TU]G' --use-regexp --bed --circular "
-        "--hide-matched --ignore-case --max-mismatch 1 --only-positive-strand --id-ncbi "
+        "--hide-matched --ignore-case --max-mismatch 0 --only-positive-strand --id-ncbi "
         "--seq-type dna input.fasta.gz > /work/seqkit_locate/locate.bed"
     )
     assert node_class.PLAN_OUTPUTS({"output_mode": "--bed"}, tmp_path) == [
