@@ -30,7 +30,7 @@ class SeqTKSubseqNode(SeqtkStdoutNode):
             "optional": {
                 "t": ("BOOLEAN", {"default": False, "description": "Emit native tab-delimited output"}),
                 "l": ("INT", {"default": 0, "min": 0, "description": "Sequence line length"}),
-                "s": ("BOOLEAN", {"default": False, "description": "Honor BED strand; source supports FASTA only"}),
+                "s": ("BOOLEAN", {"default": False, "description": "Use the strand of the BED regions; FASTA only, not together with t or l"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -53,7 +53,16 @@ class SeqTKSubseqNode(SeqtkStdoutNode):
         )
         if validation is not True:
             return validation
-        return cls.validate_int(inputs.get("l", 0), "l", minimum=0)
+        validation = cls.validate_int(inputs.get("l", 0), "l", minimum=0)
+        if validation is not True or not inputs.get("s"):
+            return validation
+        if inputs.get("t"):
+            return "Seqtk subseq input s cannot be used with t: the sequence would leave its table row"
+        if inputs.get("l"):
+            return "Seqtk subseq input s cannot be used with l: the line length is ignored; set l to 0"
+        if cls.sequence_extension(inputs.get("in_file")) == ".fastq":
+            return "Seqtk subseq input s works with FASTA only: with FASTQ the qualities would be lost"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
