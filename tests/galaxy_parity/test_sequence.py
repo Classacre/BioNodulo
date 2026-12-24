@@ -802,7 +802,7 @@ def test_tracy_align_renders_trace_alignment_command_outputs_and_validation(tmp_
     ) == (
         "tracy align --reference reference.fa --pratio 0.33 --kmer 15 --support 3 --maxindel 1000 "
         "--trim 0 --trimLeft 50 --trimRight 50 --linelimit 60 --gapopen -10 --gapext -4 --match 3 "
-        "--mismatch -5 --output /work/tracy_align input1_r.ab1"
+        "--mismatch -5 --outprefix /work/tracy_align/out input1_r.ab1"
     )
     assert node_class.render_command(
         {
@@ -829,7 +829,7 @@ def test_tracy_align_renders_trace_alignment_command_outputs_and_validation(tmp_
         "tracy index -o '/work/tracy align/genome.fasta.fm9' '/work/tracy align/genome.fasta.gz' && "
         "tracy align --reference '/work/tracy align/genome.fasta.gz' --pratio 0.2 --kmer 17 --support 4 "
         "--maxindel 500 --trim 3 --trimLeft 20 --trimRight 25 --linelimit 80 --gapopen -12 --gapext -3 "
-        "--match 4 --mismatch -6 --output '/work/tracy align' 'trace file.scf'"
+        "--match 4 --mismatch -6 --outprefix '/work/tracy align/out' 'trace file.scf'"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "tracy_align" / "out.txt",
@@ -884,8 +884,8 @@ def test_tracy_assemble_renders_trace_assembly_command_outputs_and_validation(tm
         }
     ) == (
         "tracy assemble --pratio 0.33 --trim 4 --fracmatch 0.5 --called 0.1 --format fasta "
-        "--gapopen -10 --gapext -4 --match 3 --mismatch -5 input1_f.ab1 input1_r.ab1 && "
-        "mv out.cons.fa /work/tracy_assemble/out.cons.fa"
+        "--gapopen -10 --gapext -4 --match 3 --mismatch -5 "
+        "--outprefix /work/tracy_assemble/out input1_f.ab1 input1_r.ab1"
     )
     assert node_class.render_command(
         {
@@ -909,7 +909,7 @@ def test_tracy_assemble_renders_trace_assembly_command_outputs_and_validation(tm
     ) == (
         "tracy assemble --reference 'reference genome.fa' --incref --pratio 0.2 --trim 6 --fracmatch 0.7 "
         "--called 0.25 --format fastq --inccons --gapopen -12 --gapext -3 --match 4 --mismatch -6 "
-        "'forward trace.ab1' 'reverse trace.scf' && mv out.cons.fq '/work/tracy assemble/out.cons.fq'"
+        "--outprefix '/work/tracy assemble/out' 'forward trace.ab1' 'reverse trace.scf'"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "tracy_assemble" / "out.cons.fa",
@@ -926,7 +926,7 @@ def test_tracy_assemble_renders_trace_assembly_command_outputs_and_validation(tm
         "reference is required when useref is yes"
     )
     assert node_class.VALIDATE_INPUTS({"tracefiles": ["input.ab1"], "format": "json"}) == "format must be one of: fasta, fastq"
-    assert node_class.VALIDATE_INPUTS({"tracefiles": ["input.ab1"], "trim": 0}) == "trim must be >= 1"
+    assert node_class.VALIDATE_INPUTS({"tracefiles": ["input.ab1"], "trim": -1}) == "trim must be >= 0"
     assert node_class.VALIDATE_INPUTS({"tracefiles": ["input.ab1"], "fracmatch": 1.2}) == "fracmatch must be between 0 and 1"
     assert node_class.VALIDATE_INPUTS({"tracefiles": ["input.ab1"], "called": -0.1}) == "called must be >= 0"
     assert node_class.VALIDATE_INPUTS({"tracefiles": ["input.ab1"], "gapext": 1}) == "gapext must be <= 0"
@@ -960,7 +960,7 @@ def test_tracy_decompose_renders_heterozygous_decomposition_command_outputs_and_
     ) == (
         "tracy decompose --genome reference.fa --pratio 0.33 --kmer 15 --support 3 --maxindel 1000 "
         "--trim 0 --trimLeft 50 --trimRight 50 --linelimit 60 --gapopen -10 --gapext -4 --match 3 "
-        "--mismatch -5 --output /work/tracy_decompose input1_r.ab1"
+        "--mismatch -5 --outprefix /work/tracy_decompose/out input1_r.ab1"
     )
     assert node_class.render_command(
         {
@@ -988,7 +988,7 @@ def test_tracy_decompose_renders_heterozygous_decomposition_command_outputs_and_
         "tracy index -o '/work/tracy decompose/genome.fasta.fm9' '/work/tracy decompose/genome.fasta.gz' && "
         "tracy decompose --genome '/work/tracy decompose/genome.fasta.gz' --callVariants --pratio 0.2 --kmer 17 "
         "--support 4 --maxindel 500 --trim 3 --trimLeft 20 --trimRight 25 --linelimit 80 --gapopen -12 "
-        "--gapext -3 --match 4 --mismatch -6 --output '/work/tracy decompose' 'trace file.scf'"
+        "--gapext -3 --match 4 --mismatch -6 --outprefix '/work/tracy decompose/out' 'trace file.scf'"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "tracy_decompose" / "out.align1",
