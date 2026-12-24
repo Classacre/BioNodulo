@@ -412,9 +412,11 @@ function CollabLayer({
       canWrite: () => hostOf(roomId).canWrite(),
       // The session says who this person joined it as. An invitation is known
       // beyond the session it opened, and speaks of its own workflow only.
+      // A workflow of their own they made a link for is theirs in it too.
       viewerOfSession: () => {
-        const joined = joinedRoom();
-        return !hostOf(roomId).canWrite() || Boolean(joined && !WRITE_ROLES.has(joined.role));
+        const { joined, invite: link } = getDefaultStore().get(collabSessionAtom);
+        const sharesIt = link?.workflowId === roomId && joined?.workflowId !== roomId;
+        return !hostOf(roomId).canWrite() || Boolean(joined && !sharesIt && !WRITE_ROLES.has(joined.role));
       },
       othersPresent: () => getRoster().length > 0,
       askAgain: () => docs.get(roomId)?.sync?.resume(),
