@@ -106,6 +106,12 @@ def edge_target_port(edge: Any, default: str = "default") -> str:
     return _port_of(edge, _TARGET_PORT_KEYS, "to", "input") or default
 
 
+def listed_edges(workflow: Mapping[str, Any]) -> list[Any]:
+    """The workflow's list of links; empty when it has none, or something else in its place."""
+    edges = workflow.get("edges")
+    return edges if isinstance(edges, list) else []
+
+
 def broken_link_text(position: int, edge: Any) -> str:
     """Why :func:`edge_ref` cannot read *edge*, the link at *position* (from 1) in its workflow's list."""
     if not isinstance(edge, dict):
@@ -229,7 +235,7 @@ def topological_sort(workflow: dict[str, Any]) -> list[str]:
 
     Raises ValueError if the graph contains a cycle.
     """
-    order, held_back = _kahn(_workflow_node_ids(workflow), workflow.get("edges", []))
+    order, held_back = _kahn(_workflow_node_ids(workflow), listed_edges(workflow))
     if held_back:
         raise ValueError(cycle_message(held_back))
     return order
@@ -241,7 +247,7 @@ def upstream_nodes(
 ) -> list[str]:
     """Find all nodes upstream of the given start nodes (reverse BFS)."""
     reverse_adj: dict[str, list[str]] = defaultdict(list)
-    for edge in workflow.get("edges", []):
+    for edge in listed_edges(workflow):
         src = edge_source(edge)
         dst = edge_target(edge)
         if src and dst:

@@ -12,7 +12,9 @@ plans a run from its answer and validation checks a workflow against the
 same answer, so the two cannot disagree about which control node runs a
 step, nor about which wiring is a cycle. The answer follows from the wiring
 alone: it is the same for every order of a workflow's node list and edge
-list, with the one exception :func:`_owners` names.
+list, with the one exception :func:`_owners` names. It also lists the links by
+which a step reads a result of the loop it runs in, which exists only after
+the last pass: neither side runs such a workflow.
 """
 
 from __future__ import annotations
@@ -20,7 +22,8 @@ from __future__ import annotations
 from collections.abc import Callable, Container, Iterable, Mapping
 from typing import Any, NamedTuple
 
-from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port, reachable
+from bionodulo.workflow.graph import EdgeRef, edge_source, edge_source_port, edge_target, edge_target_port, reachable
+from bionodulo.workflow.ui_nodes import node_flag
 
 LOOP_BODY_PORTS = ("iteration",)
 TRY_CATCH_PORTS = ("try", "catch")
@@ -31,6 +34,14 @@ TRY_CATCH_PORTS = ("try", "catch")
 LOOP_RESULT_INPUTS = frozenset({"body_result", "_body_result"})
 PARALLEL_RESULT_INPUTS = frozenset({"_parallel_results", "body_result", "_body_result"})
 TRY_CATCH_RESULT_INPUTS = frozenset({"_try_result", "_catch_result"})
+
+
+class OwnResultRead(NamedTuple):
+    """The node *reader*, somewhere in the body of *loop*, has a link from that loop's result *output*."""
+
+    reader: str
+    loop: str
+    output: str
 
 
 class ControlBodies(NamedTuple):
@@ -51,6 +62,10 @@ class ControlBodies(NamedTuple):
     inside that outer control node reads: the control node has to wait for
     it. *circled* are the control nodes that sit in each other's body, which
     nothing can start.
+
+    *own_results* are the links that can never carry a value, because the
+    loop's outputs other than ``iteration`` exist only after its last pass
+    (:func:`_reads_of_own_results`).
     """
 
     loop_bodies: dict[str, set[str]]
@@ -60,6 +75,7 @@ class ControlBodies(NamedTuple):
     outer: set[str]
     waits: list[tuple[str, str]]
     circled: set[str]
+    own_results: list[OwnResultRead]
 
     @property
     def try_catch_regions(self) -> dict[str, set[str]]:
@@ -120,14 +136,17 @@ class _Wiring:
                 self.body_ports[node_id] = LOOP_BODY_PORTS
             elif executes_try_catch_branches(found):
                 self.body_ports[node_id] = TRY_CATCH_PORTS
+        self.links: list[EdgeRef] = []
         self.ends: list[tuple[str, str]] = []
         self.into: dict[str, list[tuple[str, str]]] = {}
         self.out_of: dict[str, list[tuple[str, str]]] = {}
         for link in links:
             source, target = edge_source(link), edge_target(link)
+            source_port, target_port = edge_source_port(link), edge_target_port(link)
+            self.links.append(EdgeRef(source, source_port, target, target_port))
             self.ends.append((source, target))
-            self.into.setdefault(target, []).append((source, edge_target_port(link)))
-            self.out_of.setdefault(source, []).append((edge_source_port(link), target))
+            self.into.setdefault(target, []).append((source, target_port))
+            self.out_of.setdefault(source, []).append((source_port, target))
         self._reaches: dict[str, set[str]] = {}
 
     def is_loop(self, node_id: str) -> bool:
@@ -379,6 +398,8 @@ def control_bodies(
         outer=outer,
         waits=_control_ordering_links(outer, wiring.ends, owner_of),
         circled=circled,
+        # Two control nodes in each other's body are refused first, and have no body to be inside of.
+        own_results=[] if circled else _reads_of_own_results(wiring, owner_of),
     )
 
 
@@ -404,14 +425,6 @@ def _owners(loop_bodies: Mapping[str, set[str]], steps: Mapping[str, set[str]]) 
         for node_id in own:
             owner_of.setdefault(node_id, control_id)
 
-    def around(control_id: str) -> set[str]:
-        found: set[str] = set()
-        owner = owner_of.get(control_id)
-        while owner is not None and owner not in found:
-            found.add(owner)
-            owner = owner_of.get(owner)
-        return found
-
     pulled_in_by: dict[str, list[str]] = {}
     for loop_id, body in loop_bodies.items():
         for node_id in body:
@@ -419,9 +432,76 @@ def _owners(loop_bodies: Mapping[str, set[str]], steps: Mapping[str, set[str]]) 
                 pulled_in_by.setdefault(node_id, []).append(loop_id)
     of_the_providers: dict[str, str] = {}
     for node_id, loop_ids in pulled_in_by.items():
-        outermost = [loop_id for loop_id in loop_ids if around(loop_id).isdisjoint(loop_ids)]
+        outermost = [loop_id for loop_id in loop_ids if not set(loop_ids).intersection(_around(loop_id, owner_of))]
         of_the_providers[node_id] = min(outermost or loop_ids)
     return {**owner_of, **of_the_providers}
+
+
+def _around(node_id: str, owner_of: Mapping[str, str]) -> list[str]:
+    """The control nodes around *node_id*, the innermost first."""
+    found: list[str] = []
+    owner = owner_of.get(node_id)
+    while owner is not None and owner not in found:
+        found.append(owner)
+        owner = owner_of.get(owner)
+    return found
+
+
+def _reads_of_own_results(wiring: _Wiring, owner_of: Mapping[str, str]) -> list[OwnResultRead]:
+    """The links by which a node in a loop's body, at any depth, reads a result of that same loop.
+
+    While a pass runs, the loop has handed out its ``iteration`` and nothing
+    else, so the reader would run on the value it holds itself, in every
+    pass and without a word. A link that names no output of the loop carries
+    nothing either.
+
+    Not listed is a link that does no such harm: into a node that does not
+    run, being muted or bypassed itself or by a control node around it; into
+    an input a control node takes its body's result on, which the engine
+    fills from that body only; and into an input that another link fills in
+    the same pass. A step that the reader itself runs fills nothing in that
+    sense: it hands its value back for the reader's next pass, and the first
+    one starts without it.
+    """
+    empty: list[EdgeRef] = []
+    filled_from: dict[tuple[str, str | None], list[str]] = {}
+    for link in wiring.links:
+        if (
+            wiring.is_loop(link.source)
+            and link.source_port not in LOOP_BODY_PORTS
+            and link.source in _around(link.target, owner_of)
+        ):
+            empty.append(link)
+        else:
+            filled_from.setdefault((link.target, link.target_port), []).append(link.source)
+
+    def runs(node_id: str) -> bool:
+        return not any(
+            node_flag(wiring.nodes[member], flag)
+            for member in (node_id, *_around(node_id, owner_of))
+            for flag in ("muted", "bypassed")
+        )
+
+    found: set[OwnResultRead] = set()
+    for link in empty:
+        reader = link.target
+        if link.target_port in control_result_inputs(wiring.node_class(reader), wiring.nodes[reader].get("type")):
+            continue
+        others = filled_from.get((reader, link.target_port), ())
+        if any(source in wiring.nodes and reader not in _around(source, owner_of) for source in others):
+            continue
+        if runs(reader):
+            found.add(OwnResultRead(reader, link.source, str(link.source_port)))
+    return sorted(found)
+
+
+def own_result_text(read: OwnResultRead) -> str:
+    """Why a workflow with *read* is refused, and what to do instead."""
+    return (
+        f"Node '{read.reader}' is inside the loop '{read.loop}' and reads its output '{read.output}', which exists "
+        f"only after the last pass: use output 'iteration' of '{read.loop}', the item or value of the current pass, "
+        f"or move '{read.reader}' behind the loop"
+    )
 
 
 def _leaves_the_body(source: str, target: str, owner_of: Mapping[str, str]) -> bool:

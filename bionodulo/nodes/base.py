@@ -72,15 +72,19 @@ class BaseNode(abc.ABC):
         for category in ("required", "optional"):
             for name, spec in input_types.get(category, {}).items():
                 type_name = spec[0] if isinstance(spec, (list, tuple)) else spec
+                options = spec[1] if isinstance(spec, (list, tuple)) and len(spec) > 1 else None
                 value = inputs.get(name)
+                # An input declared multiple takes a list, whose items keep to the rule of a single value.
+                several = isinstance(options, dict) and options.get("multiple") is True
+                numbers = value if several and isinstance(value, (list, tuple)) else (value,)
                 if category == "required" and value is None:
                     return f"Required input '{name}' is missing"
                 if value is not None:
                     if type_name == "BOOLEAN" and not isinstance(value, bool):
                         return f"Input '{name}' must be a boolean"
-                    if type_name == "INT" and not isinstance(value, int):
+                    if type_name == "INT" and not all(isinstance(number, int) for number in numbers):
                         return f"Input '{name}' must be an integer"
-                    if type_name == "FLOAT" and not isinstance(value, (int, float)):
+                    if type_name == "FLOAT" and not all(isinstance(number, (int, float)) for number in numbers):
                         return f"Input '{name}' must be a number"
         return True
 

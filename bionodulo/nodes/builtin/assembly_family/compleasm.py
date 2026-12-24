@@ -98,7 +98,7 @@ class CompleasmNode(CommandNode):
             "-l",
             lineage,
             "-t",
-            f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            str(inputs.get("threads", 1)),
         ]
         if inputs.get("specified_contigs"):
             cmd.extend(["--specified_contigs", str(inputs.get("specified_contigs"))])

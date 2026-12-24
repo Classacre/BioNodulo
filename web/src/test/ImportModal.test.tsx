@@ -107,8 +107,7 @@ describe('ImportModal i18n', () => {
 
   it.each([
     [{ nodes: [{ id: 'same', type: 'tool' }, { id: 'same', type: 'tool' }], edges: [] }, 'duplicate node IDs'],
-    [{ nodes: [{ id: 'a', type: 'tool' }], edges: [{ source: 'a', target: 'a' }] }, 'foreign edge shape'],
-    [{ nodes: [{ id: 'a', type: 'tool' }], edges: [{ from: { node: 'a' }, to: { node: 'missing' } }] }, 'dangling edge'],
+    [{ nodes: [{ id: 'a', type: 'tool' }] }, 'no list of links'],
   ])('rejects %s (%s) before import', async (graph) => {
     const { default: ImportModal } = await import('../components/modals/ImportModal');
     const onImport = vi.fn();
@@ -119,6 +118,20 @@ describe('ImportModal i18n', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(dialogMocks.alertDialog).toHaveBeenCalledWith('Could not parse the workflow.'));
     expect(onImport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[{ source: 'a', source_output: 'o', target: 'b', target_input: 'i' }], 'a flat link'],
+    [[{ from: { node: 'a', output: 'o' }, to: { node: 'missing', input: 'i' } }], 'a dangling link'],
+  ])('hands over a workflow with %s (%s), whose links are read when it opens', async edges => {
+    const { default: ImportModal } = await import('../components/modals/ImportModal');
+    const onImport = vi.fn();
+    render(<ImportModal onImport={onImport} onClose={() => undefined} />);
+    const graph = { nodes: [{ id: 'a', type: 'tool' }, { id: 'b', type: 'tool' }], edges };
+    fireEvent.change(screen.getByRole('textbox', { name: 'Workflow source' }), { target: { value: JSON.stringify(graph) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(onImport).toHaveBeenCalledWith(graph));
+    expect(dialogMocks.alertDialog).not.toHaveBeenCalled();
   });
 
   it('renders import format labels and placeholders from the active locale', async () => {

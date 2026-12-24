@@ -291,7 +291,7 @@ def generate_provenance_report(
             "name": workflow.get("name", ""),
             "description": workflow.get("description", ""),
             "node_count": sum(1 for n in workflow.get("nodes", []) if not is_ui_only(n.get("type"))),
-            "edge_count": len(workflow.get("edges", [])),
+            "edge_count": len(workflow.get("edges") or []),
         },
         "execution": {
             "run_id": run_metadata.get("run_id", ""),
