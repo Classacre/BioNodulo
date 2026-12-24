@@ -489,6 +489,8 @@ def test_validate_looks_up_no_place_a_workflow_names(lookups: list[str], place: 
         judged += 1
     assert judged > 80
     assert lookups == []
+    os.path.exists(place)  # answered by the recorder, so a look would have been seen
+    assert lookups != []
 
 
 def test_the_plan_gets_the_names_of_files_and_no_folders(monkeypatch: pytest.MonkeyPatch) -> None:
