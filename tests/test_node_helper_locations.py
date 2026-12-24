@@ -4,9 +4,10 @@ A converted Galaxy tool starts a helper script, a jar or an R script that lives 
 ships none of those helpers, so the node used to start whatever file of that name lay in its working folder, where
 an earlier step of the same workflow can write. The rule (``helper_script`` in ``bionodulo.core.paths``, the one
 CP-48 wrote): a helper is used only from an absolute file that exists outside the workspace and the run folders;
-otherwise the node stops before any command runs and says which helper it needs. For the 11 node types that start a
-program from the search path (bctools, CAT's ``tabpad.py``) the declared name stays a search-path command and any
-other value goes through the same rule (``helper_command``).
+otherwise the node stops before any command runs and says which helper it needs. For the 11 node types that take a
+command (bctools, CAT's ``tabpad.py``) any value but the declared name goes through the same rule
+(``helper_command``). The declared name stays a search-path command for bctools; no package installs ``tabpad.py``,
+so for it the CAT nodes run the padding the app carries.
 """
 
 from __future__ import annotations
@@ -396,7 +397,11 @@ def test_the_declared_name_stays_a_command_of_the_tools_environment(
 
     command, _ = render_command_for_run(node_class, given)
 
-    assert re.search(rf"(?:^|[ &|;(]){re.escape(case[3])} ", _text(command)), command
+    named = re.search(rf"(?:^|[ &|;(]){re.escape(case[3])} ", _text(command))
+    if case[3] == "tabpad.py":
+        assert not named and "python -I -c " in _text(command), command
+    else:
+        assert named, command
 
 
 COMMAND_REFUSED = [
@@ -601,9 +606,13 @@ def test_the_declared_command_is_the_stand_in_on_the_path_not_a_file_in_the_work
     _with_input_files(step, given)
     command, _ = render_command_for_run(node_class, given)
 
-    lines = _in_a_shell(_text(command), step, _stand_ins(tmp_path, [case[3], "CAT"]), tmp_path / "log.txt")
+    builtin = case[3] == "tabpad.py"
+    program = "python" if builtin else case[3]
+    lines = _in_a_shell(_text(command), step, _stand_ins(tmp_path, [program, "CAT"]), tmp_path / "log.txt")
 
-    assert [line[0] for line in lines if line[0] == case[3]], lines
+    started = [line for line in lines if line[0] == program]
+    assert started, lines
+    assert not builtin or started[0][1:3] == ["-I", "-c"], lines
     assert _markers(tmp_path) == []
 
 

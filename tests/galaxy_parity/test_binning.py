@@ -3,8 +3,12 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
+from bionodulo.nodes.builtin._alignment_taxonomy_taxonomy_adapter import _CAT_TABPAD_CODE
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+
+# The padding the node runs itself, as the shell text holds it.
+PAD = "python -I -c " + shlex.quote(_CAT_TABPAD_CODE)
 
 
 def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata_and_dois() -> None:
@@ -41,8 +45,8 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert contigs["category"] == "taxonomy"
     assert contigs["description"] == "Classify metagenomic contigs with CAT taxonomic assignments."
     assert contigs["input"]["required"]["contigs_fasta"][0] == "FASTA"
-    assert contigs["input"]["required"]["database_folder"][0] == "DIRECTORY"
-    assert contigs["input"]["required"]["taxonomy_folder"][0] == "DIRECTORY"
+    assert contigs["input"]["optional"]["database_folder"][0] == "DIRECTORY"
+    assert contigs["input"]["optional"]["taxonomy_folder"][0] == "DIRECTORY"
     assert contigs["input"]["optional"]["range"][1]["default"] == 10
     assert contigs["input"]["optional"]["fraction"][1]["default"] == 0.5
     assert contigs["input"]["optional"]["use_previous"][1]["options"] == ["no", "yes"]
@@ -77,7 +81,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
         "classification_names",
         "classification_summary",
     ]
-    assert contigs["required_executables"] == ["CAT", "tabpad.py"]
+    assert contigs["required_executables"] == ["CAT", "python"]
     assert contigs["required_conda_packages"] == ["cat"]
     assert contigs["documentation_url"] == "https://github.com/dutilh/CAT"
     assert contigs["citation_dois"] == prepare["citation_dois"]
@@ -90,8 +94,8 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert bins["description"] == "Classify metagenome-assembled genome bins with BAT taxonomic assignments."
     assert bins["input"]["required"]["mags"][0] == "FASTA"
     assert bins["input"]["required"]["mags"][1]["multiple"] is True
-    assert bins["input"]["required"]["database_folder"][0] == "DIRECTORY"
-    assert bins["input"]["required"]["taxonomy_folder"][0] == "DIRECTORY"
+    assert bins["input"]["optional"]["database_folder"][0] == "DIRECTORY"
+    assert bins["input"]["optional"]["taxonomy_folder"][0] == "DIRECTORY"
     assert bins["input"]["optional"]["range"][1]["default"] == 5
     assert bins["input"]["optional"]["fraction"][1]["default"] == 0.3
     assert bins["input"]["optional"]["use_previous"][1]["options"] == ["no", "yes"]
@@ -126,7 +130,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
         "classification_names",
         "classification_summary",
     ]
-    assert bins["required_executables"] == ["CAT", "tabpad.py"]
+    assert bins["required_executables"] == ["CAT", "python"]
     assert bins["required_conda_packages"] == ["cat"]
     assert bins["documentation_url"] == "https://github.com/dutilh/CAT"
     assert bins["citation_dois"] == prepare["citation_dois"]
@@ -145,7 +149,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert add_names["input"]["optional"]["tabpad_path"][1]["default"] == "tabpad.py"
     assert add_names["output"] == ["TSV"]
     assert add_names["output_name"] == ["output"]
-    assert add_names["required_executables"] == ["CAT", "tabpad.py"]
+    assert add_names["required_executables"] == ["CAT", "python"]
     assert add_names["required_conda_packages"] == ["cat"]
     assert add_names["documentation_url"] == "https://github.com/dutilh/CAT"
     assert add_names["citation_dois"] == [
@@ -173,7 +177,7 @@ def test_cat_prepare_contigs_bins_add_names_and_summarise_expose_galaxy_metadata
     assert summarise["input"]["optional"]["tabpad_path"][1]["default"] == "tabpad.py"
     assert summarise["output"] == ["TSV"]
     assert summarise["output_name"] == ["output"]
-    assert summarise["required_executables"] == ["CAT", "tabpad.py"]
+    assert summarise["required_executables"] == ["CAT", "python"]
     assert summarise["required_conda_packages"] == ["cat"]
     assert summarise["documentation_url"] == "https://github.com/dutilh/CAT"
     assert summarise["citation_dois"] == add_names["citation_dois"]
@@ -230,7 +234,7 @@ def test_cat_contigs_renders_default_cached_database_command_outputs_and_validat
     ) == (
         "CAT contigs -c contigs.fasta --database_folder '/data/CAT db' --taxonomy_folder /data/taxonomy "
         "--out_prefix cat_output --range 10 --fraction 0.5 && "
-        "tabpad.py cat_output.ORF2LCA.txt cat_output.contig2classification.txt && "
+        f"{PAD} cat_output.ORF2LCA.txt cat_output.contig2classification.txt && "
         "cp cat_output.log /work/cat_contigs/log.txt && "
         "cp cat_output.predicted_proteins.faa /work/cat_contigs/predicted_proteins.faa && "
         "cp cat_output.ORF2LCA.tsv /work/cat_contigs/ORF2LCA.tsv && "
@@ -332,7 +336,7 @@ def test_cat_contigs_validates_modes_ranges_and_previous_inputs() -> None:
     assert node_class.VALIDATE_INPUTS({**base, "db_src": "bad"}) == "db_src must be one of: cached, history"
     assert node_class.VALIDATE_INPUTS(
         {"contigs_fasta": "contigs.fasta", "db_src": "history", "cat_db_extra_files_path": ""}
-    ) == "cat_db_extra_files_path is required when db_src is history"
+    ) == "cat_db_extra_files_path is required when db_src is history and no cat_db is connected"
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "maybe"}) == "use_previous must be one of: no, yes"
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "yes", "proteins_fasta": "proteins.faa"}) == (
         "diamond_alignment is required when use_previous is yes"
@@ -368,7 +372,7 @@ def test_cat_bins_renders_single_cached_database_command_outputs_and_validates(t
         "ln -s 'genome 2.fna' 'genome 2_fna' && "
         "CAT bin -b 'genome 2_fna' --database_folder '/data/CAT db' --taxonomy_folder /data/taxonomy "
         "--out_prefix cat_output --range 5 --fraction 0.3 && "
-        "tabpad.py cat_output.ORF2LCA.txt cat_output.bin2classification.txt && "
+        f"{PAD} cat_output.ORF2LCA.txt cat_output.bin2classification.txt && "
         "cp cat_output.log /work/cat_bins/log.txt && "
         "cp cat_output.predicted_proteins.faa /work/cat_bins/predicted_proteins.faa && "
         "cp cat_output.ORF2LCA.tsv /work/cat_bins/ORF2LCA.tsv && "
@@ -475,7 +479,7 @@ def test_cat_bins_validates_modes_ranges_and_previous_inputs() -> None:
 
     assert node_class.VALIDATE_INPUTS({**base, "db_src": "bad"}) == "db_src must be one of: cached, history"
     assert node_class.VALIDATE_INPUTS({"mags": ["genome.fna"], "db_src": "history", "cat_db_extra_files_path": ""}) == (
-        "cat_db_extra_files_path is required when db_src is history"
+        "cat_db_extra_files_path is required when db_src is history and no cat_db is connected"
     )
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "maybe"}) == "use_previous must be one of: no, yes"
     assert node_class.VALIDATE_INPUTS({**base, "use_previous": "yes", "diamond_alignment": "alignment.diamond"}) == (
@@ -512,7 +516,7 @@ def test_cat_add_names_renders_command_outputs_and_validates(tmp_path: Path) -> 
         "CAT add_names -i test_contig.contig2classification.txt "
         "--taxonomy_folder '/data/CAT taxonomy' --only_official --exclude_scores "
         "-o /work/cat_add_names/output_names.txt && "
-        "tabpad.py -i /work/cat_add_names/output_names.txt -o /work/cat_add_names/output.tsv"
+        f"{PAD} -i /work/cat_add_names/output_names.txt -o /work/cat_add_names/output.tsv"
     )
 
     assert node_class.render_command(
@@ -551,7 +555,7 @@ def test_cat_summarise_renders_command_outputs_and_validates(tmp_path: Path) -> 
     ) == (
         "CAT summarise -c contigs.fasta -i test_contig.contig2classification.names.txt "
         "-o /work/cat_summarise/output_names_summary.txt && "
-        "tabpad.py -i /work/cat_summarise/output_names_summary.txt -o /work/cat_summarise/output.tsv"
+        f"{PAD} -i /work/cat_summarise/output_names_summary.txt -o /work/cat_summarise/output.tsv"
     )
 
     assert node_class.render_command(
