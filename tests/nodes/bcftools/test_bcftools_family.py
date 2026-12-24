@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -104,7 +105,7 @@ CASES: list[tuple[str, dict[str, object], list[str]]] = [
     (
         "bcftools_query_list_samples",
         {"input_file": "in.vcf"},
-        ["bcftools", "query", "-l", "-o", f"{OUTPUT}/samples.tsv", "in.vcf"],
+        ["bcftools", "query", "-l", "in.vcf"],
     ),
     (
         "bcftools_gtcheck",
@@ -423,6 +424,7 @@ def test_bcftools_stdout_and_dynamic_output_modes(registry: NodeRegistry) -> Non
     stdout_nodes = {
         "bcftools_stats",
         "bcftools_consensus",
+        "bcftools_query_list_samples",
         "bcftools_plugin_counts",
         "bcftools_plugin_dosage",
     }
@@ -704,6 +706,66 @@ def test_bcftools_roh_af_fallback_and_plain_output_contract(registry: NodeRegist
     assert node_class.VALIDATE_INPUTS({"input_file": "in.vcf", "output_type": "rz"}) is not True
     rendered = node_class.render_command({"input_file": "in.vcf", "output_type": "sr", "threads": 8, "output": OUTPUT})
     assert rendered[-6:] == ["--threads", "8", "-Osr", "-o", f"{OUTPUT}/roh.tsv", "in.vcf"]
+
+
+@pytest.mark.asyncio
+async def test_bcftools_query_list_samples_takes_the_names_from_stdout(
+    registry: NodeRegistry,
+    tmp_path: Path,
+) -> None:
+    class Context:
+        node_dir = tmp_path / "run"
+
+        async def run_command(self, command: list[str], **kwargs: Any) -> dict[str, Any]:
+            Path(kwargs["stdout_path"]).write_text("S1\nS2\n", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    node_class = registry.get("bcftools_query_list_samples")
+    result = await node_class().run(input_file="in.vcf", context=Context())
+    assert Path(result[0]).name == "samples.tsv"
+    assert Path(result[0]).read_text(encoding="utf-8") == "S1\nS2\n"
+
+
+def test_bcftools_query_writes_the_list_that_vcf_list_reads(registry: NodeRegistry, tmp_path: Path) -> None:
+    node_class = registry.get("bcftools_query")
+    inputs: dict[str, object] = {"input_files": ["a.vcf", "b.vcf"], "format": FORMAT, "output": str(tmp_path)}
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    node_class.PREPARE_EXECUTION(inputs, [tmp_path / "query.tsv"])
+    command = node_class.render_command(inputs)
+    listing = Path(command[command.index("--vcf-list") + 1])
+    assert listing == tmp_path / "vcf_list.txt"
+    assert listing.read_bytes() == b"a.vcf\nb.vcf\n"
+    assert "a.vcf" not in command and "b.vcf" not in command
+    assert "index" in str(node_class.VALIDATE_INPUTS({**inputs, "regions": "chr1"}))
+
+
+def test_bcftools_query_one_file_stays_a_positional_argument(registry: NodeRegistry, tmp_path: Path) -> None:
+    node_class = registry.get("bcftools_query")
+    inputs: dict[str, object] = {
+        "input_files": ["a.vcf.gz"],
+        "input_indexes": ["a.vcf.gz.tbi"],
+        "format": FORMAT,
+        "regions": "chr1",
+        "regions_overlap": "2",
+        "output": str(tmp_path),
+    }
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    node_class.PREPARE_EXECUTION(inputs, [tmp_path / "query.tsv"])
+    command = node_class.render_command(inputs)
+    assert command[-1] == "a.vcf.gz"
+    assert "--vcf-list" not in command
+    assert not (tmp_path / "vcf_list.txt").exists()
+
+
+def test_bcftools_roh_frequency_file_goes_with_its_own_index(registry: NodeRegistry) -> None:
+    node_class = registry.get("bcftools_roh")
+    inputs = {"input_file": "in.vcf", "af_file": "af.tab.gz", "af_file_index": "af.tab.gz.tbi", "output": OUTPUT}
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    command = node_class.render_command(inputs)
+    assert command[command.index("--AF-file") + 1] == "af.tab.gz"
+    assert "af.tab.gz.tbi" not in command
+    assert "af_file_index" in str(node_class.VALIDATE_INPUTS({**inputs, "af_file_index": "other.tbi"}))
+    assert node_class.VALIDATE_INPUTS({"input_file": "in.vcf", "af_file_index": "af.tab.gz.tbi"}) is not True
 
 
 @pytest.mark.parametrize(

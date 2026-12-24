@@ -1,0 +1,46 @@
+[
+  {
+    "finding": "N0150",
+    "node": "bcftools_query_list_samples",
+    "why": "bcftools query -l prints the names to standard output and never opens the -o file, so no run made its table",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfquery.c",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz"},
+    "has": ["query\n-l\n{tmp}/a.vcf.gz"],
+    "lacks": ["\n-o\n", "samples.tsv"]
+  },
+  {
+    "finding": "N0151",
+    "node": "bcftools_query",
+    "why": "positional files after the first add no records to the table; several files are processed with --vcf-list",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfquery.c",
+    "inputs": {
+      "input_files": ["{tmp}/a.vcf.gz", "{tmp}/b.vcf.gz"],
+      "input_indexes": ["{tmp}/a.vcf.gz.tbi", "{tmp}/b.vcf.gz.tbi"],
+      "format": "%POS\\n"
+    },
+    "has": ["--vcf-list\n"],
+    "lacks": ["{tmp}/a.vcf.gz", "{tmp}/b.vcf.gz"]
+  },
+  {
+    "finding": "N0151",
+    "node": "bcftools_query",
+    "why": "the --vcf-list path does not apply the overlap options, so a chosen value would be dropped without a word",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfquery.c",
+    "inputs": {
+      "input_files": ["{tmp}/a.vcf.gz", "{tmp}/b.vcf.gz"],
+      "input_indexes": ["{tmp}/a.vcf.gz.tbi", "{tmp}/b.vcf.gz.tbi"],
+      "format": "%POS\\n",
+      "regions": "chr1",
+      "regions_overlap": "2"
+    },
+    "refuses": "regions_overlap"
+  },
+  {
+    "finding": "N0158",
+    "node": "bcftools_roh",
+    "why": "without its tabix index the frequency file ends the read loop at once and the run succeeds with an empty table",
+    "source": "https://github.com/samtools/bcftools/blob/fb9f0f783e0f67d734f6fa7fe4df9d230522f196/vcfroh.c",
+    "inputs": {"input_file": "{tmp}/a.vcf.gz", "af_file": "{tmp}/freqs.tab.gz"},
+    "refuses": "af_file_index"
+  }
+]
