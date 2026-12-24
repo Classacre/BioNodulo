@@ -153,7 +153,7 @@ CASES: dict[str, Case] = {
         "artic minion",
         (
             "sample.primertrimmed.rg.sorted.bam",
-            "sample.alignreport.txt",
+            "sample.alignreport.tsv",
             "sample.merged.vcf.gz",
             "sample.fail.vcf.gz",
             "sample.pass.vcf.gz",

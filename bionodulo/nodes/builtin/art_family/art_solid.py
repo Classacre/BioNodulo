@@ -7,7 +7,6 @@ from .adapter import ARTSOLiDNode as _NodeContract
 
 class ARTSOLiDNode(_NodeContract):
     NODE_ID = "art_solid"
-    CACHE_VERSION = "outputs-by-name"
 
     @classmethod
     def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:

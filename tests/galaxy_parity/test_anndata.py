@@ -46,7 +46,7 @@ def test_anndata_export_renders_generated_script_command_outputs_and_validation(
         "cat > \"$script_folder/anndata_export.py\" <<'PY' && "
         'PYTHONSAFEPATH=1 python "$script_folder/anndata_export.py"\n'
         "import anndata as ad\n"
-        "adata = ad.read_h5ad('single cell matrix.h5ad', backed='r')\n"
+        "adata = ad.read_h5ad('single cell matrix.h5ad')\n"
         "adata.write_csvs('.', sep=\"\\t\", skip_data=False)\n"
         "PY"
     )
@@ -552,6 +552,32 @@ def test_anndata_manipulate_renders_concatenate_and_annotation_commands_outputs_
     )
 
 
+@pytest.mark.parametrize(("join", "sent"), [(None, "inner"), ("-", "inner"), ("inner", "inner"), ("outer", "outer")])
+def test_anndata_manipulate_concatenate_sends_a_join_anndata_knows(join: str | None, sent: str) -> None:
+    node_class = _node_class("anndata_manipulate")
+    default = node_class.INPUT_TYPES()["optional"]["join"][1]["default"]
+    inputs = {"input": "a.h5ad", "function": "concatenate", "other_adatas": ["b.h5ad"], "join": join or default}
+
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    assert node_class.build_params(inputs)["join"] == sent
+    # The make_unique functions keep their separator.
+    assert node_class.build_params({"input": "a.h5ad", "function": "obs_names_make_unique", "join": "-"})["join"] == "-"
+
+
+def test_anndata_manipulate_copy_x_replaces_the_matrix_in_memory_and_copies_to_a_layer() -> None:
+    node_class = _node_class("anndata_manipulate")
+    inputs = {"input": "a.h5ad", "function": "copy_X", "source_adata": "b.h5ad", "target_key": ""}
+
+    assert (
+        "adata = adata.to_memory()\n"
+        "source_adata = ad.read_h5ad(params['source_adata'], backed='r')\n"
+        "adata.X = source_adata.to_memory().X\n"
+    ) in node_class.build_script(inputs)
+    to_layer = node_class.build_script({**inputs, "target_key": "counts"})
+    assert "adata.layers[params['target_key']] = source_adata.X\n" in to_layer
+    assert "to_memory" not in to_layer
+
+
 def test_anndata_manipulate_renders_rename_flag_copy_and_split_commands(tmp_path: Path) -> None:
     node_class = _node_class("anndata_manipulate")
     header = (
@@ -588,9 +614,7 @@ def test_anndata_manipulate_renders_rename_flag_copy_and_split_commands(tmp_path
         "    adata.var[key_name] = adata.var[key]\n"
         "    adata.rename_categories(key=key_name, categories=categories)\n"
         "else:\n"
-        "    print('changing key in uns')\n"
-        "    adata.uns[key_name] = adata.uns[key]\n"
-        "    adata.rename_categories(key=key_name, categories=categories)\n"
+        "    raise KeyError(f'{key} is neither an observation nor a variable annotation')\n"
     ) + footer
     assert node_class.build_params(rename) == {
         "input": "cells.h5ad",
@@ -713,8 +737,15 @@ def test_anndata2ri_renders_default_sce_to_anndata_command_and_output(tmp_path: 
         "output": "/work/anndata2ri",
     }
 
-    with pytest.raises(ValueError, match="needs the helper script anndata2ri.py"):
-        node_class.render_command(inputs)
+    command = node_class.render_command(inputs)
+    assert command.startswith(
+        f"mkdir -p /work/anndata2ri && cd /work/anndata2ri && {script_folder_made('anndata2ri_convert')}"
+    )
+    assert "sce = ro.r('readRDS')('krumsiek11.rds')\n" in command
+    assert "adata.write('outfile.h5ad', compression='gzip')\nPY" in command
+    # The declared default and an empty value both mean the built-in conversion.
+    for value in ("anndata2ri.py", "", None):
+        assert node_class.render_command({**inputs, "script_path": value}) == command
     helper = _galaxy_helper(tmp_path, "anndata2ri.py") / "anndata2ri.py"
     assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         f"python {shlex.quote(str(helper))} sce2anndata krumsiek11.rds /work/anndata2ri/outfile.h5ad"

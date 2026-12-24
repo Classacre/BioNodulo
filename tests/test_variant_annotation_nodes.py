@@ -70,13 +70,13 @@ def test_annovar_uses_default_protocol_and_operation() -> None:
     cmd = node_class.render_command({
         "vcf": "variants.vcf",
         "humandb_dir": "/refs/annovar/humandb",
-        "buildver": "hg19",
+        "buildver": "hg38",
         "output": "/tmp/run/annovar",
     })
 
     assert "refGene,cytoBand,gnomad40_genome,clinvar_20220320" in cmd
     assert "g,r,f,f" in cmd
-    assert cmd[cmd.index("-buildver") + 1] == "hg19"
+    assert cmd[cmd.index("-buildver") + 1] == "hg38"
 
 
 def test_annovar_plans_outputs() -> None:
@@ -352,9 +352,16 @@ def test_bcftools_annotate_renders_custom_annotation_command() -> None:
     })
 
     assert cmd == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
+        "bgzip",
+        "-dc",
+        "genes.bed.gz",
+        "|",
         "bgzip",
         "-c",
-        "genes.bed.gz",
         ">",
         "/tmp/run/bcftools_annotate/annotations.bed.gz",
         "&&",
@@ -401,9 +408,16 @@ def test_bcftools_annotate_omits_empty_optional_flags() -> None:
     assert "--header-lines" not in cmd
     assert "--threads" not in cmd
     assert cmd == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
+        "bgzip",
+        "-dc",
+        "annotations.tsv.gz",
+        "|",
         "bgzip",
         "-c",
-        "annotations.tsv.gz",
         ">",
         "/tmp/run/bcftools_annotate/annotations.tab.gz",
         "&&",
@@ -845,3 +859,25 @@ def test_pbsv_rejects_empty_sample_name() -> None:
 def test_pbsv_environment_metadata_is_declared() -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["pbsv"] == "pbsv"
     assert PACKAGE_MIN_VERSIONS["pbsv"] == ">=2.10.0"
+
+
+def test_annotate_vcf_writes_the_lua_file_vcfanno_asks_for(tmp_path: Path) -> None:
+    node_class = builtin_node_class("annotate_vcf")
+    for name in ("db.vcf.gz", "db.vcf.gz.tbi"):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    config = tmp_path / "config.toml"
+    inputs = {
+        "mode": "vcfanno",
+        "annotation_files": [str(tmp_path / "db.vcf.gz")],
+        "annotation_indexes": [str(tmp_path / "db.vcf.gz.tbi")],
+        "vcfanno_config": str(config),
+    }
+    block = '[[annotation]]\nfile="db.vcf.gz"\nfields=["AF"]\nnames=["af"]\n'
+
+    config.write_text(block + 'ops=["self"]\n', encoding="utf-8")
+    node_class.PREPARE_EXECUTION(dict(inputs), [tmp_path / "plain" / "out.vcf.gz"])
+    assert not (tmp_path / "plain" / "annotation_sources" / "functions.lua").exists()
+
+    config.write_text(block + 'ops=["lua:vals[1]"]\n', encoding="utf-8")
+    node_class.PREPARE_EXECUTION(dict(inputs), [tmp_path / "lua" / "out.vcf.gz"])
+    assert (tmp_path / "lua" / "annotation_sources" / "functions.lua").read_text(encoding="utf-8").startswith("--")

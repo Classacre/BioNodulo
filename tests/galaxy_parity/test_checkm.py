@@ -1,9 +1,25 @@
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
+
+from bionodulo.nodes.builtin.checkm_family.adapter import _COLLECT_SCRIPT as COLLECT_SCRIPT
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+
+
+def _collected(node_id: str, output_name: str, filename: str, ending: str) -> list[str]:
+    """The step that copies one kind of per-bin file from CheckM's folders to the folder of an output."""
+    folder = f"/work/{node_id}/{output_name}"
+    return [
+        "&&", "mkdir", "-p", folder,
+        "&&", "find", f"/work/{node_id}/output/bins", "-mindepth", "2", "-maxdepth", "2", "-name", filename,
+        "-exec", "sh", "-c", COLLECT_SCRIPT, "sh", folder, ending, "{}", "+",
+    ]
 
 
 def test_checkm2_exposes_quality_and_discovered_output_collections() -> None:
@@ -278,19 +294,19 @@ def test_checkm_lineage_wf_renders_individual_bins_command_and_outputs(tmp_path:
         tmp_path / "checkm_lineage_wf" / "results.tsv",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "phylo_hmm_info.pkl.gz",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "bin_stats.tree.tsv",
-        tmp_path / "checkm_lineage_wf" / "output" / "bins" / "hmmer_tree",
+        tmp_path / "checkm_lineage_wf" / "hmmer_tree",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "tree" / "concatenated.fasta",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "tree" / "concatenated.tre",
-        tmp_path / "checkm_lineage_wf" / "output" / "bins" / "hmmer_tree_ali",
+        tmp_path / "checkm_lineage_wf" / "hmmer_tree_ali",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "tree" / "concatenated.pplacer.json",
-        tmp_path / "checkm_lineage_wf" / "output" / "bins" / "genes_fna",
-        tmp_path / "checkm_lineage_wf" / "output" / "bins" / "genes_faa",
-        tmp_path / "checkm_lineage_wf" / "output" / "bins" / "genes_gff",
+        tmp_path / "checkm_lineage_wf" / "genes_fna",
+        tmp_path / "checkm_lineage_wf" / "genes_faa",
+        tmp_path / "checkm_lineage_wf" / "genes_gff",
         tmp_path / "checkm_lineage_wf" / "output" / "lineage.ms",
-        tmp_path / "checkm_lineage_wf" / "output" / "bins" / "hmmer_analyze",
+        tmp_path / "checkm_lineage_wf" / "hmmer_analyze",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "bin_stats.analyze.tsv",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "checkm_hmm_info.pkl.gz",
-        tmp_path / "checkm_lineage_wf" / "output" / "bins" / "hmmer_analyze_ali",
+        tmp_path / "checkm_lineage_wf" / "hmmer_analyze_ali",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "bin_stats_ext.tsv",
         tmp_path / "checkm_lineage_wf" / "output" / "storage" / "marker_gene_stats.tsv",
     ]
@@ -473,6 +489,11 @@ def test_checkm_tree_renders_collection_command_and_outputs(tmp_path: Path) -> N
         "4",
         "--pplacer_threads",
         "4",
+        *_collected("checkm_tree", "hmmer_tree", "hmmer.tree.txt", ".hmmer.tree.txt"),
+        *_collected("checkm_tree", "hmmer_tree_ali", "hmmer.tree.ali.txt", ".hmmer.tree.ali.txt"),
+        *_collected("checkm_tree", "genes_fna", "genes.fna", ".fna"),
+        *_collected("checkm_tree", "genes_faa", "genes.faa", ".faa"),
+        *_collected("checkm_tree", "genes_gff", "genes.gff", ".gff"),
     ]
     assert node_class.PLAN_OUTPUTS(
         {
@@ -491,14 +512,14 @@ def test_checkm_tree_renders_collection_command_and_outputs(tmp_path: Path) -> N
     ) == [
         tmp_path / "checkm_tree" / "output" / "storage" / "phylo_hmm_info.pkl.gz",
         tmp_path / "checkm_tree" / "output" / "storage" / "bin_stats.tree.tsv",
-        tmp_path / "checkm_tree" / "output" / "bins" / "hmmer_tree",
+        tmp_path / "checkm_tree" / "hmmer_tree",
         tmp_path / "checkm_tree" / "output" / "storage" / "tree" / "concatenated.fasta",
         tmp_path / "checkm_tree" / "output" / "storage" / "tree" / "concatenated.tre",
-        tmp_path / "checkm_tree" / "output" / "bins" / "hmmer_tree_ali",
+        tmp_path / "checkm_tree" / "hmmer_tree_ali",
         tmp_path / "checkm_tree" / "output" / "storage" / "tree" / "concatenated.pplacer.json",
-        tmp_path / "checkm_tree" / "output" / "bins" / "genes_fna",
-        tmp_path / "checkm_tree" / "output" / "bins" / "genes_faa",
-        tmp_path / "checkm_tree" / "output" / "bins" / "genes_gff",
+        tmp_path / "checkm_tree" / "genes_fna",
+        tmp_path / "checkm_tree" / "genes_faa",
+        tmp_path / "checkm_tree" / "genes_gff",
     ]
 
 
@@ -543,6 +564,7 @@ def test_checkm_tree_renders_individual_gene_bins_and_validates(tmp_path: Path) 
         "2",
         "--pplacer_threads",
         "2",
+        *_collected("checkm_tree", "hmmer_tree", "hmmer.tree.txt", ".hmmer.tree.txt"),
     ]
     assert node_class.PLAN_OUTPUTS(
         {"ali": False, "nt": True, "genes": True, "extra_outputs": ["hmmer_tree_ali", "genes_fna", "genes_gff"]},
@@ -550,7 +572,7 @@ def test_checkm_tree_renders_individual_gene_bins_and_validates(tmp_path: Path) 
     ) == [
         tmp_path / "checkm_tree" / "output" / "storage" / "phylo_hmm_info.pkl.gz",
         tmp_path / "checkm_tree" / "output" / "storage" / "bin_stats.tree.tsv",
-        tmp_path / "checkm_tree" / "output" / "bins" / "hmmer_tree",
+        tmp_path / "checkm_tree" / "hmmer_tree",
         tmp_path / "checkm_tree" / "output" / "storage" / "tree" / "concatenated.fasta",
         tmp_path / "checkm_tree" / "output" / "storage" / "tree" / "concatenated.tre",
     ]
@@ -653,7 +675,7 @@ def test_checkm_tree_qa_renders_tree_report_command_and_outputs(tmp_path: Path) 
         "3",
         "--tab_table",
         "--file",
-        "/work/checkm_tree_qa/output_file",
+        "/work/checkm_tree_qa/output_f3.nwk",
     ]
     assert node_class.PLAN_OUTPUTS({"out_format": "3"}, tmp_path) == [
         tmp_path / "checkm_tree_qa" / "output_f3.nwk",
@@ -713,7 +735,7 @@ def test_checkm_tree_qa_renders_alignment_command_and_validates(tmp_path: Path) 
         "5",
         "--tab_table",
         "--file",
-        "/work/checkm_tree_qa/output_file",
+        "/work/checkm_tree_qa/output_f5.aln.fasta",
     ]
     assert node_class.PLAN_OUTPUTS({"out_format": "5"}, tmp_path) == [
         tmp_path / "checkm_tree_qa" / "output_f5.aln.fasta",
@@ -910,6 +932,7 @@ def test_checkm_taxon_set_exposes_galaxy_metadata_inputs_outputs_and_doi() -> No
         "life",
         "domain",
         "phylum",
+        "class",
         "order",
         "family",
         "genus",
@@ -946,7 +969,7 @@ def test_checkm_taxon_set_renders_command_outputs_and_validates(tmp_path: Path) 
 
     assert node_class.VALIDATE_INPUTS({}) == "rank is required"
     assert node_class.VALIDATE_INPUTS({"rank": "bad", "taxon": "Prokaryote"}) == (
-        "rank must be one of: life, domain, phylum, order, family, genus, species"
+        "rank must be one of: life, domain, phylum, class, order, family, genus, species"
     )
     assert node_class.VALIDATE_INPUTS({"rank": "life"}) == "taxon is required"
     assert node_class.VALIDATE_INPUTS({"rank": "life", "taxon": "Bacteria"}) == (
@@ -989,6 +1012,7 @@ def test_checkm_taxonomy_wf_exposes_galaxy_metadata_inputs_outputs_and_doi() -> 
         "life",
         "domain",
         "phylum",
+        "class",
         "order",
         "family",
         "genus",
@@ -1077,6 +1101,7 @@ def test_checkm_taxonomy_wf_renders_command_outputs_and_validates(tmp_path: Path
     ]
     assert node_class.PLAN_OUTPUTS(
         {
+            "taxon": "Bacteria",
             "ali": True,
             "extra_outputs": [
                 "marker_file",
@@ -1091,11 +1116,11 @@ def test_checkm_taxonomy_wf_renders_command_outputs_and_validates(tmp_path: Path
         tmp_path,
     ) == [
         tmp_path / "checkm_taxonomy_wf" / "results.tsv",
-        tmp_path / "checkm_taxonomy_wf" / "output" / "taxon.ms",
-        tmp_path / "checkm_taxonomy_wf" / "output" / "bins" / "hmmer_analyze",
+        tmp_path / "checkm_taxonomy_wf" / "output" / "Bacteria.ms",
+        tmp_path / "checkm_taxonomy_wf" / "hmmer_analyze",
         tmp_path / "checkm_taxonomy_wf" / "output" / "storage" / "bin_stats.analyze.tsv",
         tmp_path / "checkm_taxonomy_wf" / "output" / "storage" / "checkm_hmm_info.pkl.gz",
-        tmp_path / "checkm_taxonomy_wf" / "output" / "bins" / "hmmer_analyze_ali",
+        tmp_path / "checkm_taxonomy_wf" / "hmmer_analyze_ali",
         tmp_path / "checkm_taxonomy_wf" / "output" / "storage" / "bin_stats_ext.tsv",
         tmp_path / "checkm_taxonomy_wf" / "output" / "storage" / "marker_gene_stats.tsv",
     ]
@@ -1105,7 +1130,7 @@ def test_checkm_taxonomy_wf_renders_command_outputs_and_validates(tmp_path: Path
 
     assert node_class.VALIDATE_INPUTS({}) == "rank is required"
     assert node_class.VALIDATE_INPUTS({"rank": "bad", "taxon": "Prokaryote", "bins": ["bin.fna"]}) == (
-        "rank must be one of: life, domain, phylum, order, family, genus, species"
+        "rank must be one of: life, domain, phylum, class, order, family, genus, species"
     )
     assert node_class.VALIDATE_INPUTS({"rank": "life", "bins": ["bin.fna"]}) == "taxon is required"
     assert node_class.VALIDATE_INPUTS({"rank": "life", "taxon": "Bacteria", "bins": ["bin.fna"]}) == (
@@ -1211,7 +1236,7 @@ def test_checkm_plot_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
         "marker_plot",
     ]
     assert info["input"]["optional"]["image_type"][1]["options"] == ["eps", "pdf", "png", "svg"]
-    assert info["input"]["optional"]["dist_value"][1]["default"] == ""
+    assert info["input"]["optional"]["dist_value"][1]["default"] == 95
     assert info["input"]["optional"]["gff"][0] == "GFF_LIST"
     assert info["input"]["optional"]["tetra_profile"][0] == "TSV"
     assert info["input"]["optional"]["marker_gene_stats"][0] == "TSV"
@@ -1238,7 +1263,7 @@ def test_checkm_plot_renders_commands_outputs_and_validates(tmp_path: Path) -> N
         "mkdir",
         "-p",
         "/work/checkm_plot/bins",
-        "/work/checkm_plot/output",
+        "/work/checkm_plot/gc_plot",
         "&&",
         "ln",
         "-sf",
@@ -1253,7 +1278,7 @@ def test_checkm_plot_renders_commands_outputs_and_validates(tmp_path: Path) -> N
         "checkm",
         "gc_plot",
         "/work/checkm_plot/bins",
-        "/work/checkm_plot/output",
+        "/work/checkm_plot/gc_plot",
         "95",
         "--extension",
         "fasta",
@@ -1293,7 +1318,7 @@ def test_checkm_plot_renders_commands_outputs_and_validates(tmp_path: Path) -> N
         "mkdir",
         "-p",
         "/work/checkm_plot/bins",
-        "/work/checkm_plot/output",
+        "/work/checkm_plot/marker_plot",
         "&&",
         "ln",
         "-sf",
@@ -1332,7 +1357,7 @@ def test_checkm_plot_renders_commands_outputs_and_validates(tmp_path: Path) -> N
         "marker_plot",
         "/work/checkm_plot/inputs",
         "/work/checkm_plot/bins",
-        "/work/checkm_plot/output",
+        "/work/checkm_plot/marker_plot",
         "--extension",
         "fasta",
         "--image_type",
@@ -1362,7 +1387,7 @@ def test_checkm_plot_renders_commands_outputs_and_validates(tmp_path: Path) -> N
     assert node_class.VALIDATE_INPUTS({"bins": ["bin.fna"], "plot_command": "coding_plot"}) == (
         "at least one gff value is required for coding_plot"
     )
-    assert node_class.VALIDATE_INPUTS({"bins": ["bin.fna"], "plot_command": "tetra_plot", "gff": ["genes.gff"]}) == (
+    assert node_class.VALIDATE_INPUTS({"bins": ["bin.fna"], "plot_command": "tetra_plot"}) == (
         "tetra_profile is required for tetra_plot"
     )
     assert node_class.VALIDATE_INPUTS({"bins": ["bin.fna"], "plot_command": "marker_plot"}) == (
@@ -1384,8 +1409,14 @@ def test_checkm_analyze_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None
     assert info["display_name"] == "CheckM analyze"
     assert info["category"] == "metagenomics"
     assert info["description"] == "Identify marker genes in genome bins and calculate genome statistics."
-    assert info["output"] == ["DIRECTORY", "TSV", "FILE", "DIRECTORY"]
-    assert info["output_name"] == ["hmmer_analyze", "bin_stats_analyze", "checkm_hmm_info", "hmmer_analyze_ali"]
+    assert info["output"] == ["DIRECTORY", "TSV", "FILE", "DIRECTORY", "DIRECTORY"]
+    assert info["output_name"] == [
+        "hmmer_analyze",
+        "bin_stats_analyze",
+        "checkm_hmm_info",
+        "hmmer_analyze_ali",
+        "aai_qa",
+    ]
     assert info["required_executables"] == ["checkm"]
     assert info["required_conda_packages"] == ["checkm-genome"]
     assert info["documentation_url"] == "https://github.com/Ecogenomics/CheckM"
@@ -1444,12 +1475,14 @@ def test_checkm_analyze_renders_collection_command_and_outputs(tmp_path: Path) -
         "fasta",
         "--threads",
         "6",
+        *_collected("checkm_analyze", "hmmer_analyze", "hmmer.analyze.txt", ".hmmer.analyze.txt"),
     ]
     assert node_class.PLAN_OUTPUTS({"extra_outputs": ["hmmer_analyze_ali"], "ali": True}, tmp_path) == [
-        tmp_path / "checkm_analyze" / "output" / "bins" / "hmmer_analyze",
+        tmp_path / "checkm_analyze" / "hmmer_analyze",
         tmp_path / "checkm_analyze" / "output" / "storage" / "bin_stats.analyze.tsv",
         tmp_path / "checkm_analyze" / "output" / "storage" / "checkm_hmm_info.pkl.gz",
-        tmp_path / "checkm_analyze" / "output" / "bins" / "hmmer_analyze_ali",
+        tmp_path / "checkm_analyze" / "hmmer_analyze_ali",
+        tmp_path / "checkm_analyze" / "output" / "storage" / "aai_qa",
     ]
 
 
@@ -1493,11 +1526,13 @@ def test_checkm_analyze_renders_individual_gene_bins_and_validates(tmp_path: Pat
         "fasta",
         "--threads",
         "2",
+        *_collected("checkm_analyze", "hmmer_analyze", "hmmer.analyze.txt", ".hmmer.analyze.txt"),
     ]
     assert node_class.PLAN_OUTPUTS({"extra_outputs": ["hmmer_analyze_ali"], "ali": False}, tmp_path) == [
-        tmp_path / "checkm_analyze" / "output" / "bins" / "hmmer_analyze",
+        tmp_path / "checkm_analyze" / "hmmer_analyze",
         tmp_path / "checkm_analyze" / "output" / "storage" / "bin_stats.analyze.tsv",
         tmp_path / "checkm_analyze" / "output" / "storage" / "checkm_hmm_info.pkl.gz",
+        tmp_path / "checkm_analyze" / "output" / "storage" / "aai_qa",
     ]
 
     assert node_class.VALIDATE_INPUTS({}) == "marker_file is required"
@@ -1753,3 +1788,85 @@ def test_checkm_qa_renders_sequence_output_command_and_validates(tmp_path: Path)
             "hmmer_analyze": ["hmmer.txt"],
         }
     ) is True
+
+
+def test_checkm_nodes_name_the_output_a_file_belongs_to(tmp_path: Path) -> None:
+    def named(node_id: str, inputs: dict[str, object]) -> dict[str, str]:
+        node_class = _node_class(node_id)
+        mapped = node_class.MAP_PLANNED_OUTPUTS(node_class.PLAN_OUTPUTS(inputs, tmp_path))
+        assert set(mapped) <= set(node_class.RETURN_NAMES)
+        return {name: path.name for name, path in mapped.items()}
+
+    assert named("checkm_tree_qa", {"out_format": "3"}) == {"output_f3": "output_f3.nwk"}
+    assert named("checkm_tree_qa", {"out_format": "5"}) == {"output_f5": "output_f5.aln.fasta"}
+    assert named("checkm_plot", {"plot_command": "nx_plot"}) == {"nx_plot": "nx_plot"}
+    assert named("checkm_analyze", {}) == {
+        "hmmer_analyze": "hmmer_analyze",
+        "bin_stats_analyze": "bin_stats.analyze.tsv",
+        "checkm_hmm_info": "checkm_hmm_info.pkl.gz",
+        "aai_qa": "aai_qa",
+    }
+
+
+def test_checkm2_leaves_its_output_folder_to_the_tool(tmp_path: Path) -> None:
+    _node_class("checkm2").PLAN_OUTPUTS({}, tmp_path)
+
+    assert list((tmp_path / "checkm2").iterdir()) == []
+
+
+def test_checkm_makes_no_folder_that_looks_like_a_bin(tmp_path: Path) -> None:
+    for node_id in ("checkm_lineage_wf", "checkm_tree", "checkm_analyze", "checkm_taxonomy_wf"):
+        node_class = _node_class(node_id)
+        node_class.PLAN_OUTPUTS(
+            {"taxon": "Bacteria", "ali": True, "nt": True, "extra_outputs": node_class.EXTRA_OUTPUT_OPTIONS}, tmp_path
+        )
+        assert not (tmp_path / node_id / "output" / "bins").exists()
+
+
+def test_checkm_hits_carry_the_name_of_their_bin(tmp_path: Path) -> None:
+    node_class = _node_class("checkm_qa")
+    hits = tmp_path / "hmmer_analyze"
+    hits.mkdir()
+    for name in ("bin.1", "bin.2.fa"):
+        (hits / f"{name}.hmmer.analyze.txt").write_text("", encoding="utf-8")
+    stats = tmp_path / "bin_stats.analyze.tsv"
+    stats.write_text("bin.1\t{}\nbin.2.fa\t{}\n", encoding="utf-8")
+    inputs = {
+        "marker_file": "markers.tsv",
+        "checkm_hmm_info": "info.pkl.gz",
+        "bin_stats_analyze": str(stats),
+        "hmmer_analyze": str(hits),
+    }
+
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    files = node_class._hmmer_analyze(inputs)
+    assert node_class._element_identifiers(inputs, files, "hmmer.analyze.txt") == ["bin.1", "bin.2.fa"]
+    assert "cannot be combined with a folder" in str(
+        node_class.VALIDATE_INPUTS({**inputs, "element_identifiers": ["a", "b"]})
+    )
+    (hits / "bin.1.hmmer.analyze.txt").unlink()
+    assert "no file for the bins bin.1" in str(node_class.VALIDATE_INPUTS(inputs))
+    (hits / "bin.2.fa.hmmer.analyze.txt").unlink()
+    assert "there is no hmmer.analyze.txt file" in str(node_class.VALIDATE_INPUTS(inputs))
+    assert "would both be named bin" in str(
+        node_class.VALIDATE_INPUTS({**inputs, "hmmer_analyze": ["a/bin.txt", "b/bin.txt"]})
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs the POSIX find and sh")
+def test_the_collect_step_names_each_file_after_its_bin(tmp_path: Path) -> None:
+    node_class = _node_class("checkm_tree")
+    for name in ("bin 1", "bin.2"):
+        folder = tmp_path / "output" / "bins" / name
+        folder.mkdir(parents=True)
+        (folder / "genes.faa").write_text(name, encoding="utf-8")
+    command: list[str] = []
+    node_class._collect_per_bin_files(command, str(tmp_path), "genes_faa")
+    find = command[command.index("find") :]
+    (tmp_path / "genes_faa").mkdir()
+
+    assert shutil.which("find")
+    subprocess.run(find, check=True)
+
+    collected = {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "genes_faa").iterdir()}
+    assert collected == {"bin 1.faa": "bin 1", "bin.2.faa": "bin.2"}

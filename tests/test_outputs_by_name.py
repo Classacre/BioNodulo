@@ -127,8 +127,29 @@ def helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             {"sequence_type": "paired", "reads_reverse": "@"},
             {"out_pair": ["forward.fastq.gz", "reverse.fastq.gz"]},
         ),
+        ("bmtagger", {"reads_ext": "fasta"}, {"out_single": "out_single.fasta"}),
+        (
+            "bmtagger",
+            {"sequence_type": "paired", "reads_reverse": "@", "reads_ext": "fasta.gz"},
+            {"out_pair": ["forward.fasta.gz", "reverse.fasta.gz"]},
+        ),
         ("eukrep", {"seq_names": True, "prokarya": True}, {"eukaryote_names": "eukaryote_names.txt", "prokaryote_names": "prokaryote_names.txt"}),
         ("eukrep", {"prokarya": True}, {"eukaryote_sequences": "output.fa", "prokaryote_sequences": "output_prokarya.fa"}),
+        (
+            "celltypist",
+            {"dotplot_generate": "yes", "dotplot_format": "pdf", "majority_voting": True},
+            {"anndata_out": "anndata.h5ad", "out_pdf": "CellTypist_dotplot_.pdf"},
+        ),
+        (
+            "checkm_taxonomy_wf",
+            {"taxon": "Prokaryote", "extra_outputs": ["marker_file"]},
+            {"results": "results.tsv", "marker_file": "Prokaryote.ms"},
+        ),
+        (
+            "taxpasta",
+            {"action": "merge", "output_format": "BIOM", "infile": ["@one.tsv", "@two.tsv"]},
+            {"biom_output": "biom_output.biom"},
+        ),
     ],
 )
 async def test_the_run_and_the_dry_run_name_each_file_by_what_it_is(
@@ -153,6 +174,58 @@ def _given(node_class: Any, tmp_path: Path, settings: dict[str, Any]) -> dict[st
 
 def _file_names(value: Any) -> Any:
     return [Path(item).name for item in value] if isinstance(value, list) else Path(value).name
+
+
+RNA_SEQUENCE = "GGGGAAAACCCC"
+RNA_MFE = "((((....))))"
+RNA_CENTROID = "((((.....)))"
+
+
+class PrintsWhatTheToolPrints(WritesWhatIsPlanned):
+    """As :class:`WritesWhatIsPlanned`, and the text the tool prints is what the tool really prints."""
+
+    def __init__(self, node_class: Any, inputs: dict[str, Any], node_dir: Path, printed: str) -> None:
+        super().__init__(node_class, inputs, node_dir)
+        self.printed = printed
+
+    async def run_command(self, cmd: Any, **kwargs: Any) -> dict[str, Any]:
+        answer = await super().run_command(cmd, **kwargs)
+        Path(kwargs["stdout_path"]).write_text(self.printed, encoding="utf-8")
+        return answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node_id", "printed", "structure_lines"),
+    [
+        (
+            "rnafold_mfe",
+            f">query\n{RNA_SEQUENCE}\n{RNA_MFE} ( -3.10)\n",
+            [">query", RNA_SEQUENCE, RNA_MFE],
+        ),
+        (
+            "rnafold_partition",
+            f">query\n{RNA_SEQUENCE}\n{RNA_MFE} (-3.10)\n{RNA_MFE} [-3.90]\n{RNA_CENTROID} {{-2.60 d=1.20}}\n"
+            " frequency of mfe structure in ensemble 0.3245; ensemble diversity 5.42  \n",
+            [">query", RNA_SEQUENCE, RNA_MFE, RNA_CENTROID],
+        ),
+    ],
+)
+async def test_rnafold_gives_the_structures_at_structure_and_its_printed_text_at_raw_output(
+    tmp_path: Path, node_id: str, printed: str, structure_lines: list[str]
+) -> None:
+    """The dot-bracket file is the structure; what RNAfold printed is the raw output, not the other way round."""
+    node_class = builtin_node_class(node_id)
+    inputs = _given(node_class, tmp_path, {"sequence": RNA_SEQUENCE, "fasta": ""})
+    step = tmp_path / "step"
+
+    raw = await node_class().run(context=PrintsWhatTheToolPrints(node_class, inputs, step, printed), **inputs)
+    made = normalize_result(raw, node_class)["outputs"]
+
+    assert Path(made["structure"]).name == "structure.dbn"
+    assert Path(made["structure"]).read_text(encoding="utf-8").splitlines() == structure_lines
+    assert Path(made["raw_output"]).name == "fold_stdout.txt"
+    assert Path(made["raw_output"]).read_text(encoding="utf-8") == printed
 
 
 class Chooses(CommandNode):

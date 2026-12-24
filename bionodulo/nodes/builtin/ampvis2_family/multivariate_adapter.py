@@ -7,6 +7,8 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin.wrapped_amplicon_trimming_family.evidence import pin_contract
 
 from .io_adapter import (
+    _UNUSED_METADATA_LIST,
+    _UNUSED_TAXONOMY_LIST,
     Ampvis2Script,
     _ggsave_options,
     _given,
@@ -14,8 +16,10 @@ from .io_adapter import (
     _number,
     _r_name,
     _r_num,
+    _r_taxa,
     _r_text,
     _r_texts,
+    _taxon_names,
 )
 
 class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
@@ -48,6 +52,7 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-cm"
     SHELL = True
     SCRIPT_NAME = "ordinate.R"
 
@@ -72,7 +77,6 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
         "kulczynski",
         "jaccard",
         "gower",
-        "altGower",
         "morisita",
         "horn",
         "mountford",
@@ -105,6 +109,10 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
     TAX_LEVELS = ["OTU", "Species", "Genus", "Family", "Order", "Class", "Phylum", "Kingdom"]
     TAX_EMPTY_OPTIONS = ["remove", "best", "OTU"]
     OUT_FORMATS = ["pdf", "png", "svg"]
+    DISTANCE_TYPES = ("NMDS", "MMDS")
+    MMDS_ONLY_MEASURES = ("wunifrac", "unifrac", "jsd")
+    # amp_ordinate gives NMDS no screeplot, and the one it draws for DCA holds no bars.
+    TYPES_WITHOUT_SCREEPLOT = ("NMDS", "DCA")
 
     @classmethod
     def _r_bool(cls, value: Any, default: bool = False) -> str:
@@ -136,6 +144,30 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
         if cls._type(inputs) in {"NMDS", "MMDS"}:
             return "none"
         return "hellinger"
+
+    @classmethod
+    def _screeplot(cls, inputs: dict[str, Any]) -> bool:
+        return bool(inputs.get("output_screeplot")) and cls._type(inputs) not in cls.TYPES_WITHOUT_SCREEPLOT
+
+    @classmethod
+    def _method_problem(cls, inputs: dict[str, Any]) -> str | None:
+        """Why amp_ordinate cannot run this method with these options, or None."""
+        ordination_type = cls._type(inputs)
+        measure = str(inputs.get("distmeasure", "") or "")
+        # amp_ordinate lowercases the name and then cannot find it.
+        if ordination_type in cls.DISTANCE_TYPES and measure == "altGower":
+            return "distmeasure altGower cannot be run by ampvis2 2.8.11: use another measure, such as gower"
+        if ordination_type == "NMDS" and measure in cls.MMDS_ONLY_MEASURES:
+            return (
+                f"distmeasure {measure} works with type MMDS only, not with type NMDS: "
+                "set type to MMDS or choose another distmeasure"
+            )
+        if ordination_type == "MMDS" and cls._r_bool(inputs.get("species_plot"), False) == "TRUE":
+            return (
+                "species_plot cannot be used with type MMDS, which has no species scores: "
+                "turn species_plot off or choose another type"
+            )
+        return None
 
     @classmethod
     def _validate_choice(cls, inputs: dict[str, Any], name: str, options: list[str], default: str) -> bool | str:
@@ -220,7 +252,7 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
                 ")",
             ]
         )
-        if inputs.get("output_screeplot"):
+        if cls._screeplot(inputs):
             lines.append(
                 f'ggsave({_r_text(f"{out}/screeplot.{out_format}")}, print(details$screeplot), '
                 f"device = {_r_text(out_format)})"
@@ -233,7 +265,7 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
         out.mkdir(parents=True, exist_ok=True)
         out_format = cls._out_format(inputs)
         outputs = [out / f"plot.{out_format}"]
-        if inputs.get("output_screeplot"):
+        if cls._screeplot(inputs):
             outputs.append(out / f"screeplot.{out_format}")
         return outputs
 
@@ -241,9 +273,16 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("data", "")).strip():
             return "data is required"
+        method_problem = cls._method_problem(inputs)
+        if method_problem is not None:
+            return method_problem
+        # The other methods read no distmeasure: a stored altGower must not stop them.
+        measures = [*cls.DISTMEASURE_OPTIONS]
+        if cls._type(inputs) not in cls.DISTANCE_TYPES:
+            measures.append("altGower")
         for name, options, default in (
             ("type", cls.TYPE_OPTIONS, "PCA"),
-            ("distmeasure", cls.DISTMEASURE_OPTIONS, "bray"),
+            ("distmeasure", measures, "bray"),
             ("transform", cls.TRANSFORM_OPTIONS, cls._transform(inputs)),
             ("species_label_taxonomy", cls.TAX_LEVELS, "Genus"),
             ("tax_empty", cls.TAX_EMPTY_OPTIONS, "best"),
@@ -284,7 +323,7 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
                 "data": ("FILE", {"description": "Ampvis2 RDS dataset generated with ampvis2: load"}),
             },
             "optional": {
-                "metadata_list": ("TSV", {"default": "", "description": "Metadata list generated by ampvis2: load"}),
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "filter_species": ("FLOAT", {"default": 0.1, "min": 0, "description": "Remove low-abundance OTUs below this percent threshold"}),
                 "type": (
                     "STRING",
@@ -292,7 +331,11 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
                 ),
                 "distmeasure": (
                     "STRING",
-                    {"default": "bray", "options": cls.DISTMEASURE_OPTIONS, "description": "Distance measure for NMDS/MMDS"},
+                    {
+                        "default": "bray",
+                        "options": cls.DISTMEASURE_OPTIONS,
+                        "description": "Distance measure for NMDS/MMDS; wunifrac, unifrac and jsd work with MMDS only",
+                    },
                 ),
                 "transform": (
                     "STRING",
@@ -314,7 +357,7 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
                 "sample_label_by": ("STRING", {"default": "", "description": "Metadata variable used to label sample points"}),
                 "sample_trajectory": ("STRING", {"default": "", "description": "Metadata variable used to draw sample trajectories"}),
                 "sample_trajectory_group": ("STRING", {"default": "", "description": "Metadata variable grouping sample trajectories"}),
-                "species_plot": ("BOOLEAN", {"default": False, "description": "Plot species points"}),
+                "species_plot": ("BOOLEAN", {"default": False, "description": "Plot species points; not possible with type MMDS"}),
                 "species_nlabels": (
                     "INT",
                     {"default": 10, "min": 1, "description": "Number of extreme species labels to plot"},
@@ -339,7 +382,10 @@ class Ampvis2OrdinateNode(Ampvis2Script, CommandNode):
                 "out_format": ("STRING", {"default": "pdf", "options": cls.OUT_FORMATS, "description": "Plot output format"}),
                 "plot_width": ("FLOAT", {"default": "", "min": 1, "description": "Optional plot width in cm"}),
                 "plot_height": ("FLOAT", {"default": "", "min": 1, "description": "Optional plot height in cm"}),
-                "output_screeplot": ("BOOLEAN", {"default": False, "description": "Also output the ordination screeplot"}),
+                "output_screeplot": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Also output the screeplot; NMDS and DCA have none, so none is written"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -371,6 +417,7 @@ class Ampvis2TimeseriesNode(Ampvis2Script, CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-cm"
     SHELL = True
     SCRIPT_NAME = "timeseries.R"
 
@@ -400,7 +447,7 @@ class Ampvis2TimeseriesNode(Ampvis2Script, CommandNode):
     @classmethod
     def _tax_show(cls, inputs: dict[str, Any]) -> str:
         if str(inputs.get("tax_show_mode", "number") or "number") == "explicit":
-            return cls._r_vector(_as_list(inputs.get("tax_show")))
+            return _r_taxa(inputs.get("tax_show"))
         return _r_num(inputs.get("tax_show", 6) or 6, "tax_show")
 
     @classmethod
@@ -486,7 +533,7 @@ class Ampvis2TimeseriesNode(Ampvis2Script, CommandNode):
         if unsupported_tax_add:
             return f"tax_add contains unsupported values: {', '.join(unsupported_tax_add)}"
         if str(inputs.get("tax_show_mode", "number") or "number") == "explicit":
-            if not _as_list(inputs.get("tax_show")):
+            if not _taxon_names(inputs.get("tax_show")):
                 return "tax_show must include at least one taxon when tax_show_mode is explicit"
         else:
             validation = cls._validate_number(inputs, "tax_show", 1, 6)
@@ -509,7 +556,7 @@ class Ampvis2TimeseriesNode(Ampvis2Script, CommandNode):
                 "time_variable": ("STRING", {"description": "Date-compatible metadata variable used for the x axis"}),
             },
             "optional": {
-                "metadata_list": ("TSV", {"default": "", "description": "Metadata list generated by ampvis2: load"}),
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "group_by": ("STRING", {"default": "", "description": "Discrete metadata variable used to group samples"}),
                 "tax_aggregate": (
                     "STRING",
@@ -523,8 +570,11 @@ class Ampvis2TimeseriesNode(Ampvis2Script, CommandNode):
                     "STRING",
                     {"default": "number", "options": cls.TAX_SHOW_MODES, "description": "Limit displayed taxa by count or explicit list"},
                 ),
-                "taxonomy_list": ("TSV", {"default": "", "description": "Taxonomy list generated by ampvis2: load for explicit taxon selection"}),
-                "tax_show": ("STRING", {"default": 6, "description": "Number of taxa or explicit taxa to display"}),
+                "taxonomy_list": ("TSV", {"default": "", "description": _UNUSED_TAXONOMY_LIST}),
+                "tax_show": (
+                    "STRING",
+                    {"default": 6, "description": "Number of taxa, or in explicit mode taxon names separated by commas"},
+                ),
                 "tax_empty": (
                     "STRING",
                     {"default": "best", "options": cls.TAX_EMPTY_OPTIONS, "description": "How to show OTUs without taxonomy"},
@@ -566,6 +616,7 @@ class Ampvis2VennNode(Ampvis2Script, CommandNode):
     CITATION_URLS = [f"{DOI_URL}{AMPVIS2_CITATION_DOIS[0]}"]
     CITATION_TEXT = AMPVIS2_CITATION_TEXT
     VERSION = "2.8.11+galaxy2"
+    CACHE_VERSION = "2.8.11-percent"
     SHELL = True
     SCRIPT_NAME = "venn.R"
 
@@ -604,7 +655,7 @@ class Ampvis2VennNode(Ampvis2Script, CommandNode):
                 f"    cut_a = {cls._number_value(inputs, 'cut_a', 0.1)},",
                 f"    cut_f = {cls._number_value(inputs, 'cut_f', 80)},",
                 f"    text_size = {cls._number_value(inputs, 'text_size', 5)},",
-                f"    normalise = {cls._r_bool(inputs.get('normalise'), False)}",
+                f"    normalise = {cls._r_bool(inputs.get('normalise'), True)}",
                 ")",
                 f'ggsave({_r_text(f"{out}/plot.{out_format}")},',
                 "    print(plot),",
@@ -680,7 +731,7 @@ class Ampvis2VennNode(Ampvis2Script, CommandNode):
                 "data": ("FILE", {"description": "Ampvis2 RDS dataset generated with ampvis2: load"}),
             },
             "optional": {
-                "metadata_list": ("TSV", {"default": "", "description": "Metadata list generated by ampvis2: load"}),
+                "metadata_list": ("TSV", {"default": "", "description": _UNUSED_METADATA_LIST}),
                 "group_by": (
                     "STRING",
                     {"default": "", "description": "Discrete metadata variable used to group samples, with at most 3 groups"},
@@ -691,7 +742,7 @@ class Ampvis2VennNode(Ampvis2Script, CommandNode):
                         "default": 0.1,
                         "min": 0,
                         "max": 100,
-                        "description": "Exclude OTUs below this abundance percentage",
+                        "description": "Abundance an OTU must exceed in a sample; a percentage only for normalised counts",
                     },
                 ),
                 "cut_f": (
@@ -704,7 +755,13 @@ class Ampvis2VennNode(Ampvis2Script, CommandNode):
                     },
                 ),
                 "text_size": ("INT", {"default": 5, "min": 1, "description": "Size of plotted text labels"}),
-                "normalise": ("BOOLEAN", {"default": False, "description": "Transform OTU read counts to percent per sample"}),
+                "normalise": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "Transform read counts to percent per sample; turn off only for data already normalised",
+                    },
+                ),
                 "out_format": ("STRING", {"default": "pdf", "options": cls.OUT_FORMATS, "description": "Plot output format"}),
                 "plot_width": ("FLOAT", {"default": "", "min": 1, "description": "Optional plot width in cm"}),
                 "plot_height": ("FLOAT", {"default": "", "min": 1, "description": "Optional plot height in cm"}),

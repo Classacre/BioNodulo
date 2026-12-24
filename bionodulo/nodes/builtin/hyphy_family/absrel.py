@@ -61,6 +61,47 @@ def hyphy_start(program: str = "hyphy", *, launcher: str = "") -> str:
 
 HYPHY = hyphy_start()
 
+
+def branch_selection_error(node_name: str, branch_sel: str) -> str:
+    """The refusal of a branch choice that is not offered."""
+    if branch_sel == "Unlabeled-branches":
+        return "HyPhy has no branch choice 'Unlabeled-branches'; use 'Unlabeled branches' (with a space)"
+    return f"Unsupported {node_name} branch selection: {branch_sel}"
+
+
+def _site_numbers(value: Any) -> list[int] | None:
+    """The sites a comma-separated list names, none for a blank one or "null"; None for any other text."""
+    text = "" if value is None else str(value).strip()
+    if text in ("", "null"):
+        return []
+    parts = [part.strip() for part in text.split(",") if part.strip()]
+    if not parts or not all(part.isdecimal() and int(part) > 0 for part in parts):
+        return None
+    return [int(part) for part in parts]
+
+
+def site_list_argument(value: Any) -> str:
+    """``value`` as --limit-to-sites and --save-lf-for-sites take it: "null" for no sites, else ",5,10".
+
+    HyPhy finds a site in the list only behind a comma, so the first site needs one too.
+    """
+    sites = _site_numbers(value)
+    if sites is None:
+        return str(value)
+    return "".join(f",{site}" for site in sites) or "null"
+
+
+def site_list_error(node_name: str, input_name: str, value: Any) -> str | None:
+    """The refusal of a site list HyPhy would not read as written."""
+    if _site_numbers(value) is None:
+        return f"{node_name} {input_name} '{value}' is not a list of site numbers; write them like 5,6,7 (no ranges)"
+    return None
+
+
+# HyPhy 2.5.96 looks for ",<site>" in the list, so a site also matches where its number only begins a listed one.
+SITE_LIST_NOTE = "HyPhy also takes a site whose number begins a listed one: 10 also selects site 1"
+
+
 class HyPhyABSRELNode(ToolsIUCCommandContract):
     """Detect episodic diversifying selection with HyPhy aBSREL."""
 
@@ -111,7 +152,7 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
         "Peritrich-Nuclear",
         "Cephalodiscidae-mtDNA",
     ]
-    BRANCH_SELECTIONS = ["All", "Internal", "Leaves", "Unlabeled-branches", "specify"]
+    BRANCH_SELECTIONS = ["All", "Internal", "Leaves", "Unlabeled branches", "specify"]
     MULTIPLE_HITS = ["None", "Double", "Double+Triple"]
     KILL_ZERO_LENGTHS = ["Yes", "Constrain", "No"]
     INPUT_EXTENSIONS = ["fasta", "fasta.gz", "nex"]
@@ -195,7 +236,7 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-aBSREL branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-aBSREL", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-aBSREL custom branch selection requires a branch label"
         multiple_hits = str(inputs.get("multiple_hits", "None") or "None")
@@ -220,9 +261,9 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
         try:
             blb = float(inputs.get("blb", 1.0))
         except (TypeError, ValueError):
-            return "HyPhy-aBSREL BLB resampling value must be non-negative"
-        if blb < 0:
-            return "HyPhy-aBSREL BLB resampling value must be non-negative"
+            return "HyPhy-aBSREL BLB resampling value must be between 0.01 and 1"
+        if not 0.01 <= blb <= 1:
+            return f"HyPhy-aBSREL BLB resampling value must be between 0.01 and 1 (1 is no resampling), not {blb:g}"
         return True
 
     @classmethod
@@ -271,7 +312,12 @@ class HyPhyABSRELNode(ToolsIUCCommandContract):
                 ),
                 "blb": (
                     "FLOAT",
-                    {"default": 1.0, "min": 0, "description": "Bag of little bootstrap resampling rate"},
+                    {
+                        "default": 1.0,
+                        "min": 0.01,
+                        "max": 1,
+                        "description": "Bag of little bootstrap resampling rate (1 is no resampling)",
+                    },
                 ),
                 "srv_enabled": (
                     "BOOLEAN",

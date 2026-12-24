@@ -102,7 +102,10 @@ class ExtractMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
                     "FILE",
                     {
                         "default": "customizemetadata.py",
-                        "description": "Path to MetaPhlAn customizemetadata.py used to convert database metadata pickle to JSON",
+                        "description": (
+                            "Path to customizemetadata.py, a script of the Galaxy tools-iuc wrapper (not part of "
+                            "MetaPhlAn) that turns the database pickle into JSON: https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/metaphlan/customizemetadata.py"
+                        ),
                     },
                 ),
             },
