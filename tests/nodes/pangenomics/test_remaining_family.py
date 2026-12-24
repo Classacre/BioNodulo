@@ -182,22 +182,24 @@ def test_vg_construct_sidecar_validation_follows_vendored_vcflib_suffix_behavior
 def test_vg_autoindex_pins_the_1631_zipcode_artifacts_and_xg_adapter(tmp_path: Path) -> None:
     scratch = tmp_path / "vg scratch"
     scratch.mkdir()
+    # The node refuses a scratch folder inside the run folder, which it takes to be the output's parent.
+    output = tmp_path / "run" / "vg_index"
     inputs = {
         "graph_gfa": "pan.gfa",
         "threads": 12,
         "output_prefix": "study graph",
         "tmp_dir": str(scratch),
         "target_mem": "64G",
-        "output": "/tmp/vg_index",
+        "output": str(output),
     }
     command = posix(VGIndexNode.render_command(inputs))
     assert command[:12] == [
         "vg", "autoindex", "--workflow", "giraffe", "--gfa", "pan.gfa", "--prefix",
-        "/tmp/vg_index/study_graph", "--threads", "12", "--tmp-dir", posix(str(scratch)),
+        f"{posix(str(output))}/study_graph", "--threads", "12", "--tmp-dir", posix(str(scratch)),
     ]
     assert "--ref-fasta" not in command
-    assert "/tmp/vg_index/study_graph.shortread.withzip.min" in command
-    assert "/tmp/vg_index/study_graph.shortread.zipcodes" in command
+    assert f"{posix(str(output))}/study_graph.shortread.withzip.min" in command
+    assert f"{posix(str(output))}/study_graph.shortread.zipcodes" in command
     assert [path.name for path in VGIndexNode.PLAN_OUTPUTS(inputs, "/tmp/run")] == [
         "study_graph.giraffe.gbz",
         "study_graph.shortread.withzip.min",
