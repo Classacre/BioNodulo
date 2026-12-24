@@ -148,27 +148,34 @@ export interface LostSubmission {
   knownRunIds: ReadonlySet<string>;
   /** When it gave up, by this computer's clock. */
   givenUpAt: number;
+  /** When the request was sent, by the same clock; when not known, as long before giving up as a request may take. */
+  sentAt?: number;
+}
+
+type LostRunCandidate = Pick<RunSummary, 'id' | 'workflowId' | 'createdAt' | 'mine'>;
+
+/**
+ * Whether the lost submission may have started this run: one of the submitted
+ * workflow, submitted by this person (the summary's `mine`), created while the
+ * request could have been admitted, that the editor did not know when it gave
+ * up waiting.
+ */
+export function mayBeLostRun(
+  summary: LostRunCandidate, { workflowId, knownRunIds, givenUpAt, sentAt = givenUpAt - CLOUD_RUN_SUBMISSION_TIMEOUT_MS }: LostSubmission,
+): boolean {
+  if (summary.mine !== true || summary.workflowId !== workflowId || knownRunIds.has(summary.id)) return false;
+  const createdAt = summary.createdAt ? Date.parse(summary.createdAt) : NaN;
+  return createdAt >= sentAt - LOST_SUBMISSION_CLOCK_SLACK_MS && createdAt <= givenUpAt + LOST_SUBMISSION_CLOCK_SLACK_MS;
 }
 
 /**
- * The run a cloud submission started when its answer was lost: the one run of
- * the submitted workflow, submitted by this person (the summary's `mine`),
- * created while that request could have been admitted, that the editor did
- * not know when it gave up waiting. A summary that does not say who submitted
+ * The run a cloud submission started when its answer was lost: the one run it
+ * may have started (mayBeLostRun). A summary that does not say who submitted
  * it (an older website) is never taken: a teammate may have started the same
  * workflow, and Stop would then cancel their run. With two or more candidates
  * nothing says which one this request started, and none is taken.
  */
-export function lostSubmissionRun(
-  summaries: ReadonlyArray<Pick<RunSummary, 'id' | 'workflowId' | 'createdAt' | 'mine'>>,
-  { workflowId, knownRunIds, givenUpAt }: LostSubmission,
-): string | null {
-  const earliest = givenUpAt - CLOUD_RUN_SUBMISSION_TIMEOUT_MS - LOST_SUBMISSION_CLOCK_SLACK_MS;
-  const latest = givenUpAt + LOST_SUBMISSION_CLOCK_SLACK_MS;
-  const fresh = summaries.filter(summary => {
-    if (summary.mine !== true || summary.workflowId !== workflowId || knownRunIds.has(summary.id)) return false;
-    const createdAt = summary.createdAt ? Date.parse(summary.createdAt) : NaN;
-    return createdAt >= earliest && createdAt <= latest;
-  });
+export function lostSubmissionRun(summaries: readonly LostRunCandidate[], lost: LostSubmission): string | null {
+  const fresh = summaries.filter(summary => mayBeLostRun(summary, lost));
   return fresh.length === 1 ? fresh[0].id : null;
 }

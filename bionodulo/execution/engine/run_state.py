@@ -339,6 +339,16 @@ def _files_nobody_read(state: RunState, artifacts: list[dict[str, Any]]) -> list
     ]
 
 
+def _embed_after_a_cancel(state: RunState, artifacts: list[dict[str, Any]]) -> None:
+    """:func:`embed_workflow` for a cancelled run. It never raises: the run still has to be announced as ended."""
+    try:
+        unread = _files_nobody_read(state, artifacts)
+    except Exception:
+        logger.exception("Could not tell which files of cancelled run %s may be written to", state.run_id)
+        return
+    embed_workflow(state, unread)
+
+
 async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
     """Give every planned node a final status, write the run's record and return its result."""
     executor, run_id, plan = state.executor, state.run_id, state.plan
@@ -381,7 +391,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
             write_metadata(executor.workspace_dir, run_id, run_metadata, meta_dir=state.run_root)
         except Exception:
             logger.exception("Failed to write metadata for cancelled run %s", run_id)
-        await asyncio.to_thread(lambda: embed_workflow(state, _files_nobody_read(state, artifacts)))
+        await asyncio.to_thread(_embed_after_a_cancel, state, artifacts)
         state.emit(RUN_COMPLETE, {"run_id": run_id, "status": "cancelled"})
         return {**result("cancelled", artifacts), "cancelled_at": state.cancelled_at}
 

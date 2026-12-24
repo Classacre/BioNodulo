@@ -8,10 +8,16 @@ interrupted run, and the checkpoint API read it through this class only.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 MANIFEST_NAME = "checkpoint_manifest.json"
+
+# The writer replaces the manifest as a whole. Windows refuses to open it at
+# that moment, so a refused read is repeated for this long before it counts.
+_READ_AGAIN_FOR_SECONDS = 0.5
+_READ_AGAIN_EVERY_SECONDS = 0.02
 
 
 def _run_node_key(run_id: str, node_id: str) -> str:
@@ -29,10 +35,10 @@ class CheckpointManifest:
 
         Raises ValueError when the file is not a JSON object.
         """
-        if not self.path.exists():
-            return {"version": "1.0", "checkpoints": {}, "latest_by_name": {}, "latest_by_run_node": {}}
         try:
-            manifest = json.loads(self.path.read_text(encoding="utf-8"))
+            manifest = json.loads(self._read())
+        except FileNotFoundError:
+            return {"version": "1.0", "checkpoints": {}, "latest_by_name": {}, "latest_by_run_node": {}}
         except json.JSONDecodeError as exc:
             raise ValueError(f"checkpoint manifest is not valid JSON: {self.path}") from exc
         if not isinstance(manifest, dict):
@@ -42,6 +48,16 @@ class CheckpointManifest:
         manifest.setdefault("latest_by_name", {})
         manifest.setdefault("latest_by_run_node", {})
         return manifest
+
+    def _read(self) -> str:
+        give_up_at = time.monotonic() + _READ_AGAIN_FOR_SECONDS
+        while True:
+            try:
+                return self.path.read_text(encoding="utf-8")
+            except PermissionError:
+                if time.monotonic() >= give_up_at:
+                    raise
+            time.sleep(_READ_AGAIN_EVERY_SECONDS)
 
     def resolve(self, run_id: str = "", node_id: str = "", checkpoint_name: str = "") -> dict[str, Any]:
         """The newest checkpoint of a run's node, else of a checkpoint name; {} when none.

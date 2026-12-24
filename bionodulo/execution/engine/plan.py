@@ -13,7 +13,7 @@ from __future__ import annotations
 import gzip
 import json
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -196,6 +196,7 @@ def build_execution_plan(
         message = f"Cycle detected involving nodes: {[node_id for node_id in all_nodes if node_id in control.circled]}"
         raise PlanError(message, announce=f"Cycle detected: {message}")
     owner_of = control.owner_of
+    _refuse_unordered_nested_bodies(control, all_nodes, edges)
     nodes = {node_id: node for node_id, node in all_nodes.items() if node_id in control.outer}
     outer_edges = [edge for edge in edges if edge_source(edge) in nodes and edge_target(edge) in nodes]
     waits = control.waits
@@ -213,6 +214,7 @@ def build_execution_plan(
         try:
             if not isinstance(checkpoint, dict):
                 raise ValueError("resume_checkpoint must be an object")
+            _refuse_foreign_checkpoint(registry, checkpoint, nodes)
             resume = ResumeState(
                 checkpoint=checkpoint,
                 node_id=str(checkpoint.get("node_id", "") or ""),
@@ -290,34 +292,21 @@ def _control_bodies(registry: Any, nodes: dict[str, dict[str, Any]], edges: list
     return control_bodies(nodes, edges, *_class_readers(registry, nodes))
 
 
-def find_loop_bodies(
-    registry: Any,
-    nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-) -> dict[str, set[str]]:
-    """loop node id -> the nodes it runs in every pass."""
-    return _control_bodies(registry, nodes, edges).loop_bodies
+def _refuse_unordered_nested_bodies(
+    control: ControlBodies, nodes: dict[str, dict[str, Any]], edges: list[dict[str, Any]]
+) -> None:
+    """Refuse a control node inside a body whose own body is wired in a circle.
 
-
-def find_try_catch_regions(
-    registry: Any,
-    nodes: dict[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
-) -> dict[str, dict[str, set[str]]]:
-    """try/catch node id -> the nodes of its ``try`` and of its ``catch`` branch."""
-    return _control_bodies(registry, nodes, edges).branches
-
-
-def body_walk(
-    registry: Any,
-    control_node_id: str,
-    body_ports: tuple[str, ...],
-    edges: list[dict[str, Any]],
-    nodes: dict[str, dict[str, Any]],
-) -> set[str]:
-    """The nodes downstream of the *body_ports* of a control node (:func:`control_flow.body_walk`)."""
-    node_class, _reads_loop_state = _class_readers(registry, nodes)
-    return control_flow.body_walk(control_node_id, body_ports, edges, nodes, node_class)
+    A control node of the outer graph fails by itself over such a body. For
+    one further in, the Try/Catch or the loop around it would take that for a
+    failed attempt or pass, and the run could end "completed".
+    """
+    for control_id in control.owner_of:
+        for body in (control.loop_bodies.get(control_id, set()), *control.branches.get(control_id, {}).values()):
+            try:
+                body_order(body_nodes_in_workflow_order(body, nodes), edges, control.owner_of)
+            except ValueError as exc:
+                raise PlanError(f"The body of '{control_id}' cannot be ordered: {exc}") from exc
 
 
 def find_loop_body(
@@ -343,18 +332,67 @@ def find_try_catch_branch(
     return control_flow.find_try_catch_branch(control_node_id, branch_port, return_port, edges, nodes, node_class)
 
 
+def _checkpoint_inside_a_subgraph(node_id: str, subgraph_path: str) -> ValueError:
+    return ValueError(
+        f"Resume checkpoint node '{node_id}' is inside subgraph '{subgraph_path}'; "
+        "only a step of the run's own graph can be resumed from"
+    )
+
+
+def _refuse_foreign_checkpoint(
+    registry: Any, checkpoint: dict[str, Any], nodes: dict[str, dict[str, Any]]
+) -> None:
+    """Raise ValueError when *checkpoint* was written by another step than the one of *nodes* it names.
+
+    Node ids are numbered anew inside a subgraph, so the id alone does not
+    say whose data a checkpoint holds. The entry names the subgraph it was
+    written in, and the type of its step. Types are compared by their class,
+    because a type may have more than one name. An entry that says neither
+    (an old one, or one written by hand) is not refused here.
+    """
+    node_id = str(checkpoint.get("node_id", "") or "")
+    subgraph_path = str(checkpoint.get("subgraph_path", "") or "")
+    if subgraph_path:
+        raise _checkpoint_inside_a_subgraph(node_id, subgraph_path)
+    written_by = str(checkpoint.get("node_type", "") or "")
+    node = nodes.get(node_id)
+    if node is None or not written_by:
+        return
+    node_type = str(node.get("type", "unknown"))
+    if node_type != written_by and node_class_for(registry, node) is not node_class_for(
+        registry, {"type": written_by}
+    ):
+        raise ValueError(
+            f"Resume checkpoint of node '{node_id}' was written by a '{written_by}' step, "
+            f"but '{node_id}' is a '{node_type}' step"
+        )
+
+
+def executed_when_resumed(
+    resume_node_id: str, reads: Mapping[str, Iterable[str]], feeds: Mapping[str, Iterable[str]]
+) -> set[str]:
+    """The nodes a run resumed at *resume_node_id* has in its graph.
+
+    That is the resumed node, everything that depends on it, and every node
+    those read from that is not behind the resumed node: such a provider is
+    planned again, and replays from the cache when it completed before.
+    Dropping it instead would leave its consumer without the connected input.
+    *reads* and *feeds* hold every node's direct providers and consumers, the
+    ordering links of control nodes included.
+    """
+    rerun = reachable({resume_node_id}, feeds)
+    providers = {source for node_id in rerun - {resume_node_id} for source in reads.get(node_id, ())} - rerun
+    return rerun | reachable(providers, reads)
+
+
 def _restrict_for_resume(
     resume_node_id: str,
     nodes: dict[str, dict[str, Any]],
     outer_edges: list[dict[str, Any]],
     waits: list[tuple[str, str]],
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]]:
-    """Keep what a run resumed at *resume_node_id* executes.
+    """Keep what a run resumed at *resume_node_id* executes (:func:`executed_when_resumed`).
 
-    That is the resumed node, everything that depends on it, and every node
-    those read from that is not behind the resumed node: such a provider is
-    planned again, and replays from the cache when it completed before.
-    Dropping it instead would leave its consumer without the connected input.
     The resumed node is restored from its checkpoint, so its own inputs are
     not planned. A control node depends on the providers of its body
     (*waits*) like on any other input.
@@ -368,9 +406,7 @@ def _restrict_for_resume(
         reads[target].append(source)
         feeds[source].append(target)
 
-    rerun = reachable({resume_node_id}, feeds)
-    providers = {source for node_id in rerun - {resume_node_id} for source in reads[node_id]} - rerun
-    kept = rerun | reachable(providers, reads)
+    kept = executed_when_resumed(resume_node_id, reads, feeds)
     return (
         {node_id: node for node_id, node in nodes.items() if node_id in kept},
         [
@@ -421,8 +457,24 @@ def load_checkpoint_payload(checkpoint_entry: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _subgraph_path_in(payload: dict[str, Any]) -> str:
+    """The subgraph a checkpoint file says it was written in, or "" when it names none.
+
+    Only the metadata in the file says so for a checkpoint of an older
+    version, whose manifest entry does not. A Checkpoint node can be set to
+    leave its metadata out; then nothing does.
+    """
+    found: Any = payload
+    for key in ("run_metadata", "workflow", "subgraph_path"):
+        found = found.get(key) if isinstance(found, dict) else None
+    return str(found or "")
+
+
 def resume_checkpoint_outputs(checkpoint_entry: dict[str, Any]) -> dict[str, Any]:
     payload = load_checkpoint_payload(checkpoint_entry)
+    subgraph_path = _subgraph_path_in(payload)
+    if subgraph_path:
+        raise _checkpoint_inside_a_subgraph(str(checkpoint_entry.get("node_id", "") or ""), subgraph_path)
     normalized_entry = dict(checkpoint_entry)
     normalized_entry["checkpoint_path"] = str(Path(str(normalized_entry.get("checkpoint_path", ""))).expanduser())
     return {

@@ -38,6 +38,27 @@ describe('useObjectInfo', () => {
     expect(Object.keys(result.current.objectInfo)).toEqual(['input_fastq']);
   });
 
+  it('has the nodes of the API within its time when the hosted editor\'s catalogue file hangs', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('VITE_OBJECT_INFO_URL', '/build/assets/object_info.0123abcd.json');
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    })));
+    vi.mocked(apiGet).mockResolvedValue({ from_api: { name: 'from_api', output: ['FILE'], output_name: ['file'] } });
+    try {
+      const { result } = renderHook(() => useObjectInfo());
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(Object.keys(result.current.objectInfo)).toEqual(['from_api']);
+      expect(result.current.loading).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(OBJECT_INFO_TIMEOUT_MS); });
+      expect(result.current.error).toBeNull();
+      expect(apiGet).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('retains good ports on refresh failure and ignores superseded A/B/A completion', async () => {
     vi.mocked(apiGet).mockResolvedValueOnce({ first: { name: 'first', output: ['FILE'], output_name: ['file'] } });
     const { result } = renderHook(() => useObjectInfo());

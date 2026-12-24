@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from bionodulo.core.paths import own_run_file
+from bionodulo.execution.engine import run_state
 from bionodulo.execution.executor import WorkflowExecutor
 from bionodulo.provenance import workflow_embed
 from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs, extract_workflow
@@ -112,10 +113,16 @@ class Scene:
     def run_dir(self, run_id: str) -> Path:
         return self.ws / "runs" / run_id
 
-    async def run(self, run_id: str, workflow: dict[str, Any], options: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def run(
+        self,
+        run_id: str,
+        workflow: dict[str, Any],
+        options: dict[str, Any] | None = None,
+        emit: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         executor = WorkflowExecutor(workspace_dir=self.ws, cache_dir=self.ws / "cache", registry=_Registry(self))
         try:
-            return await executor.execute(run_id, workflow, options=options or {})
+            return await executor.execute(run_id, workflow, options=options or {}, emit=emit)
         finally:
             executor.cache.close()
 
@@ -417,6 +424,26 @@ async def test_a_cancelled_run_told_to_write_no_workflow_writes_none(scene: Scen
     assert cancelled["status"] == "cancelled"
     assert (scene.run_dir("r1") / "leaf" / "plot.png").read_bytes() == _png(2)
     assert (scene.run_dir("r1") / "a" / "plot.png").read_bytes() == _png(1)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_run_ends_also_when_its_files_cannot_be_chosen(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_: Any) -> list[dict[str, Any]]:
+        raise KeyError("no such step")
+
+    monkeypatch.setattr(run_state, "_files_nobody_read", broken)
+    ends: list[dict[str, Any]] = []
+
+    cancelled = await scene.run(
+        "r1", _cancelled_after_a_reader(), emit=lambda event, data: ends.append(data) if event == "complete" else None
+    )
+
+    assert cancelled["status"] == "cancelled"
+    assert [data["status"] for data in ends] == ["cancelled"]
+    assert (scene.run_dir("r1") / "leaf" / "plot.png").read_bytes() == _png(2)
+    assert "no such step" in caplog.text
 
 
 @pytest.mark.asyncio

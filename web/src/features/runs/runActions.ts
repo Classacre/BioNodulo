@@ -10,6 +10,7 @@ import { normalizeNodeStatuses } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
 import { runFeedback } from '../runFeedback/runFeedback';
+import { foreignContent } from './foreignContent';
 import type { CloudRunPollContext } from './pollCloudRun';
 import { pendingRunRecord, registerRun } from './runSubmission';
 
@@ -76,7 +77,7 @@ export function cancelRunQuestion(run: RunRecord): DialogOptions {
 }
 
 /** Cancels the run where it runs; true when it was cancelled, false (with a message) when that failed. */
-async function requestCancel(run: RunRecord, { updateRun }: CancelDeps): Promise<boolean> {
+export async function requestCancel(run: RunRecord, { updateRun }: CancelDeps): Promise<boolean> {
   try {
     if (run.options?.cloud === true) {
       await cancelCloudRun(run.run_id);
@@ -104,7 +105,9 @@ export function createCancelRunHandler(deps: CancelDeps) {
  * Cancels several runs one after the other, without asking, in the order
  * given, then the runs `later` resolves to (runs admitted after the list was
  * read). Several runs get one message that says how many were cancelled and
- * names `workflowName`, the workflow they are runs of.
+ * names `workflowName`, the workflow they are runs of. It is there as soon as
+ * the first list is through, since an answer can take minutes, and is counted
+ * up when a later run was cancelled too.
  */
 export function createCancelRunsHandler(deps: CancelDeps & { workflowName?: string }) {
   const cancelOne = createCancelRunHandler(deps);
@@ -113,25 +116,21 @@ export function createCancelRunsHandler(deps: CancelDeps & { workflowName?: stri
       if (runs[0]) await cancelOne(runs[0], { confirm: false });
       return;
     }
-    const done = runFeedback.stopMany(runs.map(run => run.run_id), deps.workflowName);
     const cancelled: Array<{ runId: string; name: string }> = [];
     const cancelAll = async (list: RunRecord[]) => {
-      for (const run of list) {
-        if (await requestCancel(run, deps)) cancelled.push({ runId: run.run_id, name: run.workflow_name || run.run_id });
+      const before = cancelled.length;
+      const done = runFeedback.stopMany(list.map(run => run.run_id), deps.workflowName);
+      try {
+        for (const run of list) {
+          if (await requestCancel(run, deps)) cancelled.push({ runId: run.run_id, name: run.workflow_name || run.run_id });
+        }
+      } finally {
+        // Nothing new to count: the message stays as it is, closed if the person closed it.
+        done(cancelled.length > before ? cancelled : []);
       }
     };
-    try {
-      await cancelAll(runs);
-      const more = await later ?? [];
-      const doneMore = runFeedback.stopMany(more.map(run => run.run_id));
-      try {
-        await cancelAll(more);
-      } finally {
-        doneMore([]);
-      }
-    } finally {
-      done(cancelled);
-    }
+    await cancelAll(runs);
+    await cancelAll(await later ?? []);
   };
 }
 
@@ -163,6 +162,10 @@ export function createLoadRunWorkflowHandler({ openCloudWorkflow, pollCloudRun, 
         name: workflow.name || run.workflow_name || i18n.t('console.actions.loadedRunFallbackName', { runId: run.run_id.slice(0, 8) }),
       };
       const openedId = addWorkflow(withWorkflowId(named, editorMode ? createWorkflowId() : named.id || createWorkflowId()));
+      // A guest's, the assistant's or a trigger's run counts as own as well, so
+      // nothing says that the person has read these steps: a queue mode waits
+      // for a press of Run.
+      if (named.nodes.length > 0) foreignContent.mark(openedId);
       toast.success(i18n.t('console.actions.workflowLoadedFromRun'), { message: named.name });
       canvasRef.current?.frameWorkflow(openedId);
     } catch (err) {

@@ -9,6 +9,7 @@ import {
   isOwnRunId,
   LOST_SUBMISSION_CLOCK_SLACK_MS,
   lostSubmissionRun,
+  mayBeLostRun,
   OWN_RUNS_LIMIT,
   ownRunIdsAtom,
   rememberOwnRun,
@@ -196,5 +197,15 @@ describe('the run of a cloud submission whose answer was lost', () => {
     expect(lostSubmissionRun([summary('afterwards', { createdAt: late })], lost)).toBeNull();
     expect(lostSubmissionRun([summary('unknown', { createdAt: null })], lost)).toBeNull();
     expect(lostSubmissionRun([], lost)).toBeNull();
+  });
+
+  it('is not a run created before the request was sent, when that is known', () => {
+    const requested = givenUpAt - 5_000;
+    const at = (ms: number) => new Date(requested + ms).toISOString();
+    const known = { ...lost, sentAt: requested };
+    expect(lostSubmissionRun([summary('before', { createdAt: at(-LOST_SUBMISSION_CLOCK_SLACK_MS - 1_000) })], known)).toBeNull();
+    // Within the slack for a clock that is off.
+    expect(lostSubmissionRun([summary('admitted', { createdAt: at(-LOST_SUBMISSION_CLOCK_SLACK_MS + 1_000) })], known)).toBe('admitted');
+    expect(mayBeLostRun(summary('restored', { createdAt: at(0) }), known)).toBe(false);
   });
 });

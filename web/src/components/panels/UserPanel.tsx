@@ -25,7 +25,7 @@ interface UserPanelProps {
  *     (cloudAccountAtom)
  *   - profile edit + session/device management via Clerk's hosted UserProfile
  *   - team members/roles via Clerk's hosted OrganizationProfile
- *   - billing + API keys deep-link into the managed cloud dashboard
+ *   - billing, integrations and files deep-link into the managed cloud dashboard
  * so no bespoke account/session/billing UI is reinvented here.
  */
 export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
@@ -46,8 +46,8 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
   // fetch is blocked and the click silently does nothing, and in the browser
   // the SPA bundles clerk-js without the UI chunks, so `openUserProfile()`
   // throws "Clerk was not loaded with Ui components". The website renders these
-  // exact screens properly, which is also how billing, API keys and cloud files
-  // already work.
+  // exact screens properly, which is also how billing, integrations and cloud
+  // files already work.
   //
   // The destination is derived, not configured: it used to come only from
   // `BIONODULO_ACCOUNT_URL`, set in no environment, so it was null everywhere
@@ -213,7 +213,7 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
           </button>
         </section>
 
-        {/* Billing + API keys + files (managed in the dashboard) */}
+        {/* Billing + integrations + files (managed in the dashboard) */}
         <section className="account-section">
           <h4 className="account-heading">{t('account.manageHeading')}</h4>
           {/* Was gated on the same null accountUrl, so this whole section was
@@ -224,10 +224,7 @@ export default function UserPanel({ onClose, clerkAuth }: UserPanelProps) {
                 <Icon name="activity" size={13} /> {t('account.billing')} <Icon name="link" size={11} />
               </a>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/settings`} target="_blank" rel="noopener noreferrer">
-                <Icon name="lock" size={13} /> {t('account.apiKeys')} <Icon name="link" size={11} />
-              </a>
-              <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/settings?tab=integrations`} target="_blank" rel="noopener noreferrer">
-                <Icon name="link" size={13} /> {t('account.aiIntegrations')} <Icon name="link" size={11} />
+                <Icon name="link" size={13} /> {t('account.integrations')} <Icon name="link" size={11} />
               </a>
               <a className="btn btn-sm account-action" href={`${accountUrl}/dashboard/files`} target="_blank" rel="noopener noreferrer">
                 <Icon name="folder" size={13} /> {t('account.cloudFiles')} <Icon name="link" size={11} />

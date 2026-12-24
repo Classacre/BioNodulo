@@ -455,24 +455,27 @@ async def process_node(state: RunState, index: int, node_id: str) -> str:
 
     This is what the scheduler calls per node: ``"stop"`` ends the
     dispatching of further nodes, ``"done"`` lets the nodes behind this one
-    start. An error in any stage after the gate, a check that fails on a
-    result replayed from the cache included, is a failure of this node.
+    start. An error in any stage, the decision whether the node runs and a
+    check that fails on a result replayed from the cache included, is a
+    failure of this node.
     """
     node = state.plan.nodes[node_id]
-    step = NodeStep(node_id=node_id, node=node, node_type=node.get("type", "unknown"))
-    outcome = gate_node(state, step, index)
-    if outcome is None:
-        try:
+    step = NodeStep(
+        node_id=node_id, node=node, node_type=node.get("type", "unknown"), started_at=time.time()
+    )
+    try:
+        outcome = gate_node(state, step, index)
+        if outcome is None:
             outcome = await prepare_node(state, step)
-            if outcome is None and step.marker is not None:
-                outcome = await replay_cache_hit(state, step, step.marker)
-            if outcome is None:
-                await finish_node(state, step, await run_node(state, step))
-                outcome = NodeOutcome.DONE
-        except NodeCancelledError:
-            outcome = cancel_node(state, step)
-        except Exception as exc:
-            outcome = fail_node(state, step, exc)
+        if outcome is None and step.marker is not None:
+            outcome = await replay_cache_hit(state, step, step.marker)
+        if outcome is None:
+            await finish_node(state, step, await run_node(state, step))
+            outcome = NodeOutcome.DONE
+    except NodeCancelledError:
+        outcome = cancel_node(state, step)
+    except Exception as exc:
+        outcome = fail_node(state, step, exc)
     return "stop" if outcome is NodeOutcome.STOP else "done"
 
 
@@ -581,11 +584,12 @@ def _fail_before_run(state: RunState, step: NodeStep, reason: str, exc: Exceptio
     failure, with its error outputs, as it does after a later failure.
     """
     message = redact_error_text(reason)
+    code = error_code(exc)
     state.emit(NODE_ERROR, {"run_id": state.run_id, "node_id": step.node_id, "error": message})
     state.record_event(
-        NODE_ERROR, {"node_id": step.node_id, "error": message, "error_code": error_code(exc), "attempts": 0}
+        NODE_ERROR, {"node_id": step.node_id, "error": message, "error_code": code, "attempts": 0}
     )
-    failure: dict[str, Any] = {"status": "failed", "error": message}
+    failure: dict[str, Any] = {"status": "failed", "error": message, **_named_code(code)}
     goes_on = continues_on_fail(step.node)
     if goes_on:
         handed_on = error_outputs_for(node=step.node, error=exc, message=message, traceback_text="", attempts=0)
@@ -597,6 +601,15 @@ def _fail_before_run(state: RunState, step: NodeStep, reason: str, exc: Exceptio
     if goes_on:
         return NodeOutcome.FAILED
     return NodeOutcome.STOP if state.stop_on_error else NodeOutcome.FAILED
+
+
+def _named_code(code: Any) -> dict[str, str]:
+    """The ``error_code`` a failed node's stored result carries.
+
+    A library's exception may carry anything as its ``code`` (an HTTP status,
+    a method); the stored result keeps names only.
+    """
+    return {"error_code": code} if isinstance(code, str) and code else {}
 
 
 async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
@@ -807,16 +820,14 @@ def fail_node(state: RunState, step: NodeStep, exc: Exception) -> NodeOutcome:
     trace = redact_error_text(traceback.format_exc())
     message = redact_error_text(f"Execution failed for {node_id}: {exc}")
     attempts = getattr(exc, "attempts", 1)
+    code = error_code(exc)
     state.emit(NODE_ERROR, {"run_id": run_id, "node_id": node_id, "error": message, "traceback": trace})
     state.record_event(
-        NODE_ERROR, {"node_id": node_id, "error": message, "error_code": error_code(exc), "attempts": attempts}
+        NODE_ERROR, {"node_id": node_id, "error": message, "error_code": code, "attempts": attempts}
     )
-    failure: dict[str, Any] = {"status": "failed", "error": message, "traceback": trace, "attempts": attempts}
-    code = error_code(exc)
-    if isinstance(code, str) and code:
-        # A library's exception may carry anything as its ``code`` (an HTTP
-        # status, a method); the stored result keeps names only.
-        failure["error_code"] = code
+    failure: dict[str, Any] = {
+        "status": "failed", "error": message, "traceback": trace, "attempts": attempts, **_named_code(code)
+    }
     goes_on = continues_on_fail(node)
     handed_on = error_outputs_for(node=node, error=exc, message=message, traceback_text=trace, attempts=attempts)
     if goes_on:
