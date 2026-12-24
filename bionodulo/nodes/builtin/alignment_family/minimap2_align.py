@@ -27,7 +27,17 @@ class Minimap2AlignNode(Minimap2CommandNode):
                 "threads": ("INT", {"default": 8, "min": 1, "max": 64, "display": "slider"}),
             },
             "optional": {
-                "preset": ("STRING", {"default": "sr", "options": list(MINIMAP2_PRESETS)}),
+                "preset": (
+                    "STRING",
+                    {
+                        "default": "sr",
+                        "options": list(MINIMAP2_PRESETS),
+                        "description": (
+                            "sr is for short reads; choose map-ont, map-pb or map-hifi for long reads. "
+                            "With an .mmi index use the preset it was built with"
+                        ),
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

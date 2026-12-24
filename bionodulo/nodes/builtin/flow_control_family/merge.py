@@ -8,3 +8,4 @@ class MergeNode(_MergeContract):
 
     NODE_ID = "merge"
     UPSTREAM_SYMBOL = "MergeNode"
+    CACHE_VERSION = "1.0.0-keepnone"

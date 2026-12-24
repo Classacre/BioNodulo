@@ -8,7 +8,7 @@ from typing import Any
 
 from bionodulo.core.paths import scratch_place_refusal
 
-from .common import _path_value, _positive_int, _safe_output_stem
+from .common import _path_value, _positive_int, _safe_output_name, _safe_output_stem
 from .evidence import PangenomicsCommandContract
 
 
@@ -65,7 +65,7 @@ class VGIndexNode(PangenomicsCommandContract):
     def _prefix(cls, inputs: dict[str, Any], output_dir: str | Path) -> Path:
         node_out = Path(output_dir)
         fallback_stem = _safe_output_stem(inputs.get("graph_gfa"), "graph")
-        stem = _safe_output_stem(inputs.get("output_prefix"), fallback_stem)
+        stem = _safe_output_name(inputs.get("output_prefix"), fallback_stem)
         return node_out / stem
 
     @classmethod

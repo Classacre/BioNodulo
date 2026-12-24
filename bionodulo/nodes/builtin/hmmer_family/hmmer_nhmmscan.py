@@ -68,9 +68,34 @@ class HMMERNhmmscanNode(HMMERContractNode):
             **common_threshold_inputs(include_default=0.01, domains=False, model_cutoffs=True),
             **common_heuristic_inputs((0.02, 0.003, 3e-5)),
             "nonull2": ("BOOLEAN", {"default": False, "advanced": True}),
-            "z": ("FLOAT", {"default": "", "min": 0, "advanced": True}),
-            "w_beta": ("FLOAT", {"default": 1e-7, "min": 0, "max": 1, "advanced": True}),
-            "w_length": ("INT", {"default": "", "min": 4, "advanced": True}),
+            "z": (
+                "FLOAT",
+                {
+                    "default": "",
+                    "min": 0,
+                    "advanced": True,
+                    "description": "No effect: nhmmscan 3.4 does not use it for its E-values",
+                },
+            ),
+            "w_beta": (
+                "FLOAT",
+                {
+                    "default": 1e-7,
+                    "min": 0,
+                    "max": 1,
+                    "advanced": True,
+                    "description": "No effect: nhmmscan 3.4 takes the window length from the model database",
+                },
+            ),
+            "w_length": (
+                "INT",
+                {
+                    "default": "",
+                    "min": 4,
+                    "advanced": True,
+                    "description": "No effect: nhmmscan 3.4 takes the window length from the model database",
+                },
+            ),
             "strand": (
                 "STRING",
                 {"default": "both", "options": ["both", "watson", "crick"], "description": "Query strand selection"},
@@ -123,9 +148,6 @@ class HMMERNhmmscanNode(HMMERContractNode):
         add_threshold_flags(command, inputs, include_default=0.01, domains=False, allow_model_cutoffs=True)
         add_heuristic_flags(command, inputs, defaults=(0.02, 0.003, 3e-5))
         add_boolean_flags(command, inputs, (("nonull2", "--nonull2"),))
-        add_value(command, "-Z", inputs.get("z"))
-        add_value(command, "--w_beta", inputs.get("w_beta", 1e-7))
-        add_value(command, "--w_length", inputs.get("w_length"))
         strand = str(inputs.get("strand", "both"))
         if strand != "both":
             command.append(f"--{strand}")
