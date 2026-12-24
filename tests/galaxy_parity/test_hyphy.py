@@ -447,7 +447,7 @@ def test_hyphy_b_still_renders_collapsed_gibbs_command_without_tree() -> None:
     assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         "hyphy b-still --alignment ./input.nex --code Vertebrate-mtDNA "
-        "--method Collapsed-Gibbs --chains 7 --chain-length 3000000 "
+        "--method Collapsed-Gibbs --chain-length 3000000 "
         "--burn-in 1200000 --samples 250 --grid 35 --concentration_parameter 0.75 "
         "--non-zero Yes --ebf 25 --radius-threshold 0.75 --kill-zero-lengths Constrain "
         "--output /work/hyphy_b_still/b_still_output.json "
@@ -492,7 +492,7 @@ def test_hyphy_b_still_validates_wrapper_inputs() -> None:
     ) == "HyPhy-B-STILL chain length must be between 500000 and 50000000"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Metropolis-Hastings", "burn_in": 99999}
-    ) == "HyPhy-B-STILL burn-in samples must be between 100000 and 1900000"
+    ) == "HyPhy-B-STILL burn-in samples must be between 100000 and 1900000 for a chain length of 2000000, not 99999"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "samples": 49}
     ) == "HyPhy-B-STILL samples per chain must be between 50 and 1000000"
@@ -862,7 +862,7 @@ def test_hyphy_fade_validates_wrapper_inputs() -> None:
     ) == "HyPhy-FADE chain length must be between 500000 and 50000000"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "burn_in": 99999}
-    ) == "HyPhy-FADE burn-in samples must be between 100000 and 1900000"
+    ) == "HyPhy-FADE burn-in samples must be between 100000 and 1900000 for a chain length of 2000000, not 99999"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "samples": 49}) == (
         "HyPhy-FADE samples per chain must be between 50 and 1000000"
     )
@@ -1183,7 +1183,7 @@ def test_hyphy_fubar_renders_mcmc_command_without_tree() -> None:
         "ln -s 'codon alignment.nex' input.nex && "
         "ln -s /work/hyphy_fubar/fubar_output.json input.nex.FUBAR.json && "
         "hyphy fubar --alignment ./input.nex --code Vertebrate-mtDNA --method Collapsed-Gibbs "
-        "--chains 7 --chain-length 3000000 --burn-in 1200000 --samples 250 "
+        "--chain-length 3000000 --burn-in 1200000 --samples 250 "
         "--grid 35 --concentration_parameter 0.75 --non-zero Yes --kill-zero-lengths Constrain "
         "> /work/hyphy_fubar/fubar_stdout.md"
     )
@@ -1220,7 +1220,7 @@ def test_hyphy_fubar_validates_wrapper_inputs() -> None:
     ) == "HyPhy-FUBAR chain length must be between 500000 and 50000000"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "burn_in": 99999}
-    ) == "HyPhy-FUBAR burn-in samples must be between 100000 and 1900000"
+    ) == "HyPhy-FUBAR burn-in samples must be between 100000 and 1900000 for a chain length of 2000000, not 99999"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "samples": 49}) == (
         "HyPhy-FUBAR samples per chain must be between 50 and 1000000"
     )
