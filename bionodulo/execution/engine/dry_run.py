@@ -97,6 +97,8 @@ def dry_run_command(
 
 
 def redact_command(command: str | list[str] | None, resolved_params: dict[str, Any]) -> str | list[str] | None:
+    if command is None:
+        return None
     known = redact_known_values(command, resolved_params)
     if isinstance(known, list):
         # Then the argument rules every shown command gets, for the secrets no
@@ -106,8 +108,6 @@ def redact_command(command: str | list[str] | None, resolved_params: dict[str, A
         # hide the signature of a URL and keep its other query parameters.
         masked = redact_argument_list(known, text_rules=False)
         return [redact_shell_text(argument) for argument in masked]
-    if known is None:
-        return None
     # A command written as one string has no arguments to go by: the text rules
     # find the same secrets in it, and leave a URL's query as readable.
     return redact_shell_text(known)

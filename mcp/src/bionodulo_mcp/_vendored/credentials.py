@@ -1939,9 +1939,7 @@ _JOINED_TO_A_WORD = r"[\w.\-/\\]"
 _AFTER_A_ONE_LETTER_OPTION = r"(?<=^-[A-Za-z])|(?<=[\s'\"]-[A-Za-z])"
 
 
-def redact_known_values(
-    command: str | list[str] | None, resolved_params: dict[str, Any]
-) -> str | list[str] | None:
+def redact_known_values(command: str | list[str], resolved_params: dict[str, Any]) -> str | list[str]:
     """Mask the values of the secret parameters in ``resolved_params`` in ``command``, in the shape it came in.
 
     The general rules find a password by what stands around it: an option, a
@@ -1949,8 +1947,6 @@ def redact_known_values(
     and only the values themselves tell. Masking an already masked command
     changes nothing, so a caller may use this before those rules.
     """
-    if command is None:
-        return None
     redacted_params = redact_tree(resolved_params)
     secrets = {
         str(value)
