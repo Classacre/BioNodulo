@@ -88,6 +88,20 @@
     "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
   },
   {
+    "finding": "N1408",
+    "node": "copasi_simulation",
+    "inputs": {
+      "model_file": "{tmp}/model.xml",
+      "input_format": "sbml"
+    },
+    "make": {
+      "model.xml": "<sbml level=\"3\" version=\"2\"></sbml>\n"
+    },
+    "refuses": "scheduled_task",
+    "why": "An SBML import creates the default tasks but marks none of them to run, and CopasiSE runs only scheduled tasks, so it saves the model, exits 0 and writes no report.",
+    "source": "https://raw.githubusercontent.com/copasi/COPASI/d1ad0fd8b4f2246639b37c75c8e320c525426d7a/copasi/CopasiSE/CopasiSE.cpp"
+  },
+  {
     "finding": "N1291",
     "node": "featurecounts",
     "inputs": {

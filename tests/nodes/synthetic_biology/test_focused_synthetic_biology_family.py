@@ -172,7 +172,7 @@ def test_copasi_selects_documented_import_flag(input_format: str, flag: str) -> 
         {
             "model_file": "study.input",
             "input_format": input_format,
-            "scheduled_task": "",
+            "scheduled_task": "Time-Course" if input_format == "sbml" else "",
             "sedml_task": "task-1" if input_format in {"sedml", "omex"} else "",
             "verbose": False,
             "max_time": 0,
@@ -209,6 +209,29 @@ def test_copasi_rejects_sedml_task_for_non_sedml_input() -> None:
         {"model_file": "study.cps", "input_format": "cps", "sedml_task": "task-1"}
     )
     assert "requires input_format" in str(wrong_format)
+
+
+def test_copasi_fails_when_the_log_reports_a_failed_task(tmp_path: Path) -> None:
+    node_dir = tmp_path / "copasi_simulation"
+    node_dir.mkdir()
+    report, updated_model, log = (
+        node_dir / "report.txt",
+        node_dir / "updated.cps",
+        node_dir / "copasi.log",
+    )
+    report.write_text("", encoding="utf-8")
+    updated_model.write_text("<COPASI/>", encoding="utf-8")
+    inputs = {"model_file": "study.cps", "input_format": "cps", "output": str(node_dir)}
+
+    log.write_text("CopasiSE 4.45\n", encoding="utf-8")
+    assert COPASISimulationNode.VERIFY_OUTPUTS(inputs, [report, updated_model, log]) is None
+
+    log.write_text(
+        "File: study.cps\nTask: Time-Course\nCTimeSeriesTask: The simulation failed.\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="Time-Course"):
+        COPASISimulationNode.VERIFY_OUTPUTS(inputs, [report, updated_model, log])
 
 
 def test_ibiosim_uses_case_sensitive_official_wrapper_and_native_directory(tmp_path: Path) -> None:
