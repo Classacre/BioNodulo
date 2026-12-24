@@ -145,10 +145,7 @@ def test_a_real_server_built_by_create_app_logs_no_token(
             pass
         httpx.get(f"http://{base}/api/health?token={TOKEN}", timeout=10)
     finally:
-        # The test needs the log lines, not a graceful shutdown, which waits
-        # for the event socket's handler.
         uv.should_exit = True
-        uv.force_exit = True
         thread.join(timeout=30)
         sock.close()
 

@@ -30,6 +30,8 @@ from tests.support.templates import load_template, template_paths
 LOCKS_DIR = Path(__file__).resolve().parents[2] / "bionodulo" / "environments" / "locks"
 # ROBUST Designer has no lock yet; CI passes the same name to the audit.
 NO_LOCK = {"robust_designer"}
+# Templates whose nodes install nothing.
+NEEDS_NO_PACKAGES = {"protein_structure_database_workflow"}
 VARIANT_TEMPLATES = ("variant_calling_pipeline", "wgs_variant_pipeline")
 
 SAMTOOLS = WorkflowEnvironmentPlan(default_packages=("samtools",))
@@ -292,7 +294,8 @@ def test_a_template_installs_exactly_the_committed_lock(
     name: str, tmp_path: Path, builtin_registry: NodeRegistry
 ) -> None:
     plan = workflow_to_environment_plan(load_template(name), builtin_registry)
-    if not plan.all_packages:
+    if name in NEEDS_NO_PACKAGES:
+        assert not plan.all_packages, plan.all_packages
         return
     committed = LOCKS_DIR / get_environment_plan_id(plan) / "pixi.lock"
 
