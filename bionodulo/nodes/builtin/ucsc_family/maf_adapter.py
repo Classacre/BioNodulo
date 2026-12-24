@@ -612,11 +612,35 @@ class UcscMafGeneNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{UCSC_UTILS_CITATION_DOI}"]
     CITATION_TEXT = UCSC_UTILS_CITATION_TEXT
     VERSION = "490+galaxy0"
+    CACHE_VERSION = "490+galaxy0-genefilter"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
 
     SELECTION_TYPES = ["all", "single", "list", "bed", "chrom"]
     MAF_FORMATS = ["bigMaf", "bb"]
+
+    # awk programs that write the chosen genePred rows: name, chrom, txStart and
+    # txEnd are columns 1, 2, 4 and 5.
+    COLUMN_FILTER = r"""BEGIN {FS = "\t"}
+!/^#/ && NF && ($column "") == want {print; found = 1}
+END {if (!found) {print "no gene in genepred_file has " what " " want > "/dev/stderr"; exit 1}}"""
+    LIST_FILTER = r"""FILENAME == ARGV[1] {sub(/\r$/, ""); split($0, word, " ")
+    if (word[1] != "" && word[1] !~ /^#/) names[++count] = word[1]; next}
+!/^#/ && NF {split($0, field, "\t"); rows[field[1]] = rows[field[1]] $0 "\n"}
+END {if (!count) {print "gene_list names no gene" > "/dev/stderr"; exit 1}
+    for (i = 1; i <= count; i++) {
+        if (names[i] in rows) {printf "%s", rows[names[i]]}
+        else {print "no gene in genepred_file has the name " names[i] > "/dev/stderr"; missing = 1}}
+    exit missing + 0}"""
+    BED_FILTER = r"""FILENAME == ARGV[1] {sub(/\r$/, ""); n = split($0, word, " ")
+    if (!n || word[1] ~ /^#/) next
+    if (n != 4) {print "gene_beds must be BED4, line " FNR " has " n " fields" > "/dev/stderr"; bad = 1; exit 1}
+    keys[++count] = word[4] SUBSEP word[1] SUBSEP (word[2] + 0) SUBSEP (word[3] + 0); next}
+!/^#/ && NF {split($0, field, "\t"); key = field[1] SUBSEP field[2] SUBSEP (field[4] + 0) SUBSEP (field[5] + 0)
+    rows[key] = rows[key] $0 "\n"}
+END {if (bad) exit 1
+    for (i = 1; i <= count; i++) if (keys[i] in rows) {printf "%s", rows[keys[i]]; found = 1}
+    if (!found) {print "no gene in genepred_file matches gene_beds by name, chrom, start and end" > "/dev/stderr"; exit 1}}"""
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -632,14 +656,33 @@ class UcscMafGeneNode(CommandNode):
         return f"{_out(inputs)}/input{suffix}"
 
     @classmethod
+    def _gene_filter(cls, inputs: dict[str, Any]) -> list[str]:
+        selection_type = cls._selection_type(inputs)
+        genepred = str(inputs.get("genepred_file", ""))
+        if selection_type == "list":
+            return ["awk", cls.LIST_FILTER, str(inputs.get("gene_list", "")), genepred]
+        if selection_type == "bed":
+            return ["awk", cls.BED_FILTER, str(inputs.get("gene_beds", "")), genepred]
+        column, what, name = (1, "the name", "gene_name") if selection_type == "single" else (2, "the chrom", "chrom")
+        values = [f"column={column}", f"what={what}", f"want={inputs.get(name, '')}"]
+        options = [part for value in values for part in ("-v", value)]
+        return ["awk", *options, cls.COLUMN_FILTER, genepred]
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         maf_name = cls._maf_name(inputs)
         genepred_name = f"{_out(inputs)}/input.gp"
         twobit_name = f"{_out(inputs)}/input.2bit"
+        # mafGene reads a whole genePred file and applies none of its gene
+        # options to it, so a selection is made before it runs.
+        if cls._selection_type(inputs) == "all":
+            genes = _shell_join(["ln", "-s", str(inputs.get("genepred_file", "")), genepred_name])
+        else:
+            genes = f"{_shell_join(cls._gene_filter(inputs))} > {shlex.quote(genepred_name)}"
         setup = [
             _shell_join(["ln", "-s", str(inputs.get("twoBitFile", "")), twobit_name]),
             _shell_join(["ln", "-s", str(inputs.get("maf_file", "")), maf_name]),
-            _shell_join(["ln", "-s", str(inputs.get("genepred_file", "")), genepred_name]),
+            genes,
         ]
         cmd = [
             "mafGene",
@@ -650,15 +693,6 @@ class UcscMafGeneNode(CommandNode):
             str(inputs.get("species_list", "")),
             cls._output_path(inputs),
         ]
-        selection_type = cls._selection_type(inputs)
-        if selection_type == "single":
-            cmd.append(f"-geneName={inputs.get('gene_name')}")
-        elif selection_type == "list":
-            cmd.append(f"-geneList={inputs.get('gene_list')}")
-        elif selection_type == "bed":
-            cmd.append(f"-geneBeds={inputs.get('gene_beds')}")
-        elif selection_type == "chrom":
-            cmd.append(f"-chrom={inputs.get('chrom')}")
         for flag in ("exons", "noTrans", "uniqAA", "includeUtr", "noDash"):
             if inputs.get(flag):
                 cmd.append(f"-{flag}")
@@ -742,7 +776,13 @@ class UcscMafGeneNode(CommandNode):
                     "FILE",
                     {"default": "", "description": "File containing gene names used when selection_type is list"},
                 ),
-                "gene_beds": ("BED", {"description": "BED4 file of genes used when selection_type is bed"}),
+                "gene_beds": (
+                    "BED",
+                    {
+                        "description": "BED4 file of genes used when selection_type is bed; a gene is taken when "
+                        "its name, chrom, start and end all match genepred_file"
+                    },
+                ),
                 "chrom": ("STRING", {"default": "", "description": "Chromosome name used when selection_type is chrom"}),
                 "exons": ("BOOLEAN", {"default": False, "description": "Output exon alignments instead of full genes"}),
                 "noTrans": (

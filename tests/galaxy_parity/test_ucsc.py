@@ -1714,13 +1714,15 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
     ))
     assert "ln -s 'reference genome.2bit' /work/ucsc_mafgene/input.2bit" in single_command
     assert "ln -s 'alignment big maf.bigMaf' /work/ucsc_mafgene/input.bigMaf" in single_command
-    assert "ln -s 'known genes.gp' /work/ucsc_mafgene/input.gp" in single_command
+    assert "-v want=TP53 " in single_command
+    assert "'known genes.gp' > /work/ucsc_mafgene/input.gp" in single_command
+    assert "-geneName" not in single_command
     _assert_staged_ucsc_command(single_command, "/work/ucsc_mafgene", "mafGene")
     assert "cp 'custom hg.conf' /work/ucsc_mafgene/ucsc-home/.hg.conf" in single_command
     assert single_command.endswith(
         "mafGene -twoBit=/work/ucsc_mafgene/input.2bit hg38 /work/ucsc_mafgene/input.bigMaf "
         "/work/ucsc_mafgene/input.gp 'species order.txt' /work/ucsc_mafgene/output.fasta "
-        "-geneName=TP53 -exons -noTrans -uniqAA -includeUtr -noDash -useFile -delay=2"
+        "-exons -noTrans -uniqAA -includeUtr -noDash -useFile -delay=2"
     )
     bed_command = posix_command(node_class.render_command(
         {
@@ -1737,9 +1739,10 @@ def test_ucsc_mafgene_renders_default_single_and_bed_selection_commands(tmp_path
     _assert_staged_ucsc_command(bed_command, "/work/ucsc_mafgene", "mafGene")
     assert bed_command.endswith(
         "mafGene -twoBit=/work/ucsc_mafgene/input.2bit hg38 /work/ucsc_mafgene/input.bigMaf "
-        "/work/ucsc_mafgene/input.gp species.lst /work/ucsc_mafgene/output.fasta "
-        "'-geneBeds=genes regions.bed' -useFile"
+        "/work/ucsc_mafgene/input.gp species.lst /work/ucsc_mafgene/output.fasta -useFile"
     )
+    assert "'genes regions.bed' knownGene > /work/ucsc_mafgene/input.gp" in bed_command
+    assert "-geneBeds" not in bed_command
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "ucsc_mafgene" / "output.fasta",
