@@ -76,7 +76,7 @@ class MaxBinNode(MetagenomicsCommandNode):
             Path(f"{prefix}.marker"),
             Path(f"{prefix}.noclass"),
             Path(f"{prefix}.tooshort"),
-            Path(f"{prefix}.marker_of_each_gene.tar.gz"),
+            Path(f"{prefix}.marker_of_each_bin.tar.gz"),
         ]
 
     @classmethod
