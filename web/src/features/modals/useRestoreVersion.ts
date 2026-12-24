@@ -2,10 +2,12 @@ import { useCallback, useRef } from 'react';
 import i18n from '../../i18n';
 import { noteForeignContent } from '../runs/foreignContent';
 import { framesFromLegacyGroups } from '../workflow/legacyGroups';
+import { noteDroppedLinks } from '../workflow/openWorkflow';
 import { collabRoom } from '../../state/collabSession';
 import { toast } from '../../state/notifications';
 import type { Workflow, WorkflowNode } from '../../types';
 import { valuesFromUnknownRecord } from '../../utils';
+import { withReadableLinks } from '../../utils/workflowEdges';
 import '../../i18n/locales/en-surfaces/collab';
 
 /**
@@ -15,7 +17,8 @@ import '../../i18n/locales/en-surfaces/collab';
  * also stores the result as what a later participant starts from. Anyone in
  * the room may have made the version, so a queue mode does not run it before
  * this person presses Run. A viewer, who may not change the room, cannot
- * restore one.
+ * restore one. Links the editor cannot use are left out of it, and the person
+ * is told how many.
  */
 export function useRestoreVersion(workflow: Workflow, updateWorkflow: (next: Workflow) => void): (versionJson: unknown) => void {
   const latest = useRef({ workflow, updateWorkflow });
@@ -32,9 +35,10 @@ export function useRestoreVersion(workflow: Workflow, updateWorkflow: (next: Wor
       nodes: valuesFromUnknownRecord<WorkflowNode>(version.nodes),
       edges: valuesFromUnknownRecord<Workflow['edges'][number]>(version.edges),
     });
-    const next: Workflow = { ...latest.current.workflow, nodes, edges };
+    const { workflow: next, dropped } = withReadableLinks({ ...latest.current.workflow, nodes, edges });
     noteForeignContent(latest.current.workflow, next);
     collabRoom.current?.replaceWorkflow(next);
     latest.current.updateWorkflow(next);
+    noteDroppedLinks(next.id ?? '', next.name, dropped);
   }, []);
 }

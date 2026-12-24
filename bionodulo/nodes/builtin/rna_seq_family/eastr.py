@@ -72,7 +72,7 @@ class EASTRNode(CommandNode):
             cmd.extend(["&&", "ln", "-s", str(inputs.get("input", "")), f"{out}/input.bam"])
             if inputs.get("bam_index"):
                 cmd.extend(["&&", "ln", "-s", str(inputs.get("bam_index")), f"{out}/input.bam.bai"])
-        cmd.extend(["&&", "eastr", "-r", reference, "-p", f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}"])
+        cmd.extend(["&&", "eastr", "-r", reference, "-p", str(inputs.get("threads", 1))])
         if input_select == "bam":
             cmd.extend(["--bam", f"{out}/input.bam", "--out_filtered_bam", f"{out}/filtered.bam"])
         elif input_select == "gtf":

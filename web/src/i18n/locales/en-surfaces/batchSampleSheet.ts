@@ -26,6 +26,10 @@ export default addSurfaceStrings({
     queueRuns_other: 'Queue {{count}} runs',
     paramOptionLabel: '{{node}} -> {{param}}',
     workflowParamOptionLabel: 'Workflow parameter -> {{param}}',
+    machine_one: 'Machine for the run: {{machine}}, {{each}} credits per hour.',
+    machine_other: 'Machine for each run: {{machine}}, {{each}} credits per hour. If all {{count}} run at once: {{all}} credits per hour.',
+    rowPlace: 'Row {{row}} ({{name}}): {{place}}',
+    stoppedAt: 'From row {{row}} ({{name}}) on, no run was started: {{reason}}',
     errors: {
       emptySheet: 'Paste or upload a CSV/TSV sample sheet first.',
       noRows: 'Sample sheet has no data rows.',

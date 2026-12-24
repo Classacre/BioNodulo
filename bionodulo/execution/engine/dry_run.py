@@ -30,6 +30,7 @@ from bionodulo.execution.engine.inputs import (
     refuse_app_files,
     resolve_inputs,
     with_defaults,
+    without_empty_numbers,
 )
 from bionodulo.execution.engine.control_flow import (
     LOOP_RESULT_PORTS,
@@ -59,7 +60,7 @@ from bionodulo.execution.engine.plan import (
 from bionodulo.execution.engine.subgraph import dry_run_subgraph, is_subgraph_node
 from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
 from bionodulo.execution.events import SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
-from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port, listed_edges
 from bionodulo.workflow.ui_nodes import node_flag
 
 if TYPE_CHECKING:
@@ -459,7 +460,7 @@ async def preview_run(
             node_executables = list(getattr(node_class, "REQUIRED_EXECUTABLES", []) or []) if node_class else []
             node_requires_gpu = bool(getattr(node_class, "REQUIRES_GPU", False)) if node_class else False
             if node_requires_gpu and explicit_dorado_cpu_mode(
-                node, workflow.get("edges", []), nested=nested, node_id=node_id
+                node, listed_edges(workflow), nested=nested, node_id=node_id
             ):
                 node_requires_gpu = False
             executables.update(str(item) for item in node_executables)
@@ -488,7 +489,7 @@ async def preview_run(
                 continue
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
             given_params = with_defaults(node, resolved_inputs, node_class, workflow_parameters)
-            resolved_params = threads_for_pass(given_params)
+            resolved_params = threads_for_pass(without_empty_numbers(node_class, given_params))
             upstream_keys: dict[str, str | None] = {}
             for edge in edge_map.get(node_id, []):
                 source = edge_source(edge)

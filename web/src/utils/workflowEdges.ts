@@ -1,7 +1,7 @@
 // Edge sanitising applied at the workflow state boundary. The helpers hand
 // back what they were given when there is nothing to fix, so an edit that leaves
 // the edges alone keeps their identity and every memo keyed on them holds.
-import type { Workflow, WorkflowNode } from '../types';
+import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
 import { logError } from '../state/logging';
 
 /**
@@ -30,40 +30,75 @@ export function usableEdges(wf: Partial<Pick<Workflow, 'edges' | 'nodes' | 'name
   return kept;
 }
 
+const given = (value: unknown) => value !== undefined && value !== null && value !== '';
+
 /**
- * The nodes of one level with the links inside their subgraphs that the
- * editor cannot use left out, at every depth. Ids are compared as text: the
- * engine reads them so, and a subgraph whose nodes have numbers for ids works.
+ * A link in one of the flat forms the engine reads too, in the form of the
+ * editor. The names and their order are the engine's (edge_ref in
+ * workflow/graph.py): `source`, `from_node`, `source_node` and `fromNode` for
+ * the node a link starts at, and so on; `from` and `to` may be plain ids. A
+ * link that has the editor's form, or of which a part is missing, comes back
+ * as it is.
  */
-function readableInside(nodes: WorkflowNode[]): { nodes: WorkflowNode[]; dropped: number } {
-  let dropped = 0;
-  const read = nodes.map(node => {
-    const held = node?.type === 'subgraph' ? node.params?.workflow as Pick<Workflow, 'nodes' | 'edges'> | undefined : undefined;
-    if (!held || !Array.isArray(held.nodes)) return node;
-    const inside = readableInside(held.nodes);
-    const ids = new Set(held.nodes.map(inner => String(inner?.id)));
-    const joins = (end: { node?: unknown } | undefined) => end?.node !== undefined && ids.has(String(end.node));
-    const links = Array.isArray(held.edges) ? held.edges : [];
-    const edges = links.filter(edge => joins(edge?.from) && joins(edge?.to));
-    const here = inside.dropped + links.length - edges.length;
-    if (here === 0) return node;
-    dropped += here;
-    return { ...node, params: { ...node.params, workflow: { ...held, nodes: inside.nodes, edges } } };
+function nestedLink(edge: WorkflowEdge): WorkflowEdge {
+  if ([edge?.from?.node, edge?.from?.output, edge?.to?.node, edge?.to?.input].every(given)) return edge;
+  const held = (edge ?? {}) as unknown as Record<string, unknown>;
+  const end = (side: 'from' | 'to', flat: 'source' | 'target', Port: 'Output' | 'Input') => {
+    const port = Port.toLowerCase();
+    const nested = held[side] as Record<string, unknown> | null | undefined;
+    const node = [held[flat], held[`${side}_node`], held[`${flat}_node`], held[`${side}Node`], nested?.node ?? nested].find(given);
+    const name = [
+      held[`${flat}_${port}`], held[`${side}_${port}`], held[port], held[side + Port], held[`${flat}_port`], nested?.[port],
+    ].find(given);
+    return given(node) && given(name) ? { node: String(node), [port]: String(name) } : undefined;
+  };
+  const from = end('from', 'source', 'Output');
+  const to = end('to', 'target', 'Input');
+  return from && to
+    ? { ...(typeof held.id === 'string' && { id: held.id }), from, to } as unknown as WorkflowEdge : edge;
+}
+
+type Level = Pick<Workflow, 'nodes' | 'edges'>;
+
+/**
+ * The links of a subgraph whose two nodes are there. Ids are compared as text:
+ * the engine reads them so, and a subgraph whose nodes have numbers for ids
+ * works.
+ */
+function joinedInside({ nodes, edges }: Level): WorkflowEdge[] {
+  const ids = new Set(nodes.map(node => String(node?.id)));
+  const joins = (end: { node?: unknown } | undefined) => end?.node !== undefined && ids.has(String(end.node));
+  return edges.filter(edge => joins(edge?.from) && joins(edge?.to));
+}
+
+/** One level with its links read and only those `usable` keeps, the subgraphs in it too; the same object when nothing changed. */
+function readLevel<T extends Level>(held: T, usable: (level: T) => WorkflowEdge[]): { workflow: T; dropped: number } {
+  const nodes = Array.isArray(held.nodes) ? held.nodes : [];
+  const links = Array.isArray(held.edges) ? held.edges.map(nestedLink) : [];
+  const edges = usable({ ...held, nodes, edges: links });
+  let dropped = links.length - edges.length;
+  let changed = dropped > 0 || links.some((link, index) => link !== held.edges[index]);
+  const read = nodes.map((node): WorkflowNode => {
+    const inner = node?.type === 'subgraph' ? node.params?.workflow as Level | undefined : undefined;
+    if (!Array.isArray(inner?.nodes)) return node;
+    const inside = readLevel(inner, joinedInside);
+    dropped += inside.dropped;
+    if (inside.workflow === inner) return node;
+    changed = true;
+    return { ...node, params: { ...node.params, workflow: inside.workflow } };
   });
-  return dropped ? { nodes: read, dropped } : { nodes, dropped };
+  return { workflow: changed ? { ...held, nodes: read, edges } : held, dropped };
 }
 
 /**
- * A workflow that comes from outside, without the links the editor cannot use
- * at any level, and how many those were; the same object when there are none.
- * Only for what is being opened, where the person is told: an edit, a stored
- * tab or a live room would lose such a link without a word.
+ * A workflow that comes from outside as the editor can use it: links in a flat
+ * form in the editor's own, at every level, those it cannot use left out, and
+ * how many those were; the same object when there was nothing to do. Only for
+ * what is being opened, where the person is told: an edit, a stored tab or a
+ * live room would lose such a link without a word.
  */
 export function withReadableLinks(workflow: Workflow): { workflow: Workflow; dropped: number } {
-  const inside = readableInside(Array.isArray(workflow.nodes) ? workflow.nodes : []);
-  const edges = Array.isArray(workflow.edges) ? usableEdges(workflow) : workflow.edges;
-  const dropped = inside.dropped + (workflow.edges?.length ?? 0) - (edges?.length ?? 0);
-  return dropped ? { workflow: { ...workflow, nodes: inside.nodes, edges }, dropped } : { workflow, dropped };
+  return readLevel(workflow, usableEdges);
 }
 
 let edgeIdSeq = 0;

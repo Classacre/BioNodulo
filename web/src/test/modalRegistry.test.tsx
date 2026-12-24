@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModalHost } from '../features/modals/ModalHost';
 import { getDefaultStore } from 'jotai';
@@ -220,6 +220,24 @@ describe('useRestoreVersion', () => {
     const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
     result.current({ nodes: {}, edges: [], groups: {} });
     expect(updateWorkflow.mock.calls[0][0].nodes).toEqual([]);
+  });
+
+  it('leaves out links the editor cannot use, inside subgraphs too, and says how many', async () => {
+    dismissAllNotifications();
+    const replaceWorkflow = vi.fn();
+    collabRoom.current = { replaceWorkflow, canWrite: () => true } as unknown as CollabRoomSync;
+    const updateWorkflow = vi.fn();
+    const { result } = renderHook(() => useRestoreVersion(workflow, updateWorkflow));
+    const good = { id: 'g', from: { node: 'x', output: 'o' }, to: { node: 'x', input: 'i' } };
+    const inner = { nodes: [{ id: 'x', type: 'debug' }], edges: [good, { id: 'half', from: { node: 'x', output: 'o' } }] };
+    result.current({ nodes: { s: { id: 's', type: 'subgraph', position: [0, 0], params: { workflow: inner } } }, edges: ['junk'] });
+
+    const restored = updateWorkflow.mock.calls[0][0] as Workflow;
+    expect(restored.edges).toEqual([]);
+    expect((restored.nodes[0].params.workflow as Workflow).edges).toEqual([good]);
+    expect(replaceWorkflow).toHaveBeenCalledWith(restored);
+    await waitFor(() => expect(getNotificationsSnapshot()).toEqual([expect.objectContaining({ id: 'dropped-links:wf', tone: 'warning' })]));
+    dismissAllNotifications();
   });
 
   it('leaves a restored version that differs to a press of Run, not to a queue mode', () => {

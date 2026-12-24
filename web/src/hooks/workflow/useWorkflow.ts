@@ -501,6 +501,10 @@ export function useWorkflow() {
       if (editorMode && tab && err instanceof CloudRunSubmissionError && err.status === 404) void queue.noteMissingRow(tab);
       throw err;
     };
+    // A row of a sample sheet is saved into the tab's own cloud workflow. The
+    // tab's save of its own content waits until the website has read the row,
+    // or the run would be refused for a workflow that moved on.
+    const release = editorMode && options?.sheetRow && wf.id ? queue.hold(wf.id) : undefined;
     return submitCloudRun(wf, options, {
       ensureOwner: () => {
         if (editorMode && !queue.alive()) {
@@ -515,7 +519,7 @@ export function useWorkflow() {
       // On the desktop the tab is not the row: the next run finds the row
       // gone, forgets it and stores a new one (persistRunOnCloudTarget).
       deletedMessageKey: editorMode ? undefined : 'cloudSave.runTargetDeletedMessage',
-    }).catch(noteGone);
+    }).catch(noteGone).finally(release);
   }, [editorMode, queue, persistForRun, revisionForRun, accountId, teamId, runTargetsKey]);
 
   // Workflows a signed-out visitor left in this browser are offered to the
