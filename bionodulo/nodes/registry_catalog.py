@@ -149,7 +149,7 @@ def _expansion_dir() -> Path:
         return shared
     local = os.environ.get("LOCALAPPDATA", "")
     if sys.platform == "win32" and os.path.isabs(local):
-        per_user = Path(local) / "BioNodulo" / "bionodulo-biotools"
+        per_user = Path(local) / "bionodulo-biotools"
         if _private_after_creating(per_user):
             return per_user
     return _private_expansion_dir()

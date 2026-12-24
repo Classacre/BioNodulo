@@ -1316,6 +1316,8 @@ def test_expansion_avoids_a_directory_other_users_can_write(
     packed, expansion_dir, records = packed_catalog
     monkeypatch.setattr(registry_catalog, "_is_private_directory", lambda directory: False)
     monkeypatch.setattr(registry_catalog, "_PRIVATE_EXPANSION_DIR", None)
+    # The folder Windows falls back to is created before it is judged.
+    monkeypatch.setenv("LOCALAPPDATA", str(expansion_dir.parent / "local-app-data"))
 
     assert RegistryCatalog(packed).search()["total"] == len(records)
 
@@ -1516,7 +1518,7 @@ def test_windows_cache_directory_outside_the_profile_gives_way_to_local_app_data
     directory = registry_catalog._expansion_dir()
 
     # The next process finds it there, so it expands the catalog once.
-    assert directory == windows_profile / "AppData" / "Local" / "BioNodulo" / "bionodulo-biotools"
+    assert directory == windows_profile / "AppData" / "Local" / "bionodulo-biotools"
     assert directory.is_dir()
     assert registry_catalog._PRIVATE_EXPANSION_DIR is None
 
