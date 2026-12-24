@@ -72,8 +72,6 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
             "read1": "sample R1.fq.gz",
             "read2": "sample R2.fq.gz",
             "interleaved_output": "yes",
-            "identify_adapters": True,
-            "combined_output": True,
             "convert_uracils": True,
             "mask_degenerate_bases": True,
             "adapter_list": "adapters.tsv",
@@ -87,7 +85,6 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
             "trimqualities": True,
             "sliding_window": True,
             "window_size": 8,
-            "preserve5p": True,
             "collapse": True,
             "collapse_deterministic": True,
             "collapse_conservatively": True,
@@ -98,14 +95,12 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
         "ln -sf 'sample R1.fq.gz' read1fastqsanger.gz && "
         "ln -sf 'sample R2.fq.gz' read2fastqsanger.gz && "
         "AdapterRemoval --file1 read1fastqsanger.gz --file2 read2fastqsanger.gz "
-        "--identify-adapters --interleaved-output --combined-output "
+        "--interleaved-output "
         "--threads ${GALAXY_SLOTS:-8} --qualitybase 33 --qualitybase-output 33 --qualitymax 41 "
         "--convert-uracils --mask-degenerate-bases "
-        "--adapter1 AGATCGGAAGAGCACACGTCTGAACTCCAGTCACNNNNNNATCTCGTATGCCGTCTTCTGCTTG "
-        "--adapter2 AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGTAGATCTCGGTGGTCGCCGTATCATT "
         "--adapter-list adapters.tsv --minadapteroverlap 0 --mm 3.0 --shift 2 "
         "--trim5p 2 3 --trim3p 4 5 --trimns --maxns 1000 --trimqualities "
-        "--trimwindows 8 --minquality 2 --preserve5p --minlength 15 --maxlength 4294967295 "
+        "--trimwindows 8 --minquality 2 --minlength 15 --maxlength 4294967295 "
         "--collapse --minalignmentlength 11 --collapse-deterministic --collapse-conservatively "
         "--settings /work/adapter_removal/output_settings.txt "
         "--output1 /work/adapter_removal/output_interleaved_truncated.fastq "
@@ -134,6 +129,27 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
         tmp_path / "adapter_removal" / "output_collapsed_truncated.fastq",
         tmp_path / "adapter_removal" / "output_discarded.fastq",
     ]
+
+
+def test_adapter_removal_identifies_adapters_in_a_run_of_its_own(tmp_path: Path) -> None:
+    node_class = _node_class("adapter_removal")
+    inputs = {
+        "input_type": "interleaved",
+        "read1": "pairs.fq",
+        "identify_adapters": True,
+        "output_select": "output_discarded",
+        "output": "/work/adapter_removal",
+    }
+
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    command = node_class.render_command(inputs)
+    assert "--file1 read1fastqsanger --interleaved-input --identify-adapters --threads" in command
+    assert command.endswith(" > /work/adapter_removal/output_settings.txt")
+    assert "--settings" not in command and "--output1" not in command and "--discarded" not in command
+    assert node_class.PLAN_OUTPUTS(inputs, tmp_path) == [tmp_path / "adapter_removal" / "output_settings.txt"]
+    # With single reads the switch does nothing, as before.
+    single = {"input_type": "single", "read1": "reads.fq", "identify_adapters": True, "output": "/work/adapter_removal"}
+    assert "--identify-adapters" not in node_class.render_command(single)
 
 
 def test_trimn_exposes_galaxy_metadata_and_citations() -> None:
