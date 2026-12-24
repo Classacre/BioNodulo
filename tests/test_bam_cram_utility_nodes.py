@@ -287,7 +287,7 @@ async def test_cramino_fake_execution_captures_native_stdout(tmp_path: Path) -> 
     context = Context()
     result = await CraminoNode().run(input_file="reads.bam", threads=2, context=context)
     expected = tmp_path / "run" / "cramino" / "metrics.txt"
-    assert result == (str(expected),)
+    assert result == (str(expected), str(expected.parent / "reads.arrow"), str(expected.parent / "histogram.txt"))
     assert context.command == ["cramino", "reads.bam", "--threads", "2", "--format", "text"]
     assert context.kwargs == {"env": None, "cwd": tmp_path / "run", "stdout_path": expected}
 
@@ -312,3 +312,19 @@ async def test_clip_overlap_fake_execution_captures_native_stderr(tmp_path: Path
     stats = tmp_path / "run" / "bamutil_clip_overlap" / "overlap_stats.txt"
     assert result == (str(clipped), str(stats))
     assert context.kwargs == {"env": None, "cwd": tmp_path / "run", "stderr_path": stats}
+
+
+@pytest.mark.parametrize(
+    ("inputs", "required"),
+    [
+        ({}, ["metrics.txt"]),
+        ({"arrow": True}, ["metrics.txt", "reads.arrow"]),
+        ({"histtype": "hist"}, ["metrics.txt", "histogram.txt"]),
+        ({"outfmt": "json", "arrow": True, "histtype": "hist_count"}, ["metrics.json", "reads.arrow", "histogram_counts.tsv"]),
+    ],
+)
+def test_cramino_requires_only_the_files_the_inputs_ask_for(tmp_path: Path, inputs: dict[str, Any], required: list[str]) -> None:
+    node_class = builtin_node_class("cramino")
+    planned = node_class.PLAN_OUTPUTS(inputs, tmp_path)
+    assert len(planned) == 3
+    assert [path.name for path in node_class.REQUIRED_OUTPUT_PATHS(inputs, planned)] == required

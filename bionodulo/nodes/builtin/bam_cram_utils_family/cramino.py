@@ -24,6 +24,7 @@ class CraminoNode(CraminoCommandNode):
     RETURN_TYPES = ("STATS_FILE", "FILE", "TSV")
     RETURN_NAMES = ("metrics", "arrow_output", "histogram")
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = "1.3.0-ports"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -38,8 +39,18 @@ class CraminoNode(CraminoCommandNode):
                 "karyotype": ("BOOLEAN", {"default": False}),
                 "min_read_len": ("INT", {"default": 0, "min": 0}),
                 "outfmt": ("STRING", {"default": "text", "options": ["text", "json", "tsv"]}),
-                "arrow": ("BOOLEAN", {"default": False}),
-                "histtype": ("STRING", {"default": "no", "options": ["no", "hist", "hist_count"]}),
+                "arrow": ("BOOLEAN", {"default": False, "description": "Write the Arrow file to the arrow_output output"}),
+                "histtype": (
+                    "STRING",
+                    {
+                        "default": "no",
+                        "options": ["no", "hist", "hist_count"],
+                        "description": (
+                            "Write a histogram to the histogram output: hist is a text bar chart, "
+                            "hist_count is a table of counts"
+                        ),
+                    },
+                ),
                 "scaled": ("BOOLEAN", {"default": False}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -49,15 +60,17 @@ class CraminoNode(CraminoCommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir_: str | Path) -> list[Path]:
         node_out = Path(output_dir_) / cls.NODE_ID
         node_out.mkdir(parents=True, exist_ok=True)
-        outputs = [node_out / metrics_name(inputs)]
+        histogram = "histogram_counts.tsv" if str(inputs.get("histtype", "no")) == "hist_count" else "histogram.txt"
+        return [node_out / metrics_name(inputs), node_out / "reads.arrow", node_out / histogram]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        required = [outputs[0]]
         if inputs.get("arrow"):
-            outputs.append(node_out / "reads.arrow")
-        histtype = str(inputs.get("histtype", "no"))
-        if histtype == "hist":
-            outputs.append(node_out / "histogram.txt")
-        elif histtype == "hist_count":
-            outputs.append(node_out / "histogram_counts.tsv")
-        return outputs
+            required.append(outputs[1])
+        if str(inputs.get("histtype", "no")) != "no":
+            required.append(outputs[2])
+        return required
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
