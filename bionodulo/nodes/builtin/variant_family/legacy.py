@@ -384,7 +384,10 @@ class _VCFComparisonContract(VariantEvidenceContract):
     LEGACY_NODE_ID = "vcf_comparison"
     DISPLAY_NAME = "VCF Comparison"
     CATEGORY = "variant"
-    DESCRIPTION = "Compare variant callsets and report precision, recall, F1, and overlap metrics."
+    DESCRIPTION = (
+        "Compare variant callsets and report precision, recall, F1, and overlap metrics. "
+        "The venn_plot output is a bar chart of TP, FP and FN."
+    )
     SEARCH_ALIASES = [
         "vcf comparison",
         "benchmark",
@@ -398,6 +401,7 @@ class _VCFComparisonContract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = ["rtg-tools", "matplotlib"]
     DOCUMENTATION_URL = "https://realtimegenomics.github.io/rtg-tools/rtg_command_reference.html#vcfeval"
     VERSION = "3.12.1"
+    CACHE_VERSION = "3.12.1-summary-table"
     SHELL = False
 
     @classmethod
@@ -406,7 +410,7 @@ class _VCFComparisonContract(VariantEvidenceContract):
         plot_format = str(inputs.get("plot_format", "png") or "png").lower()
         if plot_format not in {"png", "svg"}:
             plot_format = "png"
-        sample = shlex.quote(str(inputs.get("sample", "")).strip())
+        sample = str(inputs.get("sample", "") or "").strip()
         squash_ploidy = bool(inputs.get("squash_ploidy", False))
         reference = shlex.quote(str(inputs.get("reference", "")))
         vcf_a = shlex.quote(str(inputs.get("vcf_a", "")))
@@ -415,7 +419,7 @@ class _VCFComparisonContract(VariantEvidenceContract):
         comparison_json = shlex.quote(f"{output}/comparison.json")
         venn_plot = shlex.quote(f"{output}/venn_plot.{plot_format}")
 
-        sample_arg = f" --sample {sample}" if sample else ""
+        sample_arg = f" --sample {shlex.quote(sample)}" if sample else ""
         squash_arg = " --squash-ploidy" if squash_ploidy else ""
         script = f"""
 set -euo pipefail
@@ -423,10 +427,14 @@ mkdir -p {out_dir}
 if [ ! -d {out_dir}/reference.sdf ]; then
   rtg format -o {out_dir}/reference.sdf {reference}
 fi
-rtg vcfeval --baseline {vcf_a} --calls {vcf_b} --template {out_dir}/reference.sdf --output {out_dir}/vcfeval{sample_arg}{squash_arg}
+cp -f {vcf_a} {out_dir}/baseline.vcf.gz
+cp -f {vcf_b} {out_dir}/calls.vcf.gz
+rtg index -f vcf {out_dir}/baseline.vcf.gz
+rtg index -f vcf {out_dir}/calls.vcf.gz
+rtg vcfeval --baseline {out_dir}/baseline.vcf.gz --calls {out_dir}/calls.vcf.gz --template {out_dir}/reference.sdf --output {out_dir}/vcfeval{sample_arg}{squash_arg}
 PYTHONSAFEPATH=1 python -u - {out_dir}/vcfeval/summary.txt {comparison_json} {venn_plot} <<'PY'
-{PYTHON_WITHOUT_WORKING_FOLDER}import csv
-import json
+{PYTHON_WITHOUT_WORKING_FOLDER}import json
+import math
 import sys
 
 import matplotlib
@@ -434,24 +442,27 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 summary_path, comparison_json, venn_plot = sys.argv[1:4]
-metrics = {{}}
-try:
-    with open(summary_path, encoding='utf-8') as handle:
-        for row in csv.reader(handle, delimiter='\\t'):
-            if len(row) >= 2:
-                key = row[0].strip().lower().replace(' ', '_')
-                value = row[1].strip()
-                if key:
-                    metrics[key] = value
-except FileNotFoundError:
-    pass
+with open(summary_path, encoding='utf-8') as handle:
+    rows = [line.split() for line in handle if line.strip()]
+header = rows[0] if rows else []
+# The row "None" counts all calls; the other row keeps only those above the best score threshold.
+total = next((row for row in rows[1:] if row[0] == 'None' and len(row) == len(header)), None)
+if total is None:
+    sys.exit('vcfeval gave no summary statistics: ' + ' '.join(word for row in rows for word in row))
+metrics = {{name.lower().replace('-', '_'): value for name, value in zip(header, total)}}
 
-true_positive = int(float(metrics.get('true_positives_baseline', metrics.get('tp_baseline', 0)) or 0))
-false_positive = int(float(metrics.get('false_positives', metrics.get('fp', 0)) or 0))
-false_negative = int(float(metrics.get('false_negatives', metrics.get('fn', 0)) or 0))
-precision = true_positive / (true_positive + false_positive) if true_positive + false_positive else 0
-recall = true_positive / (true_positive + false_negative) if true_positive + false_negative else 0
-f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0
+
+def ratio(name):
+    value = float(metrics[name])
+    return value if math.isfinite(value) else 0
+
+
+true_positive = int(metrics['true_pos_baseline'])
+false_positive = int(metrics['false_pos'])
+false_negative = int(metrics['false_neg'])
+precision = ratio('precision')
+recall = ratio('sensitivity')
+f1 = ratio('f_measure')
 
 summary = {{
     'metrics': metrics,
@@ -493,13 +504,13 @@ PY
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "vcf_a": ("VCF_GZ", {"description": "Baseline/truth VCF.GZ"}),
-                "vcf_b": ("VCF_GZ", {"description": "Calls VCF.GZ to evaluate"}),
+                "vcf_a": ("VCF_GZ", {"description": "Baseline/truth VCF, bgzip-compressed. The step indexes it"}),
+                "vcf_b": ("VCF_GZ", {"description": "Calls VCF to evaluate, bgzip-compressed. The step indexes it"}),
                 "reference": ("FASTA", {"description": "Reference FASTA used by both callsets"}),
             },
             "optional": {
                 "sample": ("STRING", {"default": "", "description": "Optional sample name to compare", "advanced": True}),
-                "squash_ploidy": ("BOOLEAN", {"default": False, "description": "Ignore genotype ploidy differences", "advanced": True}),
+                "squash_ploidy": ("BOOLEAN", {"default": False, "description": "Ignore zygosity differences (het and hom ALT count as a match)", "advanced": True}),
                 "plot_format": ("STRING", {"default": "png", "options": ["png", "svg"], "label": "Plot Format", "advanced": True}),
             },
             "hidden": {
