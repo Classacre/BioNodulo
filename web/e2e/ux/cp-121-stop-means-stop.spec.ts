@@ -10,7 +10,7 @@ import { expectInside, settled } from './look';
 
 const OUT = fileURLToPath(new URL('../../test-results/ux/CP-121/', import.meta.url));
 const config = {
-  editorMode: true, cloudMode: false,
+  editorMode: true,
   user: { id: 'u-stop', name: 'Ada', email: 'ada@example.test' }, team: { id: 'team-stop', name: 'Lab' },
   accountUrl: null, clerkPublishableKey: null,
 };
