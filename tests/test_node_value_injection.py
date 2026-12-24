@@ -690,7 +690,7 @@ ALLEGRO_WORD_INPUTS = ("inp_ped", "inp_dat", "inp_map", "stepfile")
 def _allegro_inputs(**overrides: Any) -> dict[str, Any]:
     return {"inp_ped": "/data/ped.pre", "inp_dat": "/data/data.dat", "analysis_mode": "linkage",
             "linkage_type": "classical", "custom_freqs": True, "par_freq": 0.01, "par_pen": "0.01/0.9/0.9",
-            "steps_type": "STEPFILE", "stepfile": "/data/steps.txt", "simulate": True, "sim_dloc": 12.5,
+            "steps_type": "STEPFILE", "stepfile": "/data/steps.txt", "sim_dloc": 12.5,
             **overrides}
 
 
@@ -727,9 +727,8 @@ def test_allegro_writes_paths_as_one_word_and_runs_only_allegro(registry: NodeRe
     out = (tmp_path / "run" / "allegro").as_posix()
     assert conf == [
         f"PREFILE {path}", f"DATFILE {path}", f"MAPFILE {path}", "",
-        f"MODEL mpt par  freq:0.01 pen:0.01/0.9/0.9 het param.mpt {out}/linkage.fparam",
+        f"MODEL mpt par  freq:0.01 pen:0.01/0.9/0.9 het {out}/combined_scores.txt {out}/linkage.fparam",
         f"STEPFILE {path}", "ENTROPY off", "NPLEXACTP off",
-        "SIMULATE dloc:12.5 npre:1 rep:1 err:0 yield:1 het:0",
         "MAXMEMORY 102400", "UNIT recombination", "UNINFORMATIVE",
     ]
 
@@ -737,11 +736,15 @@ def test_allegro_writes_paths_as_one_word_and_runs_only_allegro(registry: NodeRe
 def test_allegro_accepts_its_honest_values(registry: NodeRegistry) -> None:
     node_class = _node(registry, "allegro")
 
-    for overrides in [{}, {"xlinked": "X"}, {"par_het": 0.5}, {"par_het": ""}, {"par_pen": "p0/p1/p2"},
+    x_linked = {"xlinked": "X", "par_pen": "0.01/0.9/0.9/0.01/0.9"}
+    for overrides in [{}, x_linked, {"par_het": 0.5}, {"par_het": ""},
                       {"sim_dloc": ""}, {"inp_map": ""}, {"steps_type": "STEPS", "steps": "3"}]:
         assert node_class.VALIDATE_INPUTS(_allegro_inputs(**overrides)) is True, overrides
-    config = node_class.build_config({**_allegro_inputs(xlinked="X", par_het=0.5), "output": "/w/allegro"})
-    assert "MODEL mpt par X freq:0.01 pen:0.01/0.9/0.9 0.5 param.mpt /w/allegro/linkage.fparam\n" in config
+    config = node_class.build_config({**_allegro_inputs(**x_linked, par_het=0.5), "output": "/w/allegro"})
+    assert (
+        "MODEL mpt par X freq:0.01 pen:0.01/0.9/0.9/0.01/0.9 het "
+        "/w/allegro/combined_scores.txt /w/allegro/linkage.fparam\n"
+    ) in config
 
 
 # --- Rows E12 and E13: metaphlan_build_index and krona_build_taxonomy -----------------------

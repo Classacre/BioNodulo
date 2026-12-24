@@ -114,8 +114,22 @@ class NanoPlotQCNode(LongReadCommandNode):
                     "STRING",
                     {"default": "png", "options": list(cls.PLOT_FORMATS)},
                 ),
-                "max_length": ("INT", {"default": None, "min": 0}),
-                "min_length": ("INT", {"default": None, "min": 0}),
+                "max_length": (
+                    "INT",
+                    {
+                        "default": None,
+                        "min": 0,
+                        "description": "Hide longer reads in the length plots only; NanoStats.txt still counts them",
+                    },
+                ),
+                "min_length": (
+                    "INT",
+                    {
+                        "default": None,
+                        "min": 0,
+                        "description": "Hide shorter reads in the length plots only; NanoStats.txt still counts them",
+                    },
+                ),
                 "loglength": ("BOOLEAN", {"default": False}),
                 "show_n50": ("BOOLEAN", {"default": False}),
                 "tsv_stats": ("BOOLEAN", {"default": False}),

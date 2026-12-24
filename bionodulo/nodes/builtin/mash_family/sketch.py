@@ -148,12 +148,12 @@ class MashSketchNode(ToolsIUCCommandContract):
             "required": {
                 "reads_assembly_selector": ("STRING", {"default": "reads", "options": ["reads", "assembly"], "description": "Sketch reads or assembly input"}),
                 "reads_input_selector": ("STRING", {"default": "single", "options": ["paired", "single", "paired_collection"], "description": "Read input layout"}),
+            },
+            "optional": {
                 "reads": ("FASTQ", {"description": "Single-end reads or paired collection"}),
                 "reads_1": ("FASTQ", {"description": "Forward reads for paired mode"}),
                 "reads_2": ("FASTQ", {"description": "Reverse reads for paired mode"}),
                 "assembly": ("FASTA", {"description": "Assembly FASTA for assembly mode"}),
-            },
-            "optional": {
                 "minimum_kmer_copies": ("INT", {"default": 1, "min": 1, "max": 1000, "description": "Minimum copies of each k-mer for read noise filtering"}),
                 "target_coverage": ("INT", {"default": "", "min": 0, "max": 500, "description": "Stop sketching when this estimated coverage is reached"}),
                 "genome_size": ("INT", {"default": "", "min": 1000, "description": "Genome size used for p-value calculations"}),

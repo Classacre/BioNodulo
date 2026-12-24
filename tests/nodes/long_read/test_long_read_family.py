@@ -674,3 +674,10 @@ def test_dorado_demux_plans_native_summary_inside_dynamic_output_directory(
         demux_dir / "barcoding_summary.txt",
         demux_dir / "selected_barcode.bam",
     ]
+
+
+def test_nanoplot_says_that_the_length_limits_leave_the_statistics_alone() -> None:
+    optional = NanoPlotQCNode.INPUT_TYPES()["optional"]
+
+    for name in ("max_length", "min_length"):
+        assert "length plots only" in optional[name][1]["description"]

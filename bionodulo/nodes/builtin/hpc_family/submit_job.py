@@ -22,7 +22,10 @@ class HPCSubmitJobNode(HPCAdapterNode):
 
     NODE_ID = "hpc_submit_job"
     DISPLAY_NAME = "HPC Submit Job"
-    DESCRIPTION = "Submit a workflow to a configured Slurm, PBS, or SGE adapter."
+    DESCRIPTION = (
+        "Not available in this app: no HPC scheduler can be set up, so a run stops with an error. "
+        "Made to submit a workflow to a Slurm, PBS, or SGE adapter."
+    )
     SEARCH_ALIASES = ["hpc", "submit", "slurm", "pbs", "sge", "cluster", "batch"]
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("job_id",)

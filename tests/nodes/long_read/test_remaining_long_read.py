@@ -92,7 +92,7 @@ def test_dorado_correct_validation_matches_normal_correction_mode() -> None:
     )
     assert (
         DoradoCorrectNode.VALIDATE_INPUTS({"reads": "reads.fastq", "model": "/models/herro", "index_size": "lots"})
-        == "Input 'index_size' must be an integer optionally followed by a size suffix"
+        == "index_size 'lots' is not a size Dorado reads: write a whole number with K, M or G, such as 8G"
     )
 
 
@@ -244,7 +244,7 @@ def test_medaka_consensus_uses_explicit_model_and_source_native_output() -> None
         {
             "reads": "reads.fastq.gz",
             "draft": "draft.fasta",
-            "model": "models/r1041_model.hdf",
+            "model": "models/r1041_model.hdf5",
             "threads": 8,
             "batch_size": 64,
             "no_fillgaps": True,
@@ -263,7 +263,7 @@ def test_medaka_consensus_uses_explicit_model_and_source_native_output() -> None
         "-o",
         "/tmp/run/medaka_consensus",
         "-m",
-        "models/r1041_model.hdf",
+        "models/r1041_model.hdf5",
         "-t",
         "8",
         "-b",
@@ -316,7 +316,7 @@ async def test_medaka_consensus_checks_the_documented_consensus_fasta(tmp_path: 
         output_dir=tmp_path,
         reads="reads.fastq",
         draft="draft.fasta",
-        model="model.hdf",
+        model="model.hdf5",
     )
 
     expected = tmp_path / "medaka_consensus" / "consensus.fasta"

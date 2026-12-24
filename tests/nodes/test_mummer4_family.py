@@ -531,3 +531,10 @@ async def test_stdout_and_dynamic_plot_outputs_use_runtime_capture(tmp_path: Pat
             ],
         }
     }
+
+
+def test_nucmer_says_that_two_of_its_switches_change_nothing() -> None:
+    optional = Mummer4NucmerNode.INPUT_TYPES()["optional"]
+
+    for name in ("banded", "large"):
+        assert optional[name][1]["description"].startswith("No effect:")

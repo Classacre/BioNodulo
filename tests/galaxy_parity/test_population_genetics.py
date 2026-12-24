@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from bionodulo.execution.engine.dry_run import planned_output_map
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -11,16 +14,25 @@ def test_allegro_exposes_galaxy_metadata_and_citation() -> None:
 
     assert info["display_name"] == "Allegro"
     assert info["category"] == "linkage"
-    assert info["description"] == "Multipoint genetic linkage, haplotype, IBD sharing, and simulation analysis."
+    assert info["description"] == "Multipoint genetic linkage, haplotype, and IBD sharing analysis."
     assert info["input"]["required"]["inp_ped"][0] == "FILE"
     assert info["input"]["required"]["inp_dat"][0] == "FILE"
     assert info["input"]["optional"]["inp_map"][0] == "FILE"
     assert info["input"]["optional"]["analysis_mode"][1]["options"] == ["haplotypes", "linkage"]
     assert info["input"]["optional"]["linkage_type"][1]["options"] == ["defaults", "allele_sharing", "classical"]
     assert info["input"]["optional"]["steps_type"][1]["options"] == ["STEPS", "STEPFILE", "MAXSTEPLENGTH"]
-    assert info["input"]["optional"]["pairwise_type"][1]["options"] == ["all", "genotype", "affected", "informative"]
-    assert info["output"] == ["FILE", "FILE", "FILE", "TXT", "TXT"]
-    assert info["output_name"] == ["haplotypes", "linkage", "descent", "linear_expression", "combined_crossovers"]
+    assert info["input"]["optional"]["pairwise_type"][1]["options"] == ["all", "genotyped", "affected", "informative"]
+    assert info["output"] == ["FILE", "FILE", "FILE", "TXT", "TXT", "TXT", "TXT", "TXT"]
+    assert info["output_name"] == [
+        "haplotypes",
+        "linkage",
+        "descent",
+        "linear_expression",
+        "combined_crossovers",
+        "combined_scores",
+        "pairwise_prior",
+        "pairwise_posterior",
+    ]
     assert info["required_executables"] == ["allegro"]
     assert info["required_conda_packages"] == ["allegro"]
     assert info["documentation_url"] == "https://www.decode.com/software/allegro/"
@@ -49,7 +61,7 @@ def test_allegro_renders_config_command_outputs_and_validates(tmp_path: Path) ->
     haplotype_command = node_class.build_config(haplotype_inputs)
     assert haplotype_command.startswith("PREFILE pedin.21\nDATFILE datain.21\nMAPFILE map.21\n")
     assert "HAPLOTYPE haplo.out /work/allegro/haplotypes.ihaplo /work/allegro/descent.out inher.out\n" in haplotype_command
-    assert "CROSSOVERRATE combined.out /work/allegro/combined_crossovers.txt\n" in haplotype_command
+    assert "CROSSOVERRATE /work/allegro/combined_crossovers.txt fcombined.out\n" in haplotype_command
     assert haplotype_command.endswith("SEXSPECIFIC on\nENTROPY on\nNPLEXACTP off\nMAXMEMORY 102400\nUNIT centimorgan\nUNINFORMATIVE\n")
 
     linkage_command = node_class.build_config(
@@ -66,20 +78,16 @@ def test_allegro_renders_config_command_outputs_and_validates(tmp_path: Path) ->
             "max_step_length": 5,
             "pairwise": True,
             "pairwise_type": "affected",
-            "simulate": True,
-            "sim_dloc": 12.5,
-            "sim_npre": 2,
-            "sim_rep": 3,
-            "sim_err": 0.01,
-            "sim_yield": 0.95,
-            "sim_het": 0.25,
             "output": "/work/allegro",
         }
     )
-    assert "MODEL spt lin homoz power:0.5 param.mpt /work/allegro/linear_expression.txt\n" in linkage_command
+    assert (
+        "MODEL spt lin homoz power:0.5 /work/allegro/combined_scores.txt /work/allegro/linear_expression.txt\n"
+        in linkage_command
+    )
     assert "MAXSTEPLENGTH 5\n" in linkage_command
     assert "PAIRWISEIBD spt affected\n" in linkage_command
-    assert "SIMULATE dloc:12.5 npre:2 rep:3 err:0.01 yield:0.95 het:0.25\n" in linkage_command
+    assert "SIMULATE" not in linkage_command
 
     assert node_class.PLAN_OUTPUTS({"analysis_mode": "haplotypes", "crossover": True}, tmp_path) == [
         tmp_path / "allegro" / "haplotypes.ihaplo",
@@ -88,9 +96,11 @@ def test_allegro_renders_config_command_outputs_and_validates(tmp_path: Path) ->
     ]
     assert node_class.PLAN_OUTPUTS({"analysis_mode": "linkage", "linkage_type": "allele_sharing"}, tmp_path) == [
         tmp_path / "allegro" / "linear_expression.txt",
+        tmp_path / "allegro" / "combined_scores.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"analysis_mode": "linkage", "linkage_type": "defaults"}, tmp_path) == [
         tmp_path / "allegro" / "linkage.fparam",
+        tmp_path / "allegro" / "combined_scores.txt",
     ]
     assert node_class.VALIDATE_INPUTS({"inp_ped": "", "inp_dat": "datain.21"}) == "Pedigree input is required"
     assert node_class.VALIDATE_INPUTS({"inp_ped": "pedin.21", "inp_dat": ""}) == "Recombination data input is required"
@@ -123,6 +133,77 @@ def test_allegro_renders_config_command_outputs_and_validates(tmp_path: Path) ->
         {"inp_ped": "pedin.21", "inp_dat": "datain.21", "analysis_mode": "linkage", "steps": 0}
     ) == "steps must be >= 1"
     assert node_class.VALIDATE_INPUTS({"inp_ped": "pedin.21", "inp_dat": "datain.21"}) is True
+
+
+@pytest.mark.parametrize(
+    ("inputs", "ports"),
+    [
+        ({"analysis_mode": "haplotypes"}, {"haplotypes": "haplotypes.ihaplo", "descent": "descent.out"}),
+        (
+            {"analysis_mode": "haplotypes", "crossover": True, "pairwise": True},
+            {
+                "haplotypes": "haplotypes.ihaplo",
+                "descent": "descent.out",
+                "combined_crossovers": "combined_crossovers.txt",
+                "pairwise_prior": "prior.mpt",
+                "pairwise_posterior": "posterior.mpt",
+            },
+        ),
+        ({"linkage_type": "defaults"}, {"linkage": "linkage.fparam", "combined_scores": "combined_scores.txt"}),
+        (
+            {"linkage_type": "allele_sharing"},
+            {"linear_expression": "linear_expression.txt", "combined_scores": "combined_scores.txt"},
+        ),
+    ],
+)
+def test_allegro_hands_each_file_to_its_own_port(
+    tmp_path: Path, inputs: dict[str, object], ports: dict[str, str]
+) -> None:
+    node_class = _node_class("allegro")
+
+    mapped = planned_output_map(node_class, node_class.PLAN_OUTPUTS(inputs, tmp_path))
+
+    assert mapped == {port: str(tmp_path / "allegro" / name) for port, name in ports.items()}
+
+
+def test_allegro_writes_the_words_its_option_file_takes() -> None:
+    node_class = _node_class("allegro")
+    base = {"inp_ped": "p.pre", "inp_dat": "d.dat", "output": "/w/allegro"}
+    linkage = "/w/allegro/combined_scores.txt /w/allegro/linkage.fparam\n"
+
+    # A saved "genotype" is Allegro's "genotyped"; a number for par_het is the word "het".
+    saved = {**base, "pairwise": True, "pairwise_type": "genotype", "par_het": 0.5}
+    assert node_class.VALIDATE_INPUTS(saved) is True
+    config = node_class.build_config(saved)
+    assert "PAIRWISEIBD mpt genotyped\n" in config
+    assert f"MODEL mpt par  het {linkage}" in config
+
+    classical = {**base, "linkage_type": "classical", "custom_freqs": True, "par_freq": 0.01}
+    x_linked = {**classical, "xlinked": "X", "par_pen": "0.01/0.9/0.9/0.01/0.9"}
+    assert node_class.VALIDATE_INPUTS(x_linked) is True
+    assert f"MODEL mpt par X freq:0.01 pen:0.01/0.9/0.9/0.01/0.9 het {linkage}" in node_class.build_config(x_linked)
+
+    weighted = {
+        **base,
+        "linkage_type": "allele_sharing",
+        "linkage_linexp": "exp",
+        "linkage_scoring": "ps:mm/mf/ff",
+        "ps_weights": " 1 / 0 / 0.5 ",
+    }
+    assert node_class.VALIDATE_INPUTS(weighted) is True
+    assert "MODEL mpt exp ps:1/0/0.5 equal /w/allegro/combined_scores.txt " in node_class.build_config(weighted)
+
+
+def test_allegro_says_which_of_its_inputs_change_nothing() -> None:
+    node_class = _node_class("allegro")
+    optional = node_class.INPUT_TYPES()["optional"]
+
+    for name in ("inp_map", "par_het", "sim_dloc", "sim_npre", "sim_rep", "sim_err", "sim_yield", "sim_het"):
+        assert optional[name][1]["description"].startswith("No effect:"), name
+    assert "male and female marker maps" in optional["sexspecific"][1]["description"]
+    assert "exp model" in optional["nplexactp"][1]["description"]
+    # Allegro names the prior and posterior files itself, so it has to run in the node's own folder.
+    assert node_class.RUN_IN_NODE_OUTPUT_DIR is True
 
 
 def test_angsd_exposes_galaxy_metadata_and_citation() -> None:

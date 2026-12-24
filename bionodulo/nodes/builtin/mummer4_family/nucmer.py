@@ -71,8 +71,22 @@ class Mummer4NucmerNode(Mummer4CommandNode):
                 "nooptimize": ("BOOLEAN", {"default": False}),
                 "nosimplify": ("BOOLEAN", {"default": False}),
                 "threads": ("INT", {"default": 2, "min": 1}),
-                "banded": ("BOOLEAN", {"default": False, "advanced": True}),
-                "large": ("BOOLEAN", {"default": False, "advanced": True}),
+                "banded": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "No effect: nucmer 4.0.1 accepts --banded and never uses it",
+                    },
+                ),
+                "large": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "No effect: nucmer 4.0.1 accepts --large and never uses it",
+                    },
+                ),
                 "genome": ("BOOLEAN", {"default": False, "advanced": True}),
                 "max_chunk": ("INT", {"default": 50000, "min": 1, "advanced": True}),
             },
