@@ -50,14 +50,13 @@ class PrinseqNode(CommandNode):
         "singletons_collection",
         "rejected_sequences_collection",
     )
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["prinseq-lite.pl"]
     DOCUMENTATION_URL = "http://prinseq.sourceforge.net/manual.html"
     CITATION_DOIS = [PRINSEQ_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{PRINSEQ_CITATION_DOI}"]
     CITATION_TEXT = PRINSEQ_CITATION_TEXT
     VERSION = "0.20.4+galaxy2"
-    CACHE_VERSION = "0.20.4+galaxy2-paired-switch"
+    CACHE_VERSION = "0.20.4+galaxy2-outputs-by-name-paired-switch"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
 

@@ -37,14 +37,13 @@ class AdapterRemovalNode(CommandNode):
         "output_collapsed_truncated",
         "output_discarded",
     )
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["AdapterRemoval"]
     DOCUMENTATION_URL = "https://adapterremoval.readthedocs.io/en/2.3.x/"
     CITATION_DOIS = [ADAPTER_REMOVAL_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{ADAPTER_REMOVAL_CITATION_DOI}"]
     CITATION_TEXT = ADAPTER_REMOVAL_CITATION_TEXT
     VERSION = "2.3.4+galaxy0"
-    CACHE_VERSION = "2.3.4+galaxy0-merged-and-interleaved"
+    CACHE_VERSION = "2.3.4+galaxy0-outputs-by-name-merged-and-interleaved"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
     # The output_select value, the option that names its file, and the output.

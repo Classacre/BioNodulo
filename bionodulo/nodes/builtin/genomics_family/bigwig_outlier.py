@@ -35,14 +35,13 @@ class BigWigOutlierBedNode(CommandNode):
         "zero_regions.bed": "zero_bed",
         "contig_statistics.txt": "contig_statistics",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://github.com/jackh726/bigtools"
     CITATION_DOIS = ["10.1093/bioinformatics/btae350"]
     CITATION_URLS = [f"{DOI_URL}10.1093/bioinformatics/btae350"]
     CITATION_TEXT = "Bigtools: a high-performance toolkit for BigWig and BigBed files."
     VERSION = "0.2.5"
-    CACHE_VERSION = "0.2.5-allfiles"
+    CACHE_VERSION = "0.2.5-outputs-by-name-allfiles"
     SHELL = True
 
     BED_OUTPUTS = {

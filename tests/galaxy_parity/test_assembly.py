@@ -215,7 +215,7 @@ def test_assembly_stats_renders_html_visualisation_command_and_output(
     assert node_class.PLAN_OUTPUTS({"output_format": "html"}, tmp_path) == [
         tmp_path / "assembly_stats" / "output.html",
     ]
-    assert node_class.CACHE_VERSION == "17.02-assets"
+    assert node_class.CACHE_VERSION == "17.02-outputs-by-name-assets"
 
 
 def test_assembly_stats_renders_json_command_and_output(tmp_path: Path) -> None:

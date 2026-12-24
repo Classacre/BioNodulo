@@ -36,14 +36,13 @@ class AssemblyStatsNode(CommandNode):
         "output.html": "output_html",
         "output.json": "output_json",
     }
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["asm2stats.minmaxgc.pl"]
     DOCUMENTATION_URL = "https://github.com/rjchallis/assembly-stats"
     CITATION_DOIS = [ASSEMBLY_STATS_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{ASSEMBLY_STATS_CITATION_DOI}"]
     CITATION_TEXT = ASSEMBLY_STATS_CITATION_TEXT
     VERSION = "17.02+galaxy0"
-    CACHE_VERSION = "17.02-assets"
+    CACHE_VERSION = "17.02-outputs-by-name-assets"
     SHELL = True
 
     @classmethod
