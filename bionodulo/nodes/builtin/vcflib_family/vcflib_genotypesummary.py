@@ -1,4 +1,4 @@
-"""``genotypeSummary ``: Generates a table of genotype counts. Summarizes genotype counts for bi-allelic .
+"""``genotypeSummary ``: Counts the genotypes of each target individual over the bi-allelic SNVs and inde.
 
 Generated from the tool's own --help output in the pinned genotypeSummary 1.0.15 image.
 Help page SHA-256: 34bdc3e6681bbc368f1c5c27653db7a305965a536f8d17c2ebe405d38215c634
@@ -17,11 +17,11 @@ from .adapter import VcflibBase
 
 
 class VcflibGenotypesummaryNode(VcflibBase):
-    """Generates a table of genotype counts. Summarizes genotype counts for bi-allelic SNVs and indel"""
+    """Counts the genotypes of each target individual over the bi-allelic SNVs and indels: not called, homozygous reference, heterozygous and homozygous alte"""
 
     NODE_ID = 'vcflib_genotypesummary'
     DISPLAY_NAME = 'genotypeSummary'
-    DESCRIPTION = 'Generates a table of genotype counts. Summarizes genotype counts for bi-allelic SNVs and indel'
+    DESCRIPTION = 'Counts the genotypes of each target individual over the bi-allelic SNVs and indels: not called, homozygous reference, heterozygous and homozygous alternate.'
     SEARCH_ALIASES = ['genotypeSummary']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

@@ -39,8 +39,8 @@ class VcflibVcfevenregionsNode(VcflibBase):
                 "fasta_reference": ('STRING', {'description': 'FASTA reference file; its sequence lengths end the last regions. Give the full path of the file.', 'default': ''}),
             },
             "optional": {
-                "number_of_regions": ('STRING', {'description': 'The number of desired regions.', 'default': ''}),
-                "number_of_positions": ('STRING', {'description': 'The number of positions per region.', 'default': ''}),
+                "number_of_regions": ('STRING', {'description': 'The number of desired regions. Leave it empty when number_of_positions is set.', 'default': ''}),
+                "number_of_positions": ('STRING', {'description': 'The number of positions per region. Leave it empty when number_of_regions is set.', 'default': ''}),
                 "offset": ('STRING', {'description': 'Add an offset to region positioning, to avoid boundary related artifacts in downstream processing.', 'default': ''}),
                 "overlap": ('STRING', {'description': 'The number of sites to overlap between regions.  Default 0.', 'default': ''}),
                 "separator": ('STRING', {'description': "Specify string to use to separate region output.  Default '-'", 'default': ''}),
@@ -56,6 +56,9 @@ class VcflibVcfevenregionsNode(VcflibBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
+        positions = str(inputs.get("number_of_positions") or "").strip()
+        if positions not in ("", "0") and str(inputs.get("number_of_regions") or "").strip():
+            return "Inputs number_of_regions and number_of_positions cannot be used together; set only one of them"
         return True
 
     @classmethod

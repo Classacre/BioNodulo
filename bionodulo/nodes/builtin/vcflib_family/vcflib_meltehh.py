@@ -17,16 +17,18 @@ from .adapter import VcflibBase
 
 
 class VcflibMeltehhNode(VcflibBase):
-    """meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves and produces the data to generate the following plot:"""
+    """meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. The columns of its table are position, EHH, allele """
 
     NODE_ID = 'vcflib_meltehh'
     DISPLAY_NAME = 'meltEHH'
-    DESCRIPTION = 'meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves and produces the data to generate the following plot:'
+    DESCRIPTION = 'meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. The columns of its table are position, EHH, allele (0 is the reference) and direction.'
     SEARCH_ALIASES = ['meltEHH']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_meltehh.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.0.15-position'
+    FLAG_TOKENS = {'position': '--pos'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['meltEHH']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -35,7 +37,7 @@ class VcflibMeltehhNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Input VCF file, phased and bgzipped, with its .tbi index beside it'}),
                 "target": ('STRING', {'description': 'A zero base comma separated list of target individuals corresponding to VCF columns', 'default': ''}),
                 "region": ('STRING', {'description': 'A tabix compliant genomic range format: "seqid:start-end" or "seqid"', 'default': ''}),
                 "type": ('STRING', {'description': 'Genotype likelihood format: GT,PL,GL,GP', 'default': ''}),

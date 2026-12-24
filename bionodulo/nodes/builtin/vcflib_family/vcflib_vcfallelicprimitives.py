@@ -19,7 +19,7 @@ class VcflibVcfallelicprimitivesNode(VcflibBase):
 
     NODE_ID = 'vcflib_vcfallelicprimitives'
     DISPLAY_NAME = 'vcfallelicprimitives'
-    DESCRIPTION = 'Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes.'
+    DESCRIPTION = 'Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes. The authors keep this tool for older workflows only and recommend vcfwave instead.'
     SEARCH_ALIASES = ['vcfallelicprimitives']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

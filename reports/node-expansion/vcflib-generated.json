@@ -170,7 +170,7 @@
     {
       "node_id": "vcflib_genotypesummary",
       "subcommand": "",
-      "description": "Generates a table of genotype counts. Summarizes genotype counts for bi-allelic SNVs and indel",
+      "description": "Counts the genotypes of each target individual over the bi-allelic SNVs and indels: not called, homozygous reference, heterozygous and homozygous alternate.",
       "flags_total": 6,
       "flags_exposed": [
         "target",
@@ -241,7 +241,7 @@
     {
       "node_id": "vcflib_meltehh",
       "subcommand": "",
-      "description": "meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves and produces the data to generate the following plot:",
+      "description": "meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves around one variant. The columns of its table are position, EHH, allele (0 is the reference) and direction.",
       "flags_total": 6,
       "flags_exposed": [
         "target",
@@ -309,7 +309,7 @@
     {
       "node_id": "vcflib_pvst",
       "subcommand": "",
-      "description": "pVst calculates vst, a measure of CNV stratification.",
+      "description": "pVst calculates vst, a measure of CNV stratification. In 1.0.15 the table lists the copy numbers of the background group before those of the target group.",
       "flags_total": 7,
       "flags_exposed": [
         "target",
@@ -504,9 +504,11 @@
     {
       "node_id": "vcflib_vcf2tsv",
       "subcommand": "",
-      "description": "Converts VCF to per-allelle or per-genotype tab-delimited format, using null string to replace empty values in the table.",
+      "description": "Converts VCF to a tab-delimited table with one row per alternate allele, or with genotypes one row per allele and sample. Empty values are written as a dot.",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "genotypes"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -552,7 +554,7 @@
     {
       "node_id": "vcflib_vcfallelicprimitives",
       "subcommand": "",
-      "description": "Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes.",
+      "description": "Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes. The authors keep this tool for older workflows only and recommend vcfwave instead.",
       "flags_total": 6,
       "flags_exposed": [
         "algorithm",
@@ -852,7 +854,8 @@
         "allele-tag",
         "invert",
         "or",
-        "region"
+        "region",
+        "info_filter_2"
       ],
       "flags_skipped_global": [],
       "output_kind": "none",
@@ -867,7 +870,7 @@
     {
       "node_id": "vcflib_vcffixup",
       "subcommand": "",
-      "description": "Generates a VCF stream where AC and NS have been generated for each record using sample genotypes",
+      "description": "Counts the genotypes of the samples and writes AC, AF, AN and NS into each record. Values that are already there are replaced.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
