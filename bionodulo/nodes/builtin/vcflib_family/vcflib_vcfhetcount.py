@@ -1,4 +1,4 @@
-"""``vcfhetcount ``: Calculate the heterozygosity rate: count the number of alternate alleles in hete.
+"""``vcfhetcount ``: Counts the alternate alleles in the heterozygous genotypes of each sample. The t.
 
 Generated from the tool's own --help output in the pinned vcfhetcount 1.0.15 image.
 Help page SHA-256: d7f834c5551d1837036cf31b30a39384257f02fba9647853e77871bce758f8ca
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfhetcountNode(VcflibBase):
-    """Calculate the heterozygosity rate: count the number of alternate alleles in heterozygous genotypes in all records in the vcf file outputs a count for """
+    """Counts the alternate alleles in the heterozygous genotypes of each sample. The table has a line of sample names and a line of counts."""
 
     NODE_ID = 'vcflib_vcfhetcount'
     DISPLAY_NAME = 'vcfhetcount'
-    DESCRIPTION = 'Calculate the heterozygosity rate: count the number of alternate alleles in heterozygous genotypes in all records in the vcf file outputs a count for each individual in the file'
+    DESCRIPTION = 'Counts the alternate alleles in the heterozygous genotypes of each sample. The table has a line of sample names and a line of counts.'
     SEARCH_ALIASES = ['vcfhetcount']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

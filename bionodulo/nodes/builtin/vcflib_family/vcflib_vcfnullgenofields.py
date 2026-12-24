@@ -69,5 +69,7 @@ class VcflibVcfnullgenofieldsNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-        command.append(str(inputs.get('input', "")))
+        command.extend(['<', str(inputs.get('input', ""))])
         return command
+
+    SHELL = True

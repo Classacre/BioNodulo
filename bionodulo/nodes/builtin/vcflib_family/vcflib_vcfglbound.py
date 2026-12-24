@@ -1,4 +1,4 @@
-"""``vcfglbound ``: Adjust GLs so that the maximum GL is 0 by dividing all GLs for each sample by th.
+"""``vcfglbound ``: Shifts the genotype likelihoods (GL) of each sample so that the largest is 0, an.
 
 Generated from the tool's own --help output in the pinned vcfglbound 1.0.15 image.
 Help page SHA-256: c7ffd12bafee539ad6cbaec44eb0ab7913bfa0591d5307b088c17c4ecd502345
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfglboundNode(VcflibBase):
-    """Adjust GLs so that the maximum GL is 0 by dividing all GLs for each sample by the max."""
+    """Shifts the genotype likelihoods (GL) of each sample so that the largest is 0, and raises those below the bound to the bound."""
 
     NODE_ID = 'vcflib_vcfglbound'
     DISPLAY_NAME = 'vcfglbound'
-    DESCRIPTION = 'Adjust GLs so that the maximum GL is 0 by dividing all GLs for each sample by the max.'
+    DESCRIPTION = 'Shifts the genotype likelihoods (GL) of each sample so that the largest is 0, and raises those below the bound to the bound.'
     SEARCH_ALIASES = ['vcfglbound']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -34,13 +34,23 @@ class VcflibVcfglboundNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-
+                "bound": ('FLOAT', {'description': 'lowest GL to keep, a number below 0', 'default': -10.0}),
             },
             "optional": {
-
+                "exclude_broken": ('BOOLEAN', {'description': 'remove records with a GL above 0', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        bound = inputs["bound"]
+        if bound >= 0:
+            return f"Input 'bound' is {bound}; use a number below 0, such as -10"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -50,7 +60,7 @@ class VcflibVcfglboundNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'bound'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -65,5 +75,7 @@ class VcflibVcfglboundNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        if inputs.get('bound') not in (None, ""):
+            command.extend(['--bound', str(inputs['bound'])])
         command.append(str(inputs.get('input', "")))
         return command

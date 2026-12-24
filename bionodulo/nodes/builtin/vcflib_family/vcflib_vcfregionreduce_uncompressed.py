@@ -1,4 +1,4 @@
-"""``vcfregionreduce_uncompressed ``: Generates `basename directory`.vcf.gz, which is the concatenation of files in th.
+"""``vcfregionreduce_uncompressed ``: Joins the uncompressed files [directory]/[region1].vcf, [directory]/[region2].vc.
 
 Generated from the tool's own --help output in the pinned vcfregionreduce_uncompressed 1.0.15 image.
 Help page SHA-256: 5bcde324ae0427b5673cc8452648e0287b2b30e794a479d3041c774274604e96
@@ -9,21 +9,22 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import VcflibBase
 
 
 class VcflibVcfregionreduceUncompressedNode(VcflibBase):
-    """Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2]."""
+    """Joins the uncompressed files [directory]/[region1].vcf, [directory]/[region2].vcf, etc. in the order of the region file into one bgzipped VCF file wit"""
 
     NODE_ID = 'vcflib_vcfregionreduce_uncompressed'
     DISPLAY_NAME = 'vcfregionreduce_uncompressed'
-    DESCRIPTION = 'Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.'
+    DESCRIPTION = 'Joins the uncompressed files [directory]/[region1].vcf, [directory]/[region2].vcf, etc. in the order of the region file into one bgzipped VCF file with a tabix index.'
     SEARCH_ALIASES = ['vcfregionreduce_uncompressed']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('vcflib_vcfregionreduce_uncompressed.out',)
+    RETURN_TYPES = ("FILE", "FILE")
+    RETURN_NAMES = ("output", "index")
+    OUTPUT_FILENAMES = ('regions.vcf.gz', 'regions.vcf.gz.tbi')
     STDOUT_OUTPUT_INDEX = 0
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfregionreduce_uncompressed']
@@ -33,7 +34,8 @@ class VcflibVcfregionreduceUncompressedNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Region file: one region name per line'}),
+                'directory': ("DIRECTORY", {"description": 'Folder with one file [region].vcf per region; the results get its name'}),
 
             },
             "optional": {
@@ -43,6 +45,17 @@ class VcflibVcfregionreduceUncompressedNode(VcflibBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        for name in ("input", "directory"):
+            value = str(inputs.get(name) or "")
+            if any(character.isspace() for character in value):
+                return f"Input '{name}' is {value!r}, which holds a space, and the script cannot read such a path; use one without"
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['vcfregionreduce_uncompressed']
         # Required flags must be rendered too. Iterating only "optional" silently
@@ -50,7 +63,7 @@ class VcflibVcfregionreduceUncompressedNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'directory'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -66,4 +79,15 @@ class VcflibVcfregionreduceUncompressedNode(VcflibBase):
                     continue
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
+        command.append(str(inputs.get('directory', "")))
         return command
+
+    RUN_IN_NODE_OUTPUT_DIR = True
+    # The script writes its files itself and prints nothing.
+    STDOUT_OUTPUT_INDEX = None
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        name = Path(str(inputs.get("directory") or "regions")).name
+        planned = super().PLAN_OUTPUTS(inputs, output_dir)
+        return [path.with_name(path.name.replace("regions", name, 1)) for path in planned]

@@ -17,12 +17,66 @@ def _listed_names(first: str, name: str, names: str, **more: Any) -> dict[str, A
     }
 
 
+# These scripts do not quote their paths, so a space would split one into two.
+_NO_SPACES = """
+    for name in ("input", "directory"):
+        value = str(inputs.get(name) or "")
+        if any(character.isspace() for character in value):
+            return f"Input '{name}' is {value!r}, which holds a space, and the script cannot read such a path; use one without"
+"""
+
+
+def _joined_regions(description: str, extension: str, *more: tuple[str, str], members: str = "") -> dict[str, Any]:
+    """A script that joins the files of a folder and names its results after the folder, where it is started."""
+    return {
+        "description": description,
+        "arguments": ("input", "directory"),
+        "inputs": {
+            "input": {"description": "Region file: one region name per line"},
+            "directory": {"type": "DIRECTORY",
+                          "description": f"Folder with one file [region]{extension} per region; the results get its name"},
+        },
+        "output": {"file": "regions.vcf.gz"},
+        "more_outputs": [{"name": name, "file": file} for name, file in (("index", "regions.vcf.gz.tbi"), *more)],
+        "check": _NO_SPACES,
+        "members": members + """
+            RUN_IN_NODE_OUTPUT_DIR = True
+            # The script writes its files itself and prints nothing.
+            STDOUT_OUTPUT_INDEX = None
+
+            @classmethod
+            def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+                name = Path(str(inputs.get("directory") or "regions")).name
+                planned = super().PLAN_OUTPUTS(inputs, output_dir)
+                return [path.with_name(path.name.replace("regions", name, 1)) for path in planned]
+        """,
+    }
+
+
 CORRECTIONS: dict[str, dict[str, Any]] = {
+    "vcflib_vcfgenosamplenames": {
+        "description": "Adds a sample field SN with the name of the sample to every record. For a list of the names use "
+                       "vcfsamplenames.",
+    },
     "vcflib_vcfgenotypecompare": {
         "arguments": ("tag", "input"),
         "inputs": {
             "tag": {"type": "STRING", "description": "sample field with the other genotypes, as vcfannotategenotypes wrote it"},
         },
+    },
+    "vcflib_vcfglbound": {
+        "description": "Shifts the genotype likelihoods (GL) of each sample so that the largest is 0, and raises those below "
+                       "the bound to the bound.",
+        "inputs": {
+            "bound": {"type": "FLOAT", "required": True, "default": -10.0, "always": True,
+                      "description": "lowest GL to keep, a number below 0"},
+            "exclude_broken": {"type": "BOOLEAN", "description": "remove records with a GL above 0"},
+        },
+        "check": """
+            bound = inputs["bound"]
+            if bound >= 0:
+                return f"Input 'bound' is {bound}; use a number below 0, such as -10"
+        """,
     },
     "vcflib_vcfgtcompare_sh": {
         "arguments": ("tag", "input", "input2"),
@@ -33,16 +87,59 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         },
         "cache": "1.0.15-files",
     },
+    "vcflib_vcfhetcount": {
+        "description": "Counts the alternate alleles in the heterozygous genotypes of each sample. The table has a line of "
+                       "sample names and a line of counts.",
+    },
     "vcflib_vcfinfosummarize": {
+        "description": "Writes the mean, median, min or max of the values of one INFO field of a record into another INFO "
+                       "field.",
         "inputs": {"field": {"required": True}, "info": {"required": True}},
         "rules": (_ONE_STATISTIC,),
         "cache": "1.0.15-statistic",
     },
     "vcflib_vcfintersect": {
+        "description": "Keeps the records inside the regions of a BED file or a list, or makes the intersection or the union "
+                       "with a second VCF file. Set one of bed, region, intersect_vcf and union_vcf.",
         "inputs": {
             "bed": {"path": "file"}, "intersect_vcf": {"path": "file"}, "union_vcf": {"path": "file"},
             "reference": {"path": "file"},
+            "region": {"separate": True,
+                       "description": "use 1-based tabix-style regions (e.g. chrZ:10-20), separated by commas or spaces"},
         },
+        "rules": (
+            ("only_one", "bed", "region", "intersect_vcf", "union_vcf"),
+            ("any_of", "bed", "region", "intersect_vcf", "union_vcf"),
+            ("needs", "intersect_vcf", "reference"),
+            ("needs", "union_vcf", "reference"),
+        ),
+        "check": """
+            region = str(inputs.get("region") or "")
+            pieces = region.replace(",", " ").split()
+            rests = [piece.split("-")[0] for before, piece in zip(pieces, pieces[1:]) if ":" in before]
+            if any(len(rest) == 3 and rest.isdigit() for rest in rests):
+                return f"Input 'region' is {region!r}; write positions without commas, which separate the regions"
+        """,
+        "prepare": """
+            inputs["region"] = str(inputs.get("region") or "").replace(",", " ").split()
+        """,
+        "cache": "1.0.15-regions",
+    },
+    # At v1.0.15 scripts/vcfjoincalls pipes into scripts/bgziptabix, which reads a file and no standard input, and hides
+    # the errors of vt.
+    "vcflib_vcfjoincalls": {
+        "description": "Overlays two VCF files, using the QUAL and GT of the second. Does not work in vcflib 1.0.15.",
+        "members": """
+            DEPRECATED = True
+            DEPRECATION_MESSAGE = (
+                "vcfjoincalls does not work in vcflib 1.0.15: its script needs the program vt, which vcflib does not bring, "
+                "and calls bgziptabix in a way that fails. Use vcfintersect with union_vcf to join two VCF files."
+            )
+
+            @classmethod
+            def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+                return cls.DEPRECATION_MESSAGE
+        """,
     },
     "vcflib_vcfkeepgeno": _listed_names(
         "Input VCF file", "fields", "FORMAT fields to keep, such as GT,DP", cache="1.0.15-fields",
@@ -51,6 +148,10 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcfkeepsamples": _listed_names("Input VCF file", "samples", "names of the samples to keep"),
     "vcflib_vcfld": {
         "inputs": {
+            "input": {"description": "Input VCF file; every sequence in it needs at least 100 variants"},
+            "window": {"no_effect": "vcfld 1.0.15 always averages over 100 variants"},
+            "derived": {"switch": False, "description": "count the haplotype \"11\" instead of \"00\"",
+                        "no_effect": "vcfld 1.0.15 always counts \"00\""},
             "external": {
                 "description": "expect the LD from the allele frequencies of the background group instead of the target group",
                 "off": ("target",),
@@ -61,6 +162,14 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcfleftalign": {
         "inputs": {"reference": {"required": True, "path": "file"}},
     },
+    "vcflib_vcfnullgenofields": {
+        "inputs": {"input": {"flag": "<"}},
+        # The tool reads standard input only, whatever its usage line says.
+        "members": "SHELL = True",
+    },
+    "vcflib_vcfnumalt": {
+        "description": "Adds the INFO field NUMALT, the number of ALT alleles listed in the record.",
+    },
     "vcflib_vcfoverlay": {
         "inputs": {
             "input": {"several": 2, "description": "Input VCF files, two or more; where they overlap the earlier one counts"},
@@ -68,6 +177,13 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "vcflib_vcfprimers": {
         "inputs": {"fasta_reference": {"required": True, "path": "file"}, "primer_length": {"required": True}},
+    },
+    "vcflib_vcfrandom": {
+        "description": "Writes a small VCF file with nine random records of one sample, for tests.",
+        "arguments": (),
+        "inputs": {
+            "input": {"type": "FILE", "description": "Not needed", "no_effect": "vcfrandom reads no file"},
+        },
     },
     "vcflib_vcfrandomsample": {
         "inputs": {
@@ -79,6 +195,24 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         },
         "cache": "1.0.15-switch",
     },
+    "vcflib_vcfregionreduce": _joined_regions(
+        "Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order of the region file into "
+        "one bgzipped VCF file with a tabix index.",
+        ".vcf.gz",
+    ),
+    "vcflib_vcfregionreduce_and_cut": _joined_regions(
+        "Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order of the region file into "
+        "one bgzipped VCF file, and into a second one without the samples, each with a tabix index.",
+        ".vcf.gz", ("sites", "regions.sites.vcf.gz"), ("sites_index", "regions.sites.vcf.gz.tbi"),
+        members="""
+            # The script starts pee, which is in moreutils.
+            REQUIRED_CONDA_PACKAGES = ["vcflib", "moreutils"]""",
+    ),
+    "vcflib_vcfregionreduce_uncompressed": _joined_regions(
+        "Joins the uncompressed files [directory]/[region1].vcf, [directory]/[region2].vcf, etc. in the order of the region "
+        "file into one bgzipped VCF file with a tabix index.",
+        ".vcf",
+    ),
     "vcflib_vcfregionreduce_pipe": {
         "description": "Writes one VCF from the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the "
                        "order in which the regions occur in the region file.",
@@ -87,10 +221,16 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "input": {"description": "Region file: one region name per line"},
             "directory": {"type": "DIRECTORY", "description": "Folder with one bgzipped VCF file per region"},
         },
+        "check": _NO_SPACES,
     },
     "vcflib_vcfremap": {
+        "description": "For each alternate allele, attempt to realign against the reference with lowered gap open penalty. "
+                       "The output is a report for reading: alignments and CIGAR strings stand between the VCF records, so "
+                       "other steps cannot read it as a VCF file.",
         "inputs": {
             "reference": {"required": True, "path": "file", "description": "FASTA reference file"},
+            "adjust_vcf": {"description": "print each record a second time, adjusted, with its new CIGAR in an INFO field of "
+                                          "this name"},
             # src/vcfremap.cpp declares the long option without a value and then reads one.
             "repeat_gap_extend": {"flag": "-R"},
         },
@@ -103,6 +243,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
             "truth_vcf": {"required": True, "path": "file"},
             "reference": {"required": True, "path": "file"},
             "complex": {"switch": True},
+            "window_size": {"no_effect": "vcfroc 1.0.15 always compares records up to 50 bp away"},
         },
         "cache": "1.0.15-switch",
     },
@@ -123,5 +264,9 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "vcflib_vcfstreamsort": {
         "inputs": {"all": {"switch": True}},
         "cache": "1.0.15-switch",
+    },
+    "vcflib_vcfuniqalleles": {
+        "description": "For each record, remove any duplicate alternate alleles that may have resulted from merging separate "
+                       "VCF files.",
     },
 }

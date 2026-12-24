@@ -1,4 +1,4 @@
-"""``vcfinfosummarize ``: Take annotations given in the per-sample fields and add the mean, median, min, o.
+"""``vcfinfosummarize ``: Writes the mean, median, min or max of the values of one INFO field of a record .
 
 Generated from the tool's own --help output in the pinned vcfinfosummarize 1.0.15 image.
 Help page SHA-256: eba6ecbad8405682eecbd8cfc00ddf8950ca728df41bd89f082187e161dab693
@@ -17,11 +17,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfinfosummarizeNode(VcflibBase):
-    """Take annotations given in the per-sample fields and add the mean, median, min, or max to the site-level INFO."""
+    """Writes the mean, median, min or max of the values of one INFO field of a record into another INFO field."""
 
     NODE_ID = 'vcflib_vcfinfosummarize'
     DISPLAY_NAME = 'vcfinfosummarize'
-    DESCRIPTION = 'Take annotations given in the per-sample fields and add the mean, median, min, or max to the site-level INFO.'
+    DESCRIPTION = 'Writes the mean, median, min or max of the values of one INFO field of a record into another INFO field.'
     SEARCH_ALIASES = ['vcfinfosummarize']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

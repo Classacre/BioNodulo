@@ -42,7 +42,7 @@ class VcflibVcfrocNode(VcflibBase):
                 "reference": ('STRING', {'description': 'FASTA reference file. Give the full path of the file.', 'default': ''}),
             },
             "optional": {
-                "window_size": ('STRING', {'description': 'compare records up to this many bp away', 'default': '30'}),
+                "window_size": ('STRING', {'description': 'compare records up to this many bp away. No effect: vcfroc 1.0.15 always compares records up to 50 bp away.', 'default': '30'}),
                 "complex": ('STRING', {'description': "directly compare complex alleles, don't parse into primitives. Write yes to turn it on; empty or no leaves it off.", 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -70,7 +70,7 @@ class VcflibVcfrocNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input', 'complex'):
+                if name in ('input', 'window_size', 'complex'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

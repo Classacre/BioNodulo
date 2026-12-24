@@ -929,7 +929,7 @@
     {
       "node_id": "vcflib_vcfgenosamplenames",
       "subcommand": "",
-      "description": "Get samplenames",
+      "description": "Adds a sample field SN with the name of the sample to every record. For a list of the names use vcfsamplenames.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -970,9 +970,12 @@
     {
       "node_id": "vcflib_vcfglbound",
       "subcommand": "",
-      "description": "Adjust GLs so that the maximum GL is 0 by dividing all GLs for each sample by the max.",
+      "description": "Shifts the genotype likelihoods (GL) of each sample so that the largest is 0, and raises those below the bound to the bound.",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "bound",
+        "exclude_broken"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -1022,7 +1025,7 @@
     {
       "node_id": "vcflib_vcfhetcount",
       "subcommand": "",
-      "description": "Calculate the heterozygosity rate: count the number of alternate alleles in heterozygous genotypes in all records in the vcf file outputs a count for each individual in the file",
+      "description": "Counts the alternate alleles in the heterozygous genotypes of each sample. The table has a line of sample names and a line of counts.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1070,7 +1073,7 @@
     {
       "node_id": "vcflib_vcfinfosummarize",
       "subcommand": "",
-      "description": "Take annotations given in the per-sample fields and add the mean, median, min, or max to the site-level INFO.",
+      "description": "Writes the mean, median, min or max of the values of one INFO field of a record into another INFO field.",
       "flags_total": 8,
       "flags_exposed": [
         "field",
@@ -1096,7 +1099,7 @@
     {
       "node_id": "vcflib_vcfintersect",
       "subcommand": "",
-      "description": "vcflib 1.0.15 set analysis",
+      "description": "Keeps the records inside the regions of a BED file or a list, or makes the intersection or the union with a second VCF file. Set one of bed, region, intersect_vcf and union_vcf.",
       "flags_total": 14,
       "flags_exposed": [
         "bed",
@@ -1127,7 +1130,7 @@
     {
       "node_id": "vcflib_vcfjoincalls",
       "subcommand": "",
-      "description": "overlays the files, using the QUAL and GT from the extension",
+      "description": "Overlays two VCF files, using the QUAL and GT of the second. Does not work in vcflib 1.0.15.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1281,7 +1284,7 @@
     {
       "node_id": "vcflib_vcfnumalt",
       "subcommand": "",
-      "description": "outputs a VCF stream where NUMALT has been generated for each record using sample genotypes",
+      "description": "Adds the INFO field NUMALT, the number of ALT alleles listed in the record.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1366,7 +1369,7 @@
     {
       "node_id": "vcflib_vcfrandom",
       "subcommand": "",
-      "description": "Generate a random VCF file",
+      "description": "Writes a small VCF file with nine random records of one sample, for tests.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1403,7 +1406,7 @@
     {
       "node_id": "vcflib_vcfregionreduce",
       "subcommand": "",
-      "description": "Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.",
+      "description": "Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order of the region file into one bgzipped VCF file with a tabix index.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1419,7 +1422,7 @@
     {
       "node_id": "vcflib_vcfregionreduce_and_cut",
       "subcommand": "",
-      "description": "Generates `basename directory`.vcf.gz and `basename directory`.sites.vcf.gz which are the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.",
+      "description": "Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order of the region file into one bgzipped VCF file, and into a second one without the samples, each with a tabix index.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1451,7 +1454,7 @@
     {
       "node_id": "vcflib_vcfregionreduce_uncompressed",
       "subcommand": "",
-      "description": "Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.",
+      "description": "Joins the uncompressed files [directory]/[region1].vcf, [directory]/[region2].vcf, etc. in the order of the region file into one bgzipped VCF file with a tabix index.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1467,7 +1470,7 @@
     {
       "node_id": "vcflib_vcfremap",
       "subcommand": "",
-      "description": "For each alternate allele, attempt to realign against the reference with lowered gap open penalty.",
+      "description": "For each alternate allele, attempt to realign against the reference with lowered gap open penalty. The output is a report for reading: alignments and CIGAR strings stand between the VCF records, so other steps cannot read it as a VCF file.",
       "flags_total": 10,
       "flags_exposed": [
         "ref-window-size",
@@ -1684,7 +1687,7 @@
     {
       "node_id": "vcflib_vcfuniqalleles",
       "subcommand": "",
-      "description": "List unique alleles For each record, remove any duplicate alternate alleles that may have resulted from merging separate VCF files.",
+      "description": "For each record, remove any duplicate alternate alleles that may have resulted from merging separate VCF files.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
