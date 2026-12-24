@@ -1386,6 +1386,12 @@ class _ExtractGenomicDnaContract(ToolsIUCCommandContract):
     REFERENCE_GENOME_SOURCES = ["cached", "history"]
     OUTPUT_FORMATS = ["fasta", "interval"]
     FASTA_HEADER_TYPES = ["bedtools_getfasta_default", "char_delimited"]
+    NOTHING_EXTRACTED = (
+        "No sequence was extracted: every line of the input was skipped. "
+        "Check the columns, the chromosome names and the reference genome."
+    )
+    INTERVAL_COLUMNS = "1,2,3,6,4"
+    GFF_COLUMNS = "1,4,5,7"
     FASTA_HEADER_DELIMITERS = ["underscore", "semicolon", "comma", "tilde", "vertical_bar"]
 
     @classmethod
@@ -1395,9 +1401,10 @@ class _ExtractGenomicDnaContract(ToolsIUCCommandContract):
     @classmethod
     def _columns(cls, inputs: dict[str, Any]) -> str:
         columns = str(inputs.get("columns", "") or "")
-        if columns:
-            return columns
-        return "1,4,5,7" if cls._input_format(inputs) == "gff" else "1,2,3,6,4"
+        if cls._input_format(inputs) == "gff":
+            # Saved workflows hold the interval columns for GFF input too.
+            return cls.GFF_COLUMNS if columns in ("", cls.INTERVAL_COLUMNS) else columns
+        return columns or cls.INTERVAL_COLUMNS
 
     @classmethod
     def _output_format(cls, inputs: dict[str, Any]) -> str:
@@ -1463,8 +1470,14 @@ class _ExtractGenomicDnaContract(ToolsIUCCommandContract):
                         str(inputs.get("fasta_header_delimiter", "underscore") or "underscore"),
                     ]
                 )
-        cmd.extend(["--output", cls._output_path(inputs)])
-        return _shell_join(cmd)
+        output = cls._output_path(inputs)
+        cmd.extend(["--output", output])
+        # The script skips lines it cannot use and still ends well, so an empty result of a filled input is an error.
+        return (
+            f"{_shell_join(cmd)} && {{ [ -s {shlex.quote(output)} ] || "
+            f"! grep -qvE '^(#|[[:space:]]*$)' {shlex.quote(str(inputs.get('input', '')))} || "
+            f"{{ echo {shlex.quote(cls.NOTHING_EXTRACTED)} >&2; exit 1; }}; }}"
+        )
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -1481,7 +1494,8 @@ class _ExtractGenomicDnaContract(ToolsIUCCommandContract):
             values = [int(part) for part in parts]
         except ValueError:
             return message
-        if any(value < 1 for value in values):
+        # The fourth column is the strand; the script reads 0 there as no strand.
+        if any(value < (0 if position == 3 else 1) for position, value in enumerate(values)):
             return message
         return True
 
@@ -1556,8 +1570,12 @@ class _ExtractGenomicDnaContract(ToolsIUCCommandContract):
                 "columns": (
                     "STRING",
                     {
-                        "default": "1,2,3,6,4",
-                        "description": "1-based chrom,start,end,strand,name columns for interval or chrom,start,end,strand for GFF",
+                        "default": "",
+                        "description": (
+                            "Column numbers of chrom,start,end,strand,name for interval or chrom,start,end,strand for GFF; "
+                            "empty uses 1,2,3,6,4 or 1,4,5,7. Strand 0 means the file has none; "
+                            "for a file of three columns use 1,2,3,0,1"
+                        ),
                     },
                 ),
                 "interpret_features": (
@@ -1640,6 +1658,7 @@ class _BarcodeSplitterContract(ToolsIUCCommandContract):
     CITATION_TEXT = BARCODE_SPLITTER_CITATION_TEXT
     VERSION = "0.18.4.0"
     SHELL = True
+    RUN_IN_NODE_OUTPUT_DIR = True
 
     RUN_TYPES = ["single", "paired", "flexible"]
     FORMATS = ["fastq", "fastqsanger", "fastqsolexa", "fastqillumina"]
@@ -1697,7 +1716,7 @@ class _BarcodeSplitterContract(ToolsIUCCommandContract):
             files.append(str(item.get("input", "")))
             if readtype in cls.INDEX_READ_TYPES:
                 idx_positions.append(index)
-                auto_split_all = True
+                auto_split_all = auto_split_all or readtype != "index"
         return files, idx_positions, auto_split_all
 
     @classmethod
@@ -1728,7 +1747,8 @@ class _BarcodeSplitterContract(ToolsIUCCommandContract):
         ]
         if inputs.get("barcodes_at_end", False):
             cmd.append("--barcodes_at_end")
-        cmd.extend(["--prefix", f"{split_dir}/"])
+        # --galaxy turns every "_" of the prefix into "-", so the prefix is the folder below the step folder only.
+        cmd.extend(["--prefix", "split/"])
         cmd.extend(files)
         cmd.append("--idxread")
         cmd.extend(str(position) for position in idx_positions)
@@ -1835,7 +1855,7 @@ class _BarcodeSplitterContract(ToolsIUCCommandContract):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional Galaxy index read labels used for collection identifiers",
+                        "description": "Has no effect: the split files are named by sample and read number",
                     },
                 ),
                 "flexible_seqfiles": (
@@ -1843,7 +1863,7 @@ class _BarcodeSplitterContract(ToolsIUCCommandContract):
                     {
                         "default": [],
                         "is_list": True,
-                        "description": "Flexible-mode read objects with input, readtype, and optional readname fields",
+                        "description": "Flexible-mode read objects with the fields input and readtype; readname has no effect",
                     },
                 ),
                 "mismatches": (

@@ -35,6 +35,7 @@ class FastaRegexFinderNode(CommandNode):
     CITATION_URLS = [FASTA_REGEX_FINDER_CITATION_URL]
     CITATION_TEXT = FASTA_REGEX_FINDER_CITATION_TEXT
     VERSION = "0.1.0"
+    CACHE_VERSION = "0.1.0-names"
     SHELL = True
 
     ADVANCED_MODES = ["simple", "advanced"]
@@ -79,7 +80,13 @@ class FastaRegexFinderNode(CommandNode):
             if inputs.get("noreverse"):
                 cmd.append("--noreverse")
             cmd.extend(["--maxstr", str(cls._maxstr(inputs))])
-            _add_if_value(cmd, "--seqnames", inputs.get("seqnames"))
+            seqnames = str(inputs.get("seqnames") or "").strip()
+            names = seqnames.split()
+            if len(names) > 1:
+                # The script compares whole header lines, so the text may also be one header with spaces.
+                names.append(seqnames)
+            if names:
+                cmd.extend(["--seqnames", *names])
         cmd.extend(["--quiet", ">", cls._output_path(inputs)])
         return _shell_join(cmd)
 
@@ -120,14 +127,27 @@ class FastaRegexFinderNode(CommandNode):
                 ),
                 "advanced": (
                     "STRING",
-                    {"default": "simple", "options": cls.ADVANCED_MODES, "description": "Expose advanced search controls"},
+                    {"default": "simple", "options": cls.ADVANCED_MODES, "description": "Set to advanced to use matchcase, noreverse, maxstr and seqnames"},
                 ),
-                "matchcase": ("BOOLEAN", {"default": False, "description": "Match case instead of ignoring case"}),
-                "noreverse": ("BOOLEAN", {"default": False, "description": "Do not search the reverse complement"}),
-                "maxstr": ("INT", {"default": 10000, "min": 1, "description": "Maximum length of matched sequence to report"}),
+                "matchcase": ("BOOLEAN", {"default": False, "description": "Match case instead of ignoring case; only used in advanced mode"}),
+                "noreverse": ("BOOLEAN", {"default": False, "description": "Do not search the reverse complement; only used in advanced mode"}),
+                "maxstr": (
+                    "INT",
+                    {
+                        "default": 10000,
+                        "min": 1,
+                        "description": "Maximum length of matched sequence to report; only used in advanced mode",
+                    },
+                ),
                 "seqnames": (
                     "STRING",
-                    {"default": "", "description": "Space-separated FASTA sequence names to search in advanced mode"},
+                    {
+                        "default": "",
+                        "description": (
+                            "FASTA sequence names to search, separated by spaces; a name is the whole header line. "
+                            "Only used in advanced mode"
+                        ),
+                    },
                 ),
                 "script_path": (
                     "FILE",

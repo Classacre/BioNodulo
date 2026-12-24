@@ -36,6 +36,8 @@ class AmpliGoneNode(CommandNode):
     VERSION = "2.0.1"
     SHELL = True
 
+    FASTA_ENDINGS = (".fasta", ".fa", ".fna", ".fas")
+
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         validation = super().VALIDATE_INPUTS(inputs)
@@ -46,6 +48,9 @@ class AmpliGoneNode(CommandNode):
             refusal = extension_refusal(name, inputs.get(name))
             if refusal is not None:
                 return refusal
+        threads = inputs.get("threads")
+        if threads is not None and threads < 2:
+            return f"threads must be 2 or more: AmpliGone does not run with {threads}"
         return True
 
     @classmethod
@@ -53,16 +58,30 @@ class AmpliGoneNode(CommandNode):
         ext = str(datatype or default).replace("sanger", "").strip(".")
         return ext or default
 
+    # AmpliGone tells BAM from FASTQ and FASTA from BED by the file name, so a name that says so decides.
+    @classmethod
+    def _input_ext(cls, inputs: dict[str, Any]) -> str:
+        name = str(inputs.get("input", "")).lower()
+        if name.endswith(".bam"):
+            return "bam"
+        return cls._staged_ext(inputs.get("input_ext"), "fastq.gz" if name.endswith(".gz") else "fastq")
+
+    @classmethod
+    def _primers_ext(cls, inputs: dict[str, Any]) -> str:
+        if str(inputs.get("primers", "")).lower().endswith(cls.FASTA_ENDINGS):
+            return "fasta"
+        return cls._staged_ext(inputs.get("primers_ext"), "bed")
+
     @classmethod
     def _cleaned_name(cls, inputs: dict[str, Any]) -> str:
-        return "cleaned_reads.fastq.gz" if str(inputs.get("input_ext", "")).endswith(".gz") else "cleaned_reads.fastq"
+        return "cleaned_reads.fastq.gz" if cls._input_ext(inputs).endswith(".gz") else "cleaned_reads.fastq"
 
     @classmethod
     def _staged_names(cls, inputs: dict[str, Any]) -> tuple[str, str, str, str]:
         out = _out(inputs)
-        input_ext = cls._staged_ext(inputs.get("input_ext"), Path(str(inputs.get("input", ""))).suffix.lstrip(".") or "fastq")
+        input_ext = cls._input_ext(inputs)
         reference_ext = cls._staged_ext(inputs.get("reference_ext"), "fasta")
-        primers_ext = cls._staged_ext(inputs.get("primers_ext"), Path(str(inputs.get("primers", ""))).suffix.lstrip(".") or "bed")
+        primers_ext = cls._primers_ext(inputs)
         cleaned_name = cls._cleaned_name(inputs)
         return (
             f"{out}/reads.{input_ext}",
@@ -73,7 +92,7 @@ class AmpliGoneNode(CommandNode):
 
     @classmethod
     def _should_export_primers(cls, inputs: dict[str, Any]) -> bool:
-        return bool(inputs.get("export_primers")) and cls._staged_ext(inputs.get("primers_ext"), "bed") == "fasta"
+        return bool(inputs.get("export_primers")) and cls._primers_ext(inputs) == "fasta"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -161,12 +180,22 @@ class AmpliGoneNode(CommandNode):
             "optional": {
                 "input_ext": (
                     "STRING",
-                    {"default": "fastq", "options": ["fastq", "fastq.gz", "bam"], "advanced": True},
+                    {
+                        "default": "",
+                        "options": ["", "fastq", "fastq.gz", "bam"],
+                        "advanced": True,
+                        "description": "Format of the reads; empty takes it from the file name",
+                    },
                 ),
                 "reference_ext": ("STRING", {"default": "fasta", "advanced": True}),
                 "primers_ext": (
                     "STRING",
-                    {"default": "bed", "options": ["bed", "fasta"], "advanced": True},
+                    {
+                        "default": "",
+                        "options": ["", "bed", "fasta"],
+                        "advanced": True,
+                        "description": "Format of the primers; empty takes it from the file name (BED unless it ends as FASTA)",
+                    },
                 ),
                 "export_primers": (
                     "BOOLEAN",
@@ -188,7 +217,7 @@ class AmpliGoneNode(CommandNode):
                     "FLOAT",
                     {"default": 0.1, "min": 0, "max": 1, "description": "Maximum allowed primer-search error rate"},
                 ),
-                "threads": ("INT", {"default": 2, "min": 1, "max": 128, "display": "slider"}),
+                "threads": ("INT", {"default": 2, "min": 2, "max": 128, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
