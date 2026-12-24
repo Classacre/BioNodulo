@@ -41,6 +41,7 @@ from bionodulo.execution.engine.inputs import (
     resolve_file_paths,
     resolve_inputs,
     with_defaults,
+    without_empty_numbers,
 )
 from bionodulo.execution.engine.mute_bypass import (
     announce_skip,
@@ -137,7 +138,9 @@ async def execute_node(
         return await execute_subgraph_node(executor, ctx, node, inputs)
     node_class = node_class_for(executor.registry, node)
     if node_class is not None and hasattr(node_class, "run"):
-        kwargs = {**inputs, **ctx.params}
+        # The params of a node without inputs stand in the inputs as well, so
+        # what prepare_node left out of the params is left out here again.
+        kwargs = without_empty_numbers(node_class, {**inputs, **ctx.params})
         hidden_inputs = declared_hidden_inputs(node_class)
         kwargs = {
             k: v
@@ -620,7 +623,7 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
     if state.hidden_inputs:
         declared = declared_hidden_inputs(node_class)
         params.update({name: value for name, value in state.hidden_inputs.items() if name in declared})
-    step.params = threads_for_pass(params)
+    step.params = threads_for_pass(without_empty_numbers(node_class, params))
 
     for edge in plan.edge_map.get(node_id, []):
         source = edge_source(edge)
@@ -648,8 +651,9 @@ async def prepare_node(state: RunState, step: NodeStep) -> NodeOutcome | None:
             executor,
             node_type=step.node_type,
             node_class=node_class,
-            # Not the share of a pass: the key must not change with the
-            # number of passes.
+            # Not the share of a pass, and not the values as the node gets
+            # them: the key must not change with the number of passes, and an
+            # empty number keeps the key it always had.
             params=auto_scale_threads(params),
             inputs=step.inputs,
             upstream_keys=step.upstream_keys,
