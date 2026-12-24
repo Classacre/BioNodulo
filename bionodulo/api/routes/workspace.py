@@ -15,9 +15,8 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from bionodulo.api.deps import State
-from bionodulo.api.routes.templates import TEMPLATES_DIR
 from bionodulo.core.config import Settings
-from bionodulo.core.paths import app_file_check, ensure_within, is_sensitive_workspace_path
+from bionodulo.core.paths import TEMPLATES_DIR, app_file_check, ensure_within, is_sensitive_workspace_path
 
 router = APIRouter()
 

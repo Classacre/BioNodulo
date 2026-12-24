@@ -59,6 +59,13 @@ never sees it. A node id that cannot name a folder, a registry definition and
 a broken data contract keep their 400 answers. The assistant's `run_workflow`
 uses the same check.
 
+A link that is not an object or does not name both its ends is an error
+(`invalid_edge`) at every level: the run would go on without it. A run of
+selected nodes is refused too when such a link may have fed one of them. An
+error of the code `cycle` carries `node_ids`, the nodes of one circle in link
+order. The data contracts read a step's values in the order the run does:
+what is set under `inputs` goes before params and widgets.
+
 A subgraph's inner workflow has parameters of its own: validation checks its
 `{{name}}` references against what it declares and `subgraph_seed`, and the
 run and the dry run hand it its seed and nothing else
@@ -988,7 +995,18 @@ The engine's check of a workflow (`POST /api/workflow/validate`) and its
 refusal of a run (422) name the errors by node; the editor lists them in Issues
 and marks the nodes until the node or its links change. A check that got no
 answer does not make a workflow valid: nothing runs until the person chooses
-Run anyway.
+Run anyway. Nodes wired in a circle are named by their titles; that row goes
+with an edit of any node.
+
+A person cannot see a link the editor cannot draw. So a workflow that comes
+from outside (a file, a template, a proposal, a cloud row) loses such links on
+opening, inside subgraphs too (`withReadableLinks` in
+`web/src/utils/workflowEdges.ts`), and a message says how many. Do not add this
+to `normalizeWorkflow`: it also runs on edits, stored tabs and what a room
+hands over, where a link would go without a word. A cloud row opened this way
+still holds the links, so `CloudSaveQueue` remembers it (`rowDiffers`): opening
+writes nothing, and the next save or run writes the row although the tab was
+not edited.
 
 ## Node registry
 
@@ -1646,7 +1664,8 @@ Apply works what the proposal changed since then into the tab as it is now
 sync) and writes only the difference into the room. Where a collaborator
 changed the same thing the person is asked. A proposal without that record can
 only replace the workflow as a whole, and with someone else in the room the
-person is asked first.
+person is asked first. Somebody who may only view the session gets the
+proposal in a tab of its own, as they get a file.
 
 The app's backend asks for a sign-in token on runs and on its event socket
 while the setting `bionodulo.collab.enabled` is on. The editor turns it on for
