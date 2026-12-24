@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-from bionodulo.nodes.contract.artifacts import ArtifactId, _StrictFrozenModel
+from bionodulo.nodes.contract.artifacts import ArtifactId, StrictFrozenModel
 
 
 # Bounds every later recursive operation, including dump, equality, and hashing.
@@ -201,7 +201,7 @@ class ValueKind(StrEnum):
     JSON = "json"
 
 
-class ParameterSpec(_StrictFrozenModel):
+class ParameterSpec(StrictFrozenModel):
     parameter_id: ArtifactId
     kind: ValueKind
     required: bool = False
@@ -415,7 +415,7 @@ def _is_frozen_json_value(value: Any) -> bool:
     )
 
 
-class ValuePort(_StrictFrozenModel):
+class ValuePort(StrictFrozenModel):
     port_id: ArtifactId
     kind: ValueKind
     required: bool = True

@@ -24,7 +24,7 @@ from pydantic import Field, StringConstraints, model_validator
 
 from bionodulo.nodes._fsutil import sha256_file as _sha256_file
 from bionodulo.nodes._strict_yaml import load_strict_yaml
-from bionodulo.nodes.contract.artifacts import _StrictFrozenModel
+from bionodulo.nodes.contract.artifacts import StrictFrozenModel
 from bionodulo.nodes.contract.cwl_factories import CWL_OCI_FACTORY
 from bionodulo.nodes.contract.cwl_oci import CwlOciContract
 from bionodulo.nodes.contract.environments import Sha256Digest
@@ -44,7 +44,7 @@ class OciRuntimeUnavailable(RuntimeError):
     """The host cannot prove an immutable container execution path."""
 
 
-class CwlOciRuntimeConfig(_StrictFrozenModel):
+class CwlOciRuntimeConfig(StrictFrozenModel):
     cwltool: Path
     cwltool_sha256: Sha256Digest
     cwltool_version: Annotated[str, StringConstraints(min_length=1, max_length=128)]

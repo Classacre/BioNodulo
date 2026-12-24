@@ -330,6 +330,15 @@ nothing past the first 20,000 files is seen but their number. Measured on
 Windows 11 with on-access scanning, warm: about 0.3 s for 20,000 small files
 and under 50 ms for five 2 GB files.
 
+At its end a run writes its workflow into its pictures and beside its other
+results, after the steps that read them were keyed. The key leaves both out: a
+PNG is read without its BioNodulo chunks (`embedded_workflow_span` in
+`bionodulo/provenance/workflow_embed.py`), and in a folder
+`<name>.bionodulo.json` is passed over when `<name>` stands beside it. So the
+next run takes a step that read a picture or a result folder from the cache.
+The head of every listed `.png` is read for this, also past the sampling
+budget: about 5 s for 20,000 pictures.
+
 A folder given under a parameter whose name says the node writes there
 (`tmp_dir`, `out_dir`, `working_dir`, `intermediate_results_dir`,
 `download_dir`, `cache_dir`, ...) is keyed by its path only: its content
@@ -653,6 +662,16 @@ operator's relay at another service of that machine. The guard's refusal names t
 kind of address it refused, and `BIONODULO_ALLOW_PRIVATE_EGRESS` only for the
 kinds the setting allows.
 
+A path is an address too: on Windows a mere look at `\\host\share\x` makes the
+system sign in to that host with the person's account. A path that comes out of
+a workflow, a request, a web page or the assistant's model is therefore judged
+by its text before the disk is asked (`resolve_inside` in
+`bionodulo/core/paths.py`): one on a share the workspace does not lie on is
+refused. A drive letter is looked up, because it stands for a disk or share the
+person connected, and then has to lead into the workspace. Opening and
+validating a workflow looks at no such place; the first moment a share a
+workflow names is read is Run (or Dry run), which the person starts.
+
 Known limits: the guard resolves a name before the request and the request
 resolves it again, so a name server that answers differently the second time
 is not caught (as for the HTTP Request node). A record is not signed: a writer
@@ -684,6 +703,15 @@ stderr (its log files and their log events). A tool that prints a secret
 prints it; the engine does not rewrite tool output. A password typed into a
 node parameter is part of the workflow document, which a run keeps whole to
 reopen and retry it; the credential store (`credential://`) keeps it out.
+
+The copies a run writes into its pictures, beside its other results and into
+its RO-Crate hide what a person typed under a secret's name
+(`workflow_for_result` in `bionodulo/workflow/workflow_file.py`), and nothing
+else, because a run refuses a `***` where a credential belongs: an empty value
+stays empty, and a value stays when its input is known to hold no credential
+(`ORDINARY_VALUES_UNDER_SECRET_NAMES`: the `key` of JSON Operations is a field)
+or when it is the default the node class declares. Of an input nothing is known
+about, as in a node a person added, the value is hidden.
 
 The mask recognises a secret for certain: token shapes, an `Authorization`
 or `Proxy-Authorization` header with any scheme or none (the scheme stays,
@@ -730,6 +758,19 @@ paths, the shell's `pwd: /path` and `PWD=/path`, a file such as
 readable. Masking takes time linear in the length of the text. Output
 summaries use the broader `redact_secret_text`, which also masks every URL
 query and long random-looking runs.
+
+The lines of a log are masked as the one text they are, not one by one
+(`redact_log_lines`): a password on the line below its name, a YAML block and
+the body of a private key say nothing about themselves. The lines of one step
+and stream belong together, and as many come back as went in; a line that holds
+a mask may stand a line or two earlier than it was. A key that ends in lines
+whose beginning was cut off is hidden up to its end. This holds for what the
+assistant's model reads of a log and for what an MCP host reads of a run
+(`mask_run`, below); the person sees the lines as the tool printed them. Three
+limits: a value whose name stands on the page before is shown; so is a page
+that lies wholly inside a private key; and the log text of a cloud run names no
+steps, so a line of a step that ran at the same time may stand between a name
+and its value.
 
 The plan of a dry run is masked too: its parameters and inputs by name and by
 text (`redact_value_tree`), its command with `redact_shell_text`, which keeps
@@ -1379,6 +1420,16 @@ a line with a mask, so a call that also deletes the node it was read from is
 refused: two calls work here too. A host checks the copy it reads: `validate_workflow`,
 `desktop_validate_workflow` and a dry run of `desktop_submit_run` send the word
 `masked` for each `***`, so the check above does not refuse it.
+
+What an MCP host reads of a run is masked too, by name (a run parameter
+`db_password`) and by text, the lines of a log together: `mask_run` in the MCP
+package for `desktop_get_run`, `desktop_get_run_logs`, `get_run_status` and
+`get_run_events`, `runView` (`apps/web/lib/mcp/run-view.ts`) on the website for
+`get_run_status`, `get_run_events` and the run of `open_bionodulo`.
+`get_run_outputs` keeps its download links whole, since a masked link does not
+open. The resource `bionodulo://runs` lists runs without their logs and inputs.
+`desktop_submit_run` refuses a run parameter that holds only `***`, except in a
+dry run: the engine does not judge run parameters.
 
 ## Collaboration transports
 

@@ -47,6 +47,7 @@ from bionodulo.core.config import (
     env_flag,
 )
 from bionodulo.core.events import EventHub
+from bionodulo.core.paths import resolve_inside
 from bionodulo.core.workspace import resolve_workspace_root
 from bionodulo.execution.headless import build_executor
 from bionodulo.execution.queue import RunQueue
@@ -65,6 +66,15 @@ class ImmutableStaticFiles(StaticFiles):
     Vite fingerprints every file it writes to web/dist/assets; a new build
     produces new names, which index.html (always revalidated) points to.
     """
+
+    def lookup_path(self, path: str) -> tuple[str, os.stat_result | None]:
+        # Any web page can ask for a file here, and the lookup below asks the
+        # disk before it compares: a path to another server never gets there.
+        try:
+            resolve_inside(path, Path(str(self.directory)))
+        except (OSError, ValueError):
+            return "", None
+        return super().lookup_path(path)
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
@@ -370,16 +380,18 @@ def create_app() -> FastAPI:
                 )
             if "/" not in path and path.lower() != "index.html":
                 # Files Vite copies to the top of web/dist, such as
-                # favicon.svg. The parent check also refuses a name like
-                # "..\\server.py", which Windows reads as a path. The shell is
-                # left to the no-cache answer below in any letter case, which
-                # a case-insensitive file system would otherwise serve here. A
+                # favicon.svg. Windows reads a name like "..\\server.py" or
+                # "\\\\host\\share\\x" as a path: resolve_inside refuses both, the
+                # second before the disk is asked; the parent check refuses
+                # what lies deeper in the build. The shell is left to the
+                # no-cache answer below in any letter case, which a
+                # case-insensitive file system would otherwise serve here. A
                 # name the file system cannot even look up (longer than it
                 # allows) is no file, so it gets the shell as well.
-                candidate = web_dist / path
                 try:
-                    is_top_level_file = candidate.is_file() and candidate.resolve().parent == dist_root
-                except OSError:
+                    candidate = resolve_inside(path, web_dist)
+                    is_top_level_file = candidate.is_file() and candidate.parent == dist_root
+                except (OSError, ValueError):
                     is_top_level_file = False
                 if is_top_level_file:
                     return FileResponse(candidate)

@@ -16,7 +16,7 @@ from bionodulo.api import routes
 from bionodulo.api.routes import registry as registry_routes
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.nodes.registry_catalog import generate_catalog
+from bionodulo.nodes.generation.biotools_build import generate_catalog
 
 
 def _reference_contract(accession: str) -> SimpleNamespace:

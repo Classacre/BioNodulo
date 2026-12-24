@@ -40,6 +40,7 @@ from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from bionodulo.contract.preflight import CLOUD_FILE_TYPES, CLOUD_FOLDER_TYPES
+from bionodulo.core.paths import resolve_inside
 from bionodulo.workflow.graph import WorkflowGraph, reachable
 from bionodulo.workflow.ui_nodes import node_flag, port_types
 from bionodulo.workflow.validation import (
@@ -613,9 +614,13 @@ def _is_json(text: str) -> bool:
 def _is_template_data(text: str) -> bool:
     """Whether the worker image has the file: it copies templates/data whole, as this backend has it."""
     relative = text.removeprefix("./")
-    if not relative.startswith(_TEMPLATE_DATA) or ".." in relative.split("/"):
+    if not relative.startswith(_TEMPLATE_DATA) or ".." in relative.replace("\\", "/").split("/"):
         return False
-    return not _TEMPLATE_DATA_DIR.is_dir() or (_TEMPLATE_DATA_DIR / relative.removeprefix(_TEMPLATE_DATA)).exists()
+    try:
+        place = resolve_inside(relative.removeprefix(_TEMPLATE_DATA), _TEMPLATE_DATA_DIR)
+    except (OSError, ValueError):
+        return False
+    return not _TEMPLATE_DATA_DIR.is_dir() or place.exists()
 
 
 def _is_example_data(text: str) -> bool:
