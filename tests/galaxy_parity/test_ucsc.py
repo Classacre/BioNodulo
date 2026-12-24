@@ -1832,7 +1832,6 @@ def test_gtftobed12_renders_default_and_advanced_commands_and_outputs(tmp_path: 
             "advanced_options_selector": "advanced",
             "sourcePrefixes": ["hav", "ens gene"],
             "ignoreGroupsWithoutExons": True,
-            "simple": True,
             "allErrors": True,
             "impliedStopAfterCds": True,
             "includeVersion": True,
@@ -1840,7 +1839,7 @@ def test_gtftobed12_renders_default_and_advanced_commands_and_outputs(tmp_path: 
             "output": "/work/gtftobed12",
         }
     ) == (
-        "gtfToGenePred -ignoreGroupsWithoutExons -simple -allErrors -impliedStopAfterCds "
+        "gtfToGenePred -ignoreGroupsWithoutExons -allErrors -impliedStopAfterCds "
         "-includeVersion -infoOut=/work/gtftobed12/transcript_info.tsv -sourcePrefix=hav "
         "'-sourcePrefix=ens gene' 'annotation file.gtf' /work/gtftobed12/temp.genePred && "
         "genePredToBed /work/gtftobed12/temp.genePred /work/gtftobed12/converted.bed"

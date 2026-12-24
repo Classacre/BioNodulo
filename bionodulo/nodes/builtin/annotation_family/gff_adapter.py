@@ -40,12 +40,12 @@ class GtfToBed12Node(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{UCSC_GENOME_BROWSER_CITATION_DOI}"]
     CITATION_TEXT = UCSC_GENOME_BROWSER_CITATION_TEXT
     VERSION = "357"
+    CACHE_VERSION = "357-nosimple"
     SHELL = True
 
     ADVANCED_OPTIONS = ["default", "advanced"]
     FLAG_INPUTS = (
         ("ignoreGroupsWithoutExons", "-ignoreGroupsWithoutExons"),
-        ("simple", "-simple"),
         ("allErrors", "-allErrors"),
         ("impliedStopAfterCds", "-impliedStopAfterCds"),
         ("includeVersion", "-includeVersion"),
@@ -107,6 +107,12 @@ class GtfToBed12Node(CommandNode):
             return "sourcePrefixes can only be used when advanced_options_selector is advanced"
         if any(not prefix.strip() for prefix in prefixes):
             return "sourcePrefixes cannot contain blank values"
+        if inputs.get("simple"):
+            return "simple must be off: with it gtfToGenePred only checks the columns and writes no genes"
+        if selector != "advanced":
+            for name in [*(flag_name for flag_name, _flag in cls.FLAG_INPUTS), "infoOut"]:
+                if inputs.get(name):
+                    return f"{name} needs advanced_options_selector set to advanced; set that or turn {name} off"
         return True
 
     @classmethod
@@ -121,7 +127,7 @@ class GtfToBed12Node(CommandNode):
                     {
                         "default": "default",
                         "options": cls.ADVANCED_OPTIONS,
-                        "description": "Use default conversion settings or expose gtfToGenePred advanced options",
+                        "description": "Set to advanced to use sourcePrefixes, infoOut and the gtfToGenePred switches",
                     },
                 ),
                 "sourcePrefixes": (
@@ -138,11 +144,18 @@ class GtfToBed12Node(CommandNode):
                 ),
                 "simple": (
                     "BOOLEAN",
-                    {"default": False, "description": "Check only column validity instead of the full GTF hierarchy"},
+                    {
+                        "default": False,
+                        "description": "Leave off: gtfToGenePred then only checks the columns and writes no genes, "
+                        "so the node refuses it",
+                    },
                 ),
                 "allErrors": (
                     "BOOLEAN",
-                    {"default": False, "description": "Skip groups with errors rather than aborting at the first error"},
+                    {
+                        "default": False,
+                        "description": "Report all faulty groups before failing, instead of stopping at the first one",
+                    },
                 ),
                 "impliedStopAfterCds": (
                     "BOOLEAN",
