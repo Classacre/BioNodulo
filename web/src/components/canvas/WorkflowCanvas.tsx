@@ -131,7 +131,7 @@ const WorkflowCanvasInner = forwardRef<WorkflowCanvasRef, WorkflowCanvasProps>(f
   // (see .is-space-panning), so a drag that starts on a node pans as well.
   const spaceHeld = useKeyPress('Space', { preventDefault: false }) && !locked;
 
-  const view = useSubgraphView({ nodes, edges, workflowId, onNodesChange, onEdgesChange, onPushHistory });
+  const view = useSubgraphView({ nodes, edges, workflowId, objectInfo, onNodesChange, onEdgesChange, onPushHistory });
   const { refs, jumpToNavDepth } = view;
   const { selectedIds, selectedIdsRef, selectedLinkIdsRef, onSelectionChange } = useCanvasSelection();
   const cursor = useCursorBroadcast();

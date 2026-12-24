@@ -1945,6 +1945,8 @@ const es = {
     subgraphEnter: 'Entrar en el subgrafo',
     subgraphUnpack: 'Desempaquetar subgrafo',
     subgraphUnpacked: 'Subgrafo desempaquetado',
+    subgraphUnpackedPortWins_one: 'Se ha dejado fuera {{count}} conexión de dentro: la entrada del subgrafo alimentaba la misma entrada del paso, y ese era el valor que usaba una ejecución.',
+    subgraphUnpackedPortWins_other: 'Se han dejado fuera {{count}} conexiones de dentro: una entrada del subgrafo alimentaba la misma entrada del paso, y ese era el valor que usaba una ejecución.',
     subgraphConvertSelection: 'Convertir en subgrafo',
     subgraphInputsTitle: 'Entradas del subgrafo',
     subgraphOutputsTitle: 'Salidas del subgrafo',
@@ -1972,6 +1974,7 @@ const es = {
         sameDirection: 'Conecta una salida con una entrada.',
         self: 'Un nodo no puede alimentarse a sí mismo.',
         boundary: 'Conecta una entrada del subgrafo con un nodo dentro del subgrafo, no directamente con una salida del subgrafo.',
+        subgraphPort: '{{target}} ya recibe esta entrada de la entrada del subgrafo «{{port}}», que es la que usa una ejecución. Quita esa entrada del subgrafo, o lleva la conexión a otra entrada.',
       },
     },
     linksHidden: {

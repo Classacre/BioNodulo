@@ -215,12 +215,20 @@ export function convertSelectionToSubgraph(
  * first, in the order of the ports, then those of the links inside. The places
  * (`order`) of these links were given in two different lists, so they go, and
  * inLinkOrder numbers the links as they stand here.
+ *
+ * A stored subgraph can hold both a port and a link inside into the same input
+ * that takes ONE value. The run used the port's value, so the inner link is
+ * left out and counted in `droppedLinks`: unpacking then runs on the same
+ * value as the subgraph did. `gathers` says whether an inner input takes
+ * several values; without it every inner link is kept, which is what the
+ * editor did before, so a caller that cannot tell loses nothing.
  */
 export function unpackSubgraph(
   nodes: WorkflowNode[],
   edges: WorkflowEdge[],
   subgraphId: string,
-): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } | null {
+  gathers: (nodeId: string, input: string) => boolean = () => true,
+): { nodes: WorkflowNode[]; edges: WorkflowEdge[]; droppedLinks: number } | null {
   const host = nodes.find(n => n.id === subgraphId);
   if (!host || host.type !== 'subgraph') return null;
   const inner = host.params?.workflow as { nodes?: WorkflowNode[]; edges?: WorkflowEdge[] } | undefined;
@@ -268,8 +276,16 @@ export function unpackSubgraph(
       fedByPort.add(slotKey(innerNodeId, innerSlot));
     }
   }
-  nextEdges.push(...innerEdges.map(e => (fedByPort.has(slotKey(e.to.node, e.to.input)) ? withoutPlace(e) : { ...e })));
+  let droppedLinks = 0;
+  for (const edge of innerEdges) {
+    const alsoFed = fedByPort.has(slotKey(edge.to.node, edge.to.input));
+    if (alsoFed && !gathers(edge.to.node, edge.to.input)) {
+      droppedLinks += 1;
+      continue;
+    }
+    nextEdges.push(alsoFed ? withoutPlace(edge) : { ...edge });
+  }
 
   const nextNodes = nodes.filter(n => n.id !== subgraphId).concat(innerNodes.map(n => ({ ...n })));
-  return { nodes: nextNodes, edges: nextEdges };
+  return { nodes: nextNodes, edges: nextEdges, droppedLinks };
 }
