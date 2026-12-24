@@ -16,6 +16,7 @@ whether it stays.
 | --- | --- | --- | --- |
 | `gen_node_index.py` | Writes `node_index.json`, `node_metadata.json` and `node_deferred_imports.json`; `--check` detects drift | gate | `make catalog`, CI, desktop release, tests |
 | `compile_catalog.py` | Writes the catalog lock whose `catalog_digest` the release gives the worker image and the website; `--check` detects drift. Run it after `gen_node_index.py` | gate | `make catalog`, CI, tests |
+| `check_node_environments.py` | Asks the solver about each node's packages and installs nothing. Needs the channels. `--write-names` refreshes `tests/fixtures/conda_packages.json` | gate | `.github/workflows/audit.yml` (weekly) |
 | `audit_template_environment_locks.py` | Every bundled template resolves to a committed environment lock | gate | `make`, CI, tests |
 | `mypy_ratchet.py` | The mypy error count may not grow | gate | `make typecheck`, CI |
 | `node_linter.py` | Structural rules every builtin node keeps. `--bypass` reports tools whose bypass looks as if it passes the wrong data on (a report, not a gate) | gate | tests |

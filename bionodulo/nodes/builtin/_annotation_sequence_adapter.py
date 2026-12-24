@@ -3308,7 +3308,7 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
 
     LEGACY_NODE_ID = "amrfinderplus"
     DISPLAY_NAME = "AMRFinderPlus"
-    REQUIRED_CONDA_PACKAGES = ["ncbi-amrfinderplus"]
+    REQUIRED_CONDA_PACKAGES = ["ncbi-amrfinderplus", "python"]
     CATEGORY = "annotation"
     DESCRIPTION = "Find acquired antimicrobial resistance genes, point mutations, stress response, biocide, and virulence genes in nucleotide and/or protein sequences."
     SEARCH_ALIASES = [

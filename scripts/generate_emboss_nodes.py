@@ -79,6 +79,17 @@ PENDING_SPLIT_BLOCK_REVIEW = {
     "aligncopy", "aligncopypair", "nohtml", "nospace", "notab",
     "seqxref", "seqxrefget", "sizeseq", "skipredundant", "trimspace",
 }
+# Programs that start another program, which the emboss package does not bring.
+EXTRA_CONDA_PACKAGES = {"emma": ["clustalw"], "eprimer3": ["primer3"]}
+# The class lines of nodes whose other program no conda channel has.
+DEPRECATION_LINES = {
+    "eprimer32": '''
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = (
+        "eprimer32 starts the program primer32_core, which is primer3 2.2.3 under another name. No conda "
+        "channel has that version, and the emboss package does not bring it. Use EMBOSS eprimer3 instead."
+    )''',
+}
 
 
 def strip_quotes(value: str) -> str:
@@ -419,6 +430,9 @@ def generate(program_name: str, program: dict, existing: set[str],
     required_block = "\n".join(req_lines)
     optional_block = "\n".join(opt_lines)
 
+    package_list = json.dumps(["emboss", *EXTRA_CONDA_PACKAGES.get(program_name, [])])
+    deprecation_lines = DEPRECATION_LINES.get(program_name, "")
+
     body = f'''"""EMBOSS {program_name}: {doc[:90]}.
 
 Generated from the suite's own ACD definition for {program_name} in the pinned
@@ -447,7 +461,7 @@ class {class_name}(EmbossBase):
     RETURN_NAMES = {return_names}
     OUTPUT_FILENAMES = {output_filenames}
 {stdout_line}    REQUIRED_EXECUTABLES = [{program_name!r}]
-    REQUIRED_CONDA_PACKAGES = ["emboss"]
+    REQUIRED_CONDA_PACKAGES = {package_list}{deprecation_lines}
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{program_name}.html"
     PATH_INPUTS = {all_paths}

@@ -17,10 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.environments.constants import (
+    ENVIRONMENT_PACKAGE_VERSIONS,
     EXECUTABLE_TO_CONDA_PACKAGE,
     PACKAGE_BUILD_CONSTRAINTS,
+    PACKAGE_CHANNELS,
     PACKAGE_MIN_VERSIONS,
     R_PACKAGE_TO_CONDA_PACKAGE,
+    conda_package_for_program,
     normalize_conda_package,
 )
 from bionodulo.environments.platform_support import ENVIRONMENT_PLATFORMS
@@ -30,6 +33,7 @@ from bionodulo.workflow.validation import MAX_SUBGRAPH_DEPTH, SUBGRAPH_NODE_TYPE
 logger = logging.getLogger(__name__)
 
 _PIXI_ENVIRONMENT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_TOML_BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 # Every rendered manifest pins this today; named explicitly so the lock cache is
 # keyed by it instead of assuming it.
@@ -90,27 +94,31 @@ def _norm_pkg(name: str) -> str:
     return name.strip().lower()
 
 
-def _version_spec(pkg: str) -> str:
-    """Return the version constraint for a package."""
-    return PACKAGE_MIN_VERSIONS.get(pkg, "*")
+def _version_spec(pkg: str, environment: str) -> str:
+    """Return the version constraint for a package in one environment of a plan."""
+    own_versions = ENVIRONMENT_PACKAGE_VERSIONS.get(environment, {})
+    return own_versions.get(pkg) or PACKAGE_MIN_VERSIONS.get(pkg, "*")
 
 
-def _constraint_identity(pkg: str) -> str | dict[str, str]:
+def _constraint_identity(pkg: str, environment: str) -> str | dict[str, str]:
     """Return the complete package constraint used for environment identity."""
-    version = _version_spec(pkg)
-    build = PACKAGE_BUILD_CONSTRAINTS.get(pkg)
-    if build is None:
-        return version
-    return {"version": version, "build": build}
+    constraint = {"version": _version_spec(pkg, environment)}
+    if pkg in PACKAGE_BUILD_CONSTRAINTS:
+        constraint["build"] = PACKAGE_BUILD_CONSTRAINTS[pkg]
+    if pkg in PACKAGE_CHANNELS:
+        constraint["channel"] = PACKAGE_CHANNELS[pkg]
+    return constraint if len(constraint) > 1 else constraint["version"]
 
 
-def _dependency_line(pkg: str) -> str:
-    """Render one canonical Pixi dependency, including an exact build if set."""
-    version = _version_spec(pkg)
-    build = PACKAGE_BUILD_CONSTRAINTS.get(pkg)
-    if build is None:
-        return f'{pkg} = "{version}"'
-    return f'{pkg} = {{ version = "{version}", build = "{build}" }}'
+def _dependency_line(pkg: str, environment: str) -> str:
+    """Render one canonical Pixi dependency, with its exact build or its channel if set."""
+    constraint = _constraint_identity(pkg, environment)
+    # Without quotes TOML reads r-data.table as the key "table" inside "r-data".
+    key = pkg if _TOML_BARE_KEY_RE.fullmatch(pkg) else f'"{pkg}"'
+    if isinstance(constraint, str):
+        return f'{key} = "{constraint}"'
+    fields = ", ".join(f'{name} = "{value}"' for name, value in constraint.items())
+    return f"{key} = {{ {fields} }}"
 
 
 def _package_set_id(packages: tuple[str, ...]) -> str:
@@ -121,7 +129,7 @@ def _package_set_id(packages: tuple[str, ...]) -> str:
     """
     normalized = sorted({_norm_pkg(package) for package in packages})
     canonical = json.dumps(
-        {package: _constraint_identity(package) for package in normalized},
+        {package: _constraint_identity(package, "default") for package in normalized},
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -142,12 +150,12 @@ def get_environment_plan_id(plan: WorkflowEnvironmentPlan) -> str:
     canonical = json.dumps(
         {
             "default": {
-                package: _constraint_identity(package)
+                package: _constraint_identity(package, "default")
                 for package in plan.default_packages
             },
             "named": {
                 name: {
-                    package: _constraint_identity(package)
+                    package: _constraint_identity(package, name)
                     for package in packages
                 }
                 for name, packages in plan.named_environments
@@ -196,7 +204,12 @@ def _nodes_from_level(workflow: dict[str, Any], depth: int) -> Iterator[Any]:
 
 
 def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any | None]:
-    """The conda packages *node* needs, and its node class when the registry knows its type."""
+    """The conda packages *node* needs, and its node class when the registry knows its type.
+
+    A program the table in ``constants`` lists brings its package. One it does
+    not list comes with a package the node names; only a node that names none
+    is taken to need the package its program is called after.
+    """
     node_type = _node_type(node)
     if not node_type:
         return set(), None
@@ -210,7 +223,7 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
         node_info = node.get("node_info", {}) if isinstance(node, dict) else {}
         executables = node_info.get("required_executables", [])
         r_packages = node_info.get("required_r_packages", [])
-        conda_packages: list[str] = []
+        conda_packages = node_info.get("required_conda_packages", [])
     else:
         executables = getattr(node_class, "REQUIRED_EXECUTABLES", [])
         r_packages = getattr(node_class, "REQUIRED_R_PACKAGES", [])
@@ -219,12 +232,16 @@ def node_packages(node: Any, registry: Any | None = None) -> tuple[set[str], Any
     for conda_package in conda_packages:
         if conda_package:
             packages.add(normalize_conda_package(conda_package))
-    for executable in executables:
-        package = EXECUTABLE_TO_CONDA_PACKAGE.get(executable, executable)
-        if package:
-            packages.add(package)
     for r_package in r_packages:
         package = R_PACKAGE_TO_CONDA_PACKAGE.get(r_package)
+        if package:
+            packages.add(package)
+    names_packages = bool(packages)
+    for executable in executables:
+        if names_packages:
+            package = EXECUTABLE_TO_CONDA_PACKAGE.get(executable, "")
+        else:
+            package = conda_package_for_program(executable)
         if package:
             packages.add(package)
     if any(package.startswith("r-") or package.startswith("bioconductor-") for package in packages):
@@ -256,9 +273,10 @@ def node_environment_identity(node: Any, registry: Any | None = None) -> dict[st
     packages, node_class = node_packages(node, registry)
     if not packages:
         return None
+    name = _named_pixi_environment(node_class) or "default"
     return {
-        "name": _named_pixi_environment(node_class) or "default",
-        "packages": {package: _constraint_identity(package) for package in sorted(packages)},
+        "name": name,
+        "packages": {package: _constraint_identity(package, name) for package in sorted(packages)},
     }
 
 
@@ -332,16 +350,16 @@ def _manifest_text_for_plan(plan: WorkflowEnvironmentPlan) -> str:
         "[dependencies]",
     ]
     if not plan.named_environments:
-        toml_lines.extend(_dependency_line(package) for package in sorted(plan.default_packages))
+        toml_lines.extend(_dependency_line(package, "default") for package in sorted(plan.default_packages))
         toml_lines.append("")
         return "\n".join(toml_lines)
 
     for package in plan.default_packages:
-        toml_lines.append(_dependency_line(package))
+        toml_lines.append(_dependency_line(package, "default"))
     for name, packages in plan.named_environments:
         toml_lines.extend(("", f"[feature.{name}.dependencies]"))
         for package in packages:
-            toml_lines.append(_dependency_line(package))
+            toml_lines.append(_dependency_line(package, name))
     toml_lines.extend(("", "[environments]"))
     for name, _packages in plan.named_environments:
         toml_lines.append(

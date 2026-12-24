@@ -515,6 +515,7 @@ const en = {
     hiddenNotUploaded_one: '{{count}} hidden item is not uploaded: {{names}}',
     hiddenNotUploaded_other: '{{count}} hidden items are not uploaded: {{names}}',
     noDownloadLink: 'A download link is unavailable for this file.',
+    savedAs: 'Saved in {{path}}',
   },
   panels: {
     nodes: 'Nodes',

@@ -17,10 +17,8 @@ import { cloudConfigAtom } from '../../state/appAtoms';
 import { apiGet } from '../../api/client';
 import { logError } from '../../state/logging';
 import { openExternal } from '../../utils/links';
-import {
-  genState, genVerifier, challengeFor, redirectUri, exchangeCode, applyTokens,
-  OAUTH_SCOPES, type OAuthConfig,
-} from './desktopOAuth';
+import { applyTokens, type OAuthConfig } from './desktopOAuth';
+import { genState, genVerifier, challengeFor, redirectUri, exchangeCode, OAUTH_SCOPES } from './desktopSignInCode';
 
 const POLL_MS = 1500;
 const TIMEOUT_MS = 5 * 60_000;

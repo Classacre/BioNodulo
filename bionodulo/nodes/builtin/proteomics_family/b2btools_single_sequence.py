@@ -14,6 +14,7 @@ class B2BToolsSingleSequenceNode(CommandNode):
     NODE_ID = "b2btools_single_sequence"
     DISPLAY_NAME = "b2bTools: Biophysical predictors for single sequences"
     REQUIRED_CONDA_PACKAGES = ["b2btools"]
+    ENVIRONMENT = {"type": "pixi", "name": "b2btools"}
     CATEGORY = "proteomics"
     DESCRIPTION = "Predict protein biophysical properties from amino-acid FASTA sequences."
     SEARCH_ALIASES = [

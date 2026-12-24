@@ -497,8 +497,8 @@ def test_melt_mobile_elements_is_registered_for_frontend_discovery(builtin_regis
     assert node_info["description"].startswith("Call mobile element insertions")
     assert node_info["output"] == ["DIRECTORY"]
     assert node_info["output_name"] == ["melt_output"]
-    assert node_info["required_executables"] == ["java"]
-    assert node_info["required_conda_packages"] == []
+    assert node_info["required_executables"] == ["java", "bowtie2"]
+    assert node_info["required_conda_packages"] == ["bowtie2"]
     assert "mobile element" in node_info["search_aliases"]
     assert "mei" in node_info["search_aliases"]
 
@@ -601,7 +601,7 @@ def test_melt_mobile_elements_rejects_empty_paths_prefix_and_invalid_threads() -
 def test_melt_mobile_elements_environment_metadata_uses_java_without_fake_melt_package(builtin_registry: NodeRegistry) -> None:
     assert EXECUTABLE_TO_CONDA_PACKAGE["java"] == "openjdk"
     assert PACKAGE_MIN_VERSIONS["openjdk"] == ">=17"
-    assert list(workflow_to_environment_plan({"nodes": [{"id": "melt", "type": "melt_mobile_elements"}]}, builtin_registry).all_packages) == ["openjdk"]
+    assert list(workflow_to_environment_plan({"nodes": [{"id": "melt", "type": "melt_mobile_elements"}]}, builtin_registry).all_packages) == ["bowtie2", "openjdk"]
 
 
 def test_survivor_merge_is_registered_for_frontend_discovery(builtin_registry: NodeRegistry) -> None:
@@ -678,7 +678,7 @@ def test_cutesv_is_registered_for_frontend_discovery(builtin_registry: NodeRegis
     assert node_info["output"] == ["VCF"]
     assert node_info["output_name"] == ["sv_vcf"]
     assert node_info["required_executables"] == ["cuteSV"]
-    assert node_info["required_conda_packages"] == ["cute-sv"]
+    assert node_info["required_conda_packages"] == ["cutesv"]
     assert "long-read sv" in node_info["search_aliases"]
     assert "pacbio sv" in node_info["search_aliases"]
 

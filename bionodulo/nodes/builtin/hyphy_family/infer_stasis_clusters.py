@@ -15,6 +15,7 @@ class HyPhyInferStasisClustersNode(ToolsIUCCommandContract):
     NODE_ID = "hyphy_infer_stasis_clusters"
     DISPLAY_NAME = "HyPhy-Infer Stasis Clusters"
     REQUIRED_CONDA_PACKAGES = ["python", "numpy", "scipy"]
+    ENVIRONMENT = {"type": "pixi", "name": "hyphy-stasis"}
     CATEGORY = "phylogeny"
     DESCRIPTION = "Identify regional footprints of extreme purifying selection from B-STILL results."
     SEARCH_ALIASES = [
