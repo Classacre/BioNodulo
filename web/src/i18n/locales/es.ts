@@ -1635,6 +1635,7 @@ const es = {
       couldNotClearQueue: 'No se pudo limpiar la cola',
       couldNotClearHistory: 'No se pudo limpiar el historial',
       couldNotDeleteRun: 'No se pudo eliminar la ejecución',
+      runAlreadyGone: 'Esa ejecución ya no estaba; se ha quitado de la lista',
       cloudNotConfigured: 'BioNodulo Cloud no está configurado.',
       cloudRunAwaitingProgress: 'Ejecución en la nube aceptada. Esperando la primera actualización de progreso del worker; el arranque puede tardar varios minutos.',
       cloudRunAwaitingProgressWait: 'Esperando la primera actualización de progreso del worker en la nube… ({{elapsed}} transcurrido)',
@@ -1758,6 +1759,8 @@ const es = {
       failed: 'No se pudieron leer las ejecuciones anteriores. Inténtalo de nuevo.',
       filterNote: 'El filtro y la búsqueda solo abarcan las ejecuciones mostradas hasta ahora.',
       gone: 'Esta ejecución ya no está guardada.',
+      goneCloud: 'Esta ejecución se inició en la nube. Ábrela en el sitio web, en Ejecuciones.',
+      goneUnknown: 'Esta ejecución no está en la lista de este equipo. Si se inició en la nube, ábrela en el sitio web, en Ejecuciones.',
     },
   },
   runDetail: {
@@ -1806,6 +1809,7 @@ const es = {
     showInFolder: 'Mostrar la carpeta de salida en el explorador de archivos',
     showInFolderFailed: 'No se pudo mostrar la carpeta',
     loadFailed: 'No se pudieron cargar los detalles de esta ejecución.',
+    runIsGone: 'Esa ejecución ya no está guardada; se ha quitado de la lista',
   },
   outputDiff: {
     title: 'Comparar ejecuciones',

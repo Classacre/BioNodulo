@@ -687,6 +687,7 @@ const en = {
       couldNotClearQueue: 'Could not clear queue',
       couldNotClearHistory: 'Could not clear history',
       couldNotDeleteRun: 'Could not delete run',
+      runAlreadyGone: 'That run was already gone; it has been taken off the list',
       cloudNotConfigured: 'BioNodulo Cloud is not configured.',
       cloudRunFailed: 'Cloud run failed',
       cloudRunSubmitted: 'Run submitted to the cloud — streaming progress below.',
@@ -705,6 +706,7 @@ const en = {
   runDetail: {
     copied: 'Copied to the clipboard',
     copyFailed: 'Could not copy to the clipboard',
+    runIsGone: 'That run is no longer stored; it has been taken off the list',
     state: {
       pending: 'Waiting',
       running: 'Running',

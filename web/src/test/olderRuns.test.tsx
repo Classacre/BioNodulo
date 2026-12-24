@@ -32,6 +32,7 @@ let stored: StoredRun[] = [];
 /** Answers wait here while a test holds them. */
 let held: Array<() => void> | null = null;
 let pageError: Error | null = null;
+let recordError: Error | null = null;
 
 /** Run `index` of the store: created and finished `index` minutes after the first one. */
 function storedRun(index: number, patch: Partial<StoredRun> = {}): StoredRun {
@@ -57,6 +58,7 @@ function answerPage(query: URLSearchParams) {
 }
 
 function answerRecord(runId: string) {
+  if (recordError) throw recordError;
   const run = stored.find(candidate => candidate.run_id === runId);
   if (!run) throw new ApiError('not found', 404, 'Not Found', null);
   return {
@@ -97,6 +99,7 @@ const card = (runId: string) => row(runId).closest<HTMLElement>('.run-row')!;
 const settle = () => act(async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); });
 const release = async () => { const answers = held ?? []; held = null; answers.forEach(answer => answer()); await settle(); };
 const press = async () => { expect(showButton()).toHaveTextContent('Show older runs'); fireEvent.click(showButton()!); await settle(); };
+const said = () => getNotificationsSnapshot().map(item => String(item.title));
 
 function changeLists(update: (previous: RunRecord[]) => RunRecord[]) {
   setRuns(update);
@@ -129,6 +132,7 @@ beforeEach(async () => {
   await setLanguage('en');
   held = null;
   pageError = null;
+  recordError = null;
   mocks.apiGet.mockReset().mockImplementation(async (path: string) => {
     const url = new URL(path, 'http://engine');
     const reply = () => {
@@ -144,7 +148,12 @@ beforeEach(async () => {
     if (held) await new Promise<void>(resolve => held!.push(resolve));
     return answer;
   });
-  mocks.apiDelete.mockReset().mockImplementation(async (path: string) => { stored = stored.filter(run => run.run_id !== path.split('/').pop()); });
+  mocks.apiDelete.mockReset().mockImplementation(async (path: string) => {
+    const runId = path.split('/').pop();
+    // As the engine answers (DELETE /api/history/{run_id}): a run it does not have is 404.
+    if (!stored.some(run => run.run_id === runId)) throw new ApiError('not found', 404, 'Not Found', null);
+    stored = stored.filter(run => run.run_id !== runId);
+  });
   mocks.apiPost.mockReset().mockImplementation(async (path: string) => {
     if (path === '/api/history/clear') stored = [];
     return { run_id: 'again' };
@@ -255,6 +264,18 @@ describe('paging older runs', () => {
     expect(listedIds()).toEqual([]);
     expect(showButton()).toBeNull();
     expect(message()).toBeNull();
+  });
+
+  it('does not take the only listed run, deleted while a page was on its way, for a cleared history', async () => {
+    setRuns(inMemory(1));
+    await openPanel();
+    held = [];
+    fireEvent.click(showButton()!);
+    await deleteHere(id(249));
+    await release();
+
+    expect(listedIds()).not.toEqual([]);
+    expect(message()).toHaveTextContent('older runs added.');
   });
 
   it('leaves the list as it was when a page fails, says so, and tries again with the same button', async () => {
@@ -448,5 +469,65 @@ describe('Show in Runs for a run that is not listed', () => {
     await settle();
     expect(recordRequests(id(200))).toHaveLength(asked);
     expect(getNotificationsSnapshot()).toHaveLength(0);
+  });
+
+  it('takes a run another window deleted off the list when its record is read', async () => {
+    await openPanel();
+    await press();
+    const gone = id(100);
+    stored = stored.filter(entry => entry.run_id !== gone);
+
+    await act(async () => { fireEvent.click(row(gone)); });
+    await settle();
+
+    expect(said()).toEqual(['That run is no longer stored; it has been taken off the list']);
+    expect(listedIds()).not.toContain(gone);
+  });
+
+  it('takes a run another window deleted off the list when the delete is refused', async () => {
+    await openPanel();
+    await press();
+    const gone = id(100);
+    stored = stored.filter(entry => entry.run_id !== gone);
+
+    await deleteHere(gone);
+
+    expect(said()).toEqual(['That run was already gone; it has been taken off the list']);
+    expect(listedIds()).not.toContain(gone);
+  });
+
+  it('does not say that a cloud run is gone, and does not ask the engine for it', async () => {
+    await openPanel();
+    act(() => showRunInPanel('cloud-run', 'cloud'));
+    await settle();
+
+    expect(said()).toEqual(['This run was started in the cloud. Open it on the website, under Runs.']);
+    expect(recordRequests('cloud-run')).toEqual([]);
+  });
+
+  it('claims nothing for a run whose kind is not known', async () => {
+    await openPanel();
+    act(() => showRunInPanel('from-an-older-chat', 'unknown'));
+    await settle();
+
+    expect(said()).toEqual([
+      'This run is not in the list on this computer. If it was started in the cloud, open it on the website, under Runs.',
+    ]);
+    expect(recordRequests('from-an-older-chat')).toHaveLength(1);
+  });
+
+  it('clears no filter later when the run could not be read', async () => {
+    await openPanel();
+    fireEvent.change(searchField(), { target: { value: 'nothing like it' } });
+    recordError = new ApiError('down', 500, 'Error', null);
+    act(() => showRunInPanel(id(100)));
+    await settle();
+    expect(searchField().value).toBe('nothing like it');
+
+    recordError = null;
+    await press();
+
+    expect(store.get(olderRunsAtom).map(entry => entry.run_id)).toContain(id(100));
+    expect(searchField().value).toBe('nothing like it');
   });
 });

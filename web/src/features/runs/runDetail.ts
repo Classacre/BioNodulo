@@ -3,15 +3,15 @@
 // run's stored result (node times and reasons, what bypassed nodes passed on,
 // the mute and bypass warnings, the workflow it ran and its output folder).
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { TFunction } from 'i18next';
 import { atom, getDefaultStore } from 'jotai';
-import { apiGet } from '../../api/client';
+import { ApiError, apiGet } from '../../api/client';
 import i18n from '../../i18n';
 import { setRunsDrawerOpen, showConsole } from '../layout/layoutActions';
 import { failureReason, firstLine } from '../runFeedback/runResults';
 import { toast } from '../../state/notifications';
-import { isActiveRun, normalizeNodeStatus } from '../../state/runs';
+import { isActiveRun, normalizeNodeStatus, removeRun } from '../../state/runs';
 import type { NodeSkipReason, NodeStatus, RunRecord } from '../../types';
 import type { NodeNaming } from '../../utils/runDisplay';
 
@@ -164,7 +164,15 @@ export function loadRunDetail(run: Pick<RunRecord, 'run_id' | 'status'>): Promis
     // A failed request is asked again next time instead of being remembered.
     request.then(
       () => { if (cache.get(key) === request) answered.add(key); },
-      () => { if (cache.get(key) === request) cache.delete(key); },
+      (err: unknown) => {
+        if (cache.get(key) === request) cache.delete(key);
+        // Deleted in another window, or taken by "Finished runs to keep": the
+        // row goes instead of staying in a list where it cannot be opened.
+        if (err instanceof ApiError && err.status === 404) {
+          removeRun(run.run_id);
+          toast.info(i18n.t('runDetail.runIsGone'));
+        }
+      },
     );
     cache.set(key, request);
     if (cache.size > MAX_CACHED) {
@@ -185,6 +193,32 @@ export function hasLoadedRunDetail(run: Pick<RunRecord, 'run_id' | 'status'>): b
 export function clearRunDetailCache(): void {
   cache.clear();
   answered.clear();
+  retries.clear();
+}
+
+// How often each run's stored result has been asked for again. The row and the
+// opened detail read the same answer, so Retry inside the detail makes the row
+// ask again instead of waiting for the run to be opened once more. Kept beside
+// the cache itself, not in an atom: every reader of a run must see the same
+// count, whichever jotai store it renders in.
+const retries = new Map<string, number>();
+const retryListeners = new Set<() => void>();
+
+function subscribeRetries(listener: () => void): () => void {
+  retryListeners.add(listener);
+  return () => { retryListeners.delete(listener); };
+}
+
+/** Forgets what the run stored and asks for it again, wherever it is shown. */
+export function retryRunDetail(runId: string): void {
+  const prefix = `${runId}\n`;
+  for (const key of [...cache.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    cache.delete(key);
+    answered.delete(key);
+  }
+  retries.set(runId, (retries.get(runId) ?? 0) + 1);
+  for (const listener of retryListeners) listener();
 }
 
 export interface RunDetailState {
@@ -196,7 +230,8 @@ export interface RunDetailState {
 /** The run's stored result, requested while `enabled`; null until it arrives or for a cloud run. */
 export function useRunDetail(run: RunRecord | null, enabled = true): RunDetailState {
   const [state, setState] = useState<{ key: string; detail: StoredRunDetail | null; failed: boolean }>({ key: '', detail: null, failed: false });
-  const [attempt, setAttempt] = useState(0);
+  const runId = run?.run_id ?? '';
+  const attempt = useSyncExternalStore(subscribeRetries, () => retries.get(runId) ?? 0);
   const key = run && enabled && hasStoredDetail(run) ? cacheKey(run) : '';
   useEffect(() => {
     if (!key || !run) return;
@@ -214,7 +249,7 @@ export function useRunDetail(run: RunRecord | null, enabled = true): RunDetailSt
   return {
     detail: key && sameRun ? state.detail : null,
     failed: Boolean(key) && state.key === key && state.failed,
-    retry: () => setAttempt(value => value + 1),
+    retry: () => { if (run) retryRunDetail(run.run_id); },
   };
 }
 
@@ -329,19 +364,24 @@ export async function copyText(value: string): Promise<void> {
 /** The run whose detail is open in the Runs panel. */
 export const openRunIdAtom = atom<string | null>(null);
 
+/** Where a run was started, where that is known; a saved chat from before this is 'unknown'. */
+export type RunWhere = 'local' | 'cloud' | 'unknown';
+
 /** A request to the Runs panel to bring one run into view, past whatever hides it. */
 export interface RevealRunRequest {
   runId: string;
   seq: number;
+  /** The local engine knows nothing of a cloud run, so it is not asked for one. */
+  where: RunWhere;
 }
 
 export const revealRunAtom = atom<RevealRunRequest | null>(null);
 
 /** Opens the Runs panel at this run's detail; every call is a new request, also for the run that is open. */
-export function showRunInPanel(runId: string): void {
+export function showRunInPanel(runId: string, where: RunWhere = 'local'): void {
   const previous = store.get(revealRunAtom);
   store.set(openRunIdAtom, runId);
-  store.set(revealRunAtom, { runId, seq: (previous?.seq ?? 0) + 1 });
+  store.set(revealRunAtom, { runId, seq: (previous?.seq ?? 0) + 1, where });
   setRunsDrawerOpen(true);
 }
 
