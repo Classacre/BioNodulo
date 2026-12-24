@@ -567,6 +567,14 @@ async def test_accession_gate_wrong_sha256_and_bad_date_report_errors(tmp_path: 
     assert payload["rows"][0]["errors"] == ["fetch_date is not a valid YYYY-MM-DD date"]
 
 
+def test_accession_gate_reads_only_the_written_date_form() -> None:
+    from bionodulo.nodes.builtin.ml_design_family.accession_gate import _parse_fetch_date
+
+    assert _parse_fetch_date("2026-01-01") == "2026-01-01"
+    assert _parse_fetch_date("20260101") is None
+    assert _parse_fetch_date("2026-W01-1") is None
+
+
 @pytest.mark.asyncio
 async def test_accession_gate_files_optional_mode_skips_existence_checks(tmp_path: Path) -> None:
     manifest = _write(

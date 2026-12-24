@@ -57,7 +57,7 @@ def test_muscle_renders_alignment_command_with_optional_flags() -> None:
         "proteins.faa",
         "-output",
         "/tmp/run/muscle/alignment.aln.fasta",
-        "-maxiters",
+        "-refineiters",
         "8",
         "-diags",
         "-stable",
@@ -161,8 +161,8 @@ def test_raxml_ng_is_registered_for_frontend_discovery(builtin_registry: NodeReg
     assert node_info["display_name"] == "RAxML-NG"
     assert node_info["category"] == "phylogeny"
     assert node_info["description"].startswith("Maximum likelihood phylogenetic tree inference")
-    assert node_info["output"] == ["NEWICK", "FILE"]
-    assert node_info["output_name"] == ["tree", "bootstrap"]
+    assert node_info["output"] == ["NEWICK", "FILE", "NEWICK"]
+    assert node_info["output_name"] == ["tree", "bootstrap", "support"]
     assert node_info["required_executables"] == ["raxml-ng"]
     assert node_info["required_conda_packages"] == ["raxml-ng"]
     assert "raxml-ng" in node_info["search_aliases"]
@@ -171,7 +171,7 @@ def test_raxml_ng_is_registered_for_frontend_discovery(builtin_registry: NodeReg
 
     inputs = node_info["input"]
     assert set(inputs["required"]) == {"alignment", "model", "threads"}
-    assert set(inputs["optional"]) == {"seed", "bootstrap_replicates", "outgroup", "tree_search"}
+    assert set(inputs["optional"]) == {"seed", "bootstrap_replicates", "outgroup", "tree_search", "tree"}
 
 
 def test_raxml_ng_renders_tree_search_with_bootstrap_command() -> None:
@@ -265,7 +265,13 @@ def test_modeltest_ng_is_registered_for_frontend_discovery(builtin_registry: Nod
 
     inputs = node_info["input"]
     assert set(inputs["required"]) == {"alignment", "datatype", "threads"}
-    assert set(inputs["optional"]) == {"template", "models", "schemes", "ascertainment_bias"}
+    assert set(inputs["optional"]) == {
+        "template",
+        "models",
+        "schemes",
+        "ascertainment_bias",
+        "ascertainment_algorithm",
+    }
 
 
 def test_modeltest_ng_renders_model_selection_command() -> None:
@@ -1086,10 +1092,52 @@ async def test_phylogenetic_tree_builder_writes_consensus_and_manifest(tmp_path:
 
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     assert manifest["consensus_method"] == "majority"
-    assert manifest["selected_tree_index"] == 0
+    assert manifest["selected_tree_index"] is None
     assert manifest["tree_count"] == 3
     assert [entry["method"] for entry in manifest["trees"]] == ["iqtree", "raxml_ng", "fasttree"]
     assert manifest["trees"][0]["support_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_phylogenetic_tree_builder_majority_counts_clades_not_identical_strings(tmp_path: Path) -> None:
+    # No two trees are identical (different branch lengths and child order), yet the clade (A,B)
+    # is in all three and (C,D) in two of three, so the majority-rule consensus holds both.
+    trees = [
+        "(((A:0.1,B:0.1):0.2,C:0.3):0.1,D:0.4);",
+        "(((B:0.2,A:0.1):0.1,D:0.3):0.1,C:0.4);",
+        "((A:0.3,B:0.2):0.2,(C:0.1,D:0.1):0.1);",
+    ]
+    paths = []
+    for number, text in enumerate(trees):
+        path = tmp_path / f"t{number}.nwk"
+        path.write_text(text + "\n", encoding="utf-8")
+        paths.append(str(path))
+
+    consensus_path, manifest_path = await builtin_node_class("phylogenetic_tree_builder")().run(
+        tree_files="\n".join(paths), consensus_method="majority", context=_context(tmp_path, "phylo_builder")
+    )
+
+    from Bio import Phylo
+
+    consensus = Phylo.read(consensus_path, "newick")
+    clades = {frozenset(leaf.name for leaf in clade.get_terminals()) for clade in consensus.get_nonterminals()}
+    assert frozenset({"A", "B"}) in clades
+    assert frozenset({"C", "D"}) not in clades
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    assert manifest["selected_tree_index"] is None
+    assert not any(entry["selected"] for entry in manifest["trees"])
+
+
+@pytest.mark.asyncio
+async def test_phylogenetic_tree_builder_majority_refuses_different_taxa(tmp_path: Path) -> None:
+    first = tmp_path / "a.nwk"
+    second = tmp_path / "b.nwk"
+    first.write_text("((A,B),C);\n", encoding="utf-8")
+    second.write_text("((A,B),D);\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="same taxa"):
+        await builtin_node_class("phylogenetic_tree_builder")().run(
+            tree_files=f"{first}\n{second}", consensus_method="majority", context=_context(tmp_path, "phylo_builder")
+        )
 
 
 @pytest.mark.asyncio

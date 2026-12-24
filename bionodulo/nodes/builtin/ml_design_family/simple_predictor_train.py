@@ -77,7 +77,7 @@ class SimplePredictorTrainNode(MLDesignNode):
                         "default": 0,
                         "min": 0,
                         "max": 100,
-                        "description": "Repeated K-fold cross-validation fold count; 0 keeps the single split",
+                        "description": "K-fold cross-validation fold count; 0 or 1 keeps the single split",
                     },
                 ),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 2147483647}),

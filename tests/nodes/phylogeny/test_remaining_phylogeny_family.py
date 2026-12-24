@@ -243,4 +243,4 @@ def test_remote_and_in_process_nodes_record_mutable_contract_boundaries() -> Non
     assert phylot.CONTRACT_ACCESSED_DATE == "2026-07-19"
     assert "no live submission" in " ".join(phylot.AUDIT_CAVEATS)
     assert builder.PACKAGE_CONSTRAINTS == ("biopython==1.87",)
-    assert "does not compute a clade consensus" in " ".join(builder.AUDIT_CAVEATS)
+    assert "majority-rule clade consensus" in " ".join(builder.AUDIT_CAVEATS)

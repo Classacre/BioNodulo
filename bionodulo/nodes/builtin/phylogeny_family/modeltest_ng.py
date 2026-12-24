@@ -20,6 +20,7 @@ class ModelTestNGNode(_ModelTestNGContract):
     DATATYPES = ("nt", "aa")
     TEMPLATES = ("", "raxml", "phyml", "mrbayes", "paup")
     SCHEMES = (0, 3, 5, 7, 11, 203)
+    ASCERTAINMENT_ALGORITHMS = ("", "lewis", "felsenstein", "stamatakis")
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -47,8 +48,15 @@ class ModelTestNGNode(_ModelTestNGContract):
         ]
         if sum(selectors) > 1:
             return "ModelTest-NG options 'models', 'schemes', and 'template' are mutually exclusive"
-        if inputs.get("ascertainment_bias"):
-            return "ascertainment_bias requires an algorithm value not exposed by this stable node"
+        algorithm = str(inputs.get("ascertainment_algorithm", "") or "")
+        validation = validate_choice(algorithm, "ascertainment_algorithm", cls.ASCERTAINMENT_ALGORITHMS)
+        if validation is not True:
+            return validation
+        if inputs.get("ascertainment_bias") and not algorithm:
+            return (
+                "ascertainment_bias requires an algorithm value: set ascertainment_algorithm to "
+                "lewis, felsenstein or stamatakis"
+            )
         return True
 
     @classmethod
@@ -72,6 +80,8 @@ class ModelTestNGNode(_ModelTestNGContract):
             command.extend(["-m", str(inputs["models"])])
         if inputs.get("schemes"):
             command.extend(["-s", str(inputs["schemes"])])
+        if inputs.get("ascertainment_bias"):
+            command.extend(["-a", str(inputs.get("ascertainment_algorithm", ""))])
         return command
 
     @classmethod

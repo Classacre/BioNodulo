@@ -1,4 +1,4 @@
-"""Deterministic Newick-selection manifest owner."""
+"""Consensus of existing Newick trees with a manifest."""
 
 from __future__ import annotations
 
@@ -22,15 +22,30 @@ def _canonical_newick(path: Path) -> str:
     return handle.getvalue().strip()
 
 
+def _majority_consensus_newick(paths: list[Path]) -> str:
+    from Bio import Phylo
+    from Bio.Phylo import Consensus
+
+    trees = [Phylo.read(str(path), "newick") for path in paths]
+    taxa = [sorted(leaf.name or "" for leaf in tree.get_terminals()) for tree in trees]
+    if any(names != taxa[0] for names in taxa[1:]):
+        raise ValueError("The trees do not all have the same taxa, so a majority-rule consensus cannot be built")
+    handle = StringIO()
+    Phylo.write(Consensus.majority_consensus(trees, 0.5), handle, "newick")
+    return handle.getvalue().strip()
+
+
 @source_pinned("phylogenetic_tree_builder")
 class PhylogeneticTreeBuilderNode(BaseNode):
-    """Select the most frequent canonical Newick string and write a manifest."""
+    """Build the majority-rule consensus of the given Newick trees, or take the first, and write a manifest."""
 
     NODE_ID = "phylogenetic_tree_builder"
     DISPLAY_NAME = "Phylo Tree Builder"
     CATEGORY = "phylogeny"
     DESCRIPTION = (
-        "Build phylogenetic trees using multiple methods with consensus from existing Newick outputs."
+        "Build phylogenetic trees using multiple methods with consensus from existing Newick outputs. "
+        "majority builds the majority-rule consensus (clades in more than half of the trees; all trees "
+        "need the same taxa); first returns the first tree."
     )
     SEARCH_ALIASES = [
         "phylo tree builder",
@@ -45,6 +60,7 @@ class PhylogeneticTreeBuilderNode(BaseNode):
     REQUIRED_CONDA_PACKAGES = ["biopython"]
     DOCUMENTATION_URL = "https://biopython.org/wiki/Phylo"
     VERSION = "1.0.0"
+    CACHE_VERSION = "1.0.0-clade-consensus"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -81,13 +97,11 @@ class PhylogeneticTreeBuilderNode(BaseNode):
 
         entries: list[dict[str, Any]] = []
         counts: dict[str, int] = {}
-        first_index: dict[str, int] = {}
         for index, path in enumerate(tree_files):
             if not path.exists():
                 raise ValueError(f"Tree file not found: {path}")
             newick = _canonical_newick(path)
             counts[newick] = counts.get(newick, 0) + 1
-            first_index.setdefault(newick, index)
             entries.append(
                 {
                     "method": methods[index] if index < len(methods) else f"tree_{index + 1}",
@@ -96,15 +110,17 @@ class PhylogeneticTreeBuilderNode(BaseNode):
                 }
             )
 
+        selected_index: int | None
         if consensus_method == "first":
             selected_newick = entries[0]["newick"]
+            selected_index = 0
         else:
-            selected_newick = min(counts, key=lambda item: (-counts[item], first_index[item], item))
-        selected_index = first_index[selected_newick]
+            selected_newick = _majority_consensus_newick(tree_files)
+            selected_index = None
 
         for entry in entries:
             entry["support_count"] = counts[entry["newick"]]
-            entry["selected"] = entry["newick"] == selected_newick
+            entry["selected"] = selected_index is not None and entry["newick"] == selected_newick
 
         out_dir = _phylogeny_node_output_dir(self, context)
         consensus_path = out_dir / "consensus_tree.nwk"
