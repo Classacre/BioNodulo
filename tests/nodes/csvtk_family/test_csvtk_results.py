@@ -2,20 +2,32 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 
-def _round(builtin_registry: Any, tmp_path: Path, before: str, after: str, **inputs: Any) -> None:
-    """Ask the node about a table and the table ``csvtk round`` wrote from it."""
+def _run_round(builtin_registry: Any, tmp_path: Path, table: Path, after: str, **inputs: Any) -> Any:
+    """Run the node on a table, with a stand-in for csvtk that writes ``after``."""
+
+    async def run_command(command: list[str], **_: Any) -> dict[str, Any]:
+        Path(command[command.index("--out-file") + 1]).write_text(after, encoding="utf-8", newline="\n")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    context = SimpleNamespace(node_dir=tmp_path / "step", run_command=run_command)
+    return asyncio.run(builtin_registry.get("csvtk_round")().run(context=context, table=str(table), **inputs))
+
+
+def _round(builtin_registry: Any, tmp_path: Path, before: str, after: str, **inputs: Any) -> Any:
+    """Run the node on the table ``before``, from which csvtk writes ``after``."""
     table = tmp_path / "table.tsv"
     table.write_text(before, encoding="utf-8", newline="\n")
-    output = tmp_path / "csvtk_round.out"
-    output.write_text(after, encoding="utf-8", newline="\n")
-    builtin_registry.get("csvtk_round").VERIFY_OUTPUTS({"table": str(table), **inputs}, [output])
+    return _run_round(builtin_registry, tmp_path, table, after, **inputs)
 
 
 # round.go matches these cells as numbers, drops the parse error and writes 0.00.
@@ -30,12 +42,25 @@ def test_round_stops_when_a_cell_without_a_number_became_zero(
 
 
 def test_round_accepts_rounded_numbers_and_untouched_words(builtin_registry: Any, tmp_path: Path) -> None:
-    _round(
-        builtin_registry,
-        tmp_path,
-        "id\tscore\tother\na\t1.2345\t.\nb\tNA\t-\nc\t1.5e3\t\nd\te5\t\n",
-        "id\tscore\tother\na\t1.23\t.\nb\tNA\t-\nc\t1.50e3\t\nd\te5\t\n",
+    after = "id\tscore\tother\na\t1.23\t.\nb\tNA\t-\nc\t1.50e3\t\nd\te5\t\n"
+    result = _round(
+        builtin_registry, tmp_path, "id\tscore\tother\na\t1.2345\t.\nb\tNA\t-\nc\t1.5e3\t\nd\te5\t\n", after
     )
+    assert len(result) == 1
+    assert Path(result[0]).read_text(encoding="utf-8") == after
+
+
+def test_round_compares_the_tables_off_the_event_loop(
+    builtin_registry: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bionodulo.nodes.builtin.csvtk_family import _round_cells
+
+    threads: list[int] = []
+    monkeypatch.setattr(_round_cells, "refuse_zeroed_cells", lambda *_: threads.append(threading.get_ident()))
+    _round(builtin_registry, tmp_path, "id\n1.234\n", "id\n1.23\n")
+    # asyncio.run keeps the event loop on the thread of this test.
+    assert len(threads) == 1
+    assert threads[0] != threading.get_ident()
 
 
 def test_round_keeps_rows_together_past_comment_and_empty_lines(builtin_registry: Any, tmp_path: Path) -> None:
@@ -49,19 +74,15 @@ def test_round_reads_another_comment_character_and_a_gzipped_table(builtin_regis
     table = tmp_path / "table.tsv.gz"
     with gzip.open(table, "wt", encoding="utf-8", newline="\n") as handle:
         handle.write("$ note\n#id\tscore\na\t.\n")
-    output = tmp_path / "csvtk_round.out"
-    output.write_text("#id\tscore\na\t0.00\n", encoding="utf-8", newline="\n")
     with pytest.raises(RuntimeError, match="'score'"):
-        builtin_registry.get("csvtk_round").VERIFY_OUTPUTS({"table": str(table), "comment_char": "$"}, [output])
+        _run_round(builtin_registry, tmp_path, table, "#id\tscore\na\t0.00\n", comment_char="$")
 
 
 def test_round_does_not_pass_on_a_table_it_cannot_look_into(builtin_registry: Any, tmp_path: Path) -> None:
     table = tmp_path / "table.tsv.zst"
     table.write_bytes(b"\x28\xb5\x2f\xfd\x00\x00\x00")
-    output = tmp_path / "csvtk_round.out"
-    output.write_text("id\tscore\n", encoding="utf-8", newline="\n")
     with pytest.raises(RuntimeError, match="zstd"):
-        builtin_registry.get("csvtk_round").VERIFY_OUTPUTS({"table": str(table)}, [output])
+        _run_round(builtin_registry, tmp_path, table, "id\tscore\n")
 
 
 def test_round_results_made_before_the_check_are_not_replayed(builtin_registry: Any) -> None:

@@ -102,11 +102,15 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         },
         "cache": "0.31.0-missing",
         "members": """
-            @classmethod
-            def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+            async def run(self, **kwargs: Any) -> Any:
+                import asyncio
+
                 from ._round_cells import refuse_zeroed_cells
 
-                refuse_zeroed_cells(inputs, outputs[0])
+                result = await super().run(**kwargs)
+                # Both tables are read whole: off the event loop, which serves the app meanwhile.
+                await asyncio.to_thread(refuse_zeroed_cells, kwargs, Path(result[0]))
+                return result
         """,
     },
     "csvtk_sep": {
