@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 """Set the product version everywhere it is declared.
 
-The version lives in nine places, in two spellings: npm's `0.1.0-alpha.7` and
+The version lives in several files, in two spellings: npm's `0.1.0-alpha.7` and
 PEP 440's `0.1.0a7`. Bumping them by hand has drifted three releases running --
 the desktop app shipped as alpha.7 while the editor's title bar said alpha.3 and
 the Python package said 0.1.0a3 -- because a release only ever touched the files
 it needed and nothing checked the rest.
 
-    ./.venv/bin/python scripts/set_version.py 0.1.0-alpha.7
+    python -m scripts.set_version 0.1.1-alpha.11
 
 `tests/test_version_consistency.py` fails if they diverge again.
 """
@@ -33,10 +33,28 @@ NPM_LOCKS = (
 )
 
 CARGO = Path("desktop/src-tauri/Cargo.toml")
+CARGO_LOCK = Path("desktop/src-tauri/Cargo.lock")
 PYPROJECT = Path("pyproject.toml")
+#: The MCP package ships with the app, and `uv run --locked` refuses a lock that
+#: records another version of it.
+MCP_PYPROJECT = Path("mcp/pyproject.toml")
+MCP_LOCK = Path("mcp/uv.lock")
 #: The runtime value. Reaches users through the HTTP User-Agent and the run
 #: attestation, so a stale one misattributes real artefacts.
 INIT = Path("bionodulo/__init__.py")
+
+#: Every file that declares the version.
+TARGETS = (*JSON_TARGETS, *NPM_LOCKS, CARGO, CARGO_LOCK, PYPROJECT, MCP_PYPROJECT, MCP_LOCK, INIT)
+
+#: One pattern per single-version file: (file, what precedes the value, spelled for Python).
+_LINES: tuple[tuple[Path, str, bool], ...] = (
+    (CARGO, r'^version = ', False),
+    (CARGO_LOCK, r'^\[\[package\]\]\nname = "bionodulo-desktop"\nversion = ', False),
+    (PYPROJECT, r'^version = ', True),
+    (MCP_PYPROJECT, r'^version = ', True),
+    (MCP_LOCK, r'^\[\[package\]\]\nname = "bionodulo-mcp"\nversion = ', True),
+    (INIT, r'^__version__ = ', True),
+)
 
 _NPM_PRERELEASE = re.compile(r"^(\d+\.\d+\.\d+)-(alpha|beta|rc)\.(\d+)$")
 _PEP440_PRERELEASE = re.compile(r"^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$")
@@ -64,10 +82,14 @@ def to_npm(pep440_version: str) -> str:
 
 
 def read_versions() -> dict[str, str]:
-    """Every declared version, normalised to the npm spelling."""
+    """Every declared version by file, normalised to the npm spelling.
+
+    A file that no longer declares one is left out, which the consistency test
+    reports against ``TARGETS``.
+    """
     found: dict[str, str] = {}
     for rel in JSON_TARGETS:
-        found[str(rel)] = json.loads((REPO / rel).read_text(encoding="utf-8"))["version"]
+        found[rel.as_posix()] = json.loads((REPO / rel).read_text(encoding="utf-8"))["version"]
 
     for rel in NPM_LOCKS:
         lock = json.loads((REPO / rel).read_text(encoding="utf-8"))
@@ -75,26 +97,12 @@ def read_versions() -> dict[str, str]:
         root = lock["packages"][""]["version"]
         if top != root:
             raise ValueError(f"{rel} root versions disagree: {top!r} != {root!r}")
-        found[str(rel)] = top
+        found[rel.as_posix()] = top
 
-    cargo = re.search(r'^version = "([^"]+)"', (REPO / CARGO).read_text(encoding="utf-8"), re.M)
-    if cargo:
-        found[str(CARGO)] = cargo.group(1)
-
-    cargo_lock = re.search(
-        r'(?ms)^\[\[package\]\]\nname = "bionodulo-desktop"\nversion = "([^"]+)"',
-        (REPO / "desktop/src-tauri/Cargo.lock").read_text(encoding="utf-8"),
-    )
-    if cargo_lock:
-        found["desktop/src-tauri/Cargo.lock"] = cargo_lock.group(1)
-
-    pyproject = re.search(r'^version = "([^"]+)"', (REPO / PYPROJECT).read_text(encoding="utf-8"), re.M)
-    if pyproject:
-        found[str(PYPROJECT)] = to_npm(pyproject.group(1))
-
-    init = re.search(r'^__version__ = "([^"]+)"', (REPO / INIT).read_text(encoding="utf-8"), re.M)
-    if init:
-        found[str(INIT)] = to_npm(init.group(1))
+    for rel, prefix, python_spelling in _LINES:
+        match = re.search(rf'{prefix}"([^"]+)"', (REPO / rel).read_text(encoding="utf-8"), re.M)
+        if match:
+            found[rel.as_posix()] = to_npm(match.group(1)) if python_spelling else match.group(1)
     return found
 
 
@@ -102,80 +110,26 @@ def write_version(npm_version: str) -> list[str]:
     """Apply the version everywhere; return the files actually changed."""
     changed: list[str] = []
 
-    for rel in JSON_TARGETS:
+    def replace(rel: Path, pattern: str, value: str, count: int) -> None:
+        # Rewritten textually rather than re-serialised, so key order, comments,
+        # indentation and the trailing newline survive untouched.
         path = REPO / rel
         text = path.read_text(encoding="utf-8")
-        # Rewritten textually rather than via json.dump, so key order,
-        # indentation and trailing newline survive untouched.
-        updated, count = re.subn(
-            r'("version"\s*:\s*)"[^"]+"', rf'\1"{npm_version}"', text, count=1
-        )
-        if count and updated != text:
-            path.write_text(updated, encoding="utf-8", newline="\n")
-            changed.append(str(rel))
-
-    for rel in NPM_LOCKS:
-        path = REPO / rel
-        text = path.read_text(encoding="utf-8")
-        # package-lock v3 repeats the project version at the document root and
-        # in packages[""]. Limit replacement to those first two occurrences.
-        updated, count = re.subn(
-            r'("version"\s*:\s*)"[^"]+"',
-            rf'\1"{npm_version}"',
-            text,
-            count=2,
-        )
-        if count != 2:
-            raise ValueError(f"expected two root version fields in {rel}, found {count}")
+        updated, replaced = re.subn(pattern, rf'\g<1>"{value}"', text, count=count, flags=re.M)
+        if replaced != count:
+            raise ValueError(f"expected {count} version field(s) in {rel.as_posix()}, found {replaced}")
         if updated != text:
             path.write_text(updated, encoding="utf-8", newline="\n")
-            changed.append(str(rel))
+            changed.append(rel.as_posix())
 
-    path = REPO / CARGO
-    text = path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r'^version = "[^"]+"', f'version = "{npm_version}"', text, count=1, flags=re.M
-    )
-    if count and updated != text:
-        path.write_text(updated, encoding="utf-8", newline="\n")
-        changed.append(str(CARGO))
-
-    path = REPO / "desktop/src-tauri/Cargo.lock"
-    text = path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r'(?ms)(^\[\[package\]\]\nname = "bionodulo-desktop"\nversion = )"[^"]+"',
-        rf'\1"{npm_version}"',
-        text,
-        count=1,
-    )
-    if count != 1:
-        raise ValueError(f"expected bionodulo-desktop package in {path.relative_to(REPO)}")
-    if updated != text:
-        path.write_text(updated, encoding="utf-8", newline="\n")
-        changed.append(str(path.relative_to(REPO)))
-
-    path = REPO / PYPROJECT
-    text = path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r'^version = "[^"]+"', f'version = "{to_pep440(npm_version)}"', text, count=1, flags=re.M
-    )
-    if count and updated != text:
-        path.write_text(updated, encoding="utf-8", newline="\n")
-        changed.append(str(PYPROJECT))
-
-    path = REPO / INIT
-    text = path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r'^__version__ = "[^"]+"',
-        f'__version__ = "{to_pep440(npm_version)}"',
-        text,
-        count=1,
-        flags=re.M,
-    )
-    if count and updated != text:
-        path.write_text(updated, encoding="utf-8", newline="\n")
-        changed.append(str(INIT))
-
+    for rel in JSON_TARGETS:
+        replace(rel, r'("version"\s*:\s*)"[^"]+"', npm_version, 1)
+    for rel in NPM_LOCKS:
+        # package-lock v3 repeats the project version at the document root and
+        # in packages[""]. Limit replacement to those first two occurrences.
+        replace(rel, r'("version"\s*:\s*)"[^"]+"', npm_version, 2)
+    for rel, prefix, python_spelling in _LINES:
+        replace(rel, rf'({prefix})"[^"]+"', to_pep440(npm_version) if python_spelling else npm_version, 1)
     return changed
 
 
@@ -185,7 +139,7 @@ def main(argv: list[str]) -> int:
         print("Current versions:")
         for name, value in current.items():
             print(f"  {name:38s} {value}")
-        print(f"\nUsage: {Path(__file__).name} <version>   e.g. 0.1.0-alpha.8")
+        print("\nUsage: python -m scripts.set_version <version>   e.g. 0.1.1-alpha.11")
         return 1 if len(set(current.values())) != 1 else 0
 
     version = argv[1]
