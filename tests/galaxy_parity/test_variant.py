@@ -658,7 +658,7 @@ def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_pa
         "ln",
         "-s",
         "reference panel.vcf.gz",
-        "/work/beagle/ref.vcf_bgzip",
+        "/work/beagle/ref.vcf.gz",
         "&&",
         "ln",
         "-s",
@@ -667,7 +667,7 @@ def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_pa
         "&&",
         "beagle",
         "gt=/work/beagle/tmp.gz",
-        "ref=/work/beagle/ref.vcf_bgzip",
+        "ref=/work/beagle/ref.vcf.gz",
         "map=plink genetic.map",
         "chrom=22:100-",
         "excludesamples=excluded samples.txt",
@@ -728,6 +728,11 @@ def test_beagle_renders_phasing_imputation_command_outputs_and_validation(tmp_pa
         "/work/beagle/out.vcf.gz",
         "/work/beagle/phased_imputed.vcf.gz",
     ]
+
+    # An uncompressed panel keeps its name, whatever an older workflow stored for its format.
+    for chosen in ("vcf", "vcf_bgzip"):
+        plain = node_class.render_command({"gt": "study.vcf", "ref": "panel.vcf", "ref_ext": chosen, "output": "/work/beagle"})
+        assert "ref=/work/beagle/ref.vcf" in plain
 
     assert node_class.PLAN_OUTPUTS({"out_format": "vcf_bgzip", "output_log": True}, tmp_path) == [
         tmp_path / "beagle" / "phased_imputed.vcf.gz",
