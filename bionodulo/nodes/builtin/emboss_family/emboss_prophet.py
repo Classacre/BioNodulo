@@ -44,7 +44,7 @@ class EmbossProphetNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
-                'infile': ("FILE", {"description": 'Profile or weight matrix file'}),
+                'infile': ("FILE", {"description": 'Gribskov or Henikoff profile, as prophecy writes with type G or H'}),
             },
             "optional": {
                 "gapopen": ('FLOAT', {'default': 1.0, 'description': 'Gap opening coefficient'}),

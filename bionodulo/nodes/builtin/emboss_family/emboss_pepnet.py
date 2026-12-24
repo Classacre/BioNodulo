@@ -49,7 +49,7 @@ class EmbossPepnetNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "amphipathic": ('STRING', {'options': ['Y', 'N'], 'description': 'Prompt for amphipathic residue marking'}),
+                "amphipathic": ('STRING', {'options': ['Y', 'N'], 'description': 'Mark the amphipathic residues. Y replaces the squares, diamonds and octagons below by the amphipathic set'}),
                 "squares": ('STRING', {'default': 'ILVM', 'description': 'Mark as squares'}),
                 "diamonds": ('STRING', {'default': 'DENQST', 'description': 'Mark as diamonds'}),
                 "octags": ('STRING', {'default': 'HKR', 'description': 'Mark as octagons'}),

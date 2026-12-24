@@ -30,6 +30,10 @@ CORRECTIONS: dict[str, dict] = {
                 "options": ["1", "2", "3", "4"],
                 "description": "Which terminal residues may be ragged. Values: 1 = none, 2 = N-terminus, 3 = C-terminus, 4 = N- or C-terminus",
             },
+            # The ACD's own "Select number" says nothing about what is selected.
+            "menu": {
+                "description": "Protease or reagent to cut with. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr",
+            },
         },
     },
     "emboss_pepinfo": {
@@ -41,6 +45,27 @@ CORRECTIONS: dict[str, dict] = {
         "cache": "pages",
         "outputs": {"graph": {"file": "pages/graph.1.png"}},
         "more_outputs": [{"name": "pages", "file": "pages", "type": "DIRECTORY"}],
+        "inputs": {
+            "amphipathic": {
+                "description": "Mark the amphipathic residues",
+                "note": "Y replaces the squares, diamonds and octagons below by the amphipathic set",
+            },
+        },
+    },
+    "emboss_pepwheel": {
+        "inputs": {
+            "amphipathic": {
+                "description": "Mark the amphipathic residues",
+                "note": "Y replaces the squares, diamonds and octagons below by the amphipathic set",
+            },
+        },
+    },
+    "emboss_polydot": {
+        "inputs": {
+            "dumpfeat": {
+                "note": "The feature file stays empty unless this is Y",
+            },
+        },
     },
     "emboss_preg": {
         "inputs": {
@@ -54,6 +79,22 @@ CORRECTIONS: dict[str, dict] = {
         "outputs": {"graph": {"file": "pages/graph.1.png"}},
         "more_outputs": [{"name": "pages", "file": "pages", "type": "DIRECTORY"}],
     },
+    "emboss_prophecy": {
+        "inputs": {
+            "open": {"note": "Used for the Gribskov and Henikoff profile types only"},
+            "extension": {"note": "Used for the Gribskov and Henikoff profile types only"},
+            # prophecy.c passes the matrix to the Henikoff routine only; the
+            # Gribskov routine opens a matrix of its own.
+            "datafile": {"note": "Used for the Henikoff profile type only"},
+        },
+    },
+    "emboss_prophet": {
+        "inputs": {
+            "infile": {
+                "description": "Gribskov or Henikoff profile, as prophecy writes with type G or H",
+            },
+        },
+    },
     "emboss_pscan": {
         "inputs": {
             "prints": {
@@ -61,6 +102,13 @@ CORRECTIONS: dict[str, dict] = {
                 "data_file": "PRINTS/prints.mat",
                 "required": True,
                 "description": "Fingerprint file prints.mat, made by EMBOSS printsextract",
+            },
+        },
+    },
+    "emboss_psiphi": {
+        "inputs": {
+            "infile": {
+                "description": "Clean coordinate file (CCF) written by pdbparse, not a PDB or mmCIF file",
             },
         },
     },

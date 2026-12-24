@@ -43,7 +43,7 @@ class EmbossPsiphiNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'infile': ("FILE", {"description": 'Clean protein structure coordinates file'}),
+                'infile': ("FILE", {"description": 'Clean coordinate file (CCF) written by pdbparse, not a PDB or mmCIF file'}),
             },
             "optional": {
                 "chainnumber": ('INT', {'min': 1, 'default': 1, 'description': 'Number of the chain for which torsion angles should be calculated'}),
