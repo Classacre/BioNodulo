@@ -255,7 +255,11 @@ def test_a_real_cycle_is_still_reported_by_validation_and_the_semantic_check() -
     result = validate_workflow(workflow, registry)
 
     assert result.graph_errors == [
-        {"code": "cycle", "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}"}
+        {
+            "code": "cycle",
+            "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}",
+            "node_ids": ["a", "b"],
+        }
     ]
     assert any("graph contains a cycle through nodes a, b" in warning for warning in result.warnings)
 

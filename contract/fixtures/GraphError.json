@@ -1,4 +1,8 @@
 {
   "code": "cycle",
-  "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}"
+  "message": "Cycle detected: Workflow contains a cycle. Remaining nodes: {'a', 'b'}",
+  "node_ids": [
+    "a",
+    "b"
+  ]
 }
