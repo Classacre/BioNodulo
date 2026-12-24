@@ -128,9 +128,7 @@ export default function App() {
     cloudRuns, openCloudWorkflow, addWorkflow, canvasRef, nodeNames, t,
     cloudAccount: {
       signedIn: (editorMode ? Boolean(authUser) : authUser?.kind === 'account') || Boolean(cloudConfig?.user),
-      // Off in the desktop app, also with an account and the website's address: a
-      // run would send the workflow's files to the cloud, and nothing asks before that.
-      configured: editorMode,
+      configured: Boolean(cloudConfig?.accountUrl),
       signInDialog: clerk.clerkEnabled ? clerk.openSignIn : null,
     },
   });

@@ -1,6 +1,7 @@
 // Desktop "Run on Cloud": which cloud workflow a local workflow runs as. A
 // local workflow id is generated in this browser and names no cloud row, so
-// the desktop remembers the row it created, per account and team.
+// the desktop remembers the row it created, per account and team. Loaded with
+// the first such run.
 
 import type { WorkflowSaved } from '@bionodulo/contract';
 import {

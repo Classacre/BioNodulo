@@ -394,16 +394,14 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                     className="workspace-file-row"
                     onContextMenu={(e) => openCloudMenu(e, f)}
                     onDoubleClick={() => { if (f.verificationPending) void verifyPendingUpload(f); else void downloadCloudFile(f); }}
-                    // On this computer a step could not read the file: the row names a key of the
-                    // cloud's storage, and Run on Cloud is not offered in the desktop app yet.
-                    draggable={cloudOnly && isUsableCloudUpload(f)}
+                    draggable={isUsableCloudUpload(f)}
                     onDragStart={e => {
-                      if (!alive.current || !cloudAllowed || !cloudOnly || !isUsableCloudUpload(f)) return;
+                      if (!alive.current || !cloudAllowed || !isUsableCloudUpload(f)) return;
                       e.dataTransfer.setData('application/bionodulo-workspace-file', f.key);
                       e.dataTransfer.setData('text/plain', f.key);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    title={t(f.verificationPending ? 'workspace.cloudPendingTitle' : cloudOnly && f.key.startsWith('uploads/') ? 'workspace.cloudInputTitle' : 'workspace.download')}
+                    title={t(f.verificationPending ? 'workspace.cloudPendingTitle' : isUsableCloudUpload(f) ? 'workspace.cloudInputTitle' : 'workspace.download')}
                   >
                     <span className="workspace-file-icon">☁️</span>
                     <span className="workspace-file-name">{f.name}</span>

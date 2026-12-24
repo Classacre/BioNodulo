@@ -310,6 +310,19 @@ describe('clearing the queue', () => {
   });
 });
 
+describe('clearing the history', () => {
+  it('forgets the finished runs of this computer and keeps every cloud run', async () => {
+    mocks.apiPost.mockResolvedValue({});
+    const runs = [
+      run({ run_id: 'done', status: 'completed' }), run({ run_id: 'going', status: 'running' }),
+      run({ run_id: 'cloud', status: 'completed', options: { cloud: true } }),
+    ];
+    const setRuns = vi.fn((update: (previous: RunRecord[]) => RunRecord[]) => update(runs));
+    await createClearHistoryHandler({ setRuns })();
+    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['going', 'cloud']);
+  });
+});
+
 describe('queue and history action failures', () => {
   const failure = new Error('offline');
   const cases: Array<[string, () => Promise<void>]> = [
