@@ -16,6 +16,7 @@ import type { TFunction } from 'i18next';
 import ParamControl from '../../components/canvas/ParamControl';
 import Icon from '../../components/ui/Icon';
 import type { InputSpec, NodeMetadata } from '../../types';
+import { gathersLinks } from '../../utils/inputLinks';
 import { isInlineFileValueSpec, isInteractiveWidgetSpec } from '../../utils/nodeLayout';
 import { paramLabel } from '../../utils/paramLabels';
 import { isBlankValue } from '../../utils/paramValidation';
@@ -27,9 +28,11 @@ const SECTIONS: readonly ParamSection[] = ['required', 'optional', 'advanced'];
 
 /** Where a link that sets a parameter comes from. */
 export interface ParamLink {
-  /** The title of the node it comes from. */
+  /** The title of the node it comes from; of several links into one input, the last. */
   node: string;
   output: string;
+  /** How many links go into the input. */
+  count: number;
 }
 
 export interface InspectorParamsProps {
@@ -141,7 +144,8 @@ function ParamRow({ row, meta, params, link, kept, onParam, onShowOnNode }: Para
         <span className="inspector-param-label">{label}</span>
         <span className="inspector-param-linked">
           <Icon name="link" size={12} />
-          {t('canvas.tooltip.linkedFrom', { node: link.node, output: link.output })}
+          {link.count > 1 && gathersLinks(spec) ? t('inspector.params.severalLinks', { count: link.count })
+            : t('canvas.tooltip.linkedFrom', { node: link.node, output: link.output })}
         </span>
       </>
     );

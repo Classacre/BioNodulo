@@ -17,6 +17,7 @@
 // edges the canvas shows are DERIVED from the port entries, never stored.
 
 import type { ObjectInfo, WorkflowEdge, WorkflowNode } from '../types';
+import { inLinkOrder } from './inputLinks';
 import { paramLabel } from './paramLabels';
 
 export interface SubgraphPortView {
@@ -71,6 +72,11 @@ export function isBoundaryEdgeId(edgeId: string, prefix: string): boolean {
     edgeId.startsWith(`${prefix}${BOUNDARY_IN_MARK}`)
     || edgeId.startsWith(`${prefix}${BOUNDARY_OUT_MARK}`)
   );
+}
+
+/** Id of the derived edge of a port of the inputs panel. */
+export function inputPanelEdgeId(prefix: string, portName: string): string {
+  return `${prefix}${BOUNDARY_IN_MARK}${portName}`;
 }
 
 /** Port name carried by a derived boundary edge id, or null when not one. */
@@ -232,7 +238,9 @@ export function deriveView(
 
   const innerNodeIds = new Set(level.nodes.map(n => n.id));
   const nodes: WorkflowNode[] = level.nodes.map(n => ({ ...n, id: `${prefix}${n.id}` }));
-  const edges: WorkflowEdge[] = level.edges.map(e => ({
+  // With their places, as the tab gives them to the links of the root: a link
+  // an edit takes out of the level can then come back where it was.
+  const edges: WorkflowEdge[] = inLinkOrder(level.edges).map(e => ({
     ...e,
     id: `${prefix}${e.id}`,
     from: { node: `${prefix}${e.from.node}`, output: e.from.output },
@@ -244,7 +252,7 @@ export function deriveView(
   for (const port of level.inputPorts) {
     if (!port.innerNodeId || !port.innerSlot || !innerNodeIds.has(port.innerNodeId)) continue;
     edges.push({
-      id: `${prefix}${BOUNDARY_IN_MARK}${port.name}`,
+      id: inputPanelEdgeId(prefix, port.name),
       from: { node: inputsId, output: port.name },
       to: { node: `${prefix}${port.innerNodeId}`, input: port.innerSlot },
     });
@@ -270,7 +278,10 @@ export function deriveView(
  * Replace the level graph at `path` with `levelNodes`/`levelEdges` (raw,
  * un-namespaced ids) and return the updated ROOT nodes/edges. Sanitizes the
  * host's port entries against the surviving inner nodes and prunes any
- * containing-level edges left pointing at removed ports.
+ * containing-level edges left pointing at removed ports. The links into one
+ * input are put in their order: an edit may put one back at the end of the
+ * list, and the run reads the list. At the root the tab does the same, but the
+ * undo history and a shared session get the edit as it is handed up.
  */
 export function writeLevelBack(
   rootNodes: WorkflowNode[],
@@ -279,7 +290,8 @@ export function writeLevelBack(
   levelNodes: WorkflowNode[],
   levelEdges: WorkflowEdge[],
 ): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
-  if (path.length === 0) return { nodes: levelNodes, edges: levelEdges };
+  const orderedEdges = inLinkOrder(levelEdges);
+  if (path.length === 0) return { nodes: levelNodes, edges: orderedEdges };
 
   const innerNodeIds = new Set(levelNodes.map(n => n.id));
 
@@ -311,7 +323,7 @@ export function writeLevelBack(
           ...n,
           params: {
             ...params,
-            workflow: { ...workflowRaw, nodes: levelNodes, edges: levelEdges },
+            workflow: { ...workflowRaw, nodes: levelNodes, edges: orderedEdges },
             input_ports: keptInputs,
             output_ports: keptOutputs,
           },
@@ -356,7 +368,7 @@ export function writeViewBack(
   viewNodes: WorkflowNode[],
   viewEdges: WorkflowEdge[],
 ): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
-  if (path.length === 0) return { nodes: viewNodes, edges: viewEdges };
+  if (path.length === 0) return writeLevelBack(rootNodes, rootEdges, path, viewNodes, viewEdges);
   const prefix = viewPrefix(path);
   const levelNodes = viewNodes
     .filter(n => !isIOPanelNode(n))
@@ -417,7 +429,9 @@ function updateHostPorts(
  * inner node output -> Outputs panel port (output). `portName` null means the
  * panel's '+' handle was used, so a new port is created (named in__N__S /
  * out__N__S, uniquified); otherwise the existing port keeps its name (parent
- * edges stay valid) and is re-pointed at the new inner slot.
+ * edges stay valid) and is re-pointed at the new inner slot. The port takes
+ * the slot over from the links inside, unless `keepInner`: a slot that gathers
+ * values takes the port's beside theirs.
  */
 export function wirePort(
   rootNodes: WorkflowNode[],
@@ -428,6 +442,7 @@ export function wirePort(
   innerNodeId: string,
   innerSlot: string,
   type = '*',
+  keepInner = false,
 ): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
   const key = direction === 'input' ? 'input_ports' : 'output_ports';
   return updateHostPorts(rootNodes, rootEdges, path, (host) => {
@@ -446,7 +461,7 @@ export function wirePort(
     };
     // A boundary wire claims the inner input slot: drop any real inner edge
     // still feeding it (outputs fan out, so only inputs need this).
-    const extraInnerEdgesFilter = direction === 'input'
+    const extraInnerEdgesFilter = direction === 'input' && !keepInner
       ? (edges: WorkflowEdge[]) => edges.filter(e => !(e.to.node === innerNodeId && e.to.input === innerSlot))
       : undefined;
     return { node, extraInnerEdgesFilter };

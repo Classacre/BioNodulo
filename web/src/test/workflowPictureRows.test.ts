@@ -153,6 +153,37 @@ describe('which rows a picture draws', () => {
     for (const bar of file.bars) expect(num(bar, 'height') * 0.25).toBeCloseTo(1.5, 1);
   });
 
+  it('marks an input that keeps several links with an upright bar, beside its name too, and no other', () => {
+    const nodes = [node('report', 'html_report'), node('check', 'data_validator', 500)];
+    const pills = (svg: Document) => [...svg.querySelectorAll('g.node-pills rect')];
+    const upright = (bar: Element) => num(bar, 'height') / num(bar, 'width');
+
+    const named = picture(wf(nodes), { width: 1600, height: 1000 });
+    const [report, check] = rowsIn(named);
+    expect(report.left.slice(0, 2)).toEqual(['Images', 'Tables']);
+    // Images and tables; the validator's one input has none, and no port has a dot beside its name.
+    expect(pills(named)).toHaveLength(2);
+    expect(named.querySelectorAll('g.node-rows circle')).toHaveLength(0);
+    pills(named).forEach((bar, index) => {
+      expect(upright(bar)).toBeCloseTo(1.6, 1);
+      const scale = scaleOf(report);
+      const middle = num(bar, 'y') + num(bar, 'height') / 2;
+      expect(middle).toBeCloseTo(num(report.body, 'y') + (NODE_HEADER_H + 2 + (index + 0.5) * NODE_PIN_H) * scale, 0);
+      // It stays clear of the name, which starts 14 canvas pixels in.
+      expect(num(bar, 'x') + num(bar, 'width')).toBeLessThan(num(report.texts[index], 'x'));
+      expect(num(bar, 'x') + num(bar, 'width') / 2).toBeCloseTo(num(report.body, 'x'), 0);
+    });
+    expect(check.left.length).toBeGreaterThan(0);
+
+    const marked = picture(wf(nodes), { width: 1600, height: 1000, shownScale: ROW_MARKS_SCALE / scaleOf(report) * 1.2 });
+    const [small, other] = rowsIn(marked);
+    expect(pills(marked)).toHaveLength(0);
+    // The bars of the two inputs stand on the edge, the parameter bars inside.
+    expect(small.bars.filter(bar => bar.hasAttribute('rx')).map(bar => Math.round(upright(bar) * 10) / 10)).toEqual([1.6, 1.6]);
+    expect(small.dots).toHaveLength(1);
+    expect(other.bars.some(bar => bar.hasAttribute('rx'))).toBe(false);
+  });
+
   it('draws the whole picture alike and leaves the bodies empty below that', () => {
     // A second pair far below the first takes the scale to about 0.3, then under 0.25.
     const spread = (y: number) => wf([...IMPORT_TWO.nodes, node('far', 'fastqc', 0, { position: [0, y] })], IMPORT_TWO.edges);

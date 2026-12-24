@@ -52,6 +52,7 @@ import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
 import type { DocumentBaseline, SaveStatus, WorkflowDocuments } from './documents';
+import { inLinkOrder } from '../../utils/inputLinks';
 import { createRequestId, isSubstantiveDraft, normalizeWorkflow, stableJson, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
 
 /**
@@ -158,6 +159,7 @@ export function digest(text: string): string {
  * key, and what a row that was read back holds. The website trims the name and
  * the description and its store reorders the keys of the definition, so the
  * save key of a row read back is not the key of the workflow that was sent.
+ * Nor has a row saved before links had a place the places its tab gives them.
  * It is short, so a tab can remember every write whose outcome it does not
  * know.
  */
@@ -166,7 +168,8 @@ export function storedContentId(saveKey: string): string {
   const stored = rowToWorkflow({
     id: '', name: sent.name.trim(), description: sent.description?.trim() || null, definition: sent.definition,
   });
-  return digest(stableJson([stored.name, stored.description || null, workflowDefinition(stored)]));
+  const definition = workflowDefinition({ ...stored, edges: inLinkOrder(stored.edges) });
+  return digest(stableJson([stored.name, stored.description || null, definition]));
 }
 
 function statusOf(state: CloudSaveState | undefined): SaveStatus {
