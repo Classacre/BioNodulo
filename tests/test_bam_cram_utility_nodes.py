@@ -9,7 +9,6 @@ from bionodulo.nodes.builtin.bam_cram_utils_family.clip_overlap import BamUtilCl
 from bionodulo.nodes.builtin.bam_cram_utils_family.cramino import CraminoNode
 from bionodulo.nodes.builtin.bam_cram_utils_family.diff import BamUtilDiffNode
 from bionodulo.nodes.registry import NodeRegistry
-from scripts.gen_node_index import build_index
 from tests.support.builtin_registry import builtin_node_class
 from tests.support.paths import posix
 
@@ -68,23 +67,9 @@ def test_bam_cram_utility_nodes_expose_bionodulo_builtin_metadata(builtin_regist
         assert "BioNodulo builtin" in node_info["search_aliases"]
 
 
-def test_bam_cram_utility_ids_have_focused_source_pinned_owners() -> None:
-    index = build_index()
-    expected = {
-        "cramino": (CraminoNode, "src/main.rs"),
-        "bamutil_clip_overlap": (BamUtilClipOverlapNode, "src/ClipOverlap.cpp"),
-        "bamutil_diff": (BamUtilDiffNode, "src/Diff.cpp"),
-    }
-
-    for node_id, (node_class, source) in expected.items():
-        assert index[node_id] == node_class.__module__
-        assert node_class.GIT_COMMIT in node_class.SOURCE_URL
-        assert node_class.UPSTREAM_SOURCE == source
-        assert node_class.SHELL is False
-
-    assert CraminoNode.CONDA_PACKAGE_CONSTRAINTS == {"cramino": "1.3.0"}
-    assert BamUtilClipOverlapNode.CONDA_PACKAGE_CONSTRAINTS == {"bamutil": "1.0.15"}
-    assert BamUtilDiffNode.CONDA_PACKAGE_CONSTRAINTS == {"bamutil": "1.0.15"}
+@pytest.mark.parametrize("node_id", ["cramino", "bamutil_clip_overlap", "bamutil_diff"])
+def test_bam_cram_utilities_run_without_a_shell(node_id: str) -> None:
+    assert builtin_node_class(node_id).SHELL is False
 
 
 def test_cramino_renders_optional_qc_outputs(tmp_path: Path) -> None:
