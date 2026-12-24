@@ -7,8 +7,8 @@ import { queueModeAtom } from '../../hooks/workflow/useQueueMode';
 import { cloudConfigAtom, type CloudConfig } from '../../state/appAtoms';
 import { openWorkflowAtom } from '../../state/openTab';
 import { batchCountAtom, dryRunPreviewAtom, resumeCheckpointAtom } from '../../state/runAtoms';
-import { canvasRunScopeAtom } from '../../state/runs';
-import type { Workflow } from '../../types';
+import { canvasRunScopeAtom, getRuns, olderRunsAtom, setRuns } from '../../state/runs';
+import type { RunRecord, Workflow } from '../../types';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { QueueModeRunner } from './QueueModeRunner';
 import { useRunControls, type RunControlsInput } from './useRunControls';
@@ -73,10 +73,27 @@ describe('the run controls', () => {
     const { result } = renderHook(() => useRunControls(input({ editorMode: true })));
     void result.current.run();
     expect(submission.submitWorkflowRun.mock.calls[0][0]).toMatchObject({ mode: 'cloud' });
-    expect(result.current.panel).toMatchObject({ allowCompare: false, outputFolders: false });
+    expect(result.current.panel).toMatchObject({ allowCompare: false, outputFolders: false, olderRuns: false });
     for (const handler of ['onMoveRun', 'onClearQueue', 'onClearHistory', 'onDeleteHistoryEntry'] as const) {
       expect(result.current.panel[handler]).toBeUndefined();
     }
+  });
+
+  it('let the local Runs panel read older runs, and take a deleted one off whichever list has it', async () => {
+    const record = (run_id: string): RunRecord => ({
+      run_id, workflow_name: 'Flow', status: 'completed', node_statuses: [], execution_plan: [], node_outputs: {}, previews: {}, artifacts: {},
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } })));
+    setRuns([record('new')]);
+    store.set(olderRunsAtom, [record('old'), record('older')]);
+    const { result } = renderHook(() => useRunControls(input()));
+    expect(result.current.panel).toMatchObject({ olderRuns: true });
+    await act(async () => { await result.current.panel.onDeleteHistoryEntry!(record('old')); });
+    expect(getRuns().map(run => run.run_id)).toEqual(['new']);
+    expect(store.get(olderRunsAtom).map(run => run.run_id)).toEqual(['older']);
+    setRuns([]);
+    store.set(olderRunsAtom, []);
+    vi.unstubAllGlobals();
   });
 
   it('ask for a cloud account before the desktop runs on the cloud', async () => {

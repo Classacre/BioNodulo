@@ -159,6 +159,22 @@
   margin: 0 10px 8px;
 }
 
+/* --- The end of the list: older runs from the engine's store ------------- */
+.runs-older {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  color: var(--text-2);
+  font-size: 11px;
+  text-align: center;
+  text-wrap: balance;
+}
+.runs-older-failed {
+  color: var(--danger);
+}
+
 /* --- Run detail ---------------------------------------------------------- */
 .run-detail {
   display: flex;

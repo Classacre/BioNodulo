@@ -7,6 +7,7 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 export default addSurfaceStrings({
   runDetail: {
     noNodes: 'This run has no node plan.',
+    loading: 'Loading this run…',
     nodesLabel: 'Nodes in execution order',
     copyReason: 'Copy reason',
     showNode: 'Show node',

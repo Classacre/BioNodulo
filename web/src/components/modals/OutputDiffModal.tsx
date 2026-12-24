@@ -76,9 +76,11 @@ function DiffRow({ label, left, right }: DiffRowProps) {
 
 export default function OutputDiffModal({ runs, initialLeftRunId, initialRightRunId, onClose }: OutputDiffModalProps) {
   const { t, i18n } = useTranslation();
+  // The newest runs, and the ones the comparison was opened with, however old they are.
   const eligible = useMemo(
-    () => runs.filter(r => r.options?.cloud !== true && (r.status === 'completed' || r.status === 'error')).slice(0, 30),
-    [runs],
+    () => runs.filter(r => r.options?.cloud !== true && (r.status === 'completed' || r.status === 'error'))
+      .filter((r, index) => index < 30 || r.run_id === initialLeftRunId || r.run_id === initialRightRunId),
+    [runs, initialLeftRunId, initialRightRunId],
   );
 
   const [leftId, setLeftId] = useState(initialLeftRunId || eligible[0]?.run_id || '');
