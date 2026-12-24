@@ -30,4 +30,3 @@ def resolve_workspace_root(base_dir: Path | None = None) -> Path:
     if root:
         return Path(root).resolve()
     return default_workspace_root(base_dir)
-

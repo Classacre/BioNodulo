@@ -20,6 +20,9 @@ from typing import Any, Protocol
 
 from bionodulo.core.workspace import project_root, resolve_workspace_root
 
+# The workflow templates shipped with the app.
+TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
+
 # One path segment chosen by a request: a package, environment or template
 # name. No separators, no leading dot (so never "." or ".."), bounded length.
 _SAFE_SEGMENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
