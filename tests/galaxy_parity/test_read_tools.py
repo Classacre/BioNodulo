@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from bionodulo.execution.engine.dry_run import planned_output_map
+from bionodulo.execution.engine.inputs import list_input_ports
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -22,14 +26,14 @@ def test_bax2bam_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     ]
     assert node_info["required_executables"] == ["bax2bam"]
     assert node_info["required_conda_packages"] == ["bax2bam"]
-    assert node_info["documentation_url"] == "https://github.com/pacificbiosciences/bax2bam/"
+    assert node_info["documentation_url"] == "https://bioconda.github.io/recipes/bax2bam/README.html"
     assert node_info["citation_dois"] == []
-    assert node_info["citation_urls"] == ["https://github.com/pacificbiosciences/bax2bam/"]
+    assert node_info["citation_urls"] == ["https://bioconda.github.io/recipes/bax2bam/README.html"]
     assert "legacy PacBio basecall format" in node_info["citation_text"]
     assert "BioNodulo builtin" in node_info["search_aliases"]
     assert "pulse features" in node_info["search_aliases"]
     assert node_info["input"]["required"]["files"][0] == "FILE"
-    assert node_info["input"]["required"]["files"][1]["is_list"] is True
+    assert node_info["input"]["required"]["files"][1]["multiple"] is True
     assert node_info["input"]["optional"]["readtype"][1]["default"] == "--subread"
     assert node_info["input"]["optional"]["readtype"][1]["options"] == [
         "--hqregion",
@@ -37,6 +41,7 @@ def test_bax2bam_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
         "--subread",
     ]
     assert "DeletionQV" in node_info["input"]["optional"]["pulsefeatures"][1]["default"]
+    assert "options" not in node_info["input"]["optional"]["pulsefeatures"][1]
     assert node_info["input"]["optional"]["losslessframes"][1]["default"] is False
     assert node_info["input"]["optional"]["internal"][1]["default"] is False
 
@@ -92,9 +97,32 @@ def test_bax2bam_plans_conditional_outputs_and_validates_options(tmp_path: Path)
         "readtype must be one of: --hqregion, --polymeraseread, --subread"
     )
     assert node_class.VALIDATE_INPUTS({"files": ["set.1.bax.h5"], "pulsefeatures": ["bad"]}) == (
-        "pulsefeatures must be selected from supported PacBio pulse features"
+        "pulsefeatures has no 'bad': write names from DeletionQV, DeletionTag, InsertionQV, IPD, MergeQV, "
+        "PulseWidth, SubstitutionQV, SubstitutionTag, separated by commas"
     )
     assert node_class.VALIDATE_INPUTS({"files": ["set.1.bax.h5"], "readtype": "--subread"}) is True
+
+
+@pytest.mark.parametrize(
+    ("readtype", "ports"),
+    [
+        ("--subread", {"output_scrap": "output.scraps.bam", "output_subread": "output.subreads.bam"}),
+        ("--hqregion", {"output_hqregion": "output.hqregions.bam", "output_lqregion": "output.lqregions.bam"}),
+        ("--polymeraseread", {"output_polymeraseread": "output.polymerase.bam"}),
+    ],
+)
+def test_bax2bam_hands_each_file_to_the_port_of_its_read_type(
+    tmp_path: Path, readtype: str, ports: dict[str, str]
+) -> None:
+    node_class = _node_class("bax2bam")
+
+    mapped = planned_output_map(node_class, node_class.PLAN_OUTPUTS({"readtype": readtype}, tmp_path))
+
+    assert mapped == {port: str(tmp_path / "bax2bam" / name) for port, name in ports.items()}
+
+
+def test_bax2bam_takes_every_part_of_a_movie_linked_into_it() -> None:
+    assert "files" in list_input_ports(shared_builtin_registry(), {"type": "bax2bam"})
 
 
 def test_bbtools_bbduk_exposes_galaxy_metadata_and_citation() -> None:

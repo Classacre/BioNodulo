@@ -253,7 +253,7 @@ BEROKKA_CITATION_URL = "https://github.com/tseemann/berokka"
 
 BEROKKA_CITATION_TEXT = "Berokka: Faster Trim, circularise and orient long read bacterial genome assemblies."
 
-BAX2BAM_CITATION_URL = "https://github.com/pacificbiosciences/bax2bam/"
+BAX2BAM_CITATION_URL = "https://bioconda.github.io/recipes/bax2bam/README.html"
 
 BAX2BAM_CITATION_TEXT = "bax2bam converts the legacy PacBio basecall format (bax.h5) into BAM."
 
