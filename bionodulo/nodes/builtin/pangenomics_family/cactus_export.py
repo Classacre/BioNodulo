@@ -40,6 +40,7 @@ class CactusExportNode(PangenomicsCommandContract):
     CITATION_URLS = ["https://doi.org/10.1038/s41586-020-2871-y"]
     CITATION_TEXT = "Progressive Cactus is a multiple-genome aligner for the thousand-genome era."
     VERSION = "2.7.1+galaxy0"
+    CACHE_VERSION = "2.7.1+galaxy0-refgenomes"
     SHELL = True
 
     FORMATS = ["maf_selector", "vg_selector", "ah_selector"]
@@ -106,6 +107,8 @@ class CactusExportNode(PangenomicsCommandContract):
             cmd.extend([
                 "hal2vg",
                 "alignment.hal",
+                "--refGenomes",
+                str(inputs.get("ref_level", "")),
                 "--progress",
                 ">",
                 "alignment.pg",
@@ -156,10 +159,13 @@ class CactusExportNode(PangenomicsCommandContract):
                     {
                         "default": "maf_selector",
                         "options": cls.FORMATS,
-                        "description": "Export MAF, VG, or UCSC Assembly Hub format",
+                        "description": (
+                            "Export MAF, VG, or UCSC Assembly Hub format; ah_selector also needs faToTwoBit and the "
+                            "hal Python modules, which the Cactus package does not contain"
+                        ),
                     },
                 ),
-                "ref_level": ("STRING", {"default": "", "description": "Reference genome label for MAF and VG exports"}),
+                "ref_level": ("STRING", {"default": "", "description": "Reference genome label for MAF and VG exports; in a VG graph the other genomes become haplotype paths"}),
                 "max_cores": ("INT", {"default": 4, "min": 1, "max": 512, "display": "slider"}),
                 "max_memory_mb": ("INT", {"default": 8196, "min": 1, "display": "slider"}),
             },

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import file_name_refusal, is_absolute_name, scratch_place_refusal, step_path_refusal
 
-from .common import _path_value, _positive_int, _safe_output_stem, _split_path_list, _stage_file
+from .common import _path_value, _positive_int, _safe_output_name, _split_path_list, _stage_file
 from .evidence import PangenomicsCommandContract
 
 
@@ -133,7 +134,8 @@ class MinigraphCactusNode(PangenomicsCommandContract):
         for (label, _original_path), assembly in zip(entries, assemblies, strict=True):
             source = Path(assembly)
             suffix = "".join(source.suffixes) or ".fa"
-            staged = stage_root / f"{_safe_output_stem(label, 'assembly')}{suffix}"
+            # The dot stays: Cactus names the haplotypes of a sample HG002.1 and HG002.2.
+            staged = stage_root / f"{re.sub(r'[^A-Za-z0-9_.-]+', '_', label)}{suffix}"
             if staged.name in staged_names:
                 raise ValueError("seq_file sample names collide after safe staging")
             staged_names.add(staged.name)
@@ -147,7 +149,7 @@ class MinigraphCactusNode(PangenomicsCommandContract):
 
     @classmethod
     def _out_name(cls, inputs: dict[str, Any]) -> str:
-        return _safe_output_stem(inputs.get("out_name"), "pangenome")
+        return _safe_output_name(inputs.get("out_name"), "pangenome")
 
     @classmethod
     def _work_dir(cls, inputs: dict[str, Any], out_dir: Path) -> Path:
@@ -213,7 +215,7 @@ class MinigraphCactusNode(PangenomicsCommandContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "seq_file": ("FILE", {"description": "Cactus seqFile listing assembly names and FASTA paths"}),
+                "seq_file": ("FILE", {"description": "Cactus seqFile listing assembly names and FASTA paths; haplotypes of one sample are named HG002.1 and HG002.2"}),
                 "assemblies": (
                     "FASTA_LIST",
                     {
