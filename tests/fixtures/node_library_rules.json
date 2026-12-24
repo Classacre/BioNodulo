@@ -118,6 +118,8 @@
   "delly_call": {"bam_index": "@bam.bam.bai"},
   "dorado_demux": {"kit_name": "SQK-NBD114-24"},
   "dss_dmr": {"methylation_files": ["@one.tsv", "@two.tsv"]},
+  "emboss_splitsource": {"sequence": "@entry.embl"},
+  "emboss_vectorstrip": {"vectorsfile": "@"},
   "exonerate": {"gff3_converter": "@exonerategff_to_gff3.py"},
   "extract_metaphlan_database": {"customizemetadata_script": "@customizemetadata.py"},
   "fargene": {"R1": "@", "R2": "@"},

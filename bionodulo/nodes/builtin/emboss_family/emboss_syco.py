@@ -46,12 +46,12 @@ class EmbossSycoNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
-                'cfile': ("FILE", {"description": 'Input file'}),
+                'cfile': ("FILE", {"description": 'Codon usage table, for example Ehum.cut; a table that comes with EMBOSS can be given by its name alone'}),
             },
             "optional": {
                 "window": ('INT', {'default': 30, 'description': 'Averaging window'}),
-                "uncommon": ('BOOLEAN', {'default': False, 'description': 'Show common codon usage'}),
-                "minimum": ('FLOAT', {'default': 0.15, 'description': 'Minimum value for a common codon'}),
+                "uncommon": ('BOOLEAN', {'default': False, 'description': 'Mark uncommon codons in the plot: those whose fraction is at or below minimum'}),
+                "minimum": ('FLOAT', {'default': 0.15, 'description': 'Minimum value for a common codon. Only the marks in the plot use it; the table does not change'}),
                 "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Produce plot'}),
             },
             "hidden": {"output": ("STRING", {})},

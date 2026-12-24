@@ -1,0 +1,38 @@
+[
+  {
+    "finding": "N0366",
+    "node": "emboss_tfscan",
+    "why": "Class C reads the file given in 'custom'; without it the program has nothing to scan against.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/tfscan.c",
+    "make": {"dna.fa": ">one\nACGTACGTACGTACGTACGT\n"},
+    "inputs": {"sequence": "{tmp}/dna.fa", "menu": "C"},
+    "refuses": "needs a Transfac database data file"
+  },
+  {
+    "finding": "N0371",
+    "node": "emboss_vectorstrip",
+    "why": "With readfile on, vectorstrip reads only the vector file and stops with 'vectors file not found' when there is none.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/vectorstrip.c",
+    "make": {"dna.fa": ">one\nACGTACGTACGTACGTACGT\n"},
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "refuses": "a cloning vector definition file is needed"
+  },
+  {
+    "finding": "N0371",
+    "node": "emboss_vectorstrip",
+    "why": "The two linkers are read only with readfile off, and the program needs both of them.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/vectorstrip.acd",
+    "make": {"dna.fa": ">one\nACGTACGTACGTACGTACGT\n"},
+    "inputs": {"sequence": "{tmp}/dna.fa", "readfile": "N", "alinker": "ACGT"},
+    "refuses": "both the 5' and the 3' linker sequence are needed"
+  },
+  {
+    "finding": "N0372",
+    "node": "emboss_splitsource",
+    "why": "splitsource walks the source features of the feature table; a plain FASTA has none and the program crashes.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/splitsource.c",
+    "make": {"dna.fasta": ">one\nACGTACGTACGTACGTACGT\n"},
+    "inputs": {"sequence": "{tmp}/dna.fasta"},
+    "refuses": "looks like a plain FASTA file"
+  }
+]

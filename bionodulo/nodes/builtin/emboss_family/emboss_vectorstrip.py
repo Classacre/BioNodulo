@@ -49,13 +49,23 @@ class EmbossVectorstripNode(EmbossBase):
             "optional": {
                 "mismatch": ('INT', {'default': 10, 'description': 'Max allowed % mismatch'}),
                 "besthits": ('BOOLEAN', {'default': True, 'description': 'Show only the best hits (minimise mismatches)?'}),
-                "alinker": ('STRING', {'description': "The 5' sequence"}),
-                "blinker": ('STRING', {'description': "The 3' sequence"}),
+                "alinker": ('STRING', {'description': "The 5' sequence. Used only when the vector sequences are not in a file"}),
+                "blinker": ('STRING', {'description': "The 3' sequence. Used only when the vector sequences are not in a file"}),
                 "allsequences": ('BOOLEAN', {'default': False, 'description': 'Show all sequences in output'}),
-                'vectorsfile': ("FILE", {"description": 'Cloning vector definition file (optional)'}),
+                'vectorsfile': ("FILE", {"description": 'Cloning vector definition file (optional). Needed when the vector sequences are in a file'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if str(inputs.get("readfile") or "Y").strip().upper() == "N":
+            if not (inputs.get("alinker") and inputs.get("blinker")):
+                return "Without a vector file, both the 5' and the 3' linker sequence are needed."
+        elif not inputs.get("vectorsfile"):
+            return ("With the vector sequences in a file, a cloning vector definition file is "
+                    "needed; answer the question with N to type the two linkers instead.")
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
