@@ -33,18 +33,17 @@ export const FORBIDDEN_CHUNKS = ['zod', 'clerk', 'yjs', 'fuse'];
 // must exist and stay out of the start-up graph.
 export const LAZY_CHUNKS = ['WorkspaceFilePicker', 'NodeLogsPopover', 'bundledTemplates', 'nodeSearches'];
 
-// The measured start-up graph (1,095.7 kB on 2026-12-24, on top of commit
-// 1cc27e5b, once the rows and texts of the Settings panel and the cloud
+// The measured start-up graph (1,092.2 kB on 2026-12-24, on top of commit
+// fc9ff135, once the rows and texts of the Settings panel and the cloud
 // transport of the MCP app had left it), rounded up to a whole kB, plus a
 // reserve of 10 kB. The reserve is for the editor changes that were still to
-// come at that time: sample sheets, loops and validation, saving in a shared
-// workflow, cloud runs from the desktop and its local execution. A change
-// reports how much of it it used and which modules the list above the total
-// names. Do not raise the number, and write startup-modules.json anew only
-// together with it. A new surface keeps its code (dynamic import) and its
-// English strings (i18n/locales/en-surfaces/, see docs/development.md) off this
-// graph.
-export const BUDGET_BYTES = 1_106 * 1024;
+// come at that time, among them saving in a shared workflow and cloud runs from
+// the desktop app. A change reports how much of it it used and which modules
+// the list above the total names. Do not raise the number, and write
+// startup-modules.json anew only together with it. A new surface keeps its code
+// (dynamic import) and its English strings (i18n/locales/en-surfaces/, see
+// docs/development.md) off this graph.
+export const BUDGET_BYTES = 1_103 * 1024;
 
 // The web fonts' origins: index.html may hint a connection to them.
 export const ALLOWED_ORIGINS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
