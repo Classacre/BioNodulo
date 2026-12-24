@@ -20,6 +20,7 @@ import { cloudTrouble } from '../../features/cloudRuns/accountNotices';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
 import '../../i18n/locales/en-surfaces/accountNotices';
+import '../../i18n/locales/en-surfaces/transfers';
 import '../../i18n/locales/en-surfaces/workspace';
 
 interface FileEntry {
