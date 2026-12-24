@@ -88,6 +88,38 @@
     "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
   },
   {
+    "finding": "N0458",
+    "node": "samtools_fastx",
+    "inputs": {
+      "input": "{tmp}/aligned.bam",
+      "threads": 1,
+      "skipped_flags": "0"
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n"
+    },
+    "has": ["-F 0"],
+    "why": "samtools -F replaces its default 0x900 instead of adding to it, and -F 0 is the documented way to keep secondary and supplementary records, so a stored 0 must reach the command.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/doc/samtools-fasta.1"
+  },
+  {
+    "finding": "N0466",
+    "node": "samtools_fastx",
+    "inputs": {
+      "input": "{tmp}/aligned.bam",
+      "threads": 1,
+      "output_format": "fasta",
+      "illumina_casava": true,
+      "index_format": "i8"
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n"
+    },
+    "has": ["samtools fasta", " -i ", "--index-format i8"],
+    "why": "samtools prints -i for both fasta and fastq, and htslib writes the Casava field in the name line the two formats share.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_fastq.c"
+  },
+  {
     "finding": "N1408",
     "node": "copasi_simulation",
     "inputs": {

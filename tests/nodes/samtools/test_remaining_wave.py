@@ -321,6 +321,13 @@ def test_fastx_uses_collate_pipeline_and_prepares_fixed_ports(tmp_path: Path) ->
     )
 
 
+def test_fastx_says_what_an_unselected_port_and_the_flag_list_do() -> None:
+    optional = _node("samtools_fastx").INPUT_TYPES()["optional"]
+
+    assert "empty file" in optional["outputs"][1]["description"]
+    assert "2304" in optional["skipped_flags"][1]["description"]
+
+
 def test_mpileup_places_options_before_explicit_bam_index_pairs() -> None:
     mpileup = _node("samtools_mpileup")
     inputs = {
