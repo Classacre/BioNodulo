@@ -27,7 +27,8 @@ invalid_type               a node whose type is not text
 invalid_node_values        a node whose params, widgets or inputs is not an object
 unknown_parameter          a ``{{name}}`` no workflow parameter defines
 cycle                      a cycle, in the graph or inside a control node's body (``node_ids``
-                           names the nodes of one circle, in link order)
+                           names the nodes of one circle, in link order), or a step inside a loop
+                           that reads the results of that loop (without ``node_ids``)
 missing_subgraph_workflow  a subgraph node without its embedded workflow
 invalid_subgraph_port      a subgraph port list that is malformed or names a missing node
 semantic_violation         a link that breaks a declared data contract
@@ -56,7 +57,7 @@ from typing import Any, NamedTuple
 
 from bionodulo.core.credentials import is_only_a_mask
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs
+from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs, own_result_text
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
@@ -402,6 +403,11 @@ def _check_level(
             f"Cycle detected: {cycle_message(control.circled)}",
             node_ids=cycle_path([nid for nid in nodes if nid in control.circled], runs),
         )
+
+    # Not inside a subgraph that does not run: the engine never plans that level.
+    if fed_inputs is not None:
+        for read in control.own_results:
+            report.node(read.reader, "cycle", own_result_text(read))
 
     # The list of steps starts with the nodes no control node reaches by
     # itself. A provider a loop pulled into its body is one of them: it is
