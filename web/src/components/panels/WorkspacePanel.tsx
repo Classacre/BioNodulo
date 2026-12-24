@@ -90,6 +90,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const [cloudFiles, setCloudFiles] = useState<CloudFile[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState('');
+  const [listFailed, setListFailed] = useState(false);
   // The website listed fewer files than the team holds.
   const [listCut, setListCut] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -106,7 +107,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
   const loadCloudFiles = useCallback(async () => {
     if (!alive.current || !cloudAllowed) return;
     const generation = ++listGeneration.current;
-    setCloudLoading(true); setCloudError(''); setListCut(false);
+    setCloudLoading(true); setCloudError(''); setListCut(false); setListFailed(false);
     try {
       const listing = await listCloudFiles();
       if (!alive.current || generation !== listGeneration.current) return;
@@ -119,6 +120,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
         ? 'Could not list cloud files. Reconnect the MCP host and retry.'
         : cloudOnly ? t('workspace.cloudListError') : t(TROUBLE_TEXT[cloudTrouble(err)]));
       setCloudFiles([]);
+      setListFailed(true);
     }
     if (alive.current && generation === listGeneration.current) setCloudLoading(false);
   }, [t, runtime, cloudOnly, cloudAllowed]);
@@ -381,7 +383,8 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
             {cloudLoading ? (
               <div className="workspace-loading">{t('common.loading')}</div>
             ) : cloudFiles.length === 0 ? (
-              <div className="workspace-empty">{t('workspace.cloudEmpty')}</div>
+              // Without an answer nothing is known about the files, least of all that there are none.
+              listFailed && !cloudOnly ? null : <div className="workspace-empty">{t('workspace.cloudEmpty')}</div>
             ) : (
               <div className="workspace-file-list">
                 {cloudFiles.map(f => (

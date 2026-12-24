@@ -584,6 +584,7 @@ describe('WorkspacePanel', () => {
       website.mockImplementation(answer);
       await openCloudTab();
       expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText('No cloud files yet.')).not.toBeInTheDocument();
       website.mockResolvedValue(Response.json({ success: true, data: [READS] }));
       fireEvent.click(screen.getByTitle('Refresh'));
       expect(await screen.findByText('reads.fastq')).toBeInTheDocument();
