@@ -1,9 +1,12 @@
 """Identity joins, immutable inputs and cohort denominators cannot be guessed."""
 import hashlib
 import json
+from types import SimpleNamespace
+
 import pytest
 
 from bionodulo.nodes import generate_registry
+from bionodulo.nodes.registry_catalog import RegistryCatalog
 from bionodulo.nodes.generation.environments import CondaPrefixReceipt, INCOMPLETE_MARKER, RECEIPT_NAME
 from bionodulo.nodes.generation.acquisition import (
     Candidate, _inside, _identity, execution_profile_requests, package_identity, read_verified_snapshot, select_cohort,
@@ -404,3 +407,74 @@ def test_receipt_only_generation_retains_hashed_prior_evidence(tmp_path):
         assert copied.read_bytes() == content
         item = next(value for value in manifest["files"] if value["path"] == relative)
         assert item["sha256"] == "sha256:" + hashlib.sha256(content).hexdigest()
+
+
+def _registry_snapshot(tmp_path):
+    content = b'{"biotoolsID":"one","name":"One","link":[]}\n'
+    snapshot, manifest = tmp_path / "registry.jsonl", tmp_path / "manifest.json"
+    snapshot.write_bytes(content)
+    manifest.write_text(json.dumps({
+        "sha256": hashlib.sha256(content).hexdigest(), "records": 1, "complete": True,
+    }))
+    return snapshot, manifest
+
+
+def test_generate_subcommand_builds_the_definition_catalog(tmp_path, capsys, private_catalog_cache):
+    snapshot, manifest = _registry_snapshot(tmp_path)
+    output = tmp_path / "catalog.sqlite"
+
+    assert generate_registry.main([
+        "generate", "--snapshot", str(snapshot), "--manifest", str(manifest), "--output", str(output),
+    ]) == 0
+
+    assert json.loads(capsys.readouterr().out)["records"] == 1
+    assert RegistryCatalog(output).search("one")["matched_count"] == 1
+
+
+def test_acquire_links_subcommand_records_the_typed_links(tmp_path, capsys):
+    snapshot, manifest = _registry_snapshot(tmp_path)
+
+    assert generate_registry.main([
+        "acquire-links", "--snapshot", str(snapshot), "--manifest", str(manifest),
+        "--output", str(tmp_path / "links"), "--max-requests", "0",
+    ]) == 0
+
+    assert json.loads(capsys.readouterr().out)["typed_cwl_links"] == 0
+    assert (tmp_path / "links" / "summary.json").is_file()
+
+
+def test_audit_subcommand_reports_every_entry_once_at_the_end(tmp_path, monkeypatch):
+    from bionodulo.nodes import cwl_reference_runtime
+    from bionodulo.nodes.contract import compiler
+
+    def spec(node_id):
+        reference = SimpleNamespace(source_uri="https://example.org/" + node_id, biotools_accession=node_id,
+                                    source_text="class: CommandLineTool\n")
+        return SimpleNamespace(identity=SimpleNamespace(machine_id=node_id), cwl_reference=reference,
+                               contract_digest=lambda: "sha256:" + "0" * 64)
+
+    output = tmp_path / "audit"
+    seen_before_the_end = []
+
+    async def verify_runtime(item, workspace_dir):
+        seen_before_the_end.append((output / "audit.json").exists())
+        if item.identity.machine_id == "bad":
+            raise ValueError("no runtime")
+        return {"engine": "1"}
+
+    monkeypatch.setattr(compiler, "parse_catalog_entry", lambda value: spec(value["id"]))
+    monkeypatch.setattr(cwl_reference_runtime, "verify_reference_runtime", verify_runtime)
+    monkeypatch.setattr(generate_registry.subprocess, "run",
+                        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout=b"ok", stderr=b""))
+    monkeypatch.setenv("BIONODULO_CWLTOOL", "cwltool")
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"specs": [{"id": "good"}, {"id": "bad"}]}))
+
+    assert generate_registry.main(["audit", str(catalog), str(output)]) == 1
+
+    report = json.loads((output / "audit.json").read_text())
+    assert report["nodes"] == 2
+    assert report["runtime_readiness"] == {"passed": 1, "failed": 1}
+    assert report["records"][1]["runtime_error"] == "ValueError: no runtime"
+    assert seen_before_the_end == [False, False]
+    assert (output / "good" / "validation.stdout.log").read_bytes() == b"ok"

@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
+from bionodulo.nodes._fsutil import sha256_file
 from bionodulo.nodes.contract.environments import (
     CondaLockedArtifact,
     ExecutionPlatform,
@@ -53,14 +54,6 @@ class CondaPrefixReceipt:
 
 def _sha256_bytes(payload: bytes) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
 
 
 def _canonical_bytes(value: object) -> bytes:
@@ -188,7 +181,7 @@ def _verify_installed_paths(
             except OSError as error:
                 raise ValueError(f"installed Conda path is missing: {relative}") from error
             if stat.S_ISREG(mode):
-                actual_hash = _sha256_file(target)
+                actual_hash = sha256_file(target)
                 actual_inventory.append(
                     {"path": relative, "type": "file", "sha256": actual_hash, "size": target.stat().st_size}
                 )
@@ -217,7 +210,7 @@ def _verify_installed_paths(
                 if os.path.commonpath((str(prefix), str(resolved))) != str(prefix):
                     raise ValueError(f"installed Conda symlink escapes its prefix: {relative}")
                 if resolved.is_file():
-                    resolved_hash = _sha256_file(resolved)
+                    resolved_hash = sha256_file(resolved)
                     actual_inventory.append(
                         {
                             "path": relative,
@@ -537,8 +530,8 @@ def solve_conda_environment(
     )
     receipt = replace(
         receipt,
-        solver_stdout_sha256=_sha256_file(solver_stdout),
-        solver_stderr_sha256=_sha256_file(solver_stderr),
+        solver_stdout_sha256=sha256_file(solver_stdout),
+        solver_stderr_sha256=sha256_file(solver_stderr),
     )
     _publish_receipt(final_prefix, receipt)
     marker.unlink()
@@ -592,8 +585,8 @@ def recover_conda_environment(
     )
     receipt = replace(
         receipt,
-        solver_stdout_sha256=_sha256_file(solver_stdout),
-        solver_stderr_sha256=_sha256_file(solver_stderr),
+        solver_stdout_sha256=sha256_file(solver_stdout),
+        solver_stderr_sha256=sha256_file(solver_stderr),
     )
     _publish_receipt(final_prefix, receipt)
     marker.unlink()

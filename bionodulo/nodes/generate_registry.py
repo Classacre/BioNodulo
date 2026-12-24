@@ -1,5 +1,12 @@
 """Generate executable nodes from explicit bio.tools-linked upstream CWL.
 
+Without a subcommand this imports a repository of CWL descriptors.
+The subcommands work on the whole registry or on a generated catalog:
+
+  generate       build the packaged bio.tools definition catalog from a snapshot
+  acquire-links  fetch the CWL sources a snapshot links to explicitly
+  audit          validate every document of a generated CWL catalog and probe its runtime
+
 The default operation only scans. --realize resolves a deterministic cohort's
 exact software requirements on native Linux, retaining failures and actual
 locks. Generated nodes remain scientifically unverified until independently
@@ -8,6 +15,7 @@ tested; a successful installation is not execution evidence.
 from __future__ import annotations
 
 import argparse
+import asyncio
 from collections import Counter
 from datetime import datetime, timezone
 import hashlib
@@ -16,7 +24,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
+import sys
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -24,6 +32,7 @@ from urllib.request import Request, urlopen
 
 from pydantic import TypeAdapter
 
+from bionodulo.nodes._fsutil import atomic_write_bytes, atomic_write_json, sha256_file
 from bionodulo.nodes.contract.environments import PixiEnvironment
 from bionodulo.nodes.contract.model import NodeSpec
 from bionodulo.nodes.generation.acquisition import read_verified_snapshot, scan_repository, select_cohort
@@ -44,18 +53,6 @@ class EnvironmentUnavailableError(RuntimeError):
     """A no-install generation pass has no complete verified environment."""
 
 
-def atomic_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".generation-", suffix=".json", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(value, stream, indent=2, allow_nan=False)
-            stream.write("\n")
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-
-
 def _json_object(path: Path) -> dict:
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 64 * 1024 * 1024:
         raise ValueError(f"generation receipt is missing, unsafe, or too large: {path}")
@@ -63,27 +60,6 @@ def _json_object(path: Path) -> dict:
     if type(value) is not dict:
         raise ValueError(f"generation receipt must be a JSON object: {path}")
     return value
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
-
-
-def _atomic_bytes(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".generation-evidence-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
 def retain_prior_generation_evidence(source: Path, output: Path) -> dict[str, object]:
@@ -129,7 +105,7 @@ def retain_prior_generation_evidence(source: Path, output: Path) -> dict[str, ob
         if type(value) is not dict:
             raise ValueError(f"prior generation evidence must be a JSON object: {relative}")
         destination = evidence_root / relative
-        _atomic_bytes(destination, content)
+        atomic_write_bytes(destination, content)
         entries.append(
             {
                 "path": relative.as_posix(),
@@ -144,10 +120,10 @@ def retain_prior_generation_evidence(source: Path, output: Path) -> dict[str, ob
         "files": entries,
     }
     manifest_path = evidence_root / "manifest.json"
-    atomic_json(manifest_path, manifest)
+    atomic_write_json(manifest_path, manifest)
     return {
         "manifest": "acquisition-evidence/manifest.json",
-        "manifest_sha256": _sha256_file(manifest_path),
+        "manifest_sha256": sha256_file(manifest_path),
         "files": len(entries),
         "bytes": total,
     }
@@ -294,7 +270,7 @@ def resume_verified_environment(
         if expected_digest is None:
             continue
         log_path = prefix.parent / f".{prefix.name}.micromamba-create.{suffix}.log"
-        if not log_path.is_file() or log_path.is_symlink() or _sha256_file(log_path) != expected_digest:
+        if not log_path.is_file() or log_path.is_symlink() or sha256_file(log_path) != expected_digest:
             raise ValueError(f"stored solver {suffix} log does not match its environment receipt")
     return environment, output_receipt
 
@@ -380,8 +356,111 @@ def resume_or_recover_environment(
         )
 
 
+_PROG = "python -m bionodulo.nodes.generate_registry"
+
+
+def _generate_definitions(argv: list[str]) -> int:
+    from bionodulo.nodes.generation.biotools_build import generate_catalog
+    from bionodulo.nodes.registry_catalog import DEFAULT_CATALOG
+
+    parser = argparse.ArgumentParser(
+        prog=f"{_PROG} generate",
+        description="Build the packaged bio.tools definition catalog from a verified snapshot.",
+    )
+    parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=DEFAULT_CATALOG)
+    args = parser.parse_args(argv)
+    print(json.dumps(generate_catalog(args.snapshot, args.manifest, args.output), indent=2))
+    return 0
+
+
+def _acquire_links(argv: list[str]) -> int:
+    from bionodulo.nodes.generation.source_links import acquire_typed_cwl
+
+    parser = argparse.ArgumentParser(
+        prog=f"{_PROG} acquire-links",
+        description="Acquire exact typed CWL source links from a hash-verified bio.tools snapshot.",
+    )
+    parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--timeout", type=float, default=15)
+    parser.add_argument("--delay", type=float, default=0.25)
+    parser.add_argument("--max-requests", type=int, default=None)
+    args = parser.parse_args(argv)
+    summary = acquire_typed_cwl(args.snapshot, args.manifest, args.output, timeout=args.timeout,
+                                delay=args.delay, max_requests=args.max_requests)
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
+async def audit_generated_catalog(catalog: Path, output: Path) -> int:
+    """Validate each generated CWL document and probe its declared runtime.
+
+    No biological command is run and no scientific coverage is claimed. The
+    logs of every validation are retained; ``audit.json`` holds one result per
+    catalog entry. Returns 1 when any entry fails.
+    """
+    from bionodulo.nodes.contract.compiler import parse_catalog_entry
+    from bionodulo.nodes.cwl_reference_runtime import verify_reference_runtime
+
+    records = []
+    output.mkdir(parents=True, exist_ok=True)
+    for value in json.loads(catalog.read_text(encoding="utf-8"))["specs"]:
+        spec = parse_catalog_entry(value)
+        item = {"node_id": spec.identity.machine_id, "source_uri": spec.cwl_reference.source_uri,
+                "accession": spec.cwl_reference.biotools_accession, "contract_digest": spec.contract_digest()}
+        target = output / spec.identity.machine_id
+        target.mkdir(exist_ok=True)
+        descriptor = target / "source.cwl"
+        descriptor.write_text(spec.cwl_reference.source_text, encoding="utf-8", newline="")
+        try:
+            result = subprocess.run([os.environ["BIONODULO_CWLTOOL"], "--skip-schemas", "--validate", str(descriptor)],
+                                    capture_output=True, timeout=60)
+            (target / "validation.stdout.log").write_bytes(result.stdout)
+            (target / "validation.stderr.log").write_bytes(result.stderr)
+            item["descriptor_validation"] = "passed" if result.returncode == 0 else "failed"
+            item["validation_exit_code"] = result.returncode
+        except Exception as error:
+            item["descriptor_validation"] = "failed"
+            item["validation_error"] = f"{type(error).__name__}: {error}"
+        try:
+            item["runtime_receipt"] = await verify_reference_runtime(spec, workspace_dir=output)
+            item["runtime_readiness"] = "passed"
+        except Exception as error:
+            item["runtime_readiness"] = "failed"
+            item["runtime_error"] = f"{type(error).__name__}: {error}"
+        records.append(item)
+        print(json.dumps({key: value for key, value in item.items() if key != "runtime_receipt"}), flush=True)
+    atomic_write_json(output / "audit.json", {
+        "catalog": str(catalog), "nodes": len(records),
+        "descriptor_validation": dict(Counter(item["descriptor_validation"] for item in records)),
+        "runtime_readiness": dict(Counter(item["runtime_readiness"] for item in records)),
+        "scope": "CWL syntax and runtime identity only; no biological execution or scientific validation",
+        "records": records,
+    })
+    return int(any(item["descriptor_validation"] != "passed" or item["runtime_readiness"] != "passed"
+                   for item in records))
+
+
+def _audit(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog=f"{_PROG} audit", description=audit_generated_catalog.__doc__)
+    parser.add_argument("catalog", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args(argv)
+    return asyncio.run(audit_generated_catalog(args.catalog, args.output))
+
+
+_SUBCOMMANDS = {"generate": _generate_definitions, "acquire-links": _acquire_links, "audit": _audit}
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in _SUBCOMMANDS:
+        return _SUBCOMMANDS[argv[0]](argv[1:])
+    parser = argparse.ArgumentParser(prog=_PROG, description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repository", type=Path, required=True)
     parser.add_argument("--revision", required=True, help="Full immutable Git commit")
     parser.add_argument("--source-url", required=True)
@@ -446,10 +525,10 @@ def main(argv: list[str] | None = None) -> int:
                                             if item.status == "generated_unverified" and item.accession is not None}),
             "candidates": [item.to_dict() for item in candidates],
         }
-        atomic_json(args.output / "coverage.json", coverage)
-        atomic_json(args.output / "catalog.json", {"schema_version": 1, "specs": [item.model_dump(mode="json") for item in specs]})
-        atomic_json(args.output / "prefixes.json", prefixes)
-        atomic_json(
+        atomic_write_json(args.output / "coverage.json", coverage)
+        atomic_write_json(args.output / "catalog.json", {"schema_version": 1, "specs": [item.model_dump(mode="json") for item in specs]})
+        atomic_write_json(args.output / "prefixes.json", prefixes)
+        atomic_write_json(
             args.output / "runs" / f"{run_id}.json",
             {
                 "schema_version": 1,
@@ -490,11 +569,11 @@ def main(argv: list[str] | None = None) -> int:
         "executable": str(engine_path.resolve()),
         "version": engine_version,
         "version_output": engine_result.stdout.strip(),
-        "sha256": _sha256_file(engine_path),
+        "sha256": sha256_file(engine_path),
         "size_bytes": engine_path.stat().st_size,
         "dependency_lock_status": "external_environment_not_byte_locked",
     }
-    atomic_json(args.output / "engine.json", engine_receipt)
+    atomic_write_json(args.output / "engine.json", engine_receipt)
     for candidate in cohort:
         group_key = hashlib.sha256(json.dumps(candidate.requests).encode()).hexdigest()[:16]
         print(json.dumps({"descriptor": candidate.descriptor, "stage": "realizing", "requests": candidate.requests}), flush=True)
@@ -544,8 +623,8 @@ def main(argv: list[str] | None = None) -> int:
                         else solve_conda_environment(candidate.requests, prefix=prefix, micromamba=args.micromamba)
                     )
                     environments[candidate.requests] = (environment, receipt)
-                    atomic_json(environment_path, environment.model_dump(mode="json"))
-                    atomic_json(receipt_path, receipt.to_dict())
+                    atomic_write_json(environment_path, environment.model_dump(mode="json"))
+                    atomic_write_json(receipt_path, receipt.to_dict())
                 except Exception as error:
                     environments[candidate.requests] = error
                     raise

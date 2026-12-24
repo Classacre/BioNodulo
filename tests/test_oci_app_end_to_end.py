@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bionodulo.nodes.registry import NodeRegistry
-from scripts.oci_twobit_oracle import decode_twobit
+from tests.support.oci_twobit_oracle import decode_twobit
 
 
 pytestmark = [pytest.mark.optin, pytest.mark.skipif(

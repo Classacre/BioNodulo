@@ -38,7 +38,8 @@ from bionodulo.nodes import registry_catalog
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.node_info import node_info
 from bionodulo.nodes.registry import NodeRegistry
-from bionodulo.nodes.registry_catalog import RegistryCatalog, generate_catalog, generated_node_id
+from bionodulo.nodes.generation.biotools_build import generate_catalog, verify_catalog
+from bionodulo.nodes.registry_catalog import RegistryCatalog, generated_node_id
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NODE_INDEX: dict[str, str] = json.loads((REPO_ROOT / "bionodulo/nodes/node_index.json").read_text(encoding="utf-8"))
@@ -1198,7 +1199,7 @@ def test_two_catalog_readers_share_one_expansion_and_one_connection(
     second = RegistryCatalog(packed)
     node_id = generated_node_id(records[0]["biotoolsID"])
     assert second.get(node_id)["source_record"] == records[0]
-    assert first.verify()["verified_definitions"] == len(records)
+    assert verify_catalog(first)["verified_definitions"] == len(records)
 
     assert sorted(expansion_dir.iterdir()) == [expected]
     assert expected.stat().st_mtime_ns == written
@@ -1505,12 +1506,35 @@ def windows_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return profile
 
 
-def test_windows_cache_directory_outside_the_profile_is_not_shared(
+def test_windows_cache_directory_outside_the_profile_gives_way_to_local_app_data(
     windows_profile: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     data_drive = tmp_path / "data" / "cache"
     data_drive.mkdir(parents=True)
     monkeypatch.setenv("BIONODULO_CACHE_DIR", str(data_drive))
+
+    directory = registry_catalog._expansion_dir()
+
+    # The next process finds it there, so it expands the catalog once.
+    assert directory == windows_profile / "AppData" / "Local" / "BioNodulo" / "bionodulo-biotools"
+    assert directory.is_dir()
+    assert registry_catalog._PRIVATE_EXPANSION_DIR is None
+
+
+@pytest.mark.parametrize("local_app_data", ["", "relative/appdata", "outside"])
+def test_windows_without_trusted_local_app_data_expands_privately(
+    windows_profile: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, local_app_data: str
+) -> None:
+    data_drive = tmp_path / "data" / "cache"
+    data_drive.mkdir(parents=True)
+    monkeypatch.setenv("BIONODULO_CACHE_DIR", str(data_drive))
+    if local_app_data == "outside":
+        # An app data folder that is not there, on a drive outside the profile.
+        local_app_data = str(data_drive / "missing" / "Local")
+        monkeypatch.setenv("LOCALAPPDATA", local_app_data)
+        monkeypatch.setattr(registry_catalog, "_inside_user_profile", lambda _directory: False)
+    else:
+        monkeypatch.setenv("LOCALAPPDATA", local_app_data)
 
     directory = registry_catalog._expansion_dir()
 
