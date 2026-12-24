@@ -86,7 +86,7 @@ class MetaboAnalystStatsNode(MetabolomicsCommandNode):
                 "label_type": ("STRING", {"default": "disc", "options": ["disc", "cont"]}),
                 "row_norm": (
                     "STRING",
-                    {"default": "MedianNorm", "options": ["MedianNorm", "SumNorm", "QuantileNorm", "CompNorm", "SpecNorm"]},
+                    {"default": "MedianNorm", "options": ["MedianNorm", "SumNorm", "QuantileNorm"]},
                 ),
                 "trans_norm": ("STRING", {"default": "LogNorm", "options": ["LogNorm", "CrNorm", "NULL"]}),
                 "scale_norm": (
@@ -114,7 +114,7 @@ class MetaboAnalystStatsNode(MetabolomicsCommandNode):
         choices = {
             "format": ("rowu", "colu", "rowp", "colp"),
             "label_type": ("disc", "cont"),
-            "row_norm": ("MedianNorm", "SumNorm", "QuantileNorm", "CompNorm", "SpecNorm"),
+            "row_norm": ("MedianNorm", "SumNorm", "QuantileNorm"),
             "trans_norm": ("LogNorm", "CrNorm", "NULL"),
             "scale_norm": ("AutoNorm", "ParetoNorm", "MeanCenter", "RangeNorm", "NULL"),
             "test_method": ("welch", "student", "wilcox"),
@@ -129,6 +129,13 @@ class MetaboAnalystStatsNode(MetabolomicsCommandNode):
             "test_method": "welch",
             "pval_type": "fdr",
         }
+        row_norm = str(inputs.get("row_norm", "MedianNorm"))
+        missing = {"CompNorm": "a reference feature", "SpecNorm": "a factor for each sample"}.get(row_norm)
+        if missing:
+            return (
+                f"row_norm {row_norm} needs {missing}, which this node cannot pass: "
+                "use MedianNorm, SumNorm or QuantileNorm"
+            )
         for key, allowed in choices.items():
             validation = validate_choice(inputs.get(key, defaults[key]), key, allowed)
             if validation is not True:
@@ -196,7 +203,7 @@ class MetaboAnalystStatsNode(MetabolomicsCommandNode):
 
             data_table <- {r_string(path_value(inputs.get('data_table')))}
             if (!file.exists(data_table)) stop(paste("Input data table not found:", data_table))
-            mSet <- InitDataObjects("conc", "stat", paired = {_r_bool(inputs.get('paired', False))})
+            mSet <- InitDataObjects("conc", "stat", paired = {_r_bool(inputs.get('paired', False))}, default.dpi = 72)
             mSet <- Read.TextData(mSet, data_table, format = {r_string(inputs.get('format', 'rowu'))}, lbl.type = {r_string(inputs.get('label_type', 'disc'))})
             mSet <- SanityCheckData(mSet)
             mSet <- ReplaceMin(mSet)

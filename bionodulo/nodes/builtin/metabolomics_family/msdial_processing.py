@@ -40,7 +40,7 @@ class MSDIALProcessingNode(MetabolomicsCommandNode):
     SOURCE_URL = GIT_URL
     UPSTREAM_SOURCE = "MsdialConsoleAppCore/Program.cs; MsdialConsoleAppCore/Process/MainProcess.cs"
     EXTERNAL_INSTALLATION = (
-        "MS-DIAL 4.92 is not a Conda package; stage MsdialConsoleApp.exe as the required file input."
+        "MS-DIAL 4.92 is not a Conda package; stage a self-contained build of MsdialConsoleApp as the required file input."
     )
     EXIT_SEMANTICS = (
         "MS-DIAL returns a non-zero integer for invalid arguments or caught processing errors; "
@@ -51,19 +51,40 @@ class MSDIALProcessingNode(MetabolomicsCommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "msdial_executable": ("FILE", {"description": "Staged MsdialConsoleApp.exe"}),
+                "msdial_executable": (
+                    "FILE",
+                    {"description": "MsdialConsoleApp program file, from a self-contained build for this system"},
+                ),
                 "input_dir": ("DIRECTORY", {"description": "Directory containing files to process"}),
                 "parameter_file": ("FILE", {"description": "MS-DIAL 4.92 method/parameter file"}),
             },
             "optional": {
                 "analysis_type": ("STRING", {"default": "lcmsdda", "options": list(ANALYSIS_TYPES)}),
-                "use_mono": ("BOOLEAN", {"default": True}),
-                "keep_project_file": ("BOOLEAN", {"default": False, "description": "Pass -p"}),
+                "use_mono": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Start the program through Mono. The 4.92 console app is a .NET Core program, "
+                            "which Mono does not run"
+                        ),
+                    },
+                ),
+                "keep_project_file": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Pass -p: also write a .mtd project file, into the input folder and not the results",
+                    },
+                ),
                 "multi_collision_energy": (
                     "BOOLEAN",
                     {"default": False, "description": "Pass -mCE for LC-MS DIA multi-collision-energy mode"},
                 ),
-                "target_mz": ("FLOAT", {"default": 0.0, "min": 0.0, "description": "Optional -target m/z"}),
+                "target_mz": (
+                    "FLOAT",
+                    {"default": 0.0, "min": 0.0, "description": "Optional -target m/z, for lcmsdda and lcmsdia only"},
+                ),
                 "output_name": ("STRING", {"default": ""}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -86,6 +107,11 @@ class MSDIALProcessingNode(MetabolomicsCommandNode):
             return validation
         if inputs.get("multi_collision_energy", False) and analysis_type != "lcmsdia":
             return "Input 'multi_collision_energy' is supported only for analysis_type='lcmsdia'"
+        if inputs.get("target_mz", 0.0) > 0 and analysis_type not in ("lcmsdda", "lcmsdia"):
+            return (
+                f"Input 'target_mz' {inputs.get('target_mz')} is ignored by analysis_type='{analysis_type}': "
+                "set it to 0 or use lcmsdda or lcmsdia"
+            )
         return True
 
     @classmethod
@@ -93,12 +119,17 @@ class MSDIALProcessingNode(MetabolomicsCommandNode):
         return safe_output_stem(inputs.get("output_name"), str(inputs.get("analysis_type", "lcmsdda")))
 
     @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        # The console app writes into its output folder and does not create it.
+        outputs[0].mkdir(parents=True, exist_ok=True)
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         cls.require_valid_inputs(inputs)
         output = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         results_dir = output / cls.output_stem(inputs, "lcmsdda")
         command: list[str] = []
-        if inputs.get("use_mono", True):
+        if inputs.get("use_mono", False):
             command.append("mono")
         command.extend(
             [

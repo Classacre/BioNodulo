@@ -87,7 +87,10 @@
       "binning_files": [
         "bin1.tsv"
       ],
-      "filter": 101
+      "filter": 101,
+      "min_length": 1,
+      "min_completeness": 50,
+      "max_contamination": 10
     },
     "refuses": "filter"
   },
@@ -102,7 +105,10 @@
         "bin1.tsv"
       ],
       "ncbi_mode": "data",
-      "ncbi_dir": "/ref/ncbi"
+      "ncbi_dir": "/ref/ncbi",
+      "min_length": 1,
+      "min_completeness": 50,
+      "max_contamination": 10
     },
     "has": [
       "if [ -f output/genome_metrics_cami1.tsv ]; then cp output/genome_metrics_cami1.tsv "
@@ -117,7 +123,10 @@
       "gold_standard_file": "gold.tsv",
       "binning_files": [
         "bin1.tsv"
-      ]
+      ],
+      "min_length": 1,
+      "min_completeness": 50,
+      "max_contamination": 10
     },
     "has": [
       "cp output/heatmap_bar.png "
