@@ -73,6 +73,7 @@ OPTIONAL_MODULES = {
 # Declared runtime dependencies that no source file imports by name.
 USED_WITHOUT_AN_IMPORT = {
     "litellm": "loaded with importlib in a worker thread (bionodulo/ai/llm_backend.py)",
+    "pod5": "the program of the POD5 Subset step imports it; the extra lets the tests run it with the real library",
     "python-multipart": "FastAPI parses form and file uploads with it",
     "redis": "slowapi's rate-limit storage when BIONODULO_RATE_LIMIT_REDIS_URL or BIONODULO_REDIS_URL is set",
     "uvloop": "uvicorn's event loop where it is installed",

@@ -15,7 +15,9 @@ Only files are read; no node module is imported.
   node_metadata.json knows.
 * A builtin node's imports are every absolute import anywhere in the module that
   defines its class: at module level, in helper functions and in the class.
-  Relative imports (the family adapter modules) are not followed.
+  Relative imports (the family adapter modules) are not followed. A program that
+  a node hands to the environment's Python is text and not an import here;
+  tests/test_pod5_subset_step.py checks what that of the POD5 Subset step imports.
 * The worker carries what pixi.lock selects for the worker environment on both
   of its platforms.
 * The desktop carries pyproject.toml's dependencies, the extras that both desktop
@@ -64,16 +66,7 @@ class Gap(NamedTuple):
 
 # (distribution, node id, install) -> the templates that use the node, and why
 # the install may lack the distribution.
-_POD5 = Gap(
-    ("robust_designer.json",),
-    "pod5_subset imports pod5 in the backend's process and no shipped install passes the nanopore extra, so the "
-    "POD5 step of the template fails at run time. Shipping pod5 (about 290 MB installed) or marking the template "
-    "has not been decided.",
-)
-KNOWN_GAPS: dict[tuple[str, str, str], Gap] = {
-    ("pod5", "pod5_subset", "desktop"): _POD5,
-    ("pod5", "pod5_subset", "worker"): _POD5,
-}
+KNOWN_GAPS: dict[tuple[str, str, str], Gap] = {}
 
 
 def _type_values(value: object) -> Iterator[str]:
@@ -231,7 +224,7 @@ def test_the_scan_sees_every_kind_of_import_of_every_kind_of_node() -> None:
 
     expected = {
         # An import inside run(), of a node inside a subgraph.
-        "pod5_subset": "pod5",
+        "m6a_validation_metrics": "numpy",
         # An import inside another method of the class.
         "bp_seq_stats": "biopython",
         # A node that also starts an external tool.

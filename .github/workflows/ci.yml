@@ -126,12 +126,9 @@ jobs:
         run: python scripts/compile_catalog.py --check
 
       # Cloud workers never solve an environment, so every template must
-      # resolve to a committed lock. ROBUST Designer is the known exception:
-      # its environment abe4be5848158d47 pins awscli 2.36.2 and pod5 0.3.44,
-      # which cannot be installed together, so no lock can exist until one of
-      # them changes. The audit fails as soon as it passes.
+      # resolve to a committed lock.
       - name: Check template environment locks
-        run: python scripts/audit_template_environment_locks.py --known-failure robust_designer.json
+        run: python scripts/audit_template_environment_locks.py
 
       # The worker image installs with `pixi install --locked`, so a manifest
       # change without a regenerated lock must fail here, before a release.
