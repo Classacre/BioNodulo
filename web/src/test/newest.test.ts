@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { roomRule } from '../features/workflow/documents';
-import { holdsRow, newestOf } from '../features/workflow/newest';
+import { holdsRow, newestOf, stampedAt, tabHoldsRow } from '../features/workflow/newest';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../types';
 
 const EARLIER = '2026-12-24T08:00:00.000Z';
@@ -29,7 +29,18 @@ describe('which of a room and a saved row is newer', () => {
   });
 
   it('is what the save queue asks, once this file is loaded', () => {
-    expect(roomRule.current).toEqual({ newestOf, holdsRow });
+    expect(roomRule.current).toEqual({ newestOf, stampedAt, tabHoldsRow });
+  });
+
+  it('takes a stamp for the save a row holds only when the two are the same moment', () => {
+    expect(stampedAt(LATER, LATER)).toBe(true);
+    expect(stampedAt('2026-12-24T09:00:00Z', LATER)).toBe(true);
+    expect(stampedAt(EARLIER, LATER)).toBe(false);
+    // A row that was just read is never older than a stamp that is true.
+    expect(stampedAt(LATER, EARLIER)).toBe(false);
+    expect(stampedAt(undefined, LATER)).toBe(false);
+    expect(stampedAt(LATER, undefined)).toBe(false);
+    expect(stampedAt('yesterday', 'yesterday')).toBe(false);
   });
 });
 
@@ -93,6 +104,16 @@ describe('whether a tab holds everything a row changed since the tab\'s last sav
     expect(holdsRow(base, base, { ...base, comments: [comment] })).toBe(false);
     expect(holdsRow(base, { ...base, comments: [comment] }, { ...base, comments: [comment] })).toBe(true);
     expect(holdsRow({ ...base, comments: [comment] }, { ...base, comments: [comment] }, base)).toBe(false);
+  });
+
+  it('is not asked of a tab at a revision from before the stamp it knows', () => {
+    const mine = workflow([node('a', 'mine'), node('b')]);
+    expect(tabHoldsRow(null, EARLIER, base, mine, base)).toBe(true);
+    expect(tabHoldsRow({ revision: EARLIER }, EARLIER, base, mine, base)).toBe(true);
+    expect(tabHoldsRow({ revision: EARLIER }, LATER, base, mine, base)).toBe(true);
+    expect(tabHoldsRow({ revision: LATER }, EARLIER, base, mine, base)).toBe(false);
+    expect(tabHoldsRow({ revision: LATER }, undefined, base, mine, base)).toBe(false);
+    expect(tabHoldsRow(null, EARLIER, base, mine, workflow([node('a'), node('b', 'theirs')]))).toBe(false);
   });
 
   describe('links into one input', () => {

@@ -771,7 +771,7 @@ export class CloudSaveQueue {
       if (CloudSaveQueue.liveRoomWins && this.documents.isShared(id)) return row;
       const rule = roomRule.current;
       if (!rule) return null;
-      if (this.stampIsAt(this.documents.roomStamp(id)?.revision, revision) || this.holdsRowsChanges(id, key, row)) return row;
+      if (rule.stampedAt(this.documents.roomStamp(id)?.revision, revision) || this.holdsRowsChanges(id, key, row)) return row;
       while (rule.newestOf(revision, this.documents.roomStamp(id)) !== 'room') {
         if (!this.documents.isShared(id) || Date.now() >= until) return null;
         await new Promise(resolve => { setTimeout(resolve, STAMP_LOOK_MS); });
@@ -786,31 +786,20 @@ export class CloudSaveQueue {
       if (!current()) return null;
       const stamp = this.documents.roomStamp(id)?.revision;
       const now = cloudWorkflowRevision(again);
-      if (this.stampIsAt(stamp, now ?? '')) return again;
+      if (rule.stampedAt(stamp, now)) return again;
       // Saved once more, past the stamp: judged anew. Anything else is a stamp ahead of the row as it is.
       if (!now || rule.newestOf(now, { revision: stamp ?? '' }) === 'room') return null;
       row = again;
     }
   }
 
-  /**
-   * Whether a stamp names exactly this revision of the row. Asked about a row
-   * that was just read, which cannot be older than a stamp that is true.
-   */
-  private stampIsAt(stamp: string | undefined, revision: string): boolean {
-    const newestOf = roomRule.current?.newestOf;
-    return Boolean(stamp && newestOf) && newestOf!(revision, { revision: stamp! }) === 'room'
-      && newestOf!(stamp!, { revision }) === 'room';
-  }
-
   /** Whether the content being saved holds everything this row changed since the tab's last save (see roomsRow). */
   private holdsRowsChanges(id: string, key: string, row: Workflow): boolean {
-    const rule = roomRule.current;
     const savedKey = this.documents.savedKey(id);
-    if (!rule || savedKey === undefined || !this.documents.isRoomFed(id)) return false;
-    const stamp = this.documents.roomStamp(id);
-    if (stamp && rule.newestOf(stamp.revision, { revision: this.documents.updatedAt(id) ?? '' }) !== 'room') return false;
-    return rule.holdsRow(storedWorkflow(savedKey), storedWorkflow(key), storedWorkflow(workflowSaveKey(row)));
+    return savedKey !== undefined && this.documents.isRoomFed(id) && Boolean(roomRule.current?.tabHoldsRow(
+      this.documents.roomStamp(id), this.documents.updatedAt(id),
+      storedWorkflow(savedKey), storedWorkflow(key), storedWorkflow(workflowSaveKey(row)),
+    ));
   }
 
   /**
@@ -924,7 +913,7 @@ export class CloudSaveQueue {
       }
       if (!this.alive() || this.documents.isShared(id)) return;
       const revision = row && cloudWorkflowRevision(row);
-      const rooms = Boolean(revision) && this.stampIsAt(this.documents.roomStamp(id)?.revision, revision as string);
+      const rooms = Boolean(revision && roomRule.current?.stampedAt(this.documents.roomStamp(id)?.revision, revision));
       const savedKey = this.documents.savedKey(id);
       const latest = this.latestKeys.get(id);
       const unedited = latest === undefined || latest === savedKey;
@@ -968,7 +957,7 @@ export class CloudSaveQueue {
       // The person may have loaded the newer revision meanwhile.
       if (!this.alive() || !this.documents.isConflicted(id)) return;
       const revision = cloudWorkflowRevision(row);
-      if (!revision || !this.stampIsAt(held, revision)) return;
+      if (!revision || !roomRule.current?.stampedAt(held, revision)) return;
       this.sent.delete(id);
       // The saved state is the row as it was read, with any link the tab leaves out.
       this.rowDiffers.delete(id);

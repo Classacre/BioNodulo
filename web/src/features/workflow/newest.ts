@@ -47,6 +47,17 @@ export function newestOf(
   return roomContent !== undefined && roomContent === stamp.content ? 'row' : 'unknown';
 }
 
+/**
+ * Whether a stamp names exactly this revision of the row. Asked about a row
+ * that was just read: a stamp is written with the revision of a confirmed
+ * save, so such a row cannot be older than a stamp that is true, and a later
+ * stamp names no save of it (a guest with a changed client can write one).
+ */
+export function stampedAt(stamp: string | undefined, rowRevision: string | undefined): boolean {
+  return Boolean(stamp) && newestOf(rowRevision, { revision: stamp! }) === 'room'
+    && newestOf(stamp, { revision: rowRevision ?? '' }) === 'room';
+}
+
 const ABSENT = '';
 
 /** Everything a workflow holds that a save can change, each thing by a key of its own with the text it is compared by. */
@@ -91,4 +102,17 @@ export function holdsRow(base: Workflow, mine: Workflow, row: Workflow): boolean
   return true;
 }
 
-roomRule.current = { newestOf, holdsRow };
+/**
+ * holdsRow for a tab at `tabRevision` that knows this stamp of its room. A tab
+ * at a revision from before the stamp does not hold the room's last save as
+ * its own: what it last saved says nothing about who changed what since, so
+ * for such a tab only the stamp counts.
+ */
+export function tabHoldsRow(
+  stamp: { revision: string } | null, tabRevision: string | undefined, base: Workflow, mine: Workflow, row: Workflow,
+): boolean {
+  if (stamp && newestOf(stamp.revision, { revision: tabRevision ?? '' }) !== 'room') return false;
+  return holdsRow(base, mine, row);
+}
+
+roomRule.current = { newestOf, stampedAt, tabHoldsRow };

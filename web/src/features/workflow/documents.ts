@@ -110,7 +110,9 @@ export const roomSteps: { track: (() => RoomChanges) | null } = { track: null };
  * once the collaboration unit is loaded. Before that no tab was ever in a
  * room, and no row is a room's save.
  */
-export const roomRule: { current: Pick<typeof import('./newest'), 'newestOf' | 'holdsRow'> | null } = { current: null };
+export const roomRule: {
+  current: Pick<typeof import('./newest'), 'newestOf' | 'stampedAt' | 'tabHoldsRow'> | null;
+} = { current: null };
 
 /**
  * The undo steps of one open document. A step goes from one graph to another.
