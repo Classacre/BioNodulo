@@ -222,7 +222,7 @@ class IVarTrimNode(CommandNode):
                 "-@",
                 str(inputs.get("threads", 1)),
                 "-T",
-                "${TMPDIR:-.}",
+                f"{out}/sort",
                 "-o",
                 f"{out}/trimmed.sorted.bam",
                 "-",

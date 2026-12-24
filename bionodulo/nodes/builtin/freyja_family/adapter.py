@@ -229,7 +229,7 @@ class FreyjaBootNode(CommandNode):
             "--pathogen",
             str(inputs.get("pathogen", "SARS-CoV-2")),
             "--nt",
-            f"${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}",
+            str(inputs.get("threads", 4)),
         ])
         _add_if_value(cmd, "--nb", inputs.get("nb"))
         cmd.extend(["--output_base", f"{out}/boot_output"])

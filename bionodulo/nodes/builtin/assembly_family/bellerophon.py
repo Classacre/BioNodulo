@@ -47,7 +47,7 @@ class BellerophonNode(CommandNode):
         out = _out(inputs)
         forward_input = f"{out}/forward_input.{cls._format_suffix(inputs, 'forward_format', 'forward')}"
         reverse_input = f"{out}/reverse_input.{cls._format_suffix(inputs, 'reverse_format', 'reverse')}"
-        threads = f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}"
+        threads = str(inputs.get("threads", 1))
         cmd = [
             "ln",
             "-s",
