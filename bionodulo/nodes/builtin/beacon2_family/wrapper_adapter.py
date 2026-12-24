@@ -2,6 +2,8 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from urllib.parse import quote_plus
+
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.core.credentials import resolve_secret_value
 from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
@@ -13,12 +15,12 @@ from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import (
 )
 
 class Beacon2ImportNode(CommandNode):
-    """Import Beacon JSON documents into a Beacon MongoDB collection."""
+    """Import a JSON array of Beacon records into a Beacon MongoDB collection."""
 
     LEGACY_NODE_ID = "beacon2_import"
     DISPLAY_NAME = "Beacon2 Import"
     CATEGORY = "metadata"
-    DESCRIPTION = "Import a Beacon JSON document into a Beacon MongoDB collection."
+    DESCRIPTION = "Import a JSON array of Beacon records into a Beacon MongoDB collection."
     REQUIRED_CONDA_PACKAGES = ["beacon2-import"]
     REQUIRED_EXECUTABLES = ["beacon2-import"]
     DOCUMENTATION_URL = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/beacon2-import"
@@ -26,6 +28,7 @@ class Beacon2ImportNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{BEACON2_IMPORT_DOI}"]
     CITATION_TEXT = BEACON2_IMPORT_CITATION_TEXT
     VERSION = "2.2.4+galaxy0"
+    CACHE_VERSION = "2.2.4-checkedinput"
     SHELL = True
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
@@ -58,8 +61,9 @@ class Beacon2ImportNode(CommandNode):
     def _credentials_json(cls, inputs: dict[str, Any]) -> str:
         credentials = {
             "db_auth_source": str(inputs.get("db_auth_source", "")),
-            "db_user": str(inputs.get("db_user", "")),
-            "db_password": str(inputs.get("db_password", "")),
+            # The tool puts both unescaped into a mongodb:// address.
+            "db_user": quote_plus(str(inputs.get("db_user", ""))),
+            "db_password": quote_plus(str(inputs.get("db_password", ""))),
         }
         return json.dumps(credentials, indent=2)
 
@@ -101,11 +105,13 @@ class Beacon2ImportNode(CommandNode):
             f"umask 077 && trap {cleanup} EXIT && "
             f"cat > {shlex.quote(credentials_path)} <<'JSON'\n{cls._credentials_json(inputs)}\nJSON\n"
         )
+        check = ["python", asset_path("check_beacon_records.py"), staged_input]
         return " && ".join(
             [
                 f"mkdir -p {shlex.quote(out)}",
                 _shell_join(["ln", "-s", input_json, staged_input]),
-                f"{config}{_shell_join(cls._import_cmd(inputs, credentials_path))}",
+                f"{config}{_shell_join(check)}",
+                _shell_join(cls._import_cmd(inputs, credentials_path)),
             ]
         )
 
@@ -149,7 +155,10 @@ class Beacon2ImportNode(CommandNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input_json_file": ("JSON", {"description": "Beacon JSON document to import"}),
+                "input_json_file": (
+                    "JSON",
+                    {"description": "JSON array of Beacon records to import (one file, not one record per line)"},
+                ),
                 "database": ("STRING", {"description": "Targeted Beacon database"}),
                 "collection": ("STRING", {"description": "Targeted Beacon collection in the selected database"}),
             },
@@ -288,12 +297,16 @@ class Beacon2Csv2XlsxNode(_Beacon2MultiInputBaseNode):
         }
 
 class Beacon2Pxf2BffNode(_Beacon2MultiInputBaseNode):
-    """Combine Phenopacket JSON files into Beacon Friendly Format JSON."""
+    """Convert RD-Connect Phenopacket exports into Beacon Friendly Format individuals."""
 
     LEGACY_NODE_ID = "beacon2_pxf2bff"
     DISPLAY_NAME = "Beacon2 PXF2BFF"
     CATEGORY = "metadata"
-    DESCRIPTION = "Combine Phenopacket JSON files into Beacon Friendly Format JSON."
+    DESCRIPTION = (
+        "Convert Phenopacket JSON in the RD-Connect export layout (top-level 'phenopacket' and 'interpretation') "
+        "into Beacon Friendly Format individuals. A plain GA4GH Phenopacket is not read."
+    )
+    CACHE_VERSION = "2.0.0-checkedlayout"
     SEARCH_ALIASES = [
         BIONODULO_BUILTIN_ALIAS,
         "Beacon2",
@@ -312,11 +325,12 @@ class Beacon2Pxf2BffNode(_Beacon2MultiInputBaseNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
+        check = ["perl", asset_path("check_phenopacket.pl"), *cls._staged_paths(inputs)]
         cmd = ["pxf2bff"]
         for staged_path in cls._staged_paths(inputs):
             cmd.extend(["-i", staged_path])
         cmd.extend(["-o", _out(inputs)])
-        return " && ".join([*cls._symlink_commands(inputs), _shell_join(cmd)])
+        return " && ".join([*cls._symlink_commands(inputs), _shell_join(check), _shell_join(cmd)])
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -336,7 +350,10 @@ class Beacon2Pxf2BffNode(_Beacon2MultiInputBaseNode):
             "required": {
                 "input": (
                     "JSON",
-                    {"multiple": True, "description": "Phenopacket JSON files to combine into Beacon Friendly Format"},
+                    {
+                        "multiple": True,
+                        "description": "Phenopacket JSON files in the RD-Connect export layout (top-level 'phenopacket')",
+                    },
                 ),
             },
             "optional": {
