@@ -532,3 +532,21 @@ def test_mafgene_hands_the_tool_only_the_chosen_genes(
     else:
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [rows[name].rstrip("\n") for name in expected]
+
+
+@pytest.mark.parametrize(
+    "node_class,name,says",
+    [
+        (family.FaToVcfNode, "maskSites", "only records with FILTER = mask are used"),
+        (family.MafToAxtNode, "querySeq", "every name that begins with it is taken"),
+        (family.MafToAxtNode, "targetSeq", "every name that begins with it is taken"),
+        (family.GtfToBed12Node, "allErrors", "before failing"),
+        (family.UcscMafFilterNode, "componentFilter", "at least one of the components"),
+        (family.UcscMafFilterNode, "speciesFilter", "at least one of the species"),
+        (FaSplitNode, "count", "gap: largest piece size in bases"),
+    ],
+)
+def test_input_texts_say_what_the_tool_does(node_class: type, name: str, says: str) -> None:
+    schema = node_class.INPUT_TYPES()
+    inputs = {**schema.get("required", {}), **schema.get("optional", {})}
+    assert says in inputs[name][1]["description"]

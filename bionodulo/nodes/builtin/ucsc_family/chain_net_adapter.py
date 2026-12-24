@@ -340,7 +340,9 @@ class UcscNetFilterNode(CommandNode):
             if given:
                 return f"{given[0]} needs syn_filter=filtersyn; switch the synteny filter on or clear {given[0]}"
             if syntype != "-syn":
-                return f"syntype {syntype} needs syn_filter=filtersyn; switch the synteny filter on or set syntype to -syn"
+                return (
+                    f"syntype {syntype} needs syn_filter=filtersyn; switch the synteny filter on or set syntype to -syn"
+                )
         elif syntype == "-chimpSyn" and given:
             return f"{given[0]} has no effect with -chimpSyn, which uses fixed limits; clear it or use -syn or -nonsyn"
         return True
@@ -388,7 +390,8 @@ class UcscNetFilterNode(CommandNode):
                     {
                         "default": "",
                         "min": 0,
-                        "description": "Minimum syntenic alignment size; needs syn_filter=filtersyn with -syn or -nonsyn",
+                        "description": "Minimum syntenic alignment size; needs syn_filter=filtersyn with -syn or "
+                        "-nonsyn",
                     },
                 ),
                 "minGap": (

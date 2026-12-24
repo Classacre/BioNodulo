@@ -276,7 +276,10 @@ class UcscWigToBigWigNode(CommandNode):
                 ),
                 "index_len_path": (
                     "STRING",
-                    {"default": "", "description": "Path to the chromosome length file, used when genome_type_select is indexed"},
+                    {
+                        "default": "",
+                        "description": "Path to the chromosome length file, used when genome_type_select is indexed",
+                    },
                 ),
                 "chromfile": (
                     "FILE",
@@ -297,7 +300,11 @@ class UcscWigToBigWigNode(CommandNode):
                 ),
                 "itemsPerSlot": (
                     "INT",
-                    {"default": 1024, "min": 1, "description": "Data points bundled at the lowest level (settingsType=full)"},
+                    {
+                        "default": 1024,
+                        "min": 1,
+                        "description": "Data points bundled at the lowest level (settingsType=full)",
+                    },
                 ),
                 "clip": (
                     "BOOLEAN",

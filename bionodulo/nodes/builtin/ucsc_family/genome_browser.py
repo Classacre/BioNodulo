@@ -187,7 +187,8 @@ class UCSCGenomeBrowserNode(BaseNode):
                         "min": 1,
                         "max": 100000,
                         "advanced": True,
-                        "description": "Most items to return; this node stops at 100000, below the UCSC API's own limit",
+                        "description": "Most items to return; this node stops at 100000, below the UCSC API's own "
+                        "limit",
                     },
                 ),
             },

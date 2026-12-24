@@ -628,10 +628,10 @@ class UcscMafGeneNode(CommandNode):
 END {if (!found) {print "no gene in genepred_file has " what " " want > "/dev/stderr"; exit 1}}"""
     LIST_FILTER = r"""FILENAME == ARGV[1] {sub(/\r$/, ""); split($0, word, " ")
     if (word[1] != "" && word[1] !~ /^#/) names[++count] = word[1]; next}
-!/^#/ && NF {split($0, field, "\t"); rows[field[1]] = rows[field[1]] $0 "\n"}
+!/^#/ && NF {split($0, field, "\t"); rows[field[1], ++found[field[1]]] = $0}
 END {if (!count) {print "gene_list names no gene" > "/dev/stderr"; exit 1}
     for (i = 1; i <= count; i++) {
-        if (names[i] in rows) {printf "%s", rows[names[i]]}
+        if (names[i] in found) {for (j = 1; j <= found[names[i]]; j++) print rows[names[i], j]}
         else {print "no gene in genepred_file has the name " names[i] > "/dev/stderr"; missing = 1}}
     exit missing + 0}"""
     BED_FILTER = r"""FILENAME == ARGV[1] {sub(/\r$/, ""); n = split($0, word, " ")
@@ -639,10 +639,12 @@ END {if (!count) {print "gene_list names no gene" > "/dev/stderr"; exit 1}
     if (n != 4) {print "gene_beds must be BED4, line " FNR " has " n " fields" > "/dev/stderr"; bad = 1; exit 1}
     keys[++count] = word[4] SUBSEP word[1] SUBSEP (word[2] + 0) SUBSEP (word[3] + 0); next}
 !/^#/ && NF {split($0, field, "\t"); key = field[1] SUBSEP field[2] SUBSEP (field[4] + 0) SUBSEP (field[5] + 0)
-    rows[key] = rows[key] $0 "\n"}
+    rows[key, ++found[key]] = $0}
 END {if (bad) exit 1
-    for (i = 1; i <= count; i++) if (keys[i] in rows) {printf "%s", rows[keys[i]]; found = 1}
-    if (!found) {print "no gene in genepred_file matches gene_beds by name, chrom, start and end" > "/dev/stderr"; exit 1}}"""
+    for (i = 1; i <= count; i++)
+        for (j = 1; j <= found[keys[i]]; j++) {print rows[keys[i], j]; written = 1}
+    if (!written) {
+        print "no gene in genepred_file matches gene_beds by name, chrom, start and end" > "/dev/stderr"; exit 1}}"""
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:
@@ -665,7 +667,7 @@ END {if (bad) exit 1
             return ["awk", cls.LIST_FILTER, str(inputs.get("gene_list", "")), genepred]
         if selection_type == "bed":
             return ["awk", cls.BED_FILTER, str(inputs.get("gene_beds", "")), genepred]
-        column, what, name = (1, "the name", "gene_name") if selection_type == "single" else (2, "the chrom", "chrom")
+        column, what, name = (1, "the name", "gene_name") if selection_type == "single" else (2, "the chromosome", "chrom")
         values = [f"column={column}", f"what={what}", f"want={inputs.get(name, '')}"]
         options = [part for value in values for part in ("-v", value)]
         return ["awk", *options, cls.COLUMN_FILTER, genepred]

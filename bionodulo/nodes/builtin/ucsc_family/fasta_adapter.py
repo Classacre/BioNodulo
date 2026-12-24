@@ -190,7 +190,11 @@ class FaSplitNode(CommandNode):
                 ),
                 "minGapSize": (
                     "INT",
-                    {"default": "", "min": 1, "description": "Runs of N longer than this count as gaps in gap mode (tool default 1000)"},
+                    {
+                        "default": "",
+                        "min": 1,
+                        "description": "Runs of N longer than this count as gaps in gap mode (tool default 1000)",
+                    },
                 ),
                 "noGapDrops": (
                     "BOOLEAN",
@@ -351,7 +355,11 @@ class FaToVcfNode(CommandNode):
                 ),
                 "maxDiff": (
                     "INT",
-                    {"default": 0, "min": 0, "description": "Exclude sequences with more than this many mismatches (0 = no limit)"},
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": "Exclude sequences with more than this many mismatches (0 = no limit)",
+                    },
                 ),
                 "maskSites": (
                     "VCF",
