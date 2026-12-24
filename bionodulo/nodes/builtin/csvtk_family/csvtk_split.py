@@ -25,9 +25,10 @@ class CsvtkSplitNode(CsvtkBase):
     SUBCOMMAND = 'split'
     DESCRIPTION = 'split CSV/TSV into multiple files according to column values'
     SEARCH_ALIASES = ['csvtk', 'split']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('csvtk_split.out',)
+    RETURN_TYPES = ("FILE", "DIRECTORY")
+    RETURN_NAMES = ("output", "folder")
+    OUTPUT_FILENAMES = ('csvtk_split.out', 'csvtk_split.out')
+    CACHE_VERSION = '0.31.0-flat'
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -55,7 +56,7 @@ class CsvtkSplitNode(CsvtkBase):
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "out_gzip": ('BOOLEAN', {'description': 'force output gzipped file', 'default': False}),
-                "out_prefix": ('STRING', {'description': 'output file prefix, the default value is the input file. use -p "" to disable outputting prefix', 'default': ''}),
+                "out_prefix": ('STRING', {'description': "start of each file name; empty means the name of the input file without its extension, then '-'", 'default': ''}),
                 "prefix_as_subdir": ('INT', {'description': 'create subdirectories with prefixes of keys of length X, to avoid writing too many files in the output directory'}),
                 "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
@@ -105,5 +106,11 @@ class CsvtkSplitNode(CsvtkBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        if not inputs.get("out_prefix"):
+            # Without --out-prefix the tool repeats the folders of the input's path under the output folder.
+            name = Path(str(inputs.get("table", ""))).name
+            if name.endswith((".gz", ".GZ")):
+                name = name[:-3]
+            command.extend(["--out-prefix", f"{name.rsplit('.', 1)[0]}-"])
         command.append(str(inputs.get('table', "")))
         return command

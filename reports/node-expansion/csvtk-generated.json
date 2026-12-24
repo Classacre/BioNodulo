@@ -1006,7 +1006,7 @@
     {
       "node_id": "csvtk_plot",
       "subcommand": "plot",
-      "description": "plot common figures",
+      "description": "plot a histogram, box plot or line plot of table columns",
       "flags_total": 36,
       "flags_exposed": [
         "axis-width",
@@ -1028,11 +1028,14 @@
         "xlab",
         "y-max",
         "y-min",
-        "ylab"
+        "ylab",
+        "comment-char",
+        "plot_type",
+        "data_field_x",
+        "data_field_y"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1230,7 +1233,7 @@
     {
       "node_id": "csvtk_round",
       "subcommand": "round",
-      "description": "round float to n decimal places",
+      "description": "round float to n decimal places; stops at a cell it would turn into 0",
       "flags_total": 20,
       "flags_exposed": [
         "all-fields",

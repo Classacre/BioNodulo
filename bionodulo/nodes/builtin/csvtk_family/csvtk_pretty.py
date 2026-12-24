@@ -46,7 +46,7 @@ class CsvtkPrettyNode(CsvtkBase):
                         "description": "Input delimiter",
                     },
                 ),
-                "align_center": ('STRING', {'description': 'align right for selected columns (field index/range or column name, type "csvtk pretty -h" for examples)', 'default': ''}),
+                "align_center": ('STRING', {'description': 'align center for selected columns (field index/range or column name, type "csvtk pretty -h" for examples)', 'default': ''}),
                 "align_right": ('STRING', {'description': 'align right for selected columns (field index/range or column name, type "csvtk pretty -h" for examples)', 'default': ''}),
                 "buf_rows": ('INT', {'description': 'the number of rows to determine the min and max widths (0 for all rows)', 'default': 1024}),
                 "clip": ('BOOLEAN', {'description': 'clip longer cell instead of wrapping', 'default': False}),
