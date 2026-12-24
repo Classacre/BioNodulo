@@ -17,6 +17,7 @@ leave a dead entry behind.
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -26,6 +27,7 @@ from typing import Any
 import pytest
 
 from tests.support.skip_matching import skip_reason
+from tests.support.timing import report_hangs_to
 from tests.windows_skip_inventory import WINDOWS_SKIP_TESTS
 
 # Looked up in sys.modules so that a run which never touches the registry does not import it.
@@ -130,6 +132,11 @@ def _shared_registry_is_untouched() -> Iterator[None]:
             "for a test that registers, unregisters or clears nodes",
             pytrace=False,
         )
+
+
+def pytest_configure() -> None:
+    # Capture is off here, so descriptor 2 is still the terminal.
+    report_hangs_to(os.dup(2))
 
 
 @pytest.hookimpl(tryfirst=True)

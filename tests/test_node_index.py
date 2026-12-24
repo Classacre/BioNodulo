@@ -356,9 +356,11 @@ def test_frontend_metadata_distinguishes_socket_unions_from_enum_options():
 def _subgraph_port_metadata(node: dict) -> dict:
     """Synthesized registry-style metadata for a ``subgraph`` node's declared ports.
 
-    Mirrors web/src/utils/subgraph.ts: a subgraph's visible ports are exactly its
-    ``params.input_ports``/``output_ports`` plus the executor-provided
-    ``subgraph_dir`` output.
+    Mirrors the editor (web/src/components/canvas/model/toGraphNode.ts): a
+    subgraph's visible ports are its ``params.input_ports``/``output_ports`` plus
+    the executor-provided ``subgraph_dir`` output. The editor's side of the rule
+    is owned by web/src/test/SubgraphDrilldown.test.tsx and
+    web/src/test/canvasImplicitPorts.test.ts; a change there does not fail here.
     """
     params = node.get("params", {})
     input_ports = {

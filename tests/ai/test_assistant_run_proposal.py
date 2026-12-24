@@ -428,7 +428,11 @@ def test_the_chat_route_streams_the_proposal_to_the_editor_and_starts_nothing(
 async def test_the_line_the_editor_adds_after_run_reaches_the_model(registry: NodeRegistry, tmp_path: Path, monkeypatch) -> None:
     """After Run or Not now the editor adds one line to the assistant's turn in the history it sends
     (web/src/utils/aiAssistant.ts, runProposalNotes): the model reads it and follows the run. The line
-    names the tool and the quoted run ids, never the workflow's name."""
+    names the tool and the quoted run ids, never the workflow's name.
+
+    The wording below is a copy. The editor's vitest suite owns it (web/src/test/assistantRunProposal.test.tsx,
+    "write one line per decided proposal for the model"); this test only checks that the line reaches the
+    model, so it does not fail when the editor words it differently."""
     seen: list[list[dict[str, Any]]] = []
     queue = _Queue()
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(acompletion=_model_calls(
