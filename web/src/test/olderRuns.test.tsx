@@ -99,7 +99,19 @@ const card = (runId: string) => row(runId).closest<HTMLElement>('.run-row')!;
 const settle = () => act(async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); });
 const release = async () => { const answers = held ?? []; held = null; answers.forEach(answer => answer()); await settle(); };
 const press = async () => { expect(showButton()).toHaveTextContent('Show older runs'); fireEvent.click(showButton()!); await settle(); };
-const said = () => getNotificationsSnapshot().map(item => String(item.title));
+/**
+ * What the panel said about a run that is not, or no longer, in the list. By
+ * the sentences themselves: a toast of another test's run can still be on
+ * screen (one that lands after its own test cleared them).
+ */
+const RUN_NOTICES = [
+  'This run is no longer stored.',
+  'This run was started in the cloud. Open it on the website, under Runs.',
+  'This run is not in the list on this computer. If it was started in the cloud, open it on the website, under Runs.',
+  'That run is no longer stored; it has been taken off the list',
+  'That run was already gone; it has been taken off the list',
+];
+const said = () => getNotificationsSnapshot().map(item => String(item.title)).filter(title => RUN_NOTICES.includes(title));
 
 function changeLists(update: (previous: RunRecord[]) => RunRecord[]) {
   setRuns(update);
