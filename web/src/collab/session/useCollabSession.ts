@@ -45,6 +45,8 @@ export type CollabSessionEvent =
   | { type: 'started'; host?: CollabHost }
   /** The room is open. */
   | ({ type: 'opened' } & OpenedRoom)
+  /** The backend said which role this person has now in the room they joined. */
+  | { type: 'roleRead'; workflowId: string; role: string }
   /** A join that could not open its workflow was given up; a session that was open stays open. */
   | { type: 'cancelled' }
   /** The create or join failed; a session that was open stays open. */
@@ -81,6 +83,9 @@ export function collabSessionReducer(state: CollabSessionState, event: CollabSes
       const pending = state.pending && hostOf(state.pending) ? state.pending : null;
       return { ...kept, ...opened, host, status: 'active', pending };
     }
+    case 'roleRead':
+      if (state.joined?.workflowId !== event.workflowId || state.joined.role === event.role) return state;
+      return { ...state, joined: { ...state.joined, role: event.role } };
     case 'cancelled':
     case 'failed':
       // A session that is open stays open: the room that could not be created or joined is another one.
@@ -98,6 +103,11 @@ function dispatch(event: CollabSessionEvent): void {
   // nothing about where they go.
   setCollabHost(next.status === 'active' ? next.host : null);
   store.set(collabSessionAtom, next);
+}
+
+/** Keeps the role in the joined room current: the session is the one place that says it. */
+export function noteRoomRole(workflowId: string, role: string): void {
+  dispatch({ type: 'roleRead', workflowId, role });
 }
 
 export interface CollabSessionApi {

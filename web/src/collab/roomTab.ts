@@ -11,8 +11,8 @@ export interface TabShell {
   getTabs: () => { workflows: Workflow[]; activeIndex: number; unsaved: ReadonlySet<string> };
   /** Changes the tab at a place. */
   updateTab: (index: number, partial: Partial<Workflow>) => void;
-  /** Adds a blank tab after the last one and shows it. */
-  addTab: () => void;
+  /** Adds a blank tab after the last one, and shows it unless told not to. */
+  addTab: (options?: { show?: boolean }) => void;
   showTab: (index: number) => void;
 }
 
@@ -70,9 +70,8 @@ export function openRoomTab(shell: TabShell, id: string, room: JoinedRoom): void
  * screen: what a first sync sets aside when the person keeps both versions.
  */
 export function openCopyTab(shell: TabShell, workflow: Workflow & { id: string }): void {
-  const { workflows, activeIndex } = shell.getTabs();
-  shell.addTab();
+  const { workflows } = shell.getTabs();
+  shell.addTab({ show: false });
   // A workflow of its own: in the hosted editor it gets a row of its own.
   shell.updateTab(workflows.length, { ...workflow, cloudPending: undefined, cloudRequestId: undefined });
-  shell.showTab(activeIndex);
 }

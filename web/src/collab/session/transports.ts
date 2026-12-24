@@ -5,6 +5,7 @@
 import type { TFunction } from 'i18next';
 import { getDefaultStore } from 'jotai';
 import { apiPost } from '../../api/client';
+import type { CollabHost } from '../../api/remoteBase';
 import { toast } from '../../components/ui';
 import { activeModalAtom, openModal } from '../../features/modals/modalRegistry';
 import type { CollabSessionState } from '../../state/collabSession';
@@ -53,6 +54,22 @@ function roleLabel(t: TFunction, role: string): string {
   const key = `collab.role.${role}`;
   const translated = t(key);
   return translated === key ? role : translated;
+}
+
+/**
+ * The role this person has now in a room they joined on the app's own backend,
+ * or at the `host` behind a tunnel it is at. A host can change it at any time.
+ *
+ * Asked without the invitation: with it the backend would raise a role the
+ * host lowered back to the invitation's.
+ */
+export async function askRoomRole(workflowId: string, host: CollabHost | null): Promise<string> {
+  const { role } = await apiPost<{ role?: unknown }>('/api/collab/rooms/join', {
+    workflow_id: workflowId, invite_token: null,
+  }, { collabHost: host });
+  if (typeof role !== 'string' || !role) throw new Error('The room did not say which role this person has');
+  // On another machine nobody is the owner, whatever its host answers.
+  return host && role === 'owner' ? 'editor' : role;
 }
 
 /**
@@ -140,10 +157,11 @@ export const localRoomTransport: SessionTransport = {
 export const cloudInviteTransport: SessionTransport = {
   async create(shell, t) {
     const workflowId = shell.getWorkflow().id ?? '';
-    let opened: OpenedRoom = {};
+    // A session on the person's own workflow: they are nobody's guest in it.
+    let opened: OpenedRoom = { joined: null };
     try {
       const { link } = await createCloudInvite(workflowId, 'editor');
-      opened = { cloudLink: { workflowId, link } };
+      opened = { ...opened, cloudLink: { workflowId, link } };
       navigator.clipboard?.writeText(link).catch(() => undefined);
       toast.success(t('collab.badgeLinkReady'), { message: t('collab.cloudShareLinkReady') });
     } catch (err) {

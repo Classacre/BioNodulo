@@ -7,7 +7,7 @@ import { lazy, useCallback, useEffect, useMemo, useState, type LazyExoticCompone
 import { atom, getDefaultStore, useAtom, useAtomValue } from 'jotai';
 import { setCollabHost, type CollabHost } from '../api/remoteBase';
 import type CollabLayer from '../collab/CollabLayer';
-import { buildCollabRoomUrl, readCollabLinkTarget, type CollabLinkTarget } from '../collab/shareLinks';
+import { buildCloudLandingUrl, buildCollabRoomUrl, readCollabLinkTarget, type CollabLinkTarget } from '../collab/shareLinks';
 import { getMcpRuntime } from '../mcp/runtime';
 import { getSetting, setSetting, useSettingsReady } from '../settings/store';
 import { cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom } from './appAtoms';
@@ -192,7 +192,7 @@ export interface CollabShare {
   hasJoinLink: boolean;
   /** The room Join opens without asking for a link, if one is known. */
   joinTarget: CollabLinkTarget | undefined;
-  /** The address of this workflow's room. */
+  /** The address of this workflow's room; empty when there is none that others could use. */
   shareLink: string;
   /** That address lets people in who are not signed in to this host: an invitation was made for it. */
   linkCreated: boolean;
@@ -205,10 +205,13 @@ export function useCollabShare(workflowId: string): CollabShare {
   const invite = session.invite && session.invite.workflowId === workflowId ? session.invite : null;
   const cloudLink = session.cloudLink && session.cloudLink.workflowId === workflowId ? session.cloudLink.link : null;
   const inviteToken = invite?.inviteToken ?? null;
-  const shareLink = useMemo(
-    () => cloudLink ?? buildCollabRoomUrl(workflowId, inviteToken, session.publicBaseUrl),
-    [cloudLink, workflowId, inviteToken, session.publicBaseUrl],
-  );
+  const tunnelBase = session.host?.base;
+  const shareLink = useMemo(() => {
+    // The room is on another machine: this page's own address leads nobody to
+    // it, only the invitation the person came with does.
+    if (tunnelBase) return inviteToken ? buildCloudLandingUrl({ tunnelBase, workflowId, inviteToken }) : '';
+    return cloudLink ?? buildCollabRoomUrl(workflowId, inviteToken, session.publicBaseUrl);
+  }, [cloudLink, workflowId, inviteToken, session.publicBaseUrl, tunnelBase]);
   return {
     enabled,
     hasJoinLink: Boolean(requestedWorkflowId) && !enabled && requestedWorkflowId === workflowId,
