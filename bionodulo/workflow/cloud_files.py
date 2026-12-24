@@ -263,7 +263,7 @@ def _steps_sure_to_run(
     level: _Level,
     path: tuple[str, ...] = (),
     titles: tuple[str, ...] = (),
-    handed: Mapping[tuple[str, str], Any] = MappingProxyType({}),
+    handed: Mapping[tuple[str, str], list[Any]] = MappingProxyType({}),
 ) -> Iterator[tuple[tuple[str, ...], tuple[str, ...], _Step]]:
     """Each step of *level* and of the levels inside it that a run is sure to run, with its ids and titles.
 
@@ -324,7 +324,9 @@ def _kind(declared: str | tuple[Any, ...]) -> str | None:
 class _Step:
     """A step that will run, read the way the engine resolves its inputs."""
 
-    def __init__(self, level: _Level, node_id: str, node: dict[str, Any], handed: Mapping[tuple[str, str], Any]) -> None:
+    def __init__(
+        self, level: _Level, node_id: str, node: dict[str, Any], handed: Mapping[tuple[str, str], list[Any]],
+    ) -> None:
         self.level = level
         self.node_id = node_id
         self.node = node
@@ -338,6 +340,15 @@ class _Step:
         title = given if isinstance(given, str) and given.strip() else getattr(self.node_class, "DISPLAY_NAME", "")
         return str(title or self.type or self.node_id)
 
+    @cached_property
+    def gathering(self) -> set[str]:
+        return self.level.graph.list_input_names(self.node_id)
+
+    def handed_in(self, name: str) -> list[Any]:
+        """What the ports of the subgraph around the step hand to *name*: every value where it gathers, else the last."""
+        values = self.handed.get((self.node_id, name), [])
+        return values if name in self.gathering else values[-1:]
+
     def given(self, name: str) -> Any:
         """The value the input *name* gets, ``_UNKNOWN`` when a link brings it, ``_NOT_SET`` when nothing does.
 
@@ -345,13 +356,15 @@ class _Step:
         in, the step's ``inputs``, then its widgets before its params. A step
         without ``inputs`` has its params taken for them, so there the params
         go before the widgets. A subgraph node reads no widgets, and its
-        params only when it has no ``inputs``. A text with a parameter whose
-        value is not settled is ``_UNKNOWN``.
+        params only when it has no ``inputs``. Several values gathered into
+        one input are no single value: ``_UNKNOWN`` too (see ``brought``), and
+        so is a text with a parameter whose value is not settled.
         """
-        if (self.node_id, name) in self.level.linked:
+        handed = self.handed_in(name)
+        if (self.node_id, name) in self.level.linked or len(handed) > 1:
             return _UNKNOWN
-        if (self.node_id, name) in self.handed:
-            return self.handed[(self.node_id, name)]
+        if handed:
+            return handed[0]
         inputs = _mapping(self.node.get("inputs"))
         if name in inputs:
             entry = inputs[name]
@@ -374,11 +387,20 @@ class _Step:
             raw = _without_references(raw)
         return _UNKNOWN if raw is _UNKNOWN else _Given(raw, self.level.parameters)
 
-    def handed_to_inner(self) -> dict[tuple[str, str], Any]:
-        """What this subgraph's input ports hand to the steps inside it."""
+    def brought(self, name: str) -> list[Any]:
+        """The known values the run reads for *name*; none when a link brings it or nothing is set.
+
+        An input that gathers takes what every port hands in, also beside a
+        link inside the subgraph.
+        """
+        values = (self.handed_in(name) if name in self.gathering else []) or [self.given(name)]
+        return [value for value in values if value is not _UNKNOWN and value is not _NOT_SET]
+
+    def handed_to_inner(self) -> dict[tuple[str, str], list[Any]]:
+        """What this subgraph's input ports hand to the steps inside it, in the order of the ports."""
         from bionodulo.execution.engine.subgraph import subgraph_ports
 
-        handed: dict[tuple[str, str], Any] = {}
+        handed: dict[tuple[str, str], list[Any]] = {}
         for port in subgraph_ports(_mapping(self.node.get("params")).get("input_ports")):
             if not port["inner_node_id"] or not port["inner_slot"]:
                 continue
@@ -386,7 +408,7 @@ class _Step:
             if port["name"] == "seed" and value is _NOT_SET:
                 value = _UNKNOWN  # the engine hands in a number
             if value is not _NOT_SET:
-                handed[(port["inner_node_id"], port["inner_slot"])] = value
+                handed.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(value)
         return handed
 
     @cached_property
@@ -488,16 +510,12 @@ class _Step:
 
     def _named_in(self, name: str, kind: str | None) -> Iterator[tuple[str, bool]]:
         """The texts of the input that may name a file, each with whether it is a whole text of the workflow."""
-        given = self.given(name)
-        if given is _UNKNOWN or given is _NOT_SET:
-            return
-        if kind is None:
-            yield from ((text, False) for text in _listed_files(given.bound))
-            return
         declared = self.inputs.get(name)
-        if declared is not None and "default" in declared.options and given.bound == declared.options["default"]:
-            return
-        yield from _texts(given.raw, given.parameters)
+        for given in self.brought(name):
+            if kind is None:
+                yield from ((text, False) for text in _listed_files(given.bound))
+            elif declared is None or "default" not in declared.options or given.bound != declared.options["default"]:
+                yield from _texts(given.raw, given.parameters)
 
 
 def _listed_files(listing: Any) -> Iterator[str]:

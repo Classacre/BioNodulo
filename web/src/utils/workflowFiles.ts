@@ -10,6 +10,7 @@ import { CLOUD_FILE_TYPES, CLOUD_FOLDER_TYPES } from '@bionodulo/contract';
 import { isFlagOn } from '../components/canvas/model/nodeFlags';
 import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode, WorkflowParameter } from '../types';
 import { isDrawingOnly } from './drawingOnly';
+import { inputGathers } from './inputLinks';
 import { isNodeInputVisible } from './nodeInputVisibility';
 import { getInnerWorkflow, getSubgraphPorts } from './subgraphView';
 
@@ -169,14 +170,15 @@ function mayBeShown(name: string, spec: InputSpec | undefined, meta: NodeMetadat
 /**
  * Every file or folder input that has a value a run may read, at every depth
  * of subgraphs. A value is what the engine would resolve: what a subgraph's
- * port hands in, then the node's inputs, widgets and params (params before
- * widgets in a node without inputs). Left out is what no run reads: muted and
- * bypassed steps with everything inside them, a value behind a link (unless the
- * link's source may fail and the run goes on, when the step falls back on it),
- * a hidden input, a default and an accession.
+ * port hands in (of several into one input the last, or all of them, also
+ * beside a link inside, where the input gathers), then the node's inputs,
+ * widgets and params (params before widgets in a node without inputs). Left out
+ * is what no run reads: muted and bypassed steps with everything inside them, a
+ * value behind a link (unless the link's source may fail and the run goes on,
+ * when the step falls back on it), a hidden input, a default and an accession.
  */
 export function* fileInputs(
-  level: Level, objectInfo: ObjectInfo, path: readonly string[] = [], handed: ReadonlyMap<string, Given> = new Map(),
+  level: Level, objectInfo: ObjectInfo, path: readonly string[] = [], handed: ReadonlyMap<string, Given[]> = new Map(),
 ): Generator<FileInput> {
   const byId = new Map(level.nodes.map(node => [node.id, node]));
   const linked = new Set(level.edges
@@ -194,10 +196,17 @@ export function* fileInputs(
     // widgets. A subgraph node's params are read only while it has no inputs.
     const hasInputs = Object.keys(inputs).length > 0;
     const sources = inner ? (hasInputs ? [] : [params]) : hasInputs ? [widgets, params] : [params, widgets];
+    const meta = metadataForNode(node, objectInfo);
+    const specs: Record<string, InputSpec> = { ...meta?.input_types?.required, ...meta?.input_types?.optional };
+    const handedIn = (name: string): Given[] => {
+      const values = handed.get(`${node.id}:${name}`) ?? [];
+      return inputGathers(node, meta, name) ? values : values.slice(-1);
+    };
     const given = (name: string): Given => {
-      const key = `${node.id}:${name}`;
-      if (linked.has(key)) return 'link';
-      if (handed.has(key)) return handed.get(key);
+      const ports = handedIn(name);
+      // Several values gathered into one input are known to the run alone, as one.
+      if (linked.has(`${node.id}:${name}`) || ports.length > 1) return 'link';
+      if (ports.length) return ports[0];
       if (name in inputs) {
         const entry = inputs[name];
         return { value: 'value' in record(entry) ? record(entry).value : entry, parameters: level.parameters };
@@ -207,18 +216,17 @@ export function* fileInputs(
     };
 
     if (inner) {
-      const toInner = new Map<string, Given>();
+      const toInner = new Map<string, Given[]>();
       for (const port of getSubgraphPorts(node, 'input_ports')) {
         const value = given(port.name);
-        if (value) toInner.set(`${port.innerNodeId}:${port.innerSlot}`, value);
+        const slot = `${port.innerNodeId}:${port.innerSlot}`;
+        if (value) toInner.set(slot, [...toInner.get(slot) ?? [], value]);
       }
       const declared = (params.workflow as Partial<Workflow>).parameters;
       yield* fileInputs({ ...inner, parameters: parameterValues(declared, {}) }, objectInfo, [...path, node.id], toInner);
       continue;
     }
 
-    const meta = metadataForNode(node, objectInfo);
-    const specs: Record<string, InputSpec> = { ...meta?.input_types?.required, ...meta?.input_types?.optional };
     const hidden = meta?.input_types?.hidden ?? {};
     const canonicalInputNode = isInputNode(node, meta);
     const valueOf = (name: string): unknown => {
@@ -243,11 +251,14 @@ export function* fileInputs(
       if (!declared) continue;
       if (older && [...INPUT_SOURCE_KEYS].some(other => !OLDER_SOURCE_KEYS.has(other)
         && (!meta?.input_types || other in specs) && isFilled(other))) continue;
-      const source = given(name);
-      if (!source || source === 'link' || !mayBeShown(name, spec, meta, given)) continue;
-      const value = bound(source.value, source.parameters);
-      if (value === undefined || value === null || value === spec?.default) continue;
-      yield { path, node, input: name, value, fromParameter: value !== source.value, ...declared };
+      if (!mayBeShown(name, spec, meta, given)) continue;
+      const ports = inputGathers(node, meta, name) ? handedIn(name) : [];
+      for (const source of ports.length ? ports : [given(name)]) {
+        if (!source || source === 'link') continue;
+        const value = bound(source.value, source.parameters);
+        if (value === undefined || value === null || value === spec?.default) continue;
+        yield { path, node, input: name, value, fromParameter: value !== source.value, ...declared };
+      }
     }
   }
 }

@@ -8,6 +8,7 @@
 import { newNodeId } from '../../features/canvasInput/createNode';
 import { newNodeSize } from '../../features/canvasInput/placement';
 import type { WorkflowEdge, WorkflowNode } from '../../types';
+import { hasPlace, inLinkOrder } from '../../utils/inputLinks';
 import { GROUP_DEFAULT_SIZE } from '../../utils/nodeColor';
 import { placementBounds, type PlacementRect, type PlacementSize } from '../../utils/snippetPlacement';
 import { isBoundaryEdgeId, isIOPanelNode } from '../../utils/subgraphView';
@@ -43,6 +44,9 @@ export function defaultNodeSize(node: WorkflowNode): PlacementSize {
   if (node.type === 'group') return { width: node.ui?.width ?? GROUP_DEFAULT_SIZE.width, height: node.ui?.height ?? GROUP_DEFAULT_SIZE.height };
   return newNodeSize(node, node.node_info);
 }
+
+/** A link's place among the links into its input, as fields of a copy. */
+const placeOf = (edge: WorkflowEdge) => (hasPlace(edge) ? { order: edge.order } : {});
 
 const strip = (id: string, prefix: string) => (prefix && id.startsWith(prefix) ? id.slice(prefix.length) : id);
 
@@ -87,8 +91,11 @@ export function serializeSelection(
     id: strip(edge.id, prefix),
     from: { node: strip(edge.from.node, prefix), output: edge.from.output },
     to: { node: strip(edge.to.node, prefix), input: edge.to.input },
+    ...placeOf(edge),
   });
-  const levelEdges = edges.filter(edge => !isBoundaryEdgeId(edge.id, prefix));
+  // Links from inside and from outside are kept apart, so each of several into
+  // one input takes its place among them along.
+  const levelEdges = inLinkOrder(edges.filter(edge => !isBoundaryEdgeId(edge.id, prefix)));
   const incoming = (edge: WorkflowEdge): IncomingLink => {
     const fromType = byId.get(edge.from.node)?.type;
     return fromType ? { ...copyEdge(edge), fromType } : copyEdge(edge);
@@ -119,7 +126,7 @@ export interface Instantiated {
  */
 export type CanLink = (link: WorkflowEdge, target: WorkflowNode, fromType: string | undefined) => boolean;
 
-/** A link's id from its ends; unique because an input takes one link. */
+/** A link's id from its ends; unique because a source is linked to an input once. */
 function linkId(from: WorkflowEdge['from'], to: WorkflowEdge['to']): string {
   return `${from.node}:${from.output}->${to.node}:${to.input}`;
 }
@@ -155,7 +162,7 @@ export function instantiate(
     const to = idMap.get(edge.to.node);
     if (!from || !to) continue;
     const ends = { from: { node: from, output: edge.from.output }, to: { node: to, input: edge.to.input } };
-    edges.push({ id: linkId(ends.from, ends.to), ...ends });
+    edges.push({ id: linkId(ends.from, ends.to), ...ends, ...placeOf(edge) });
   }
   let unlinked = 0;
   if (withIncoming) {
@@ -163,7 +170,7 @@ export function instantiate(
     for (const edge of payload.incoming) {
       const target = byId.get(idMap.get(edge.to.node) ?? '');
       const ends = { from: { node: `${prefix}${edge.from.node}`, output: edge.from.output }, to: { node: target?.id ?? '', input: edge.to.input } };
-      const link = { id: linkId(ends.from, ends.to), ...ends };
+      const link = { id: linkId(ends.from, ends.to), ...ends, ...placeOf(edge) };
       if (target && canLink?.(link, target, edge.fromType)) edges.push(link);
       else unlinked += 1;
     }

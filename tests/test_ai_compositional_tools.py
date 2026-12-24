@@ -337,6 +337,51 @@ def test_extract_subgraph_from_pipeline_produces_valid_subgraph_node() -> None:
     assert validation.valid, validation.errors
 
 
+def test_extract_subgraph_gives_every_link_into_a_gathering_input_a_port_of_its_own() -> None:
+    class _Gather:
+        RETURN_TYPES = ("ANY",)
+        RETURN_NAMES = ("out",)
+
+        @classmethod
+        def INPUT_TYPES(cls) -> dict[str, Any]:
+            return {
+                "required": {},
+                "optional": {"files": ("ANY", {"multiple": True}), "one": ("ANY", {})},
+                "hidden": {},
+            }
+
+    class _WithGather(_Registry):
+        def get(self, node_type: str) -> Any:
+            return _Gather if node_type == "gather" else super().get(node_type)
+
+    def link(source: str, target: str, slot: str, **more: Any) -> dict[str, Any]:
+        return {"id": f"{source}-{target}-{slot}", "from": {"node": source, "output": "out"},
+                "to": {"node": target, "input": slot}, **more}
+
+    nodes = [{"id": node_id, "type": "src", "params": {}, "position": [0, 0]} for node_id in ("a", "b", "c")]
+    nodes += [{"id": node_id, "type": "gather", "params": {}, "position": [300, 0]} for node_id in ("report", "later")]
+    edges = [link("b", "report", "files", order=0), link("a", "report", "files", order=1), link("c", "report", "files", order=2),
+             # Two branches into an input for one value share a port: the last that carries a value counts.
+             link("a", "report", "one"), link("b", "report", "one"),
+             # A link that leaves the selection keeps its place among the links of its input.
+             link("a", "later", "files", order=4), link("c", "later", "files", order=5)]
+    ctx = ToolContext(workflow={"id": "wf", "nodes": nodes, "edges": edges}, workflow_id="wf", registry=_WithGather())
+
+    result = execute_tool("extract_subgraph", {"node_ids": ["report", "c"], "name": "Report"}, ctx)
+
+    assert result["status"] == "ok", result
+    ports = result["result"]["input_ports"]
+    assert [(port["name"], port["innerSlot"]) for port in ports] == [
+        ("in__report__files", "files"), ("in__report__files_2", "files"), ("in__report__one", "one"),
+    ]
+    subgraph = result["result"]["subgraph_node"]["id"]
+    into = [(edge["from"]["node"], edge["to"]["input"]) for edge in ctx.workflow["edges"] if edge["to"]["node"] == subgraph]
+    assert into == [
+        ("b", "in__report__files"), ("a", "in__report__files_2"), ("a", "in__report__one"), ("b", "in__report__one"),
+    ]
+    assert [edge.get("order") for edge in ctx.workflow["edges"] if edge["to"]["node"] == "later"] == [4, 5]
+
+
 def test_extract_subgraph_takes_a_frame_along_with_its_nodes() -> None:
     ctx = _pipeline_ctx()
     src, a, b, sink = [node["id"] for node in ctx.workflow["nodes"]]
