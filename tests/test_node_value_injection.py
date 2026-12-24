@@ -1179,10 +1179,9 @@ def test_vcfanno_honest_operations_are_accepted(registry: NodeRegistry, tmp_path
     assert _node(registry, "annotate_vcf").VALIDATE_INPUTS(_vcfanno_inputs(tmp_path, op, section=section)) is True
 
 
-# --- artic_minion: the sample name inside the node's own double quotes ----------------------
+# --- artic_minion: the sample name names every file artic writes ------------------------------
 
-_ARTIC = ('for a; do last=$a; done; n=${last#\\\'}; n=${n%\\\'}; '
-          'printf ">%s/ARTIC/medaka\\nACGT\\n" "$last" > "$n.consensus.fasta"; : > "$n.fail.vcf"')
+_ARTIC = 'for a; do n=$a; done; : > "$n.fail.vcf"; printf "chrom,read\\n" > "$n.alignreport.csv"'
 
 
 @pytest.mark.parametrize("name", [*HOSTILE.values(), "../x", "-x", "sample one"])
@@ -1195,7 +1194,7 @@ def test_artic_minion_refuses_a_sample_name_that_is_not_a_plain_name(registry: N
 
 @needs_shell
 @pytest.mark.parametrize("name", ["sample01", "Échantillon_1", "s.1-a"])
-def test_artic_minion_hands_artic_the_name_in_single_quotes_and_takes_them_out_again(
+def test_artic_minion_hands_artic_the_plain_name(
     registry: NodeRegistry, tmp_path: Path, name: str,
 ) -> None:
     node_class = _node(registry, "artic_minion")
@@ -1205,12 +1204,11 @@ def test_artic_minion_hands_artic_the_name_in_single_quotes_and_takes_them_out_a
               "sample_name": name, "model_source": "datatable", "model": model.as_posix()}
     command = _prepared_command(node_class, inputs, tmp_path / "run")
 
-    ran = _shell(tmp_path, str(command), {"artic": _ARTIC, "bgzip": ""})
+    ran = _shell(tmp_path, str(command), {"artic": _ARTIC, "bgzip": "", "python": "cat"})
 
     assert ran.returncode == 0, ran.stderr
-    assert _calls(tmp_path, "artic")[0][-1] == f"'{name}'"
-    consensus = (tmp_path / f"{name}.consensus.fasta").read_text(encoding="utf-8")
-    assert consensus.splitlines()[0] == f">{name}/ARTIC/medaka"
+    assert _calls(tmp_path, "artic")[0][-1] == name
+    assert (tmp_path / f"{name}.alignreport.tsv").read_text(encoding="utf-8") == "chrom,read\n"
 
 
 # --- astral: the preview's render ------------------------------------------------------------

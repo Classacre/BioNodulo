@@ -1717,21 +1717,21 @@ class _ArticGuppyplexContract(ToolsIUCCommandContract):
     CITATION_URLS = [ARTIC_CITATION_URL]
     CITATION_TEXT = ARTIC_CITATION_TEXT
     VERSION = "1.7.3+galaxy1"
+    CACHE_VERSION = "1.7.3-gzip"
     SHELL = True
 
     STRUCTURES = ["one_to_one", "one_to_many"]
     FASTQ_FORMATS = ["fastq", "fastq.gz", "fastqsanger", "fastqsanger.gz"]
 
     @classmethod
+    def _read_ext(cls, inputs: dict[str, Any], read: str) -> str:
+        """The ending a read file is linked with: guppyplex skips a gzip file whose name does not end in .gz."""
+        ext = str(inputs.get("input_ext", "") or "") or "fastq"
+        return f"{ext}.gz" if read.lower().endswith(".gz") and not ext.endswith(".gz") else ext
+
+    @classmethod
     def _input_ext(cls, inputs: dict[str, Any]) -> str:
-        explicit_ext = str(inputs.get("input_ext", "") or "")
-        if explicit_ext:
-            return explicit_ext
-        first_read = _as_list(inputs.get("reads"))[0] if _as_list(inputs.get("reads")) else ""
-        suffixes = [suffix.lstrip(".") for suffix in Path(first_read).suffixes]
-        if len(suffixes) >= 2 and suffixes[-1] == "gz":
-            return f"{suffixes[-2]}.gz"
-        return suffixes[-1] if suffixes else "fastq"
+        return cls._read_ext(inputs, next(iter(_as_list(inputs.get("reads"))), ""))
 
     @classmethod
     def _compressed(cls, inputs: dict[str, Any]) -> bool:
@@ -1748,14 +1748,15 @@ class _ArticGuppyplexContract(ToolsIUCCommandContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         reads = _as_list(inputs.get("reads"))
-        input_ext = cls._input_ext(inputs)
         commands = [_shell_join(["mkdir", "-p", cls._inputs_dir(inputs)])]
         if str(inputs.get("structure", "one_to_one") or "one_to_one") == "one_to_one":
             if reads:
-                commands.append(_shell_join(["ln", "-s", reads[0], f"{cls._inputs_dir(inputs)}/1.{input_ext}"]))
+                link = f"{cls._inputs_dir(inputs)}/1.{cls._read_ext(inputs, reads[0])}"
+                commands.append(_shell_join(["ln", "-s", reads[0], link]))
         else:
             for idx, read in enumerate(reads):
-                commands.append(_shell_join(["ln", "-s", read, f"{cls._inputs_dir(inputs)}/{idx}.{input_ext}"]))
+                link = f"{cls._inputs_dir(inputs)}/{idx}.{cls._read_ext(inputs, read)}"
+                commands.append(_shell_join(["ln", "-s", read, link]))
 
         cmd = [
             "artic",
@@ -1819,7 +1820,14 @@ class _ArticGuppyplexContract(ToolsIUCCommandContract):
                     "STRING",
                     {"default": "one_to_one", "options": cls.STRUCTURES, "description": "One or multiple input datasets"},
                 ),
-                "input_ext": ("STRING", {"default": "fastq", "options": cls.FASTQ_FORMATS}),
+                "input_ext": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", *cls.FASTQ_FORMATS],
+                        "description": "Format of the reads; empty takes it from the file name",
+                    },
+                ),
                 "max_length": (
                     "INT",
                     {"default": 700, "min": 1, "description": "Remove reads greater than this number of base pairs"},
@@ -1864,14 +1872,20 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         "coverage_mask",
         "analysis_log",
     )
-    REQUIRED_EXECUTABLES = ["artic", "run_clair3.sh", "samtools", "bgzip", "sed", "tar"]
+    REQUIRED_EXECUTABLES = ["artic", "run_clair3.sh", "samtools", "bgzip", "python", "tar"]
     DOCUMENTATION_URL = ARTIC_DOCUMENTATION_URL
     CITATION_DOIS = []
     CITATION_URLS = [ARTIC_CITATION_URL]
     CITATION_TEXT = ARTIC_CITATION_TEXT
     VERSION = "1.7.3+galaxy1"
     SHELL = True
+    # artic minion writes every file, named after the sample, into the folder it runs in.
+    RUN_IN_NODE_OUTPUT_DIR = True
 
+    CSV_TO_TSV = (
+        "import csv, sys; "
+        "csv.writer(sys.stdout, delimiter='\\t', lineterminator='\\n').writerows(csv.reader(sys.stdin))"
+    )
     FETCH_OPTIONS = ["yes", "no"]
     MODEL_SOURCES = ["built-in", "datatable", "history"]
     BUILT_IN_MODELS = ["r941_prom_sup_g5014", "r941_prom_hac_g360+g422"]
@@ -1884,7 +1898,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
 
     @classmethod
     def _checked_sample_name(cls, inputs: dict[str, Any]) -> str:
-        """The sample name, which artic, bgzip and sed use to name files in the working folder."""
+        """The sample name, which artic and bgzip use to name files in the working folder."""
         sample_name = cls._sample_name(inputs)
         refusal = file_name_refusal("sample_name", sample_name)
         if refusal is not None:
@@ -1938,10 +1952,11 @@ class _ArticMinionContract(ToolsIUCCommandContract):
                     str(inputs.get("scheme_name", "") or ""),
                     "--scheme-version",
                     str(inputs.get("scheme_version", "") or ""),
-                    "--scheme-length",
-                    str(inputs.get("scheme_length", 400)),
                 ]
             )
+            scheme_length = int(inputs.get("scheme_length", 0) or 0)
+            if scheme_length > 0:
+                cmd.extend(["--scheme-length", str(scheme_length)])
         cmd.extend(
             [
                 "--model-dir",
@@ -1962,21 +1977,12 @@ class _ArticMinionContract(ToolsIUCCommandContract):
             cmd.append("--linearise-fasta")
         if inputs.get("allow_mismatched_primers", False):
             cmd.append("--allow-mismatched-primers")
-        normalise = int(inputs.get("normalise", 0))
-        if normalise > 0:
-            cmd.extend(["--normalise", str(normalise)])
-        # A plain file name (letters, digits, '.', '-', '_'): nothing in it is
-        # read by the shell inside double quotes, so it is written there as it is,
-        # quoted once. artic gets it wrapped in single quotes, as Galaxy passes it,
-        # and sed takes those quotes out of the consensus header again.
         sample_name = cls._checked_sample_name(inputs)
-        minion_command = _shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
-        commands.append(f"{minion_command} \"'{sample_name}'\"")
+        cmd.extend(["--normalise", str(inputs.get("normalise", 100)), sample_name])
+        commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
         commands.append(_shell_join(["bgzip", "-f", f"{sample_name}.fail.vcf"]))
-        commands.append(
-            f"sed -i \"1s/'{sample_name}'/{sample_name}/\" "
-            f"{shlex.quote(f'{sample_name}.consensus.fasta')}"
-        )
+        report = f"{sample_name}.alignreport"
+        commands.append(_shell_join(["python", "-c", cls.CSV_TO_TSV, "<", f"{report}.csv", ">", f"{report}.tsv"]))
         return " && ".join(commands)
 
     @classmethod
@@ -1986,7 +1992,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         sample_name = cls._checked_sample_name(inputs)
         return [
             out / f"{sample_name}.primertrimmed.rg.sorted.bam",
-            out / f"{sample_name}.alignreport.txt",
+            out / f"{sample_name}.alignreport.tsv",
             out / f"{sample_name}.merged.vcf.gz",
             out / f"{sample_name}.fail.vcf.gz",
             out / f"{sample_name}.pass.vcf.gz",
@@ -2022,11 +2028,13 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         ):
             return "ont_license_agree is required for Rerio models"
         try:
-            normalise = int(inputs.get("normalise", 0))
+            normalise = int(inputs.get("normalise", 100))
         except (TypeError, ValueError):
             return "normalise must be an integer"
         if normalise < 0:
             return "normalise must be greater than or equal to 0"
+        if normalise > 10000:
+            return f"normalise must be 10000 or less, or 0 to use all reads: artic minion refuses {normalise}"
         return file_name_refusal("sample_name", cls._sample_name(inputs)) or True
 
     @classmethod
@@ -2043,15 +2051,30 @@ class _ArticMinionContract(ToolsIUCCommandContract):
                 ),
                 "scheme_name": ("STRING", {"default": "", "description": "ARTIC scheme name when fetching primers"}),
                 "scheme_version": ("STRING", {"default": "", "description": "ARTIC scheme version when fetching primers"}),
-                "scheme_length": ("INT", {"default": 400, "min": 1, "description": "ARTIC scheme amplicon length"}),
+                "scheme_length": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": "Amplicon length, needed when the scheme has several; 0 leaves it out",
+                    },
+                ),
                 "primer_scheme_source_selector": (
                     "STRING",
-                    {"default": "tool_data_table", "options": cls.PRIMER_SCHEME_SOURCES},
+                    {
+                        "default": "tool_data_table",
+                        "options": cls.PRIMER_SCHEME_SOURCES,
+                        "description": "Has no effect: the primers come from the scheme or from the bed input",
+                    },
                 ),
                 "bed": ("BED", {"description": "Primer BED file when not fetching a scheme"}),
                 "reference_source_selector": (
                     "STRING",
-                    {"default": "cached", "options": cls.REFERENCE_SOURCES},
+                    {
+                        "default": "cached",
+                        "options": cls.REFERENCE_SOURCES,
+                        "description": "Has no effect: the reference comes from the scheme or from the reference input",
+                    },
                 ),
                 "reference": ("FASTA", {"description": "Reference FASTA when not fetching a scheme"}),
                 "model_source": (
@@ -2068,7 +2091,15 @@ class _ArticMinionContract(ToolsIUCCommandContract):
                 "min_depth": ("INT", {"default": 20, "min": 0}),
                 "min_mapq": ("INT", {"default": 20, "min": 0}),
                 "primer_match_threshold": ("INT", {"default": 35, "min": 0}),
-                "normalise": ("INT", {"default": 0, "min": 0}),
+                "normalise": (
+                    "INT",
+                    {
+                        "default": 100,
+                        "min": 0,
+                        "max": 10000,
+                        "description": "Highest number of reads kept per amplicon and strand; 0 uses all reads",
+                    },
+                ),
                 "align_consensus": ("BOOLEAN", {"default": False}),
                 "linearise_fasta": ("BOOLEAN", {"default": False}),
                 "allow_mismatched_primers": ("BOOLEAN", {"default": False}),

@@ -609,12 +609,14 @@ class _Chopin2Contract(_MappedOutputContract):
                     str(inputs.get("accuracy_uncertainty_perc", 5.0)),
                 ]
             )
-        threads = cls._threads(inputs)
-        cmd.extend(["--dump", "--cleanup", "--nproc", threads, "--verbose"])
-        command = _shell_join(cmd).replace(tab_token, "$'\\t'").replace(shlex.quote(threads), threads)
+        # chopin2 refuses more processes than the machine has cores.
+        processes = "$((threads < cores ? threads : cores))"
+        cmd.extend(["--dump", "--cleanup", "--nproc", processes, "--verbose"])
+        command = _shell_join(cmd).replace(tab_token, "$'\\t'").replace(shlex.quote(processes), processes)
         return (
             f"{_shell_join(['mkdir', '-p', out])} && cd {shlex.quote(out)} && "
-            f"{_shell_join(['ln', '-s', str(inputs.get('dataset', '')), dataset_identifier])} && {command}"
+            f"{_shell_join(['ln', '-s', str(inputs.get('dataset', '')), dataset_identifier])} && "
+            f"threads={cls._threads(inputs)} && cores=$(getconf _NPROCESSORS_ONLN) && {command}"
         )
 
     @classmethod
