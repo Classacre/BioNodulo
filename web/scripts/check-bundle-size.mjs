@@ -170,6 +170,13 @@ if (startedDirectly(import.meta.url)) {
   for (const { file, bytes, gzip } of [...graph].sort((a, b) => b.bytes - a.bytes)) {
     console.log(`${kB(bytes).padStart(10)} ${kB(gzip).padStart(10)} gzip  ${file}`);
   }
+  // Which modules made it so. A list, not a check: nothing here changes the exit code.
+  try {
+    const { growthReport } = await import('./startup-modules.mjs');
+    for (const line of await growthReport()) console.log(line);
+  } catch (error) {
+    console.log(`No list of start-up modules: ${String(error?.message ?? error).split('\n')[0]}`);
+  }
   console.log(`Start-up JavaScript: ${kB(total)} of ${kB(BUDGET_BYTES)}, ${kB(BUDGET_BYTES - total)} left`);
   for (const problem of problems) console.error(`FAIL ${problem}`);
   process.exitCode = problems.length ? 1 : 0;
