@@ -67,6 +67,7 @@ from bionodulo.workflow.graph import (
     edge_ref,
     edge_source,
     edge_target,
+    listed_edges,
     topological_order,
     cycle_nodes,
     upstream_nodes,
@@ -918,7 +919,8 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
 
     The same part the executor plans (``bionodulo.execution.engine.plan.upstream_closure``).
     A target the workflow does not have refuses the run there, and here
-    (ValueError).
+    (ValueError). An ``edges`` that is no list stays as it is, for the check
+    of the part to refuse.
     """
     targets = [str(node_id) for node_id in target_nodes]
     raw = workflow.get("nodes", [])
@@ -935,10 +937,9 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
         if isinstance(raw, dict)
         else [node for node in raw or [] if isinstance(node, dict) and str(node.get("id")) in scope]
     )
-    edges = [
-        edge for edge in workflow.get("edges", []) or []
-        if edge_source(edge) in scope and edge_target(edge) in scope
-    ]
+    edges: Any = workflow.get("edges") or []
+    if isinstance(edges, list):
+        edges = [edge for edge in edges if edge_source(edge) in scope and edge_target(edge) in scope]
     return {**workflow, "nodes": nodes, "edges": edges}
 
 
@@ -951,7 +952,7 @@ def _broken_links_of_selection(workflow: dict[str, Any], scope: dict[str, Any]) 
     part = WorkflowGraph.read(scope).nodes
     return [
         Issue(None, "invalid_edge", broken_link_text(position, edge))
-        for position, edge in enumerate(workflow.get("edges") or [], 1)
+        for position, edge in enumerate(listed_edges(workflow), 1)
         if edge_ref(edge) is None and (not edge_target(edge) or edge_target(edge) in part)
     ]
 
@@ -1098,7 +1099,7 @@ def preflight_facts(
 
     def visit(level: dict[str, Any], prefix: str, depth: int) -> None:
         graph = WorkflowGraph.read(level, registry)
-        edges = level.get("edges", [])
+        edges = listed_edges(level)
         for node_id, node in graph.nodes.items():
             if graph.is_ui_only(node_id) or _does_not_run(node):
                 continue

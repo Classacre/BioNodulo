@@ -34,6 +34,7 @@ from bionodulo.workflow.graph import (
     edge_source,
     edge_source_port,
     edge_target,
+    listed_edges,
     reachable,
     topological_order,
 )
@@ -138,7 +139,7 @@ def nodes_for_semantic_check(workflow: dict[str, Any], options: dict[str, Any]) 
         nodes = {str(node["id"]): node for node in raw if isinstance(node, dict) and "id" in node}
     targets = coerce_node_id_set(options.get("target_nodes"))
     if targets and targets <= set(nodes):
-        selected = upstream_closure(targets, nodes, workflow.get("edges", []))
+        selected = upstream_closure(targets, nodes, listed_edges(workflow))
         nodes = {key: value for key, value in nodes.items() if key in selected}
     return nodes
 
