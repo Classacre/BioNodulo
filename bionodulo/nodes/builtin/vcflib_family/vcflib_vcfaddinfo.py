@@ -33,7 +33,8 @@ class VcflibVcfaddinfoNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'VCF file that gets the INFO fields'}),
+                'input2': ("FILE", {"description": 'VCF file the INFO fields are taken from'}),
 
             },
             "optional": {
@@ -50,7 +51,7 @@ class VcflibVcfaddinfoNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'input2'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -66,4 +67,5 @@ class VcflibVcfaddinfoNode(VcflibBase):
                     continue
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
+        command.append(str(inputs.get('input2', "")))
         return command

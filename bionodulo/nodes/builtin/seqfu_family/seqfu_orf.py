@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqfuBase
 
 
@@ -51,11 +53,22 @@ class SeqfuOrfNode(SeqfuBase):
                 "max_overlap": ('INT', {'description': 'Maximum PE overlap', 'default': 200}),
                 "min_identity": ('FLOAT', {'description': 'Minimum sequence identity in overlap', 'default': 0.8}),
                 "codes": ('BOOLEAN', {'description': 'Print NCBI genetic codes and exit', 'default': False}),
-                "pool_size": ('INT', {'description': 'Size of the sequences array to be processed by each working thread [default: 250] forced processing/flush; 0 = auto [default: 0]', 'default': ''}),
+                "pool_size": ('INT', {'description': 'Size of the sequences array to be processed by each working thread', 'default': 250, 'min': 1}),
+                "in_flight_batches": ('INT', {'description': 'Maximum number of read batches retained before forced processing/flush; 0 = auto', 'default': 0}),
                 "debug": ('BOOLEAN', {'description': 'Print debug log', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

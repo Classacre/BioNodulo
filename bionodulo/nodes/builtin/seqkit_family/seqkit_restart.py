@@ -35,11 +35,11 @@ class SeqkitRestartNode(SeqkitBase):
         return {
             "required": {
                 'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
-                "new_start": ('INT', {'description': 'new start position (1-based, supporting negative value counting from the end) (default 1)', 'default': ''}),
+                "new_start": ('INT', {'description': 'new start position (1-based, supporting negative value counting from the end)', 'default': 1}),
             },
             "optional": {
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case when searching the custom starting subsequence', 'default': False}),
-                "max_mismatch": ('INT', {'description': 'max mismatch when searching the custom starting subsequence', 'default': ''}),
+                "max_mismatch": ('INT', {'description': 'max mismatch when searching the custom starting subsequence'}),
                 "start_with": ('STRING', {'description': 'rotate the genome to make it starting with the given subsequence', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -54,7 +54,7 @@ class SeqkitRestartNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'new_start'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -69,6 +69,8 @@ class SeqkitRestartNode(SeqkitBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        if inputs.get('new_start') not in (None, ""):
+            command.extend(['--new-start', str(inputs['new_start'])])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('sequence', "")))
         return command

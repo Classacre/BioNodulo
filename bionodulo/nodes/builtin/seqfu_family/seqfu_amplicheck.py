@@ -34,8 +34,8 @@ class SeqfuAmplicheckNode(SeqfuBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'read1': ('FILE', {"description": "Input read1"}),
-                'read2': ('FILE', {"description": "Input read2"}),
+                'read1': ("FILE", {"description": 'Input read1'}),
+                'read2': ("FILE", {"description": 'Input read2'}),
 
             },
             "optional": {

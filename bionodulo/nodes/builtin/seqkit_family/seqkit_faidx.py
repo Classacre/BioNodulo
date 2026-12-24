@@ -34,14 +34,14 @@ class SeqkitFaidxNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                'sequence': ("FILE", {"description": 'Input FASTA file, not compressed'}),
 
             },
             "optional": {
                 "full_head": ('BOOLEAN', {'description': 'print full header line instead of just ID. New fasta index file ending with .seqkit.fai will be created', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "immediate_output": ('BOOLEAN', {'description': 'print output immediately, do not use write buffer', 'default': False}),
-                "region_file": ('STRING', {'description': 'file containing a list of regions', 'default': ''}),
+                "region_file": ('STRING', {'description': 'file containing a list of regions. Give the full path of the file.', 'default': ''}),
                 "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),
                 "use_regexp": ('BOOLEAN', {'description': 'IDs are regular expression. But subseq region is not supported here.', 'default': False}),
             },

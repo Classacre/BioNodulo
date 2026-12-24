@@ -1,4 +1,4 @@
-"""``seqfu rc``: Print the reverse complementary of sequences in files or sequences.
+"""``seqfu rc``: Print the reverse complementary of sequences in files or sequences given as para.
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: 32b59df8cc6d46ac66c0c6e6167e23e5d9640e95cb6161e3690d2c3e8cf9eaa1
@@ -15,12 +15,12 @@ from .adapter import SeqfuBase
 
 
 class SeqfuRcNode(SeqfuBase):
-    """Print the reverse complementary of sequences in files or sequences"""
+    """Print the reverse complementary of sequences in files or sequences given as parameters. Can read FASTA/FASTQ also from STDIN, but not naked strings."""
 
     NODE_ID = 'seqfu_rc'
     DISPLAY_NAME = 'seqfu rc'
     SUBCOMMAND = 'rc'
-    DESCRIPTION = 'Print the reverse complementary of sequences in files or sequences'
+    DESCRIPTION = 'Print the reverse complementary of sequences in files or sequences given as parameters. Can read FASTA/FASTQ also from STDIN, but not naked strings.'
     SEARCH_ALIASES = ['seqfu', 'rc']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

@@ -1,4 +1,4 @@
-"""``seqfu rotate``: fu-rotate [options] -i POS [<fastq-file>...].
+"""``seqfu rotate``: Rotate the sequences of one or more sequence files using coordinates or motifs..
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: c745603ca3f1ad56fb3db7d2e859c8488be1e415df4b61c574800b09c5f22e2f
@@ -15,12 +15,12 @@ from .adapter import SeqfuBase
 
 
 class SeqfuRotateNode(SeqfuBase):
-    """fu-rotate [options] -i POS [<fastq-file>...]"""
+    """Rotate the sequences of one or more sequence files using coordinates or motifs."""
 
     NODE_ID = 'seqfu_rotate'
     DISPLAY_NAME = 'seqfu rotate'
     SUBCOMMAND = 'rotate'
-    DESCRIPTION = 'fu-rotate [options] -i POS [<fastq-file>...]'
+    DESCRIPTION = 'Rotate the sequences of one or more sequence files using coordinates or motifs.'
     SEARCH_ALIASES = ['seqfu', 'rotate']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

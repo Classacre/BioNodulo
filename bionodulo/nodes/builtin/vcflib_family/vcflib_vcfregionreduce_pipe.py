@@ -1,4 +1,4 @@
-"""``vcfregionreduce_pipe ``: Generates `basename directory`.vcf.gz, which is the concatenation.
+"""``vcfregionreduce_pipe ``: Writes one VCF from the files [directory]/[region1].vcf.gz, [directory]/[region2.
 
 Generated from the tool's own --help output in the pinned vcfregionreduce_pipe 1.0.15 image.
 Help page SHA-256: 223cf7adb131d3301d4c8d6e4e4722c9546ddc3bc7eb1f8b8c9e200504609a0c
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfregionreducePipeNode(VcflibBase):
-    """Generates `basename directory`.vcf.gz, which is the concatenation"""
+    """Writes one VCF from the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which the regions occur in the region f"""
 
     NODE_ID = 'vcflib_vcfregionreduce_pipe'
     DISPLAY_NAME = 'vcfregionreduce_pipe'
-    DESCRIPTION = 'Generates `basename directory`.vcf.gz, which is the concatenation'
+    DESCRIPTION = 'Writes one VCF from the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which the regions occur in the region file.'
     SEARCH_ALIASES = ['vcfregionreduce_pipe']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -33,7 +33,8 @@ class VcflibVcfregionreducePipeNode(VcflibBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
+                'input': ("FILE", {"description": 'Region file: one region name per line'}),
+                'directory': ("DIRECTORY", {"description": 'Folder with one bgzipped VCF file per region'}),
 
             },
             "optional": {
@@ -50,7 +51,7 @@ class VcflibVcfregionreducePipeNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'directory'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -66,4 +67,5 @@ class VcflibVcfregionreducePipeNode(VcflibBase):
                     continue
                 command.extend([token, str(value)])
         command.append(str(inputs.get('input', "")))
+        command.append(str(inputs.get('directory', "")))
         return command

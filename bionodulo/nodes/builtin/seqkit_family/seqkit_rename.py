@@ -46,7 +46,7 @@ class SeqkitRenameNode(SeqkitBase):
                 "out_dir": ('STRING', {'description': 'output directory', 'default': 'renamed'}),
                 "rename_1st_rec": ('BOOLEAN', {'description': 'rename the first record as well', 'default': False}),
                 "separator": ('STRING', {'description': 'separator between original ID/name and the counter', 'default': '_'}),
-                "start_num": ('INT', {'description': 'starting count number for *duplicated* IDs/names, should be greater than zero (default 2)', 'default': ''}),
+                "start_num": ('INT', {'description': 'starting count number for *duplicated* IDs/names, should be greater than zero', 'default': 2}),
             },
             "hidden": {"output": ("STRING", {})},
         }

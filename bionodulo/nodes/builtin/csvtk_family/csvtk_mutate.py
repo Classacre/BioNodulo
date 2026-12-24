@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,7 @@ class CsvtkMutateNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_mutate.out',)
+    INPUT_RULES = (('only_one', 'after', 'before', 'at'),)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +37,7 @@ class CsvtkMutateNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
                 "name": ('STRING', {'description': 'new column name', 'default': ''}),
             },
             "optional": {
@@ -47,16 +50,27 @@ class CsvtkMutateNode(CsvtkBase):
                     },
                 ),
                 "after": ('STRING', {'description': 'insert the new column right after the given column name', 'default': ''}),
-                "at": ('INT', {'description': 'where the new column should appear, 1 for the 1st column, 0 for the last column', 'default': ''}),
+                "at": ('INT', {'description': 'where the new column should appear, 1 for the 1st column, 0 for the last column'}),
                 "before": ('STRING', {'description': 'insert the new column right before the given column name', 'default': ''}),
                 "fields": ('STRING', {'description': 'select only these fields. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "na": ('BOOLEAN', {'description': 'for unmatched data, use blank instead of original data', 'default': False}),
                 "pattern": ('STRING', {'description': 'search regular expression with capture bracket. e.g.', 'default': '^(.+)$'}),
                 "remove": ('BOOLEAN', {'description': 'remove input column', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

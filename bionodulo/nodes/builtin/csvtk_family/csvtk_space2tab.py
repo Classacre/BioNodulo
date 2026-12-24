@@ -43,10 +43,10 @@ class CsvtkSpace2tabNode(CsvtkBase):
                     {
                         "default": "tab",
                         "options": ["tab", "comma"],
-                        "description": "Input delimiter",
+                        "description": "Input delimiter. No effect: every line is split at spaces and tabs, and the output has tabs.",
                     },
                 ),
-                "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported (default "1G")', 'default': ''}),
+                "buffer_size": ('STRING', {'description': 'size of buffer, supported unit: K, M, G. You need increase the value when "bufio.Scanner: token too long" error reported', 'default': '1G'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

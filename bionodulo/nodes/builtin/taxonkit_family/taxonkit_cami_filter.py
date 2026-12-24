@@ -26,6 +26,7 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('taxonkit_cami_filter.out',)
+    CACHE_VERSION = '0.20.0-ranks'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/taxonkit/'
     REQUIRED_EXECUTABLES = ['taxonkit']
     REQUIRED_CONDA_PACKAGES = ['taxonkit']
@@ -43,12 +44,12 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
                 "field_taxid": ('INT', {'description': 'field index of taxid', 'default': 1}),
                 "field_taxpath": ('INT', {'description': 'field index of TAXPATH', 'default': 3}),
                 "field_taxpathsn": ('INT', {'description': 'field index of TAXPATHSN', 'default': 4}),
-                "leaf_ranks": ('STRING', {'description': 'only consider leaves at these ranks', 'default': '[species,strain,no rank]'}),
-                "show_rank": ('STRING', {'description': 'only show TaxIds and names of these ranks (default [superkingdom,phylum,class,order,family,genus,species,strain])', 'default': ''}),
+                "leaf_ranks": ('STRING', {'description': 'only consider leaves at these ranks', 'default': 'species,strain,no rank'}),
+                "show_rank": ('STRING', {'description': 'only show TaxIds and names of these ranks', 'default': 'superkingdom,phylum,class,order,family,genus,species,strain'}),
                 "taxid_sep": ('STRING', {'description': 'separator of taxid in TAXPATH and TAXPATHSN', 'default': '|'}),
                 "taxids": ('STRING', {'description': 'the parent taxid(s) to filter out', 'default': ''}),
                 "taxids_file": ('STRING', {'description': 'file(s) for the parent taxid(s) to filter out, one taxid per line', 'default': ''}),
-                "data_dir": ('STRING', {'description': 'directory containing nodes.dmp and names.dmp'}),
+                "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -56,6 +57,15 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        inputs = dict(inputs)
+        # The page prints a list in brackets, which are not part of the value.
+        value = str(inputs.get('leaf_ranks') or "")
+        if value.startswith("[") and value.endswith("]"):
+            inputs['leaf_ranks'] = value[1:-1]
+        # The page prints a list in brackets, which are not part of the value.
+        value = str(inputs.get('show_rank') or "")
+        if value.startswith("[") and value.endswith("]"):
+            inputs['show_rank'] = value[1:-1]
         command = ['taxonkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

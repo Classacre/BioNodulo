@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -26,6 +28,7 @@ class SeqkitSample2Node(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_sample2.out',)
+    INPUT_RULES = (('any_of', 'number', 'proportion'), ('only_one', 'number', 'proportion'), ('only_one', 'non_deterministic', 'rand_seed'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -35,16 +38,27 @@ class SeqkitSample2Node(SeqkitBase):
         return {
             "required": {
                 'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
-                "number": ('INT', {'description': 'sample by number. SHOULD BE coupled with -2 flag (2-pass mode) when handling large FASTQ files.', 'default': ''}),
+
             },
             "optional": {
                 "non_deterministic": ('BOOLEAN', {'description': 'use a time-based seed to generate non-deterministic (truly random) results', 'default': False}),
-                "proportion": ('FLOAT', {'description': 'sample by proportion. Numbers would not be constant if not coupled with 2-pass mode.', 'default': ''}),
-                "rand_seed": ('INT', {'description': 'random seed. For paired-end data, use the same seed across fastq files to sample the same read pairs (default 11)', 'default': ''}),
+                "number": ('INT', {'description': 'sample by number; 0 when proportion is given instead', 'default': 0}),
+                "proportion": ('FLOAT', {'description': 'sample by proportion. Numbers would not be constant if not coupled with 2-pass mode.'}),
+                "rand_seed": ('INT', {'description': 'random seed. For paired-end data, use the same seed across fastq files to sample the same read pairs', 'default': 11}),
                 "two_pass": ('BOOLEAN', {'description': '2-pass mode read files twice to lower memory usage. Not allowed when reading from stdin', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

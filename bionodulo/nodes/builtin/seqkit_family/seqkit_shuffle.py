@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import is_absolute_name, scratch_place_refusal
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
 
 from .adapter import SeqkitBase
 
@@ -29,6 +30,7 @@ class SeqkitShuffleNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_shuffle.out',)
+    INPUT_RULES = (('needs', 'keep_temp', 'two_pass'), ('needs', 'update_faidx', 'two_pass'), ('only_one', 'non_deterministic', 'rand_seed'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -44,7 +46,7 @@ class SeqkitShuffleNode(SeqkitBase):
                 "keep_temp": ('BOOLEAN', {'description': 'keep temporary FASTA and .fai file when using 2-pass mode', 'default': False}),
                 "non_deterministic": ('BOOLEAN', {'description': 'use a time-based seed to generate non-deterministic (truly random) results', 'default': False}),
                 "rand_seed": ('INT', {'description': 'rand seed for shuffle', 'default': 23}),
-                "tmp_dir": ('STRING', {'description': 'tmp directory for saving temporary FASTA and .fai file when using 2-pass mode (default "./")', 'default': ''}),
+                "tmp_dir": ('STRING', {'description': 'tmp directory for saving temporary FASTA and .fai file when using 2-pass mode', 'default': './'}),
                 "two_pass": ('BOOLEAN', {'description': 'two-pass mode read files twice to lower memory usage. (only for FASTA format)', 'default': False}),
                 "update_faidx": ('BOOLEAN', {'description': 'update the fasta index file if it exists. Use this if you are not sure whether the fasta file changed', 'default': False}),
             },
@@ -77,6 +79,9 @@ class SeqkitShuffleNode(SeqkitBase):
                         f"Input '{name}': {str(value)!r} already holds {leftover}, which "
                         "seqkit would overwrite and then delete; choose another scratch folder"
                     )
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
         return True
 
     @classmethod

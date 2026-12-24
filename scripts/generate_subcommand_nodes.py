@@ -15,6 +15,9 @@ same way ``generate_emboss_nodes.py`` reads ACD files.
 The help text comes from a digest-pinned image, so the parameter set is tied to the
 same build the nodes declare.
 
+What a page gets wrong or leaves out about one node stands in ``node_corrections``,
+one file for each group of nodes; its docstring lists what can be entered.
+
 Generation is not admission. A generated node renders a command; it is not evidence
 that the command installs, runs, or produces correct science.
 
@@ -34,17 +37,26 @@ import json
 import math
 from pathlib import Path
 import re
+import textwrap
+
+from scripts.node_corrections import CORRECTIONS, refuse_unused
 
 GENERATED_MARKER = "Generated from the tool's own --help output"
 
 FLAG_LINE = re.compile(
-    r"^\s+(?:-(?P<short>[A-Za-z0-9]),?\s+)?--(?P<long>[A-Za-z0-9][A-Za-z0-9-]*)"
+    r"^\s+(?:-(?P<short>[A-Za-z0-9]),?\s+)?--(?P<long>[A-Za-z0-9][A-Za-z0-9._-]*)"
     r"(?:=(?P<eqtype>[A-Za-z][A-Za-z0-9_]*))?"
     r"(?:\s+(?P<type>[A-Za-z][A-Za-z0-9]*))?"
     r"\s{2,}(?P<desc>.*)$"
 )
-# Go's cobra writes "(default X)"; seqfu's Nim parser writes "[default: X]".
-DEFAULT_IN_DESC = re.compile(r"(?:\(default (?P<paren>.*?)\)|\[default: (?P<bracket>[^\]]*)\])\s*$")
+# seqfu leaves one space where a value name fills its column: "--in-flight-batches INT Maximum".
+TIGHT_FLAG_LINE = re.compile(
+    r"^\s+(?:-(?P<short>[A-Za-z0-9]),?\s+)?--(?P<long>[A-Za-z0-9][A-Za-z0-9._-]*) (?P<type>[A-Z]+) (?P<desc>\S.*)$"
+)
+# An option whose line has neither form. It ends the text of the option before it.
+OPTION_LIKE = re.compile(r"^\s{0,12}-{1,2}[A-Za-z0-9]")
+# Go's cobra writes "(default X)"; seqfu's Nim parser writes "[default: X]" or "(default: X)".
+DEFAULT_IN_DESC = re.compile(r"(?:\(default:? (?P<paren>.*?)\)|\[default: (?P<bracket>[^\]]*)\])\s*$")
 # Cobra sections its flags under "Flags:"; seqfu uses "Options:".
 FLAG_SECTIONS = ("Flags:", "Options:")
 # Flags every subcommand inherits from the root. Exposed separately or not at all,
@@ -64,22 +76,6 @@ GLOBAL_FLAGS = {
 # (``unikmer tsplit``) writes files *into* the directory.
 OUTPUT_FLAG_PRIORITY = ("out-dir", "outdir", "out-file", "out-prefix", "output", "out")
 
-# Help tables describe flags but do not specify how positional files map to node
-# ports. These exceptions are taken from the pinned help pages' Usage sections.
-# A path-taking flag is reserved below so it cannot also become a string control.
-INPUT_OVERRIDES = {
-    ("seqfu", "amplicheck"): (("read1", "FILE", ""), ("read2", "FILE", "")),
-    ("seqfu", "lanes"): (("input_dir", "DIRECTORY", ""),),
-    ("seqfu", "metadata"): (("input_dir", "DIRECTORY", ""),),
-    ("seqfu", "subtract"): (("file1", "FILE", ""), ("file2", "FILE", "")),
-    ("seqkit", "pair"): (("read1", "FILE", "--read1"), ("read2", "FILE", "--read2")),
-}
-OUTPUT_OVERRIDES = {
-    ("seqfu", "amplicheck"): {"kind": "dir", "flag": "--outdir"},
-    ("seqfu", "lanes"): {"kind": "dir", "flag": "--outdir"},
-    ("seqkit", "pair"): {"kind": "dir", "flag": "--out-dir"},
-    ("seqkit", "split"): {"kind": "dir", "flag": "--out-dir"},
-}
 # Cobra writes `("-" for stdout)` in the flag description when a file flag accepts
 # the dash. That is what makes stdout capture legal instead of an invented path.
 STDOUT_MARKERS = ('"-" for stdout', "for stdout")
@@ -97,33 +93,28 @@ SCRATCH_FOLDER_DESCRIPTION = re.compile(r"\btmp directory\b|\bdirectory for inte
 # A switch whose help says it overwrites the scratch folder makes the tool delete
 # what it finds there first (unikmer sort and merge remove <tmp-dir>/stdout.tmp).
 SCRATCH_OVERWRITE_DESCRIPTION = re.compile(r"\boverwrite tmp dir\b", re.IGNORECASE)
-# Files a tool writes into its scratch folder without looking first and removes when
-# it is done, which the help does not name. seqkit 2.13.0 cmd/shuffle.go, two-pass
-# mode with an input that is not plain FASTA: <tmp-dir>/<input name>.fastx and its
-# index. In a scratch folder outside the step, files of those names are someone
-# else's, so the node refuses such a folder.
-SCRATCH_FILES = {
-    ("seqkit", "shuffle"): ("{name}.fastx", "{name}.fastx.seqkit.fai"),
-}
 TYPE_MAP = {
     "int": "INT", "int32": "INT", "int64": "INT",
     "INT": "INT", "INTEGER": "INT",
     "float": "FLOAT", "float32": "FLOAT", "float64": "FLOAT",
-    "FLOAT": "FLOAT", "NUM": "FLOAT", "NUMBER": "FLOAT",
+    "FLOAT": "FLOAT", "NUM": "FLOAT", "NUMBER": "FLOAT", "F": "FLOAT",
     "string": "STRING", "strings": "STRING", "stringSlice": "STRING",
     "duration": "STRING", "bool": "BOOLEAN", "BOOL": "BOOLEAN",
     "MIN_SIZE": "INT", "MIN_LENGTH": "INT", "MAX_LENGTH": "INT",
     "LINE_WIDTH": "INT",
 }
 
-DESCRIPTION_OVERRIDES = {
-    ("seqfu", "amplicheck"): "Inspect paired-end amplicon FASTQ files and write QC recommendations",
-    ("seqfu", "derep"): "Dereplicate identical sequences and report cluster sizes",
-    ("seqfu", "lanes"): "Merge Illumina FASTQ lane files into uncompressed output files",
-    ("seqfu", "metadata"): "Prepare mapping files from a directory containing FASTQ files",
-    ("seqfu", "tabcheck"): "Inspect TSV and CSV files for valid columns",
-    ("seqfu", "trim"): "Trim and quality-filter FASTQ reads",
-}
+SENTENCE_END = re.compile(r"[a-z)]\.(?=\s+[A-Z])")
+HEADING = re.compile(r"(?:options|usage|output)\s*:", re.IGNORECASE)
+COMMENT_CHARACTER = (
+    "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'"
+)
+# Advice for a command line. A node passes the text without a shell, where quotes would become part of it.
+SHELL_ADVICE = re.compile(r"\s*ATTENTION: .*?escape character\.")
+# Types a person types or ticks; any other type is a file or folder port.
+SCALAR_TYPES = frozenset({"INT", "FLOAT", "STRING", "BOOLEAN"})
+# Cobra prints a list with brackets around it, which are not part of the value.
+LIST_TYPES = frozenset({"strings", "stringSlice", "ints"})
 
 
 def parse_required(directory: Path) -> dict[str, list[str]]:
@@ -156,14 +147,55 @@ def parse_subcommands(path: Path) -> list[str]:
             if line.strip()]
 
 
+def summary(lines: list[str], limit: int = 300) -> str:
+    """The first lines of a help page's paragraph, up to one that ends a sentence."""
+    collected = ""
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or HEADING.match(stripped) or stripped.startswith("<img") \
+                or collected.endswith(".") and len(collected) > 60:
+            break
+        collected = f"{collected} {stripped}".strip()
+    if len(collected) > limit:
+        ends = [found.end() for found in SENTENCE_END.finditer(collected)]
+        collected = collected[:next((end for end in reversed(ends) if end <= limit), len(collected))]
+    return collected.strip()
+
+
+def read_default(text: str, kind: str) -> str:
+    """A default as the tool holds it: cobra quotes a text as Go source and puts a list in brackets."""
+    text = text.strip()
+    if len(text) > 1 and text[0] == text[-1] == '"':
+        try:
+            return str(json.loads(text))
+        except json.JSONDecodeError:
+            return text.strip('"')
+    if kind in LIST_TYPES and text.startswith("[") and text.endswith("]"):
+        return text[1:-1]
+    return text
+
+
+def take_default(flag: dict) -> None:
+    """Move a default at the end of an option's text to where it belongs."""
+    found = DEFAULT_IN_DESC.search(flag["description"])
+    if found:
+        shown = found.group("paren") or found.group("bracket") or ""
+        flag["default"] = read_default(shown, flag["type"])
+        # The page's own spelling, which a workflow may hold.
+        flag["shown_default"] = shown.strip().strip('"')
+        flag["description"] = flag["description"][:found.start()].strip()
+
+
 def parse_help(text: str) -> dict:
     """Return {description, usage, flags: [...]} from a cobra help page."""
     lines = text.splitlines()
     description = ""
-    for line in lines:
+    for index, line in enumerate(lines):
         stripped = line.strip()
-        if stripped and not stripped.startswith(("Usage:", "Flags:", "Aliases:", "Examples:")):
-            description = stripped
+        # A line of the usage block names the command's arguments, not what it does.
+        if stripped and "[options]" not in stripped \
+                and not stripped.startswith(("Usage:", "Flags:", "Aliases:", "Examples:")):
+            description = summary(lines[index:])
             break
 
     usage = ""
@@ -186,6 +218,7 @@ def parse_help(text: str) -> dict:
     # --data-dir points at the NCBI taxonomy dump, without which nothing works).
     in_flags = True
     in_global = False
+    open_flag = False
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("Global Flags:"):
@@ -201,25 +234,25 @@ def parse_help(text: str) -> dict:
             continue
         if not in_flags:
             continue
-        match = FLAG_LINE.match(line)
+        match = FLAG_LINE.match(line) or TIGHT_FLAG_LINE.match(line)
         if match:
-            desc = match.group("desc").strip()
-            default = None
-            found = DEFAULT_IN_DESC.search(desc)
-            if found:
-                default = (found.group("paren") or found.group("bracket") or "").strip().strip('"')
-                desc = DEFAULT_IN_DESC.sub("", desc).strip()
+            groups = match.groupdict()
             flags.append({
-                "short": match.group("short"),
-                "long": match.group("long"),
-                "type": (match.group("eqtype") or match.group("type") or "bool").strip(),
-                "description": desc[:160],
-                "default": default,
+                "short": groups["short"],
+                "long": groups["long"],
+                "type": (groups.get("eqtype") or groups["type"] or "bool").strip(),
+                "description": groups["desc"].strip(),
+                "default": None,
                 "global": in_global,
             })
-        elif flags and line.startswith(" " * 20):
+            take_default(flags[-1])
+            open_flag = True
+        elif OPTION_LIKE.match(line):
+            open_flag = False
+        elif open_flag and line.startswith(" " * 20):
             # Continuation of the previous flag's description.
-            flags[-1]["description"] = (flags[-1]["description"] + " " + stripped)[:200]
+            flags[-1]["description"] = f"{flags[-1]['description']} {stripped}".strip()
+            take_default(flags[-1])
     return {"description": description, "usage": usage, "flags": flags}
 
 
@@ -292,6 +325,12 @@ def written_name_kind(flag: dict, declared: str) -> str | None:
     return None
 
 
+def _indented(text: str, depth: int = 8) -> str:
+    """Source text of a correction at the depth it is written into; empty for no text."""
+    lines = textwrap.indent(textwrap.dedent(text).strip("\n"), " " * depth)
+    return f"{lines}\n" if lines else ""
+
+
 def _name_loop(names: list[str], call: str) -> str:
     return (
         f"        for name in {tuple(names)!r}:\n"
@@ -304,15 +343,16 @@ def _name_loop(names: list[str], call: str) -> str:
     )
 
 
-def render_written_name_checks(binary: str, sub: str, written: dict[str, list[str]],
-                               overwrite_switches: list[str], input_port: str) -> tuple[list[str], bool, str]:
-    """The VALIDATE_INPUTS that holds each written name to its rule, as source text.
+def render_checks(binary: str, written: dict[str, list[str]], overwrite_switches: list[str], input_port: str,
+                  leftovers: tuple[str, ...], declared_rules: bool, own_check: str) -> tuple[list[str], bool, str]:
+    """The VALIDATE_INPUTS of a node, as source text.
 
-    Returns the names to import from bionodulo.core.paths, whether the module needs
-    ``os`` and ``Path``, and the method; an empty method when no flag names
-    anything the tool writes.
+    It holds each written name to its rule, then what the node declares about
+    its inputs (*declared_rules*), then the lines of *own_check*. Returns the
+    names to import from bionodulo.core.paths, whether the module needs ``os``
+    and ``Path``, and the method; an empty method when there is nothing to check.
     """
-    if not any(written.values()):
+    if not any(written.values()) and not declared_rules and not own_check:
         return [], False, ""
     imports: set[str] = set()
     body = ""
@@ -346,7 +386,6 @@ def render_written_name_checks(binary: str, sub: str, written: dict[str, list[st
             "                    \"separator, ':' or a control character\"\n"
             "                )\n"
         )
-    leftovers = SCRATCH_FILES.get((binary, sub), ())
     if written["scratch"]:
         imports.add("scratch_place_refusal")
         body += (
@@ -386,6 +425,13 @@ def render_written_name_checks(binary: str, sub: str, written: dict[str, list[st
                 f"                        \"{binary} would overwrite and then delete; choose another scratch folder\"\n"
                 "                    )\n"
             )
+    if declared_rules:
+        body += (
+            "        refusal = input_refusal(cls, inputs)\n"
+            "        if refusal is not None:\n"
+            "            return refusal\n"
+        )
+    body += _indented(own_check)
     method = (
         "\n"
         "    @classmethod\n"
@@ -399,20 +445,118 @@ def render_written_name_checks(binary: str, sub: str, written: dict[str, list[st
     return sorted(imports), bool(leftovers and written["scratch"]), method
 
 
+def input_name(flag: dict) -> str:
+    """The name of the node input for an option."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", flag["long"])
+
+
+def _with_sentence(text: str, more: str) -> str:
+    text = text.strip()
+    return f"{text}{'' if text.endswith(('.', '?', '!')) else '.'} {more}" if text else more
+
+
+def corrected_description(text: str, entry: dict) -> str:
+    """The text of an input: the page's or the corrected one, with what its declaration implies."""
+    text = entry.get("description", SHELL_ADVICE.sub("", text))
+    if entry.get("note"):
+        text = _with_sentence(text, _with_sentence(entry["note"], "").strip())
+    if entry.get("path"):
+        text = _with_sentence(text, f"Give the full path of the {entry['path']}.")
+    if entry.get("switch"):
+        text = _with_sentence(text, "Write yes to turn it on; empty or no leaves it off.")
+    if entry.get("no_effect"):
+        text = _with_sentence(text, f"No effect: {entry['no_effect'].rstrip('.')}.")
+    return text
+
+
+def page_default(flag: dict, declared: str) -> object:
+    """The default of an option in the type of its input."""
+    shown = flag["default"]
+    if shown is None:
+        return False if declared == "BOOLEAN" else ""
+    if declared == "INT":
+        try:
+            return int(float(shown))
+        except (ValueError, OverflowError):
+            return 0
+    if declared == "FLOAT":
+        # A help table can print "(default nan)" or "inf". float() accepts
+        # those, but repr() emits bare `nan`, which is not valid Python and
+        # breaks the module on import.
+        try:
+            number = float(shown)
+        except (ValueError, OverflowError):
+            return 0.0
+        return number if math.isfinite(number) else 0.0
+    if declared == "BOOLEAN":
+        return shown.strip().lower() in ("true", "yes", "1")
+    return shown
+
+
+def default_lines(name: str, flag: dict, shown: str, default: str) -> str:
+    """Lines that read a value copied from the help page as the tool would, when the page spells it differently."""
+    if "\t" in default:
+        # The page writes a tab as backslash and t, which the tool would take for two characters.
+        return f'        inputs[{name!r}] = str(inputs.get({name!r}) or "").replace("\\\\t", "\\t")\n'
+    if flag["type"] in LIST_TYPES:
+        return (
+            "        # The page prints a list in brackets, which are not part of the value.\n"
+            f'        value = str(inputs.get({name!r}) or "")\n'
+            '        if value.startswith("[") and value.endswith("]"):\n'
+            f"            inputs[{name!r}] = value[1:-1]\n"
+        )
+    return (
+        f"        # {shown!r} is how the page spells the default.\n"
+        f"        if inputs.get({name!r}) == {shown!r}:\n"
+        f'            inputs[{name!r}] = ""\n'
+    )
+
+
+def _tuple_source(items: list[str]) -> str:
+    """A tuple of texts in the double quotes the node files use."""
+    return f"({', '.join(json.dumps(item) for item in items)}{',' if len(items) == 1 else ''})"
+
+
+def option_lines(name: str, token: str, entry: dict, off: tuple[str, ...]) -> str | None:
+    """How an input that is not simply "option, value" reaches the command; None for one that is."""
+    if entry.get("no_effect") or entry.get("passed") is False:
+        return ""
+    if entry.get("switch"):
+        words = f", {off!r}" if off else ""
+        return f"        if switched_on(inputs.get({name!r}){words}):\n            command.append({token!r})\n"
+    if entry.get("separate") or entry.get("several"):
+        reader = "parts" if entry.get("separate") else "paths"
+        return (f"        for value in {reader}(inputs.get({name!r})):\n"
+                f"            command.extend([{token!r}, value])\n")
+    if entry.get("always"):
+        return (f'        if inputs.get({name!r}) not in (None, ""):\n'
+                f"            command.extend([{token!r}, str(inputs[{name!r}])])\n")
+    return None
+
+
+def argument_lines(name: str, entry: dict) -> str:
+    """How a file or text of the ``arguments`` reaches the command."""
+    flag = entry.get("flag")
+    if entry.get("separate") or entry.get("several"):
+        reader = "parts" if entry.get("separate") else "paths"
+        if flag:
+            return (f"        for value in {reader}(inputs.get({name!r})):\n"
+                    f"            command.extend([{flag!r}, value])\n")
+        return f"        command.extend({reader}(inputs.get({name!r})))\n"
+    value = f'str(inputs.get({name!r}, ""))'
+    line = f"command.extend([{flag!r}, {value}])" if flag else f"command.append({value})"
+    if entry.get("required", True):
+        return f"        {line}\n"
+    return f"        if inputs.get({name!r}):\n            {line}\n"
+
+
 def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str,
                required_longs: frozenset[str] = frozenset(),
                options: dict | None = None) -> tuple[str, dict]:
     options = options or {}
     base_class = options.get("base_class", "CsvtkBase")
     input_port = options.get("input_port", "table")
-    input_description = options.get("input_description", "Input table file")
     output_flag = options.get("output_flag", "--out-file")
-    output = options.get("output")
-    if output is None:
-        output = detect_output(parsed, output_flag, options.get("output_mode", "flag"))
-    output = OUTPUT_OVERRIDES.get((binary, sub), output)
-    parsed = {**parsed, "description": DESCRIPTION_OVERRIDES.get(
-        (binary, sub), parsed["description"])}
     documentation_url = options.get("documentation_url", "https://github.com/shenwei356/csvtk")
     tabular = options.get("tabular", True)
     # A flat family ships one binary per operation (vcflib: vcfcheck, vcf2tsv, ...)
@@ -435,57 +579,63 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
             part.capitalize() for part in id_prefix.strip("_").split("_")) if id_prefix else ""
         class_name = prefix_camel + camel + "Node"
 
+    correction = CORRECTIONS.get(node_id, {})
+    entries: dict[str, dict] = {name: dict(entry) for name, entry in correction.get("inputs", {}).items()}
+    parsed = {**parsed, "description": correction.get("description", parsed["description"])}
+    output = options.get("output")
+    if output is None:
+        output = detect_output(parsed, output_flag, options.get("output_mode", "flag"))
+    changed_output = correction.get("output", {})
+    if "from" in changed_output:
+        source = changed_output["from"]
+        kind = {"stdout": "none", "stderr": "stderr"}.get(source)
+        output = {"kind": kind or ("dir" if changed_output.get("type") == "DIRECTORY" else "file"),
+                  "flag": "" if kind else source}
+
+    # The files and texts that are arguments of the command, in its order. Some tools
+    # take their file through an option instead (vcflib's GPAT tools all use --file).
+    arguments = tuple(correction.get("arguments", (input_port,)))
+    if input_port in arguments:
+        entry = entries.setdefault(input_port, {})
+        entry.setdefault("type", "FILE")
+        entry.setdefault("description", options.get("input_description", "Input table file"))
+        if options.get("input_flag"):
+            entry.setdefault("flag", options["input_flag"])
+    reads_table = tabular and correction.get("delimited", True)
+    if reads_table:
+        # Also a header is skipped when it starts with the comment character.
+        entries.setdefault("comment_char", {}).setdefault("description", COMMENT_CHARACTER)
+        if input_port in arguments:
+            entries[input_port].setdefault("note", "Lines that start with '#' are skipped, a header too; see comment_char")
+
     usable: list[dict] = []
     skipped: list[str] = []
     # The detected output flag must not also be exposed as an ordinary parameter,
-    # or render_command emits it twice.
+    # or render_command emits it twice. The same goes for the option that names an
+    # argument of the node, and for one the node sets itself.
     reserved = {output["flag"][2:]} if output["flag"] else set()
-    # Some tools take their input through a flag rather than a positional argument
-    # (vcflib's GPAT tools all use --file). That flag becomes the node's input port,
-    # so it must not also appear as a parameter, or the command names the input twice.
-    input_flag = options.get("input_flag") or ""
-    if input_flag:
-        reserved.add(input_flag.lstrip("-"))
-    input_ports = INPUT_OVERRIDES.get((binary, sub))
-    if input_ports:
-        reserved.update(flag.lstrip("-") for _, _, flag in input_ports if flag)
-    if (binary, sub) == ("unikmer", "grep"):
-        # Its default out-prefix is "-", which streams to stdout even when an
-        # out-dir is supplied. Give it a basename within the planned directory.
-        reserved.add("out-prefix")
+    reserved.update(correction.get("not_offered", ()))
+    reserved.update(entries[name]["flag"].lstrip("-") for name in arguments if entries[name].get("flag"))
     promote = options.get("promote_global") or frozenset()
+    page_names: set[str] = set()
     for flag in parsed["flags"]:
-        if flag["long"] == "help":
+        name = input_name(flag)
+        inherited = flag["long"] in GLOBAL_FLAGS or bool(flag.get("global"))
+        wanted = name in entries and name not in arguments and not (tabular and name == "delimiter")
+        if flag["long"] == "help" or not wanted and (
+            inherited and flag["long"] not in promote or flag["long"] in reserved
+        ):
             skipped.append(flag["long"])
             continue
-        if flag["long"] in GLOBAL_FLAGS and flag["long"] not in promote:
-            skipped.append(flag["long"])
-            continue
-        if flag.get("global") and flag["long"] not in promote:
-            skipped.append(flag["long"])
-            continue
-        if flag["long"] in reserved:
-            skipped.append(flag["long"])
-            continue
+        if "type" in entries.get(name, {}) and not (inherited and flag["long"] not in promote):
+            raise ValueError(f"{node_id}: {name} is on the help page; the type of an existing input is kept")
+        page_names.add(name)
         usable.append(flag)
 
-    info = {
-        "node_id": node_id,
-        "subcommand": sub,
-        "description": parsed["description"],
-        "flags_total": len(parsed["flags"]),
-        "flags_exposed": [f["long"] for f in usable],
-        "flags_skipped_global": skipped,
-        "output_kind": output["kind"],
-        "output_flag": output["flag"],
-        "source_sha256": source_sha,
-    }
-
-    # Every subcommand reads a positional file (or stdin). Output goes to the
-    # inherited -o flag, or stdout when the subcommand has no -o of its own.
-    req_lines, opt_lines = [], []
-    # Flags with no long form (some vcflib GPAT tools declare `-f` only) need their
-    # literal token recorded, because the default renderer would emit `--f`.
+    # What the node declares and how each input reaches the command.
+    port_lines, req_lines, opt_lines = [], [], []
+    # Options whose spelling does not follow from the input's name need their literal
+    # token recorded, because the default renderer would emit `--f` for `-f`.
     flag_tokens: dict[str, str] = {}
     # A tool flag can be named `output`. The generator owns
     # that name for its own output-directory port, and a collision makes
@@ -493,64 +643,136 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     # the tool's parameter and remember the token it maps back to.
     reserved_names = {"output", "output_dir", input_port}
     renamed: dict[str, str] = {}
+    exposed: list[str] = []
     written: dict[str, list[str]] = {kind: [] for kind in ("place", "name", "extension", "suffix", "scratch")}
     overwrite_switches: list[str] = []
+    extra_files: list[str] = []
+    own_lines: dict[str, str] = {}
+    prepare = ""
+    checked = bool(correction.get("rules"))
+
+    def declare(name: str, declared: str, meta: dict, entry: dict, required: bool) -> None:
+        nonlocal checked
+        if entry.get("several"):
+            meta["multiple"] = True
+        for key in ("default", "options", "min", "max"):
+            if key in entry:
+                meta[key] = entry[key]
+        if declared in ("INT", "FLOAT") and meta.get("default") == "":
+            # The page names no default, and an empty text is no number.
+            del meta["default"]
+        checked = checked or bool(entry.get("several") or entry.get("whole")) \
+            or any(key in entry for key in ("options", "min", "max")) or required and declared == "STRING"
+        line = f'                "{name}": ({declared!r}, {meta!r}),'
+        if name in arguments and required:
+            port_lines.append(line if len(meta) > 1 else
+                              f'                {name!r}: ("{declared}", {{"description": {meta["description"]!r}}}),')
+        else:
+            (req_lines if required else opt_lines).append(line)
+
+    for name in arguments:
+        entry = entries[name]
+        meta = {"description": corrected_description("", entry)}
+        if entry["type"] == "STRING":
+            meta["default"] = ""
+        declare(name, entry["type"], meta, entry, entry.get("required", True))
+        if entry["type"] in SCALAR_TYPES:
+            exposed.append(name)
+
     for flag in usable:
-        name = flag["long"].replace("-", "_")
-        if flag.get("short_only"):
-            flag_tokens[name] = f"-{flag['short']}"
+        name = input_name(flag)
+        entry = {"switch": flag.get("switch", False), **entries.get(name, {})}
+        literal = f"-{flag['short']}" if flag.get("short_only") or entry.get("switch") and flag["short"] \
+            else f"--{flag['long']}"
         if name in reserved_names:
-            flag_tokens[f"{name}_flag"] = (
-                f"-{flag['short']}" if flag.get("short_only") else f"--{flag['long']}")
-            renamed[flag["long"]] = f"{name}_flag"
             name = f"{name}_flag"
-        declared = TYPE_MAP.get(flag["type"], "STRING")
+        token = entry.get("flag", literal)
+        if token != f"--{name.replace('_', '-')}":
+            flag_tokens[name] = token
+        if name != flag["long"].replace("-", "_"):
+            renamed[flag["long"]] = name
+        declared = entry.get("type", TYPE_MAP.get(flag["type"], "STRING"))
         kind = written_name_kind(flag, declared)
         if kind is not None:
             written[kind].append(name)
         if declared == "BOOLEAN" and SCRATCH_OVERWRITE_DESCRIPTION.search(flag["description"]):
             overwrite_switches.append(name)
-        meta: dict = {"description": flag["description"]}
-        # This path is the pinned container's home directory, not a portable
-        # project default. An explicit data_dir still renders --data-dir.
-        if (binary, flag["long"]) == ("taxonkit", "data-dir"):
-            pass
-        elif flag["default"] is not None:
-            if declared == "INT":
-                try:
-                    meta["default"] = int(float(flag["default"]))
-                except (ValueError, OverflowError):
-                    meta["default"] = 0
-            elif declared == "FLOAT":
-                # A help table can print "(default nan)" or "inf". float() accepts
-                # those, but repr() emits bare `nan`, which is not valid Python and
-                # breaks the module on import.
-                try:
-                    parsed_default = float(flag["default"])
-                except (ValueError, OverflowError):
-                    parsed_default = 0.0
-                meta["default"] = parsed_default if math.isfinite(parsed_default) else 0.0
-            elif declared == "BOOLEAN":
-                meta["default"] = flag["default"].strip().lower() in ("true", "yes", "1")
-            else:
-                meta["default"] = flag["default"]
-        else:
-            meta["default"] = False if declared == "BOOLEAN" else ""
-        line = f'                "{name}": ({declared!r}, {meta!r}),'
-        if flag["long"] in required_longs:
-            req_lines.append(line)
-        else:
-            opt_lines.append(line)
-    info["flags_renamed"] = renamed
+        meta = {"description": corrected_description(flag["description"], entry)}
+        if declared in SCALAR_TYPES:
+            exposed.append(flag["long"])
+            # This path is the pinned container's home directory, not a portable
+            # project default. An explicit data_dir still renders --data-dir.
+            if (binary, flag["long"]) != ("taxonkit", "data-dir"):
+                meta["default"] = page_default(flag, declared)
+        declare(name, declared, meta, entry, entry.get("required", flag["long"] in required_longs))
+
+        shown = flag.get("shown_default") if declared == "STRING" else None
+        off = tuple(entry.get("off", ()))
+        if entry.get("switch"):
+            off = tuple(sorted({*off, *([shown.lower()] if shown else [])}))
+        elif shown and shown != meta.get("default", shown):
+            prepare += default_lines(name, flag, shown, str(meta["default"]))
+        lines = option_lines(name, token, entry, off)
+        if lines is None and kind == "place" and flag["long"] not in WRITTEN_FOLDER_FLAGS \
+                and not flag["description"].lower().startswith("output directory"):
+            extra_files.append(name)
+            lines = (f"        if inputs.get({name!r}):\n"
+                     f"            command.extend([{token!r}, str(output_dir / str(inputs[{name!r}]))])\n")
+        if lines is not None:
+            own_lines[name] = lines
+
+    for name, entry in entries.items():
+        if name in page_names or name in arguments or tabular and name == "delimiter":
+            continue
+        if "type" not in entry:
+            raise ValueError(f"{node_id}: {name} is not on the help page; a new input needs a type")
+        token = entry.get("flag") or f"--{name.replace('_', '-')}"
+        if token != f"--{name.replace('_', '-')}":
+            flag_tokens[name] = token
+        meta = {"description": corrected_description("", entry)}
+        if entry["type"] in SCALAR_TYPES:
+            exposed.append(name)
+            if "default" not in entry and entry["type"] in ("STRING", "BOOLEAN"):
+                meta["default"] = "" if entry["type"] == "STRING" else False
+        declare(name, entry["type"], meta, entry, entry.get("required", False))
+        lines = option_lines(name, token, entry, tuple(entry.get("off", ())))
+        if lines is not None:
+            own_lines[name] = lines
+
+    whole = tuple(name for name, entry in entries.items() if entry.get("whole"))
+    if whole:
+        prepare += (
+            f"        for name in {whole!r}:\n"
+            "            value = inputs.get(name)\n"
+            "            if isinstance(value, float) and value.is_integer():\n"
+            "                inputs[name] = int(value)\n"
+        )
+    prepare += _indented(correction.get("prepare", ""))
+    if prepare:
+        prepare = f"        inputs = dict(inputs)\n{prepare}"
+
+    info = {
+        "node_id": node_id,
+        "subcommand": sub,
+        "description": parsed["description"],
+        "flags_total": len(parsed["flags"]),
+        "flags_exposed": exposed,
+        "flags_skipped_global": skipped,
+        "output_kind": output["kind"],
+        "output_flag": "" if output["flag"].lstrip("-") in exposed else output["flag"],
+        "source_sha256": source_sha,
+        "flags_renamed": renamed,
+    }
 
     # Delimited-text tools get a delimiter parameter; sequence tools do not.
+    delimiter_text = corrected_description("Input delimiter", entries.get("delimiter", {}))
     delimiter_block = (
         '                "delimiter": (\n'
         '                    "STRING",\n'
         '                    {\n'
         '                        "default": "tab",\n'
         '                        "options": ["tab", "comma"],\n'
-        '                        "description": "Input delimiter",\n'
+        f'                        "description": {json.dumps(delimiter_text)},\n'
         '                    },\n'
         '                ),\n'
     ) if tabular else ""
@@ -563,11 +785,13 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     # and lets the executor capture stdout into the planned file; ``dir`` declares a
     # directory the tool fills, so no filename can be promised in advance.
     output_kind = output["kind"]
+    output_block = ""
+    return_types, return_names = ["FILE"], ["output"]
+    filenames = [changed_output.get("file", f"{node_id}.out")]
+    streams: dict[str, int | None] = {"stdout": None, "stderr": None}
     if output_kind == "stdout":
         output_block = f'        command.extend([{output["flag"]!r}, "-"])\n'
-        stdout_line = "    STDOUT_OUTPUT_INDEX = 0\n"
-        return_types, return_names = '("FILE",)', '("output",)'
-        output_filenames = repr((f"{node_id}.out",))
+        streams["stdout"] = 0
     elif output_kind == "dir":
         # CommandNode.run injects output_dir as the node's own planned directory.
         # A prefix needs a basename inside it; an out-dir flag names it directly.
@@ -575,33 +799,53 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
             else 'output_dir / "output"'
         output_block = (f'        command.extend([{output["flag"]!r}, '
                         f'str({target})])\n')
-        if (binary, sub) == ("unikmer", "grep"):
-            output_block += '        command.extend(["--out-prefix", str(output_dir / "output")])\n'
-        stdout_line = ""
-        return_types, return_names = '("DIRECTORY",)', '("output_dir",)'
-        output_filenames = "()"
+        return_types, return_names, filenames = ["DIRECTORY"], ["output_dir"], []
     elif output_kind == "file":
         output_block = (f'        command.extend([{output["flag"]!r}, '
                         f'str(output_dir / cls.OUTPUT_FILENAMES[0])])\n')
-        stdout_line = ""
-        return_types, return_names = '("FILE",)', '("output",)'
-        output_filenames = repr((f"{node_id}.out",))
+    elif output_kind == "stderr":
+        streams["stderr"] = 0
     else:
         # No output flag declared: the tool writes to stdout by default (seqfu).
-        output_block = ""
-        stdout_line = "    STDOUT_OUTPUT_INDEX = 0\n"
-        return_types, return_names = '("FILE",)', '("output",)'
-        output_filenames = repr((f"{node_id}.out",))
+        streams["stdout"] = 0
+    if output_kind != "dir" and "type" in changed_output:
+        return_types = [changed_output["type"]]
+    for name in extra_files:
+        return_types.append("FILE")
+        return_names.append(name)
+        filenames.append(f"{node_id}.{name}")
+    for more in correction.get("more_outputs", ()):
+        if more.get("from"):
+            streams[more["from"]] = len(return_names)
+        return_types.append(more.get("type", "FILE"))
+        return_names.append(more["name"])
+        filenames.append(more["file"])
+    if output_kind == "dir" and len(return_names) > 1:
+        raise ValueError(f"{node_id}: a node that returns a folder has no second output")
+    stream_lines = "".join(f"    {stream.upper()}_OUTPUT_INDEX = {index}\n"
+                           for stream, index in streams.items() if index is not None)
+    fixed_block = f"        command.extend({list(correction['fixed'])!r})\n" if correction.get("fixed") else ""
 
-    check_imports, needs_os, validate_block = render_written_name_checks(
-        binary, sub, written, overwrite_switches, input_port)
+    check_imports, needs_os, validate_block = render_checks(
+        binary, written, overwrite_switches, input_port, tuple(correction.get("scratch_files", ())),
+        checked, correction.get("check", ""))
+    options_block = "".join(own_lines.values())
+    extra_block = _indented(correction.get("extra", ""))
+    argument_block = "".join(argument_lines(name, entries[name]) for name in arguments)
+    members_block = _indented(correction.get("members", ""), 4)
+    needs_output_dir = "output_dir" in f"{prepare}{output_block}{options_block}{extra_block}{argument_block}"
+    code = f"{validate_block}{prepare}{options_block}{extra_block}{argument_block}{members_block}"
     os_import = "import os\n" if needs_os else ""
-    path_import = "from pathlib import Path\n" if output_kind in ("dir", "file") or needs_os else ""
-    paths_import = (f"from bionodulo.core.paths import {', '.join(check_imports)}\n\n"
-                    if check_imports else "")
+    path_import = "from pathlib import Path\n" if needs_output_dir or re.search(r"\bPath\b", code) else ""
+    helpers = [name for name in ("ExtraFiles", "input_refusal", "parts", "paths", "switched_on")
+               if re.search(rf"\b{name}\(", code) or name == "ExtraFiles" and extra_files]
+    paths_import = (f"from bionodulo.core.paths import {', '.join(check_imports)}\n" if check_imports else "") + (
+        f"from bionodulo.nodes.builtin._generated_inputs import {', '.join(helpers)}\n" if helpers else "")
+    if paths_import:
+        paths_import += "\n"
     output_dir_line = (
         '        output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))\n'
-        if output_kind in ("dir", "file") else ""
+        if needs_output_dir else ""
     )
 
     # Flat families invoke the binary itself; subcommand families invoke
@@ -610,28 +854,22 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     subcommand_line = f"    SUBCOMMAND = {sub!r}\n" if sub else ""
     aliases = [binary] + ([sub] if sub else [])
     command_head = (f"[{binary!r}, cls.SUBCOMMAND]" if sub else f"[{binary!r}]")
-    if input_ports:
-        input_append = "".join(
-            (f'        command.extend([{flag!r}, str(inputs.get({name!r}, ""))])\n'
-             if flag else f'        command.append(str(inputs.get({name!r}, "")))\n')
-            for name, _, flag in input_ports
-        )
-    elif input_flag:
-        input_append = (f'        command.extend([{input_flag!r}, '
-                        f'str(inputs.get({input_port!r}, ""))])\n')
-    else:
-        input_append = f'        command.append(str(inputs.get({input_port!r}, "")))\n'
     # The conda package that provides the executable is not always the executable
     # name (vcflib ships vcfcheck, vcf2tsv, ...).
     conda_package = options.get("conda_package") or binary
-    flag_tokens_line = f"    FLAG_TOKENS = {flag_tokens!r}\n" if flag_tokens else ""
-    input_lines = (
-        "\n".join(f'                {name!r}: ({kind!r}, {{"description": "Input {name.replace("_", " ")}"}}),'
-                  for name, kind, _ in input_ports)
-        if input_ports else f'                {input_port!r}: ("FILE", {{"description": {input_description!r}}}),'
-    )
-    skip_ports = tuple(name for name, _, _ in input_ports) if input_ports else (input_port,)
-    skip_names = repr(("delimiter", *skip_ports) if tabular else skip_ports)
+    several = {name: entry["several"] for name, entry in entries.items() if entry.get("several")}
+    declarations = "".join(f"    {name} = {value!r}\n" for name, value in (
+        ("CACHE_VERSION", correction.get("cache")),
+        ("FLAG_TOKENS", flag_tokens),
+        ("EXTRA_FILES", tuple(extra_files)),
+        ("AT_LEAST", several),
+        ("WHOLE_NUMBERS", whole),
+        ("INPUT_RULES", tuple(correction.get("rules", ()))),
+    ) if value)
+    if base_class == "CsvtkBase" and (input_port not in arguments or input_port in several):
+        declarations += "    REQUIRED_PATH_INPUTS = ()\n"
+    bases = f"ExtraFiles, {base_class}" if extra_files else base_class
+    skip_names = repr((*(("delimiter",) if tabular else ()), *arguments, *own_lines))
 
     body = f'''"""``{binary} {sub}``: {parsed["description"][:80]}.
 
@@ -649,17 +887,17 @@ from __future__ import annotations
 {paths_import}from .adapter import {base_class}
 
 
-class {class_name}({base_class}):
+class {class_name}({bases}):
     """{parsed["description"][:150]}"""
 
     NODE_ID = {node_id!r}
     DISPLAY_NAME = {display_name!r}
 {subcommand_line}    DESCRIPTION = {parsed["description"]!r}
     SEARCH_ALIASES = {aliases!r}
-    RETURN_TYPES = {return_types}
-    RETURN_NAMES = {return_names}
-    OUTPUT_FILENAMES = {output_filenames}
-{stdout_line}{flag_tokens_line}    DOCUMENTATION_URL = {documentation_url!r}
+    RETURN_TYPES = {_tuple_source(return_types)}
+    RETURN_NAMES = {_tuple_source(return_names)}
+    OUTPUT_FILENAMES = {tuple(filenames)!r}
+{stream_lines}{declarations}    DOCUMENTATION_URL = {documentation_url!r}
     REQUIRED_EXECUTABLES = [{binary!r}]
     REQUIRED_CONDA_PACKAGES = [{conda_package!r}]
 
@@ -667,7 +905,7 @@ class {class_name}({base_class}):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {{
             "required": {{
-{input_lines}
+{chr(10).join(port_lines)}
 {chr(10).join(req_lines)}
             }},
             "optional": {{
@@ -678,7 +916,7 @@ class {class_name}({base_class}):
 {validate_block}
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-{output_dir_line}        command = {command_head}
+{output_dir_line}{prepare}        command = {command_head}
 {tabs_block}        # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).
         declared_types = cls.INPUT_TYPES()
@@ -699,8 +937,8 @@ class {class_name}({base_class}):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
-{output_block}{input_append}        return command
-'''
+{fixed_block}{options_block}{output_block}{extra_block}{argument_block}        return command
+{chr(10) + members_block if members_block else ""}'''
     info["status"] = "generated"
     return body, info
 
@@ -811,6 +1049,7 @@ def main() -> None:
         (args.family / f"{node_id}.py").write_text(body, encoding="utf-8", newline="\n")
         results.append(info)
 
+    refuse_unused(f"{args.binary}_", [r["node_id"] for r in results if r["status"] == "generated"])
     statuses = Counter(r["status"] for r in results)
     manifest = {
         "schema_version": 1,

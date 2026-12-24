@@ -43,7 +43,7 @@ class TaxonkitListNode(TaxonkitBase):
                 "json": ('BOOLEAN', {'description': 'output in JSON format. you can save the result in file with suffix ".json" and open with modern text editor', 'default': False}),
                 "show_name": ('BOOLEAN', {'description': 'output scientific name', 'default': False}),
                 "show_rank": ('BOOLEAN', {'description': 'output rank', 'default': False}),
-                "data_dir": ('STRING', {'description': 'directory containing nodes.dmp and names.dmp'}),
+                "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

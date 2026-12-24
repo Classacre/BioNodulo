@@ -40,7 +40,7 @@ class SeqfuShredNode(SeqfuBase):
             "optional": {
                 "length": ('INT', {'description': 'Segment length', 'default': 100}),
                 "step": ('INT', {'description': 'Distance from one segment start to the following', 'default': 10}),
-                "quality": ('INT', {'description': 'Quality (constant) for the segment, if -1 is provided will be printed in FASTA [default: 40]', 'default': ''}),
+                "quality": ('INT', {'description': 'Quality (constant) for the segment, if -1 is provided will be printed in FASTA', 'default': 40}),
                 "add_rc": ('BOOLEAN', {'description': 'Print every other read in reverse complement', 'default': False}),
                 "basename": ('BOOLEAN', {'description': 'Prepend the file basename to the read name', 'default': False}),
                 "split_basename": ('STRING', {'description': 'Split the file basename at this character', 'default': '.'}),

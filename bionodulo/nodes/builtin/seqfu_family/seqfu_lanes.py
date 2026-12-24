@@ -34,7 +34,7 @@ class SeqfuLanesNode(SeqfuBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input_dir': ('DIRECTORY', {"description": "Input input dir"}),
+                'input_dir': ("DIRECTORY", {"description": 'Folder with the FASTQ lane files'}),
 
             },
             "optional": {

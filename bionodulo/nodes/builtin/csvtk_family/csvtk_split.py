@@ -36,7 +36,7 @@ class CsvtkSplitNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -50,13 +50,14 @@ class CsvtkSplitNode(CsvtkBase):
                 ),
                 "buf_groups": ('INT', {'description': 'buffering N groups before writing to file', 'default': 100}),
                 "buf_rows": ('INT', {'description': 'buffering N rows for every group before writing to file', 'default': 100000}),
-                "fields": ('STRING', {'description': 'comma separated key fields, column name or index. e.g. -f 1-3 or -f id,id2 or -F -f "group*" (default "1")', 'default': ''}),
+                "fields": ('STRING', {'description': 'comma separated key fields, column name or index. e.g. -f 1-3 or -f id,id2 or -F -f "group*"', 'default': '1'}),
                 "force": ('BOOLEAN', {'description': 'overwrite existing output directory (given by -o).', 'default': False}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "out_gzip": ('BOOLEAN', {'description': 'force output gzipped file', 'default': False}),
                 "out_prefix": ('STRING', {'description': 'output file prefix, the default value is the input file. use -p "" to disable outputting prefix', 'default': ''}),
-                "prefix_as_subdir": ('INT', {'description': 'create subdirectories with prefixes of keys of length X, to avoid writing too many files in the output directory', 'default': ''}),
+                "prefix_as_subdir": ('INT', {'description': 'create subdirectories with prefixes of keys of length X, to avoid writing too many files in the output directory'}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

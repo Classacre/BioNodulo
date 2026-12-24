@@ -40,14 +40,14 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
 
             },
             "optional": {
-                "field_accession": ('INT', {'description': 'field index of assembly accession (genome ID), for outputting taxid.map', 'default': ''}),
+                "field_accession": ('INT', {'description': 'field index of assembly accession (genome ID), for outputting taxid.map'}),
                 "field_accession_as_subspecies": ('BOOLEAN', {'description': 'treate the accession as subspecies rank', 'default': False}),
                 "field_accession_re": ('STRING', {'description': 'regular expression to extract assembly accession', 'default': '^(.+)$'}),
                 "force": ('BOOLEAN', {'description': 'overwrite existing output directory', 'default': False}),
                 "gtdb": ('BOOLEAN', {'description': 'input files are GTDB taxonomy file', 'default': False}),
-                "gtdb_re_subs": ('STRING', {'description': 'regular expression to extract assembly accession as the subspecies (default "^\\\\w\\\\w_GC[AF]_(.+)\\\\.\\\\d+$")', 'default': ''}),
-                "line_chunk_size": ('INT', {'description': 'number of lines to process for each thread, and 4 threads is fast enough. (default 5000)', 'default': ''}),
-                "null": ('STRING', {'description': 'null value of taxa', 'default': '[,NULL,NA]'}),
+                "gtdb_re_subs": ('STRING', {'description': 'regular expression to extract assembly accession as the subspecies', 'default': '^\\w\\w_GC[AF]_(.+)\\.\\d+$'}),
+                "line_chunk_size": ('INT', {'description': 'number of lines to process for each thread, and 4 threads is fast enough.', 'default': 5000}),
+                "null": ('STRING', {'description': 'null value of taxa', 'default': ',NULL,NA'}),
                 "old_taxdump_dir": ('STRING', {'description': 'taxdump directory of the previous version, for generating merged.dmp and delnodes.dmp', 'default': ''}),
                 "out_dir": ('STRING', {'description': 'output directory', 'default': ''}),
                 "rank_names": ('STRING', {'description': 'names of all ranks, leave it empty to use the (lowercase) first row of input as rank names', 'default': ''}),
@@ -75,6 +75,14 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        inputs = dict(inputs)
+        # '^\\\\w\\\\w_GC[AF]_(.+)\\\\.\\\\d+$' is how the page spells the default.
+        if inputs.get('gtdb_re_subs') == '^\\\\w\\\\w_GC[AF]_(.+)\\\\.\\\\d+$':
+            inputs['gtdb_re_subs'] = ""
+        # The page prints a list in brackets, which are not part of the value.
+        value = str(inputs.get('null') or "")
+        if value.startswith("[") and value.endswith("]"):
+            inputs['null'] = value[1:-1]
         command = ['taxonkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

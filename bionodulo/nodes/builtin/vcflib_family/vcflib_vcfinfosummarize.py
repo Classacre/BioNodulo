@@ -11,20 +11,24 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
 class VcflibVcfinfosummarizeNode(VcflibBase):
-    """Take annotations given in the per-sample fields and add the mean, median, min, or max"""
+    """Take annotations given in the per-sample fields and add the mean, median, min, or max to the site-level INFO."""
 
     NODE_ID = 'vcflib_vcfinfosummarize'
     DISPLAY_NAME = 'vcfinfosummarize'
-    DESCRIPTION = 'Take annotations given in the per-sample fields and add the mean, median, min, or max'
+    DESCRIPTION = 'Take annotations given in the per-sample fields and add the mean, median, min, or max to the site-level INFO.'
     SEARCH_ALIASES = ['vcfinfosummarize']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfinfosummarize.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.0.15-statistic'
+    INPUT_RULES = (('only_one', 'average', 'median', 'min', 'max'),)
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfinfosummarize']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -34,18 +38,27 @@ class VcflibVcfinfosummarizeNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-
-            },
-            "optional": {
                 "field": ('STRING', {'description': 'Summarize this field in the INFO column', 'default': ''}),
                 "info": ('STRING', {'description': 'Store the computed statistic in this info field', 'default': ''}),
-                "average": ('BOOLEAN', {'description': 'Take the mean for field', 'default': False}),
+            },
+            "optional": {
+                "average": ('BOOLEAN', {'description': 'Take the mean for field (default)', 'default': False}),
                 "median": ('BOOLEAN', {'description': 'Use the median', 'default': False}),
                 "min": ('BOOLEAN', {'description': 'Use the min', 'default': False}),
                 "max": ('BOOLEAN', {'description': 'Use the max', 'default': False}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

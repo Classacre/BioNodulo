@@ -34,7 +34,7 @@ class SeqfuMetadataNode(SeqfuBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input_dir': ('DIRECTORY', {"description": "Input input dir"}),
+                'input_dir': ("DIRECTORY", {"description": 'Folder with the FASTQ files'}),
 
             },
             "optional": {
@@ -44,15 +44,15 @@ class SeqfuMetadataNode(SeqfuBase):
                 "format": ('STRING', {'description': 'Output format: dadaist, irida, manifest,... list to list', 'default': 'manifest'}),
                 "add_path": ('BOOLEAN', {'description': 'Add the reads absolute path as column', 'default': False}),
                 "counts": ('BOOLEAN', {'description': 'Add the number of reads as a property column (experimental)', 'default': False}),
-                "threads": ('INT', {'description': 'Number of simultaneously opened files (legacy: ignored)', 'default': ''}),
+                "threads": ('INT', {'description': 'Number of simultaneously opened files (legacy: ignored)'}),
                 "pe": ('BOOLEAN', {'description': 'Enforce paired-end reads (not supported)', 'default': False}),
                 "ont": ('BOOLEAN', {'description': 'Long reads (Oxford Nanopore)', 'default': False}),
                 "abs": ('BOOLEAN', {'description': 'Force absolute path', 'default': False}),
                 "basename": ('BOOLEAN', {'description': 'Use basename instead of full path', 'default': False}),
                 "force_tsv": ('BOOLEAN', {'description': "Force '\\t' separator, otherwise selected by the format", 'default': False}),
                 "force_csv": ('BOOLEAN', {'description': "Force ',' separator, otherwise selected by the format", 'default': False}),
-                "rand_meta": ('INT', {'description': 'Add a random metadata column with INT categories', 'default': ''}),
-                "project": ('INT', {'description': 'Project ID (only for irida)', 'default': ''}),
+                "rand_meta": ('INT', {'description': 'Add a random metadata column with INT categories'}),
+                "project": ('INT', {'description': 'Project ID (only for irida)'}),
                 "meta_split": ('STRING', {'description': 'Separator in the SampleID to extract metadata, used in MetaPhage', 'default': '_'}),
                 "meta_part": ('INT', {'description': 'Which part of the SampleID to extract metadata, used in MetaPhage', 'default': 1}),
                 "meta_default": ('STRING', {'description': 'Default value for metadata, used in MetaPhage', 'default': 'Cond'}),

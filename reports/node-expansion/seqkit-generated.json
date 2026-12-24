@@ -142,7 +142,7 @@
       "subcommand": "bzip",
       "node_id": "seqkit_bzip",
       "status": "skipped_no_flags",
-      "description": "Error: unknown command \"bzip\" for \"seqkit\""
+      "description": "Error: unknown command \"bzip\" for \"seqkit\" Run 'seqkit --help' for usage."
     },
     {
       "node_id": "seqkit_common",
@@ -212,13 +212,14 @@
       "node_id": "seqkit_convert",
       "subcommand": "convert",
       "description": "convert FASTQ quality encoding between Sanger, Solexa and Illumina",
-      "flags_total": 18,
+      "flags_total": 19,
       "flags_exposed": [
         "dry-run",
         "force",
         "from",
         "nrecords",
         "thresh-B-in-n-most-common",
+        "thresh-illumina1.5-frac",
         "to"
       ],
       "flags_skipped_global": [
@@ -238,7 +239,9 @@
       "output_kind": "file",
       "output_flag": "-o",
       "source_sha256": "28d01a84bdc27093ea07728742dcc6f4d63eddd87ed7841b978b36a61e2d2357",
-      "flags_renamed": {},
+      "flags_renamed": {
+        "thresh-illumina1.5-frac": "thresh_illumina1_5_frac"
+      },
       "status": "generated",
       "required_flags": []
     },
@@ -371,8 +374,8 @@
         "skip-file-check",
         "threads"
       ],
-      "output_kind": "file",
-      "output_flag": "-o",
+      "output_kind": "stderr",
+      "output_flag": "",
       "source_sha256": "a8b16b0c70e2678f80e1447fea135a32253d50795c11d0f156d9edf4972f2466",
       "flags_renamed": {},
       "status": "generated",
@@ -382,7 +385,7 @@
       "subcommand": "format",
       "node_id": "seqkit_format",
       "status": "skipped_no_flags",
-      "description": "Error: unknown command \"format\" for \"seqkit\""
+      "description": "Error: unknown command \"format\" for \"seqkit\" Run 'seqkit --help' for usage."
     },
     {
       "node_id": "seqkit_fq2fa",
@@ -1028,7 +1031,7 @@
     {
       "node_id": "seqkit_split",
       "subcommand": "split",
-      "description": "split sequences into files by name ID, subsequence of given region,",
+      "description": "split sequences into files by name ID, subsequence of given region, part size or number of parts.",
       "flags_total": 29,
       "flags_exposed": [
         "by-id",
@@ -1231,8 +1234,8 @@
         "skip-file-check",
         "threads"
       ],
-      "output_kind": "file",
-      "output_flag": "-o",
+      "output_kind": "stderr",
+      "output_flag": "",
       "source_sha256": "ef3d5a6d0af57ccc3edbe0eb63632322d2a9da74e6b70b1786e3d2622fd2a8f0",
       "flags_renamed": {},
       "status": "generated",
@@ -1242,13 +1245,13 @@
       "subcommand": "xz",
       "node_id": "seqkit_xz",
       "status": "skipped_no_flags",
-      "description": "Error: unknown command \"xz\" for \"seqkit\""
+      "description": "Error: unknown command \"xz\" for \"seqkit\" Run 'seqkit --help' for usage."
     },
     {
       "subcommand": "zstd",
       "node_id": "seqkit_zstd",
       "status": "skipped_no_flags",
-      "description": "Error: unknown command \"zstd\" for \"seqkit\""
+      "description": "Error: unknown command \"zstd\" for \"seqkit\" Run 'seqkit --help' for usage."
     }
   ]
 }

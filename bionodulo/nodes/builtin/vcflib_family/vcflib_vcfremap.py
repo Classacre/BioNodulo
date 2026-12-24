@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
@@ -25,6 +27,7 @@ class VcflibVcfremapNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcfremap.out',)
     STDOUT_OUTPUT_INDEX = 0
+    FLAG_TOKENS = {'repeat_gap_extend': '-R'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfremap']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -34,12 +37,11 @@ class VcflibVcfremapNode(VcflibBase):
         return {
             "required": {
                 'input': ("FILE", {"description": 'Input VCF file (or the positional file the tool expects)'}),
-
+                "reference": ('STRING', {'description': 'FASTA reference file. Give the full path of the file.', 'default': ''}),
             },
             "optional": {
                 "ref_window_size": ('STRING', {'description': 'align using this many bases flanking each side of the reference allele', 'default': ''}),
                 "alt_window_size": ('STRING', {'description': 'align using this many flanking bases from the reference around each alternate allele', 'default': ''}),
-                "reference": ('STRING', {'description': 'FASTA reference file, required with -i and -u', 'default': ''}),
                 "match_score": ('STRING', {'description': 'match score for SW algorithm', 'default': ''}),
                 "mismatch_score": ('STRING', {'description': 'mismatch score for SW algorithm', 'default': ''}),
                 "gap_open_penalty": ('STRING', {'description': 'gap open penalty for SW algorithm', 'default': ''}),
@@ -50,6 +52,16 @@ class VcflibVcfremapNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

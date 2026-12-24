@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import VcflibBase
 
 
@@ -25,6 +27,7 @@ class VcflibVcffilterNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_vcffilter.out',)
     STDOUT_OUTPUT_INDEX = 0
+    INPUT_RULES = (('any_of', 'info_filter', 'genotype_filter'), ('needs', 'keep_info', 'genotype_filter'))
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcffilter']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -37,9 +40,9 @@ class VcflibVcffilterNode(VcflibBase):
 
             },
             "optional": {
-                "info_filter": ('STRING', {'description': 'specifies a filter to apply to the info fields of records, removes alleles which do not pass the filter', 'default': ''}),
-                "genotype_filter": ('STRING', {'description': 'specifies a filter to apply to the genotype fields of records', 'default': ''}),
-                "keep_info": ('BOOLEAN', {'description': "used in conjunction with '-g', keeps variant info, but removes genotype", 'default': False}),
+                "info_filter": ('STRING', {'description': 'a filter on the INFO fields of records, such as DP > 10; removes alleles that do not pass. This or genotype_filter is needed', 'default': ''}),
+                "genotype_filter": ('STRING', {'description': 'a filter on the genotype fields of records, such as GT = 1|1', 'default': ''}),
+                "keep_info": ('BOOLEAN', {'description': 'with genotype_filter: keeps variant info, but removes the genotype', 'default': False}),
                 "filter_sites": ('BOOLEAN', {'description': 'filter entire records, not just alleles', 'default': False}),
                 "tag_pass": ('STRING', {'description': 'tag vcf records as positively filtered with this tag, print all records', 'default': ''}),
                 "tag_fail": ('STRING', {'description': 'tag vcf records as negatively filtered with this tag, print all records', 'default': ''}),
@@ -51,6 +54,16 @@ class VcflibVcffilterNode(VcflibBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

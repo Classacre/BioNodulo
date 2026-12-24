@@ -34,7 +34,7 @@ class CsvtkSortNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                'table': ("FILE", {"description": "Input table file. Lines that start with '#' are skipped, a header too; see comment_char."}),
 
             },
             "optional": {
@@ -47,8 +47,9 @@ class CsvtkSortNode(CsvtkBase):
                     },
                 ),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore-case', 'default': False}),
-                "keys": ('STRING', {'description': 'keys (multiple values supported). sort type supported, "N" for natural order, "n" for number, "u" for user-defined order and "r" for reverse. e.g., "-k 1" or "-k A:r" or ""-k 1:nr -k 2" (default [1])', 'default': ''}),
+                "keys": ('STRING', {'description': 'keys (multiple values supported). sort type supported, "N" for natural order, "n" for number, "u" for user-defined order and "r" for reverse. e.g., "-k 1" or "-k A:r" or ""-k 1:nr -k 2"', 'default': '1'}),
                 "levels": ('STRING', {'description': 'user-defined level file (one level per line, multiple values supported). format: <field>:<level-file>.  e.g., "-k name:u -L name:level.txt"', 'default': ''}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -56,6 +57,11 @@ class CsvtkSortNode(CsvtkBase):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        inputs = dict(inputs)
+        # The page prints a list in brackets, which are not part of the value.
+        value = str(inputs.get('keys') or "")
+        if value.startswith("[") and value.endswith("]"):
+            inputs['keys'] = value[1:-1]
         command = ['csvtk', cls.SUBCOMMAND]
         mode = str(inputs.get("delimiter", "tab") or "tab")
         if mode == "tab":

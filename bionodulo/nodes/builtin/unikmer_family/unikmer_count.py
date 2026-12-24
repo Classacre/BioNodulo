@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import UnikmerBase
 
 
@@ -24,8 +26,9 @@ class UnikmerCountNode(UnikmerBase):
     SEARCH_ALIASES = ['unikmer', 'count']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('unikmer_count.out',)
+    OUTPUT_FILENAMES = ('unikmer_count.unik',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-unik'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -34,16 +37,15 @@ class UnikmerCountNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
-
+                'input': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                "kmer_len": ('INT', {'description': 'k-mer length', 'min': 1, 'max': 64}),
             },
             "optional": {
                 "canonical": ('BOOLEAN', {'description': 'only keep the canonical k-mers', 'default': False}),
                 "circular": ('BOOLEAN', {'description': 'circular genome', 'default': False}),
                 "hash": ('BOOLEAN', {'description': 'save hash of k-mer, automatically on for k>32. This flag overides global flag -c/--compact', 'default': False}),
-                "kmer_len": ('INT', {'description': 'k-mer length', 'default': ''}),
                 "linear": ('BOOLEAN', {'description': 'output k-mers in linear order, duplicate k-mers are not removed', 'default': False}),
-                "minimizer_w": ('INT', {'description': 'minimizer window size', 'default': ''}),
+                "minimizer_w": ('INT', {'description': 'minimizer window size'}),
                 "more_verbose": ('BOOLEAN', {'description': 'print extra verbose information', 'default': False}),
                 "parse_taxid": ('BOOLEAN', {'description': 'parse taxid from FASTA/Q header', 'default': False}),
                 "parse_taxid_regexp": ('STRING', {'description': 'regular expression for passing taxid', 'default': ''}),
@@ -51,12 +53,23 @@ class UnikmerCountNode(UnikmerBase):
                 "scale": ('INT', {'description': 'scale/down-sample factor', 'default': 1}),
                 "seq_name_filter": ('STRING', {'description': 'list of regular expressions for filtering out sequences by header/name, case ignored.', 'default': ''}),
                 "sort": ('BOOLEAN', {'description': 'sort k-mers, this significantly reduce file size for k<=25. This flag overides global flag -c/--compact', 'default': False}),
-                "syncmer_s": ('INT', {'description': 'closed syncmer length', 'default': ''}),
+                "syncmer_s": ('INT', {'description': 'closed syncmer length'}),
                 "taxid": ('STRING', {'description': 'global taxid', 'default': ''}),
                 "unique": ('BOOLEAN', {'description': 'only count unique k-mers, which are not duplicate', 'default': False}),
+                "data_dir": ('DIRECTORY', {'description': 'Folder with nodes.dmp and merged.dmp of the NCBI taxonomy, for k-mers with TaxIds. Without it the tool looks in ~/.unikmer or the folder UNIKMER_DB names'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

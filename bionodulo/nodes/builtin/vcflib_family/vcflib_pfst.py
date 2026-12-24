@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, switched_on
+
 from .adapter import VcflibBase
 
 
@@ -25,6 +27,8 @@ class VcflibPfstNode(VcflibBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('vcflib_pfst.out',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.0.15-switch'
+    FLAG_TOKENS = {'counts': '-c'}
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['pFst']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -41,10 +45,20 @@ class VcflibPfstNode(VcflibBase):
             "optional": {
                 "deltaaf": ('STRING', {'description': 'argument: skip sites where the difference in allele frequencies is less than deltaaf, default is zero', 'default': ''}),
                 "region": ('STRING', {'description': 'argument: a tabix compliant genomic range : seqid or seqid:start-end', 'default': ''}),
-                "counts": ('STRING', {'description': 'switch  : use genotype counts rather than genotype likelihoods to estimate parameters, default false', 'default': ''}),
+                "counts": ('STRING', {'description': 'use genotype counts rather than genotype likelihoods to estimate parameters, default false. Write yes to turn it on; empty or no leaves it off.', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -54,7 +68,7 @@ class VcflibPfstNode(VcflibBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'counts'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -69,5 +83,7 @@ class VcflibPfstNode(VcflibBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        if switched_on(inputs.get('counts')):
+            command.append('-c')
         command.extend(['--file', str(inputs.get('input', ""))])
         return command

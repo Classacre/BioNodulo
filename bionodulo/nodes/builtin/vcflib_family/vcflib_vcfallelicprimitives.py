@@ -1,4 +1,4 @@
-"""``vcfallelicprimitives ``: Realign reference and alternate alleles with SW or WF, parsing out.
+"""``vcfallelicprimitives ``: Realign reference and alternate alleles with SW or WF, parsing out the primitive.
 
 Generated from the tool's own --help output in the pinned vcfallelicprimitives 1.0.15 image.
 Help page SHA-256: daffbb6bf0d95c49a8f41dc78da93e344ff691dc03176d9c320aad3ac6fc8493
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfallelicprimitivesNode(VcflibBase):
-    """Realign reference and alternate alleles with SW or WF, parsing out"""
+    """Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that referenc"""
 
     NODE_ID = 'vcflib_vcfallelicprimitives'
     DISPLAY_NAME = 'vcfallelicprimitives'
-    DESCRIPTION = 'Realign reference and alternate alleles with SW or WF, parsing out'
+    DESCRIPTION = 'Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes.'
     SEARCH_ALIASES = ['vcfallelicprimitives']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
@@ -37,9 +37,9 @@ class VcflibVcfallelicprimitivesNode(VcflibBase):
 
             },
             "optional": {
-                "algorithm": ('STRING', {'description': 'Choose algorithm SW (Smith-Waterman) or WF wavefront (default: WF)', 'default': ''}),
-                "use_mnps": ('BOOLEAN', {'description': 'Retain MNPs as separate events (default: false).', 'default': False}),
-                "tag_parsed": ('STRING', {'description': 'Annotate decomposed records with the source record position (default: ORIGIN).', 'default': ''}),
+                "algorithm": ('STRING', {'description': 'Choose algorithm SW (Smith-Waterman) or WF wavefront', 'default': 'WF'}),
+                "use_mnps": ('BOOLEAN', {'description': 'Retain MNPs as separate events', 'default': False}),
+                "tag_parsed": ('STRING', {'description': 'Annotate decomposed records with the source record position', 'default': 'ORIGIN'}),
                 "max_length": ('STRING', {'description': 'Do not manipulate records in which either the ALT or REF is longer than LEN (default: unlimited).', 'default': ''}),
                 "keep_info": ('BOOLEAN', {'description': "Maintain site and allele-level annotations when decomposing.  Note that in many cases, such as multisample VCFs, these won't be valid post decomposition.  For biallelic loci in single-sample VCFs, they should be used with caution.", 'default': False}),
                 "debug": ('BOOLEAN', {'description': 'debug mode.', 'default': False}),
@@ -49,6 +49,13 @@ class VcflibVcfallelicprimitivesNode(VcflibBase):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        inputs = dict(inputs)
+        # 'default: WF' is how the page spells the default.
+        if inputs.get('algorithm') == 'default: WF':
+            inputs['algorithm'] = ""
+        # 'default: ORIGIN' is how the page spells the default.
+        if inputs.get('tag_parsed') == 'default: ORIGIN':
+            inputs['tag_parsed'] = ""
         command = ['vcfallelicprimitives']
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

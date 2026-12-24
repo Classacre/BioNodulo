@@ -1,4 +1,4 @@
-"""``vcfuniqalleles ``: List unique alleles For each record, remove any duplicate alternate.
+"""``vcfuniqalleles ``: List unique alleles For each record, remove any duplicate alternate alleles that.
 
 Generated from the tool's own --help output in the pinned vcfuniqalleles 1.0.15 image.
 Help page SHA-256: 2ae197fa04379dc41676c14d8bcef6a3be178ee7bae160c1ceb608c47d300514
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfuniqallelesNode(VcflibBase):
-    """List unique alleles For each record, remove any duplicate alternate"""
+    """List unique alleles For each record, remove any duplicate alternate alleles that may have resulted from merging separate VCF files."""
 
     NODE_ID = 'vcflib_vcfuniqalleles'
     DISPLAY_NAME = 'vcfuniqalleles'
-    DESCRIPTION = 'List unique alleles For each record, remove any duplicate alternate'
+    DESCRIPTION = 'List unique alleles For each record, remove any duplicate alternate alleles that may have resulted from merging separate VCF files.'
     SEARCH_ALIASES = ['vcfuniqalleles']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

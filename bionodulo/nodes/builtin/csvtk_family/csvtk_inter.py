@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, paths
+
 from .adapter import CsvtkBase
 
 
@@ -26,6 +28,9 @@ class CsvtkInterNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_inter.out',)
+    CACHE_VERSION = '0.31.0-files'
+    AT_LEAST = {'table': 2}
+    REQUIRED_PATH_INPUTS = ()
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']
@@ -34,7 +39,7 @@ class CsvtkInterNode(CsvtkBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'table': ("FILE", {"description": 'Input table file'}),
+                "table": ('FILE', {'description': "Input table files, two or more. Lines that start with '#' are skipped, a header too; see comment_char.", 'multiple': True}),
 
             },
             "optional": {
@@ -49,9 +54,20 @@ class CsvtkInterNode(CsvtkBase):
                 "fields": ('STRING', {'description': 'select these fields as the key. e.g -f 1,2 or -f columnA,columnB', 'default': '1'}),
                 "fuzzy_fields": ('BOOLEAN', {'description': 'using fuzzy fields, e.g., -F -f "*name" or -F -f "id123*"', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
+                "comment_char": ('STRING', {'description': "character that marks a line to skip. Give one the table does not use, such as $, when its header starts with '#'", 'default': '#'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -81,5 +97,5 @@ class CsvtkInterNode(CsvtkBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-file', str(output_dir / cls.OUTPUT_FILENAMES[0])])
-        command.append(str(inputs.get('table', "")))
+        command.extend(paths(inputs.get('table')))
         return command

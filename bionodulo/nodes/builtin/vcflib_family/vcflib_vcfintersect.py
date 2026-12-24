@@ -37,14 +37,14 @@ class VcflibVcfintersectNode(VcflibBase):
 
             },
             "optional": {
-                "bed": ('STRING', {'description': 'use intervals provided by this BED file', 'default': ''}),
+                "bed": ('STRING', {'description': 'use intervals provided by this BED file. Give the full path of the file.', 'default': ''}),
                 "region": ('STRING', {'description': 'use 1-based tabix-style region (e.g. chrZ:10-20), multiples allowed', 'default': ''}),
                 "start_only": ('BOOLEAN', {'description': "don't use the reference length information in the record to determine overlap status, just use the start posiion", 'default': False}),
                 "invert": ('BOOLEAN', {'description': 'invert the selection, printing only records which would not have been printed out', 'default': False}),
-                "intersect_vcf": ('STRING', {'description': 'use this VCF for set intersection generation', 'default': ''}),
-                "union_vcf": ('STRING', {'description': 'use this VCF for set union generation', 'default': ''}),
-                "window_size": ('STRING', {'description': 'compare records up to this many bp away', 'default': 'default 30'}),
-                "reference": ('STRING', {'description': 'FASTA reference file, required with -i and -u', 'default': ''}),
+                "intersect_vcf": ('STRING', {'description': 'use this VCF for set intersection generation. Give the full path of the file.', 'default': ''}),
+                "union_vcf": ('STRING', {'description': 'use this VCF for set union generation. Give the full path of the file.', 'default': ''}),
+                "window_size": ('STRING', {'description': 'compare records up to this many bp away', 'default': '30'}),
+                "reference": ('STRING', {'description': 'FASTA reference file, required with -i and -u. Give the full path of the file.', 'default': ''}),
                 "loci": ('BOOLEAN', {'description': 'output whole loci when one alternate allele matches', 'default': False}),
                 "ref_match": ('BOOLEAN', {'description': 'intersect on the basis of record REF string', 'default': False}),
                 "tag": ('STRING', {'description': "attach TAG to each record's info field if it would intersect", 'default': ''}),
@@ -57,6 +57,10 @@ class VcflibVcfintersectNode(VcflibBase):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        inputs = dict(inputs)
+        # 'default 30' is how the page spells the default.
+        if inputs.get('window_size') == 'default 30':
+            inputs['window_size'] = ""
         command = ['vcfintersect']
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

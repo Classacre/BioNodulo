@@ -126,14 +126,16 @@
     {
       "node_id": "vcflib_bfst",
       "subcommand": "",
-      "description": "bFst is a Bayesian approach to Fst.  Importantly bFst accounts for genotype uncertainty in the model using genotype likelihoods.",
-      "flags_total": 3,
+      "description": "bFst is a Bayesian approach to Fst that accounts for genotype uncertainty by using genotype likelihoods. In 1.0.15 columns 3 and 4 of its table hold the background group and columns 5 and 6 the target group.",
+      "flags_total": 4,
       "flags_exposed": [
         "target",
         "background",
         "deltaaf"
       ],
-      "flags_skipped_global": [],
+      "flags_skipped_global": [
+        "file"
+      ],
       "output_kind": "none",
       "output_flag": "",
       "source_sha256": "a828ade1a7d76352223d5ba1ba5e1deebf5a84644962184dcc6efc4094de9674",
@@ -141,7 +143,7 @@
       "status": "generated",
       "dialect": "info",
       "tool": "bFst",
-      "input_flag": ""
+      "input_flag": "--file"
     },
     {
       "tool": "bgziptabix",
@@ -239,7 +241,7 @@
     {
       "node_id": "vcflib_meltehh",
       "subcommand": "",
-      "description": "meltEHH provides the data to plot extended haplotype homozygosity",
+      "description": "meltEHH provides the data to plot extended haplotype homozygosity (EHH) curves and produces the data to generate the following plot:",
       "flags_total": 6,
       "flags_exposed": [
         "target",
@@ -334,7 +336,10 @@
       "subcommand": "",
       "description": "permuteGPAT++ is a method for adding empirical p-values to a GPAT++ score.",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "number",
+        "success"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -350,7 +355,11 @@
       "subcommand": "",
       "description": "permuteSmooth is a method for adding empirical p-values  smoothed wcFst scores.",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "format",
+        "number",
+        "success"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -405,7 +414,7 @@
     {
       "node_id": "vcflib_segmentihs",
       "subcommand": "",
-      "description": "Creates genomic segments (bed file) for regions with high wcFst",
+      "description": "Creates genomic segments (bed file) for regions with high normalized iHS scores",
       "flags_total": 2,
       "flags_exposed": [
         "f",
@@ -424,7 +433,7 @@
     {
       "node_id": "vcflib_sequencediversity",
       "subcommand": "",
-      "description": "The sequenceDiversity program calculates two popular metrics of  haplotype diversity: pi and",
+      "description": "The sequenceDiversity program calculates two popular metrics of  haplotype diversity: pi and extended haplotype homozygoisty (eHH).  Pi is calculated using the Nei and Li 1979 formulation.",
       "flags_total": 6,
       "flags_exposed": [
         "target",
@@ -543,7 +552,7 @@
     {
       "node_id": "vcflib_vcfallelicprimitives",
       "subcommand": "",
-      "description": "Realign reference and alternate alleles with SW or WF, parsing out",
+      "description": "Realign reference and alternate alleles with SW or WF, parsing out the primitive alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes are handled. Deletion alleles will result in haploid (missing allele) genotypes.",
       "flags_total": 6,
       "flags_exposed": [
         "algorithm",
@@ -586,9 +595,11 @@
     {
       "node_id": "vcflib_vcfannotategenotypes",
       "subcommand": "",
-      "description": "Examine genotype correspondence. Annotate genotypes in the first file with genotypes in the second",
+      "description": "Examine genotype correspondence. Annotate genotypes in the first file with genotypes in the second adding the genotype as another flag to each sample filed in the first file.",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "tag"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -602,7 +613,7 @@
     {
       "node_id": "vcflib_vcfbreakmulti",
       "subcommand": "",
-      "description": "If multiple alleles are specified in a single record, break the record into",
+      "description": "If multiple alleles are specified in a single record, break the record into multiple lines, preserving allele-specific INFO fields.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -634,7 +645,7 @@
     {
       "node_id": "vcflib_vcfcheck",
       "subcommand": "",
-      "description": "Validate integrity and identity of the VCF by verifying that the VCF",
+      "description": "Validate integrity and identity of the VCF by verifying that the VCF record's REF matches a given reference file.",
       "flags_total": 6,
       "flags_exposed": [
         "fasta-reference",
@@ -658,7 +669,7 @@
     {
       "node_id": "vcflib_vcfclassify",
       "subcommand": "",
-      "description": "Creates a new VCF where each variant is tagged by allele class: snp,",
+      "description": "Creates a new VCF where each variant is tagged by allele class: snp, ts/tv, indel, mnp",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -805,7 +816,7 @@
     {
       "node_id": "vcflib_vcfevenregions",
       "subcommand": "",
-      "description": "Generates a list of regions, e.g. chr20:10..30 using the variant",
+      "description": "Generates a list of regions, e.g. chr20:10..30 using the variant density information provided in the VCF file to ensure that the regions have even numbers of variants.  This can be use to reduce the variance in runtime when dividing variant detection or genotyping by genomic coordinates.",
       "flags_total": 6,
       "flags_exposed": [
         "fasta-reference",
@@ -872,7 +883,7 @@
     {
       "node_id": "vcflib_vcfflatten",
       "subcommand": "",
-      "description": "Removes multi-allelic sites by picking the most common alternate.  Requires",
+      "description": "Removes multi-allelic sites by picking the most common alternate.  Requires allele frequency specification 'AF' and use of 'G' and 'A' to specify the fields which vary according to the Allele or Genotype. VCF file may be specified on the command line or piped as stdin.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -941,9 +952,11 @@
     {
       "node_id": "vcflib_vcfgenotypecompare",
       "subcommand": "",
-      "description": "adds statistics to the INFO field of the vcf file describing the",
+      "description": "adds statistics to the INFO field of the vcf file describing the amount of discrepancy between the genotypes (GT) in the vcf file and the genotypes reported in the <other-genotype-tag>.  use this after vcfannotategenotypes to get correspondence statistics for two vcfs.",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "tag"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -993,7 +1006,9 @@
       "subcommand": "",
       "description": "annotates records in the first file with genotypes and sites from the second",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "tag"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -1007,7 +1022,7 @@
     {
       "node_id": "vcflib_vcfhetcount",
       "subcommand": "",
-      "description": "Calculate the heterozygosity rate:",
+      "description": "Calculate the heterozygosity rate: count the number of alternate alleles in heterozygous genotypes in all records in the vcf file outputs a count for each individual in the file",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1055,7 +1070,7 @@
     {
       "node_id": "vcflib_vcfinfosummarize",
       "subcommand": "",
-      "description": "Take annotations given in the per-sample fields and add the mean, median, min, or max",
+      "description": "Take annotations given in the per-sample fields and add the mean, median, min, or max to the site-level INFO.",
       "flags_total": 8,
       "flags_exposed": [
         "field",
@@ -1130,7 +1145,9 @@
       "subcommand": "",
       "description": "Reduce file size by removing FORMAT fields not listed on the command line from sample specifications in the output",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "fields"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -1146,7 +1163,9 @@
       "subcommand": "",
       "description": "To decrease file size remove INFO fields not listed on the command line",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "fields"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -1162,7 +1181,9 @@
       "subcommand": "",
       "description": "outputs each record in the vcf file, removing samples not listed on the command line",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "samples"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -1201,7 +1222,7 @@
     {
       "node_id": "vcflib_vcfleftalign",
       "subcommand": "",
-      "description": "Left-align indels and complex variants in the input using a pairwise",
+      "description": "Left-align indels and complex variants in the input using a pairwise ref/alt alignment followed by a heuristic, iterative left realignment process that shifts indel representations to their absolute leftmost (5') extent.",
       "flags_total": 2,
       "flags_exposed": [
         "reference",
@@ -1242,7 +1263,7 @@
     {
       "node_id": "vcflib_vcfnullgenofields",
       "subcommand": "",
-      "description": "Makes the FORMAT for each variant line the same (uses all the FORMAT",
+      "description": "Makes the FORMAT for each variant line the same (uses all the FORMAT fields described in the header). Fills out per-sample fields to match FORMAT. Expands GT values of '.' with number of alleles based on ploidy (eg: './.' for dipolid).",
       "flags_total": 1,
       "flags_exposed": [
         "ploidy"
@@ -1295,7 +1316,7 @@
     {
       "node_id": "vcflib_vcfparsealts",
       "subcommand": "",
-      "description": "Alternate allele parsing method.  This method uses pairwise",
+      "description": "Alternate allele parsing method.  This method uses pairwise alignment of REF and ALTs to determine component allelic primitives for each alternate allele.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1321,7 +1342,7 @@
     {
       "node_id": "vcflib_vcfprimers",
       "subcommand": "",
-      "description": "For each VCF record, extract the flanking sequences, and write them to stdout as FASTA",
+      "description": "For each VCF record, extract the flanking sequences, and write them to stdout as FASTA records suitable for alignment.",
       "flags_total": 2,
       "flags_exposed": [
         "fasta-reference",
@@ -1382,7 +1403,7 @@
     {
       "node_id": "vcflib_vcfregionreduce",
       "subcommand": "",
-      "description": "Generates `basename directory`.vcf.gz, which is the concatenation",
+      "description": "Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1398,7 +1419,7 @@
     {
       "node_id": "vcflib_vcfregionreduce_and_cut",
       "subcommand": "",
-      "description": "Generates `basename directory`.vcf.gz and `basename directory`.sites.vcf.gz",
+      "description": "Generates `basename directory`.vcf.gz and `basename directory`.sites.vcf.gz which are the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1414,7 +1435,7 @@
     {
       "node_id": "vcflib_vcfregionreduce_pipe",
       "subcommand": "",
-      "description": "Generates `basename directory`.vcf.gz, which is the concatenation",
+      "description": "Writes one VCF from the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which the regions occur in the region file.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1430,7 +1451,7 @@
     {
       "node_id": "vcflib_vcfregionreduce_uncompressed",
       "subcommand": "",
-      "description": "Generates `basename directory`.vcf.gz, which is the concatenation",
+      "description": "Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1491,7 +1512,9 @@
       "subcommand": "",
       "description": "outputs each record in the vcf file, removing samples listed on the command line",
       "flags_total": 0,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "samples"
+      ],
       "flags_skipped_global": [],
       "output_kind": "none",
       "output_flag": "",
@@ -1505,7 +1528,7 @@
     {
       "node_id": "vcflib_vcfroc",
       "subcommand": "",
-      "description": "Generates a pseudo-ROC curve using sensitivity and specificity estimated against",
+      "description": "Generates a pseudo-ROC curve using sensitivity and specificity estimated against a putative truth set.  Thresholding is provided by successive QUAL cutoffs.",
       "flags_total": 4,
       "flags_exposed": [
         "truth-vcf",
@@ -1526,7 +1549,7 @@
     {
       "node_id": "vcflib_vcfsample2info",
       "subcommand": "",
-      "description": "Take annotations given in the per-sample fields and add the mean, median, min, or max",
+      "description": "Take annotations given in the per-sample fields and add the mean, median, min, or max to the site-level INFO.",
       "flags_total": 6,
       "flags_exposed": [
         "field",
@@ -1552,6 +1575,9 @@
       "description": "Establish putative somatic variants using reported differences between germline and somatic samples.",
       "flags_total": 1,
       "flags_exposed": [
+        "tag",
+        "germline",
+        "somatic",
         "strict"
       ],
       "flags_skipped_global": [],
@@ -1621,7 +1647,7 @@
     {
       "node_id": "vcflib_vcfstreamsort",
       "subcommand": "",
-      "description": "Sorts the input (either stdin or file) using a streaming sort algorithm. Guarantees that the positional order is correct provided out-of-order variants are no more than 100 positions in the VCF file a",
+      "description": "Sorts the input (either stdin or file) using a streaming sort algorithm. Guarantees that the positional order is correct provided out-of-order variants are no more than 100 positions in the VCF file apart.",
       "flags_total": 3,
       "flags_exposed": [
         "window",
@@ -1658,7 +1684,7 @@
     {
       "node_id": "vcflib_vcfuniqalleles",
       "subcommand": "",
-      "description": "List unique alleles For each record, remove any duplicate alternate",
+      "description": "List unique alleles For each record, remove any duplicate alternate alleles that may have resulted from merging separate VCF files.",
       "flags_total": 0,
       "flags_exposed": [],
       "flags_skipped_global": [],
@@ -1674,7 +1700,7 @@
     {
       "node_id": "vcflib_vcfwave",
       "subcommand": "",
-      "description": "Realign reference and alternate alleles with WFA, parsing out the",
+      "description": "Realign reference and alternate alleles with WFA, parsing out the 'primitive' alleles into multiple VCF records. New records have IDs that reference the source record ID.  Genotypes/samples are handled correctly. Deletions generate haploid/missing genotypes at overlapping sites.",
       "flags_total": 8,
       "flags_exposed": [
         "wf-params",
@@ -1700,7 +1726,7 @@
     {
       "node_id": "vcflib_wcfst",
       "subcommand": "",
-      "description": "wcFst is Weir & Cockerham's Fst for two populations.  Negative values are VALID,",
+      "description": "wcFst is Weir & Cockerham's Fst for two populations.  Negative values are VALID, they are sites which can be treated as zero Fst. For more information see Evolution, Vol. 38 N. 6 Nov 1984.",
       "flags_total": 6,
       "flags_exposed": [
         "target",

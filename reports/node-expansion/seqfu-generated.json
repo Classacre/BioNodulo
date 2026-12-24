@@ -154,7 +154,7 @@
     {
       "node_id": "seqfu_check",
       "subcommand": "check",
-      "description": "seqfu check [options] --dir <FQDIR>",
+      "description": "Check the integrity of FASTQ files, returns non zero if an error occurs. Will print a table with a report.",
       "flags_total": 8,
       "flags_exposed": [
         "deep",
@@ -218,7 +218,7 @@
     {
       "node_id": "seqfu_grep",
       "subcommand": "grep",
-      "description": "Print sequences selected if they match patterns or contain oligonucleotides",
+      "description": "Print sequences selected if they match patterns or contain oligonucleotides using regular expressions.",
       "flags_total": 13,
       "flags_exposed": [
         "name",
@@ -247,7 +247,7 @@
     {
       "node_id": "seqfu_head",
       "subcommand": "head",
-      "description": "Select a number of sequences from the beginning of a file, optionally",
+      "description": "Select a number of sequences from the beginning of a file, optionally subsampling by printing one every SKIP sequences (for example, to print 100 reads selecting one every 10, use: -n 100 -k 10).",
       "flags_total": 14,
       "flags_exposed": [
         "num",
@@ -357,7 +357,7 @@
       "node_id": "seqfu_orf",
       "subcommand": "orf",
       "description": "orf - extract ORF from nucleotide sequences",
-      "flags_total": 17,
+      "flags_total": 18,
       "flags_exposed": [
         "R1",
         "R2",
@@ -373,6 +373,7 @@
         "min-identity",
         "codes",
         "pool-size",
+        "in-flight-batches",
         "debug"
       ],
       "flags_skipped_global": [
@@ -389,7 +390,7 @@
     {
       "node_id": "seqfu_rc",
       "subcommand": "rc",
-      "description": "Print the reverse complementary of sequences in files or sequences",
+      "description": "Print the reverse complementary of sequences in files or sequences given as parameters. Can read FASTA/FASTQ also from STDIN, but not naked strings.",
       "flags_total": 5,
       "flags_exposed": [
         "seq-name",
@@ -410,7 +411,7 @@
     {
       "node_id": "seqfu_rotate",
       "subcommand": "rotate",
-      "description": "fu-rotate [options] -i POS [<fastq-file>...]",
+      "description": "Rotate the sequences of one or more sequence files using coordinates or motifs.",
       "flags_total": 6,
       "flags_exposed": [
         "start-pos",
@@ -507,7 +508,7 @@
     {
       "node_id": "seqfu_tab",
       "subcommand": "tab",
-      "description": "Convert FASTQ to TSV and viceversa. Single end is a 4 columns table (name, comment, seq, qual),",
+      "description": "Convert FASTQ to TSV and viceversa. Single end is a 4 columns table (name, comment, seq, qual), paired end have 4 columns for the R1 and 4 columns for the R2.",
       "flags_total": 6,
       "flags_exposed": [
         "interleaved",
@@ -550,7 +551,7 @@
     {
       "node_id": "seqfu_tail",
       "subcommand": "tail",
-      "description": "Print the last sequences from FASTA/FASTQ files. The entire file must",
+      "description": "Print the last sequences from FASTA/FASTQ files. The entire file must be read to determine which sequences are last.",
       "flags_total": 11,
       "flags_exposed": [
         "num",
@@ -600,7 +601,7 @@
       "node_id": "seqfu_trim",
       "subcommand": "trim",
       "description": "Trim and quality-filter FASTQ reads",
-      "flags_total": 33,
+      "flags_total": 34,
       "flags_exposed": [
         "r1",
         "r2",
@@ -628,6 +629,7 @@
         "min-length",
         "max-length",
         "complexity",
+        "complexity-threshold",
         "threads",
         "batch-size",
         "offset",

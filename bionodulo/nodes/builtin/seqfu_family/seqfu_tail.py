@@ -1,4 +1,4 @@
-"""``seqfu tail``: Print the last sequences from FASTA/FASTQ files. The entire file must.
+"""``seqfu tail``: Print the last sequences from FASTA/FASTQ files. The entire file must be read to.
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: 0ffe598d2f2362c2070e88fc0006cc9d7cfdd36fb8b9f83bcf1444426ad9bec2
@@ -11,21 +11,24 @@ from __future__ import annotations
 
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqfuBase
 
 
 class SeqfuTailNode(SeqfuBase):
-    """Print the last sequences from FASTA/FASTQ files. The entire file must"""
+    """Print the last sequences from FASTA/FASTQ files. The entire file must be read to determine which sequences are last."""
 
     NODE_ID = 'seqfu_tail'
     DISPLAY_NAME = 'seqfu tail'
     SUBCOMMAND = 'tail'
-    DESCRIPTION = 'Print the last sequences from FASTA/FASTQ files. The entire file must'
+    DESCRIPTION = 'Print the last sequences from FASTA/FASTQ files. The entire file must be read to determine which sequences are last.'
     SEARCH_ALIASES = ['seqfu', 'tail']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqfu_tail.out',)
     STDOUT_OUTPUT_INDEX = 0
+    WHOLE_NUMBERS = ('num',)
     DOCUMENTATION_URL = 'https://telatin.github.io/seqfu2/'
     REQUIRED_EXECUTABLES = ['seqfu']
     REQUIRED_CONDA_PACKAGES = ['seqfu']
@@ -38,7 +41,7 @@ class SeqfuTailNode(SeqfuBase):
 
             },
             "optional": {
-                "num": ('FLOAT', {'description': 'Print the last NUM sequences', 'default': 10.0}),
+                "num": ('FLOAT', {'description': 'Print the last NUM sequences', 'default': 10.0, 'min': 0}),
                 "skip": ('STRING', {'description': 'Print one sequence every SKIP (0 to disable)', 'default': '0'}),
                 "prefix": ('STRING', {'description': 'Rename sequences with prefix + incremental number', 'default': ''}),
                 "strip_comments": ('BOOLEAN', {'description': 'Remove comments', 'default': False}),
@@ -52,7 +55,22 @@ class SeqfuTailNode(SeqfuBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        inputs = dict(inputs)
+        for name in ('num',):
+            value = inputs.get(name)
+            if isinstance(value, float) and value.is_integer():
+                inputs[name] = int(value)
         command = ['seqfu', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

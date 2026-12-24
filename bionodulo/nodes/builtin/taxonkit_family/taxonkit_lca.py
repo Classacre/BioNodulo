@@ -38,14 +38,14 @@ class TaxonkitLcaNode(TaxonkitBase):
 
             },
             "optional": {
-                "buffer_size": ('STRING', {'description': 'size of line buffer, supported unit: K, M, G. You need to increase the value when "bufio.Scanner: token too long" error occured (default "1M")', 'default': ''}),
+                "buffer_size": ('STRING', {'description': 'size of line buffer, supported unit: K, M, G. You need to increase the value when "bufio.Scanner: token too long" error occured', 'default': '1M'}),
                 "keep_invalid": ('BOOLEAN', {'description': 'print the query even if no single valid taxid left', 'default': False}),
                 "separater": ('STRING', {'description': 'separater for TaxIds. This flag is same to --separator.', 'default': ' '}),
                 "separator": ('STRING', {'description': 'separator for TaxIds', 'default': ' '}),
                 "skip_deleted": ('BOOLEAN', {'description': 'skip deleted TaxIds and compute with left ones', 'default': False}),
                 "skip_unfound": ('BOOLEAN', {'description': 'skip unfound TaxIds and compute with left ones', 'default': False}),
                 "taxids_field": ('INT', {'description': 'field index of TaxIds. Input data should be tab-separated', 'default': 1}),
-                "data_dir": ('STRING', {'description': 'directory containing nodes.dmp and names.dmp'}),
+                "data_dir": ('STRING', {'description': 'folder with nodes.dmp, names.dmp, merged.dmp and delnodes.dmp of the NCBI taxonomy. Needed unless the machine has them in ~/.taxonkit or TAXONKIT_DB names their folder. Give the full path of the folder.'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

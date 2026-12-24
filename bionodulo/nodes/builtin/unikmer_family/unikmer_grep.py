@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import UnikmerBase
 
 
@@ -34,7 +36,7 @@ class UnikmerGrepNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Input k-mer file (.unik)'}),
                 "query": ('STRING', {'description': 'query k-mers/taxids (multiple values delimted by comma supported)', 'default': ''}),
             },
             "optional": {
@@ -66,6 +68,9 @@ class UnikmerGrepNode(UnikmerBase):
                     f"Input '{name}' is the end of an output file name and must not hold a path "
                     "separator, ':' or a control character"
                 )
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
         return True
 
     @classmethod

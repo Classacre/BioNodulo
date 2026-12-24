@@ -9,14 +9,16 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import step_path_refusal
+from bionodulo.nodes.builtin._generated_inputs import ExtraFiles
 
 from .adapter import SeqfuBase
 
 
-class SeqfuTrimNode(SeqfuBase):
+class SeqfuTrimNode(ExtraFiles, SeqfuBase):
     """Trim and quality-filter FASTQ reads"""
 
     NODE_ID = 'seqfu_trim'
@@ -24,10 +26,12 @@ class SeqfuTrimNode(SeqfuBase):
     SUBCOMMAND = 'trim'
     DESCRIPTION = 'Trim and quality-filter FASTQ reads'
     SEARCH_ALIASES = ['seqfu', 'trim']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('seqfu_trim.out',)
+    RETURN_TYPES = ("FILE", "FILE")
+    RETURN_NAMES = ("output", "stats_json")
+    OUTPUT_FILENAMES = ('seqfu_trim.out', 'seqfu_trim.stats_json')
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '1.28.0-stats'
+    EXTRA_FILES = ('stats_json',)
     DOCUMENTATION_URL = 'https://telatin.github.io/seqfu2/'
     REQUIRED_EXECUTABLES = ['seqfu']
     REQUIRED_CONDA_PACKAGES = ['seqfu']
@@ -36,7 +40,7 @@ class SeqfuTrimNode(SeqfuBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input sequence file'}),
+                'input': ("FILE", {"description": 'Input FASTQ file; the records of a FASTA file are all left out'}),
 
             },
             "optional": {
@@ -66,11 +70,12 @@ class SeqfuTrimNode(SeqfuBase):
                 "min_length": ('STRING', {'description': 'Minimum read length', 'default': '15'}),
                 "max_length": ('STRING', {'description': 'Maximum read length (0=unlimited)', 'default': '0'}),
                 "complexity": ('BOOLEAN', {'description': 'Enable low complexity filter', 'default': False}),
+                "complexity_threshold": ('FLOAT', {'description': 'Min complexity ratio', 'default': 0.3}),
                 "threads": ('STRING', {'description': 'Number of threads', 'default': '1'}),
                 "batch_size": ('STRING', {'description': 'Reads per batch for threading', 'default': '10000'}),
                 "offset": ('STRING', {'description': 'Quality offset', 'default': '33'}),
                 "preset": ('STRING', {'description': 'Apply preset configuration (strict|lenient)', 'default': ''}),
-                "stats_json": ('STRING', {'description': 'Write detailed stats to JSON file', 'default': ''}),
+                "stats_json": ('STRING', {'description': "Write detailed statistics to this JSON file, returned as the output 'stats_json'", 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -101,13 +106,14 @@ class SeqfuTrimNode(SeqfuBase):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         command = ['seqfu', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('input',):
+                if name in ('input', 'stats_json'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -122,5 +128,7 @@ class SeqfuTrimNode(SeqfuBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        if inputs.get('stats_json'):
+            command.extend(['--stats-json', str(output_dir / str(inputs['stats_json']))])
         command.append(str(inputs.get('input', "")))
         return command

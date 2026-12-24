@@ -1,4 +1,4 @@
-"""``seqfu grep``: Print sequences selected if they match patterns or contain oligonucleotides.
+"""``seqfu grep``: Print sequences selected if they match patterns or contain oligonucleotides usin.
 
 Generated from the tool's own --help output in the pinned seqfu seqfu 1.28.0 image.
 Help page SHA-256: 261b1185a5c6a234f7977a3e5428d56892f4086a915c89aa5edf4ae2a4e2ef16
@@ -15,12 +15,12 @@ from .adapter import SeqfuBase
 
 
 class SeqfuGrepNode(SeqfuBase):
-    """Print sequences selected if they match patterns or contain oligonucleotides"""
+    """Print sequences selected if they match patterns or contain oligonucleotides using regular expressions."""
 
     NODE_ID = 'seqfu_grep'
     DISPLAY_NAME = 'seqfu grep'
     SUBCOMMAND = 'grep'
-    DESCRIPTION = 'Print sequences selected if they match patterns or contain oligonucleotides'
+    DESCRIPTION = 'Print sequences selected if they match patterns or contain oligonucleotides using regular expressions.'
     SEARCH_ALIASES = ['seqfu', 'grep']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

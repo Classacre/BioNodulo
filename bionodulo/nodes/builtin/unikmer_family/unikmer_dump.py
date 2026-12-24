@@ -24,8 +24,9 @@ class UnikmerDumpNode(UnikmerBase):
     SEARCH_ALIASES = ['unikmer', 'dump']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('unikmer_dump.out',)
+    OUTPUT_FILENAMES = ('unikmer_dump.unik',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-unik'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -34,7 +35,7 @@ class UnikmerDumpNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                'input': ("FILE", {"description": 'Text file with one k-mer per line, or k-mer and TaxId separated by a tab'}),
 
             },
             "optional": {
@@ -42,7 +43,7 @@ class UnikmerDumpNode(UnikmerBase):
                 "canonical_only": ('BOOLEAN', {'description': 'only save the canonical k-mers. This flag overides -K/--canonical', 'default': False}),
                 "hash": ('BOOLEAN', {'description': 'save hash of k-mer, automatically on for k>32. This flag overides global flag -c/--compact', 'default': False}),
                 "hashed": ('BOOLEAN', {'description': 'giving hash values of k-mers, This flag overides global flag -c/--compact', 'default': False}),
-                "kmer_len": ('INT', {'description': 'k-mer length', 'default': ''}),
+                "kmer_len": ('INT', {'description': 'k-mer length'}),
                 "sorted": ('BOOLEAN', {'description': 'input k-mers are sorted', 'default': False}),
                 "taxid": ('STRING', {'description': 'global taxid', 'default': ''}),
                 "unique": ('BOOLEAN', {'description': 'remove duplicate k-mers', 'default': False}),

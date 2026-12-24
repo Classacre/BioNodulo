@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from bionodulo.core.paths import step_path_refusal
+from bionodulo.nodes.builtin._generated_inputs import ExtraFiles
 
 from .adapter import SeqkitBase
 
 
-class SeqkitBamNode(SeqkitBase):
+class SeqkitBamNode(ExtraFiles, SeqkitBase):
     """monitoring and online histograms of BAM record features"""
 
     NODE_ID = 'seqkit_bam'
@@ -25,9 +26,11 @@ class SeqkitBamNode(SeqkitBase):
     SUBCOMMAND = 'bam'
     DESCRIPTION = 'monitoring and online histograms of BAM record features'
     SEARCH_ALIASES = ['seqkit', 'bam']
-    RETURN_TYPES = ("FILE",)
-    RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('seqkit_bam.out',)
+    RETURN_TYPES = ("FILE", "FILE", "FILE")
+    RETURN_NAMES = ("output", "count", "img")
+    OUTPUT_FILENAMES = ('seqkit_bam.out', 'seqkit_bam.count', 'seqkit_bam.img')
+    CACHE_VERSION = '2.13.0-files'
+    EXTRA_FILES = ('count', 'img')
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -36,26 +39,26 @@ class SeqkitBamNode(SeqkitBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ("FILE", {"description": 'Input FASTA/FASTQ file'}),
+                'sequence': ("FILE", {"description": 'Input BAM file'}),
 
             },
             "optional": {
                 "bins": ('INT', {'description': 'number of histogram bins', 'default': -1}),
-                "bundle": ('INT', {'description': 'partition BAM file into loci (-1) or bundles with this minimum size', 'default': ''}),
+                "bundle": ('INT', {'description': 'partition BAM file into loci (-1) or bundles with this minimum size'}),
                 "count": ('STRING', {'description': 'count reads per reference and save to this file', 'default': ''}),
                 "delay": ('INT', {'description': 'sleep this many seconds after plotting', 'default': 1}),
                 "dump": ('BOOLEAN', {'description': 'print histogram data to stderr instead of plotting', 'default': False}),
-                "exclude_ids": ('STRING', {'description': 'exclude records with IDs contained in this file', 'default': ''}),
+                "exclude_ids": ('STRING', {'description': 'exclude records with IDs contained in this file. Give the full path of the file.', 'default': ''}),
                 "exec_after": ('STRING', {'description': 'execute command after reporting', 'default': ''}),
                 "exec_before": ('STRING', {'description': 'execute command before reporting', 'default': ''}),
                 "field": ('STRING', {'description': 'target fields', 'default': ''}),
-                "grep_ids": ('STRING', {'description': 'only keep records with IDs contained in this file', 'default': ''}),
+                "grep_ids": ('STRING', {'description': 'only keep records with IDs contained in this file. Give the full path of the file.', 'default': ''}),
                 "idx_count": ('BOOLEAN', {'description': 'fast read per reference counting based on the BAM index', 'default': False}),
                 "idx_stat": ('BOOLEAN', {'description': 'fast statistics based on the BAM index', 'default': False}),
                 "img": ('STRING', {'description': 'save histogram to this PDF/image file', 'default': ''}),
                 "list_fields": ('BOOLEAN', {'description': 'list all available BAM record features', 'default': False}),
                 "log": ('BOOLEAN', {'description': 'log10(x+1) transform numeric values', 'default': False}),
-                "map_qual": ('INT', {'description': 'minimum mapping quality', 'default': ''}),
+                "map_qual": ('INT', {'description': 'minimum mapping quality'}),
                 "pass": ('BOOLEAN', {'description': 'passthrough mode (forward filtered BAM to output)', 'default': False}),
                 "pretty": ('BOOLEAN', {'description': 'pretty print certain TSV outputs', 'default': False}),
                 "prim_only": ('BOOLEAN', {'description': 'filter out non-primary alignment records', 'default': False}),
@@ -96,7 +99,7 @@ class SeqkitBamNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'count', 'img'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
@@ -111,6 +114,10 @@ class SeqkitBamNode(SeqkitBase):
                 if value == default:
                     continue
                 command.extend([token, str(value)])
+        if inputs.get('count'):
+            command.extend(['--count', str(output_dir / str(inputs['count']))])
+        if inputs.get('img'):
+            command.extend(['--img', str(output_dir / str(inputs['img']))])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
         command.append(str(inputs.get('sequence', "")))
         return command

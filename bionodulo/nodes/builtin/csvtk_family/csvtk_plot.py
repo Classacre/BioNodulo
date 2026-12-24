@@ -48,12 +48,12 @@ class CsvtkPlotNode(CsvtkBase):
                 ),
                 "axis_width": ('FLOAT', {'description': 'axis width', 'default': 1.5}),
                 "data_field": ('STRING', {'description': 'column index or column name of data', 'default': '1'}),
-                "format": ('STRING', {'description': 'image format for stdout when flag -o/--out-file not given. available values: eps, jpg|jpeg, pdf, png, svg, and tif|tiff. (default "png")', 'default': ''}),
+                "format": ('STRING', {'description': 'image format for stdout when flag -o/--out-file not given. available values: eps, jpg|jpeg, pdf, png, svg, and tif|tiff.', 'default': 'png'}),
                 "group_field": ('STRING', {'description': 'column index or column name of group', 'default': ''}),
                 "height": ('FLOAT', {'description': 'Figure height', 'default': 4.5}),
                 "label_size": ('INT', {'description': 'label font size', 'default': 14}),
-                "na_values": ('STRING', {'description': 'NA values, case ignored', 'default': '[,NA,N/A]'}),
-                "scale": ('FLOAT', {'description': 'scale the image width/height, tick, axes, line/point and font sizes proportionally (default 1)', 'default': ''}),
+                "na_values": ('STRING', {'description': 'NA values, case ignored', 'default': ',NA,N/A'}),
+                "scale": ('FLOAT', {'description': 'scale the image width/height, tick, axes, line/point and font sizes proportionally', 'default': 1.0}),
                 "skip_na": ('BOOLEAN', {'description': 'skip NA values in --na-values', 'default': False}),
                 "tick_label_size": ('INT', {'description': 'tick label font size', 'default': 12}),
                 "tick_width": ('FLOAT', {'description': 'axis tick width', 'default': 1.5}),
@@ -73,6 +73,11 @@ class CsvtkPlotNode(CsvtkBase):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
+        inputs = dict(inputs)
+        # The page prints a list in brackets, which are not part of the value.
+        value = str(inputs.get('na_values') or "")
+        if value.startswith("[") and value.endswith("]"):
+            inputs['na_values'] = value[1:-1]
         command = ['csvtk', cls.SUBCOMMAND]
         mode = str(inputs.get("delimiter", "tab") or "tab")
         if mode == "tab":

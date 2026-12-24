@@ -61,11 +61,11 @@
       "description": "add column names",
       "flags_total": 17,
       "flags_exposed": [
-        "names"
+        "names",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -133,11 +133,11 @@
         "ignore-case",
         "nat-sort",
         "number",
-        "sort"
+        "sort",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -168,11 +168,11 @@
       "flags_exposed": [
         "ignore-case",
         "keep-unmatched",
-        "unmatched-repl"
+        "unmatched-repl",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -199,15 +199,16 @@
       "node_id": "csvtk_corr",
       "subcommand": "corr",
       "description": "calculate Pearson correlation between two columns",
-      "flags_total": 19,
+      "flags_total": 20,
       "flags_exposed": [
         "fields",
+        "ignore_nan",
         "log",
-        "pass"
+        "pass",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -223,8 +224,8 @@
         "show-row-number",
         "tabs"
       ],
-      "output_kind": "file",
-      "output_flag": "--out-file",
+      "output_kind": "stderr",
+      "output_flag": "",
       "source_sha256": "6a3138bffdd8aab1a8d931449b111fa7b6897d6a175f9046d1031277bce47797",
       "flags_renamed": {},
       "status": "generated",
@@ -265,10 +266,11 @@
       "subcommand": "del-header",
       "description": "delete column names",
       "flags_total": 16,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "comment-char"
+      ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -296,10 +298,11 @@
       "subcommand": "del-quotes",
       "description": "remove extra double quotes added by 'fix-quotes'",
       "flags_total": 16,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "comment-char"
+      ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -331,11 +334,11 @@
         "cols",
         "no-files",
         "rows",
-        "tabular"
+        "tabular",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -367,11 +370,11 @@
         "any",
         "filter",
         "fuzzy-fields",
-        "line-number"
+        "line-number",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -404,11 +407,11 @@
       "flags_exposed": [
         "filter",
         "line-number",
-        "numeric-as-string"
+        "numeric-as-string",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -439,11 +442,11 @@
       "description": "fix CSV/TSV with different numbers of columns in rows",
       "flags_total": 17,
       "flags_exposed": [
-        "buf-rows"
+        "buf-rows",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -472,11 +475,11 @@
       "description": "fix malformed CSV/TSV caused by double-quotes",
       "flags_total": 17,
       "flags_exposed": [
-        "buffer-size"
+        "buffer-size",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -509,11 +512,11 @@
         "format",
         "fuzzy-fields",
         "keep-unparsed",
-        "time-zone"
+        "time-zone",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -546,11 +549,11 @@
         "fuzzy-fields",
         "ignore-case",
         "separater",
-        "vfield"
+        "vfield",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -586,11 +589,11 @@
         "ignore-case",
         "reverse",
         "sort-by-freq",
-        "sort-by-key"
+        "sort-by-key",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -622,11 +625,11 @@
         "fields",
         "fuzzy-fields",
         "key",
-        "value"
+        "value",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -665,12 +668,12 @@
         "no-highlight",
         "pattern",
         "pattern-file",
-        "use-regexp"
+        "use-regexp",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
         "verbose",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -699,11 +702,11 @@
       "description": "print first N records",
       "flags_total": 17,
       "flags_exposed": [
-        "number"
+        "number",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -739,11 +742,11 @@
       "flags_exposed": [
         "fields",
         "fuzzy-fields",
-        "ignore-case"
+        "ignore-case",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -783,11 +786,11 @@
         "outer-join",
         "prefix-filename",
         "prefix-trim-ext",
-        "suffix"
+        "suffix",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -824,11 +827,11 @@
         "na",
         "name",
         "pattern",
-        "remove"
+        "remove",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -865,11 +868,11 @@
         "decimal-width",
         "expression",
         "name",
-        "numeric-as-string"
+        "numeric-as-string",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -904,11 +907,11 @@
         "decimal-width",
         "expression",
         "name",
-        "numeric-as-string"
+        "numeric-as-string",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -940,11 +943,11 @@
       "description": "print number of columns",
       "flags_total": 17,
       "flags_exposed": [
-        "file-name"
+        "file-name",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -973,11 +976,11 @@
       "description": "print number of records",
       "flags_total": 17,
       "flags_exposed": [
-        "file-name"
+        "file-name",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1067,11 +1070,11 @@
         "min-width",
         "separator",
         "style",
-        "wrap-delimiter"
+        "wrap-delimiter",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1102,11 +1105,11 @@
       "flags_exposed": [
         "fields",
         "fuzzy-fields",
-        "names"
+        "names",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1148,11 +1151,11 @@
         "nr-width",
         "pattern",
         "replacement",
-        "start-num"
+        "start-num",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1195,11 +1198,11 @@
         "nr-width",
         "pattern",
         "replacement",
-        "start-num"
+        "start-num",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1233,11 +1236,11 @@
         "all-fields",
         "decimal-width",
         "fields",
-        "fuzzy-fields"
+        "fuzzy-fields",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1268,11 +1271,11 @@
       "flags_exposed": [
         "line-number",
         "proportion",
-        "rand-seed"
+        "rand-seed",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1312,11 +1315,11 @@
         "num-cols",
         "remove",
         "sep",
-        "use-regexp"
+        "use-regexp",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1349,11 +1352,11 @@
       "flags_exposed": [
         "ignore-case",
         "keys",
-        "levels"
+        "levels",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1423,11 +1426,11 @@
         "ignore-case",
         "out-gzip",
         "out-prefix",
-        "prefix-as-subdir"
+        "prefix-as-subdir",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1497,11 +1500,11 @@
         "key",
         "na",
         "separater",
-        "value"
+        "value",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1539,10 +1542,11 @@
       "subcommand": "transpose",
       "description": "transpose CSV data",
       "flags_total": 16,
-      "flags_exposed": [],
+      "flags_exposed": [
+        "comment-char"
+      ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1572,11 +1576,11 @@
       "flags_total": 18,
       "flags_exposed": [
         "fields",
-        "separater"
+        "separater",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1610,11 +1614,11 @@
         "fields",
         "fuzzy-fields",
         "ignore-case",
-        "keep-n"
+        "keep-n",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1656,12 +1660,12 @@
         "log",
         "pass",
         "print-freq",
-        "reset"
+        "reset",
+        "comment-char"
       ],
       "flags_skipped_global": [
         "help",
         "quiet",
-        "comment-char",
         "delete-header",
         "delimiter",
         "ignore-empty-row",
@@ -1711,8 +1715,8 @@
         "show-row-number",
         "tabs"
       ],
-      "output_kind": "file",
-      "output_flag": "--out-file",
+      "output_kind": "none",
+      "output_flag": "",
       "source_sha256": "62549cb3c52e13a8bd01e89afcc3ab367d46cafa9470a1f06a13d753a0442ac9",
       "flags_renamed": {},
       "status": "generated",

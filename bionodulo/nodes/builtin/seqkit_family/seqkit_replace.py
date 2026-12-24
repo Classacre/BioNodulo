@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -45,19 +47,29 @@ class SeqkitReplaceNode(SeqkitBase):
                 "f_invert_match": ('BOOLEAN', {'description': '[target filter] invert the sense of matching, to select non-matching records', 'default': False}),
                 "f_only_positive_strand": ('BOOLEAN', {'description': '[target filter] only search on positive strand', 'default': False}),
                 "f_pattern": ('STRING', {'description': '[target filter] search pattern (multiple values supported. Attention: use double quotation marks for patterns containing comma, e.g., -p \'"A{2,}"\')', 'default': ''}),
-                "f_pattern_file": ('STRING', {'description': '[target filter] pattern file (one record per line)', 'default': ''}),
+                "f_pattern_file": ('STRING', {'description': '[target filter] pattern file (one record per line). Give the full path of the file.', 'default': ''}),
                 "f_use_regexp": ('BOOLEAN', {'description': '[target filter] patterns are regular expression', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case', 'default': False}),
                 "keep_key": ('BOOLEAN', {'description': 'keep the key as value when no value found for the key (only for sequence name)', 'default': False}),
                 "keep_untouch": ('BOOLEAN', {'description': 'do not change anything when no value found for the key (only for sequence name)', 'default': False}),
                 "key_capt_idx": ('INT', {'description': 'capture variable index of key (1-based)', 'default': 1}),
                 "key_miss_repl": ('STRING', {'description': 'replacement for key with no corresponding value', 'default': ''}),
-                "kv_file": ('STRING', {'description': 'tab-delimited key-value file for replacing key with value when using "{kv}" in -r (--replacement) (only for sequence name)', 'default': ''}),
-                "nr_width": ('INT', {'description': 'minimum width for {nr} in flag -r/--replacement. e.g., formatting "1" to "001" by --nr-width 3 (default 1)', 'default': ''}),
-                "replacement": ('STRING', {'description': 'replacement. supporting capture variables.  e.g. $1 represents the text of the first submatch (use ${1} instead of $1 when {kv} given!). ATTENTION: for *nix OS, use SINGLE quote NOT double quotes or u', 'default': ''}),
+                "kv_file": ('STRING', {'description': 'tab-delimited key-value file for replacing key with value when using "{kv}" in -r (--replacement) (only for sequence name). Give the full path of the file.', 'default': ''}),
+                "nr_width": ('INT', {'description': 'minimum width for {nr} in flag -r/--replacement. e.g., formatting "1" to "001" by --nr-width 3', 'default': 1}),
+                "replacement": ('STRING', {'description': 'replacement. supporting capture variables.  e.g. $1 represents the text of the first submatch (use ${1} instead of $1 when {kv} given!). Record number and file name is also supported by "{nr}" and "{fn}". Type "csvtk replace -h" for more replacement symbols.', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

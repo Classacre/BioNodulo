@@ -1,4 +1,4 @@
-"""``vcfregionreduce ``: Generates `basename directory`.vcf.gz, which is the concatenation.
+"""``vcfregionreduce ``: Generates `basename directory`.vcf.gz, which is the concatenation of files in th.
 
 Generated from the tool's own --help output in the pinned vcfregionreduce 1.0.15 image.
 Help page SHA-256: 4c97143f0e87953236b6dd1a0586ee1ce2da0ee4369397cda1ecf799c05e6fae
@@ -15,11 +15,11 @@ from .adapter import VcflibBase
 
 
 class VcflibVcfregionreduceNode(VcflibBase):
-    """Generates `basename directory`.vcf.gz, which is the concatenation"""
+    """Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2]."""
 
     NODE_ID = 'vcflib_vcfregionreduce'
     DISPLAY_NAME = 'vcfregionreduce'
-    DESCRIPTION = 'Generates `basename directory`.vcf.gz, which is the concatenation'
+    DESCRIPTION = 'Generates `basename directory`.vcf.gz, which is the concatenation of files in the directory named [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order in which they occur in the region file.'
     SEARCH_ALIASES = ['vcfregionreduce']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)

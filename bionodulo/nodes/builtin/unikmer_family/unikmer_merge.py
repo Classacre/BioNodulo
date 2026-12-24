@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from bionodulo.core.paths import is_absolute_name, scratch_place_refusal
+from bionodulo.nodes.builtin._generated_inputs import input_refusal, paths
 
 from .adapter import UnikmerBase
 
@@ -26,8 +27,10 @@ class UnikmerMergeNode(UnikmerBase):
     SEARCH_ALIASES = ['unikmer', 'merge']
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
-    OUTPUT_FILENAMES = ('unikmer_merge.out',)
+    OUTPUT_FILENAMES = ('unikmer_merge.unik',)
     STDOUT_OUTPUT_INDEX = 0
+    CACHE_VERSION = '0.20.0-unik'
+    AT_LEAST = {'input': 1}
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -36,7 +39,7 @@ class UnikmerMergeNode(UnikmerBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'input': ("FILE", {"description": 'Input k-mer file (.unik) or FASTA/Q file'}),
+                "input": ('FILE', {'description': 'Sorted k-mer files (.unik), or with is_dir the folder that holds them', 'multiple': True}),
 
             },
             "optional": {
@@ -44,10 +47,11 @@ class UnikmerMergeNode(UnikmerBase):
                 "is_dir": ('BOOLEAN', {'description': 'intput files are directory containing chunk files', 'default': False}),
                 "keep_tmp_dir": ('BOOLEAN', {'description': 'keep tmp dir', 'default': False}),
                 "max_open_files": ('INT', {'description': 'max number of open files', 'default': 400}),
-                "pattern": ('STRING', {'description': 'chunk file pattern (regular expression)', 'default': '^chunk_\\\\d+\\\\.unik$'}),
+                "pattern": ('STRING', {'description': 'chunk file pattern (regular expression)', 'default': '^chunk_\\d+\\.unik$'}),
                 "repeated": ('BOOLEAN', {'description': 'only print duplicate k-mers', 'default': False}),
                 "tmp_dir": ('STRING', {'description': 'directory for intermediate files', 'default': './'}),
                 "unique": ('BOOLEAN', {'description': 'remove duplicate k-mers', 'default': False}),
+                "data_dir": ('DIRECTORY', {'description': 'Folder with nodes.dmp and merged.dmp of the NCBI taxonomy, for k-mers with TaxIds. Without it the tool looks in ~/.unikmer or the folder UNIKMER_DB names'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -75,10 +79,17 @@ class UnikmerMergeNode(UnikmerBase):
                     f"Input 'force' cannot be used with a {name} outside the step's own "
                     "folder: unikmer would delete what it finds there, which it may not have made"
                 )
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
         return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        inputs = dict(inputs)
+        # '^chunk_\\\\d+\\\\.unik$' is how the page spells the default.
+        if inputs.get('pattern') == '^chunk_\\\\d+\\\\.unik$':
+            inputs['pattern'] = ""
         command = ['unikmer', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).
@@ -101,5 +112,5 @@ class UnikmerMergeNode(UnikmerBase):
                     continue
                 command.extend([token, str(value)])
         command.extend(['--out-prefix', "-"])
-        command.append(str(inputs.get('input', "")))
+        command.extend(paths(inputs.get('input')))
         return command
