@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 from typing import Any
 
@@ -200,3 +201,45 @@ async def test_token_bucket_rate_limiter_waits_when_capacity_is_exhausted() -> N
     await limiter.acquire()
 
     assert sleeps == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_api_client_keeps_the_query_of_the_url() -> None:
+    sent: list[Any] = []
+
+    async def fake_send(**kwargs: Any) -> httpx.Response:
+        sent.append(httpx.Request(kwargs["method"], kwargs["url"], params=kwargs["params"]).url)
+        return _response(200, text=f"payload-{len(sent)}")
+
+    client = APIHttpClient(send=fake_send, cache=APICache(ttl_seconds=60))
+    first = await client.request("GET", "https://api.example.test/search?q=brca1", cache_ttl=60)
+    second = await client.request("GET", "https://api.example.test/search?q=tp53", cache_ttl=60)
+
+    assert [str(url) for url in sent] == [
+        "https://api.example.test/search?q=brca1",
+        "https://api.example.test/search?q=tp53",
+    ]
+    assert (first.text, second.text) == ("payload-1", "payload-2")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_disk", [False, True])
+@pytest.mark.parametrize(
+    ("body", "headers"),
+    [
+        (gzip.compress(b'{"gene": "TP53"}'), {"content-type": "application/json", "content-encoding": "gzip"}),
+        (bytes(range(200, 256)), {"content-type": "application/octet-stream"}),
+    ],
+)
+async def test_api_cache_gives_back_the_same_body(
+    body: bytes, headers: dict[str, str], on_disk: bool, tmp_path: Path
+) -> None:
+    async def fake_send(**kwargs: Any) -> httpx.Response:
+        return httpx.Response(200, content=body, headers=headers, request=httpx.Request("GET", kwargs["url"]))
+
+    client = APIHttpClient(send=fake_send, cache=APICache(ttl_seconds=60, cache_dir=tmp_path if on_disk else None))
+    first = await client.request("GET", "https://api.example.test/resource", cache_ttl=60)
+    second = await client.request("GET", "https://api.example.test/resource", cache_ttl=60)
+
+    assert second.content == first.content
+    assert second.headers["content-type"] == headers["content-type"]
