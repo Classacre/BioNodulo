@@ -1,0 +1,102 @@
+[
+  {
+    "finding": "N0941",
+    "node": "bigwig_outlier_bed",
+    "why": "A repeated --bigwig replaced the one before it, so only the last file was processed, without a message.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/main/tools/bigwig_outlier_bed/bigwig_outlier_bed.py",
+    "make": {"bigwig_outlier_bed.py": "# stand-in for the helper\n"},
+    "inputs": {"bigwig": ["/data/a.bw", "/data/b.bw"], "script": "{tmp}/bigwig_outlier_bed.py"},
+    "has": ["--bigwig /data/a.bw /data/b.bw --bigwiglabels a.bw b.bw --outbeds"],
+    "lacks": ["--bigwig /data/b.bw"]
+  },
+  {
+    "finding": "N0965",
+    "node": "bigwig_outlier_bed",
+    "why": "A low cut-off of 0 was passed on; the helper then writes no file of low regions and the step fails.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/main/tools/bigwig_outlier_bed/bigwig_outlier_bed.py",
+    "make": {"bigwig_outlier_bed.py": "# stand-in for the helper\n"},
+    "inputs": {"bigwig": ["/data/a.bw"], "outbeds": "outlohi", "qlo": 0, "script": "{tmp}/bigwig_outlier_bed.py"},
+    "refuses": "qlo 0"
+  },
+  {
+    "finding": "N0965",
+    "node": "bigwig_outlier_bed",
+    "why": "A high cut-off of 0 was passed on; the helper then writes no file of high regions and the step fails.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/main/tools/bigwig_outlier_bed/bigwig_outlier_bed.py",
+    "make": {"bigwig_outlier_bed.py": "# stand-in for the helper\n"},
+    "inputs": {"bigwig": ["/data/a.bw"], "outbeds": "outhi", "qhi": 0, "script": "{tmp}/bigwig_outlier_bed.py"},
+    "refuses": "qhi 0"
+  },
+  {
+    "finding": "N0944",
+    "node": "bedops_sort_bed",
+    "why": "sort-bed exits when --max-mem is under 500 megabytes, but the node accepted any positive number.",
+    "source": "https://github.com/bedops/bedops/blob/51d2adac6a3aaae73268cf07d0c4127387d335fa/applications/bed/sort-bed/src/Sort.cpp",
+    "inputs": {"inputs": ["/data/a.bed"], "memory_mb": 499},
+    "refuses": "500"
+  },
+  {
+    "finding": "N0945",
+    "node": "bedops-sort-bed",
+    "why": "sort-bed exits when --max-mem is under 500 megabytes, but the node accepted any positive number.",
+    "source": "https://github.com/bedops/bedops/blob/51d2adac6a3aaae73268cf07d0c4127387d335fa/applications/bed/sort-bed/src/Sort.cpp",
+    "inputs": {"inputs": ["/data/a.bed"], "memory_mb": 499},
+    "refuses": "500"
+  },
+  {
+    "finding": "N0946",
+    "node": "cooler",
+    "why": "cis_only is on by default but was not passed to the balancing of the zoom levels, so the weights were genome-wide.",
+    "source": "https://github.com/open2c/cooler/blob/7076bff/src/cooler/cli/balance.py",
+    "inputs": {"input_data": "/data/p.pairs.gz", "chrom_sizes": "/data/sizes.txt"},
+    "has": ["--convergence-policy error --cis-only"]
+  },
+  {
+    "finding": "N0947",
+    "node": "cooltools_insulation",
+    "why": "With an empty weight name and no ignore_diags, cooltools looks for bins/None and stops.",
+    "source": "https://github.com/open2c/cooltools/blob/9765137/cooltools/api/insulation.py",
+    "inputs": {"cooler_uri": "/data/m.cool", "clr_weight_name": ""},
+    "refuses": "ignore_diags"
+  },
+  {
+    "finding": "N0962",
+    "node": "deeptools_compute_matrix",
+    "why": "computeMatrix exits unless the lengths are multiples of --binSize.",
+    "source": "https://github.com/deeptools/deepTools/blob/ea0f68b/deeptools/heatmapper.py",
+    "inputs": {"bigwig": ["/data/a.bw"], "regions": ["/data/genes.bed"], "bin_size": 30},
+    "refuses": "bin_size 30"
+  },
+  {
+    "finding": "N0962",
+    "node": "deeptools_compute_matrix",
+    "why": "In scale-regions mode the body length must be a multiple of --binSize as well.",
+    "source": "https://github.com/deeptools/deepTools/blob/ea0f68b/deeptools/heatmapper.py",
+    "inputs": {"bigwig": ["/data/a.bw"], "regions": ["/data/genes.bed"], "mode": "scale-regions", "bin_size": 30},
+    "refuses": "region_body_length 1000"
+  },
+  {
+    "finding": "N0956",
+    "node": "tabix_index",
+    "why": "A BED file indexed with the default vcf preset got wrong coordinates, without an error.",
+    "source": "https://github.com/samtools/tabix/blob/1ebfefa917ad2e406e99c8896f8f6f9dd00cbfba/index.c",
+    "inputs": {"bgzf": "/data/peaks.bed.gz"},
+    "refuses": "preset bed"
+  },
+  {
+    "finding": "N0956",
+    "node": "tabix_index",
+    "why": "A GTF file indexed with the default vcf preset got wrong coordinates, without an error.",
+    "source": "https://github.com/samtools/tabix/blob/1ebfefa917ad2e406e99c8896f8f6f9dd00cbfba/index.c",
+    "inputs": {"bgzf": "/data/genes.gtf.bgz", "preset": "vcf"},
+    "refuses": "preset gff"
+  },
+  {
+    "finding": "N0957",
+    "node": "tabix_index",
+    "why": "A BED file was handed on under a name ending in .vcf.gz.",
+    "source": "https://github.com/samtools/tabix/blob/1ebfefa917ad2e406e99c8896f8f6f9dd00cbfba/tabix.1",
+    "inputs": {"bgzf": "/data/peaks.bed.gz", "preset": "bed"},
+    "files": ["indexed.bed.gz", "indexed.bed.gz.tbi"]
+  }
+]
