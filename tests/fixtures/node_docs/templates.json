@@ -1,0 +1,124 @@
+[
+  {
+    "finding": "N0016",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "solo_type": "SmartSeq"
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "SmartSeq",
+    "why": "STAR stops for SmartSeq with the default UMI deduplication 1MM_All, which this node never changes, so the choice could only fail.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
+  },
+  {
+    "finding": "N0017",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "cell_filter": "TopCells"
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "TopCells",
+    "why": "STAR stops when TopCells comes without a cell count, and this node passes the bare word; None writes no filtered matrix at all.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
+  },
+  {
+    "finding": "N0018",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "solo_features": "Velocyto"
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "Velocyto",
+    "why": "Velocyto writes spliced, unspliced and ambiguous matrices instead of matrix.mtx and SJ is never cell-filtered, so the gzip step this node renders cannot find its files.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/SoloFeature_outputResults.cpp"
+  },
+  {
+    "finding": "N0019",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "umi_length": 20
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "umi_length",
+    "why": "STAR stops for a UMI longer than 16 bases and a cell barcode longer than 31.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
+  },
+  {
+    "finding": "N1291",
+    "node": "featurecounts",
+    "inputs": {
+      "alignment": "{tmp}/aligned.bam",
+      "reference_gene_sets": "{tmp}/genes.gtf",
+      "strandness": "2",
+      "feature_type": "CDS",
+      "attribute": "transcript_id"
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n",
+      "genes.gtf": "chr1\ttest\texon\t1\t100\t.\t+\t.\tgene_id \"g1\";\n"
+    },
+    "has": ["-s 2", "-t CDS", "-g transcript_id"],
+    "lacks": ["-s 0", "-t exon", "-g gene_id"],
+    "why": "featureCounts reads -s as unstranded, stranded or reversely stranded and -t and -g as the feature type and the grouping attribute, so a graph that sets the older names must not be counted unstranded at exon level.",
+    "source": "https://raw.githubusercontent.com/ShiLab-Bioinformatics/subread/master/src/readSummary.c"
+  },
+  {
+    "finding": "N1294",
+    "node": "featurecounts",
+    "inputs": {
+      "alignment": "{tmp}/aligned.bam",
+      "anno_select": "builtin",
+      "summarization_level": true
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n"
+    },
+    "has": [" -f "],
+    "why": "featureCounts -f counts at feature level whatever the annotation format, the built-in SAF annotation included.",
+    "source": "https://raw.githubusercontent.com/ShiLab-Bioinformatics/subread/master/src/readSummary.c"
+  }
+]
