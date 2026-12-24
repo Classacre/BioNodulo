@@ -197,7 +197,10 @@ def test_ancombc_script_reads_numbers_as_numbers_and_no_group_as_null() -> None:
     assert "group = group," in script
     # write.csv2 writes a decimal comma.
     assert "write.csv2" not in script
-    assert 'data.frame(samp_frac = ancombc_obj$samp_frac)' in script
+    # ancombc returns the sampling fractions without the names of the samples.
+    assert (
+        'data.frame(samp_frac = ancombc_obj$samp_frac, row.names = colnames(ancombc_obj$feature_table))' in script
+    )
 
 
 def test_miniasm_accepts_fasta_or_fastq_and_bounds_ratio_parameters() -> None:

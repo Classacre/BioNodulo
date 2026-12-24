@@ -446,7 +446,7 @@ class DrepDereplicateNode(DrepCompareNode):
                 "checkM_method": ("STRING", {"default": "lineage_wf", "options": cls.CHECKM_METHODS, "description": "CheckM workflow"}),
                 "set_recursion": ("INT", {"default": "", "min": 1, "advanced": True, "description": "Optional Python recursion limit"}),
                 "checkm_group_size": ("INT", {"default": 2000, "min": 1, "description": "Number of genomes passed to CheckM at a time"}),
-                "genomeInfo": ("CSV", {"default": "", "description": "CSV with the columns genome (the file name, or the name given in genome_identifiers), completeness and contamination; .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold that full name"}),
+                "genomeInfo": ("CSV", {"default": "", "description": "CSV with the columns genome (the file name, or the name given in genome_identifiers), completeness and contamination; in that name every character other than a letter, a digit, _, - or . becomes _, .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold the resulting name"}),
                 "completeness_weight": ("FLOAT", {"default": 1, "description": "Scoring weight for completeness"}),
                 "contamination_weight": ("FLOAT", {"default": 5, "description": "Scoring weight for contamination"}),
                 "strain_heterogeneity_weight": (
@@ -456,7 +456,7 @@ class DrepDereplicateNode(DrepCompareNode):
                 "N50_weight": ("FLOAT", {"default": 0.5, "description": "Scoring weight for log genome N50"}),
                 "size_weight": ("FLOAT", {"default": 0, "description": "Scoring weight for log genome size"}),
                 "centrality_weight": ("FLOAT", {"default": 1, "description": "Scoring weight for cluster centrality"}),
-                "extra_weight_table": ("TSV", {"default": "", "description": "Extra score per genome: the file name (or the name given in genome_identifiers), a tab and the score; .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold that full name"}),
+                "extra_weight_table": ("TSV", {"default": "", "description": "Extra score per genome: the file name (or the name given in genome_identifiers), a tab and the score; in that name every character other than a letter, a digit, _, - or . becomes _, .fasta is added to a name that does not end in .fasta, .fa or .fna, and the table must hold the resulting name"}),
                 "run_tertiary_clustering": (
                     "BOOLEAN",
                     {"default": False, "description": "Cluster the chosen genomes once more"},

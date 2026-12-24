@@ -77,7 +77,7 @@ res <- ancombc_obj$res
 # Write the outputs.
 write_data_frame(opt$output_dir, "feature_table.tabular", ancombc_obj$feature_table)
 write_data_frame(opt$output_dir, "zero_ind.tabular", ancombc_obj$zero_ind)
-write_data_frame(opt$output_dir, "samp_frac.tabular", data.frame(samp_frac = ancombc_obj$samp_frac))
+write_data_frame(opt$output_dir, "samp_frac.tabular", data.frame(samp_frac = ancombc_obj$samp_frac, row.names = colnames(ancombc_obj$feature_table)))
 write_data_frame(opt$output_dir, "resid.tabular", ancombc_obj$resid)
 write(ancombc_obj$delta_em, file = get_file_path(opt$output_dir, "delta_em.tabular"))
 write(ancombc_obj$delta_wls, file = get_file_path(opt$output_dir, "delta_wls.tabular"))
