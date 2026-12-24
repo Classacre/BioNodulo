@@ -19,10 +19,12 @@ import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 
-const PY_VERSION = process.env.BIONODULO_PY_VERSION || "3.12.8";
-const UV_VERSION = process.env.BIONODULO_UV_VERSION || "0.5.11";
+const PY_VERSION = process.env.BIONODULO_PY_VERSION || "3.12.16";
+// Not 0.14: it takes certificates from the system store on Windows and macOS
+// and lets more inherited variables change `uv pip`.
+const UV_VERSION = process.env.BIONODULO_UV_VERSION || "0.13.17";
 // python-build-standalone release tag matching the Python version above.
-const PBS_TAG = process.env.BIONODULO_PBS_TAG || "20241219";
+const PBS_TAG = process.env.BIONODULO_PBS_TAG || "20261215";
 
 // SHA-256 of every archive this script may fetch, by release and file name,
 // one per operating system and architecture that has a published build. Both
@@ -31,27 +33,27 @@ const PBS_TAG = process.env.BIONODULO_PBS_TAG || "20241219";
 //
 // uv publishes `<asset>.sha256` next to each asset of a release.
 const UV_SHA256 = {
-  "0.5.11": {
-    "uv-x86_64-pc-windows-msvc.zip": "3e8203e6434b45427f20824419f8d8d53f970a76d94ccdcad07f8498fa01a9d0",
-    "uv-x86_64-apple-darwin.tar.gz": "7e23d1d892c23f9e74245c4fd3d3e246438ce9b34460f85eee61f784de137b0b",
-    "uv-aarch64-apple-darwin.tar.gz": "695f3640d5b1a4e28de7e36e3a2e14072852dcc6c70bf9e4deec6ada00d516b4",
-    "uv-x86_64-unknown-linux-gnu.tar.gz": "14411de26cdea5f5139fafaf2b675b1c633e744dd49c6d6a9fc8817ec065158b",
-    "uv-aarch64-unknown-linux-gnu.tar.gz": "055c329c38a93c01d378349d51cb4d521d1998c8a79355ddc00f863ce451942f",
+  "0.13.17": {
+    "uv-x86_64-pc-windows-msvc.zip": "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
+    "uv-x86_64-apple-darwin.tar.gz": "eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff",
+    "uv-aarch64-apple-darwin.tar.gz": "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab",
+    "uv-x86_64-unknown-linux-gnu.tar.gz": "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c",
+    "uv-aarch64-unknown-linux-gnu.tar.gz": "2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4",
   },
 };
 // python-build-standalone publishes one `SHA256SUMS` file per release.
 const PBS_SHA256 = {
-  "20241219": {
-    "cpython-3.12.8+20241219-x86_64-pc-windows-msvc-install_only.tar.gz":
-      "de7e417d1abc46f187790a06a1a691532793f509e0b7f8be79cec25c5fb5f108",
-    "cpython-3.12.8+20241219-x86_64-apple-darwin-install_only.tar.gz":
-      "ab7a99c78c8afaf74e4ee2d2c696bb47b08ac76836608279729665a9162feb46",
-    "cpython-3.12.8+20241219-aarch64-apple-darwin-install_only.tar.gz":
-      "f6a470078ddebdecfc94c8de65d4cab8ac06ef0d78e5388d3499463c0dccca93",
-    "cpython-3.12.8+20241219-x86_64-unknown-linux-gnu-install_only.tar.gz":
-      "e172c063cdad4ab016f78834b1ef9fedfac80aae08918188fe6ebb3b325ce347",
-    "cpython-3.12.8+20241219-aarch64-unknown-linux-gnu-install_only.tar.gz":
-      "a62471474659e7aed1f96a5526d535f5b04fe0db631992974b5c10ee7c0e2999",
+  "20261215": {
+    "cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only.tar.gz":
+      "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
+    "cpython-3.12.16+20261215-x86_64-apple-darwin-install_only.tar.gz":
+      "b97d29d167d50b9e266b853edfcf8a2ff7923fb063cdf72c7e8f62e4ea9fc2f6",
+    "cpython-3.12.16+20261215-aarch64-apple-darwin-install_only.tar.gz":
+      "8f49cf65aeaf5f9e412ba809c8fd298bdd062e51995dcbe68fc566d70495ead4",
+    "cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz":
+      "bcf13b51a5db1de95ae4e72498c0d46f14dd79a7fee55b58cb7f4166687b9093",
+    "cpython-3.12.16+20261215-aarch64-unknown-linux-gnu-install_only.tar.gz":
+      "71bdb4f0109369e12e46517eaf12b0b665164afa7742845e7bca9344ae66e7ae",
   },
 };
 
@@ -219,8 +221,8 @@ async function findFilesBy(dir, pred) {
   return out;
 }
 
-// Subtrees the headless FastAPI backend never needs: GUI toolkits (Tk/Tcl/Tix —
-// there is no libtk runtime and no DISPLAY, so tkinter cannot function anyway),
+// Files the headless FastAPI backend never needs: GUI toolkits (Tk and Tcl;
+// only the _tkinter extension links to their libraries),
 // the curses terminfo DB, dev/legacy tooling (idle, 2to3, lib2to3, turtledemo),
 // help() data, and ensurepip (uv `--seed` provides pip from its own wheels).
 // Best-effort: paths absent on a given OS layout are skipped (rm force). Covers
@@ -233,12 +235,15 @@ const PRUNE_UNUSED = [
   "lib/python3.12/tkinter",
   "lib/python3.12/ensurepip",
   "lib/python3.12/pydoc_data",
-  "lib/tcl8.6",
-  "lib/tcl8",
-  "lib/tk8.6",
-  "lib/Tix8.4.3",
-  "lib/itcl4.2.2",
-  "lib/thread2.8.7",
+  "lib/tcl9.0",
+  "lib/tcl9",
+  "lib/tk9.0",
+  "lib/itcl4.3.9",
+  "lib/thread3.0.7",
+  "lib/libtcl9.0.so",
+  "lib/libtcl9tk9.0.so",
+  "lib/libtcl9.0.dylib",
+  "lib/libtcl9tk9.0.dylib",
   "share/man",
   "share/terminfo",
   "bin/idle3",

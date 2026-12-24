@@ -473,6 +473,11 @@ or an asset without an entry, fails the build. Changing a pinned version
 `BIONODULO_PY_VERSION` or `BIONODULO_CLOUDFLARED_VERSION`) means adding its
 checksums to the table first.
 
+With each desktop release, compare the three versions with the publishers'
+security notes, and read the oldest macOS each new version runs on from its
+binaries (`minos`, and for cloudflared the Go version). macOS 12 is promised;
+cloudflared for macOS stays at 2024.12.2 for that reason.
+
 Bundle targets are declared in `tauri.conf.json`: `nsis` (Windows), `app` and
 `dmg` (macOS), `appimage` and `deb` (Linux).
 
