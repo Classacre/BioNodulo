@@ -1578,6 +1578,15 @@ class _CIAlignContract(_MappedOutputContract):
         window = [key for key in ("pwm_start", "pwm_end") if inputs.get(key) not in (None, "")]
         if matrices_asked and len(window) == 1:
             return f"{window[0]} alone has no effect; set both pwm_start and pwm_end, or neither"
+        if cls._bool_flag(inputs.get("make_sequence_logo", False)):
+            for key in ("logo_start", "logo_end"):
+                if inputs.get(key) not in (None, ""):
+                    result = cls._validate_int_range(inputs, key, 0, 0)
+                    if result is not True:
+                        return result
+            logo_start = int(inputs.get("logo_start") or 0)
+            if logo_start > 0 and int(inputs.get("logo_end") or 0) <= logo_start:
+                return f"logo_end must be greater than logo_start when logo_start is above 0 (logo_start is {logo_start})"
         return True
 
     @classmethod
@@ -1659,7 +1668,10 @@ class _CIAlignContract(_MappedOutputContract):
                     {
                         "default": "",
                         "min": 0,
-                        "description": "The logo stops before this column, counted from 0; empty: the end",
+                        "description": (
+                            "The logo stops before this column, counted from 0; "
+                            "needed when logo_start is above 0"
+                        ),
                     },
                 ),
                 "plot_stats_input": ("BOOLEAN", {"default": False}),

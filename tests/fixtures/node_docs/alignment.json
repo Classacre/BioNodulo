@@ -178,6 +178,22 @@
     "refuses": "pwm_end"
   },
   {
+    "finding": "N0011",
+    "node": "cialign",
+    "why": "An empty logo end counts as 0, and CIAlign stops when the end lies before the start.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/runCIAlign.py",
+    "inputs": {"input": "/data/a.fa", "make_sequence_logo": true, "logo_start": 10},
+    "refuses": "logo_end"
+  },
+  {
+    "finding": "N0011",
+    "node": "cialign",
+    "why": "A logo that ends where it starts has no columns, and CIAlign divides by zero.",
+    "source": "https://raw.githubusercontent.com/KatyBrown/CIAlign/v1.1.4/CIAlign/consensusSeq.py",
+    "inputs": {"input": "/data/a.fa", "make_sequence_logo": true, "logo_start": 10, "logo_end": 10},
+    "refuses": "logo_end"
+  },
+  {
     "finding": "N0012",
     "node": "cialign",
     "why": "CIAlign 1.1.4 does not recognise the frequency type user.",
