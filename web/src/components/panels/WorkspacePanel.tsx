@@ -20,6 +20,7 @@ import { cloudTrouble } from '../../features/cloudRuns/accountNotices';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { isUsableCloudUpload, workspaceRelativePath } from '../../utils/workspacePaths';
 import '../../i18n/locales/en-surfaces/accountNotices';
+import '../../i18n/locales/en-surfaces/transfers';
 import '../../i18n/locales/en-surfaces/workspace';
 
 interface FileEntry {
@@ -117,7 +118,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       if (!alive.current || generation !== listGeneration.current) return;
       logError('workspace.cloud.list', err);
       setCloudError(runtime
-        ? 'Could not list cloud files. Reconnect the MCP host and retry.'
+        ? t('workspace.cloudListErrorHost')
         : cloudOnly ? t('workspace.cloudListError') : t(TROUBLE_TEXT[cloudTrouble(err)]));
       setCloudFiles([]);
       setListFailed(true);
@@ -150,7 +151,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
       logError('workspace.cloud.upload', err);
       setCloudError(!cloudOnly && err instanceof StorageUnreachableError ? t('workspace.uploadBlocked')
         : !cloudOnly && err instanceof TypeError ? t('accountNotices.noAnswer')
-          : err instanceof Error ? err.message : 'Could not upload the selected file.');
+          : err instanceof Error ? err.message : t('workspace.uploadError'));
     } finally {
       if (alive.current) {
         setUploading(false);
@@ -163,10 +164,10 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     if (!alive.current || !cloudAllowed) return;
     try {
       if (runtime) {
-        if (!file.url) throw new Error('A download link is unavailable for this file.');
+        if (!file.url) throw new Error(t('transfers.noDownloadLink'));
         await runtime.openLink(file.url);
       } else if (cloudOnly) {
-        if (!file.url) throw new Error('A download link is unavailable for this file.');
+        if (!file.url) throw new Error(t('transfers.noDownloadLink'));
         const link = document.createElement('a');
         link.href = file.url;
         link.download = file.name;
@@ -176,9 +177,9 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     } catch (err) {
       if (!alive.current) return;
       logError('workspace.cloud.download', err);
-      setCloudError(err instanceof Error ? err.message : 'Could not download this file.');
+      setCloudError(err instanceof Error ? err.message : t('workspace.downloadError'));
     }
-  }, [runtime, cloudOnly, cloudAllowed]);
+  }, [t, runtime, cloudOnly, cloudAllowed]);
 
   const verifyPendingUpload = useCallback(async (file: CloudFile) => {
     if (!alive.current || !cloudAllowed) return;
@@ -189,9 +190,9 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     } catch (err) {
       if (!alive.current) return;
       logError('workspace.cloud.verify', err);
-      setCloudError(err instanceof Error ? err.message : 'Could not verify the upload.');
+      setCloudError(err instanceof Error ? err.message : t('workspace.verifyError'));
     }
-  }, [loadCloudFiles, cloudAllowed]);
+  }, [t, loadCloudFiles, cloudAllowed]);
 
   // Read a local workspace file's raw bytes and upload it to cloud storage.
   const sendToCloud = useCallback(async (file: FileEntry) => {
@@ -218,7 +219,7 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
     if (!alive.current || !cloudAllowed) return;
     e.preventDefault();
     setMenu({ x: e.clientX, y: e.clientY, items: file.verificationPending ? [
-      { key: 'verify', label: 'Verify upload', icon: 'activity', onClick: () => { void verifyPendingUpload(file); } },
+      { key: 'verify', label: t('workspace.verifyUpload'), icon: 'activity', onClick: () => { void verifyPendingUpload(file); } },
     ] : [
       { key: 'download', label: t('workspace.download'), icon: 'download', onClick: () => { void downloadCloudFile(file); } },
     ] });
@@ -372,8 +373,8 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
           <div className="workspace-cloud">
             <div className="workspace-cloud-toolbar">
               <span className="workspace-cloud-hint">{t('workspace.cloudHint')}</span>
-              <input ref={uploadInputRef} type="file" multiple style={{ display: 'none' }} aria-label="Choose cloud files" onChange={e => { void uploadSelectedFiles(e.target.files); }} />
-              <button className="btn btn-sm" disabled={uploading || !cloudAllowed} onClick={() => uploadInputRef.current?.click()}>{uploading ? 'Uploading…' : 'Upload'}</button>
+              <input ref={uploadInputRef} type="file" multiple style={{ display: 'none' }} aria-label={t('workspace.chooseCloudFiles')} onChange={e => { void uploadSelectedFiles(e.target.files); }} />
+              <button className="btn btn-sm" disabled={uploading || !cloudAllowed} onClick={() => uploadInputRef.current?.click()}>{t(uploading ? 'workspace.uploading' : 'workspace.upload')}</button>
               <button className="btn btn-icon btn-sm" onClick={loadCloudFiles} title={t('common.refresh')}><Icon name="activity" size={13} /></button>
             </div>
             {cloudError && <div className="workspace-root-error">{cloudError}</div>}
@@ -402,12 +403,12 @@ function ScopedWorkspacePanel({ onClose, onOpenSettings, onImportWorkflow, cloud
                       e.dataTransfer.setData('text/plain', f.key);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    title={f.verificationPending ? 'Upload needs verification; double-click to retry' : cloudOnly && f.key.startsWith('uploads/') ? 'Drag onto the canvas to use as an input file; double-click to download' : t('workspace.download')}
+                    title={t(f.verificationPending ? 'workspace.cloudPendingTitle' : cloudOnly && f.key.startsWith('uploads/') ? 'workspace.cloudInputTitle' : 'workspace.download')}
                   >
                     <span className="workspace-file-icon">☁️</span>
                     <span className="workspace-file-name">{f.name}</span>
                     <span className="workspace-file-size">{formatFileSize(f.size)}</span>
-                    {f.verificationPending && <span className="workspace-file-size">Pending verification</span>}
+                    {f.verificationPending && <span className="workspace-file-size">{t('workspace.pendingVerification')}</span>}
                   </div>
                 ))}
               </div>

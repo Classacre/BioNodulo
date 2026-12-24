@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Dialog from '../ui/Dialog';
-import { SETTINGS_SECTIONS, settingMatches, settingRows, type SettingRow, type SettingsSectionId } from '../../settings/schema';
+import { SETTINGS_SECTIONS, settingMatches, settingRows, type SettingRow, type SettingsSectionId } from '../../settings/settingRows';
 import SettingControl from '../../settings/SettingControl';
 import { CUSTOM_ROWS, type CollabRowProps } from '../../settings/customRows';
 import { isDesktop } from '../../desktop/host';

@@ -24,7 +24,7 @@ export type ApiRoutes = Record<string, ApiReply>;
 
 /** What a ready local host answers at boot. Any other /api path gets 200 {}. */
 export const defaultApi: ApiRoutes = {
-  '/config': { cloudMode: false, editorMode: false },
+  '/config': { editorMode: false },
   '/settings': {},
   '/host_status': { ready: true, checks: {}, missing_required: [], missing_optional: [], message: 'ready' },
   '/object_info': catalog,

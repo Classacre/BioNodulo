@@ -735,9 +735,8 @@ test.describe('rail', () => {
   test('in the hosted editor, signed in, Cloud compute is a rail button and there is no More', async ({ editorHost, page }) => {
     editorHost.api({
       '/config': {
-        cloudMode: false, editorMode: true, plan: 'free', accountUrl: null, clerkPublishableKey: null,
+        editorMode: true, accountUrl: null, clerkPublishableKey: null,
         user: { id: 'u1', name: 'Cloud User', email: 'cloud@example.com' }, team: { id: 't1', name: 'Team' },
-        credits: { remaining: 100, total: 500 },
       },
       '/me': { id: 'u1', name: 'Cloud User', email: 'cloud@example.com', team: { id: 't1', name: 'Team' } },
     });
