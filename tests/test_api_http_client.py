@@ -227,9 +227,16 @@ async def test_api_client_keeps_the_query_of_the_url() -> None:
 @pytest.mark.parametrize(
     ("body", "headers"),
     [
-        (gzip.compress(b'{"gene": "TP53"}'), {"content-type": "application/json", "content-encoding": "gzip"}),
+        # mtime=0: gzip.compress writes the current time into the header, so without it every xdist
+        # worker builds another body, the test ids differ between workers and the run ends with
+        # "Different tests were collected between gw0 and gw1".
+        (
+            gzip.compress(b'{"gene": "TP53"}', mtime=0),
+            {"content-type": "application/json", "content-encoding": "gzip"},
+        ),
         (bytes(range(200, 256)), {"content-type": "application/octet-stream"}),
     ],
+    ids=["gzip-json", "octet-stream"],
 )
 async def test_api_cache_gives_back_the_same_body(
     body: bytes, headers: dict[str, str], on_disk: bool, tmp_path: Path
