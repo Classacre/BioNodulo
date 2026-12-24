@@ -38,6 +38,7 @@ class AssemblyStatsNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{ASSEMBLY_STATS_CITATION_DOI}"]
     CITATION_TEXT = ASSEMBLY_STATS_CITATION_TEXT
     VERSION = "17.02+galaxy0"
+    CACHE_VERSION = "17.02-assets"
     SHELL = True
 
     @classmethod

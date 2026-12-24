@@ -23,6 +23,7 @@ class FastANINode(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}10.1038/s41467-018-07641-9"]
     CITATION_TEXT = "High throughput ANI analysis of 90K prokaryotic genomes reveals clear species boundaries."
     VERSION = "1.3"
+    CACHE_VERSION = "1.3-ports"
 
     async def run(self, **kwargs: Any) -> Any:
         output_dir = kwargs.get("output_dir")

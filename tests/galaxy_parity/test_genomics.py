@@ -700,6 +700,7 @@ def test_fastani_run_writes_single_file_lists_for_planned_outputs(tmp_path: Path
 
 def test_fastani_sends_each_planned_file_to_its_own_output() -> None:
     node_class = _node_class("fastani")
+    assert node_class.CACHE_VERSION == "1.3-ports"
     base = Path("/work/fastani")
 
     assert node_class.MAP_PLANNED_OUTPUTS(
