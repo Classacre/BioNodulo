@@ -6,34 +6,63 @@
    or {}), or a shell variable that stands in quotes and so reaches the tool
    as text. This is asked of every choice a node offers.
 
+The other four are asked of the nodes that start a tool, in every choice too.
+
+3. Each file a step plans stands under an output the node declares, the same
+   file always under the same one, and several files under one output only
+   where its type is a list. What the tool prints always goes to one output.
+4. Every declared output is made in some choice.
+5. The run hands on the outputs the plan names, and Validate names the same.
+   Only a ``run`` method of a node's own is run, with a stand-in for its tool:
+   the common one returns the plan, which is named by the same function.
+6. Planning makes the node's own folder and none below it: many tools stop at a
+   folder that is there already, or write into a new one below it.
+
 tests/fixtures/node_library_rules.json holds what the rules need to know:
 ``extra_inputs``, the few inputs a node needs besides the required ones (see
-made_up_inputs), ``helper_folders``, the folders of files a person has to bring
-along, named by an environment variable, and ``exceptions``, per rule the
-nodes that do not keep it, each with one of the REASONS. The exceptions only
-become fewer: an entry that is no longer needed fails the test, and so does one
-more than ``at_most``.
+made_up_inputs), ``more_choices``, settings that only together make an output,
+``helper_folders``, the folders of files a person has to bring along, named by
+an environment variable, and ``exceptions``, per rule the nodes that do not
+keep it, each with one of the REASONS. The exceptions only become fewer: an
+entry that is no longer needed fails the test, and so does one more than
+``at_most``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import socket
+import subprocess
+from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from bionodulo.execution import external_binary
+from bionodulo.execution.engine.node_runner import normalize_result
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.command_node import CommandNode, render_command_for_run
+from bionodulo.nodes.planned_outputs import outputs_by_name, outputs_made_with, plan_names_all_outputs
 from tests.support.builtin_registry import shared_builtin_registry
-from tests.support.made_up_inputs import as_the_engine_gives_them, choices, made_up_file, made_up_inputs
+from tests.support.made_up_inputs import (
+    WritesWhatIsPlanned,
+    as_the_engine_gives_them,
+    choices,
+    made_up_file,
+    made_up_inputs,
+)
 
 KNOWN: dict[str, Any] = json.loads(
     (Path(__file__).parent / "fixtures" / "node_library_rules.json").read_text(encoding="utf-8")
 )
 STARTS, ARGUMENTS = "every node starts", "no argument without a value"
+NAMED, MADE = "each file stands under its output", "every output is made in some choice"
+SAME, FOLDERS = "the run hands on what is planned", "no folder is made before the tool runs"
+RULES = (STARTS, ARGUMENTS, NAMED, MADE, SAME, FOLDERS)
 REASONS = {
     "needs real file content",
     "its default is not among its own choices",
@@ -41,6 +70,18 @@ REASONS = {
     "a place argument of its own script",
     "starts without an input this setting needs",
     "passes an optional text on when it is empty",
+    # each file stands under its output
+    "one output holds several files",
+    "the mode decides which output this file is",
+    "no output is declared for this file",
+    "still named by position, to be repaired with its node",
+    # every output is made in some choice
+    "only the run can know this output",
+    "no choice makes this output, to be repaired with its node",
+    # no folder is made before the tool runs
+    "FastQC requires --outdir to exist before the process starts",
+    "CheckM 1.2.5 was read, it does not mind the folder",
+    "not checked against the tool yet",
 }
 
 _WITHOUT_A_VALUE = {"", "None", "nan", "[]", "{}"}
@@ -120,14 +161,22 @@ def faults(command: str | list[str]) -> Iterator[tuple[str, str]]:
 
 
 def broken_rules(
-    node_class: type[BaseNode], folder: Path, step: Path, extra: dict[str, Any] | None = None
-) -> tuple[dict[str, str], dict[str, str]]:
-    """What *node_class* does against each of the two rules: the name of an exception for it, and what was seen."""
+    node_class: type[BaseNode],
+    folder: Path,
+    step: Path,
+    extra: dict[str, Any] | None = None,
+    more: list[dict[str, Any]] | None = None,
+) -> dict[str, dict[str, str]]:
+    """What *node_class* does against each rule: the name of an exception for it, and what was seen."""
     node_id = node_class.NODE_ID
     given = as_the_engine_gives_them(node_class, made_up_inputs(node_class, folder, extra))
-    refused: dict[str, str] = {}
-    unfit: dict[str, str] = {}
-    for label, inputs in choices(node_class, given, folder):
+    broken: dict[str, dict[str, str]] = {rule: {} for rule in RULES}
+    outputs = _Outputs(node_class, step / "planned", broken) if issubclass(node_class, CommandNode) else None
+    together = (
+        (str(settings), as_the_engine_gives_them(node_class, made_up_inputs(node_class, folder, {**(extra or {}), **settings})))
+        for settings in more or ()
+    )
+    for label, inputs in (*choices(node_class, given, folder), *together):
         inputs |= {"output": step.as_posix(), "output_dir": step.as_posix()}
         try:
             answer = node_class.VALIDATE_INPUTS(dict(inputs))
@@ -140,10 +189,99 @@ def broken_rules(
         except Exception as exc:
             raise AssertionError(f"{node_id} fails with {label}: {type(exc).__name__}: {exc}") from exc
         if answer is not True and label == "the defaults":
-            refused[node_id] = str(answer)
+            broken[STARTS][node_id] = str(answer)
         for option, what in faults(command):
-            unfit.setdefault(f"{node_id} {option}", f"{what} with {label}")
-    return refused, unfit
+            broken[ARGUMENTS].setdefault(f"{node_id} {option}", f"{what} with {label}")
+        if outputs is not None:
+            outputs.look(label, inputs, runs=answer is True and bool(command))
+    if outputs is not None:
+        outputs.never_made()
+    return broken
+
+
+class _Outputs:
+    """Rules 3 to 6 for one node that starts a tool: what it plans in each choice, and what it hands on."""
+
+    def __init__(self, node_class: type[CommandNode], folder: Path, broken: dict[str, dict[str, str]]) -> None:
+        self.node_class, self.folder, self.broken = node_class, folder, broken
+        self.own = folder / node_class.NODE_ID
+        self.types = dict(zip(node_class.RETURN_NAMES, node_class.RETURN_TYPES, strict=True))
+        self.outputs_of: dict[str, set[str]] = {}
+        self.made: set[str] = set()
+        self.driven: set[frozenset[str]] = set()
+
+    def look(self, label: str, inputs: dict[str, Any], *, runs: bool) -> None:
+        node_class, node_id = self.node_class, self.node_class.NODE_ID
+        inputs = inputs | {"output": str(self.own), "output_dir": str(self.own)}
+        try:
+            planned = node_class.PLAN_OUTPUTS(dict(inputs), self.folder)
+        except ValueError as exc:
+            assert not runs, f"{node_id} cannot plan with {label}: {exc}"
+            return
+        early = sorted(path.name for path in self.own.iterdir() if path.is_dir()) if self.own.is_dir() else []
+        if early:
+            self.broken[FOLDERS].setdefault(node_id, f"{', '.join(early)} with {label}")
+        if not runs:
+            return
+        named = outputs_by_name(node_class, planned)
+        self._names(label, planned, named)
+        names = _with_a_file(named)
+        self.made |= names
+        if frozenset(names) not in self.driven:
+            self.driven.add(frozenset(names))
+            self._hands_on(label, inputs, planned, named)
+
+    def _names(self, label: str, planned: Any, named: dict[str, Any]) -> None:
+        node_id = self.node_class.NODE_ID
+        files: dict[str, set[str]] = defaultdict(set)
+        for name, value in named.items():
+            paths = [Path(path).name for path in value] if isinstance(value, (list, tuple)) else [Path(value).name]
+            for path in paths:
+                files[path].add(name)
+                if name not in self.types:
+                    self.broken[NAMED].setdefault(f"{node_id} {path}", f"has no output with {label}")
+            if len(paths) > 1 and name in self.types and "LIST" not in self.types[name]:
+                self.broken[NAMED].setdefault(f"{node_id} {name}", f"gets {', '.join(paths)} with {label}")
+        for stream in ("STDOUT", "STDERR"):
+            index = getattr(self.node_class, f"{stream}_OUTPUT_INDEX")
+            if index is not None:
+                files[stream] = files[Path(planned[index]).name]
+        for path, names in files.items():
+            before = self.outputs_of.setdefault(path, names)
+            if before != names:
+                what = f"is {', '.join(sorted(names))} with {label}, else {', '.join(sorted(before))}"
+                self.broken[NAMED].setdefault(f"{node_id} {path}", what)
+
+    def _hands_on(self, label: str, inputs: dict[str, Any], planned: Any, named: dict[str, Any]) -> None:
+        node_class, node_id = self.node_class, self.node_class.NODE_ID
+        if plan_names_all_outputs(node_class):
+            checked = outputs_made_with(node_class, inputs)
+            assert _with_a_file(checked) == _with_a_file(named), f"Validate names other outputs of {node_id} with {label}"
+        if node_class.run is CommandNode.run:
+            raw: Any = tuple(str(path) for path in planned)
+        else:
+            step = self.folder / f"run{len(self.driven)}"
+            context = WritesWhatIsPlanned(node_class, inputs, step)
+            given = {name: value for name, value in inputs.items() if name not in ("output", "output_dir")}
+            try:
+                raw = asyncio.run(node_class().run(context=context, **given))
+            except Exception as exc:  # noqa: BLE001 - most say what they miss in a made-up file
+                self.broken[SAME].setdefault(node_id, f"fails with {label}: {type(exc).__name__}: {exc}")
+                return
+        handed_on = normalize_result(raw, node_class)["outputs"]
+        if _with_a_file(handed_on) != _with_a_file(named):
+            what = f"hands on {sorted(_with_a_file(handed_on))} where {sorted(_with_a_file(named))} is planned with {label}"
+            self.broken[SAME].setdefault(node_id, what)
+
+    def never_made(self) -> None:
+        if not self.made:
+            return  # A node that does not start is named by the first rule.
+        for name in self.types.keys() - self.made:
+            self.broken[MADE][f"{self.node_class.NODE_ID} {name}"] = "is made in no choice"
+
+
+def _with_a_file(outputs: dict[str, Any]) -> set[str]:
+    return {name for name, value in outputs.items() if value not in (None, [], ())}
 
 
 def complaints(rule: str, found: dict[str, str], known: dict[str, Any]) -> list[str]:
@@ -158,6 +296,19 @@ def complaints(rule: str, found: dict[str, str], known: dict[str, Any]) -> list[
     ]
 
 
+@pytest.fixture
+def nothing_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A node's own run method may neither start a program, nor fetch one, nor look up another machine."""
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a node reached past the stand-in for its tool")
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(external_binary, "spec_for", lambda _node_class: None)
+
+
+@pytest.mark.usefixtures("nothing_starts")
 def test_the_library_keeps_the_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One test for all rules, because the inputs and commands of 1,370 nodes are made only once."""
     files = tmp_path / "data"
@@ -165,20 +316,22 @@ def test_the_library_keeps_the_rules(tmp_path: Path, monkeypatch: pytest.MonkeyP
         for name in names:
             made_up_file(tmp_path / variable, name)
         monkeypatch.setenv(variable, str(tmp_path / variable))
-    refused: dict[str, str] = {}
-    unfit: dict[str, str] = {}
+    found: dict[str, dict[str, str]] = {rule: {} for rule in RULES}
     library = shared_builtin_registry().all()
     for number, (node_id, node_class) in enumerate(sorted(library.items())):
         # A node may write a script into the folder of its step while it makes the command.
         step = tmp_path / "steps" / str(number)
         step.mkdir(parents=True)
-        for found, more in zip((refused, unfit), broken_rules(node_class, files, step, KNOWN["extra_inputs"].get(node_id))):
-            found.update(more)
+        extra, more = KNOWN["extra_inputs"].get(node_id), KNOWN["more_choices"].get(node_id)
+        for rule, broken in broken_rules(node_class, files, step, extra, more).items():
+            found[rule].update(broken)
 
     wrong = [
-        *complaints(STARTS, refused, KNOWN["exceptions"][STARTS]),
-        *complaints(ARGUMENTS, unfit, KNOWN["exceptions"][ARGUMENTS]),
-        *(f"extra_inputs: there is no node {node_id}" for node_id in sorted(KNOWN["extra_inputs"].keys() - library.keys())),
+        *(complaint for rule in RULES for complaint in complaints(rule, found[rule], KNOWN["exceptions"][rule])),
+        *(
+            f"{key}: there is no node {node_id}"
+            for key in ("extra_inputs", "more_choices") for node_id in sorted(KNOWN[key].keys() - library.keys())
+        ),
     ]
     assert not wrong, "\n".join(wrong)
 
@@ -188,6 +341,8 @@ class _Bad(CommandNode):
 
     NODE_ID = "bad_node"
     SHELL = True
+    RETURN_TYPES = ("TXT",)
+    RETURN_NAMES = ("report",)
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
@@ -212,21 +367,111 @@ class _NeverStarts(_Bad):
         return "depth is required"
 
 
-def test_a_node_that_breaks_a_rule_is_named(tmp_path: Path) -> None:
-    refused, unfit = broken_rules(_NeverStarts, tmp_path, tmp_path)
-    assert (refused, unfit) == ({"bad_node": "depth is required"}, {})
-    nobody: dict[str, Any] = {"at_most": 0, "nodes": {}}
-    assert complaints(STARTS, refused, nobody) == ["every node starts: bad_node: depth is required"]
+class _Good(CommandNode):
+    """A node that keeps every rule; each class below it breaks one."""
 
-    refused, unfit = broken_rules(_Bad, tmp_path, tmp_path)
-    assert refused == {}
-    assert complaints(ARGUMENTS, unfit, nobody) == [
-        "no argument without a value: bad_node --label: '' with the defaults",
-        "no argument without a value: bad_node -t: the text '${GALAXY_SLOTS:-1}' with mode=quoted",
-    ]
+    NODE_ID = "a_node"
+    RETURN_TYPES = ("TXT", "FASTQ")
+    RETURN_NAMES = ("report", "kept")
+    OUTPUT_NAME_BY_BASENAME = {"report.txt": "report", "kept.fq": "kept"}
+    STDOUT_OUTPUT_INDEX: int | None = 0
+    FILES = {"report": ["report.txt"], "both": ["report.txt", "kept.fq"]}
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {"required": {}, "optional": {"files": ("STRING", {"default": "report", "options": list(cls.FILES)})}}
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        own = Path(output_dir) / cls.NODE_ID
+        own.mkdir(parents=True, exist_ok=True)
+        return [own / name for name in cls.FILES[inputs["files"]]]
+
+    @classmethod
+    def render_command(cls, inputs: dict[str, Any]) -> list[str]:
+        return ["tool", inputs["files"]]
 
 
-@pytest.mark.parametrize("rule", [STARTS, ARGUMENTS])
+class _ByPosition(_Good):
+    OUTPUT_NAME_BY_BASENAME = {}
+    STDOUT_OUTPUT_INDEX = None
+    FILES = {"report": ["report.txt", "kept.fq"], "kept": ["kept.fq"]}
+
+
+class _PrintsElsewhere(_Good):
+    FILES = {"report": ["report.txt"], "both": ["kept.fq", "report.txt"]}
+
+
+class _UnknownFile(_Good):
+    FILES = {"report": ["report.txt"], "both": ["report.txt", "kept.fq", "new.txt"]}
+
+
+class _TwoFiles(_Good):
+    OUTPUT_NAME_BY_BASENAME = {"report.txt": "report", "kept_1.fq": "kept", "kept_2.fq": "kept"}
+    FILES = {"report": ["report.txt"], "both": ["report.txt", "kept_1.fq", "kept_2.fq"]}
+
+
+class _NeverMade(_Good):
+    FILES = {"report": ["report.txt"]}
+
+
+class _RunsAnotherWay(_Good):
+    async def run(self, **kwargs: Any) -> Any:
+        await super().run(**kwargs)
+        return {"outputs": {"kept": "x"}}
+
+
+class _RunFails(_Good):
+    async def run(self, **kwargs: Any) -> Any:
+        await super().run(**kwargs)
+        raise RuntimeError("the report is empty")
+
+
+class _FolderTooEarly(_Good):
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        planned = super().PLAN_OUTPUTS(inputs, output_dir)
+        if inputs["files"] == "both":
+            (planned[0].parent / "results").mkdir(exist_ok=True)
+        return planned
+
+
+NOBODY: dict[str, Any] = {"at_most": 0, "nodes": {}}
+
+
+def _complaints_about(node_class: type[CommandNode], folder: Path) -> list[str]:
+    (folder / "step").mkdir()
+    broken = broken_rules(node_class, folder / "data", folder / "step")
+    return [complaint for rule in RULES for complaint in complaints(rule, broken[rule], NOBODY)]
+
+
+@pytest.mark.parametrize(
+    ("node_class", "expected"),
+    [
+        (_NeverStarts, ["every node starts: bad_node: depth is required"]),
+        (
+            _Bad,
+            [
+                "no argument without a value: bad_node --label: '' with the defaults",
+                "no argument without a value: bad_node -t: the text '${GALAXY_SLOTS:-1}' with mode=quoted",
+            ],
+        ),
+        (_Good, []),
+        (_ByPosition, ["each file stands under its output: a_node kept.fq: is report with files=kept, else kept"]),
+        (_PrintsElsewhere, ["each file stands under its output: a_node STDOUT: is kept with files=both, else report"]),
+        (_UnknownFile, ["each file stands under its output: a_node new.txt: has no output with files=both"]),
+        (_TwoFiles, ["each file stands under its output: a_node kept: gets kept_1.fq, kept_2.fq with files=both"]),
+        (_NeverMade, ["every output is made in some choice: a_node kept: is made in no choice"]),
+        (_RunsAnotherWay, ["the run hands on what is planned: a_node: hands on ['kept'] where ['report'] is planned with the defaults"]),
+        (_RunFails, ["the run hands on what is planned: a_node: fails with the defaults: RuntimeError: the report is empty"]),
+        (_FolderTooEarly, ["no folder is made before the tool runs: a_node: results with files=both"]),
+    ],
+)
+def test_a_node_that_breaks_a_rule_is_named(tmp_path: Path, node_class: type[CommandNode], expected: list[str]) -> None:
+    assert _complaints_about(node_class, tmp_path) == expected
+
+
+@pytest.mark.parametrize("rule", RULES)
 def test_the_exceptions_only_become_fewer(rule: str) -> None:
     reason = "needs real file content"
     known = {"at_most": 1, "nodes": {"bad_node": reason}}

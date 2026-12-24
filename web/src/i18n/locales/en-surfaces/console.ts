@@ -79,8 +79,6 @@ export default addSurfaceStrings({
     openSavedWorkflow: 'Open workflow',
     resizeTitle: 'Drag to resize',
     actions: {
-      cloudLargeFilesConfirm: 'Files over 50 MB will be uploaded to the cloud before running the workflow. Continue?',
-      cloudInputUploadCancelled: 'Cloud input upload was cancelled.',
       cloudUploadFailed: 'Cloud upload failed for {{name}}',
       cloudRunAwaitingProgress: 'Cloud run accepted. Waiting for the first worker progress update; startup can take several minutes.',
       cloudRunAwaitingProgressWait: 'Waiting for the first cloud worker progress update… ({{elapsed}} elapsed)',

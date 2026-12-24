@@ -79,6 +79,9 @@ function historyBucketLabel(t: TFunction, id: HistoryBucketId, locale?: string):
   return id;
 }
 
+/** A run of this computer's engine: Clear queue and Clear history are about these alone. */
+const isLocalRun = (run: RunRecord) => run.options?.cloud !== true;
+
 function runTimestamp(run: RunRecord): number {
   const value = run.end_time || run.start_time;
   if (!value) return 0;
@@ -163,7 +166,7 @@ function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: Ru
       const current = outputs.find(item => item.key === output.key);
       if (!current?.url) throw new Error(t('runsDrawer.outputUnavailable'));
       if (current.size !== output.size || current.sha256 !== output.sha256) throw new Error(t('runsDrawer.outputChanged'));
-      await openVerifiedCloudDownload(current);
+      await openVerifiedCloudDownload(current, run);
     } catch (error) {
       if (downloadOwner.current === downloadEpoch) setDownloadError(error instanceof Error ? error.message : t('runsDrawer.downloadFailed'));
     } finally {
@@ -403,7 +406,7 @@ function RunsDrawerBody({
       </div>
 
       <div className="runs-drawer-actions">
-        {onClearQueue && queue.length > 0 && queue.every(run => run.options?.cloud !== true) && (
+        {onClearQueue && queue.some(isLocalRun) && (
           <button className="btn btn-sm btn-ghost" onClick={onClearQueue} type="button" title={t('console.clearQueuedRuns')}>
             <Icon name="trash" size={12} /> {t('console.clearQueue')}
           </button>
@@ -417,7 +420,7 @@ function RunsDrawerBody({
         >
           <Icon name="layers" size={12} /> {t('console.compareRuns')}
         </button>}
-        {onClearHistory && historicalRuns.length > 0 && historicalRuns.every(run => run.options?.cloud !== true) && (
+        {onClearHistory && historicalRuns.some(isLocalRun) && (
           <button className="btn btn-sm btn-ghost" onClick={onClearHistory} type="button" title={t('console.clearHistoryTitle')}>
             <Icon name="trash" size={12} /> {t('console.clearHistory')}
           </button>

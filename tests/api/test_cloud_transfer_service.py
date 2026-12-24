@@ -580,6 +580,81 @@ def test_the_route_answers_the_name_it_chose(tmp_path: Path, monkeypatch: pytest
     assert (tmp_path / "cloud-downloads" / "reads (2).csv").read_bytes() == b"new"
 
 
+@pytest.mark.parametrize(("raw", "name"), [
+    ("Trim and QC 1a2b3c4d", "Trim and QC 1a2b3c4d"),
+    ("RNA/DNA\\x 1a2b3c4d", "RNA_DNA_x 1a2b3c4d"),
+    ("../../outside", "____outside"),
+    ("..", "_"),
+    ("C:\\Windows", "C__Windows"),
+    ("nul", "_nul"),
+    ("a: b? 1a2b3c4d. ", "a_ b_ 1a2b3c4d"),
+])
+def test_the_folder_of_a_run_is_one_folder_below_the_downloads(tmp_path: Path, raw: str, name: str) -> None:
+    root = (tmp_path / "cloud-downloads").resolve()
+    assert cloud_transfer.download_folder(root, raw) == root / name
+
+
+def test_a_long_workflow_name_leaves_the_end_that_tells_two_runs_apart(tmp_path: Path) -> None:
+    root = (tmp_path / "cloud-downloads").resolve()
+    folders = [cloud_transfer.download_folder(root, f"{'long name ' * 40}{run}").name for run in ("1a2b3c4d", "5e6f7a8b")]
+    assert [name[-8:] for name in folders] == ["1a2b3c4d", "5e6f7a8b"]
+    assert max(map(len, folders)) <= 80
+
+
+def test_a_link_in_the_place_of_the_folder_is_refused(tmp_path: Path) -> None:
+    root = (tmp_path / "cloud-downloads").resolve()
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    _link_directory(root / "run", outside)
+    with pytest.raises(HTTPException) as refused:
+        cloud_transfer.download_folder(root, "run")
+    assert refused.value.status_code == 400
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """A link to a folder; on Windows a junction, which needs no special right."""
+    if os.name != "nt":
+        link.symlink_to(target, target_is_directory=True)
+        return
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+def test_the_results_of_a_run_go_into_a_folder_of_their_own_which_the_transfer_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from server import create_app
+
+    monkeypatch.setenv("BIONODULO_ROOT", str(tmp_path))
+    monkeypatch.delenv("BIONODULO_CONFIG", raising=False)
+    monkeypatch.delenv("BIONODULO_EDITOR_MODE", raising=False)
+    content = bytes(range(256)) * 9000
+    with TestClient(create_app()) as client:
+        _Storage(monkeypatch, content)
+
+        def save() -> tuple[str, dict[str, Any]]:
+            body = {"url": BUCKET_URL, "name": "output/report.html", "folder": "Trim & QC 1a2b3c4d"}
+            answer = client.post("/api/workspace/cloud-download", json=body).json()
+            for _ in range(500):
+                record = client.get(f"/api/workspace/cloud-transfer/{answer['transfer_id']}").json()
+                if record["status"] != "active":
+                    break
+                time.sleep(0.01)
+            return answer["save_path"], record
+
+        first, second = save(), save()
+    place = "cloud-downloads/Trim & QC 1a2b3c4d"
+    for (chosen, record), name in ((first, "report.html"), (second, "report (2).html")):
+        assert chosen == f"{place}/{name}"
+        assert (record["status"], record["save_path"]) == ("done", chosen)
+        assert (tmp_path / chosen).read_bytes() == content
+    assert [path.name for path in (tmp_path / "cloud-downloads").iterdir()] == ["Trim & QC 1a2b3c4d"]
+
+
 # --------------------------------------------------------------------------
 # What the relay sends, and where
 # --------------------------------------------------------------------------

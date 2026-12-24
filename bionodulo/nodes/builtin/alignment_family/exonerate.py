@@ -28,6 +28,12 @@ class ExonerateNode(CommandNode):
     ]
     RETURN_TYPES = ("GFF", "GFF3", "TXT")
     RETURN_NAMES = ("output_gff", "output_gff3", "output_ali")
+    OUTPUT_NAME_BY_BASENAME = {
+        "output.gff": "output_gff",
+        "output.gff3": "output_gff3",
+        "output.txt": "output_ali",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["exonerate", "python"]
     DOCUMENTATION_URL = "https://manpages.debian.org/bookworm/exonerate/exonerate.1.en.html"
     CITATION_DOIS = ["10.1186/1471-2105-6-31"]

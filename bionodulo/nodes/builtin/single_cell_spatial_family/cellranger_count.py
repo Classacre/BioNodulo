@@ -171,15 +171,19 @@ class CellRangerCountNode(CommandNode):
         return outputs
 
     @classmethod
-    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path], create_bam: bool) -> dict[str, Path]:
-        names = list(cls.RETURN_NAMES[:7])
-        if create_bam:
-            names.append("possorted_bam")
-        if len(planned_paths) != len(names):
-            raise RuntimeError(
-                f"Cell Ranger planned {len(planned_paths)} outputs; expected {len(names)}"
-            )
-        return dict(zip(names, planned_paths, strict=True))
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        """Name the files below ``outs`` by their names; the folder of the run is called what the person chose."""
+        names = {
+            "web_summary.html": "web_summary",
+            "metrics_summary.csv": "metrics_summary",
+            "filtered_feature_bc_matrix": "filtered_feature_bc_matrix",
+            "filtered_feature_bc_matrix.h5": "filtered_feature_bc_matrix_h5",
+            "raw_feature_bc_matrix": "raw_feature_bc_matrix",
+            "raw_feature_bc_matrix.h5": "raw_feature_bc_matrix_h5",
+            "possorted_genome_bam.bam": "possorted_bam",
+        }
+        run_dir, *files = planned_paths
+        return {"output_dir": run_dir, **{names[path.name]: path for path in files}}
 
     @classmethod
     def RESOLVE_BAM_INDEX(cls, run_dir: str | Path) -> Path:
@@ -280,12 +284,8 @@ class CellRangerCountNode(CommandNode):
         result = await super().run(**kwargs)
         if not isinstance(result, tuple):
             return result
-        create_bam = bool(kwargs.get("create_bam", False))
-        mapped = self.__class__.MAP_PLANNED_OUTPUTS(
-            [Path(path) for path in result],
-            create_bam,
-        )
-        if create_bam:
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        if "possorted_bam" in mapped:
             mapped["possorted_bam_index"] = self.__class__.RESOLVE_BAM_INDEX(
                 mapped["output_dir"]
             )

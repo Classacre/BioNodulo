@@ -37,6 +37,7 @@ class AdapterRemovalNode(CommandNode):
         "output_collapsed_truncated",
         "output_discarded",
     )
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["AdapterRemoval"]
     DOCUMENTATION_URL = "https://adapterremoval.readthedocs.io/"
     CITATION_DOIS = [ADAPTER_REMOVAL_CITATION_DOI]

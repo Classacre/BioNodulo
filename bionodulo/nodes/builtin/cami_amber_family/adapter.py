@@ -343,7 +343,7 @@ class CamiAmberConvertNode(CommandNode):
         out.mkdir(parents=True, exist_ok=True)
         if str(inputs.get("work", "single") or "single") == "all":
             return [out / "binning.tsv"]
-        (out / "binning_collection").mkdir(parents=True, exist_ok=True)
+        # The folder is not made here: cp -r would put the tables into a folder below it.
         return [out / "binning_collection"]
 
     @classmethod

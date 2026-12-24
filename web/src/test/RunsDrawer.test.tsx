@@ -176,6 +176,23 @@ describe('RunsDrawer', () => {
     expect(openLink).not.toHaveBeenCalled();
   });
 
+  it('offers Clear queue and Clear history while a run of this computer is among them, and not for cloud runs alone', async () => {
+    const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
+    const { setLanguage } = await import('../i18n');
+    await setLanguage('en');
+    const cloud = { options: { cloud: true } };
+    const runs = [
+      runRecord({ run_id: 'cloud-1', status: 'running', ...cloud }), runRecord({ run_id: 'local-1', status: 'pending' }),
+      runRecord({ run_id: 'cloud-2', status: 'completed', ...cloud }), runRecord({ run_id: 'local-2', status: 'completed' }),
+    ];
+    const store = storeWithRuns(runs);
+    render(<Provider store={store}><RunsDrawer open onClose={() => undefined} onClearQueue={() => undefined} onClearHistory={() => undefined} /></Provider>);
+    const offered = () => ['Clear Queue', 'Clear history'].map(name => screen.queryByRole('button', { name }) !== null);
+    expect(offered()).toEqual([true, true]);
+    act(() => { storeWithRuns(runs.filter(run => run.options?.cloud), store); });
+    expect(offered()).toEqual([false, false]);
+  });
+
   it('renders moved queue and history controls from the active locale', async () => {
     const { default: RunsDrawer } = await import('../components/layout/RunsDrawer');
     const { setLanguage } = await import('../i18n');

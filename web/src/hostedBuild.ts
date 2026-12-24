@@ -10,3 +10,8 @@
 export function isHostedEditorBuild(): boolean {
   return Boolean(import.meta.env.VITE_EDITOR_API_BASE);
 }
+
+/** The address of the hosted editor's API without a slash at its end; empty in any other build. */
+export function hostedEditorApiBase(): string {
+  return (import.meta.env.VITE_EDITOR_API_BASE || '').replace(/\/+$/, '');
+}
