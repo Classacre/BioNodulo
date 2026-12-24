@@ -425,6 +425,29 @@ async def test_utr_feature_builder_per_record_rows_for_multi_record_utr_fasta(tm
     assert features["five_utr"]["length_nt"] == 19
 
 
+@pytest.mark.asyncio
+async def test_utr_feature_builder_gives_no_kozak_or_uorf_for_a_three_prime_utr(tmp_path: Path) -> None:
+    result = await UTRFeatureBuilderNode().run(context=context_at(tmp_path), three_utr="AUUUAUUUAGCC")
+    header, rows = _read_tsv(result[1])
+    assert header == ["id", "kozak", "uorf_count", "gc", "length"]
+    assert len(rows) == 1
+    assert rows[0]["kozak"] == "" and rows[0]["uorf_count"] == ""
+    assert int(rows[0]["length"]) == 12
+    assert UTRFeatureBuilderNode.CACHE_VERSION.startswith("1.0.0-")
+
+
+def test_citation_dois_are_those_of_the_papers_named() -> None:
+    assert "10.1016/j.immuni.2005.06.008" in ImmuneMotifScannerNode.CITATION_DOIS
+    assert "10.1016/j.immuni.2005.06.015" not in ImmuneMotifScannerNode.CITATION_DOIS
+    assert MiRNASeedScannerNode.CITATION_DOIS == ["10.1016/j.cell.2004.12.035", "10.7554/eLife.05005"]
+    assert MiRNASeedScannerNode.CITATION_URLS == [f"https://doi.org/{doi}" for doi in MiRNASeedScannerNode.CITATION_DOIS]
+
+
+def test_codon_metrics_says_its_windows_do_not_overlap() -> None:
+    window = CodonMetricsNode.INPUT_TYPES()["optional"]["window"][1]["description"]
+    assert "do not overlap" in window
+
+
 def test_codon_design_ids_are_owned_by_focused_modules() -> None:
     index = build_index()
     family = {node_id: module for node_id, module in index.items() if node_id in FAMILY_IDS}

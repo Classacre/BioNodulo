@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -323,20 +322,10 @@ def test_exactly_42_stable_ids_are_registered() -> None:
         assert node_class.NODE_ID == node_id
 
 
-def _galaxy_helper(tmp_path: Path, name: str) -> Path:
-    """A Galaxy wrapper helper that BioNodulo does not ship, where a person puts it: outside the workspace."""
-    helper = tmp_path / "galaxy-tools" / name
-    helper.parent.mkdir(parents=True, exist_ok=True)
-    helper.write_text("# helper\n", encoding="utf-8")
-    return helper.resolve()
-
-
 @pytest.mark.parametrize("node_id", sorted(EXPECTED_OUTPUTS))
 def test_each_contract_validates_renders_and_plans_declared_outputs(node_id: str, tmp_path: Path) -> None:
     node_class = _node_classes()[node_id]
     inputs = _sample_inputs(node_class)
-    if node_id == "gfa_to_fa":
-        inputs["script_path"] = str(_galaxy_helper(tmp_path, "gfa_to_fa.py"))
 
     assert node_class.VALIDATE_INPUTS(inputs) is True
     command = _command_text(node_class.render_command(inputs))
@@ -443,10 +432,9 @@ def test_representative_commands_preserve_documented_argument_order(tmp_path: Pa
         "--mincov=75 --db=card > /work/abricate/report.tsv"
     )
 
-    gfa_to_fa = _galaxy_helper(tmp_path, "gfa_to_fa.py")
-    assert classes["gfa_to_fa"].render_command(
-        {"in_gfa": "graph.gfa", "script_path": str(gfa_to_fa), "output": "/work/gfa_to_fa"}
-    ) == f"cat graph.gfa | python {shlex.quote(str(gfa_to_fa))} > /work/gfa_to_fa/out.fa"
+    gfa_command = classes["gfa_to_fa"].render_command({"in_gfa": "graph.gfa", "output": "/work/gfa_to_fa"})
+    assert gfa_command.startswith("cat graph.gfa | python -u -c '")
+    assert gfa_command.endswith(" > /work/gfa_to_fa/out.fa")
 
     raven = classes["raven"].render_command(
         {

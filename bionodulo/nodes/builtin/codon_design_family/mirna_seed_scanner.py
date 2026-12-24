@@ -119,10 +119,10 @@ class MiRNASeedScannerNode(CodonDesignNode):
     RETURN_NAMES = ("hits", "summary", "per_record", "per_record_json")
     OUTPUT_FILENAMES = ("mirna_seed_hits.tsv", "mirna_seed_summary.json", "per_record.tsv", "per_record.json")
     DOCUMENTATION_URL = "https://www.targetscan.org/"
-    CITATION_DOIS = ["10.1016/j.molcel.2005.07.016", "10.1016/j.molcel.2015.06.018"]
+    CITATION_DOIS = ["10.1016/j.cell.2004.12.035", "10.7554/eLife.05005"]
     CITATION_URLS = [
-        "https://doi.org/10.1016/j.molcel.2005.07.016",
-        "https://doi.org/10.1016/j.molcel.2015.06.018",
+        "https://doi.org/10.1016/j.cell.2004.12.035",
+        "https://doi.org/10.7554/eLife.05005",
     ]
     CITATION_TEXT = (
         "Conserved seed pairing, often flanked by adenosines, implies that over a third of human genes "

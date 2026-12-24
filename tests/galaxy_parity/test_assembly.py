@@ -105,31 +105,22 @@ def test_busco_renders_galaxy_aligned_completeness_command_and_outputs(tmp_path:
         }
     )
 
-    assert cmd == [
-        "busco",
-        "--in",
-        "assembly.fasta",
-        "--mode",
-        "genome",
-        "--out",
-        "busco_galaxy",
-        "--out_path",
-        "/work/busco",
-        "--cpu",
-        "8",
-        "--evalue",
-        "0.001",
-        "--limit",
-        "3",
-        "--contig_break",
-        "10",
-        "--offline",
-        "--download_path",
-        "/db/busco",
-        "--lineage_dataset",
-        "bacteria_odb10",
-        "--miniprot",
-    ]
+    assert cmd[:2] == ["bash", "-c"]
+    assert cmd[2] == (
+        "busco --in assembly.fasta --mode genome --out busco_galaxy --out_path /work/busco --cpu 8 "
+        "--evalue 0.001 --limit 3 --contig_break 10 --offline --download_path /db/busco "
+        "--lineage_dataset bacteria_odb10 --miniprot && "
+        "summary=$(ls /work/busco/busco_galaxy/short_summary.specific.*.txt | head -n 1) && "
+        'lineage=$(basename "$summary" .busco_galaxy.txt) && '
+        "lineage=${lineage#short_summary.specific.} && "
+        'cp "$summary" /work/busco/short_summary.txt && '
+        'cp /work/busco/busco_galaxy/run_"$lineage"/full_table.tsv /work/busco/full_table.tsv && '
+        'cp /work/busco/busco_galaxy/run_"$lineage"/missing_busco_list.tsv /work/busco/missing_buscos.tsv && '
+        "mkdir -p /work/busco/BUSCO_summaries && "
+        'cp "$summary" /work/busco/BUSCO_summaries/ && '
+        "generate_plot.py -wd /work/busco/BUSCO_summaries -rt specific && "
+        "cp /work/busco/BUSCO_summaries/busco_figure.png /work/busco/summary.png"
+    )
 
     outputs = node_class.PLAN_OUTPUTS({}, tmp_path)
     assert outputs == [
@@ -168,26 +159,21 @@ def test_gfa_to_fa_renders_default_conversion_command_and_output(tmp_path: Path)
         "output": "/work/gfa_to_fa",
     }
 
-    with pytest.raises(ValueError, match="needs the helper script gfa_to_fa.py"):
-        node_class.render_command(inputs)
-    helper = _galaxy_helper(tmp_path, "gfa_to_fa.py") / "gfa_to_fa.py"
-    assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
-        f"cat graph.gfa | python {shlex.quote(str(helper))} > /work/gfa_to_fa/out.fa"
-    )
+    command = node_class.render_command(inputs)
+    assert command.startswith("cat graph.gfa | python -u -c '")
+    assert command.endswith(" > /work/gfa_to_fa/out.fa")
+    assert 'line.startswith("S")' in command
+    # The converter is built in, as in the Galaxy wrapper: a script path changes nothing.
+    assert node_class.render_command({**inputs, "script_path": "/elsewhere/gfa_to_fa.py"}) == command
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "gfa_to_fa" / "out.fa"]
 
 
-def test_gfa_to_fa_renders_custom_helper_with_quoted_gfa_input(tmp_path: Path) -> None:
+def test_gfa_to_fa_quotes_the_gfa_input() -> None:
     node_class = _node_class("gfa_to_fa")
-    helper = _galaxy_helper(tmp_path, "gfa_to_fa.py") / "gfa_to_fa.py"
 
     assert node_class.render_command(
-        {
-            "in_gfa": "assembly graph.gfa",
-            "script_path": str(helper),
-            "output": "/work/gfa_to_fa",
-        }
-    ) == f"cat 'assembly graph.gfa' | python {shlex.quote(str(helper))} > /work/gfa_to_fa/out.fa"
+        {"in_gfa": "assembly graph.gfa", "output": "/work/gfa_to_fa"}
+    ).startswith("cat 'assembly graph.gfa' | python -u -c '")
 
 
 def test_gfa_to_fa_validates_required_gfa_input() -> None:
@@ -217,19 +203,19 @@ def test_assembly_stats_renders_html_visualisation_command_and_output(
     page = shlex.quote(str(tools / "assembly-stats.html"))
     assert node_class.render_command({**inputs, "tool_directory": str(tools)}) == (
         'SRC="$(dirname $(which asm2stats.pl))/../opt/assembly-stats" && '
-        "mkdir -p /work/assembly_stats/output_files/json && "
-        'cp -r "$SRC/css/" /work/assembly_stats/output_files && '
-        'cp -r "$SRC/js/" /work/assembly_stats/output_files && '
-        f"cp {shlex.quote(str(tools / 'd3-tip.js'))} /work/assembly_stats/output_files/js/d3-tip.js && "
+        "mkdir -p /work/assembly_stats/json && "
+        'cp -r "$SRC/css/" /work/assembly_stats && '
+        'cp -r "$SRC/js/" /work/assembly_stats && '
+        f"cp {shlex.quote(str(tools / 'd3-tip.js'))} /work/assembly_stats/js/d3-tip.js && "
         f"cp {page} /work/assembly_stats/output.html && "
-        f"cp {page} /work/assembly_stats/output_files && "
         "asm2stats.minmaxgc.pl assembly.fasta > "
-        "/work/assembly_stats/output_files/json/output.assembly-stats.json"
+        "/work/assembly_stats/json/output.assembly-stats.json"
     )
 
     assert node_class.PLAN_OUTPUTS({"output_format": "html"}, tmp_path) == [
         tmp_path / "assembly_stats" / "output.html",
     ]
+    assert node_class.CACHE_VERSION == "17.02-assets"
 
 
 def test_assembly_stats_renders_json_command_and_output(tmp_path: Path) -> None:
@@ -1318,7 +1304,7 @@ def test_compleasm_renders_completeness_command_outputs_and_validation(tmp_path:
         "translated_protein",
         "summary",
     ]
-    assert "10.1101/2023.06.03.543588" in info["citation_dois"]
+    assert "10.1093/bioinformatics/btad595" in info["citation_dois"]
     assert node_class.render_command(
         {
             "input": "genome assembly.fa",
@@ -1402,3 +1388,59 @@ def test_compleasm_renders_completeness_command_outputs_and_validation(tmp_path:
         }
     ) == "specified_contigs may contain only letters, numbers, underscores, and spaces"
     assert node_class.VALIDATE_INPUTS({"input": "genome.fa", "busco_database_path": "/db/busco", "lineage_dataset": "lineage_odb10"}) is True
+
+
+def test_miniasm_says_which_default_of_int_thres_is_the_wrappers() -> None:
+    description = shared_builtin_registry().object_info()["miniasm"]["input"]["optional"]["int_thres"][1]["description"]
+
+    assert "Galaxy wrapper" in description
+    assert "0.8" in description
+
+
+def test_bellerophon_points_to_its_source_and_the_paper_of_its_doi() -> None:
+    info = shared_builtin_registry().object_info()["bellerophon"]
+
+    assert info["documentation_url"] == "https://github.com/davebx/bellerophon"
+    assert info["citation_text"].startswith("Towards complete and error-free genome assemblies")
+
+
+def test_biscot_refuses_only_confirmed_positions_without_the_two_enzyme_map() -> None:
+    node_class = _node_class("biscot")
+    inputs = {
+        "cmap_ref": "ref.cmap",
+        "cmap_1": "query.cmap",
+        "xmap_1": "query.xmap",
+        "key": "key.tsv",
+        "contigs": "contigs.fa",
+        "only_confirmed_pos": True,
+    }
+
+    assert "xmap_2enz" in node_class.VALIDATE_INPUTS(inputs)
+    assert node_class.VALIDATE_INPUTS({**inputs, "xmap_2enz": "two.xmap"}) is True
+
+
+def test_berokka_keeps_a_fuzz_of_zero_and_changes_its_cache_version() -> None:
+    node_class = _node_class("berokka")
+
+    assert "--fuzz 0 " in node_class.render_command({"input_file": "a.fa", "fuzz": 0, "output": "/work/berokka"}) + " "
+    assert "--fuzz 5 " in node_class.render_command({"input_file": "a.fa", "output": "/work/berokka"}) + " "
+    assert node_class.CACHE_VERSION == "0.2.3-fuzz0"
+
+
+def test_busco_refuses_what_busco_refuses() -> None:
+    node_class = _node_class("busco")
+
+    assert node_class.VALIDATE_INPUTS({"input": "a.fa", "mode": "genome", "threads": 4, "limit": 20}) is True
+    assert "between 1 and 20" in node_class.VALIDATE_INPUTS({"input": "a.fa", "mode": "genome", "threads": 4, "limit": 21})
+    assert "download_path" in node_class.VALIDATE_INPUTS({"input": "a.fa", "mode": "genome", "threads": 4, "offline": True})
+    assert node_class.VALIDATE_INPUTS({"input": "a.fa", "mode": "genome", "threads": 4, "offline": True, "download_path": "/db"}) is True
+    assert "--offline" not in node_class.render_command({"input": "a.fa", "mode": "genome", "output": "/work/busco"})[2]
+
+
+def test_shovill_leaves_its_output_folder_to_shovill(tmp_path: Path) -> None:
+    node_class = _node_class("shovill")
+
+    planned = node_class.PLAN_OUTPUTS({"assembler": "spades"}, tmp_path)
+
+    assert planned[0].parent == tmp_path / "shovill" / "out"
+    assert not (tmp_path / "shovill" / "out").exists()
