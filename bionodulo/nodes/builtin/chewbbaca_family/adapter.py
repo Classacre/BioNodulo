@@ -120,8 +120,10 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output"
-        out.mkdir(parents=True, exist_ok=True)
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # The tool makes this folder; when there is one it writes to a new folder below it.
+        out = node_dir / "output"
         outputs = [out, out]
         selected = set(cls._output_selector(inputs))
         if "output_unclassified" in selected:
@@ -455,8 +457,10 @@ class _ChewBBACACreateSchemaContract(ChewBBACAContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output"
-        out.mkdir(parents=True, exist_ok=True)
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # The tool makes this folder and stops when there is one.
+        out = node_dir / "output"
         outputs = [out / "schema_seed.zip"]
         if cls._bool_flag(inputs, "show_cds_invalid"):
             outputs.append(out / "invalid_cds.txt")
@@ -691,14 +695,15 @@ class _ChewBBACAExtractCgMLSTContract(ChewBBACAContractNode):
         cmd = ["chewBBACA.py", "ExtractCgMLST", "--t", cls._threshold(inputs)]
         _add_if_value(cmd, "--r", inputs.get("genes2remove"))
         _add_if_value(cmd, "--g", inputs.get("genomes2remove"))
-        cmd.extend(["-i", str(inputs.get("input_file", "")), "-o", "output"])
+        cmd.extend(["-i", str(inputs.get("input_file", "")), "-o", "output_collection"])
         return " && ".join([_shell_join(["mkdir", "-p", out]), f"cd {shlex.quote(out)}", _shell_join(cmd)])
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output_collection"
+        # The tool makes the folder below it, so an empty one is never taken for a result.
+        out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out]
+        return [out / "output_collection"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

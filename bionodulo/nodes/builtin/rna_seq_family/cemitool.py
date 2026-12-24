@@ -53,6 +53,19 @@ class CEMiToolNode(CommandNode):
         "interactions_output",
         "output_html",
     )
+    OUTPUT_NAME_BY_BASENAME = {
+        "Plots": "plots",
+        "module.tsv": "module",
+        "modules_genes.gmt": "modules_genes",
+        "parameters.tsv": "parameters",
+        "selected_genes.txt": "selected_genes",
+        "summary_eigengene.tsv": "summary_eigengene",
+        "summary_mean.tsv": "summary_mean",
+        "summary_median.tsv": "summary_median",
+        "interactions.tsv": "interactions_output",
+        "report.html": "output_html",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["Rscript"]
     DOCUMENTATION_URL = "https://bioconductor.org/packages/CEMiTool"
     CITATION_DOIS = CEMITOOL_CITATION_DOIS
@@ -153,28 +166,28 @@ class CEMiToolNode(CommandNode):
                 str(inputs.get("sample_column_name", "SampleName") or "SampleName"),
             ]
         )
-        return f"{_shell_join(['mkdir', '-p', out])} && cd {shlex.quote(out)} && {_shell_join(cmd)}"
+        commands = [_shell_join(["mkdir", "-p", out]), f"cd {shlex.quote(out)}", _shell_join(cmd)]
+        if "plots" in cls._selected_outputs(inputs):
+            # The folder is the output, also when CEMiTool drew nothing.
+            commands.append("mkdir -p Plots")
+        return " && ".join(commands)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
+        # Only the node's own folder: CEMiTool makes the others, and generate_report stops when its folder exists.
         out.mkdir(parents=True, exist_ok=True)
         selected = set(cls._selected_outputs(inputs))
         outputs: list[Path] = []
         if "plots" in selected:
-            plots = out / "Plots"
-            plots.mkdir(parents=True, exist_ok=True)
-            outputs.append(plots)
+            outputs.append(out / "Plots")
         if "tables" in selected:
             tables = out / "Tables"
-            tables.mkdir(parents=True, exist_ok=True)
             outputs.extend(tables / filename for _, filename in cls.TABLE_OUTPUTS)
             if str(inputs.get("interactions", "")).strip():
                 outputs.append(tables / "interactions.tsv")
         if "report" in selected:
-            report_dir = out / "Reports" / "Report"
-            report_dir.mkdir(parents=True, exist_ok=True)
-            outputs.append(report_dir / "report.html")
+            outputs.append(out / "Reports" / "Report" / "report.html")
         return outputs
 
     @classmethod

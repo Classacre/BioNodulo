@@ -31,6 +31,11 @@ class Anndata2RiNode(CommandNode):
     ]
     RETURN_TYPES = ("H5AD", "FILE")
     RETURN_NAMES = ("output_anndata", "output_sce")
+    OUTPUT_NAME_BY_BASENAME = {
+        "outfile.h5ad": "output_anndata",
+        "outfile.rds": "output_sce",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = ANNDATA2RI_CITATION_URL
     CITATION_DOIS: list[str] = []

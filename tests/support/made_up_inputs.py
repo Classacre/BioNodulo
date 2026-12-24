@@ -289,3 +289,33 @@ def choices(node_class: Any, inputs: dict[str, Any], folder: Path) -> Iterator[t
         for label, change in single:
             if full.get(name := next(iter(change))) != change[name]:
                 yield f"everything on, {label}", full | change
+
+
+class WritesWhatIsPlanned:
+    """Stands in for the context of a step: no tool is started, and each file the step plans is written.
+
+    Whatever command the node hands over, the files are those of ``PLAN_OUTPUTS`` for *inputs*, and the ones that
+    take what the tool prints.
+    """
+
+    def __init__(self, node_class: Any, inputs: dict[str, Any], node_dir: Path) -> None:
+        self.node_class, self.params, self.node_dir = node_class, inputs, node_dir
+        self.node_id = self.run_id = "made_up"
+        self.workspace_dir = node_dir
+        self.env_prefix: list[str] = []
+        self.run_metadata: dict[str, Any] = {}
+
+    async def run_command(self, _cmd: Any, **kwargs: Any) -> dict[str, Any]:
+        printed = [Path(kwargs[name]) for name in ("stdout_path", "stderr_path") if kwargs.get(name)]
+        planned = [*map(Path, self.node_class.PLAN_OUTPUTS(dict(self.params), self.node_dir)), *printed]
+        folders = {parent for path in planned for parent in path.parents}
+        for path in planned:
+            (path if path in folders else path.parent).mkdir(parents=True, exist_ok=True)
+            if not path.exists():
+                path.write_text("made up\n", encoding="utf-8")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    def log(self, *_args: Any, **_kwargs: Any) -> None:
+        """Nobody reads it here."""
+
+    emit = register_preview = log

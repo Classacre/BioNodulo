@@ -36,6 +36,14 @@ class Bax2BamNode(CommandNode):
         "output_lqregion",
         "output_polymeraseread",
     )
+    OUTPUT_NAME_BY_BASENAME = {
+        "output.scraps.bam": "output_scrap",
+        "output.subreads.bam": "output_subread",
+        "output.hqregions.bam": "output_hqregion",
+        "output.lqregions.bam": "output_lqregion",
+        "output.polymerase.bam": "output_polymeraseread",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["bax2bam"]
     DOCUMENTATION_URL = BAX2BAM_CITATION_URL
     CITATION_DOIS: list[str] = []

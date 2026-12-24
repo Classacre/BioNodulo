@@ -47,6 +47,14 @@ class AllegroNode(CommandNode):
     ]
     RETURN_TYPES = ("FILE", "FILE", "FILE", "TXT", "TXT")
     RETURN_NAMES = ("haplotypes", "linkage", "descent", "linear_expression", "combined_crossovers")
+    OUTPUT_NAME_BY_BASENAME = {
+        "haplotypes.ihaplo": "haplotypes",
+        "linkage.fparam": "linkage",
+        "descent.out": "descent",
+        "linear_expression.txt": "linear_expression",
+        "combined_crossovers.txt": "combined_crossovers",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["allegro"]
     DOCUMENTATION_URL = "https://www.decode.com/software/allegro/"
     CITATION_DOIS = ALLEGRO_CITATION_DOIS

@@ -21,6 +21,7 @@ import time
 import traceback
 import weakref
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bionodulo.core.credentials import redact_error_text
@@ -81,6 +82,7 @@ from bionodulo.execution.events import (
     NODE_START,
     RUN_CANCELLED,
 )
+from bionodulo.nodes.planned_outputs import outputs_by_name, outputs_not_made, says_which_output
 from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
 from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target_port
 from bionodulo.workflow.ui_nodes import node_flag
@@ -191,7 +193,12 @@ async def execute_node(
             # event loop so a single blocking node cannot stall the server,
             # the queue, or sibling nodes running concurrently.
             raw = await asyncio.to_thread(node_instance.run, context=ctx, **kwargs)
-        return normalize_result(raw, node_class)
+        result = normalize_result(raw, node_class)
+        if says_which_output(node_class):
+            not_made = outputs_not_made(node_class, result["outputs"])
+            if not_made:
+                ctx.log("info", f"Not made with these settings: {', '.join(not_made)}")
+        return result
 
     raise RuntimeError(
         f"Node class not found for '{node.get('type', 'unknown')}'. "
@@ -339,13 +346,19 @@ def normalize_result(
     raw: Any,
     node_class: Any,
 ) -> dict[str, Any]:
-    """Normalize node return value to dict format expected by the executor."""
+    """Normalize node return value to dict format expected by the executor.
+
+    The files of a node that says which file is which output are named by that
+    rule, the same as in the dry run; any other tuple is named by position.
+    """
     if isinstance(raw, dict):
         outputs = raw.get("outputs")
         if not isinstance(outputs, dict):
             raise ValueError("Node result dict must return an 'outputs' mapping")
         return raw
     if isinstance(raw, tuple):
+        if raw and says_which_output(node_class) and all(isinstance(value, (str, Path)) for value in raw):
+            return {"outputs": outputs_by_name(node_class, [Path(value) for value in raw])}
         return_names = getattr(node_class, "RETURN_NAMES", ()) or ()
         outputs: dict[str, Any] = {}
         for idx, val in enumerate(raw):

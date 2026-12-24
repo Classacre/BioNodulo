@@ -365,7 +365,7 @@ def test_chewbbaca_extractcgmlst_renders_command_outputs_and_validation(tmp_path
     ) == (
         "mkdir -p /work/chewbbaca_extractcgmlst && cd /work/chewbbaca_extractcgmlst && "
         "chewBBACA.py ExtractCgMLST --t '0.95 0.99 1' --r 'paralogous counts.tsv' "
-        "--g 'genomes to remove.txt' -i 'results alleles.tsv' -o output"
+        "--g 'genomes to remove.txt' -i 'results alleles.tsv' -o output_collection"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "chewbbaca_extractcgmlst" / "output_collection"

@@ -32,6 +32,12 @@ class ModifyLoomNode(CommandNode):
     ]
     RETURN_TYPES = ("LOOM", "DIRECTORY", "DIRECTORY")
     RETURN_NAMES = ("loomout", "layer_tsvs", "attribute_tsvs")
+    OUTPUT_NAME_BY_BASENAME = {
+        "converted.loom": "loomout",
+        "output": "layer_tsvs",
+        "attributes": "attribute_tsvs",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://linnarssonlab.org/loompy/"
     CITATION_DOIS: list[str] = []

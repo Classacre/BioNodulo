@@ -448,8 +448,10 @@ class _ShovillContract(ShovillContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "out"
-        out.mkdir(parents=True, exist_ok=True)
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # Shovill makes its output folder itself and stops when there is one.
+        out = node_dir / "out"
         outputs: list[Path] = []
         if inputs.get("log", True):
             outputs.append(out / "shovill.log")
@@ -776,7 +778,8 @@ class _SnippyContract(SnippyContractNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        (out / "out").mkdir(parents=True, exist_ok=True)
+        # Not the folder "out": cp -r would put the results into a folder below it.
+        out.mkdir(parents=True, exist_ok=True)
         outputs: list[Path] = []
         selected = set(cls._selected_outputs(inputs))
         for selection in cls.OUTPUT_SELECTIONS:
