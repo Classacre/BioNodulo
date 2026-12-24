@@ -379,7 +379,7 @@ const en = {
     queueModeInstant: 'Instant',
     queueModePaused: '{{mode}}, paused',
     queuePausedRoom: 'Paused while this workflow is shared: what others change is not run by itself. Press Run to run it.',
-    queuePausedForeign: 'Paused: this workflow holds content that was not made here (from a file, a link, a shared session or the assistant). Press Run once to run it; after that your own changes run it again.',
+    queuePausedForeign: 'Paused: this workflow holds content that was not made here (from a file, a link, an earlier run, a shared session or the assistant). Press Run once to run it; after that your own changes run it again.',
     batchFromSheet: 'Batch from sheet...',
     runOnCloud: 'Run on cloud',
     aiAssistant: 'AI Assistant',

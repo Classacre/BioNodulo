@@ -11,6 +11,7 @@
 import { apiGet } from './client';
 import { getMcpRuntime } from '../mcp/runtime';
 import { logError } from '../state/logging';
+import { safeValidateObjectInfo } from './validators';
 
 /** Where the catalogue is read from on the editing API. */
 export function objectInfoUrl(): string {
@@ -31,15 +32,54 @@ export interface ObjectInfoRequest {
   abort(): void;
 }
 
+/**
+ * How long the catalogue file may stay silent before the API is asked. The file
+ * is large, so its whole time is not limited: a slow line that keeps delivering
+ * gets there.
+ */
+export const STATIC_SILENCE_MS = 10_000;
+
+/** The catalogue in the file; throws when it goes silent or holds no nodes. */
+async function readCatalogueFile(url: string, signal: AbortSignal): Promise<unknown> {
+  const reading = new AbortController();
+  const stop = () => reading.abort(signal.reason);
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(silence);
+    silence = setTimeout(
+      () => reading.abort(new Error(`Nothing arrived for ${STATIC_SILENCE_MS / 1000} s (${url})`)), STATIC_SILENCE_MS);
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    heard();
+    // Public, same-origin and immutable: no cookie or token goes with it.
+    const response = await fetch(url, { credentials: 'omit', signal: reading.signal });
+    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} ${response.statusText} (${url})`);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    for (;;) {
+      heard();
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    const catalogue = safeValidateObjectInfo(JSON.parse(text + decoder.decode()));
+    if (!catalogue.ok) throw catalogue.error;
+    if (Object.keys(catalogue.value).length === 0) throw new Error(`No nodes in the catalogue file (${url})`);
+    return catalogue.value;
+  } finally {
+    clearTimeout(silence);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 async function readStaticObjectInfo(url: string, signal: AbortSignal): Promise<unknown> {
   try {
-    // Public, same-origin and immutable: no cookie or token goes with it.
-    const response = await fetch(url, { credentials: 'omit', signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText} (${url})`);
-    return await response.json();
+    return await readCatalogueFile(url, signal);
   } catch (err) {
     if (signal.aborted) throw err;
-    // A missing or damaged file costs one request to the API, not the editor.
+    // A missing, silent or damaged file costs one request to the API, not the editor.
     logError('objectInfo.static', err);
     return apiGet<unknown>(objectInfoUrl(), { signal });
   }

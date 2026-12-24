@@ -13,6 +13,7 @@ import { workflowToDoc } from '../collab/yjsDoc';
 import {
   FOREIGN_CONTENT_KEY, foreignContent, noteForeignContent, runContentKey, useQueuePause,
 } from '../features/runs/foreignContent';
+import { createLoadRunWorkflowHandler } from '../features/runs/runActions';
 import { ownRunIdsAtom } from '../features/runs/runOwnership';
 import { submitWorkflowRun, type RunSubmissionHost } from '../features/runs/runSubmission';
 import { workflowDocuments } from '../features/workflow/documents';
@@ -139,6 +140,7 @@ beforeEach(() => {
   store.set(ownRunIdsAtom, new Set<string>());
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   store.set(collabRoomIdAtom, null);
 });
@@ -300,6 +302,35 @@ describe('an assistant draft the person applied', () => {
     const editor = mountEditor(wf('wf', 'Mine', [fastqc()]), triggerRun);
     act(() => editor.apply(wf('draft', 'Renamed by the assistant', [fastqc()])));
     expect(editor.hook.result.current.pause).toBeNull();
+  });
+});
+
+describe('the workflow of an earlier run on this computer', () => {
+  it('is not run by an edit until the person presses Run', async () => {
+    const triggerRun = vi.fn();
+    const editor = mountEditor(wf('wf', 'Mine', [fastqc()]), triggerRun);
+    await tick(2000);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      workflow: wf('guests', 'Guest run', [shell('echo from-a-guest')]),
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await act(async () => {
+      await createLoadRunWorkflowHandler({
+        openCloudWorkflow: vi.fn(), pollCloudRun: vi.fn(), editorMode: false, canvasRef: { current: null },
+        addWorkflow: editor.hook.result.current.addWorkflow,
+      })({ run_id: 'run-of-a-guest', status: 'completed' } as RunRecord);
+    });
+    await tick(2000);
+    expect(editor.hook.result.current.activeWorkflow.name).toBe('Guest run');
+    expect(editor.hook.result.current.pause).toBe('foreign');
+    editor.edit([shell('echo from-a-guest'), fastqc()]);
+    await tick(2000);
+    expect(triggerRun).not.toHaveBeenCalled();
+
+    expect(await editor.pressRun()).toHaveLength(1);
+    expect(editor.hook.result.current.pause).toBeNull();
+    editor.edit([shell('echo from-a-guest'), fastqc(4)]);
+    await tick(2000);
+    expect(triggerRun).toHaveBeenCalledTimes(1);
   });
 });
 

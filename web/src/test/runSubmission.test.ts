@@ -1,11 +1,13 @@
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
 import { CloudRunSubmissionError } from '../api/website';
 import type { RunOptions } from '../api/runs';
 import { runFeedback } from '../features/runFeedback/runFeedback';
 import { ownRunIdsAtom, isOwnRunId } from '../features/runs/runOwnership';
 import {
   claimRun,
+  haltSubmission,
   submitWorkflowRun,
   workflowExecutionPlan,
   type RunRequest,
@@ -404,7 +406,15 @@ describe('cloud runs', () => {
     await run({ mode: 'cloud' }, h);
 
     // Looked for by the cloud row it submitted, listed under the tab it was started from.
-    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith('cloud-row', 'wf-open');
+    expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith(
+      'cloud-row', 'wf-open', { sentAt: expect.any(Number), stopped: expect.any(Function) });
+    const { stopped } = h.cloudRuns.reconcileSubmission.mock.calls[0][2];
+    expect(stopped()).toBe(false);
+    // The press is over, and a Stop is still for it; one of another workflow is not.
+    expect(haltSubmission('wf-other')).toBeNull();
+    expect(stopped()).toBe(false);
+    expect(haltSubmission('wf-open')).toBeNull();
+    expect(stopped()).toBe(true);
     expect(toasts()).toEqual([['warning', 'Run submission outcome unknown']]);
     expect(logLines().at(-1)).toMatchObject({ level: 'warn', run_id: 'cloud' });
   });
@@ -418,6 +428,77 @@ describe('cloud runs', () => {
     expect(h.cloudRuns.reconcileSubmission).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
     expect(toasts()).toEqual([['error', 'Cloud run failed']]);
     expect(logLines().at(-1)).toMatchObject({ level: 'error', message: 'Not enough credits' });
+  });
+});
+
+describe('a run in a tab from before an update, whose code is no longer there', () => {
+  const LOAD_FAILED = 'This part of the editor could not be loaded';
+  const gone = () => new TypeError('Failed to fetch dynamically imported module: https://x/assets/cloudFileList-1.js');
+  const uploads: Workflow = { ...workflow, nodes: [{ ...workflow.nodes[0], params: { file: 'uploads/reads.fq' } }] };
+
+  function expectOnlyReload() {
+    expect(getNotificationsSnapshot()).toEqual([expect.objectContaining({
+      tone: 'error', title: LOAD_FAILED, duration: 0, actions: [expect.objectContaining({ label: 'Reload' })],
+    })]);
+    expect(logLines()).toEqual([]);
+    expect(store.get(consoleOpenAtom)).toBe(false);
+    expect(store.get(runSubmittingAtom)).toBe(false);
+  }
+
+  it('offers Reload instead of the browser\'s words, submits nothing, and lets the next press work', async () => {
+    const h = host({ editorMode: true });
+    mocks.verifyCloudUploads.mockRejectedValueOnce(gone());
+    await submitWorkflowRun({ workflow: uploads, mode: 'cloud' }, h);
+    expect(h.submit).not.toHaveBeenCalled();
+    expectOnlyReload();
+
+    mocks.verifyCloudUploads.mockResolvedValue(new Set(['uploads/reads.fq']));
+    await submitWorkflowRun({ workflow: uploads, mode: 'cloud' }, h);
+    expect(h.submit).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the runs of a batch that were sent before', async () => {
+    const h = host();
+    h.submit.mockImplementationOnce(async () => ({ run_id: 'first', status: 'pending' } as RunRecord))
+      .mockImplementationOnce(async () => { throw gone(); });
+    expect(await run({ batch: 3 }, h)).toEqual(['first']);
+    expect(getRuns().map(item => item.run_id)).toEqual(['first']);
+    expectOnlyReload();
+  });
+
+  describe('and the engine refused the run', () => {
+    afterEach(() => { vi.doUnmock('../features/runs/runRefusal'); });
+    // The import itself cannot be made to fail with the browser's error: vitest puts one of its own around it.
+    const refusalsFailWith = (error: Error) => vi.doMock('../features/runs/runRefusal', () => ({
+      get readRefusal() { throw error; }, get refusalText() { throw error; }, get refuseWithErrors() { throw error; },
+    }));
+
+    it('offers Reload when the code that reads refusals is gone', async () => {
+      refusalsFailWith(gone());
+      await run({}, host({ submit: vi.fn(async () => { throw new ApiError('refused', 422, 'Unprocessable Entity', {}); }) }));
+      expectOnlyReload();
+    });
+
+    it('does not hide another failure of that code', async () => {
+      refusalsFailWith(new Error('broken module'));
+      await expect(run({}, host({ submit: vi.fn(async () => { throw new ApiError('refused', 422, 'Unprocessable Entity', {}); }) })))
+        .rejects.toThrow('broken module');
+      expect(store.get(runSubmittingAtom)).toBe(false);
+    });
+  });
+
+  it('tells the website\'s refusal for missing files in its own words, with Reload', async () => {
+    vi.doMock('../features/runs/cloudFileRefusal', () => ({ get describeMissingFiles() { throw gone(); } }));
+    try {
+      const missing = [{ path: 'reads.fq' }] as never;
+      const h = host({ submit: vi.fn(async () => { throw new CloudRunSubmissionError('reads.fq is missing', false, 'row', 422, missing); }) });
+      await run({ mode: 'cloud' }, h);
+      expect(getNotificationsSnapshot().map(item => [item.title, item.message])).toEqual([
+        ['Cloud run failed', 'reads.fq is missing'], [LOAD_FAILED, expect.any(String)],
+      ]);
+    } finally {
+      vi.doUnmock('../features/runs/cloudFileRefusal');
+    }
   });
 });
 
