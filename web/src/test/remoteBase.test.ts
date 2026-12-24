@@ -1,6 +1,7 @@
 import { apiGet } from '../api/client';
-import { collabToken, getCollabHost, setCollabHost, type CollabHost } from '../api/remoteBase';
-import { setToken } from '../auth/authStorage';
+import { collabHostOf, collabToken, getCollabHost, setCollabHost, type CollabHost } from '../api/remoteBase';
+import { configureWebsiteApi, getCloudSession } from '../api/session';
+import { setAuthSession, setAuthUser, setToken } from '../auth/authStorage';
 
 const host: CollabHost = {
   base: 'https://x.trycloudflare.com',
@@ -42,4 +43,29 @@ it('has no token for a host that issued none, whoever is signed in here', async 
   expect(collabToken()).toBeNull();
   expect(await sentTo('/api/collab/presence')).toEqual(['https://x.trycloudflare.com/api/collab/presence', null]);
   expect(collabToken(null)).toBe('stored-token');
+});
+
+it('sends the own backend what it issued itself, and the website the account\'s token', async () => {
+  setAuthUser({ id: 'user_ada', name: 'Ada', color: '#123456', kind: 'account' });
+  setAuthSession({ token: 'own-token', user: { id: 'u_1', name: 'Grace', color: '#123456', kind: 'guest' } });
+  expect(collabToken(null)).toBe('own-token');
+  expect(await sentTo('/api/runs')).toEqual(['/api/runs', 'Bearer own-token']);
+  configureWebsiteApi('https://bionodulo.example/api');
+  try {
+    expect(await getCloudSession().authHeader()).toEqual({ Authorization: 'Bearer stored-token' });
+  } finally {
+    configureWebsiteApi(null);
+  }
+});
+
+it('names the host of the open room for the workflow joined there, and for no other', () => {
+  setCollabHost(host, 'room-1');
+  expect(collabHostOf('room-1')).toBe(host);
+  expect(collabHostOf('mine')).toBeNull();
+  expect(collabHostOf(null)).toBeNull();
+  setCollabHost(null, 'room-1');
+  expect(collabHostOf('room-1')).toBeNull();
+  // A host without a word about its workflow is asked about none.
+  setCollabHost(host);
+  expect(collabHostOf('room-1')).toBeNull();
 });

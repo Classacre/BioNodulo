@@ -9,6 +9,7 @@ export interface AuthUser {
 
 const TOKEN_KEY = 'bionodulo_auth_token';
 const USER_KEY = 'bionodulo_auth_user';
+const OWN_KEY = 'bionodulo_own_session';
 
 export interface AuthSession {
   token: string;
@@ -68,8 +69,51 @@ export function setAuthUser(user: AuthUser): void {
   }
 }
 
-/** Store a complete authenticated session */
+/** The cloud account that is signed in here, or null: also when the stored user is a guest. */
+export function cloudAccount(): AuthUser | null {
+  const user = getAuthUser();
+  return user?.kind === 'account' ? user : null;
+}
+
+/**
+ * The sign-in the app's own backend issued to the person while the cloud
+ * account of now was signed in. That backend cannot check the account's
+ * token, and the website cannot check this one, so the two are kept apart:
+ * neither party ends or replaces the other's. It counts only for the account
+ * it was issued beside, and no longer than its token does.
+ */
+export function ownSession(): AuthSession | null {
+  try {
+    const own = JSON.parse(localStorage.getItem(OWN_KEY) ?? 'null') as (AuthSession & { account: string }) | null;
+    return own?.token && own.account === cloudAccount()?.id && !tokenExpired(own.token) ? { token: own.token, user: own.user } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Forgets what the app's own backend issued beside the account; the account stays signed in. */
+export function clearOwnSession(): void {
+  try {
+    localStorage.removeItem(OWN_KEY);
+  } catch {
+    // Storage may be disabled
+  }
+}
+
+/**
+ * Stores a sign-in the app's own backend issued: beside the cloud account when
+ * one is signed in, else as the sign-in of this browser.
+ */
 export function setAuthSession(session: AuthSession): void {
+  const account = cloudAccount();
+  if (account) {
+    try {
+      localStorage.setItem(OWN_KEY, JSON.stringify({ ...session, account: account.id }));
+    } catch {
+      // Storage may be disabled or full
+    }
+    return;
+  }
   setToken(session.token);
   setAuthUser(session.user);
 }

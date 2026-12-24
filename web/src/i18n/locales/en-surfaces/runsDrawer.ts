@@ -45,5 +45,15 @@ export default addSurfaceStrings({
     outputUnavailable: 'This verified output is no longer available for download.',
     outputChanged: 'This output changed. Refresh the run before downloading.',
     downloadFailed: 'Could not download this output.',
+    older: {
+      show: 'Show older runs',
+      loading: 'Loading older runs…',
+      added_one: '{{count}} older run added.',
+      added_other: '{{count}} older runs added.',
+      all: 'Every stored run is listed.',
+      failed: 'Older runs could not be read. Try again.',
+      filterNote: 'Filter and search cover only the runs listed so far.',
+      gone: 'This run is no longer stored.',
+    },
   },
 });

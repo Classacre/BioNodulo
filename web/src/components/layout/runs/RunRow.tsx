@@ -49,10 +49,14 @@ function nodeProgressLabel(run: RunRecord, progress: RunProgress, t: TFunction):
  * Cancel) and a menu with the rest.
  */
 export default function RunRow({
-  run, expanded, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale, children,
+  run, expanded, reveal = 0, older = false, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale, children,
 }: {
   run: RunRecord;
   expanded: boolean;
+  /** The number of the newest request to show this run, 0 without one: each scrolls the open row into view. */
+  reveal?: number;
+  /** Read from the engine's store: only the summary is known until the row is opened. */
+  older?: boolean;
   onToggle: (runId: string) => void;
   actions: RunRowActions;
   /** For a waiting local run: its place among the waiting runs, for Move earlier and later. */
@@ -68,10 +72,6 @@ export default function RunRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
-  // An opened run is scrolled into view, its detail included, as far as the panel allows.
-  useEffect(() => {
-    if (expanded) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [expanded]);
   const status = runDisplayStatus(run);
   const statusLabel = runStatusLabel(t, status);
   const active = isActiveRun(run);
@@ -82,7 +82,13 @@ export default function RunRow({
   // A failed run names its node as its detail does, from the workflow the run
   // was submitted with, once that is known (opened now or before): the open
   // tabs may hold another node under the same id.
-  const { detail } = useRunDetail(run, status === 'failed' && (expanded || hasLoadedRunDetail(run)));
+  const { detail } = useRunDetail(run, (expanded && older) || (status === 'failed' && (expanded || hasLoadedRunDetail(run))));
+  // An opened run is scrolled into view, its detail included, as far as the
+  // panel allows; the detail of an older run is there when its record is.
+  const grown = older && detail !== null;
+  useEffect(() => {
+    if (expanded) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [expanded, reveal, grown]);
   const failure = status === 'failed' ? runFailure(run, detail) : null;
   const name = run.workflow_name || t('console.untitledWorkflow');
   const detailId = `run-detail-${run.run_id}`;
@@ -160,7 +166,7 @@ export default function RunRow({
             <span className="queue-run-meta">
               {started && <time className="run-row-time" dateTime={started}>{formatRunTime(started, locale)}</time>}
               {duration !== null && <span className="run-row-duration">{formatDuration(duration, locale)}</span>}
-              <span>{nodeProgressLabel(run, progress, t)}</span>
+              {!older && <span>{nodeProgressLabel(run, progress, t)}</span>}
               {progress.running > 0 && <span>{t('console.runningCount', { count: progress.running })}</span>}
               {progress.pending > 0 && active && <span>{t('console.pendingCount', { count: progress.pending })}</span>}
               {typeof run.credits_used === 'number' && Number.isFinite(run.credits_used) && (
