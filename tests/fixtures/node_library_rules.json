@@ -77,7 +77,7 @@
   "bwa_index_dir": {"index_dir": {"@bwa_index/": ["g.fa.amb", "g.fa.ann", "g.fa.bwt", "g.fa.pac", "g.fa.sa"]}},
   "bwa_mem": {"reference": {"@bwa_index/": ["g.fa.amb", "g.fa.ann", "g.fa.bwt", "g.fa.pac", "g.fa.sa"]}},
   "bwa_mem2": {"fastq_input1": "@reads_1.fastq.gz", "fastq_input2": "@reads_2.fastq.gz"},
-  "bwameth": {"reference": "@"},
+  "bwameth": {"reference": "@", "input_singles": "@"},
   "cactus_cactus": {"labels": ["one", "two"], "in_tree": "@"},
   "cactus_export": {"ref_level": "one"},
   "calculate_contrast_threshold": {"script_path": "@calculate_contrast_threshold.py"},
@@ -226,7 +226,7 @@
    }
   },
   "no argument without a value": {
-   "at_most": 64,
+   "at_most": 61,
    "nodes": {
     "Add_a_column1 --non-computable-default": "a real value of this option",
     "amrfinderplus --gff": "starts without an input this setting needs",
@@ -288,10 +288,7 @@
     "seqkit_locate --pattern-file": "starts without an input this setting needs",
     "seqkit_split2 -sf": "starts without an input this setting needs",
     "starsolo_count --outSAMtype": "a real value of this option",
-    "starsolo_count --soloCBwhitelist": "a real value of this option",
-    "starsolo_count --soloCellFilter": "a real value of this option",
-    "strelka2 --normalBam": "starts without an input this setting needs",
-    "vcf_comparison --sample": "passes an optional text on when it is empty"
+    "starsolo_count --soloCBwhitelist": "a real value of this option"
    }
   }
  }

@@ -9,7 +9,7 @@ from .evidence import PangenomicsCommandContract
 
 # hal2vg takes a name the HAL does not hold without a word and writes a graph with no reference path.
 _CHECK_REFERENCE = r"""genomes=$(halStats --genomes alignment.hal) || exit 1
-IFS=, read -r -d "" -a names < <(printf "%s\0" "$1")
+IFS= readarray -d , -t names < <(printf "%s" "$1")
 for name in "${names[@]}"; do
   for genome in $genomes; do [[ "$genome" == "$name" ]] && continue 2; done
   printf "ref_level \"%s\" is not a genome of this HAL file; use one of: %s\n" "$name" "$genomes" >&2
