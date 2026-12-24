@@ -9,6 +9,8 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -30,8 +32,10 @@ class EmbossRemapNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/remap.html"
     PATH_INPUTS = ('sequence', 'mfile')
-    REQUIRED_PATH_INPUTS = ('sequence',)
+    REQUIRED_PATH_INPUTS = ('sequence', 'datafile')
     VALUE_LISTS = {'frame': ('1', '2', '3', 'F', '-1', '-2', '-3', 'R', '6')}
+    DATA_FILES = {'datafile': 'REBASE/embossre.enz'}
+    RUN_IN_NODE_OUTPUT_DIR = True
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/remap',
@@ -45,6 +49,7 @@ class EmbossRemapNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'datafile': ('FILE', {"description": 'Restriction enzyme file embossre.enz, made by EMBOSS rebaseextract'}),
             },
             "optional": {
                 "enzymes": ('STRING', {'default': 'all', 'description': 'Comma separated enzyme list'}),
@@ -93,6 +98,22 @@ class EmbossRemapNode(EmbossBase):
                 if part and part not in choices:
                     return f"{name}: '{part}' is not one of: " + ", ".join(choices)
         return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name, place in cls.DATA_FILES.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            source = Path(str(given))
+            target = folder / place
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target, dirs_exist_ok=True)
+            else:
+                shutil.copy2(source, target)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

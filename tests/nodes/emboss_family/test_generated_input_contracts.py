@@ -108,3 +108,48 @@ def test_split_bracket_inforesidue_acd_exposes_real_contract() -> None:
     })
     assert command[command.index("-code") + 1] == "A"
     assert command[command.index("-outfile") + 1].endswith("outfile.out")
+
+
+@pytest.mark.parametrize(
+    ("node_id", "port", "place"),
+    [
+        ("emboss_remap", "datafile", "REBASE/embossre.enz"),
+        ("emboss_recoder", "datafile", "REBASE/embossre.enz"),
+        ("emboss_restover", "datafile", "REBASE/embossre.enz"),
+        ("emboss_pscan", "prints", "PRINTS/prints.mat"),
+    ],
+)
+def test_enzyme_and_fingerprint_data_is_put_where_the_program_looks(
+    node_id: str, port: str, place: str, tmp_path: Path
+) -> None:
+    """The package brings no REBASE or PRINTS data and these programs take no path for it.
+
+    EMBOSS looks for such a file next to the working directory first
+    (ajax/core/ajfiledata.c, ajDatafileNewInNameS), so the node copies the given
+    file there and runs in the step's own folder.
+    """
+    node = node_class(node_id)
+    given = tmp_path / "given.dat"
+    given.write_text("enzyme data\n", encoding="utf-8")
+    step = tmp_path / "run" / node_id
+    step.mkdir(parents=True)
+
+    assert node.RUN_IN_NODE_OUTPUT_DIR is True
+    assert node.DATA_FILES == {port: place}
+    node.PREPARE_EXECUTION({port: str(given), "output": str(step)}, [step / "out"])
+    assert (step / place).read_text(encoding="utf-8") == "enzyme data\n"
+
+
+def test_patmatmotifs_copies_the_whole_prosite_folder(tmp_path: Path) -> None:
+    """With full documentation on, patmatmotifs reads PROSITE/<accession> beside prosite.lines."""
+    node = node_class("emboss_patmatmotifs")
+    source = tmp_path / "prosite"
+    source.mkdir()
+    (source / "prosite.lines").write_text("lines\n", encoding="utf-8")
+    (source / "PS00001").write_text("doc\n", encoding="utf-8")
+    step = tmp_path / "run" / "emboss_patmatmotifs"
+    step.mkdir(parents=True)
+
+    node.PREPARE_EXECUTION({"prosite": str(source), "output": str(step)}, [step / "out"])
+    assert (step / "PROSITE" / "prosite.lines").exists()
+    assert (step / "PROSITE" / "PS00001").exists()

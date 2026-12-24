@@ -9,6 +9,8 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -30,7 +32,9 @@ class EmbossRestoverNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/restover.html"
     PATH_INPUTS = ('sequence', 'datafile', 'mfile')
-    REQUIRED_PATH_INPUTS = ('sequence',)
+    REQUIRED_PATH_INPUTS = ('sequence', 'datafile')
+    DATA_FILES = {'datafile': 'REBASE/embossre.enz'}
+    RUN_IN_NODE_OUTPUT_DIR = True
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/restover',
@@ -44,7 +48,8 @@ class EmbossRestoverNode(EmbossBase):
         return {
             "required": {
                 "seqcomp": ('STRING', {'description': 'Overlap sequence'}),
-                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file. One sequence per file: restover stops on the second record it finds a site in'}),
+                'datafile': ("FILE", {"description": 'Restriction enzyme file embossre.enz, made by EMBOSS rebaseextract'}),
             },
             "optional": {
                 "min": ('INT', {'min': 1, 'max': 1000, 'default': 1, 'description': 'Minimum cuts per RE'}),
@@ -61,11 +66,26 @@ class EmbossRestoverNode(EmbossBase):
                 "limit": ('BOOLEAN', {'default': True, 'description': 'Limits reports to one isoschizomer'}),
                 "alphabetic": ('BOOLEAN', {'default': False, 'description': 'Sort output alphabetically'}),
                 "fragments": ('BOOLEAN', {'default': False, 'description': 'Show fragment lengths'}),
-                'datafile': ("FILE", {"description": 'Restriction enzyme data file (optional)'}),
                 'mfile': ("FILE", {"description": 'Restriction enzyme methylation data file'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name, place in cls.DATA_FILES.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            source = Path(str(given))
+            target = folder / place
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target, dirs_exist_ok=True)
+            else:
+                shutil.copy2(source, target)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -75,6 +95,8 @@ class EmbossRestoverNode(EmbossBase):
             if value in (None, ""):
                 continue
             text = str(value)
+            if name in ('datafile',):
+                continue
             command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
