@@ -96,7 +96,10 @@ class VEPNode(AnnotationCommandNode):
                         ),
                     },
                 ),
-                "symbol": ("BOOLEAN", {"default": False}),
+                "symbol": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Add gene symbols to tab output; VCF output always has them"},
+                ),
                 "af": ("BOOLEAN", {"default": False}),
                 "max_af": ("BOOLEAN", {"default": False}),
                 "sift": ("STRING", {"default": "", "options": ["", *cls.PREDICTION_FORMATS]}),

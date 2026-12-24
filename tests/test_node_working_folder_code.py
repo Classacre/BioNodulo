@@ -719,6 +719,39 @@ def test_amrfinderplus_version_columns_do_not_import_a_planted_module(registry: 
     assert _markers(tmp_path)
 
 
+ARTIC_REPORT = 'chrom,QueryName,CoverageAmplicon\r\nMN908947.3,"read,1",2\r\n'
+
+
+@pytest.mark.skipif(BASH is None or not SAFEPATH_HONOURED, reason="needs a POSIX shell and Python 3.11 or later")
+def test_artic_minion_converts_its_report_without_importing_a_planted_module(
+    registry: NodeRegistry, tmp_path: Path,
+) -> None:
+    """artic_minion runs in the step's own folder, which artic fills, so its ``python -c`` needs the guard."""
+    node = _node(registry, "artic_minion")
+    model = tmp_path / "model"
+    model.mkdir()
+    inputs = {"read_file": "reads.fastq.gz", "sample_name": "s1", "fetch": "yes", "scheme_name": "nCoV-2019",
+              "scheme_version": "V3", "model_source": "datatable", "model": _posix(model), "output": "/work/step"}
+    command, _shown = render_command_for_run(node, dict(inputs))
+    assert "&& PYTHONSAFEPATH=1 python -u -c " in command
+    work = tmp_path / "work"
+    work.mkdir()
+    _plant_module(work, "csv", tmp_path / "MARKER-csv")
+    artic = f"printf '%s' {shlex.quote(ARTIC_REPORT)} > s1.alignreport.csv && : > s1.fail.vcf\n"
+    bin_folder = _stand_in_bin(tmp_path, {"artic": artic, "bgzip": "exit 0\n", "python": _python_stand_in()})
+
+    ran = _in_a_shell(command, work, bin_folder)
+
+    assert ran.returncode == 0, ran.stderr
+    assert _markers(tmp_path) == []
+    assert (work / "s1.alignreport.tsv").read_text(encoding="utf-8").splitlines() == [
+        "chrom\tQueryName\tCoverageAmplicon", "MN908947.3\tread,1\t2",
+    ]
+    unguarded = command.replace("PYTHONSAFEPATH=1 python -u ", "python ").replace(PYTHON_WITHOUT_WORKING_FOLDER, "")
+    _in_a_shell(unguarded, work, bin_folder)
+    assert _markers(tmp_path)
+
+
 VCF_COMPARISON_INPUTS = {"vcf_a": "truth.vcf.gz", "vcf_b": "calls.vcf.gz", "reference": "ref.fa", "output": "out dir"}
 
 
@@ -743,6 +776,10 @@ def _anndata_inspect_inputs(out: Path) -> dict[str, Any]:
     return {"input": "data.h5ad", "inspect": "general", "output": _posix(out)}
 
 
+def _anndata2ri_inputs(out: Path) -> dict[str, Any]:
+    return {"input_object": "data.rds", "output": _posix(out)}
+
+
 def _celltypist_inputs(out: Path) -> dict[str, Any]:
     return {"adata": "data.h5ad", "model_source": "cached", "cached_model": "Immune_All_High_v1",
             "dotplot_generate": "no", "output": _posix(out)}
@@ -753,6 +790,7 @@ def _modify_loom_inputs(out: Path) -> dict[str, Any]:
 
 
 HEREDOC_CASES = {
+    "anndata2ri": (_anndata2ri_inputs, "anndata2ri_convert.py"),
     "anndata_export": (_anndata_export_inputs, "anndata_export.py"),
     "anndata_import": (_anndata_import_inputs, "anndata_import.py"),
     "anndata_inspect": (_anndata_inspect_inputs, "anndata_inspect.py"),

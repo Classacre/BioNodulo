@@ -171,7 +171,7 @@ class KallistoIndexNode(_KallistoCommandNode):
                         "default": 31,
                         "min": 3,
                         "max": 31,
-                        "description": "Odd k-mer length; Kallisto default is 31",
+                        "description": "Odd k-mer length, at most 31 in this node; Kallisto default is 31",
                     },
                 ),
             },

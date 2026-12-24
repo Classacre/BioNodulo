@@ -524,3 +524,9 @@ def test_rseqc_ids_are_owned_by_focused_modules() -> None:
     assert set(rseqc) == {case[0] for case in CASES}
     assert all(module.startswith("bionodulo.nodes.builtin.rseqc_family.") for module in rseqc.values())
     assert "bionodulo.nodes.builtin.wrapped_rseqc" not in set(rseqc.values())
+
+
+@pytest.mark.parametrize("node_id", ["rseqc_bam2wig", "rseqc_fpkm_count"])
+def test_mapq_says_that_it_only_acts_with_skip_multi_hits(registry: NodeRegistry, node_id: str) -> None:
+    description = registry.get(node_id).INPUT_TYPES()["optional"]["mapq"][1]["description"]
+    assert "only with skip_multi_hits" in description

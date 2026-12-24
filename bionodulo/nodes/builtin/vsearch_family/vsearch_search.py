@@ -46,13 +46,13 @@ class VSearchSearchNode(VSearchNodeBase):
         "alignments",
         "unmatched",
     )
-    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["vsearch"]
     DOCUMENTATION_URL = "https://github.com/torognes/vsearch"
     CITATION_DOIS = ["10.7717/peerj.2584"]
     CITATION_URLS = ["https://doi.org/10.7717/peerj.2584"]
     CITATION_TEXT = "VSEARCH: a versatile open source tool for metagenomics."
     VERSION = "2.8.3.1"
+    CACHE_VERSION = "2.8.3.1-allsettings"
     USERFIELD_OPTIONS = VSEARCH_USERFIELDS
 
     OUTPUT_FILES = {
@@ -115,26 +115,6 @@ class VSearchSearchNode(VSearchNodeBase):
         return selected or ["blast6out"]
 
     @classmethod
-    def _advanced_enabled(cls, inputs: dict[str, Any]) -> bool:
-        advanced = inputs.get("advanced")
-        if advanced is True or str(advanced).lower() in {"advanced", "true", "yes", "1"}:
-            return True
-        selector = inputs.get("adv_opts_selector")
-        if selector is not None:
-            return str(selector) == "advanced"
-        if "advanced" in inputs:
-            return False
-        keys = set(cls.ADVANCED_VALUE_FLAGS) | {
-            "top_hits_only",
-            "rightjust",
-            "leftjust",
-            "output_no_hits",
-            "uc",
-            "userfields_output_select",
-        }
-        return any(inputs.get(key) not in {None, "", False, "no"} for key in keys)
-
-    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         cmd = cls._general_command(inputs)
         cmd.extend(["--db", str(inputs.get("database", inputs.get("dbfile", "")))])
@@ -161,21 +141,20 @@ class VSearchSearchNode(VSearchNodeBase):
             if flag:
                 cmd.extend([flag, f"{out}/{cls.OUTPUT_FILES[name]}"])
 
-        if cls._advanced_enabled(inputs):
-            for key in ("top_hits_only", "rightjust", "leftjust"):
-                if inputs.get(key):
-                    cmd.append(f"--{key}")
-            for key, flag in cls.ADVANCED_VALUE_FLAGS.items():
-                _add_if_value(cmd, flag, inputs.get(key, cls.ADVANCED_DEFAULTS.get(key)))
-            if inputs.get("uc"):
-                cmd.extend(["--uc", f"{out}/{cls.OUTPUT_FILES['uc']}"])
-                if inputs.get("uc_allhits"):
-                    cmd.append("--uc_allhits")
-            if str(inputs.get("userfields_output_select", "no")) == "yes":
-                fields = _as_list(inputs.get("userfields")) or ["evalue", "query", "target"]
-                cmd.extend(["--userfields", "+".join(fields), "--userout", f"{out}/{cls.OUTPUT_FILES['userout']}"])
-            if inputs.get("output_no_hits"):
-                cmd.append("--output_no_hits")
+        for key in ("top_hits_only", "rightjust", "leftjust"):
+            if inputs.get(key):
+                cmd.append(f"--{key}")
+        for key, flag in cls.ADVANCED_VALUE_FLAGS.items():
+            _add_if_value(cmd, flag, inputs.get(key, cls.ADVANCED_DEFAULTS.get(key)))
+        if inputs.get("uc"):
+            cmd.extend(["--uc", f"{out}/{cls.OUTPUT_FILES['uc']}"])
+            if inputs.get("uc_allhits"):
+                cmd.append("--uc_allhits")
+        if str(inputs.get("userfields_output_select", "no")) == "yes":
+            fields = _as_list(inputs.get("userfields")) or ["evalue", "query", "target"]
+            cmd.extend(["--userfields", "+".join(fields), "--userout", f"{out}/{cls.OUTPUT_FILES['userout']}"])
+        if inputs.get("output_no_hits"):
+            cmd.append("--output_no_hits")
         return cmd
 
     @classmethod
@@ -183,9 +162,9 @@ class VSearchSearchNode(VSearchNodeBase):
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
         names = cls._selected_outputs(inputs)
-        if cls._advanced_enabled(inputs) and inputs.get("uc"):
+        if inputs.get("uc"):
             names.append("uc")
-        if cls._advanced_enabled(inputs) and str(inputs.get("userfields_output_select", "no")) == "yes":
+        if str(inputs.get("userfields_output_select", "no")) == "yes":
             names.append("userout")
         return [out / cls.OUTPUT_FILES[name] for name in dict.fromkeys(names)]
 
@@ -314,14 +293,17 @@ class VSearchSearchNode(VSearchNodeBase):
                 "self_param": ("BOOLEAN", {"default": False}),
                 "selfid_param": ("BOOLEAN", {"default": False}),
                 "sizeout": ("BOOLEAN", {"default": False}),
-                "advanced": ("BOOLEAN", {"default": False, "advanced": True}),
+                "advanced": (
+                    "BOOLEAN",
+                    {"default": False, "advanced": True, "description": "No effect: the settings below are always used"},
+                ),
                 "adv_opts_selector": (
                     "STRING",
                     {
                         "default": "basic",
                         "options": ["basic", "advanced"],
                         "advanced": True,
-                        "description": "Galaxy advanced-options selector compatibility alias",
+                        "description": "No effect: the settings below are always used",
                     },
                 ),
                 "top_hits_only": ("BOOLEAN", {"default": False, "advanced": True}),
@@ -355,7 +337,12 @@ class VSearchSearchNode(VSearchNodeBase):
                 "uc_allhits": ("BOOLEAN", {"default": False, "advanced": True}),
                 "userfields_output_select": (
                     "STRING",
-                    {"default": "no", "options": ["no", "yes"], "advanced": True},
+                    {
+                        "default": "no",
+                        "options": ["no", "yes"],
+                        "advanced": True,
+                        "description": "yes writes the userfields columns to a table",
+                    },
                 ),
                 "userfields": (
                     "STRING_LIST",

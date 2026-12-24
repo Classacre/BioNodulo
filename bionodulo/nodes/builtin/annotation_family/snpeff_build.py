@@ -93,7 +93,12 @@ class SnpEffBuildNode(AnnotationCommandNode):
             "required": {
                 "reference": (
                     ("FASTA", "FILE"),
-                    {"description": "Reference genome FASTA (plain or gzipped)"},
+                    {
+                        "description": (
+                            "Reference genome FASTA (plain or gzipped); for genbank used only when "
+                            "the GenBank file carries no sequence"
+                        )
+                    },
                 ),
                 "annotation": (
                     ("GFF", "GTF", "FILE"),

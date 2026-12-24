@@ -155,7 +155,7 @@ class _DASToolContract(DASToolContractNode):
             outputs.append(bins_dir)
             if inputs.get("write_unbinned"):
                 outputs.append(bins_dir / "unbinned.fa")
-        if cls._output_proteins_enabled(inputs):
+        if cls._output_proteins_enabled(inputs) and not inputs.get("proteins"):
             outputs.append(out / "outputs_proteins.faa")
         return outputs
 
@@ -223,7 +223,7 @@ class _DASToolContract(DASToolContractNode):
                         "description": "Maximum iterations after reaching the score threshold",
                     },
                 ),
-                "output_proteins": ("BOOLEAN", {"default": False, "description": "Output predicted proteins"}),
+                "output_proteins": ("BOOLEAN", {"default": False, "description": "Output predicted proteins; nothing is predicted when a protein file is given"}),
                 "write_bin_evals": (
                     "BOOLEAN",
                     {"default": False, "description": "Write evaluation of input bin sets"},

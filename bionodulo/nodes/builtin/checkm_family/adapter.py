@@ -9,12 +9,100 @@ from bionodulo.nodes.builtin._assembly_typing_contracts import (
 )
 
 
+# Copies <folder>/<bin id>/<file> to <port folder>/<bin id><ending> for every bin CheckM has a folder for.
+_COLLECT_SCRIPT = (
+    'to=$1; ending=$2; shift 2; '
+    'for file do bin=${file%/*}; cp "$file" "$to/${bin##*/}$ending" || exit 1; done'
+)
+
+
+def _collected_ending(filename: str) -> str:
+    """The end of a collected file name: hits keep CheckM's name behind the bin id, genes only the extension."""
+    return filename.removeprefix("genes") if filename.startswith("genes.") else f".{filename}"
+
+
+def _files_of_bins(values: list[str], *filenames: str) -> list[str]:
+    """Replace a folder by the files of its bins, collected (<bin id><ending>) or as CheckM writes them."""
+    files: list[str] = []
+    for value in values:
+        folder = Path(value)
+        if not folder.is_dir():
+            files.append(value)
+            continue
+        for filename in filenames:
+            found = sorted(folder.glob(f"?*{_collected_ending(filename)}")) or sorted(folder.glob(f"*/{filename}"))
+            if found:
+                files.extend(path.as_posix() for path in found)
+                break
+    return files
+
+
+def _bin_id_of_file(file: str, *filenames: str) -> str:
+    """The bin a per-bin file belongs to: its folder for CheckM's own file name, else the name before the ending."""
+    path = Path(file)
+    if path.name in filenames and path.parent.name:
+        return path.parent.name
+    for filename in filenames:
+        for ending in (_collected_ending(filename), Path(filename).suffix):
+            if path.name.endswith(ending) and path.name != ending:
+                return path.name[: -len(ending)]
+    return path.name
+
+
+def _repeated_name_problem(files: list[str], names: list[str], remedy: str) -> str | None:
+    seen: dict[str, str] = {}
+    for file, name in zip(files, names, strict=True):
+        if seen.setdefault(name, file) != file:
+            return f"{seen[name]} and {file} would both be named {name}. {remedy}"
+    return None
+
+
+def _bins_without_a_file(bin_stats: Any, names: list[str]) -> list[str]:
+    """Bins listed in a CheckM bin statistics table that none of the files belongs to."""
+    try:
+        lines = Path(str(bin_stats)).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [name for name in (line.split("\t", 1)[0] for line in lines if line.strip()) if name not in names]
+
+
 class CheckMContractNode(ToolsIUCCommandContract):
     GIT_COMMIT = TOOLS_IUC_GIT_COMMIT
     SOURCE_URL = f"https://github.com/galaxyproject/tools-iuc/tree/{TOOLS_IUC_GIT_COMMIT}/tools/checkm"
     GALAXY_WRAPPER_SOURCE_URL = SOURCE_URL
     GALAXY_WRAPPER_VERSION = "1.2.5+galaxy0"
     PACKAGE_CONSTRAINT = "checkm-genome==1.2.5"
+
+    PER_BIN_FILES = {
+        "hmmer_tree": "hmmer.tree.txt",
+        "hmmer_tree_ali": "hmmer.tree.ali.txt",
+        "genes_fna": "genes.fna",
+        "genes_faa": "genes.faa",
+        "genes_gff": "genes.gff",
+        "hmmer_analyze": "hmmer.analyze.txt",
+        "hmmer_analyze_ali": "hmmer.analyze.ali.txt",
+    }
+
+    @classmethod
+    def _collect_per_bin_files(cls, cmd: list[str], out: str, output_name: str) -> None:
+        filename = cls.PER_BIN_FILES[output_name]
+        folder = f"{out}/{output_name}"
+        cmd.extend(["&&", "mkdir", "-p", folder])
+        cmd.extend(["&&", "find", f"{out}/output/bins", "-mindepth", "2", "-maxdepth", "2", "-name", filename])
+        cmd.extend(["-exec", "sh", "-c", _COLLECT_SCRIPT, "sh", folder, _collected_ending(filename), "{}", "+"])
+
+    @staticmethod
+    def _repeated_bin_problem(input_files: list[str], identifiers: list[str]) -> str | None:
+        return _repeated_name_problem(
+            input_files, identifiers, "Give each bin its own name in element_identifiers."
+        )
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        mapper = getattr(self.__class__, "MAP_PLANNED_OUTPUTS", None)
+        if mapper is None or not isinstance(result, tuple):
+            return result
+        return {"outputs": {name: str(path) for name, path in mapper([Path(path) for path in result]).items()}}
 
 
 class _CheckMLineageWFContract(CheckMContractNode):
@@ -84,6 +172,7 @@ class _CheckMLineageWFContract(CheckMContractNode):
         "CheckM assesses genome completeness and contamination using lineage-specific marker sets."
     )
     VERSION = "1.2.5+galaxy0"
+    CACHE_VERSION = "1.2.5-bins"
     SHELL = True
 
     INPUT_MODES = ["individual", "collection"]
@@ -128,33 +217,24 @@ class _CheckMLineageWFContract(CheckMContractNode):
     OPTIONAL_OUTPUT_PATHS = {
         "phylo_hmm_info": ("phylo_hmm_info", ("output", "storage", "phylo_hmm_info.pkl.gz")),
         "bin_stats_tree": ("bin_stats_tree", ("output", "storage", "bin_stats.tree.tsv")),
-        "hmmer_tree": ("hmmer_tree", ("output", "bins", "hmmer_tree")),
+        "hmmer_tree": ("hmmer_tree", ("hmmer_tree",)),
         "concatenated_fasta": ("concatenated_fasta", ("output", "storage", "tree", "concatenated.fasta")),
         "concatenated_tre": ("concatenated_tre", ("output", "storage", "tree", "concatenated.tre")),
-        "hmmer_tree_ali": ("hmmer_tree_ali", ("output", "bins", "hmmer_tree_ali")),
+        "hmmer_tree_ali": ("hmmer_tree_ali", ("hmmer_tree_ali",)),
         "concatenate_pplacer_json": (
             "concatenated_pplacer_json",
             ("output", "storage", "tree", "concatenated.pplacer.json"),
         ),
-        "genes_fna": ("genes_fna", ("output", "bins", "genes_fna")),
-        "genes_faa": ("genes_faa", ("output", "bins", "genes_faa")),
-        "genes_gff": ("genes_gff", ("output", "bins", "genes_gff")),
+        "genes_fna": ("genes_fna", ("genes_fna",)),
+        "genes_faa": ("genes_faa", ("genes_faa",)),
+        "genes_gff": ("genes_gff", ("genes_gff",)),
         "marker_file": ("marker_file", ("output", "lineage.ms")),
-        "hmmer_analyze": ("hmmer_analyze", ("output", "bins", "hmmer_analyze")),
+        "hmmer_analyze": ("hmmer_analyze", ("hmmer_analyze",)),
         "bin_stats_analyze": ("bin_stats_analyze", ("output", "storage", "bin_stats.analyze.tsv")),
         "checkm_hmm_info": ("checkm_hmm_info", ("output", "storage", "checkm_hmm_info.pkl.gz")),
-        "hmmer_analyze_ali": ("hmmer_analyze_ali", ("output", "bins", "hmmer_analyze_ali")),
+        "hmmer_analyze_ali": ("hmmer_analyze_ali", ("hmmer_analyze_ali",)),
         "bin_stats_ext": ("bin_stats_ext", ("output", "storage", "bin_stats_ext.tsv")),
         "marker_gene_stats": ("marker_gene_stats", ("output", "storage", "marker_gene_stats.tsv")),
-    }
-    DIRECTORY_OUTPUTS = {
-        "hmmer_tree",
-        "hmmer_tree_ali",
-        "genes_fna",
-        "genes_faa",
-        "genes_gff",
-        "hmmer_analyze",
-        "hmmer_analyze_ali",
     }
 
     @classmethod
@@ -180,11 +260,10 @@ class _CheckMLineageWFContract(CheckMContractNode):
         else:
             identifiers = [str(raw)]
 
-        input_mode = str(inputs.get("input_mode", inputs.get("select", "individual")) or "individual")
         resolved: list[str] = []
         for index, input_file in enumerate(input_files):
             identifier = identifiers[index] if index < len(identifiers) else ""
-            if input_mode == "collection" and identifier:
+            if identifier:
                 resolved.append(_safe_identifier(identifier))
             else:
                 resolved.append(_safe_name(input_file))
@@ -192,8 +271,6 @@ class _CheckMLineageWFContract(CheckMContractNode):
 
     @classmethod
     def _link_name(cls, input_mode: str, identifier: str) -> str:
-        if input_mode == "collection":
-            return f"{identifier}.fasta"
         return f"{identifier}.fasta"
 
     @classmethod
@@ -250,6 +327,10 @@ class _CheckMLineageWFContract(CheckMContractNode):
                 threads,
             ]
         )
+        selected = cls._extra_outputs(inputs)
+        for option in cls.PLAN_OUTPUT_ORDER:
+            if option in cls.PER_BIN_FILES and option in selected and cls._include_optional_output(option, inputs):
+                cls._collect_per_bin_files(cmd, out, option)
         return cmd
 
     @classmethod
@@ -271,12 +352,9 @@ class _CheckMLineageWFContract(CheckMContractNode):
         for option in cls.PLAN_OUTPUT_ORDER:
             if option not in selected or not cls._include_optional_output(option, inputs):
                 continue
-            output_name, parts = cls.OPTIONAL_OUTPUT_PATHS[option]
+            _output_name, parts = cls.OPTIONAL_OUTPUT_PATHS[option]
             path = out.joinpath(*parts)
-            if output_name in cls.DIRECTORY_OUTPUTS:
-                path.mkdir(parents=True, exist_ok=True)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             outputs.append(path)
         return outputs
 
@@ -299,7 +377,7 @@ class _CheckMLineageWFContract(CheckMContractNode):
                     {
                         "default": "individual",
                         "options": cls.INPUT_MODES,
-                        "description": "Galaxy bin input structure used for naming symlinks",
+                        "description": "No effect: a bin has the name given in element_identifiers, else its file name",
                     },
                 ),
                 "element_identifiers": (
@@ -307,7 +385,7 @@ class _CheckMLineageWFContract(CheckMContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional Galaxy collection element identifiers for bins",
+                        "description": "Names for the bins, in the order of the files (empty: the file names)",
                     },
                 ),
                 "reduced_tree": (
@@ -392,6 +470,10 @@ class _CheckMLineageWFContract(CheckMContractNode):
         input_mode = str(inputs.get("input_mode", inputs.get("select", "individual")) or "individual")
         if input_mode not in cls.INPUT_MODES:
             return f"input_mode must be one of: {', '.join(cls.INPUT_MODES)}"
+        input_files = cls._input_files(inputs)
+        repeated = cls._repeated_bin_problem(input_files, cls._element_identifiers(inputs, input_files))
+        if repeated is not None:
+            return repeated
         for name in ("unique", "multi"):
             try:
                 value = int(inputs.get(name, 10))
@@ -467,6 +549,7 @@ class _CheckMTreeContract(CheckMContractNode):
         "CheckM assesses genome completeness and contamination using lineage-specific marker sets."
     )
     VERSION = "1.2.5+galaxy0"
+    CACHE_VERSION = "1.2.5-bins"
     SHELL = True
 
     INPUT_MODES = _CheckMLineageWFContract.INPUT_MODES
@@ -487,7 +570,7 @@ class _CheckMTreeContract(CheckMContractNode):
     DEFAULT_OUTPUT_PATHS = [
         ("phylo_hmm_info", ("output", "storage", "phylo_hmm_info.pkl.gz")),
         ("bin_stats_tree", ("output", "storage", "bin_stats.tree.tsv")),
-        ("hmmer_tree", ("output", "bins", "hmmer_tree")),
+        ("hmmer_tree", ("hmmer_tree",)),
         ("concatenated_fasta", ("output", "storage", "tree", "concatenated.fasta")),
         ("concatenated_tre", ("output", "storage", "tree", "concatenated.tre")),
     ]
@@ -495,7 +578,6 @@ class _CheckMTreeContract(CheckMContractNode):
         key: _CheckMLineageWFContract.OPTIONAL_OUTPUT_PATHS[key]
         for key in PLAN_OUTPUT_ORDER
     }
-    DIRECTORY_OUTPUTS = _CheckMLineageWFContract.DIRECTORY_OUTPUTS
 
     @classmethod
     def _input_files(cls, inputs: dict[str, Any]) -> list[str]:
@@ -540,6 +622,11 @@ class _CheckMTreeContract(CheckMContractNode):
             cls._add_bool(cmd, inputs, name, flag)
         threads = str(inputs.get("threads", 1))
         cmd.extend(["--extension", "fasta", "--threads", threads, "--pplacer_threads", threads])
+        cls._collect_per_bin_files(cmd, out, "hmmer_tree")
+        selected = cls._extra_outputs(inputs)
+        for option in cls.PLAN_OUTPUT_ORDER:
+            if option in cls.PER_BIN_FILES and option in selected and cls._include_optional_output(option, inputs):
+                cls._collect_per_bin_files(cmd, out, option)
         return cmd
 
     @classmethod
@@ -551,23 +638,17 @@ class _CheckMTreeContract(CheckMContractNode):
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
         outputs: list[Path] = []
-        for output_name, parts in cls.DEFAULT_OUTPUT_PATHS:
+        for _output_name, parts in cls.DEFAULT_OUTPUT_PATHS:
             path = out.joinpath(*parts)
-            if output_name in cls.DIRECTORY_OUTPUTS:
-                path.mkdir(parents=True, exist_ok=True)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             outputs.append(path)
         selected = cls._extra_outputs(inputs)
         for option in cls.PLAN_OUTPUT_ORDER:
             if option not in selected or not cls._include_optional_output(option, inputs):
                 continue
-            output_name, parts = cls.OPTIONAL_OUTPUT_PATHS[option]
+            _output_name, parts = cls.OPTIONAL_OUTPUT_PATHS[option]
             path = out.joinpath(*parts)
-            if output_name in cls.DIRECTORY_OUTPUTS:
-                path.mkdir(parents=True, exist_ok=True)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             outputs.append(path)
         return outputs
 
@@ -590,7 +671,7 @@ class _CheckMTreeContract(CheckMContractNode):
                     {
                         "default": "individual",
                         "options": cls.INPUT_MODES,
-                        "description": "Galaxy bin input structure used for naming symlinks",
+                        "description": "No effect: a bin has the name given in element_identifiers, else its file name",
                     },
                 ),
                 "element_identifiers": (
@@ -598,7 +679,7 @@ class _CheckMTreeContract(CheckMContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional Galaxy collection element identifiers for bins",
+                        "description": "Names for the bins, in the order of the files (empty: the file names)",
                     },
                 ),
                 "reduced_tree": (
@@ -632,6 +713,10 @@ class _CheckMTreeContract(CheckMContractNode):
         input_mode = str(inputs.get("input_mode", inputs.get("select", "individual")) or "individual")
         if input_mode not in cls.INPUT_MODES:
             return f"input_mode must be one of: {', '.join(cls.INPUT_MODES)}"
+        input_files = cls._input_files(inputs)
+        repeated = cls._repeated_bin_problem(input_files, cls._element_identifiers(inputs, input_files))
+        if repeated is not None:
+            return repeated
         try:
             threads = int(inputs.get("threads", 1))
         except (TypeError, ValueError):
@@ -682,11 +767,17 @@ class _CheckMTreeQAContract(CheckMContractNode):
 
     @classmethod
     def _hmmer_tree(cls, inputs: dict[str, Any]) -> list[str]:
-        return cls._as_csv_list(inputs, "hmmer_tree")
+        return _files_of_bins(cls._as_csv_list(inputs, "hmmer_tree"), "hmmer.tree.txt")
 
     @classmethod
     def _element_identifiers(cls, inputs: dict[str, Any], files: list[str]) -> list[str]:
-        return _CheckMQAContract._element_identifiers(inputs, files)
+        return _CheckMQAContract._element_identifiers(inputs, files, "hmmer.tree.txt")
+
+    @classmethod
+    def _report_name(cls, inputs: dict[str, Any]) -> str:
+        out_format = str(inputs.get("out_format", "1"))
+        ending = {"3": "nwk", "4": "nwk", "5": "aln.fasta"}.get(out_format, "tsv")
+        return f"output_f{out_format}.{ending}"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -731,7 +822,7 @@ class _CheckMTreeQAContract(CheckMContractNode):
                 out_format,
                 "--tab_table",
                 "--file",
-                f"{out}/output_file",
+                f"{out}/{cls._report_name(inputs)}",
             ]
         )
         return cmd
@@ -740,12 +831,11 @@ class _CheckMTreeQAContract(CheckMContractNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        out_format = str(inputs.get("out_format", "1"))
-        if out_format in {"3", "4"}:
-            return [out / f"output_f{out_format}.nwk"]
-        if out_format == "5":
-            return [out / "output_f5.aln.fasta"]
-        return [out / f"output_f{out_format}.tsv"]
+        return [out / cls._report_name(inputs)]
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        return {path.name.split(".", 1)[0]: path for path in planned_paths}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -755,13 +845,13 @@ class _CheckMTreeQAContract(CheckMContractNode):
                 "bin_stats_tree": ("TSV", {"description": "Phylogenetic bin stats from CheckM tree"}),
                 "hmmer_tree": (
                     "TXT",
-                    {"multiple": True, "description": "Phylogenetic HMM hits collection from CheckM tree"},
+                    {"multiple": True, "description": "Phylogenetic HMM hits: the hmmer_tree folder of CheckM tree, or one hmmer.tree.txt per bin"},
                 ),
             },
             "optional": {
                 "element_identifiers": (
                     "STRING_LIST",
-                    {"default": [], "multiple": True, "description": "Optional identifiers for hmmer_tree entries"},
+                    {"default": [], "multiple": True, "description": "Bin names for hits given as single files (empty: from the folder or file name)"},
                 ),
                 "out_format": (
                     "STRING",
@@ -788,8 +878,9 @@ class _CheckMTreeQAContract(CheckMContractNode):
         for required in ("phylo_hmm_info", "bin_stats_tree"):
             if not str(inputs.get(required, "")).strip():
                 return f"{required} is required"
-        if not cls._hmmer_tree(inputs):
-            return "at least one hmmer_tree value is required"
+        problem = _CheckMQAContract._per_bin_problem(inputs, "hmmer_tree", "hmmer.tree.txt", "element_identifiers", "bin_stats_tree")
+        if problem is not None:
+            return problem
         out_format = str(inputs.get("out_format", "1"))
         if out_format not in cls.OUT_FORMATS:
             return f"out_format must be one of: {', '.join(cls.OUT_FORMATS)}"
@@ -828,6 +919,7 @@ class _CheckMLineageSetContract(CheckMContractNode):
         "CheckM assesses genome completeness and contamination using lineage-specific marker sets."
     )
     VERSION = "1.2.5+galaxy0"
+    CACHE_VERSION = "1.2.5-bins"
     SHELL = True
 
     @classmethod
@@ -910,7 +1002,7 @@ class _CheckMLineageSetContract(CheckMContractNode):
                 "bin_stats_tree": ("TSV", {"description": "Phylogenetic bin stats from CheckM tree"}),
                 "hmmer_tree": (
                     "TXT",
-                    {"multiple": True, "description": "Phylogenetic HMM hits collection from CheckM tree"},
+                    {"multiple": True, "description": "Phylogenetic HMM hits: the hmmer_tree folder of CheckM tree, or one hmmer.tree.txt per bin"},
                 ),
                 "concatenated_tre": (
                     "PHYLOGENY_TREE",
@@ -920,7 +1012,7 @@ class _CheckMLineageSetContract(CheckMContractNode):
             "optional": {
                 "element_identifiers": (
                     "STRING_LIST",
-                    {"default": [], "multiple": True, "description": "Optional identifiers for hmmer_tree entries"},
+                    {"default": [], "multiple": True, "description": "Bin names for hits given as single files (empty: from the folder or file name)"},
                 ),
                 "unique": (
                     "INT",
@@ -952,8 +1044,9 @@ class _CheckMLineageSetContract(CheckMContractNode):
         for required in ("phylo_hmm_info", "bin_stats_tree"):
             if not str(inputs.get(required, "")).strip():
                 return f"{required} is required"
-        if not cls._hmmer_tree(inputs):
-            return "at least one hmmer_tree value is required"
+        problem = _CheckMQAContract._per_bin_problem(inputs, "hmmer_tree", "hmmer.tree.txt", "element_identifiers", "bin_stats_tree")
+        if problem is not None:
+            return problem
         if not str(inputs.get("concatenated_tre", "")).strip():
             return "concatenated_tre is required"
         for name in ("unique", "multi"):
@@ -995,7 +1088,7 @@ class _CheckMTaxonSetContract(CheckMContractNode):
     VERSION = "1.2.5+galaxy0"
     SHELL = True
 
-    RANKS = ["life", "domain", "phylum", "order", "family", "genus", "species"]
+    RANKS = ["life", "domain", "phylum", "class", "order", "family", "genus", "species"]
     DOMAIN_TAXA = ["Archaea", "Bacteria"]
 
     @classmethod
@@ -1092,6 +1185,7 @@ class _CheckMTaxonomyWFContract(CheckMContractNode):
         "CheckM assesses genome completeness and contamination using lineage-specific marker sets."
     )
     VERSION = "1.2.5+galaxy0"
+    CACHE_VERSION = "1.2.5-bins"
     SHELL = True
 
     INPUT_MODES = _CheckMLineageWFContract.INPUT_MODES
@@ -1107,15 +1201,14 @@ class _CheckMTaxonomyWFContract(CheckMContractNode):
         "marker_gene_stats",
     ]
     OPTIONAL_OUTPUT_PATHS = {
-        "marker_file": ("marker_file", ("output", "taxon.ms")),
-        "hmmer_analyze": ("hmmer_analyze", ("output", "bins", "hmmer_analyze")),
+        "marker_file": ("marker_file", ("output", "{taxon}.ms")),
+        "hmmer_analyze": ("hmmer_analyze", ("hmmer_analyze",)),
         "bin_stats_analyze": ("bin_stats_analyze", ("output", "storage", "bin_stats.analyze.tsv")),
         "checkm_hmm_info": ("checkm_hmm_info", ("output", "storage", "checkm_hmm_info.pkl.gz")),
-        "hmmer_analyze_ali": ("hmmer_analyze_ali", ("output", "bins", "hmmer_analyze_ali")),
+        "hmmer_analyze_ali": ("hmmer_analyze_ali", ("hmmer_analyze_ali",)),
         "bin_stats_ext": ("bin_stats_ext", ("output", "storage", "bin_stats_ext.tsv")),
         "marker_gene_stats": ("marker_gene_stats", ("output", "storage", "marker_gene_stats.tsv")),
     }
-    DIRECTORY_OUTPUTS = {"hmmer_analyze", "hmmer_analyze_ali"}
 
     @classmethod
     def _input_files(cls, inputs: dict[str, Any]) -> list[str]:
@@ -1185,6 +1278,11 @@ class _CheckMTaxonomyWFContract(CheckMContractNode):
                 str(inputs.get("threads", 1)),
             ]
         )
+        selected = cls._extra_outputs(inputs)
+        if "hmmer_analyze" in selected:
+            cls._collect_per_bin_files(cmd, out, "hmmer_analyze")
+        if "hmmer_analyze_ali" in selected and inputs.get("ali"):
+            cls._collect_per_bin_files(cmd, out, "hmmer_analyze_ali")
         return cmd
 
     @classmethod
@@ -1198,12 +1296,9 @@ class _CheckMTaxonomyWFContract(CheckMContractNode):
                 continue
             if option == "hmmer_analyze_ali" and not inputs.get("ali"):
                 continue
-            output_name, parts = cls.OPTIONAL_OUTPUT_PATHS[option]
-            path = out.joinpath(*parts)
-            if output_name in cls.DIRECTORY_OUTPUTS:
-                path.mkdir(parents=True, exist_ok=True)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
+            _output_name, parts = cls.OPTIONAL_OUTPUT_PATHS[option]
+            path = out.joinpath(*(part.replace("{taxon}", str(inputs.get("taxon", ""))) for part in parts))
+            path.parent.mkdir(parents=True, exist_ok=True)
             outputs.append(path)
         return outputs
 
@@ -1241,7 +1336,7 @@ class _CheckMTaxonomyWFContract(CheckMContractNode):
                     {
                         "default": "individual",
                         "options": cls.INPUT_MODES,
-                        "description": "Galaxy bin input structure used for naming symlinks",
+                        "description": "No effect: a bin has the name given in element_identifiers, else its file name",
                     },
                 ),
                 "element_identifiers": (
@@ -1249,7 +1344,7 @@ class _CheckMTaxonomyWFContract(CheckMContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional Galaxy collection element identifiers for bins",
+                        "description": "Names for the bins, in the order of the files (empty: the file names)",
                     },
                 ),
                 "ali": ("BOOLEAN", {"default": False, "description": "Generate HMMER alignment files"}),
@@ -1316,6 +1411,10 @@ class _CheckMTaxonomyWFContract(CheckMContractNode):
         input_mode = str(inputs.get("input_mode", inputs.get("select", "individual")) or "individual")
         if input_mode not in cls.INPUT_MODES:
             return f"input_mode must be one of: {', '.join(cls.INPUT_MODES)}"
+        input_files = cls._input_files(inputs)
+        repeated = cls._repeated_bin_problem(input_files, cls._element_identifiers(inputs, input_files))
+        if repeated is not None:
+            return repeated
         for name, default in {"aai_strain": 0.9, "e_value": 1e-10, "length": 0.7}.items():
             try:
                 value = float(inputs.get(name, default))
@@ -1435,13 +1534,14 @@ class _CheckMPlotContract(CheckMContractNode):
         "CheckM assesses genome completeness and contamination using lineage-specific marker sets."
     )
     VERSION = "1.2.5+galaxy0"
+    CACHE_VERSION = "1.2.5-bins"
     SHELL = True
 
     INPUT_MODES = _CheckMLineageWFContract.INPUT_MODES
     PLOT_COMMANDS = ["gc_plot", "coding_plot", "tetra_plot", "dist_plot", "nx_plot", "len_hist", "marker_plot"]
     IMAGE_TYPES = ["eps", "pdf", "png", "svg"]
     DIST_VALUE_MODES = {"gc_plot", "coding_plot", "tetra_plot", "dist_plot"}
-    GFF_MODES = {"coding_plot", "tetra_plot", "dist_plot"}
+    GFF_MODES = {"coding_plot", "dist_plot"}
     TETRA_PROFILE_MODES = {"tetra_plot", "dist_plot"}
     OUTPUT_DIRECTORIES = {
         "gc_plot": "gc_plot",
@@ -1470,8 +1570,22 @@ class _CheckMPlotContract(CheckMContractNode):
         return _CheckMQAContract._as_csv_list(inputs, name)
 
     @classmethod
-    def _element_ids_for_files(cls, inputs: dict[str, Any], files: list[str], key: str) -> list[str]:
-        return _CheckMQAContract._element_identifiers(inputs, files, key)
+    def _element_ids_for_files(cls, inputs: dict[str, Any], files: list[str], key: str, *filenames: str) -> list[str]:
+        """Bin names for gene files; a name without the FASTA extension stands for the bin with it."""
+        input_files = cls._input_files(inputs)
+        bins = cls._element_identifiers(inputs, input_files)
+        by_stem: dict[str, list[str]] = {}
+        for name in bins:
+            by_stem.setdefault(re.sub(r"\.(fasta|fa|fna|fas)$", "", name), []).append(name)
+        names = _CheckMQAContract._element_identifiers(inputs, files, *filenames, key=key)
+        return [
+            by_stem[name][0] if name not in bins and len(by_stem.get(name, [])) == 1 else name
+            for name in names
+        ]
+
+    @classmethod
+    def _plot_command(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs.get("plot_command", inputs.get("command", "gc_plot")) or "gc_plot")
 
     @classmethod
     def _stage_bins(cls, cmd: list[str], inputs: dict[str, Any], bins_dir: str, output_dir: str) -> None:
@@ -1484,8 +1598,8 @@ class _CheckMPlotContract(CheckMContractNode):
 
     @classmethod
     def _stage_gff_inputs(cls, cmd: list[str], inputs: dict[str, Any], inputs_dir: str) -> None:
-        gff_files = cls._as_csv_list(inputs, "gff")
-        identifiers = cls._element_ids_for_files(inputs, gff_files, "gff_element_identifiers")
+        gff_files = _files_of_bins(cls._as_csv_list(inputs, "gff"), "genes.gff")
+        identifiers = cls._element_ids_for_files(inputs, gff_files, "gff_element_identifiers", "genes.gff")
         for input_file, identifier in zip(gff_files, identifiers, strict=True):
             bin_dir = f"{inputs_dir}/bins/{identifier}"
             cmd.extend(["&&", "mkdir", "-p", bin_dir, "&&", "ln", "-sf", input_file, f"{bin_dir}/genes.gff"])
@@ -1508,8 +1622,8 @@ class _CheckMPlotContract(CheckMContractNode):
                 f"{inputs_dir}/storage/bin_stats_ext.tsv",
             ]
         )
-        genes_files = cls._as_csv_list(inputs, "genes_fna")
-        identifiers = cls._element_ids_for_files(inputs, genes_files, "genes_element_identifiers")
+        genes_files = _files_of_bins(cls._as_csv_list(inputs, "genes_fna"), "genes.fna", "genes.faa")
+        identifiers = cls._element_ids_for_files(inputs, genes_files, "genes_element_identifiers", "genes.fna", "genes.faa")
         for input_file, identifier in zip(genes_files, identifiers, strict=True):
             bin_dir = f"{inputs_dir}/bins/{identifier}"
             cmd.extend(["&&", "mkdir", "-p", bin_dir, "&&", "cp", input_file, f"{bin_dir}/genes.faa"])
@@ -1537,9 +1651,9 @@ class _CheckMPlotContract(CheckMContractNode):
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
         bins_dir = f"{out}/bins"
-        checkm_out = f"{out}/output"
         inputs_dir = f"{out}/inputs"
-        plot_command = str(inputs.get("plot_command", inputs.get("command", "gc_plot")) or "gc_plot")
+        plot_command = cls._plot_command(inputs)
+        checkm_out = f"{out}/{plot_command}"
         cmd: list[str] = []
         cls._stage_bins(cmd, inputs, bins_dir, checkm_out)
 
@@ -1554,8 +1668,9 @@ class _CheckMPlotContract(CheckMContractNode):
         cmd.extend([bins_dir, checkm_out])
         if plot_command in {"tetra_plot", "dist_plot"}:
             cmd.append(str(inputs.get("tetra_profile", "")))
-        if plot_command in cls.DIST_VALUE_MODES and str(inputs.get("dist_value", "")) != "":
-            cmd.append(str(inputs.get("dist_value")))
+        if plot_command in cls.DIST_VALUE_MODES:
+            dist_value = inputs.get("dist_value")
+            cmd.append("95" if dist_value is None or str(dist_value) == "" else str(dist_value))
         cls._add_plot_options(cmd, inputs)
 
         if plot_command == "coding_plot":
@@ -1579,12 +1694,16 @@ class _CheckMPlotContract(CheckMContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        plot_command = str(inputs.get("plot_command", inputs.get("command", "gc_plot")) or "gc_plot")
+        plot_command = cls._plot_command(inputs)
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
         directory = out / cls.OUTPUT_DIRECTORIES.get(plot_command, plot_command)
         directory.mkdir(parents=True, exist_ok=True)
         return [directory]
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        return {path.name: path for path in planned_paths}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1613,7 +1732,7 @@ class _CheckMPlotContract(CheckMContractNode):
                     {
                         "default": "individual",
                         "options": cls.INPUT_MODES,
-                        "description": "Galaxy bin input structure used for naming symlinks",
+                        "description": "No effect: a bin has the name given in element_identifiers, else its file name",
                     },
                 ),
                 "element_identifiers": (
@@ -1621,7 +1740,7 @@ class _CheckMPlotContract(CheckMContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional Galaxy collection element identifiers for bins",
+                        "description": "Names for the bins, in the order of the files (empty: the file names)",
                     },
                 ),
                 "gff": (
@@ -1629,12 +1748,12 @@ class _CheckMPlotContract(CheckMContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Gene feature files for coding, tetra, and distribution plots",
+                        "description": "Gene files for the coding and distribution plots: the genes_gff folder of CheckM, or one genes.gff per bin",
                     },
                 ),
                 "gff_element_identifiers": (
                     "STRING_LIST",
-                    {"default": [], "multiple": True, "description": "Optional identifiers for gff entries"},
+                    {"default": [], "multiple": True, "description": "Bin names for the gff files (empty: from the folder or file name)"},
                 ),
                 "tetra_profile": ("TSV", {"default": "", "description": "Tetranucleotide profile from CheckM tetra"}),
                 "genes_fna": (
@@ -1647,11 +1766,11 @@ class _CheckMPlotContract(CheckMContractNode):
                 ),
                 "genes_element_identifiers": (
                     "STRING_LIST",
-                    {"default": [], "multiple": True, "description": "Optional identifiers for genes_fna entries"},
+                    {"default": [], "multiple": True, "description": "Bin names for the genes_fna files (empty: from the folder or file name)"},
                 ),
                 "marker_gene_stats": ("TSV", {"default": "", "description": "Marker gene stats for marker plots"}),
                 "bin_stats_ext": ("TSV", {"default": "", "description": "Extended bin stats for marker plots"}),
-                "dist_value": ("INT", {"default": "", "min": 0, "max": 100, "description": "Reference distribution to plot"}),
+                "dist_value": ("INT", {"default": 95, "min": 0, "max": 100, "description": "Reference distribution to plot, in percent"}),
                 "image_type": ("STRING", {"default": "png", "options": cls.IMAGE_TYPES, "description": "Image type"}),
                 "dpi": ("INT", {"default": 600, "min": 0, "description": "DPI of output image"}),
                 "font_size": ("INT", {"default": 8, "min": 0, "description": "Font size"}),
@@ -1689,12 +1808,16 @@ class _CheckMPlotContract(CheckMContractNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not cls._input_files(inputs):
             return "at least one bins value is required"
-        plot_command = str(inputs.get("plot_command", inputs.get("command", "gc_plot")) or "gc_plot")
+        plot_command = cls._plot_command(inputs)
         if plot_command not in cls.PLOT_COMMANDS:
             return f"plot_command must be one of: {', '.join(cls.PLOT_COMMANDS)}"
         input_mode = str(inputs.get("input_mode", inputs.get("select", "individual")) or "individual")
         if input_mode not in cls.INPUT_MODES:
             return f"input_mode must be one of: {', '.join(cls.INPUT_MODES)}"
+        input_files = cls._input_files(inputs)
+        repeated = cls._repeated_bin_problem(input_files, cls._element_identifiers(inputs, input_files))
+        if repeated is not None:
+            return repeated
         if plot_command in cls.GFF_MODES and not cls._as_csv_list(inputs, "gff"):
             return f"at least one gff value is required for {plot_command}"
         if plot_command in cls.TETRA_PROFILE_MODES and not str(inputs.get("tetra_profile", "")).strip():
@@ -1709,7 +1832,7 @@ class _CheckMPlotContract(CheckMContractNode):
         if image_type not in cls.IMAGE_TYPES:
             return f"image_type must be one of: {', '.join(cls.IMAGE_TYPES)}"
         for name, default in {
-            "dist_value": "",
+            "dist_value": 95,
             "dpi": 600,
             "font_size": 8,
             "gc_window_size": 5000,
@@ -1751,8 +1874,8 @@ class _CheckMAnalyzeContract(CheckMContractNode):
         "MAG quality",
         "completeness contamination",
     ]
-    RETURN_TYPES = ("DIRECTORY", "TSV", "FILE", "DIRECTORY")
-    RETURN_NAMES = ("hmmer_analyze", "bin_stats_analyze", "checkm_hmm_info", "hmmer_analyze_ali")
+    RETURN_TYPES = ("DIRECTORY", "TSV", "FILE", "DIRECTORY", "DIRECTORY")
+    RETURN_NAMES = ("hmmer_analyze", "bin_stats_analyze", "checkm_hmm_info", "hmmer_analyze_ali", "aai_qa")
     REQUIRED_EXECUTABLES = ["checkm"]
     DOCUMENTATION_URL = "https://github.com/Ecogenomics/CheckM"
     CITATION_DOIS = ["10.1101/gr.186072.114"]
@@ -1761,6 +1884,7 @@ class _CheckMAnalyzeContract(CheckMContractNode):
         "CheckM assesses genome completeness and contamination using lineage-specific marker sets."
     )
     VERSION = "1.2.5+galaxy0"
+    CACHE_VERSION = "1.2.5-bins"
     SHELL = True
 
     INPUT_MODES = _CheckMLineageWFContract.INPUT_MODES
@@ -1815,25 +1939,30 @@ class _CheckMAnalyzeContract(CheckMContractNode):
         for name, flag in [("ali", "--ali"), ("nt", "--nt"), ("genes", "--genes")]:
             cls._add_bool(cmd, inputs, name, flag)
         cmd.extend(["--extension", "fasta", "--threads", str(inputs.get("threads", 1))])
+        cls._collect_per_bin_files(cmd, out, "hmmer_analyze")
+        if inputs.get("ali") and "hmmer_analyze_ali" in cls._extra_outputs(inputs):
+            cls._collect_per_bin_files(cmd, out, "hmmer_analyze_ali")
         return cmd
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        hmmer_out = out / "output" / "bins" / "hmmer_analyze"
-        hmmer_out.mkdir(parents=True, exist_ok=True)
         storage = out / "output" / "storage"
         storage.mkdir(parents=True, exist_ok=True)
         outputs = [
-            hmmer_out,
+            out / "hmmer_analyze",
             storage / "bin_stats.analyze.tsv",
             storage / "checkm_hmm_info.pkl.gz",
         ]
         if inputs.get("ali") and "hmmer_analyze_ali" in cls._extra_outputs(inputs):
-            ali_out = out / "output" / "bins" / "hmmer_analyze_ali"
-            ali_out.mkdir(parents=True, exist_ok=True)
-            outputs.append(ali_out)
+            outputs.append(out / "hmmer_analyze_ali")
+        outputs.append(storage / "aai_qa")
         return outputs
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        names = {"bin_stats.analyze.tsv": "bin_stats_analyze", "checkm_hmm_info.pkl.gz": "checkm_hmm_info"}
+        return {names.get(path.name, path.name): path for path in planned_paths}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1851,7 +1980,7 @@ class _CheckMAnalyzeContract(CheckMContractNode):
                     {
                         "default": "individual",
                         "options": cls.INPUT_MODES,
-                        "description": "Galaxy bin input structure used for naming symlinks",
+                        "description": "No effect: a bin has the name given in element_identifiers, else its file name",
                     },
                 ),
                 "element_identifiers": (
@@ -1859,7 +1988,7 @@ class _CheckMAnalyzeContract(CheckMContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional Galaxy collection element identifiers for bins",
+                        "description": "Names for the bins, in the order of the files (empty: the file names)",
                     },
                 ),
                 "ali": ("BOOLEAN", {"default": False, "description": "Generate HMMER alignment files"}),
@@ -1891,6 +2020,10 @@ class _CheckMAnalyzeContract(CheckMContractNode):
         input_mode = str(inputs.get("input_mode", inputs.get("select", "individual")) or "individual")
         if input_mode not in cls.INPUT_MODES:
             return f"input_mode must be one of: {', '.join(cls.INPUT_MODES)}"
+        input_files = cls._input_files(inputs)
+        repeated = cls._repeated_bin_problem(input_files, cls._element_identifiers(inputs, input_files))
+        if repeated is not None:
+            return repeated
         try:
             threads = int(inputs.get("threads", 1))
         except (TypeError, ValueError):
@@ -1930,6 +2063,7 @@ class _CheckMQAContract(CheckMContractNode):
         "CheckM assesses genome completeness and contamination using lineage-specific marker sets."
     )
     VERSION = "1.2.5+galaxy0"
+    CACHE_VERSION = "1.2.5-bins"
     SHELL = True
 
     OUT_FORMATS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
@@ -1948,14 +2082,16 @@ class _CheckMQAContract(CheckMContractNode):
 
     @classmethod
     def _hmmer_analyze(cls, inputs: dict[str, Any]) -> list[str]:
-        return cls._as_csv_list(inputs, "hmmer_analyze")
+        return _files_of_bins(cls._as_csv_list(inputs, "hmmer_analyze"), "hmmer.analyze.txt")
 
     @classmethod
     def _extra_outputs(cls, inputs: dict[str, Any]) -> list[str]:
         return cls._as_csv_list(inputs, "extra_outputs")
 
     @classmethod
-    def _element_identifiers(cls, inputs: dict[str, Any], files: list[str], key: str = "element_identifiers") -> list[str]:
+    def _element_identifiers(
+        cls, inputs: dict[str, Any], files: list[str], *filenames: str, key: str = "element_identifiers"
+    ) -> list[str]:
         raw = inputs.get(key, inputs.get("identifiers", inputs.get("labels")))
         if isinstance(raw, (list, tuple)):
             identifiers = [str(identifier) if identifier is not None else "" for identifier in raw]
@@ -1964,9 +2100,34 @@ class _CheckMQAContract(CheckMContractNode):
         else:
             identifiers = [str(raw)]
         return [
-            _safe_identifier(identifiers[index]) if index < len(identifiers) and identifiers[index] else _safe_name(file)
+            _safe_identifier(identifiers[index])
+            if index < len(identifiers) and identifiers[index]
+            else _bin_id_of_file(file, *filenames)
             for index, file in enumerate(files)
         ]
+
+    @classmethod
+    def _per_bin_problem(
+        cls, inputs: dict[str, Any], name: str, filename: str, key: str, stats: str
+    ) -> str | None:
+        """Why the files of one input do not cover the bins, each under its own name, or None."""
+        values = cls._as_csv_list(inputs, name)
+        if not values:
+            return f"at least one {name} value is required"
+        files = _files_of_bins(values, filename)
+        if not files:
+            return f"{name}: there is no {filename} file of a bin in {values[0]}"
+        if files != values and any(cls._as_csv_list(inputs, key)):
+            return f"{key} cannot be combined with a folder in {name}: the folder already names the bins. Leave {key} empty"
+        names = cls._element_identifiers(inputs, files, filename, key=key)
+        repeated = _repeated_name_problem(files, names, f"Give each file the name of its bin in {key}.")
+        if repeated is not None:
+            return repeated
+        missing = _bins_without_a_file(inputs.get(stats), names)
+        if missing:
+            shown = ", ".join(missing[:5]) + (" and more" if len(missing) > 5 else "")
+            return f"{name} has no file for the bins {shown}. Connect a file for every bin and name the bins in {key}"
+        return None
 
     @classmethod
     def _stage_collection(cls, cmd: list[str], files: list[str], identifiers: list[str], out: str, filename: str) -> None:
@@ -1985,7 +2146,7 @@ class _CheckMQAContract(CheckMContractNode):
         checkm_out = f"{out}/output"
         storage = f"{checkm_out}/storage"
         hmmer_files = cls._hmmer_analyze(inputs)
-        hmmer_ids = cls._element_identifiers(inputs, hmmer_files)
+        hmmer_ids = cls._element_identifiers(inputs, hmmer_files, "hmmer.analyze.txt")
         cmd = [
             "mkdir",
             "-p",
@@ -1999,10 +2160,13 @@ class _CheckMQAContract(CheckMContractNode):
             str(inputs.get("bin_stats_analyze", "")),
             f"{storage}/bin_stats.analyze.tsv",
         ]
+        if str(inputs.get("aai_qa") or ""):
+            aai_dir = f"{storage}/aai_qa"
+            cmd.extend(["&&", "mkdir", "-p", aai_dir, "&&", "cp", "-r", f"{inputs['aai_qa']}/.", f"{aai_dir}/"])
         cls._stage_collection(cmd, hmmer_files, hmmer_ids, out, "hmmer.analyze.txt")
         if str(inputs.get("out_format", "1")) == "9":
-            genes_files = cls._as_csv_list(inputs, "genes_faa")
-            gene_ids = cls._element_identifiers(inputs, genes_files, "genes_element_identifiers")
+            genes_files = _files_of_bins(cls._as_csv_list(inputs, "genes_faa"), "genes.faa")
+            gene_ids = cls._element_identifiers(inputs, genes_files, "genes.faa", key="genes_element_identifiers")
             cls._stage_collection(cmd, genes_files, gene_ids, out, "genes.faa")
 
         cmd.extend(
@@ -2052,13 +2216,13 @@ class _CheckMQAContract(CheckMContractNode):
                 "bin_stats_analyze": ("TSV", {"description": "Marker gene bin stats from CheckM analyze"}),
                 "hmmer_analyze": (
                     "TXT",
-                    {"multiple": True, "description": "Marker gene HMM hits collection from CheckM analyze"},
+                    {"multiple": True, "description": "Marker gene hits: the hmmer_analyze folder of CheckM analyze, or one hmmer.analyze.txt per bin"},
                 ),
             },
             "optional": {
                 "element_identifiers": (
                     "STRING_LIST",
-                    {"default": [], "multiple": True, "description": "Optional identifiers for hmmer_analyze entries"},
+                    {"default": [], "multiple": True, "description": "Bin names for hits given as single files (empty: from the folder or file name)"},
                 ),
                 "out_format": (
                     "STRING",
@@ -2078,7 +2242,14 @@ class _CheckMQAContract(CheckMContractNode):
                 ),
                 "genes_element_identifiers": (
                     "STRING_LIST",
-                    {"default": [], "multiple": True, "description": "Optional identifiers for genes_faa entries"},
+                    {"default": [], "multiple": True, "description": "Bin names for the genes_faa files (empty: from the folder or file name)"},
+                ),
+                "aai_qa": (
+                    "DIRECTORY",
+                    {
+                        "default": "",
+                        "description": "The aai_qa folder of CheckM analyze; without it strain heterogeneity is reported as 0",
+                    },
                 ),
                 "exclude_markers": ("FILE", {"default": "", "description": "Optional marker IDs to exclude"}),
                 "individual_markers": (
@@ -2095,7 +2266,7 @@ class _CheckMQAContract(CheckMContractNode):
                 ),
                 "aai_strain": (
                     "FLOAT",
-                    {"default": 0.9, "min": 0, "max": 1, "description": "AAI threshold for strain heterogeneity"},
+                    {"default": 0.9, "min": 0, "max": 1, "description": "AAI threshold for strain heterogeneity; needs aai_qa"},
                 ),
                 "ignore_thresholds": (
                     "BOOLEAN",
@@ -2126,8 +2297,9 @@ class _CheckMQAContract(CheckMContractNode):
         for required in ("marker_file", "checkm_hmm_info", "bin_stats_analyze"):
             if not str(inputs.get(required, "")).strip():
                 return f"{required} is required"
-        if not cls._hmmer_analyze(inputs):
-            return "at least one hmmer_analyze value is required"
+        problem = _CheckMQAContract._per_bin_problem(inputs, "hmmer_analyze", "hmmer.analyze.txt", "element_identifiers", "bin_stats_analyze")
+        if problem is not None:
+            return problem
         out_format = str(inputs.get("out_format", "1"))
         if out_format not in cls.OUT_FORMATS:
             return f"out_format must be one of: {', '.join(cls.OUT_FORMATS)}"

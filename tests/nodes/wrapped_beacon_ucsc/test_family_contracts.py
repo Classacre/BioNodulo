@@ -270,8 +270,10 @@ def test_vcf2bff_canonicalizer_removes_runtime_identity_and_is_deterministic(tmp
             },
         },
     }
+    # vcf2bff.pl writes a JSON array, one record per line, and leaves a comma behind
+    # the last record when it skipped the last variant.
     with gzip.open(source, "wt", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+        handle.write("[\n" + json.dumps(record) + ",\n" + json.dumps(record) + ",\n\n]\n")
     outputs = [tmp_path / "first.json", tmp_path / "second.json"]
     for output in outputs:
         subprocess.run(
@@ -279,8 +281,8 @@ def test_vcf2bff_canonicalizer_removes_runtime_identity_and_is_deterministic(tmp
             check=True,
         )
     assert outputs[0].read_bytes() == outputs[1].read_bytes()
-    normalized = json.loads(outputs[0].read_text().strip())
-    assert normalized["_info"]["vcf2bff"] == {"version": "2.0.0"}
+    normalized = json.loads(outputs[0].read_text())
+    assert [item["_info"]["vcf2bff"] for item in normalized] == [{"version": "2.0.0"}] * 2
 
 
 @pytest.mark.parametrize(

@@ -41,7 +41,9 @@ class RNAplfoldAccessibilityNode(RNAStructureCommandNode):
     OUTPUT_FILENAMES = ("accessibility.lunp", "accessibility.json")
     REQUIRED_SEQUENCE_INPUTS = ("fasta", "sequence")
     REQUIRED_EXECUTABLES = ["RNAplfold"]
-    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/RNAplfold.1.html"
+    DOCUMENTATION_URL = "https://www.tbi.univie.ac.at/RNA/"
+    # RNAplfold reads sequences only from standard input.
+    SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
     SINGLE_RECORD_INPUT = True
 
@@ -104,7 +106,7 @@ class RNAplfoldAccessibilityNode(RNAStructureCommandNode):
                 str(inputs.get("unpaired_length", 25)),
             ]
         )
-        command.extend(["--auto-id", "--id-prefix=rnaplfold", str(cls.staged_input_path(inputs))])
+        command.extend(["--auto-id", "--id-prefix=rnaplfold", "<", str(cls.staged_input_path(inputs))])
         return command
 
     async def run(self, **kwargs: Any) -> tuple[str, ...]:
