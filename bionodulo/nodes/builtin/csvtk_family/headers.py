@@ -40,7 +40,12 @@ class CsvtkHeadersNode(CsvtkStdoutNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        return super().VALIDATE_INPUTS(inputs)
+        base_validation = super().VALIDATE_INPUTS(inputs)
+        if base_validation is not True:
+            return base_validation
+        if cls.commas_read_as_tabs(inputs):
+            return "Input 'delimiter' is tab, but the table is separated by commas; set delimiter to comma"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
