@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 import type { RunOutput, RunOutputs } from '@bionodulo/contract';
 import type { RunRecord, ObjectInfo } from '../../types';
 import { openModal } from '../../features/modals/modalRegistry';
-import { openRunIdAtom } from '../../features/runs/runDetail';
+import { openRunIdAtom, revealRunAtom } from '../../features/runs/runDetail';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
@@ -170,9 +170,10 @@ function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: Ru
 
 // A run update replaces only that run's record, so memoised cards of the
 // other runs skip rendering (a cloud card also holds three atom subscriptions).
-const RunCard = memo(function RunCard({ run, expanded, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale }: {
+const RunCard = memo(function RunCard({ run, expanded, reveal, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale }: {
   run: RunRecord;
   expanded: boolean;
+  reveal: number;
   onToggle: (runId: string) => void;
   actions: RunRowActions;
   queuePosition?: { index: number; count: number };
@@ -187,6 +188,7 @@ const RunCard = memo(function RunCard({ run, expanded, onToggle, actions, queueP
     <RunRow
       run={run}
       expanded={expanded}
+      reveal={reveal}
       onToggle={onToggle}
       actions={actions}
       queuePosition={queuePosition}
@@ -213,6 +215,10 @@ const RunCard = memo(function RunCard({ run, expanded, onToggle, actions, queueP
     </RunRow>
   );
 });
+
+// A request to show a run is acted on once, when the run is listed, and not
+// again by a panel opened later.
+let handledRevealSeq = 0;
 
 /** Renders nothing while closed, so the filtering and bucketing below do not run. */
 export default function RunsDrawer({ open, ...props }: RunsDrawerProps) {
@@ -281,21 +287,28 @@ function RunsDrawerBody({
     setExpandedRunId(previous => previous === runId ? null : runId);
   }, [setExpandedRunId]);
 
-  // A run opened from elsewhere (a message, the assistant) shows past a filter
-  // and in a folded section; its row then scrolls itself into view.
+  // A run asked for elsewhere (a message, the assistant) shows past a filter
+  // and in a folded section; its row then scrolls itself into view. One that
+  // is not listed yet is shown when it is.
+  const revealRequest = useAtomValue(revealRunAtom);
+  const revealListed = useMemo(
+    () => revealRequest !== null && allRuns.some(run => run.run_id === revealRequest.runId), [allRuns, revealRequest],
+  );
   const listed = useRef({ allRuns, filteredRuns });
   listed.current = { allRuns, filteredRuns };
   useEffect(() => {
-    const isOpened = (run: RunRecord) => run.run_id === expandedRunId;
-    const opened = listed.current.allRuns.find(isOpened);
-    if (!opened) return;
-    if (!listed.current.filteredRuns.some(isOpened)) {
+    if (!revealRequest || !revealListed || revealRequest.seq <= handledRevealSeq) return;
+    const isWanted = (run: RunRecord) => run.run_id === revealRequest.runId;
+    const wanted = listed.current.allRuns.find(isWanted);
+    if (!wanted) return;
+    handledRevealSeq = revealRequest.seq;
+    if (!listed.current.filteredRuns.some(isWanted)) {
       setQuery('');
       setStatusFilter('all');
     }
-    const bucket = bucketIdForRun(opened, new Date());
+    const bucket = bucketIdForRun(wanted, new Date());
     setCollapsedHistoryBuckets(previous => (previous.has(bucket) ? new Set([...previous].filter(id => id !== bucket)) : previous));
-  }, [expandedRunId]);
+  }, [revealRequest, revealListed]);
 
   const toggleHistoryBucket = (id: HistoryBucketId) => {
     setCollapsedHistoryBuckets(prev => {
@@ -311,6 +324,7 @@ function RunsDrawerBody({
       key={run.run_id}
       run={run}
       expanded={expandedRunId === run.run_id}
+      reveal={revealRequest?.runId === run.run_id ? revealRequest.seq : 0}
       onToggle={toggleRun}
       actions={actions}
       queuePosition={queuePosition}

@@ -49,10 +49,12 @@ function nodeProgressLabel(run: RunRecord, progress: RunProgress, t: TFunction):
  * Cancel) and a menu with the rest.
  */
 export default function RunRow({
-  run, expanded, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale, children,
+  run, expanded, reveal = 0, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale, children,
 }: {
   run: RunRecord;
   expanded: boolean;
+  /** The number of the newest request to show this run, 0 without one: each scrolls the open row into view. */
+  reveal?: number;
   onToggle: (runId: string) => void;
   actions: RunRowActions;
   /** For a waiting local run: its place among the waiting runs, for Move earlier and later. */
@@ -71,7 +73,7 @@ export default function RunRow({
   // An opened run is scrolled into view, its detail included, as far as the panel allows.
   useEffect(() => {
     if (expanded) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [expanded]);
+  }, [expanded, reveal]);
   const status = runDisplayStatus(run);
   const statusLabel = runStatusLabel(t, status);
   const active = isActiveRun(run);

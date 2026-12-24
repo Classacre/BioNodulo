@@ -319,9 +319,19 @@ export async function copyText(value: string): Promise<void> {
 /** The run whose detail is open in the Runs panel. */
 export const openRunIdAtom = atom<string | null>(null);
 
-/** Opens the Runs panel at this run's detail. */
+/** A request to the Runs panel to bring one run into view, past whatever hides it. */
+export interface RevealRunRequest {
+  runId: string;
+  seq: number;
+}
+
+export const revealRunAtom = atom<RevealRunRequest | null>(null);
+
+/** Opens the Runs panel at this run's detail; every call is a new request, also for the run that is open. */
 export function showRunInPanel(runId: string): void {
+  const previous = store.get(revealRunAtom);
   store.set(openRunIdAtom, runId);
+  store.set(revealRunAtom, { runId, seq: (previous?.seq ?? 0) + 1 });
   setRunsDrawerOpen(true);
 }
 
