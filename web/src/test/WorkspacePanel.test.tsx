@@ -552,15 +552,19 @@ describe('WorkspacePanel', () => {
       expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     });
 
-    it('does not let a cloud file be dragged onto the canvas, where this computer could not read it', async () => {
+    it('lets an uploaded cloud file be dragged onto the canvas, for a run in the cloud, and no output of a run', async () => {
       show(ada);
+      website.mockResolvedValue(Response.json({ success: true, data: [READS, { ...READS, key: 'team-a/run-1/report.html', name: 'report.html', source: 'output' }] }));
       await openCloudTab();
       const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
-      expect(row).toHaveAttribute('draggable', 'false');
-      expect(row).toHaveAttribute('title', 'Download');
+      expect(row).toHaveAttribute('draggable', 'true');
+      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
       const setData = vi.fn();
       fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } });
-      expect(setData).not.toHaveBeenCalled();
+      expect(setData).toHaveBeenCalledWith('application/bionodulo-workspace-file', READS.key);
+      const output = screen.getByText('report.html').closest('.workspace-file-row')!;
+      expect(output).toHaveAttribute('draggable', 'false');
+      expect(output).toHaveAttribute('title', 'Download');
     });
 
     it('lets it be dragged in the hosted editor', async () => {

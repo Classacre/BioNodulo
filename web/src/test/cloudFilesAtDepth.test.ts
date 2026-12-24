@@ -13,9 +13,14 @@ const files = vi.hoisted(() => ({
 }));
 const listing = vi.hoisted(() => ({ verifyCloudUploads: vi.fn() }));
 const website = vi.hoisted(() => ({ submitCloudRun: vi.fn() }));
+const dialogs = vi.hoisted(() => ({ confirmDialog: vi.fn() }));
+const engine = vi.hoisted(() => ({ apiPost: vi.fn() }));
 vi.mock('../api/cloudFiles', async original => ({ ...await original<typeof import('../api/cloudFiles')>(), ...files }));
 vi.mock('../api/cloudFileList', async original => ({ ...await original<typeof import('../api/cloudFileList')>(), ...listing }));
 vi.mock('../api/website', async original => ({ ...await original<typeof import('../api/website')>(), ...website }));
+
+vi.mock('../state/dialogs', async original => ({ ...await original<typeof import('../state/dialogs')>(), ...dialogs }));
+vi.mock('../api/client', async original => ({ ...await original<typeof import('../api/client')>(), ...engine }));
 
 import { submitCloudRun } from '../api/runs';
 import { stageCloudRunInputs } from '../features/runs/runSubmission';
@@ -49,6 +54,8 @@ const collected = (workflow: Workflow, parameters: Record<string, unknown> = {})
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  dialogs.confirmDialog.mockResolvedValue(true);
+  engine.apiPost.mockResolvedValue({});
   await setLanguage('en');
 });
 
@@ -243,6 +250,29 @@ describe('staging a run of a desktop workflow', () => {
 
   it('keeps what the scan of a folder says is wrong with it', async () => {
     await expect(stage(wf([node('a', 'input_directory', { directory: 'data/gone' })]))).rejects.toThrow(/run on this computer\. no data\/gone$/);
+  });
+
+  it('names what the engine finds missing at every depth in one message, and says which no upload helps', async () => {
+    const inner = { node: 'sub/x', titles: ['sub', 'Input File'], input: 'file', kind: 'file' } as const;
+    engine.apiPost.mockResolvedValue({ preflight: { cloud_missing_files: [
+      { ...inner, path: 'data/inner.fq', whole_value: true }, { ...inner, path: 'data/listed.fa', whole_value: false },
+    ] } });
+    const workflow = wf([input('a', 'data/gone.txt'), input('b', 'data/reads.fq')]);
+    await expect(stage(workflow)).rejects.toThrow(
+      /'data\/inner\.fq' in sub \/ Input File, .*; 'data\/gone\.txt' in Input File, .*run on this computer\. A file named inside a longer text cannot be sent to the cloud\. 'data\/listed\.fa'/,
+    );
+    expect(engine.apiPost).toHaveBeenCalledExactlyOnceWith('/workflow/validate', { workflow, cloud_run: { parameters: {}, uploaded: ['data/reads.fq'] } });
+  });
+
+  it('refuses a folder inside a subgraph the run would lack, with what the scan says, before it asks', async () => {
+    const lacking: CloudMissingFile[] = [
+      { node: 'sub/a', titles: ['sub', 'Input Directory'], input: 'directory', path: 'data/gone', kind: 'directory', whole_value: true },
+    ];
+    engine.apiPost.mockResolvedValue({ preflight: { cloud_missing_files: lacking } });
+    const workflow = wf([input('top', 'data/reads.fq'), sub('sub', [node('a', 'input_directory', { directory: 'data/gone' })])]);
+    await expect(stage(workflow)).rejects.toThrow(/'data\/gone' in sub \/ .*run on this computer\. no data\/gone$/);
+    expect(dialogs.confirmDialog).not.toHaveBeenCalled();
+    expect(files.uploadWorkspaceFileToCloud).not.toHaveBeenCalled();
   });
 });
 

@@ -342,6 +342,7 @@ const en = {
     runRunning: 'Running',
     runWaiting: 'Waiting to start',
     runWaitingForTools: 'Waiting for its tools to be installed',
+    runUploading: 'Uploading files for the run',
     clickToStop: '{{status}}. Click to stop.',
     runQueued_one: '{{count}} queued',
     runQueued_other: '{{count}} queued',

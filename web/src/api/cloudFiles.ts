@@ -265,15 +265,16 @@ export async function uploadWorkspaceDirectoryToCloud(
 /**
  * Download a cloud file to the local workspace (workspace/cloud-downloads/) via
  * the backend relay, which never replaces a file there: the finished transfer
- * says where this one was saved. Resolves when saved (or failed).
+ * says where this one was saved. `folder` puts it into a folder of its own
+ * there. Resolves when saved (or failed).
  */
-export async function startCloudDownload(file: CloudFile): Promise<void> {
+export async function startCloudDownload(file: Pick<CloudFile, 'name' | 'size' | 'url'>, folder?: string): Promise<void> {
   const id = newTransferId();
   addTransfer({ id, name: file.name, direction: 'download', status: 'active', loaded: 0, total: file.size, speedBps: 0 });
   try {
     if (!file.url) throw new Error(i18n.t('transfers.noDownloadLink'));
     const start = await apiPost<{ transfer_id: string; save_path: string }>('/workspace/cloud-download', {
-      url: file.url, name: file.name,
+      url: file.url, name: file.name, ...(folder ? { folder } : {}),
     });
     await pollBackendTransfer(start.transfer_id, id, file.size);
   } catch (e) {

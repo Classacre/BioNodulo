@@ -12,6 +12,7 @@ export default addSurfaceStrings({
     sendToCloudError: 'Could not send this file to the cloud.',
     download: 'Download',
     cloudHint: 'Right-click a file to download.',
+    cloudFileTitle: 'Drag onto the canvas to use as an input file; double-click to download',
     cloudEmpty: 'No cloud files yet.',
     cloudListError: 'Could not list cloud files.',
     cloudListCut: 'Your team has more files than this list shows ({{count}} shown). Files are listed by storage key, so a file you are looking for may be missing here; it can still be used where it is already in a workflow.',

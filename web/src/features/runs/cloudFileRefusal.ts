@@ -1,19 +1,25 @@
 // Why a cloud run was not started, in words, when its workflow names files
 // the cloud does not have: the website's refusal (422, details.missing_files)
 // and the editor's own, for a file of the top level it cannot send, of one run
-// or of the rows of a sample sheet. Loaded with the first cloud run, not when
-// the editor starts.
+// or of the rows of a sample sheet. And the other way round: why a run on this
+// computer was not started when a step names a file that is only in the cloud.
+// Loaded with the first run it concerns, not when the editor starts.
 
 import type { CloudMissingFile } from '@bionodulo/contract';
+import { ApiError } from '../../api/client';
+import { localFileSize } from '../../api/cloudFiles';
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import i18n from '../../i18n';
+import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow, WorkflowNode } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
 import { getInnerWorkflow } from '../../utils/subgraphView';
-import { fileInputs, textsOf, topLevel } from '../../utils/workflowFiles';
+import { collectLocalInputArtifacts, fileInputs, textsOf, topLevel } from '../../utils/workflowFiles';
 import { nodeTitleOf } from '../issues/graphChecks';
+import { RUN_GATE_TOAST_ID, upstreamOf } from '../issues/useRunGate';
 import '../../i18n/locales/en-surfaces/batchSampleSheet';
 import '../../i18n/locales/en-surfaces/cloudFiles';
+import type { RunRequest } from './runSubmission';
 
 /** Places a message names before it only counts them. */
 const NAMED_PLACES = 3;
@@ -48,6 +54,13 @@ function nodesOn(path: readonly string[], workflow: Workflow): WorkflowNode[] {
   return found;
 }
 
+/** The places in words, the first `named` of them and how many more. */
+function listed(places: readonly Place[], named: number): string {
+  const texts = [...new Set(places.map(place => place.text))];
+  const more = texts.length - named;
+  return (more > 0 ? [...texts.slice(0, named), i18n.t('runFeedback.more', { count: more })] : texts).join('; ');
+}
+
 /**
  * The sentences for these places: one for files that can be uploaded, after
  * the word that nothing was started (not `afterStart`, when other runs of the
@@ -55,12 +68,8 @@ function nodesOn(path: readonly string[], workflow: Workflow): WorkflowNode[] {
  */
 function sentences(places: readonly Place[], editorMode: boolean, named = Infinity, afterStart = false): string {
   const say = (key: string, whole: boolean): string[] => {
-    const texts = [...new Set(places.filter(place => place.whole === whole).map(place => place.text))];
-    if (texts.length === 0) return [];
-    const more = texts.length - named;
-    return [i18n.t(key, {
-      files: (more > 0 ? [...texts.slice(0, named), i18n.t('runFeedback.more', { count: more })] : texts).join('; '),
-    })];
+    const files = listed(places.filter(place => place.whole === whole), named);
+    return files ? [i18n.t(key, { files })] : [];
   };
   const uploadable = say(editorMode ? 'cloudFiles.hosted' : 'cloudFiles.desktop', true);
   const nothingStarted = uploadable.length > 0 && !afterStart ? [i18n.t('cloudFiles.nothingStarted')] : [];
@@ -75,40 +84,101 @@ export interface CloudFileRefusal {
   line: string;
 }
 
+/** The files the engine's rule or the website listed, each step named as the canvas names it. */
+function missingPlaces(missing: readonly CloudMissingFile[], workflow: Workflow, objectInfo: ObjectInfo): Place[] {
+  return missing.map((file): Place => {
+    const path = file.node.split('/');
+    const nodes = nodesOn(path, workflow);
+    const titles = nodes.length === path.length ? nodes.map(node => nodeTitleOf(node, metaOf(node, objectInfo))) : file.titles;
+    return { text: placeText(file.path, titles, file.input, nodes[path.length - 1], objectInfo), whole: file.whole_value };
+  });
+}
+
 /** The website's refusal, each step named as the canvas names it; null when it lists no file. `afterStart`: other runs of the press were started. */
 export function describeMissingFiles(
   missing: readonly CloudMissingFile[], workflow: Workflow, { editorMode, objectInfo }: { editorMode: boolean; objectInfo: ObjectInfo },
   { afterStart = false } = {},
 ): CloudFileRefusal | null {
   if (missing.length === 0) return null;
-  const places = missing.map((file): Place => {
-    const path = file.node.split('/');
-    const nodes = nodesOn(path, workflow);
-    const titles = nodes.length === path.length ? nodes.map(node => nodeTitleOf(node, metaOf(node, objectInfo))) : file.titles;
-    return { text: placeText(file.path, titles, file.input, nodes[path.length - 1], objectInfo), whole: file.whole_value };
-  });
+  const places = missingPlaces(missing, workflow, objectInfo);
   const title = i18n.t('cloudFiles.title');
   return { title, message: sentences(places, editorMode, NAMED_PLACES, afterStart), line: `${title}. ${sentences(places, editorMode, Infinity, afterStart)}` };
 }
 
-/** Where the top level of a workflow names these files, for a run with these parameter values. */
-function unsentPlaces(paths: readonly string[], workflow: Workflow, parameters: Record<string, unknown>, objectInfo: ObjectInfo): Place[] {
-  const inputs = [...fileInputs(topLevel(workflow, parameters), objectInfo)].filter(input => input.path.length === 0);
+/** Where a workflow names these files, for a run with these parameter values: at its top level, or `atAnyDepth`. */
+function unsentPlaces(
+  paths: readonly string[], workflow: Workflow, parameters: Record<string, unknown>, objectInfo: ObjectInfo, atAnyDepth = false,
+): Place[] {
+  const inputs = [...fileInputs(topLevel(workflow, parameters), objectInfo)].filter(input => atAnyDepth || input.path.length === 0)
+    .sort((a, b) => a.path.length - b.path.length);
   return paths.map((path): Place => {
     const at = inputs.find(input => textsOf(input.value).includes(path));
     // A file parameter no step reads is named by the parameter itself.
     const parameter = at ? '' : Object.keys(parameters).find(name => textsOf(parameters[name]).includes(path)) ?? '';
-    const titles = at ? [nodeTitleOf(at.node, metaOf(at.node, objectInfo))] : [i18n.t('parameters.runPromptTitle')];
+    const titles = at ? [...nodesOn(at.path, workflow), at.node].map(node => nodeTitleOf(node, metaOf(node, objectInfo)))
+      : [i18n.t('parameters.runPromptTitle')];
     return { text: placeText(path, titles, at?.input ?? parameter, at?.node, objectInfo), whole: true };
   });
 }
 
-/** What to say of files of the top level the editor cannot send to the cloud, before anything is submitted. */
-export function unsentFilesText(
-  paths: readonly string[], workflow: Workflow, parameters: Record<string, unknown>,
-  { editorMode, objectInfo }: { editorMode: boolean; objectInfo: ObjectInfo },
-): string {
-  return sentences(unsentPlaces(paths, workflow, parameters, objectInfo), editorMode, NAMED_PLACES);
+/**
+ * The editor cannot send files the run reads: nothing was asked, uploaded or
+ * submitted. `unsent` are files of the top level it could not find or send,
+ * `missing` those the engine's rule finds at any depth: one message names
+ * both, the first few, and `line` names them all for the console.
+ */
+export class FilesRefusedError extends Error {
+  readonly line: string;
+
+  constructor(
+    unsent: readonly string[], missing: readonly CloudMissingFile[], workflow: Workflow, parameters: Record<string, unknown>,
+    { editorMode, objectInfo, reasons = [] }: { editorMode: boolean; objectInfo: ObjectInfo; reasons?: readonly string[] },
+  ) {
+    // The rule names a file by itself where the step holds a longer text.
+    const rest = unsent.filter(path => !missing.some(file => file.path.trim() === path.trim() || (!file.whole_value && path.includes(file.path))));
+    const places = [...missingPlaces(missing, workflow, objectInfo), ...unsentPlaces(rest, workflow, parameters, objectInfo)];
+    const say = (named?: number) => [sentences(places, editorMode, named), ...new Set(reasons)].join(' ');
+    super(say(NAMED_PLACES));
+    this.name = 'FilesRefusedError';
+    this.line = say();
+  }
+}
+
+/** A key of the team's cloud files: uploads/<team>/<id>__<name>. A file pasted into this workspace is uploads/<name>. */
+const CLOUD_KEY = /^uploads\/[^/]+\/[^/]*__/;
+
+/**
+ * Whether a run on this computer reads no file that is only in the cloud. A
+ * step holds the key of such a file after it was dragged here from the Cloud
+ * tab of Files, or when the workflow comes from the hosted editor. Otherwise a
+ * message names the files and says how to get them, unless nobody pressed
+ * anything. Of a run of selected nodes only what they read counts.
+ */
+export async function hasNoCloudOnlyFile(
+  runs: readonly { workflow: Workflow; parameters?: Record<string, unknown> }[], objectInfo: ObjectInfo,
+  { targetNodes, trigger }: Pick<RunRequest, 'targetNodes' | 'trigger'>,
+): Promise<boolean> {
+  const places: Place[] = [];
+  const onlyThere = new Map<string, Promise<boolean>>();
+  for (const { workflow: whole, parameters = {} } of runs) {
+    const executed = targetNodes && upstreamOf(whole, targetNodes);
+    const workflow = executed ? { ...whole, nodes: whole.nodes.filter(node => executed.has(node.id)) } : whole;
+    const paths: string[] = [];
+    for (const { path } of collectLocalInputArtifacts(workflow, parameters, objectInfo, { includeCloudUploads: true })) {
+      const key = path.trim();
+      if (!CLOUD_KEY.test(key)) continue;
+      // Any other failure says nothing about the file: the engine then tells what is wrong.
+      if (!onlyThere.has(key)) onlyThere.set(key, localFileSize(key).then(() => false, err => err instanceof ApiError && err.status === 404));
+      if (await onlyThere.get(key)) paths.push(path);
+    }
+    places.push(...unsentPlaces(paths, workflow, parameters, objectInfo, true));
+  }
+  if (places.length === 0) return true;
+  if (trigger === 'auto') return false;
+  toast.error(i18n.t('cloudFiles.onlyInCloudTitle'), {
+    id: RUN_GATE_TOAST_ID, duration: 0, message: i18n.t('cloudFiles.onlyInCloud', { files: listed(places, NAMED_PLACES) }),
+  });
+  return false;
 }
 
 /** The same for the rows of a sample sheet in the hosted editor: each place with the row it is in, the first few named. */

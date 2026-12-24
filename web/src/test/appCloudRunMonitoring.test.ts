@@ -382,7 +382,34 @@ describe('the website\'s rate limit', () => {
     p.stop();
   });
 
-  it('still counts other failed checks', async () => {
+  it('waits out a 503 that says how long, and goes on when the website answers again', async () => {
+    const p = poller();
+    mocks.getCloudRunForPolling.mockRejectedValueOnce(new CloudRunPollingError('http', 503, 20_000))
+      .mockRejectedValueOnce(new CloudRunPollingError('http', 503, 20_000))
+      .mockImplementation(async (runId: string) => snapshot(runId));
+    p.poll('busy');
+    await vi.advanceTimersByTimeAsync(20_000 - CLOUD_RUN_POLL_VISIBLE_MS);
+    expect(mocks.getCloudRunForPolling).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.getCloudRunForPolling.mock.calls.length).toBeGreaterThan(3);
+    expect(getRuns().find(run => run.run_id === 'busy')?.cloud_monitoring_warning).toBeUndefined();
+    expect(p.addLog).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'warn' }));
+    p.stop();
+  });
+
+  it('says that updates are unavailable when the 503s go on, however long each asks to wait', async () => {
+    const p = poller();
+    mocks.getCloudRunForPolling.mockRejectedValue(new CloudRunPollingError('http', 503, 3_600_000));
+    p.poll('down');
+    // No wait is longer than a minute. Three are waited out, then each is a failed check.
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(p.addLog).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(p.addLog).toHaveBeenCalledWith(expect.objectContaining({ level: 'warn', message: t('console.actions.cloudStatusUnavailable') }));
+    p.stop();
+  });
+
+  it('counts other failed checks, a 503 without a wait among them', async () => {
     const p = poller();
     mocks.getCloudRunForPolling.mockRejectedValue(new CloudRunPollingError('http', 503));
     p.poll('down');

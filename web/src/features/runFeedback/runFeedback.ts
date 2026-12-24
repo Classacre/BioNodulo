@@ -109,9 +109,13 @@ export interface RunFeedbackDeps {
   copy: (text: string) => void;
 }
 
+/** What a run's progress message says and offers besides, for as long as the run goes. */
+export type RunNote = Pick<NotificationOptions, 'message' | 'actions'>;
+
 interface RunState {
   runId: string;
   name?: string;
+  note?: RunNote;
   phase: RunPhase;
   /** When the editor first heard of the run. */
   seenAt: number;
@@ -142,7 +146,7 @@ type Payload = Record<string, unknown>;
 
 export interface RunFeedback {
   /** The submit response for a run of this editor: the run is this person's, and its progress toast is armed. */
-  onSubmitted: (runId: string, name: string) => void;
+  onSubmitted: (runId: string, name: string, note?: RunNote) => void;
   /** One event from the socket, already unwrapped. */
   onRunEvent: (type: string, payload: Payload) => void;
   /** The person cancelled the run from the editor, their own or someone else's; either gets the message. */
@@ -260,7 +264,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       const ahead = runsAhead(state.runId);
       return ahead > 0
         ? { id: runToastId(state.runId), tone: 'info', title: t('runFeedback.queued', { ahead }), message: runName(state), duration: 0 }
-        : { id: runToastId(state.runId), tone: 'loading', title: t('runFeedback.starting', { name: runName(state) }), duration: 0, progress: null };
+        : { id: runToastId(state.runId), tone: 'loading', title: t('runFeedback.starting', { name: runName(state) }), duration: 0, progress: null, ...state.note };
     }
     const parts = [t('runFeedback.running', { name: runName(state) })];
     if (state.index !== undefined && state.total) parts.push(t('runFeedback.progress', { index: state.index, total: state.total }));
@@ -271,6 +275,7 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
       title: parts.join(' · '),
       duration: 0,
       progress: state.index !== undefined && state.total ? Math.round(((state.index - 1) / state.total) * 100) : null,
+      ...state.note,
     };
   };
 
@@ -418,8 +423,9 @@ export function createRunFeedback(deps: RunFeedbackDeps): RunFeedback {
   };
 
   return {
-    onSubmitted(runId, name) {
+    onSubmitted(runId, name, note) {
       const state = stateOf(runId, true);
+      state.note = note ?? state.note;
       const renamed = Boolean(name) && name !== state.name;
       state.name = name || state.name;
       state.claimed = true;

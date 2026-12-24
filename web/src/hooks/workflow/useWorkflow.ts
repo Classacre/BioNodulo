@@ -4,7 +4,6 @@ import {
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { submitCloudRun, submitLocalRun, type RunOptions } from '../../api/runs';
 import { CloudRunSubmissionError, cloudWriteContext } from '../../api/website';
-import { persistRunOnCloudTarget, RUN_TARGETS_KEY } from '../../features/runs/cloudRunTarget';
 import { forgetNodeResultAtoms } from '../../features/runFeedback/runResults';
 import { foreignContent, noteForeignContent } from '../../features/runs/foreignContent';
 import type { ClosedTab } from '../../features/workflow/closedTabs';
@@ -20,6 +19,7 @@ import { cloudSaveState, isStored, localSaveState, type TabSave, type TabSaveSta
 import { useCloudSaveNotices } from '../../features/workflow/useCloudSaveNotices';
 import { useLocalSaveNotices } from '../../features/workflow/useLocalSaveNotices';
 import { useCloudWorkflows } from '../../features/workflow/useCloudWorkflows';
+import { cloudAccount } from '../../auth/authStorage';
 import i18n from '../../i18n';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { cloudInviteSessionAtom } from '../../auth/inviteSession';
@@ -87,9 +87,6 @@ export function useWorkflow() {
   // first render; any other build learns it from /api/config.
   const cloudConfig = useAtomValue(cloudConfigAtom);
   const editorMode = hosted || Boolean(cloudConfig?.editorMode);
-  const runTargetsKey = browserStorageKey(RUN_TARGETS_KEY, resolveBrowserStorageScope(cloudConfig));
-  const accountId = cloudConfig?.user?.id;
-  const teamId = cloudConfig?.team?.id;
 
   // Tabs opened from this browser's record and unchanged since are local
   // history: a build that turns out to be a cloud editor must not hand them
@@ -505,22 +502,26 @@ export function useWorkflow() {
     // tab's save of its own content waits until the website has read the row,
     // or the run would be refused for a workflow that moved on.
     const release = editorMode && options?.sheetRow && wf.id ? queue.hold(wf.id) : undefined;
+    const account = cloudAccount()?.id;
     return submitCloudRun(wf, options, {
       ensureOwner: () => {
-        if (editorMode && !queue.alive()) {
+        if (editorMode ? !queue.alive() : cloudAccount()?.id !== account) {
           throw new Error('The account or team changed. Run this workflow again from its original account.');
         }
       },
       // A desktop workflow has no cloud row of its own, so the desktop
       // remembers which row it created for it, and writes it for every run.
-      persist: editorMode ? persistForRun : async target => ({ id: await persistRunOnCloudTarget(
-        target, cloudWriteContext(accountId, teamId), runTargetsKey) }),
+      persist: editorMode ? persistForRun : async target => {
+        const { persistRunOnCloudTarget, RUN_TARGETS_KEY } = await import('../../features/runs/cloudRunTarget');
+        const targets = browserStorageKey(RUN_TARGETS_KEY, resolveBrowserStorageScope(cloudConfig));
+        return { id: await persistRunOnCloudTarget(target, cloudWriteContext(cloudConfig?.user?.id, cloudConfig?.team?.id), targets) };
+      },
       currentRevision: editorMode ? revisionForRun : undefined,
       // On the desktop the tab is not the row: the next run finds the row
       // gone, forgets it and stores a new one (persistRunOnCloudTarget).
       deletedMessageKey: editorMode ? undefined : 'cloudSave.runTargetDeletedMessage',
     }).catch(noteGone).finally(release);
-  }, [editorMode, queue, persistForRun, revisionForRun, accountId, teamId, runTargetsKey]);
+  }, [editorMode, queue, persistForRun, revisionForRun, cloudConfig]);
 
   // Workflows a signed-out visitor left in this browser are offered to the
   // first account that signs in to the hosted editor here.
