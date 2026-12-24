@@ -83,8 +83,6 @@ class VSearchClusterNode(VSearchNodeBase):
         cmd.extend([f"--{mode}", str(inputs.get("sequences", inputs.get("infile", "")))])
         _add_if_value(cmd, "--maxrejects", inputs.get("maxrejects", 32))
         _add_if_value(cmd, "--maxaccepts", inputs.get("maxaccepts", 1))
-        if inputs.get("cons_truncate"):
-            cmd.append("--cons_truncate")
         cmd.extend(["--id", str(inputs.get("identity", inputs.get("id", 0.97)))])
         cmd.extend(["--iddef", str(inputs.get("iddef", "2"))])
         out = _out(inputs)
@@ -175,7 +173,10 @@ class VSearchClusterNode(VSearchNodeBase):
                 "identity": ("FLOAT", {"default": 0.97, "min": 0, "max": 1}),
                 "iddef": ("STRING", {"default": "2", "options": ["0", "1", "2", "3", "4"]}),
                 "usersort": ("BOOLEAN", {"default": False}),
-                "cons_truncate": ("BOOLEAN", {"default": False}),
+                "cons_truncate": (
+                    "BOOLEAN",
+                    {"default": False, "description": "No effect: VSEARCH 2.8.3 ignores --cons_truncate"},
+                ),
                 "qmask": ("STRING", {"default": "dust", "options": ["none", "dust", "soft"]}),
                 "sizein": ("BOOLEAN", {"default": False}),
                 "sizeout": ("BOOLEAN", {"default": False}),
