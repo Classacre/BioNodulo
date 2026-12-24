@@ -609,6 +609,10 @@ class _GRIDSSContract(VariantEvidenceContract):
             return "Input 'reference' must not be empty"
         if int(inputs.get("threads", 0) or 0) < 1:
             return "Input 'threads' must be at least 1"
+        steps = str(inputs.get("steps") or "all")
+        chosen = {step.strip() for step in steps.split(",")}
+        if "all" not in chosen and not {"preprocess", "assemble", "call"} <= chosen:
+            return f"GRIDSS steps '{steps}' does not write both the VCF and the assembly BAM: set steps to 'all'"
         labels = cls._label_inputs(inputs.get("labels"))
         if labels and len(labels) != len(bams):
             return "Number of GRIDSS labels must match number of BAM inputs"
@@ -651,14 +655,23 @@ class _GRIDSSContract(VariantEvidenceContract):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "bams": ("BAM", {"description": "One or more sorted, indexed BAM files"}),
+                "bams": ("BAM", {
+                    "multiple": True,
+                    "description": (
+                        "One or more sorted, indexed BAM files, called together. "
+                        "To connect several, join them with a Merge node first"
+                    ),
+                }),
                 "reference": ("FASTA", {"description": "Reference FASTA"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
             },
             "optional": {
                 "blacklist": ("BED", {"description": "Regions to exclude from calling", "advanced": True}),
                 "labels": ("STRING", {"default": "", "description": "Comma-separated sample labels", "advanced": True}),
-                "steps": ("STRING", {"default": "all", "options": ["all", "setupreference", "preprocess", "assemble", "call"]}),
+                "steps": ("STRING", {
+                    "default": "all", "options": ["all"],
+                    "description": "Only a run of all steps writes both outputs",
+                }),
                 "gridss_jar": ("FILE", {"description": "Optional GRIDSS jar override", "advanced": True}),
                 "jvm_heap": ("STRING", {"default": "", "description": "Optional JVM heap setting such as 31g", "advanced": True}),
             },
@@ -705,6 +718,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
     REQUIRED_CONDA_PACKAGES = []
     DOCUMENTATION_URL = "https://melt.igs.umaryland.edu/"
     VERSION = "2"
+    CACHE_VERSION = "2-exome-flag"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -749,8 +763,7 @@ class _MELTMobileElementsContract(VariantEvidenceContract):
             str(inputs.get("coverage", 30)),
             "-w",
             str(out_dir),
-            "-exome",
-            "true" if inputs.get("exome", False) else "false",
+            *(["-exome"] if inputs.get("exome", False) else []),
         ]
 
     @classmethod
