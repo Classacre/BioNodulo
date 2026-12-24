@@ -30,9 +30,11 @@ _NO_SPACES = """
 """
 
 
-def _joined_regions(description: str, extension: str, *more: tuple[str, str], members: str = "") -> dict[str, Any]:
+def _joined_regions(description: str, extension: str, *more: tuple[str, str],
+                    conda: tuple[str, ...] = ()) -> dict[str, Any]:
     """A script that joins the files of a folder and names its results after the folder, where it is started."""
     return {
+        **({"conda": conda} if conda else {}),
         "description": description,
         "arguments": ("input", "directory"),
         "inputs": {
@@ -43,11 +45,8 @@ def _joined_regions(description: str, extension: str, *more: tuple[str, str], me
         "output": {"file": "regions.vcf.gz"},
         "more_outputs": [{"name": name, "file": file} for name, file in (("index", "regions.vcf.gz.tbi"), *more)],
         "check": _NO_SPACES,
-        "members": members + """
-            RUN_IN_NODE_OUTPUT_DIR = True
-            # The script writes its files itself and prints nothing.
-            STDOUT_OUTPUT_INDEX = None
-
+        "in_output_dir": True,
+        "members": """
             @classmethod
             def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
                 name = Path(str(inputs.get("directory") or "regions")).name
@@ -239,9 +238,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "Joins the files [directory]/[region1].vcf.gz, [directory]/[region2].vcf.gz, etc. in the order of the region file into "
         "one bgzipped VCF file, and into a second one without the samples, each with a tabix index.",
         ".vcf.gz", ("sites", "regions.sites.vcf.gz"), ("sites_index", "regions.sites.vcf.gz.tbi"),
-        members="""
-            # The script starts pee, which is in moreutils.
-            REQUIRED_CONDA_PACKAGES = ["vcflib", "moreutils"]""",
+        # The script starts pee, which is in moreutils.
+        conda=("vcflib", "moreutils"),
     ),
     "vcflib_vcfregionreduce_uncompressed": _joined_regions(
         "Joins the uncompressed files [directory]/[region1].vcf, [directory]/[region2].vcf, etc. in the order of the region "

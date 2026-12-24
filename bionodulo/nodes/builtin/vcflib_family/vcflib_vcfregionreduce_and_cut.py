@@ -25,10 +25,12 @@ class VcflibVcfregionreduceAndCutNode(VcflibBase):
     RETURN_TYPES = ("FILE", "FILE", "FILE", "FILE")
     RETURN_NAMES = ("output", "index", "sites", "sites_index")
     OUTPUT_FILENAMES = ('regions.vcf.gz', 'regions.vcf.gz.tbi', 'regions.sites.vcf.gz', 'regions.sites.vcf.gz.tbi')
-    STDOUT_OUTPUT_INDEX = 0
+    # The tool is started in the folder of the step, writes its own files
+    # there and prints nothing.
+    RUN_IN_NODE_OUTPUT_DIR = True
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfregionreduce_and_cut']
-    REQUIRED_CONDA_PACKAGES = ['vcflib']
+    REQUIRED_CONDA_PACKAGES = ['vcflib', 'moreutils']
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -81,12 +83,6 @@ class VcflibVcfregionreduceAndCutNode(VcflibBase):
         command.append(str(inputs.get('input', "")))
         command.append(str(inputs.get('directory', "")))
         return command
-
-    # The script starts pee, which is in moreutils.
-    REQUIRED_CONDA_PACKAGES = ["vcflib", "moreutils"]
-    RUN_IN_NODE_OUTPUT_DIR = True
-    # The script writes its files itself and prints nothing.
-    STDOUT_OUTPUT_INDEX = None
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:

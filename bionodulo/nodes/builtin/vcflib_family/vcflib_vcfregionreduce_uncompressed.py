@@ -25,7 +25,9 @@ class VcflibVcfregionreduceUncompressedNode(VcflibBase):
     RETURN_TYPES = ("FILE", "FILE")
     RETURN_NAMES = ("output", "index")
     OUTPUT_FILENAMES = ('regions.vcf.gz', 'regions.vcf.gz.tbi')
-    STDOUT_OUTPUT_INDEX = 0
+    # The tool is started in the folder of the step, writes its own files
+    # there and prints nothing.
+    RUN_IN_NODE_OUTPUT_DIR = True
     DOCUMENTATION_URL = 'https://github.com/vcflib/vcflib'
     REQUIRED_EXECUTABLES = ['vcfregionreduce_uncompressed']
     REQUIRED_CONDA_PACKAGES = ['vcflib']
@@ -81,10 +83,6 @@ class VcflibVcfregionreduceUncompressedNode(VcflibBase):
         command.append(str(inputs.get('input', "")))
         command.append(str(inputs.get('directory', "")))
         return command
-
-    RUN_IN_NODE_OUTPUT_DIR = True
-    # The script writes its files itself and prints nothing.
-    STDOUT_OUTPUT_INDEX = None
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:

@@ -808,6 +808,10 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     else:
         # No output flag declared: the tool writes to stdout by default (seqfu).
         streams["stdout"] = 0
+    if correction.get("in_output_dir"):
+        # The tool writes its own files in the folder it runs in, so nothing is
+        # read from stdout.
+        streams["stdout"] = None
     if output_kind != "dir" and "type" in changed_output:
         return_types = [changed_output["type"]]
     for name in extra_files:
@@ -824,6 +828,11 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
         raise ValueError(f"{node_id}: a node that returns a folder has no second output")
     stream_lines = "".join(f"    {stream.upper()}_OUTPUT_INDEX = {index}\n"
                            for stream, index in streams.items() if index is not None)
+    folder_lines = (
+        "    # The tool is started in the folder of the step, writes its own files\n"
+        "    # there and prints nothing.\n"
+        "    RUN_IN_NODE_OUTPUT_DIR = True\n"
+    ) if correction.get("in_output_dir") else ""
     fixed_block = f"        command.extend({list(correction['fixed'])!r})\n" if correction.get("fixed") else ""
 
     check_imports, needs_os, validate_block = render_checks(
@@ -855,8 +864,9 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
     aliases = [binary] + ([sub] if sub else [])
     command_head = (f"[{binary!r}, cls.SUBCOMMAND]" if sub else f"[{binary!r}]")
     # The conda package that provides the executable is not always the executable
-    # name (vcflib ships vcfcheck, vcf2tsv, ...).
-    conda_package = options.get("conda_package") or binary
+    # name (vcflib ships vcfcheck, vcf2tsv, ...), and a script may start a program
+    # from a second package.
+    conda_packages = list(correction.get("conda") or (options.get("conda_package") or binary,))
     several = {name: entry["several"] for name, entry in entries.items() if entry.get("several")}
     declarations = "".join(f"    {name} = {value!r}\n" for name, value in (
         ("CACHE_VERSION", correction.get("cache")),
@@ -898,9 +908,9 @@ class {class_name}({bases}):
     RETURN_TYPES = {_tuple_source(return_types)}
     RETURN_NAMES = {_tuple_source(return_names)}
     OUTPUT_FILENAMES = {tuple(filenames)!r}
-{stream_lines}{declarations}    DOCUMENTATION_URL = {documentation_url!r}
+{stream_lines}{folder_lines}{declarations}    DOCUMENTATION_URL = {documentation_url!r}
     REQUIRED_EXECUTABLES = [{binary!r}]
-    REQUIRED_CONDA_PACKAGES = [{conda_package!r}]
+    REQUIRED_CONDA_PACKAGES = {conda_packages!r}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

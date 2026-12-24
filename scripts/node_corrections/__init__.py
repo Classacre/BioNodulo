@@ -61,6 +61,12 @@ node id to a dictionary of these entries, all optional:
     now give another result.
 ``scratch_files``
     Files the tool writes into its scratch folder without looking first.
+``conda``
+    The conda packages the node needs, when the package of its executable is
+    not all of them (a script that starts a program from another package).
+``in_output_dir``
+    True: the tool is started in the folder of the step and writes its own
+    files there, so nothing is read from its stdout.
 ``check``, ``prepare``, ``extra``, ``members``
     Python text for what the entries above cannot say, without indentation:
     lines of VALIDATE_INPUTS (``return`` a sentence to refuse), the first
@@ -81,7 +87,7 @@ FILES = (
 )
 ENTRIES = frozenset({
     "description", "inputs", "arguments", "rules", "output", "more_outputs", "fixed", "delimited", "cache",
-    "scratch_files", "not_offered", "check", "prepare", "extra", "members",
+    "scratch_files", "not_offered", "conda", "in_output_dir", "check", "prepare", "extra", "members",
 })
 INPUT_ENTRIES = frozenset({
     "type", "flag", "description", "default", "options", "min", "max", "required", "blanks", "note", "path", "several",
