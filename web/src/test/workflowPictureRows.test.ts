@@ -90,12 +90,13 @@ function canvasRows(item: WorkflowNode, linked: string[], density: 'compact' | '
   };
 }
 
-/** Each drawn name is the canvas's, or a cut start of it. */
+/** Each drawn name is the canvas's, or its start and, after the ellipsis, nothing or its end. */
 function expectNames(drawn: string[], whole: string[]) {
   expect(drawn).toHaveLength(whole.length);
   drawn.forEach((name, i) => {
-    if (name.endsWith('…')) expect(whole[i].startsWith(name.slice(0, -1)), `"${name}" is a start of "${whole[i]}"`).toBe(true);
-    else expect(name).toBe(whole[i]);
+    const [start, end] = name.split('…');
+    if (end === undefined) expect(name).toBe(whole[i]);
+    else expect(whole[i].startsWith(start) && whole[i].endsWith(end), `"${name}" is "${whole[i]}" cut`).toBe(true);
   });
 }
 
