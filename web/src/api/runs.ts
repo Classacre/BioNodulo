@@ -25,6 +25,8 @@ export interface RunOptions {
   forceCloud?: boolean;
   /** Cloud run inputs (e.g. uploaded-file key map from the pre-flight). */
   inputs?: RunInputs;
+  /** The run is a row of a sample sheet, saved into the open tab's own cloud workflow; not sent to the website. */
+  sheetRow?: boolean;
 }
 
 /** The cloud workflow a run is submitted for. */
@@ -135,7 +137,10 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     host.ensureOwner();
     const revision = await host.currentRevision(wf, target.id);
     host.ensureOwner();
-    if (revision === null) throw err;
+    // At the revision that was named the row has not moved: the refusal was
+    // about something else, as when the run was cancelled while the website
+    // was still preparing it, and a second submission would start it again.
+    if (revision === null || revision === target.revision || Date.parse(revision) === Date.parse(target.revision)) throw err;
     // Inside an MCP host the person reviewed this attempt already.
     getMcpRuntime()?.allowResubmission(target.id);
     res = await request(revision);
