@@ -15,6 +15,7 @@ export default addSurfaceStrings({
     gpuAutoMatch: 'cheapest matching GPU instance picked for you',
     gpuCount: 'GPUs (A10)',
     none: 'None',
+    planUnknown: 'Your plan is not known yet. Until BioNodulo Cloud answers, sizes stay within {{vcpu}} vCPU / {{ram}} GB, which every plan allows.',
     ram: 'RAM (GB)',
     selected: 'Selected',
     title: 'Cloud compute',

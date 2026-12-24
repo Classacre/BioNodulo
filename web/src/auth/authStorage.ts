@@ -10,6 +10,8 @@ export interface AuthUser {
 const TOKEN_KEY = 'bionodulo_auth_token';
 const USER_KEY = 'bionodulo_auth_user';
 const OWN_KEY = 'bionodulo_own_session';
+/** What the desktop app's sign-in renews itself with (hooks/cloud/desktopOAuth.ts). */
+export const OAUTH_REFRESH_KEY = 'bionodulo_oauth_refresh';
 
 export interface AuthSession {
   token: string;
@@ -37,12 +39,17 @@ export function tokenExpired(token: string): boolean {
   return exp !== null && exp * 1000 <= Date.now();
 }
 
-/** Get the stored JWT token from localStorage */
+/**
+ * Get the stored JWT token from localStorage. One that has run out is
+ * forgotten, and the person with it, except for an account that can renew its
+ * sign-in: who it is stays known until the renewal.
+ */
 export function getToken(): string | null {
   try {
     const token = localStorage.getItem(TOKEN_KEY);
     if (token && tokenExpired(token)) {
-      clearToken();
+      if (cloudAccount() && localStorage.getItem(OAUTH_REFRESH_KEY)) localStorage.removeItem(TOKEN_KEY);
+      else clearToken();
       return null;
     }
     return token;
@@ -73,6 +80,12 @@ export function setAuthUser(user: AuthUser): void {
 export function cloudAccount(): AuthUser | null {
   const user = getAuthUser();
   return user?.kind === 'account' ? user : null;
+}
+
+/** The token of the cloud account; null for a guest, whose token the website did not issue. */
+export function accountToken(): string | null {
+  const token = getToken();
+  return token && cloudAccount() ? token : null;
 }
 
 /**
@@ -178,4 +191,37 @@ export async function refreshToken(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+// --- renewal of the cloud account's sign-in -------------------------------
+//
+// For requests to the website only. The app's own backend answers 401 to an
+// account it cannot check, which says nothing about the account, so the desktop
+// app's renewal must not be the refresher above.
+
+/** How asking for a new token went: 'unreachable' says nothing about the sign-in. */
+export type AccountRenewal = 'renewed' | 'refused' | 'unreachable';
+
+const RENEWAL_PAUSE_MS = 10 * 60_000;
+let accountRenewal: (() => Promise<AccountRenewal>) | null = null;
+let pausedUntil = 0;
+
+/** The desktop app's renewal while somebody is signed in; null when that ends. */
+export function registerAccountRenewal(renewal: typeof accountRenewal): void {
+  accountRenewal = renewal;
+  if (!renewal) pausedUntil = 0;
+}
+
+/**
+ * The website refused a token that had just been renewed. It may not know this
+ * app and refuse every one, so for a while its refusals ask for none.
+ */
+export function pauseAccountRenewal(): void {
+  if (accountRenewal) pausedUntil = Date.now() + RENEWAL_PAUSE_MS;
+}
+
+/** Renews the account's token; `afterRefusal` when the website refused the present one. */
+export async function renewAccountToken(afterRefusal = false): Promise<AccountRenewal> {
+  if (!accountRenewal) return await refreshToken() ? 'renewed' : 'refused';
+  return afterRefusal && Date.now() < pausedUntil ? 'refused' : accountRenewal();
 }

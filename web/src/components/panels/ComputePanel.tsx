@@ -3,7 +3,7 @@ import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { useComputeTerms } from '../../features/cloudRuns/computeRates';
-import { cloudConfigAtom, computeAutoAtom, computeSpecAtom } from '../../state/appAtoms';
+import { authUserAtom, cloudAccountReadyAtom, cloudConfigAtom, computeAutoAtom, computeSpecAtom } from '../../state/appAtoms';
 import {
   clampGpuSpec,
   computeAutoNote,
@@ -46,6 +46,8 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
   const [auto, setAuto] = useAtom(computeAutoAtom);
   const { rates, caps, plan } = useComputeTerms();
   const accountUrl = cloudConfig?.accountUrl ?? null;
+  const ready = useAtomValue(cloudAccountReadyAtom);
+  const authUser = useAtomValue(authUserAtom);
 
   const creditsPerHour = specCreditsPerHour(spec, rates);
   const isGpu = spec.kind === 'gpu';
@@ -65,7 +67,8 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
   }, [auto, recommendation, caps.maxVcpu, caps.maxRamGb, rates]);
 
   const upgradeUrl = accountUrl ? `${accountUrl.replace(/\/+$/, '')}/pricing` : null;
-  const isFree = !plan || plan === 'free';
+  // An unknown plan has the limits of the free one, which every plan allows.
+  const freeLimits = !plan || plan === 'free';
 
   /** Any manual slider edit: apply the change and stop tracking the workflow. */
   const applyManual = (next: ComputeSpec) => {
@@ -179,7 +182,7 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
             t('compute.gpuCount'),
             gpuCount,
             0,
-            isFree ? 1 : rates.gpu.maxGpuCount,
+            freeLimits ? 1 : rates.gpu.maxGpuCount,
             1,
             setGpuCount,
             v => (v === 0 ? t('compute.none') : `×${v}`),
@@ -234,13 +237,15 @@ export default function ComputePanel({ onClose, nodes, edges, objectInfo }: Comp
           )}
         </div>
 
-        {isFree && (
+        {freeLimits && (
             <div style={{
               border: '1px dashed var(--border, rgba(127,127,127,0.3))', borderRadius: 8, padding: 12,
               fontSize: 13, color: 'var(--muted)',
             }}>
-              {t('compute.freeCap', { vcpu: caps.maxVcpu, ram: caps.maxRamGb })}
-              {upgradeUrl && (
+              {plan ? t('compute.freeCap', { vcpu: caps.maxVcpu, ram: caps.maxRamGb })
+                : ready || authUser?.kind === 'account' ? t('compute.planUnknown', { vcpu: caps.maxVcpu, ram: caps.maxRamGb })
+                  : t('console.actions.cloudSignInRequired')}
+              {plan && upgradeUrl && (
                 <div style={{ marginTop: 8 }}>
                   <a className="btn btn-sm btn-primary" href={upgradeUrl} target="_blank" rel="noopener noreferrer">
                     {t('compute.upgrade')}
