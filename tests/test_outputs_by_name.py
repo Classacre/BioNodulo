@@ -301,7 +301,7 @@ async def test_a_workflow_with_cell_ranger_cooler_or_modkit_dmr_can_be_previewed
     steps = {
         "cellranger_count": {"create_bam": True, "run_id": "raw_feature_bc_matrix"},
         "cooler": {"mode": "csort", "chrom_sizes": "@"},
-        "modkit_dmr": {"segment": True, "output_prefix": "a.segments"},
+        "modkit_dmr": {"segment": True, "output_prefix": "a.segments.bed"},
     }
     nodes = [
         {"id": node_id, "type": node_id, "params": made_up_inputs(builtin_node_class(node_id), tmp_path / "data", settings)}
@@ -323,7 +323,7 @@ async def test_a_workflow_with_cell_ranger_cooler_or_modkit_dmr_can_be_previewed
             "possorted_bam": "possorted_genome_bam.bam",
         },
         "cooler": {"sorted_pairs": "sorted.pairs.gz", "sorted_pairs_index": "sorted.pairs.gz.px2"},
-        "modkit_dmr": {"dmr": "a.segments.dmr.bed", "segments": "a.segments.segments.bed", "log": "a.segments.dmr.log"},
+        "modkit_dmr": {"dmr": "a.segments.bed.dmr.bed", "segments": "a.segments.bed.segments.bed", "log": "a.segments.bed.dmr.log"},
     }
 
 
