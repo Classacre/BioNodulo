@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -91,6 +93,85 @@ async def test_python_code_uses_the_workflow_python_to_launch_its_sandbox(
     assert command[2] == str(captured["out_dir"])
     assert "bwrap" not in command
     assert result == {"ok": True}
+
+
+class Launcher:
+    """The sandbox launcher's own code on a made-up Python installation, up to the start of bwrap."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.python_root = (tmp_path / "a python").resolve()
+        executable = self.python_root / "bin" / "python3"
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        self.work_dir = tmp_path / "step"
+        self.work_dir.mkdir()
+        self.code: dict[str, object] = {"__name__": "sandbox_launcher"}
+        exec(compile(python_code.LAUNCHER_SOURCE, "sandbox_launcher.py", "exec"), self.code)
+        self.started: list[list[str]] = []
+        monkeypatch.setattr(sys, "base_prefix", str(self.python_root))
+        monkeypatch.setattr(sys, "_base_executable", str(executable), raising=False)
+        monkeypatch.setattr(sys, "argv", ["sandbox_launcher.py", str(self.work_dir)])
+        monkeypatch.setattr(shutil, "which", lambda _executable: "/usr/bin/bwrap")
+        monkeypatch.setattr("os.execv", lambda _program, command: self.started.append(command))
+
+    def command(self, library: Path | None) -> list[str]:
+        self.code["_loaded_libpython"] = lambda: library
+        self.code["main"]()  # type: ignore[operator]
+        return self.started.pop()
+
+
+@pytest.fixture
+def launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Launcher:
+    return Launcher(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("folder", ["lib", "lib64"])
+def test_the_sandbox_names_the_folder_of_a_shared_python_library_and_changes_nothing_else(
+    launcher: Launcher, folder: str
+) -> None:
+    built_in = launcher.command(None)
+    shared = launcher.command(launcher.python_root / folder / "libpython3.12.so.1.0")
+
+    added = ["--setenv", "LD_LIBRARY_PATH", f"/python/{folder}"]
+    at = shared.index("LD_LIBRARY_PATH") - 1
+    assert shared[at : at + 3] == added
+    assert shared[:at] + shared[at + 3 :] == built_in
+    assert at > shared.index("--clearenv")
+    assert "LD_LIBRARY_PATH" not in built_in
+
+
+def test_a_python_library_the_sandbox_does_not_show_is_named_in_one_sentence(
+    launcher: Launcher, tmp_path: Path
+) -> None:
+    library = tmp_path / "elsewhere" / "libpython3.12.so.1.0"
+
+    with pytest.raises(RuntimeError) as raised:
+        launcher.command(library)
+
+    assert launcher.started == []
+    assert str(library) in str(raised.value)
+    assert "\n" not in str(raised.value)
+
+
+def test_a_python_library_in_a_system_folder_the_sandbox_shows_needs_nothing(
+    launcher: Launcher, tmp_path: Path
+) -> None:
+    setting = launcher.code["_library_setting"]
+    system = (tmp_path / "usr" / "lib").resolve()
+    library = system / "x86_64-linux-gnu" / "libpython3.12.so.1.0"
+
+    assert setting(library, launcher.python_root, [system]) == []  # type: ignore[operator]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="asks the Linux loader")
+def test_the_launcher_sees_whether_this_python_runs_from_a_shared_library(launcher: Launcher) -> None:
+    name = f"libpython{sys.version_info.major}.{sys.version_info.minor}"
+    needs = subprocess.run(["ldd", sys.executable], capture_output=True, text=True, check=True).stdout
+
+    library = launcher.code["_loaded_libpython"]()  # type: ignore[operator]
+
+    assert (library is not None) == (name in needs)
+    assert library is None or (library.is_file() and library.name.startswith(name))
 
 
 @pytest.mark.asyncio

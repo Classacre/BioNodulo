@@ -52,7 +52,9 @@ jobs:
 
   python:
     name: Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    # Named, not "latest": the sandbox tests of the Python Code node use the
+    # image's bubblewrap and skip themselves without it.
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -77,6 +79,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,nanopore]" "$PYDANTIC_PIN"
+
+      - name: Check that the sandbox tests can run
+        run: bwrap --version
 
       - name: Compile Python sources
         run: python -m compileall bionodulo server.py main.py
@@ -192,7 +197,9 @@ jobs:
   e2e:
     name: Browser E2E
     needs: frontend
-    runs-on: ubuntu-latest
+    # Named, not "latest": Playwright installs its browser only on releases it
+    # knows, and the locked version does not know Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Check out repository

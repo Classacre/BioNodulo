@@ -308,9 +308,9 @@ def _opened_as(given: Path, target: Path) -> list[tuple[str, os.stat_result]]:
     """What the system opens for a path: under its resolved form *target* and as it was *given*.
 
     The two can be different files. Windows hands ``\\??\\C:\\x`` straight
-    to its object manager, wherever the process works, while ``resolve()`` reads
-    it as a path without a drive and answers another place; a step may open
-    either. One ``stat()`` when both are the same text.
+    to its object manager, wherever the process works, while ``resolve()`` of
+    Python 3.13 reads it as a path without a drive and answers another place; a
+    step may open either. One ``stat()`` when both are the same text.
     """
     texts = dict.fromkeys((os.fspath(target), os.fspath(given)))
     return [(text, info) for text in texts if (info := _stat_or_none(text)) is not None]

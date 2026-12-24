@@ -11,11 +11,12 @@ WSL: the command then runs in a Linux distribution, outside the environment
 and with Windows paths. So the shell is Git Bash, found by its full path.
 
 Git's ``bin\\bash.exe`` is the right one of its two: it sets ``MSYSTEM`` and
-puts Git's ``/mingw64/bin``, ``/usr/bin`` and ``~/bin`` on PATH, without
-which ``usr\\bin\\bash.exe`` started from outside finds no ``uname``,
-``sed`` or ``tr``. It puts them in FRONT of the PATH ``pixi run`` activated,
-though, so a program Git also ships (perl, gzip, tar, curl, openssl, sed,
-awk) would run as Git's copy instead of the environment's.
+puts Git's program folder (``/mingw64/bin``, ``/ucrt64/bin`` in newer Gits),
+``/usr/bin`` and ``~/bin`` on PATH, without which ``usr\\bin\\bash.exe``
+started from outside finds no ``uname``, ``sed`` or ``tr``. It puts them in
+FRONT of the PATH ``pixi run`` activated, though, so a program Git also ships
+(perl, gzip, tar, curl, openssl, sed, awk) would run as Git's copy instead of
+the environment's.
 ``posix_shell_script`` puts the environment's folders back in front.
 """
 
@@ -27,6 +28,11 @@ from collections.abc import Iterable, Mapping
 
 _BASH = "bash.exe"
 _GIT = "git.exe"
+
+# The folder of a Git install that holds the programs built for Windows. Its
+# name is the MSYS2 environment they were built in, which differs by release
+# (ucrt64 took over from mingw64) and by processor.
+_GIT_PROGRAM_FOLDERS = frozenset({"mingw64", "ucrt64", "clangarm64", "mingw32"})
 
 # Moves every PATH entry equal to or under the activated environment
 # ($CONDA_PREFIX, which pixi sets) to the front, both groups in their order.
@@ -86,17 +92,10 @@ def _git_root(git: str) -> str:
         return os.path.dirname(folder)
     if os.path.basename(folder).lower() == "bin":
         parent = os.path.dirname(folder)
-        if os.path.basename(parent).lower() == "mingw64":
+        if os.path.basename(parent).lower() in _GIT_PROGRAM_FOLDERS:
             return os.path.dirname(parent)
         return parent
     return folder
-
-
-def _bash_of_git(root: str) -> str | None:
-    for candidate in (os.path.join(root, "bin", _BASH), os.path.join(root, "usr", "bin", _BASH)):
-        if os.path.isfile(candidate):
-            return candidate
-    return None
 
 
 def find_posix_shell(path_entries: Iterable[str], environ: Mapping[str, str]) -> str | None:
@@ -107,7 +106,9 @@ def find_posix_shell(path_entries: Iterable[str], environ: Mapping[str, str]) ->
     ``%SYSTEMROOT%`` or in a WindowsApps folder is never taken. A
     ``usr\\bin\\bash.exe`` of a Git install gives way to the ``bin\\bash.exe``
     beside it. Then Git's own bash is found from ``git.exe`` on PATH, and
-    last in the usual install folders.
+    last in the usual install folders. A ``bin\\bash.exe`` in any of these
+    comes before every ``usr\\bin\\bash.exe``: MSYS2 ships a ``git.exe`` too,
+    but only the bare shell with it.
     """
     system_root = _setting(environ, "SYSTEMROOT") or r"C:\Windows"
     entries = [entry.strip().strip('"') for entry in path_entries]
@@ -130,9 +131,11 @@ def find_posix_shell(path_entries: Iterable[str], environ: Mapping[str, str]) ->
             roots.append(os.path.join(base, "Git"))
     if local := _setting(environ, "LOCALAPPDATA"):
         roots.append(os.path.join(local, "Programs", "Git"))
-    for root in roots:
-        if (bash := _bash_of_git(root)) is not None and not _in_windows_folders(bash, system_root):
-            return bash
+    for folder in ("bin", os.path.join("usr", "bin")):
+        for root in roots:
+            bash = os.path.join(root, folder, _BASH)
+            if os.path.isfile(bash) and not _in_windows_folders(bash, system_root):
+                return bash
     return None
 
 
