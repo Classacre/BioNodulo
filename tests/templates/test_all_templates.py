@@ -17,7 +17,14 @@ from fastapi.testclient import TestClient
 from bionodulo.api.routes.templates import get_workflow_template, list_workflow_templates
 from bionodulo.nodes.registry import NodeRegistry
 from bionodulo.workflow.control_flow import control_result_inputs
-from tests.support.templates import levels, load_template, nodes_by_id, template_paths, validate_with_registry
+from tests.support.templates import (
+    assert_graph,
+    levels,
+    load_template,
+    nodes_by_id,
+    template_paths,
+    validate_with_registry,
+)
 
 NODE_PACKAGE = Path(__file__).resolve().parents[2] / "bionodulo" / "nodes"
 NODE_INDEX = json.loads((NODE_PACKAGE / "node_index.json").read_text(encoding="utf-8"))
@@ -156,3 +163,13 @@ def test_the_app_serves_the_templates_over_http() -> None:
     assert [entry["id"] for entry in listing.json()["templates"]] == NAMES
     assert served.status_code == 200
     assert served.json() == load_template("fastq_qc_pipeline")
+
+
+def test_the_graph_check_notices_a_link_that_stands_twice() -> None:
+    link = {"from": {"node": "a", "output": "out"}, "to": {"node": "b", "input": "in"}}
+    workflow = {"nodes": [{"id": "a", "type": "x"}, {"id": "b", "type": "y"}], "edges": [link], "outputs": {}}
+    stated = {"nodes": {"a": "x", "b": "y"}, "wiring": ["a.out -> b.in"], "outputs": {}}
+
+    assert_graph(workflow, **stated)
+    with pytest.raises(AssertionError):
+        assert_graph({**workflow, "edges": [link, link]}, **stated)

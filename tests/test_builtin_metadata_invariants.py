@@ -30,10 +30,9 @@ KNOWN_GAPS = {
     # Run vendor binaries but name none.
     "lineardesign_optimize": {"external_tool_unnamed"},
     "sirius_formula_id": {"external_tool_unnamed"},
-    # R packages with no conda name, so no environment installs them.
+    # Loads an R package that has no conda name and that the node names no conda
+    # package for, so no environment installs it.
     "metaboanalyst_stats": {"r_package_without_conda_name"},
-    "xcms_peak_detection": {"r_package_without_conda_name"},
-    "xcms_retention_correction": {"r_package_without_conda_name"},
 }
 
 
@@ -85,7 +84,13 @@ def problems(node_id: str, info: dict[str, Any]) -> set[str]:
         found.add("package_name")
     if info["requires_external_tools"] and not (packages or info.get("required_system_packages")):
         found.add("external_tool_unnamed")
-    if any(package not in R_PACKAGE_TO_CONDA_PACKAGE for package in info["required_r_packages"]):
+    conda_packages = set(info["required_conda_packages"])
+    if any(
+        package not in R_PACKAGE_TO_CONDA_PACKAGE
+        # A node may name the conda package of an R package itself, under conda's naming rule.
+        and not conda_packages & {f"bioconductor-{package.lower()}", f"r-{package.lower()}"}
+        for package in info["required_r_packages"]
+    ):
         found.add("r_package_without_conda_name")
 
     documentation = info["documentation_url"]
