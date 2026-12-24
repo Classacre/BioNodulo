@@ -71,7 +71,7 @@ from bionodulo.workflow.graph import (
     cycle_nodes,
     upstream_nodes,
 )
-from bionodulo.workflow.ui_nodes import is_parameter_spec, is_ui_only, node_flag
+from bionodulo.workflow.ui_nodes import WIDGET_TYPES, is_parameter_spec, is_ui_only, node_flag, port_types
 
 logger = logging.getLogger(__name__)
 
@@ -187,9 +187,11 @@ def validate_workflow(
        validated recursively with these same rules; UI-only nodes such as
        notes and group frames are never executed and are skipped).
     3. Links join nodes and ports that exist; two links into an input that
-       takes one value are a warning.
+       takes one value are a warning, and so is a link from an output its
+       node does not make with its settings.
     4. No cycles (DAG); a loop or try/catch node's body is ordered on its own.
-    5. Required inputs are connected, set or have defaults, and no input holds
+    5. Required inputs are connected, set or have defaults (a number counts
+       only when it is one, not an empty text), and no input holds
        only ``***`` where a credential belongs (muted and bypassed nodes do
        not run and are not checked).
     6. ``{{name}}`` references name a workflow parameter or one of
@@ -372,6 +374,8 @@ def _check_level(
                 f"Edge from node '{src}' ({source_type}) references unknown output port '{source_port}'",
             )
     _warn_of_links_into_one_value(graph, report)
+    if fed_inputs is not None:
+        _warn_of_outputs_not_made(graph, fed_inputs, report)
 
     # Check 3: No cycles.
     #
@@ -449,14 +453,21 @@ def _check_level(
             continue
         connected = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
         values = graph.values(node_id)
-        literal = graph.literal_input_names(node_id)
+        literal = graph.literal_inputs(node_id)
         for in_name, spec in required.items():
-            if in_name in connected or in_name in values or in_name in literal:
+            if in_name in connected:
                 continue
+            if _is_a_number_without_default(spec):
+                # An empty text is no number: the run refuses the step. What a
+                # port of the subgraph hands in is not known here.
+                if fed_inputs is None or (node_id, str(in_name)) in fed_inputs:
+                    continue
+                if literal.get(in_name, values.get(in_name)) not in (None, ""):
+                    continue
             # A required input is also satisfied when its schema declares a
             # default value: the engine will substitute it at run time, so
             # the user never needs to wire or set it.
-            if _spec_has_default(spec):
+            elif in_name in values or in_name in literal or _spec_has_default(spec):
                 continue
             report.node(
                 node_id,
@@ -598,6 +609,87 @@ def _warn_of_links_into_one_value(graph: WorkflowGraph, report: _Report) -> None
                     f"Node '{node_id}' ({graph.node_type(node_id)}) input '{port}' takes one value but "
                     f"{count} links go into it: the run uses only the last of them that has a value"
                 )
+
+
+def _warn_of_outputs_not_made(
+    graph: WorkflowGraph, fed_inputs: frozenset[tuple[str, str]], report: _Report,
+) -> None:
+    """A warning for each link from an output its node does not make with the settings it has.
+
+    Only of a node whose plan alone says which outputs a run makes, and only
+    when all of its settings are known: one a link or a port of the subgraph
+    feeds, or that holds a ``{{parameter}}``, may choose another output in
+    the run. Then nothing is said, as when the plan cannot be made: a wrong
+    warning is worse than a missing one.
+    """
+    from bionodulo.nodes.planned_outputs import outputs_not_made, plan_names_all_outputs
+
+    made_by: dict[str, dict[str, Any] | None] = {}
+    for link in graph.links:
+        src, port, dst = link.ref.source, link.ref.source_port, link.ref.target
+        if src not in graph.nodes or dst not in graph.nodes or not port:
+            continue
+        if any(_does_not_run(graph.nodes[node_id]) for node_id in (src, dst)):
+            continue
+        node_class = graph.node_class(src)
+        if node_class is None or not plan_names_all_outputs(node_class) or port not in node_class.RETURN_NAMES:
+            continue
+        if src not in made_by:
+            made_by[src] = _outputs_made(graph, src, fed_inputs)
+        made = made_by[src]
+        if made is None or port not in (missing := outputs_not_made(node_class, made)):
+            continue
+        rest = ", ".join(name for name in node_class.RETURN_NAMES if name not in missing) or "nothing"
+        report.warnings.append(
+            f"Node '{src}' ({graph.node_type(src)}) does not make its output '{port}' with these settings, "
+            f"so the link into '{dst}' carries nothing; it makes: {rest}"
+        )
+
+
+def _outputs_made(
+    graph: WorkflowGraph, node_id: str, fed_inputs: frozenset[tuple[str, str]],
+) -> dict[str, Any] | None:
+    """The outputs a run of the node makes, or None when that cannot be told before the run."""
+    from bionodulo.execution.engine.inputs import without_empty_numbers
+    from bionodulo.nodes.planned_outputs import outputs_made_with
+
+    declared = graph.input_types(node_id) or {}
+    specs = {
+        str(name): spec
+        for section in ("required", "optional") if isinstance(declared.get(section), dict)
+        for name, spec in declared[section].items()
+    }
+    fed = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
+    fed |= {name for inner_id, name in fed_inputs if inner_id == node_id}
+    if any(_is_a_setting(specs[name]) for name in fed & specs.keys()):
+        return None
+    values = graph.values_with_defaults(node_id)
+    several = graph.list_input_names(node_id)
+    values |= {name: ["linked"] if name in several else "linked" for name in fed & specs.keys()}
+    if _iter_workflow_parameter_references(values, node_id):
+        return None
+    node_class = graph.node_class(node_id)
+    try:
+        return outputs_made_with(node_class, without_empty_numbers(node_class, values))
+    except Exception:  # noqa: BLE001 - what cannot be planned is not judged
+        logger.debug("The outputs of %s could not be planned", node_id, exc_info=True)
+        return None
+
+
+def _is_a_setting(spec: Any) -> bool:
+    """Whether an input takes a value that is no file: a widget of the editor, a list of plain values or a port for one."""
+    kinds = port_types(spec[0] if isinstance(spec, (list, tuple)) and spec else spec)
+    return is_parameter_spec(spec) or {kind.removesuffix("_LIST") for kind in kinds} <= WIDGET_TYPES
+
+
+def _is_a_number_without_default(spec: Any) -> bool:
+    """Whether an input takes a number and its declaration gives none: no default, or an empty one."""
+    parts = spec if isinstance(spec, (list, tuple)) else (spec,)
+    if not parts or parts[0] not in ("INT", "FLOAT"):
+        return False
+    options = parts[1] if len(parts) > 1 and isinstance(parts[1], dict) else {}
+    default = options.get("default")
+    return options.get("multiple") is not True and (not isinstance(default, (int, float)) or isinstance(default, bool))
 
 
 def _spec_has_default(spec: Any) -> bool:
