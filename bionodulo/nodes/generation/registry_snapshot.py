@@ -78,7 +78,7 @@ def link_types(record: Mapping[str, Any]) -> set[str]:
     return labels
 
 
-def annotations(record: Mapping[str, Any]) -> dict[str, bool]:
+def record_annotations(record: Mapping[str, Any]) -> dict[str, bool]:
     """Which kinds of metadata a registry record carries."""
     functions = [item for item in record.get("function") or [] if isinstance(item, dict)]
 
@@ -109,7 +109,7 @@ def score_record(record: Mapping[str, Any]) -> tuple[int, list[str]]:
     """
     types = {str(item) for item in record.get("toolType") or [] if item}
     labels = link_types(record)
-    present = annotations(record)
+    present = record_annotations(record)
     functions = [item for item in record.get("function") or [] if isinstance(item, dict)]
     publications = len(record.get("publication") or [])
     topics = len(record.get("topic") or [])
@@ -136,6 +136,6 @@ def score_record(record: Mapping[str, Any]) -> tuple[int, list[str]]:
 
 
 __all__ = [
-    "CONTAINER_TYPES", "DESCRIPTOR_TYPES", "EXECUTABLE_TYPES", "PACKAGE_TYPES", "annotations", "declared_links",
-    "family_of", "link_types", "load_verified_snapshot", "read_manifest", "score_record",
+    "CONTAINER_TYPES", "DESCRIPTOR_TYPES", "EXECUTABLE_TYPES", "PACKAGE_TYPES", "declared_links", "family_of",
+    "link_types", "load_verified_snapshot", "read_manifest", "record_annotations", "score_record",
 ]

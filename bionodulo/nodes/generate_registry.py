@@ -409,12 +409,15 @@ async def audit_generated_catalog(catalog: Path, output: Path) -> int:
     output.mkdir(parents=True, exist_ok=True)
     for value in json.loads(catalog.read_text(encoding="utf-8"))["specs"]:
         spec = parse_catalog_entry(value)
-        item = {"node_id": spec.identity.machine_id, "source_uri": spec.cwl_reference.source_uri,
-                "accession": spec.cwl_reference.biotools_accession, "contract_digest": spec.contract_digest()}
+        reference = spec.cwl_reference
+        if reference is None:
+            raise ValueError(f"{spec.identity.machine_id} is not a CWL reference spec; only those can be audited")
+        item: dict[str, object] = {"node_id": spec.identity.machine_id, "source_uri": reference.source_uri,
+                                   "accession": reference.biotools_accession, "contract_digest": spec.contract_digest()}
         target = output / spec.identity.machine_id
         target.mkdir(exist_ok=True)
         descriptor = target / "source.cwl"
-        descriptor.write_text(spec.cwl_reference.source_text, encoding="utf-8", newline="")
+        descriptor.write_text(reference.source_text, encoding="utf-8", newline="")
         try:
             result = subprocess.run([os.environ["BIONODULO_CWLTOOL"], "--skip-schemas", "--validate", str(descriptor)],
                                     capture_output=True, timeout=60)

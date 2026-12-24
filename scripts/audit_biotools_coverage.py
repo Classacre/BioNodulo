@@ -55,11 +55,11 @@ from bionodulo.nodes.generation.registry_snapshot import (
     DESCRIPTOR_TYPES,
     EXECUTABLE_TYPES,
     PACKAGE_TYPES,
-    annotations,
     declared_links,
     family_of,
     link_types,
     load_verified_snapshot,
+    record_annotations,
     score_record,
 )
 
@@ -331,7 +331,7 @@ def _ledger_row(record: dict, manifest: dict, existing_nodes: list[str], node_in
             "descriptor_candidates": sorted(labels & DESCRIPTOR_TYPES),
             "container_candidates": sorted(labels & CONTAINER_TYPES),
             "package_candidates": sorted(labels & PACKAGE_TYPES),
-            "annotations": annotations(record),
+            "annotations": record_annotations(record),
             "priority_score": score,
             "priority_reasons": reasons,
             "license": record.get("license") or None,
@@ -536,7 +536,7 @@ def audit(snapshot_dir: Path, output_dir: Path, *, root: Path = ROOT, check_impo
             for node in node_ids:
                 refreshed_links[node] = {"biotools_id": accession, "queried": True,
                                          "found": True, **summarize(record)}
-            present = annotations(record)
+            present = record_annotations(record)
             annotated = {field: present[field] for field in (
                 "edam_operation", "input_format", "output_format", "documentation", "version")}
             counters.update({field: int(value) for field, value in annotated.items()})
