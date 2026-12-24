@@ -273,7 +273,7 @@
    }
   },
   "no argument without a value": {
-   "at_most": 64,
+   "at_most": 63,
    "nodes": {
     "Add_a_column1 --non-computable-default": "a real value of this option",
     "amrfinderplus --gff": "starts without an input this setting needs",
@@ -281,7 +281,6 @@
     "amrfinderplus --organism": "starts without an input this setting needs",
     "amrfinderplus --protein": "starts without an input this setting needs",
     "amrfinderplus argument": "a place argument of its own script",
-    "arriba_draw_fusions -sf": "starts without an input this setting needs",
     "artic_minion -s": "starts without an input this setting needs",
     "artic_minion -tf": "starts without an input this setting needs",
     "artic_minion -xf": "starts without an input this setting needs",

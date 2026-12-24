@@ -755,6 +755,7 @@ def test_arriba_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
         "in_vitro",
         "intragenic_exonic",
         "internal_tandem_duplication",
+        "marginal_read_through",
     ]
     assert info["input"]["optional"]["strandedness"][1]["options"] == ["auto", "yes", "no", "reverse"]
     assert info["input"]["optional"]["output_fusions_discarded"][1]["default"] is True
@@ -863,7 +864,7 @@ def test_arriba_renders_commands_outputs_and_validates(tmp_path: Path) -> None:
         "--output=/work/arriba/fusions.pdf --cytobands=cytobands.tsv "
         "--proteinDomains='protein domains.gff3' --transcriptSelection=coverage "
         "--minConfidenceForCircosPlot=high --squishIntrons=FALSE --showIntergenicVicinity=closestGene "
-        "--sampleName='Tumor 01' --pdfWidth=12.5 --plotPanels=TRUE"
+        "--sampleName='Tumor 01' --pdfWidth=12.5"
     )
     assert node_class.PLAN_OUTPUTS({"output_fusion_bams": True, "do_viz": "yes"}, tmp_path) == [
         tmp_path / "arriba" / "fusions.tsv",
@@ -911,7 +912,7 @@ def test_arriba_draw_fusions_exposes_galaxy_metadata_inputs_outputs_and_doi() ->
     assert info["input"]["required"]["alignments"][0] == "BAM"
     assert info["input"]["required"]["annotation"][0] == "GTF"
     assert info["input"]["optional"]["genome_assembly"][0] == "FASTA"
-    assert info["input"]["optional"]["alignments_format"][1]["options"] == ["bam", "sam"]
+    assert info["input"]["optional"]["alignments_format"][1]["options"] == ["", "bam", "sam"]
     assert info["input"]["optional"]["transcript_selection"][1]["options"] == ["coverage", "provided", "canonical"]
     assert info["input"]["optional"]["plot_panels"][1]["default"] is False
     assert info["output"] == ["PDF"]
@@ -978,7 +979,7 @@ def test_arriba_draw_fusions_renders_commands_outputs_and_validates(tmp_path: Pa
         "--alignments=/work/arriba_draw_fusions/Aligned.sortedByCoord.out.bam --annotation='gencode v38.gtf' "
         "--output=/work/arriba_draw_fusions/fusions.pdf --transcriptSelection=canonical "
         "--minConfidenceForCircosPlot=medium --squishIntrons=FALSE --showIntergenicVicinity=closestGene "
-        "--sampleName='Tumor 01' --pdfWidth=11.5 --plotPanels=TRUE"
+        "--sampleName='Tumor 01' --pdfWidth=11.5"
     )
 
     assert node_class.VALIDATE_INPUTS({}) == "fusions is required"
@@ -1141,7 +1142,7 @@ def test_cherri_eval_renders_command_outputs_and_validation(tmp_path: Path) -> N
             "model_tar": "trained model.tgz",
             "context": 200,
             "use_structure": False,
-            "hand_feat": True,
+            "hand_feat": False,
             "occupied_regions": "occupied.pkl",
             "intarna_param_file": "intarna params.txt",
             "output": "/work/cherri_eval",
@@ -1150,7 +1151,7 @@ def test_cherri_eval_renders_command_outputs_and_validation(tmp_path: Path) -> N
         "mkdir -p /work/cherri_eval && cd /work/cherri_eval && export PYTHONHASHSEED=31337 && "
         "ln -s 'reference genome.fa' genome.fa && mkdir model_dir && tar -C model_dir -xvf 'trained model.tgz' "
         "> /dev/null && cherri eval -i1 'test interactions.csv' -g genome.fa -l 'genome lengths.tsv' -o . "
-        "-on cherri_eval -c 200 -st off -hf on -m model_dir/final_full.model -mp model_dir/features.npz "
+        "-on cherri_eval -c 200 -st off -hf off -m model_dir/final_full.model -mp model_dir/features.npz "
         "-i2 occupied.pkl -p 'intarna params.txt'"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -1324,7 +1325,7 @@ def test_chira_collapse_renders_deduplication_command_outputs_and_validation(tmp
     assert info["output_name"] == ["collapsed_fasta"]
     assert info["required_executables"] == ["chira_collapse.py", "gunzip"]
     assert info["required_conda_packages"] == ["chira"]
-    assert info["documentation_url"] == "https://github.com/BackofenLab/ChiRA"
+    assert info["documentation_url"] == "https://github.com/pavanvidem/chira"
     assert info["citation_dois"] == ["10.1093/gigascience/giaa158"]
     assert info["citation_urls"] == ["https://doi.org/10.1093/gigascience/giaa158"]
     assert "ChiRA: an integrated framework for chimeric read analysis" in info["citation_text"]
@@ -1374,7 +1375,7 @@ def test_chira_map_renders_alignment_command_outputs_and_validation(tmp_path: Pa
     assert info["output_name"] == ["mapped_bed", "unmapped_fasta"]
     assert info["required_executables"] == ["chira_map.py"]
     assert info["required_conda_packages"] == ["chira"]
-    assert info["documentation_url"] == "https://github.com/BackofenLab/ChiRA"
+    assert info["documentation_url"] == "https://github.com/pavanvidem/chira"
     assert info["citation_dois"] == ["10.1093/gigascience/giaa158"]
     assert info["citation_urls"] == ["https://doi.org/10.1093/gigascience/giaa158"]
     assert "ChiRA map" in info["search_aliases"]
@@ -1423,7 +1424,7 @@ def test_chira_map_renders_alignment_command_outputs_and_validation(tmp_path: Pa
         }
     ) == (
         "mkdir -p /work/chira_map && cd /work/chira_map && "
-        "chira_map.py -b -a clan -i reads.fasta -s2 10 -co 2 -f1 transcripts.fa -p ${GALAXY_SLOTS:-4} -o ./"
+        "chira_map.py -b -a clan -i reads.fasta -s2 10 -co 2 -h2 100 -f1 transcripts.fa -p ${GALAXY_SLOTS:-4} -o ./"
     )
     assert node_class.PLAN_OUTPUTS({"aligner": "bwa"}, tmp_path) == [
         tmp_path / "chira_map" / "sorted.bed",
@@ -1469,7 +1470,7 @@ def test_chira_merge_renders_locus_merging_command_outputs_and_validation(tmp_pa
     assert info["output_name"] == ["segments_bed", "merged_bed"]
     assert info["required_executables"] == ["chira_merge.py"]
     assert info["required_conda_packages"] == ["chira"]
-    assert info["documentation_url"] == "https://github.com/BackofenLab/ChiRA"
+    assert info["documentation_url"] == "https://github.com/pavanvidem/chira"
     assert info["citation_dois"] == ["10.1093/gigascience/giaa158"]
     assert info["citation_urls"] == ["https://doi.org/10.1093/gigascience/giaa158"]
     assert "ChiRA merge" in info["search_aliases"]
@@ -1565,7 +1566,7 @@ def test_chira_quantify_renders_locus_quantification_command_outputs_and_validat
     assert info["output_name"] == ["loci"]
     assert info["required_executables"] == ["chira_quantify.py"]
     assert info["required_conda_packages"] == ["chira"]
-    assert info["documentation_url"] == "https://github.com/BackofenLab/ChiRA"
+    assert info["documentation_url"] == "https://github.com/pavanvidem/chira"
     assert info["citation_dois"] == ["10.1093/gigascience/giaa158"]
     assert info["citation_urls"] == ["https://doi.org/10.1093/gigascience/giaa158"]
     assert "ChiRA quantify" in info["search_aliases"]
@@ -1628,19 +1629,19 @@ def test_chira_extract_renders_chimera_extraction_command_outputs_and_validation
     assert info["input"]["optional"]["tpm_cutoff"][1]["default"] == 0
     assert info["input"]["optional"]["tpm_cutoff"][1]["min"] == 0
     assert info["input"]["optional"]["tpm_cutoff"][1]["max"] == 1
-    assert info["input"]["optional"]["score_cutoff"][1]["max"] == 2
+    assert info["input"]["optional"]["score_cutoff"][1]["max"] == 1
     assert info["input"]["optional"]["hybridize"][1]["default"] is False
     assert info["input"]["optional"]["intarna_mode"][1]["options"] == ["H", "M", "S"]
     assert info["input"]["optional"]["seed_interaction"][1]["default"] is True
     assert info["input"]["optional"]["seed_bp"][1]["min"] == 2
-    assert info["input"]["optional"]["seed_bp"][1]["max"] == 20
+    assert info["input"]["optional"]["seed_bp"][1]["max"] == 19
     assert info["input"]["optional"]["accessibility"][1]["default"] is False
     assert info["input"]["optional"]["threads"][1]["default"] == 2
     assert info["output"] == ["TSV", "TSV"]
     assert info["output_name"] == ["chimeras", "interactions"]
     assert info["required_executables"] == ["chira_extract.py"]
     assert info["required_conda_packages"] == ["chira"]
-    assert info["documentation_url"] == "https://github.com/BackofenLab/ChiRA"
+    assert info["documentation_url"] == "https://github.com/pavanvidem/chira"
     assert info["citation_dois"] == ["10.1093/gigascience/giaa158"]
     assert info["citation_urls"] == ["https://doi.org/10.1093/gigascience/giaa158"]
     assert "ChiRA extract" in info["search_aliases"]
@@ -1653,7 +1654,7 @@ def test_chira_extract_renders_chimera_extraction_command_outputs_and_validation
             "loci": "loci.counts",
             "annot_choice": "no",
             "tpm_cutoff": 0.1,
-            "score_cutoff": 1.5,
+            "score_cutoff": 0.8,
             "chimeric_overlap": 3,
             "ref_type": "split",
             "ref_fasta1": "ref1.fa",
@@ -1672,7 +1673,7 @@ def test_chira_extract_renders_chimera_extraction_command_outputs_and_validation
         }
     ) == (
         "mkdir -p /work/chira_extract && cd /work/chira_extract && "
-        "chira_extract.py --loci loci.counts --tpm_cutoff 0.1 --score_cutoff 1.5 --chimeric_overlap 3 "
+        "chira_extract.py --loci loci.counts --tpm_cutoff 0.1 --score_cutoff 0.8 --chimeric_overlap 3 "
         "-f1 ref1.fa -f2 'ref 2.fa' -r --seed_bp 6 --seed_min_pu 0.2 --accessibility C --acc_width 120 "
         "--intarna_mode M --temperature 25 -s --processes ${GALAXY_SLOTS:-6} --out ./"
     )
@@ -1720,11 +1721,11 @@ def test_chira_extract_renders_chimera_extraction_command_outputs_and_validation
         "tpm_cutoff must be between 0 and 1"
     )
     assert node_class.VALIDATE_INPUTS({"loci": "loci.counts", "ref_type": "split", "score_cutoff": 2.2}) == (
-        "score_cutoff must be between 0 and 2"
+        "score_cutoff must be between 0 and 1"
     )
     assert node_class.VALIDATE_INPUTS(
         {"loci": "loci.counts", "ref_type": "split", "ref_fasta1": "r1.fa", "ref_fasta2": "r2.fa", "seed_bp": 1}
-    ) == "seed_bp must be between 2 and 20"
+    ) == "seed_bp must be between 2 and 19"
     assert node_class.VALIDATE_INPUTS(
         {"loci": "loci.counts", "ref_type": "split", "ref_fasta1": "r1.fa", "ref_fasta2": "r2.fa"}
     ) is True

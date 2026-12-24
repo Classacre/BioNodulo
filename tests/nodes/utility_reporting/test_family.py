@@ -401,3 +401,9 @@ async def test_qc_dashboard_escapes_metrics_and_rejects_bad_coverage(tmp_path: P
         await QCDashboardNode().run(run_name="sample", coverage_stats=str(coverage))
     with pytest.raises(ValueError, match="JSON object"):
         await QCDashboardNode().run(run_name="sample", custom_metrics="[]")
+
+
+def test_qc_dashboard_says_which_files_it_reads() -> None:
+    optional = QCDashboardNode.INPUT_TYPES()["optional"]
+    for name, word in (("alignment_stats", "flagstat"), ("variant_stats", "JSON"), ("coverage_stats", "depth and count")):
+        assert word in optional[name][1]["description"]

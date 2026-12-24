@@ -177,7 +177,7 @@ CHERRI_CITATION_TEXT = (
     "interactions with a trained model."
 )
 
-CHIRA_DOCUMENTATION_URL = "https://github.com/BackofenLab/ChiRA"
+CHIRA_DOCUMENTATION_URL = "https://github.com/pavanvidem/chira"
 
 CHIRA_CITATION_DOI = "10.1093/gigascience/giaa158"
 

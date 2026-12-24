@@ -482,7 +482,7 @@ def test_representative_commands_preserve_documented_argument_order(tmp_path: Pa
         }
     ) == (
         "mkdir -p /work/chira_map && cd /work/chira_map && chira_map.py -b -a clan -i collapsed.fa "
-        "-s2 12 -co 3 -f1 ref1.fa -f2 ref2.fa -p ${GALAXY_SLOTS:-6} -o ./"
+        "-s2 12 -co 3 -h2 100 -f1 ref1.fa -f2 ref2.fa -p ${GALAXY_SLOTS:-6} -o ./"
     )
 
     assert classes["chewbbaca_createschema"].render_command(
