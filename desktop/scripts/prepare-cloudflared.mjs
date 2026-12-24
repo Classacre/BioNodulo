@@ -15,8 +15,13 @@ import { downloadVerified, pinnedSha256 } from "./verified-download.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 
+// macOS stays behind because the app promises macOS 12. cloudflared 2026.10.0
+// for macOS is built with Go 1.27, whose programs need macOS 13, and names
+// macOS 15 as its minimum. Read both from the binary itself before moving on:
+// the Go version in cloudflared's build files is not the one the macOS
+// binaries are built with.
 const CLOUDFLARED_VERSION =
-  process.env.BIONODULO_CLOUDFLARED_VERSION || "2024.12.2";
+  process.env.BIONODULO_CLOUDFLARED_VERSION || (process.platform === "darwin" ? "2024.12.2" : "2026.12.2");
 
 // SHA-256 of every file this script may fetch, by release and file name, one
 // per operating system and architecture that has a published build. The
@@ -33,11 +38,13 @@ const CLOUDFLARED_VERSION =
 //   curl -sL <url> | tar -xzOf - cloudflared | sha256sum
 const CLOUDFLARED_SHA256 = {
   "2024.12.2": {
-    "cloudflared-windows-amd64.exe": "c2f4a3c3ea4c62eed562ede027d586a6044d35517e335e642f4e9783e651e4a3",
     "cloudflared-darwin-amd64.tgz": "71b17468bab0426b20959d4eeadfff3658d07c636beea472539e0781381559cc",
     "cloudflared-darwin-arm64.tgz": "30eb982ab6dda1e12dbc17b3a9d51c80362874544032930055354965b1930621",
-    "cloudflared-linux-amd64": "5237675a5e806120729acc78c5be02f9db5f406717699587abfa72b49b39fe40",
-    "cloudflared-linux-arm64": "96e8f95e878c1d4154d91c42781749ab66ca8088f1f3e6e6bc78c25c921e6b64",
+  },
+  "2026.12.2": {
+    "cloudflared-windows-amd64.exe": "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264",
+    "cloudflared-linux-amd64": "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2",
+    "cloudflared-linux-arm64": "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947",
   },
 };
 

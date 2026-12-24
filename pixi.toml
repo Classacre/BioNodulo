@@ -28,6 +28,8 @@ diskcache = ">=5.6.3"
 # WorkflowExecutor checks semantic contracts before every run. Their models
 # import Pydantic in the worker too, independently of the server.
 pydantic = ">=2.6.0"
+# The environment contract models check wheel names and versions with it.
+packaging = ">=23.2"
 # Cloud workers and the reference cache use the S3-compatible boto3 client for
 # R2, OCI, and AWS object storage. Keep it in the locked worker base rather
 # than bootstrapping an ambient pip install in the container image.
@@ -38,10 +40,6 @@ boto3 = ">=1.43.50,<1.44"
 # so it must live in the worker's own env. Kept minimal — heavy tools (BWA,
 # GATK, STAR, scanpy, …) still install on demand per workflow.
 biopython = ">=1.83"
-# matplotlib: same rationale — several in-process viz nodes (bp_msa_view and
-# other BaseNode renderers) import it directly to emit PNGs. Small, foundational
-# plotting lib; belongs in the worker base env so those nodes don't ImportError.
-matplotlib = ">=3.8"
 
 [environments]
 # Pixi always has a default environment; with no features it is the same set as
