@@ -14,7 +14,7 @@ import zlib
 from array import array
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.builtin._sidecar_staging import stage_reference_bundle
@@ -1477,6 +1477,8 @@ def _heatmap_distances(vectors: list[tuple[float | None, ...]]) -> list[array]:
     count = len(vectors)
     distances = [array("d", [math.inf]) * count for _ in range(count)]
     gaps = any(value is None for vector in vectors for value in vector)
+    # Without a gap no value is None, so the vectors are distances in full.
+    exact = cast("list[tuple[float, ...]]", vectors)
     largest = 0.0
     unrelated: list[tuple[int, int]] = []
     for first in range(count):
@@ -1491,7 +1493,7 @@ def _heatmap_distances(vectors: list[tuple[float | None, ...]]) -> list[array]:
                 squares = sum((x - y) ** 2 for x, y in shared)
                 distance = math.sqrt(squares * len(vectors[first]) / len(shared))
             else:
-                distance = math.dist(vectors[first], vectors[second])
+                distance = math.dist(exact[first], exact[second])
             distances[first][second] = distances[second][first] = distance
             largest = max(largest, distance)
     for first, second in unrelated:
@@ -8163,7 +8165,7 @@ class _HeatmapContract(VisualizationNode):
         show_rownames = bool(kwargs.get("show_rownames", True))
         show_colnames = bool(kwargs.get("show_colnames", True))
         vmin, vmax = (
-            None if str(value if value is not None else "").strip() == "" else float(value)
+            None if value is None or str(value).strip() == "" else float(value)
             for value in (kwargs.get("vmin"), kwargs.get("vmax"))
         )
         # Nodes saved earlier hold 0 for a limit that was never set. Where that 0

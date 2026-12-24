@@ -81,8 +81,10 @@ class LoFreqCallNode(CommandNode):
             cmd.append("--use-orphan")
         min_bq, min_alt_bq = inputs.get("min_bq"), inputs.get("min_alt_bq")
         # lofreq stops when min-bq is above min-alt-bq (6 when not given).
-        if min_bq not in (None, "") and int(min_bq) > int(6 if min_alt_bq in (None, "") else min_alt_bq):
-            min_alt_bq = min_bq
+        if min_bq is not None and str(min_bq) != "":
+            floor = 6 if min_alt_bq is None or str(min_alt_bq) == "" else int(min_alt_bq)
+            if int(min_bq) > floor:
+                min_alt_bq = min_bq
         _add_if_value(cmd, "--min-bq", min_bq)
         _add_if_value(cmd, "--min-alt-bq", min_alt_bq)
         _add_if_value(cmd, "--def-alt-bq", inputs.get("def_alt_bq"))

@@ -1932,7 +1932,7 @@ class CacheControlNode(WorkflowEnhancementContract):
                     and stored_here in this_run.get("cache_control_keys", [])
                     and not self._shows_a_failure(this_run)
                 )
-                or self._run_got_through(context, str((marker.get("params") or {}).get("run_id", "")))
+                or self._run_got_through(context, str(((marker or {}).get("params") or {}).get("run_id", "")))
             )
             cache_hit = bool(confirmed and not force_refresh and not expired)
 

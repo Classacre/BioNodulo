@@ -192,10 +192,9 @@ class _AegeanGaevalContract(ToolsIUCCommandContract):
             if result is not True:
                 return result
         weights = [inputs.get(key) for key in cls.WEIGHT_DEFAULTS]
-        total = sum(
-            float(default if weight in (None, "") else weight)
-            for weight, default in zip(weights, cls.WEIGHT_DEFAULTS.values())
-        )
+        total = 0.0
+        for weight, default in zip(weights, cls.WEIGHT_DEFAULTS.values()):
+            total += float(default) if weight is None or str(weight) == "" else float(weight)
         if abs(total - 1) > 0.00001:
             return f"alpha, beta, gamma and epsilon must add up to 1, they add up to {total:g}; change them together"
         for key in cls.EXPECTED_DEFAULTS:

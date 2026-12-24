@@ -113,7 +113,7 @@ class _ABRicateContract(ABRicateContractNode):
             if result is not True:
                 return result
         min_dna_id = inputs.get("min_dna_id")
-        if min_dna_id not in (None, "") and float(min_dna_id) == 0:
+        if min_dna_id is not None and str(min_dna_id) != "" and float(min_dna_id) == 0:
             return "min_dna_id must be above 0; ABRicate does not run with a minimum identity of 0"
         return True
 

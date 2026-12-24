@@ -222,16 +222,16 @@ class Export2GraphlanNode(CommandNode):
             if raw is None or str(raw) == "":
                 continue
             try:
-                value = float(raw)
+                number = float(raw)
             except (TypeError, ValueError):
                 return f"{name} must be a number"
-            if value < 0:
+            if number < 0:
                 return f"{name} must be >= 0"
             if name in cls.WHOLE_FLOAT_OPTIONS:
-                if value > 100:
+                if number > 100:
                     return f"{name} must be <= 100"
-                if not value.is_integer():
-                    return f"{name} {value:g} is not possible: export2graphlan takes a whole number, such as 75"
+                if not number.is_integer():
+                    return f"{name} {number:g} is not possible: export2graphlan takes a whole number, such as 75"
         for name in ("skip_rows", "metadata_row_list"):
             rows = str(inputs.get(name, "") or "")
             if rows and not re.fullmatch(r"\d+(,\d+)*", rows):
