@@ -897,9 +897,9 @@ class _CuteSVContract(VariantEvidenceContract):
                 "threads": ("INT", {"default": 4, "min": 1, "max": 64, "display": "slider"}),
             },
             "optional": {
-                "max_cluster_bias_ins": ("INT", {"default": 1000, "min": 50, "label": "Max Cluster Bias INS"}),
+                "max_cluster_bias_ins": ("INT", {"default": 1000, "min": 50, "label": "Max Cluster Bias INS", "description": "cuteSV suggests 1000 for PacBio HiFi and 100 for ONT and PacBio CLR; its own default is 100."}),
                 "min_size": ("INT", {"default": 30, "min": 10, "label": "Min SV Size"}),
-                "max_size": ("INT", {"default": 100000, "min": 1000, "label": "Max SV Size"}),
+                "max_size": ("INT", {"default": 100000, "min": -1, "label": "Max SV Size", "description": "Largest SV to report; -1 reports every size."}),
             },
             "hidden": {
                 "output": ("STRING", {}),
