@@ -611,7 +611,7 @@ class BCFtoolsROHNode(CoreBCFtoolsCommandNode):
                 ),
                 "af_file_index": (
                     "VCF_INDEX",
-                    {"default": "", "description": "Tabix index (TBI or CSI) beside af_file, required with it"},
+                    {"default": "", "description": "Tabix index of af_file; may be left empty if it lies beside the file"},
                 ),
                 "estimate_af": ("STRING", {"default": ""}),
                 "samples": ("STRING", {"default": ""}),
@@ -658,16 +658,18 @@ class BCFtoolsROHNode(CoreBCFtoolsCommandNode):
             return "af_tag, af_file, and estimate_af are mutually exclusive"
         if inputs.get("af_file") and (inputs.get("targets") or inputs.get("targets_file")):
             return "af_file cannot be combined with targets or targets_file"
-        if inputs.get("af_file"):
+        af_file = inputs.get("af_file")
+        if af_file:
             # Without the index roh stops reading at the first site and still exits 0 with an empty table.
-            if not inputs.get("af_file_index"):
+            if inputs.get("af_file_index"):
+                validation = validate_data_index(inputs, data_key="af_file", index_key="af_file_index")
+                if validation is not True:
+                    return validation
+            elif not any(Path(f"{af_file}{suffix}").is_file() for suffix in (".tbi", ".csi")):
                 return (
-                    "af_file needs its tabix index in af_file_index: compress the file with bgzip, "
-                    "then run tabix -s1 -b2 -e2 on it"
+                    f"af_file '{af_file}' has no tabix index: compress it with bgzip, run tabix -s1 -b2 -e2 on it "
+                    "and connect the index to af_file_index"
                 )
-            validation = validate_data_index(inputs, data_key="af_file", index_key="af_file_index")
-            if validation is not True:
-                return validation
         elif inputs.get("af_file_index"):
             return "af_file_index requires af_file"
         if uses_regions(inputs):

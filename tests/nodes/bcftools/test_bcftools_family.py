@@ -768,6 +768,20 @@ def test_bcftools_roh_frequency_file_goes_with_its_own_index(registry: NodeRegis
     assert node_class.VALIDATE_INPUTS({"input_file": "in.vcf", "af_file_index": "af.tab.gz.tbi"}) is not True
 
 
+@pytest.mark.parametrize("suffix", [".tbi", ".csi"])
+def test_bcftools_roh_frequency_file_index_beside_it_is_enough(
+    registry: NodeRegistry,
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    node_class = registry.get("bcftools_roh")
+    af_file = tmp_path / "af.tab.gz"
+    inputs = {"input_file": "in.vcf", "af_file": str(af_file), "af_file_index": ""}
+    assert "tabix" in str(node_class.VALIDATE_INPUTS(inputs))
+    Path(f"{af_file}{suffix}").write_bytes(b"index")
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+
+
 @pytest.mark.parametrize(
     "inputs",
     [
