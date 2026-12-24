@@ -409,15 +409,18 @@ describe('signing in to the cloud, and out of it', () => {
     expect(creates().at(-1)).toBe('ACCOUNT-2');
   });
 
-  it('in without an id_token, over a guest that was stored, still makes it the account that is signed in', async () => {
+  it('in without an id_token, over a guest that was stored, keeps no sign-in of that guest beside it', async () => {
     setAuthSession({ token: 'OLD-GUEST', user: { id: 'u_9', name: 'Old', color: '#123456', kind: 'guest' } });
     applyTokens(oauth, { access_token: 'ACCOUNT', refresh_token: 'refresh', expires_in: 3600 });
     editor();
     createLink();
-    // The guest's token goes first; the backend does not know it any more.
+    // Without an identity the account is stored under "me", which a second such
+    // account in this browser would share: the sign-in the own backend issued
+    // to the guest before must not be carried over to it.
     expect(await nameField()).toHaveValue('');
     await settle();
-    expect(creates()).toEqual(['OLD-GUEST']);
+    expect(ownSession()).toBeNull();
+    expect(creates()).toEqual(['ACCOUNT']);
     expect(getToken()).toBe('ACCOUNT');
     expect(getAuthUser()).toMatchObject({ id: 'me', kind: 'account' });
     expect(localStorage.getItem('bionodulo_oauth_refresh')).toBe('refresh');
