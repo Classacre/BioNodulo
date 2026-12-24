@@ -1,20 +1,22 @@
 // What the engine's check of a workflow found, as rows of the issue list: the
 // answer of POST /workflow/validate, and the refusal of POST /runs, name the
-// errors by node. Loaded when the engine first finds an error.
+// errors by node. Loaded when the engine first finds an error, or an address
+// in a step that most likely cannot open it.
 
 import { getDefaultStore } from 'jotai';
 import type { GraphError, NodeError, ValidationErrorCode } from '@bionodulo/contract';
-import type { ObjectInfo, Workflow } from '../../types';
+import type { NodeMetadata, ObjectInfo, Workflow } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
 import { getInnerWorkflow } from '../../utils/subgraphView';
 import { issueId, nodeTitleOf } from './graphChecks';
 import '../../i18n/locales/en-surfaces/issues';
-import { contentOf, engineIssuesAtom, issueSourcesAtom, type EngineIssue, type Issue } from './issuesStore';
+import { contentOf, engineIssuesAtom, issueSourcesAtom, type EngineIssue, type Issue, type IssueSeverity } from './issuesStore';
 
-/** The errors of an answer, by node and for the workflow as a whole. */
+/** The errors of an answer, by node and for the workflow as a whole, and its warnings, of which only those about an address are shown. */
 export interface EngineErrors {
   node_errors?: Record<string, NodeError[]>;
   graph_errors?: GraphError[];
+  warnings?: string[];
 }
 
 /** Errors about a value of a node; the others are about how the workflow is put together. */
@@ -25,8 +27,20 @@ const VALUE_CODES: ReadonlySet<ValidationErrorCode> = new Set([
 /** The engine names the node at the start of its text; the row names it already, by its title. */
 const NODE_PREFIX = /^Node '[^']*'(?: \([^)]*\))?:? /;
 
+/** An address its step cannot fetch, as the engine words it (_report_addresses in bionodulo/workflow/validation.py). */
+const ADDRESS = new RegExp("^((?:Subgraph '[^']*': )*)Node '([^']*)' \\([^)]*\\): '([^']*)' holds an address that begins with ([a-z][a-z0-9+.-]*://), "
+  + 'which (this step cannot fetch: it opens files only|this step cannot fetch: it fetches [^.]*\\. (?:Use S3 Download|Choose a file)|most tools cannot open\\. Put (?:S3 Download|Input File))');
+
+/** What the row of such a sentence says, by how the sentence goes on. */
+function addressTextKey(outcome: string): string {
+  if (outcome.endsWith('files only')) return 'issues.address.text';
+  const fromS3 = outcome.endsWith('S3 Download');
+  if (outcome.startsWith('most tools')) return fromS3 ? 'issues.address.toolS3' : 'issues.address.tool';
+  return fromS3 ? 'issues.address.s3Input' : 'issues.address.input';
+}
+
 /** The node an id of the engine names, one inside a subgraph as `<subgraph id>/<node id>`; null when it is not there. */
-function nodeNamed(id: string, workflow: Workflow, objectInfo: ObjectInfo): { nodeId: string; path: string[]; title: string } | null {
+function nodeNamed(id: string, workflow: Workflow, objectInfo: ObjectInfo): { nodeId: string; path: string[]; title: string; meta: NodeMetadata | null } | null {
   const path = id.split('/');
   const last = path.pop();
   let nodes = workflow.nodes;
@@ -35,7 +49,36 @@ function nodeNamed(id: string, workflow: Workflow, objectInfo: ObjectInfo): { no
     nodes = (host && getInnerWorkflow(host)?.nodes) ?? [];
   }
   const node = nodes.find(candidate => String(candidate.id) === last);
-  return node ? { nodeId: node.id, path, title: nodeTitleOf(node, objectInfo[node.type] ?? node.node_info ?? null) } : null;
+  const meta = (node && (objectInfo[node.type] ?? node.node_info)) ?? null;
+  return node ? { nodeId: node.id, path, title: nodeTitleOf(node, meta), meta } : null;
+}
+
+/**
+ * An address a step cannot fetch, in the words of the editor. The row of a
+ * step inside a subgraph stands on the subgraph node, as every error of the
+ * engine does there, and names the step. Null for any other text, and when the
+ * node is not there: an error is then shown as the engine worded it.
+ */
+function addressIssue(text: string, severity: IssueSeverity, workflow: Workflow, objectInfo: ObjectInfo): EngineIssue | null {
+  const [, hosts, nodeId, input, scheme, outcome] = ADDRESS.exec(text) ?? [];
+  if (outcome === undefined) return null;
+  const path = [...hosts.matchAll(/'([^']*)'/g)].map(host => host[1]);
+  const step = nodeNamed([...path, nodeId].join('/'), workflow, objectInfo);
+  const holder = path.length ? nodeNamed(path[0], workflow, objectInfo) : step;
+  if (!step || !holder) return null;
+  const label = paramLabel(input, step.meta?.input_types?.required?.[input] ?? step.meta?.input_types?.optional?.[input]);
+  return {
+    issue: {
+      id: `${issueId('value', path, nodeId, input)}:${scheme}`,
+      kind: 'value',
+      severity,
+      nodeId: holder.nodeId,
+      ...(path.length ? {} : { input }),
+      title: holder.title,
+      message: { key: addressTextKey(outcome), values: { input: path.length ? `${step.title}: ${label}` : label, scheme } },
+    },
+    foundIn: contentOf(workflow, holder.nodeId),
+  };
 }
 
 /**
@@ -66,8 +109,8 @@ function circleIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
 }
 
 function engineIssue(error: NodeError | GraphError, workflow: Workflow, objectInfo: ObjectInfo, nodeId?: string): EngineIssue {
-  const circle = circleIssue(error, workflow, objectInfo, nodeId);
-  if (circle) return circle;
+  const worded = circleIssue(error, workflow, objectInfo, nodeId) ?? addressIssue(error.message, 'blocker', workflow, objectInfo);
+  if (worded) return worded;
   const node = workflow.nodes.find(candidate => candidate.id === nodeId);
   const meta = node ? objectInfo[node.type] ?? node.node_info ?? null : null;
   const kind = VALUE_CODES.has(error.code) ? 'value' : 'connection';
@@ -91,9 +134,9 @@ function engineIssue(error: NodeError | GraphError, workflow: Workflow, objectIn
 }
 
 /**
- * Lists what the engine found in `workflow`, and returns it. The check of a
- * selection says nothing about the other nodes (`part`): what was known of
- * them stays.
+ * Lists what the engine found in `workflow`, and returns what stops a run of
+ * it. The check of a selection says nothing about the other nodes (`part`):
+ * what was known of them stays.
  */
 export function publishEngineErrors(workflow: Workflow, errors: EngineErrors, { part = false } = {}): Issue[] {
   const store = getDefaultStore();
@@ -101,6 +144,7 @@ export function publishEngineErrors(workflow: Workflow, errors: EngineErrors, { 
   const found = [
     ...Object.entries(errors.node_errors ?? {}).flatMap(([nodeId, list]) => list.map(error => engineIssue(error, workflow, objectInfo, nodeId))),
     ...(errors.graph_errors ?? []).map(error => engineIssue(error, workflow, objectInfo)),
+    ...(errors.warnings ?? []).flatMap(text => addressIssue(text, 'warning', workflow, objectInfo) ?? []),
   ];
   const workflowId = workflow.id ?? null;
   store.set(engineIssuesAtom, previous => {
@@ -108,5 +152,5 @@ export function publishEngineErrors(workflow: Workflow, errors: EngineErrors, { 
     const kept = part && previous.workflowId === workflowId ? previous.found.filter(({ issue }) => !ids.has(issue.id)) : [];
     return { workflowId, found: [...found, ...kept] };
   });
-  return found.map(({ issue }) => issue);
+  return found.flatMap(({ issue }) => (issue.severity === 'blocker' ? [issue] : []));
 }
