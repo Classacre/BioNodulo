@@ -33,6 +33,7 @@ class _Kaiju2TableContract(KaijuContractNode):
     CITATION_URLS = _KaijuContract.CITATION_URLS
     CITATION_TEXT = _KaijuContract.CITATION_TEXT
     VERSION = _KaijuContract.VERSION
+    CACHE_VERSION = "1.10.1-partial-ranks"
     SHELL = True
 
     @classmethod

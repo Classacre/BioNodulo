@@ -196,6 +196,7 @@ class _KrakentoolsBetaDiversityContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{KRAKENTOOLS_DOI}"]
     CITATION_TEXT = KRAKENTOOLS_CITATION_TEXT
     VERSION = "1.2.1"
+    CACHE_VERSION = "1.2.1-krona-level"
     SHELL = True
 
     @classmethod
