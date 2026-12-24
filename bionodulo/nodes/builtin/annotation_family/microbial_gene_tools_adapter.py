@@ -695,21 +695,36 @@ class AbriTAMRNode(CommandNode):
     VERSION = "1.3.0+galaxy0"
     SHELL = True
 
+    # species_config.json of abriTAMR 1.3.0. Its misspelled Vibrio_vulfinicus is left
+    # out: abriTAMR hands the name on to AMRFinderPlus, which does not know it.
     VALID_SPECIES = {
-        "Neisseria",
-        "Clostridioides_difficile",
         "Acinetobacter_baumannii",
+        "Burkholderia_cepacia",
+        "Burkholderia_pseudomallei",
+        "Burkholderia_mallei",
         "Campylobacter",
+        "Citrobacter_freundii",
+        "Clostridioides_difficile",
+        "Corynebacterium_diphtheriae",
+        "Enterobacter_asburiae",
+        "Enterobacter_cloacae",
         "Enterococcus_faecalis",
         "Enterococcus_faecium",
         "Escherichia",
-        "Klebsiella",
+        "Klebsiella_oxytoca",
+        "Klebsiella_pneumoniae",
+        "Neisseria_gonorrhoeae",
+        "Neisseria_meningitidis",
+        "Pseudomonas_aeruginosa",
         "Salmonella",
+        "Serratia_marcescens",
         "Staphylococcus_aureus",
         "Staphylococcus_pseudintermedius",
         "Streptococcus_agalactiae",
         "Streptococcus_pneumoniae",
         "Streptococcus_pyogenes",
+        "Vibrio_cholerae",
+        "Vibrio_parahaemolyticus",
     }
 
     @classmethod
@@ -758,11 +773,19 @@ class AbriTAMRNode(CommandNode):
         return outputs
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # abriTAMR writes the combined table only when some isolate has a hit.
+        return [path for path in outputs if path.name != "abritamr.txt"]
+
+    @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not cls._contigs(inputs):
             return "at least one contig FASTA is required"
-        if inputs.get("species") not in (None, "") and str(inputs.get("species")) not in cls.VALID_SPECIES:
-            return "species must be one of the supported abriTAMR species"
+        species = str(inputs.get("species") or "")
+        if species and species not in cls.VALID_SPECIES:
+            close = sorted(name for name in cls.VALID_SPECIES if name.startswith(f"{species}_"))
+            use = f"use {' or '.join(close)}" if close else "choose a species from the list or leave it empty"
+            return f"species '{species}' is not one abriTAMR 1.3.0 can use; {use}"
         if inputs.get("identity") not in (None, ""):
             try:
                 identity = float(inputs.get("identity"))
