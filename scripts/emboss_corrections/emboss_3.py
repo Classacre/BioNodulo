@@ -67,6 +67,16 @@ CORRECTIONS: dict[str, dict] = {
             },
         },
     },
+    # Both programs write their files into the EMBOSS data folder of the
+    # environment they run in and print nothing, so the step's own output is an
+    # empty file. Nothing in the node can change where they write: the package
+    # wraps each program in a shell script that exports its own EMBOSS_DATA.
+    "emboss_printsextract": {
+        "description": "Extract data from the PRINTS database for use by pscan. The files go into the EMBOSS data folder of the environment, not into this step.",
+    },
+    "emboss_rebaseextract": {
+        "description": "Process the REBASE database for the restriction enzyme programs. The files go into the EMBOSS data folder of the environment, not this step.",
+    },
     "emboss_preg": {
         "inputs": {
             "pattern": {
