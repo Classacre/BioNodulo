@@ -43,7 +43,14 @@ from bionodulo.core.credentials import (
     restore_masked,
     same_value,
 )
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, new_run_id, plain_name_problem, safe_run_dir
+from bionodulo.core.paths import (
+    ensure_within,
+    is_sensitive_workspace_path,
+    new_run_id,
+    plain_name_problem,
+    resolve_inside,
+    safe_run_dir,
+)
 from bionodulo.execution.events import SCOPE_OUTER
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
@@ -2655,8 +2662,8 @@ def _read_workspace_file(ctx: ToolContext, path: str, max_bytes: int | None = 16
     """
     root = _workspace_root(ctx).resolve()
     try:
-        target = (root / path).resolve()
-        target.relative_to(root)
+        # The model chooses the path, and a note in a foreign workflow can steer the model.
+        target = resolve_inside(path, root)
     except (ValueError, OSError):
         return {"error": "Path escapes the workspace root."}
     # File contents go to a third-party model and the model can be steered by
