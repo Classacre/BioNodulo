@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import Icon from '../ui/Icon';
 import { Skeleton } from '../ui/Skeleton';
+import { useComputeTerms } from '../../features/cloudRuns/computeRates';
 import { sheetBlockers, sheetSummary } from '../../features/issues/sheetGate';
+import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
 import type { ObjectInfo, Workflow, WorkflowNode, WorkflowParameter } from '../../types';
+import { specCreditsPerHour, specLabel } from '../../utils/computeSpec';
 import { coerceWorkflowParameterInput } from '../../utils/workflowParameters';
 import { logError } from '../../state/logging';
 import Dialog from '../ui/Dialog';
@@ -115,8 +119,24 @@ function workflowParameterName(mapping: string): string | null {
   return mapping.slice(WORKFLOW_PARAMETER_PREFIX.length);
 }
 
+/** The machine every row runs on in the cloud and what it costs while it runs. A rate, not a total: nobody knows how long a run takes. */
+function SheetMachine({ count }: { count: number }) {
+  const { t } = useTranslation();
+  const spec = useAtomValue(computeSpecAtom);
+  const { rates } = useComputeTerms();
+  const each = specCreditsPerHour(spec, rates);
+  return (
+    <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12 }}>
+      {t('batchSampleSheet.machine', {
+        count, machine: specLabel(spec, rates), each: each.toLocaleString(), all: (each * count).toLocaleString(),
+      })}
+    </p>
+  );
+}
+
 export default function BatchSampleSheetModal({ workflow, objectInfo = {}, onClose, onSubmit }: BatchSampleSheetModalProps) {
   const { t } = useTranslation();
+  const runsInCloud = Boolean(useAtomValue(cloudConfigAtom)?.editorMode);
   const [rawText, setRawText] = useState('');
   const [columnMap, setColumnMap] = useState<Record<number, string>>({});
   const [namePrefix, setNamePrefix] = useState(workflow.name || t('batchSampleSheet.defaultNamePrefix'));
@@ -393,6 +413,7 @@ export default function BatchSampleSheetModal({ workflow, objectInfo = {}, onClo
             </ol>
           </div>
         )}
+        {runsInCloud && parsed && parsed.rows.length > 0 && <SheetMachine count={parsed.rows.length} />}
         {error && <div role="alert" style={{ color: 'var(--danger, #dc3545)', fontSize: 12, whiteSpace: 'pre-line' }}>{error}</div>}
       </div>
     </Dialog>

@@ -1,6 +1,7 @@
 // The mark on a node's header while something on it would stop a run: an
-// input nothing fills, on the node or, for a subgraph node, inside it. Its
-// name says what to do; the Issues panel lists the same.
+// input nothing fills, on the node or, for a subgraph node, inside it. A value
+// that will most likely fail there, without being sure to, gets the quieter
+// mark of a warning. Its name says what to do; the Issues panel lists the same.
 
 import '../../styles/ux/issues.css';
 import { useMemo } from 'react';
@@ -20,11 +21,14 @@ export default function NodeIssueMark({ nodeId }: { nodeId: string }) {
   const { t } = useTranslation();
   const issues = useNodeIssues(nodeId);
   const blockers = issues.filter(issue => issue.severity === 'blocker');
-  if (blockers.length === 0) return null;
-  const label = blockers.map(issue => t(issue.message.key, issue.message.values)).join('; ');
+  // A failed run is a warning too, but the node shows that itself.
+  const shown = blockers.length > 0 ? blockers : issues.filter(issue => issue.kind === 'value');
+  if (shown.length === 0) return null;
+  const { severity } = shown[0];
+  const label = shown.map(issue => t(issue.message.key, issue.message.values)).join('; ');
   return (
-    <span className="bio-node-issue-mark" role="img" aria-label={label} title={label}>
-      <Icon name="warning" size={11} />
+    <span className="bio-node-issue-mark" data-severity={severity} role="img" aria-label={label} title={label}>
+      <Icon name={severity === 'blocker' ? 'warning' : 'info'} size={11} />
     </span>
   );
 }

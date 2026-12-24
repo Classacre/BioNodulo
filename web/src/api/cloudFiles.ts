@@ -14,6 +14,7 @@ import { assertUploadOrigin } from '../mcp/hostUtils';
 import { ApiError, apiGet, apiPost, apiRequest } from './client';
 import { getCloudSession } from './session';
 import i18n from '../i18n';
+import '../i18n/locales/en-surfaces/transfers';
 import {
   addTransfer, updateTransfer, newTransferId, type Transfer,
 } from '../state/transfers';

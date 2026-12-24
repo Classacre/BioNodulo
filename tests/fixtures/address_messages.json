@@ -1,0 +1,65 @@
+[
+  {
+    "name": "an s3 address in an input step",
+    "workflow": {"nodes": [{"id": "reads", "type": "input_file", "params": {"file": "s3://bucket/reads.fq?X-Amz-Signature=KEY"}}], "edges": []},
+    "node": "reads",
+    "code": "missing_required_value",
+    "input": "file",
+    "scheme": "s3",
+    "message": "Node 'reads' (input_file): 'file' holds an address that begins with s3://, which this step cannot fetch: it fetches http, https and ftp. Use S3 Download in its place."
+  },
+  {
+    "name": "another address an input step cannot fetch",
+    "workflow": {"nodes": [{"id": "reads", "type": "input_fastq", "params": {"reads": ["https://example.org/R1.fq", "gs://bucket/R2.fq"]}}], "edges": []},
+    "node": "reads",
+    "code": "missing_required_value",
+    "input": "reads",
+    "scheme": "gs",
+    "message": "Node 'reads' (input_fastq): 'reads' holds an address that begins with gs://, which this step cannot fetch: it fetches http, https and ftp. Choose a file or give an https address."
+  },
+  {
+    "name": "an address in a text that lists files",
+    "workflow": {"nodes": [{"id": "campaign", "type": "campaign_config_builder", "params": {"targets": "luc\ttemplates/data/luc.fa\negfp\thttps://example.org/egfp.fa"}}], "edges": []},
+    "node": "campaign",
+    "code": "missing_required_value",
+    "input": "targets",
+    "scheme": "https",
+    "message": "Node 'campaign' (campaign_config_builder): 'targets' holds an address that begins with https://, which this step cannot fetch: it opens files only. Name files it can open."
+  },
+  {
+    "name": "an address in a tool step",
+    "workflow": {"nodes": [{"id": "index", "type": "samtools_faidx", "params": {"reference": "https://example.org/genome.fa"}}], "edges": []},
+    "node": "index",
+    "code": null,
+    "input": "reference",
+    "scheme": "https",
+    "message": "Node 'index' (samtools_faidx): 'reference' holds an address that begins with https://, which most tools cannot open. Put Input File, or the input step for this kind of file, in front of it and link the two."
+  },
+  {
+    "name": "an s3 address in a tool step",
+    "workflow": {"nodes": [{"id": "index", "type": "samtools_faidx", "params": {"reference": "S3://bucket/genome.fa"}}], "edges": []},
+    "node": "index",
+    "code": null,
+    "input": "reference",
+    "scheme": "s3",
+    "message": "Node 'index' (samtools_faidx): 'reference' holds an address that begins with s3://, which most tools cannot open. Put S3 Download in front of it and link the two."
+  },
+  {
+    "name": "an address two subgraphs deep",
+    "workflow": {"nodes": [{"id": "outer", "type": "subgraph", "params": {"workflow": {"nodes": [{"id": "inner", "type": "subgraph", "params": {"workflow": {"nodes": [{"id": "reads", "type": "input_file", "params": {"file": "s3://bucket/reads.fq"}, "ui": {"title": "Patient reads"}}], "edges": []}, "input_ports": [], "output_ports": []}, "ui": {"title": "Trim"}}], "edges": []}, "input_ports": [], "output_ports": []}, "ui": {"title": "Quality"}}], "edges": []},
+    "node": "outer",
+    "code": "missing_required_value",
+    "input": null,
+    "scheme": "s3",
+    "message": "Subgraph 'outer': Subgraph 'inner': Node 'reads' (input_file): 'file' holds an address that begins with s3://, which this step cannot fetch: it fetches http, https and ftp. Use S3 Download in its place."
+  },
+  {
+    "name": "an address in a tool step inside a subgraph",
+    "workflow": {"nodes": [{"id": "sub", "type": "subgraph", "params": {"workflow": {"nodes": [{"id": "index", "type": "samtools_faidx", "params": {"reference": "https://example.org/genome.fa"}}], "edges": []}, "input_ports": [], "output_ports": []}, "ui": {"title": "Quality"}}], "edges": []},
+    "node": "sub",
+    "code": null,
+    "input": null,
+    "scheme": "https",
+    "message": "Subgraph 'sub': Node 'index' (samtools_faidx): 'reference' holds an address that begins with https://, which most tools cannot open. Put Input File, or the input step for this kind of file, in front of it and link the two."
+  }
+]
