@@ -53,6 +53,7 @@ def test_annotatemyids_exposes_galaxy_metadata_inputs_outputs_and_citation() -> 
         "REFSEQ",
         "SYMBOL",
         "ZFIN",
+        "TAIR",
     ]
     assert node_info["input"]["optional"]["output_cols"][1]["multiple"] is True
     assert node_info["input"]["optional"]["output_cols"][1]["default"] == [
@@ -135,7 +136,7 @@ def test_annotatemyids_renders_default_rscript_command_outputs_and_validation(tm
         "organism must be one of: Hs, Mm, Rn, Dm, Dr, At, Gg, Bt"
     )
     assert node_class.VALIDATE_INPUTS({"id_file": "ids.tsv", "id_type": "BAD"}) == (
-        "id_type must be one of: ENSEMBL, ENSEMBLPROT, ENSEMBLTRANS, ENTREZID, FLYBASE, GO, PATH, MGI, REFSEQ, SYMBOL, ZFIN"
+        "id_type must be one of: ENSEMBL, ENSEMBLPROT, ENSEMBLTRANS, ENTREZID, FLYBASE, GO, PATH, MGI, REFSEQ, SYMBOL, ZFIN, TAIR"
     )
 
 
@@ -174,8 +175,10 @@ def test_annotatemyids_renders_custom_columns_duplicate_filter_and_rscript_outpu
     assert node_class.VALIDATE_INPUTS({"id_file": "ids.tsv", "output_cols": []}) == "output_cols is required"
     assert node_class.VALIDATE_INPUTS(
         {"id_file": "ids.tsv", "output_cols": ["ENSEMBL", "BAD"]}
-    ) == "output_cols entries must be one of: ALIAS, ENSEMBL, ENTREZID, EVIDENCE, SYMBOL, GENENAME, REFSEQ, GO, ONTOLOGY, PATH"
-    assert node_class.VALIDATE_INPUTS({"id_file": "ids.tsv", "organism": "At", "id_type": "SYMBOL"}) is True
+    ) == "output_cols entries must be one of: ALIAS, ENSEMBL, ENTREZID, EVIDENCE, SYMBOL, GENENAME, REFSEQ, GO, ONTOLOGY, PATH, TAIR"
+    assert node_class.VALIDATE_INPUTS(
+        {"id_file": "ids.tsv", "organism": "At", "id_type": "SYMBOL", "output_cols": ["TAIR", "SYMBOL"]}
+    ) is True
 
 
 def test_argnorm_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
@@ -208,10 +211,8 @@ def test_argnorm_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
         "hamronization",
     ]
     assert node_info["input"]["optional"]["abricate_db"][1]["options"] == [
-        "sarg",
         "ncbi",
         "resfinder",
-        "resfinderfg",
         "deeparg",
         "megares",
         "argannot",
@@ -271,7 +272,8 @@ def test_argnorm_validates_tool_and_conditional_database_options() -> None:
         "tool must be one of: deeparg, argsoap, abricate, resfinder, amrfinderplus, groot, hamronization"
     )
     assert node_class.VALIDATE_INPUTS({"input": "results.tsv", "tool": "abricate", "abricate_db": "bad"}) == (
-        "abricate_db must be one of: sarg, ncbi, resfinder, resfinderfg, deeparg, megares, argannot"
+        "argNorm cannot normalize ABRicate results for the database 'bad'; "
+        "abricate_db must be one of: ncbi, resfinder, deeparg, megares, argannot"
     )
     assert node_class.VALIDATE_INPUTS({"input": "results.tsv", "tool": "groot", "groot_db": "bad"}) == (
         "groot_db must be one of: groot-resfinder, groot-argannot, groot-card, groot-db, groot-core-db"
@@ -298,7 +300,7 @@ def test_bp_genbank2gff3_exposes_galaxy_metadata_inputs_outputs_and_doi() -> Non
     assert node_info["input"]["required"]["genbank"][0] == "FILE"
     assert node_info["input"]["optional"]["infer_subfeatures"][1]["default"] is True
     assert node_info["input"]["optional"]["sofile"][1]["default"] == "__none__"
-    assert node_info["input"]["optional"]["sofile"][1]["options"] == ["__none__", "live", "url"]
+    assert node_info["input"]["optional"]["sofile"][1]["options"] == ["__none__", "url", "file"]
     assert node_info["input"]["optional"]["so_url"][1]["default"] == ""
     assert node_info["input"]["optional"]["ethresh"][1]["default"] == "1"
     assert node_info["input"]["optional"]["ethresh"][1]["options"] == ["0", "1", "2", "3"]
@@ -327,25 +329,26 @@ def test_bp_genbank2gff3_renders_sequence_ontology_and_alternate_model_options()
             "genbank": "sequence record.gb",
             "infer_subfeatures": False,
             "sofile": "url",
-            "so_url": "http://example.org/so.obo",
+            "so_url": "ontology/so.obo",
             "ethresh": "3",
             "model": "--noCDS",
             "typesource": "chromosome",
             "output": "/work/bp_genbank2gff3",
         }
     ) == (
-        "bp_genbank2gff3 --noinfer --sofile http://example.org/so.obo "
+        "bp_genbank2gff3 --noinfer --sofile ontology/so.obo "
         "--outdir - --ethresh 3 --noCDS --typesource chromosome 'sequence record.gb' "
         "> /work/bp_genbank2gff3/gff3.gff3"
     )
     assert node_class.render_command(
         {
             "genbank": "seq.gb",
-            "sofile": "live",
+            "sofile": "file",
+            "so_file": "so.obo",
             "output": "/work/bp_genbank2gff3",
         }
     ) == (
-        "bp_genbank2gff3 --sofile live --outdir - --ethresh 1 --CDS "
+        "bp_genbank2gff3 --sofile so.obo --outdir - --ethresh 1 --CDS "
         "--typesource contig seq.gb > /work/bp_genbank2gff3/gff3.gff3"
     )
 
@@ -355,7 +358,7 @@ def test_bp_genbank2gff3_validates_required_inputs_and_select_options() -> None:
 
     assert node_class.VALIDATE_INPUTS({}) == "genbank is required"
     assert node_class.VALIDATE_INPUTS({"genbank": "seq.gb", "sofile": "bad"}) == (
-        "sofile must be one of: __none__, live, url"
+        "sofile must be one of: __none__, url, file"
     )
     assert node_class.VALIDATE_INPUTS({"genbank": "seq.gb", "sofile": "url"}) == (
         "so_url is required when sofile is url"
@@ -1415,7 +1418,7 @@ def test_evidencemodeler_renders_gene_structure_command_outputs_and_validation(t
         "EVidenceModeler --sample_id galaxy --genome ./input_genome.fasta --gene_predictions ./input_predictions.gff "
         "--weights ./input_weights.txt --protein_alignments ./input_proteins.gff --segmentSize 100000 --overlapSize 10000 "
         "--stop_codons TAA,TGA,TAG --min_intron_length 20 --search_long_introns 0 --re_search_intergenic 0 "
-        "--terminal_intergenic_re_search 0 && cp galaxy.EVM.gff3 /work/evidencemodeler/galaxy.EVM.gff3 "
+        "--terminal_intergenic_re_search 10000 && cp galaxy.EVM.gff3 /work/evidencemodeler/galaxy.EVM.gff3 "
         "&& cp galaxy.EVM.pep /work/evidencemodeler/galaxy.EVM.pep"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -1462,7 +1465,10 @@ def test_fargene_renders_arg_prediction_command_outputs_and_validation(tmp_path:
     assert info["output"] == ["TXT", "TGZ", "TXT", "DIRECTORY", "DIRECTORY"]
     assert info["output_name"] == ["summary", "retrieved_fragments", "fargene_log", "hmmsearchresults", "predicted_genes"]
     assert info["input"]["required"]["input_type"][1]["options"] == ["paired", "collection", "sequence"]
-    assert info["input"]["required"]["models"][1]["options"] == ["class_a", "class_b_1_2", "class_b_3", "class_c", "class_d_1", "class_d_2", "qnr"]
+    assert info["input"]["required"]["models"][1]["options"] == [
+        "class_a", "class_b_1_2", "class_b_3", "class_c", "class_d_1", "class_d_2", "qnr",
+        "b1", "tet_efflux", "tet_rpg", "tet_enzyme",
+    ]
     assert "10.1186/s40168-019-0670-1" in info["citation_dois"]
     assert node_class.render_command(
         {
@@ -1482,13 +1488,14 @@ def test_fargene_renders_arg_prediction_command_outputs_and_validation(tmp_path:
             "output": "/work/fargene",
         }
     ) == (
-        "mkdir -p /work/fargene && ln -fs 'reads R1.fastq.gz' reads_R1.fastq && "
-        "ln -fs 'reads R2.fastq.gz' reads_R2.fastq && fargene --infiles '*.fastq' --meta --hmm-model class_b_1_2 "
+        "mkdir -p /work/fargene && gzip -dc 'reads R1.fastq.gz' > reads_R1.fastq && "
+        "gzip -dc 'reads R2.fastq.gz' > reads_R2.fastq && "
+        "fargene --infiles reads_R1.fastq reads_R2.fastq --meta --hmm-model class_b_1_2 "
         "--output fargene_output --tmp-dir tmp -p ${GALAXY_SLOTS:-8} --meta-score 0.4 --score 12 --protein "
         "--min-orf-length 120 --retrieve-whole --no-quality-filtering && tar -czf retrievedFragments.tar.gz "
         "fargene_output/retrievedFragments 2>&1 && cp fargene_output/results_summary.txt /work/fargene/results_summary.txt && "
         "cp retrievedFragments.tar.gz /work/fargene/retrievedFragments.tar.gz && cp fargene_analysis.log /work/fargene/fargene_analysis.log && "
-        "cp -r fargene_output/hmmsearchresults /work/fargene/hmmsearchresults && cp -r fargene_output/predictedGenes /work/fargene/predictedGenes"
+        "cp -r fargene_output/hmmsearchresults/. /work/fargene/hmmsearchresults && cp -r fargene_output/predictedGenes/. /work/fargene/predictedGenes"
     )
     assert node_class.render_command(
         {
@@ -1503,7 +1510,7 @@ def test_fargene_renders_arg_prediction_command_outputs_and_validation(tmp_path:
     ).startswith(
         "mkdir -p /work/fargene && ln -fs pair1_R1.fastq Pair_1_1.fastq && ln -fs pair1_R2.fastq Pair_1_2.fastq && "
         "ln -fs pair2_R1.fastq Pair_2_1.fastq && ln -fs pair2_R2.fastq Pair_2_2.fastq && "
-        "fargene --infiles '*.fastq' --meta --hmm-model qnr"
+        "fargene --infiles Pair_1_1.fastq Pair_1_2.fastq Pair_2_1.fastq Pair_2_2.fastq --meta --hmm-model qnr"
     )
     assert node_class.render_command(
         {
@@ -1518,12 +1525,13 @@ def test_fargene_renders_arg_prediction_command_outputs_and_validation(tmp_path:
         }
     ) == (
         "mkdir -p /work/fargene && ln -fs 'klebsiella plasmid.fasta' klebsiella_plasmid.fasta && "
-        "ln -fs contigs.fa contigs.fa.fasta && fargene --infiles '*.fasta' --hmm-model class_a --output fargene_output "
+        "ln -fs contigs.fa contigs.fa.fasta && fargene --infiles klebsiella_plasmid.fasta contigs.fa.fasta "
+        "--hmm-model class_a --output fargene_output "
         "--tmp-dir tmp -p ${GALAXY_SLOTS:-4} --no-orf-predict --orf-finder --store-peptides 2>&1 && "
         "cp fargene_output/results_summary.txt /work/fargene/results_summary.txt && "
         "cp fargene_analysis.log /work/fargene/fargene_analysis.log && "
-        "cp -r fargene_output/hmmsearchresults /work/fargene/hmmsearchresults && "
-        "cp -r fargene_output/predictedGenes /work/fargene/predictedGenes"
+        "cp -r fargene_output/hmmsearchresults/. /work/fargene/hmmsearchresults && "
+        "cp -r fargene_output/predictedGenes/. /work/fargene/predictedGenes"
     )
     assert node_class.PLAN_OUTPUTS({"input_type": "paired"}, tmp_path) == [
         tmp_path / "fargene" / "results_summary.txt",
@@ -1538,12 +1546,15 @@ def test_fargene_renders_arg_prediction_command_outputs_and_validation(tmp_path:
         tmp_path / "fargene" / "hmmsearchresults",
         tmp_path / "fargene" / "predictedGenes",
     ]
+    assert not (tmp_path / "fargene" / "hmmsearchresults").exists()
+    assert not (tmp_path / "fargene" / "predictedGenes").exists()
     assert node_class.VALIDATE_INPUTS({}) == "input_type must be one of: paired, collection, sequence"
     assert node_class.VALIDATE_INPUTS({"input_type": "paired", "R1": "r1.fastq"}) == "R1 and R2 are required for paired input"
     assert node_class.VALIDATE_INPUTS({"input_type": "collection"}) == "input_collection is required for collection input"
     assert node_class.VALIDATE_INPUTS({"input_type": "sequence"}) == "input_sequence is required for sequence input"
     assert node_class.VALIDATE_INPUTS({"input_type": "sequence", "input_sequence": ["a.fa"], "models": "bad"}) == (
-        "models must be one of: class_a, class_b_1_2, class_b_3, class_c, class_d_1, class_d_2, qnr"
+        "models must be one of: class_a, class_b_1_2, class_b_3, class_c, class_d_1, class_d_2, qnr, "
+        "b1, tet_efflux, tet_rpg, tet_enzyme"
     )
     assert node_class.VALIDATE_INPUTS({"input_type": "sequence", "input_sequence": ["a.fa"], "models": "class_a", "score": -1}) == (
         "score must be >= 0"
@@ -1570,11 +1581,8 @@ def test_bcftools_annotate_renders_tabular_annotation_command_and_output(tmp_pat
             "collapse": "snps",
             "regions": "chr1:1-1000",
             "regions_overlap": "1",
-            "targets": "targets.bed",
-            "targets_overlap": "0",
             "samples": "S1,S2",
             "include": "QUAL>30",
-            "exclude": "FILTER='LowQual'",
             "output_type": "v",
             "threads": 8,
             "output": "/work/bcftools_annotate",
@@ -1621,16 +1629,10 @@ def test_bcftools_annotate_renders_tabular_annotation_command_and_output(tmp_pat
         "chr1:1-1000",
         "--regions-overlap",
         "1",
-        "--targets",
-        "targets.bed",
-        "--targets-overlap",
-        "0",
         "--samples",
         "S1,S2",
         "--include",
         "QUAL>30",
-        "--exclude",
-        "FILTER='LowQual'",
         "--output-type",
         "v",
         "--threads",
@@ -1709,7 +1711,7 @@ def test_bcftools_annotate_renders_vcf_annotation_and_removal_modes(tmp_path: Pa
         {"input_file": "calls.vcf", "annotation_format": "none", "output_type": "bad"}
     ) == "output_type must be one of: b, u, z, v"
     assert node_class.VALIDATE_INPUTS({"input_file": "calls.vcf", "annotation_format": "bad"}) == (
-        "annotation_format must be one of: none, vcf, tab"
+        "annotation_format must be empty or one of: none, vcf, tab"
     )
     assert (
         node_class.VALIDATE_INPUTS(
@@ -2114,3 +2116,10 @@ def test_gffcompare_validates_required_inputs_reference_sequence_and_ranges() ->
             "S": True,
         }
     ) is True
+
+
+def test_abritamr_succeeds_without_the_combined_table_when_nothing_is_found(tmp_path: Path) -> None:
+    node_class = _node_class("abritamr")
+    planned = node_class.PLAN_OUTPUTS({}, tmp_path)
+    assert planned[0].name == "abritamr.txt"
+    assert node_class.REQUIRED_OUTPUT_PATHS({}, planned) == planned[1:]

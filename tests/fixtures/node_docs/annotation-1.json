@@ -1,0 +1,321 @@
+[
+  {
+    "finding": "N0060",
+    "node": "abritamr",
+    "why": "A species abriTAMR takes was refused by the node.",
+    "source": "https://raw.githubusercontent.com/MDU-PHL/abritamr/v1.3.0/abritamr/species_config.json",
+    "inputs": {"contig": ["{tmp}/a.fasta"], "species": "Pseudomonas_aeruginosa", "identity": 0.9},
+    "has": ["--species Pseudomonas_aeruginosa"]
+  },
+  {
+    "finding": "N0060",
+    "node": "abritamr",
+    "why": "Plain Klebsiella was offered and stops the tool.",
+    "source": "https://raw.githubusercontent.com/MDU-PHL/abritamr/v1.3.0/abritamr/species_config.json",
+    "inputs": {"contig": ["{tmp}/a.fasta"], "species": "Klebsiella", "identity": 0.9},
+    "refuses": "use Klebsiella_oxytoca or Klebsiella_pneumoniae"
+  },
+  {
+    "finding": "N0063",
+    "node": "amrfinderplus",
+    "why": "Klebsiella_aerogenes is in no AMRFinderPlus database.",
+    "source": "https://raw.githubusercontent.com/wiki/ncbi/amr/Running-AMRFinderPlus.md",
+    "inputs": {"database": "{tmp}/db", "nucleotide_input": "{tmp}/a.fasta", "organism": "Klebsiella_aerogenes"},
+    "refuses": "use Klebsiella_pneumoniae"
+  },
+  {
+    "finding": "N0065",
+    "node": "amrfinderplus",
+    "why": "An identity between -1 and 0 passed the node and stopped the run.",
+    "source": "https://raw.githubusercontent.com/ncbi/amr/amrfinder_v4.2.7/amrfinder.cpp",
+    "inputs": {"database": "{tmp}/db", "nucleotide_input": "{tmp}/a.fasta", "ident_min": -0.5},
+    "refuses": "ident_min"
+  },
+  {
+    "finding": "N0067",
+    "node": "amrfinderplus",
+    "why": "The database label stayed empty instead of falling back to the folder name.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/amrfinderplus/amrfinderplus.xml",
+    "inputs": {"database": "{tmp}/db_2026", "nucleotide_input": "{tmp}/a.fasta", "add_version_columns": true},
+    "has": [" db_2026 "]
+  },
+  {
+    "finding": "N0068",
+    "node": "annotate_vcf",
+    "why": "A lua: op was accepted but vcfanno got no -lua file and stopped.",
+    "source": "https://raw.githubusercontent.com/brentp/vcfanno/v0.3.9/vcfanno.go",
+    "make": {
+      "config.toml": "[[annotation]]\nfile = \"db.vcf.gz\"\nfields = [\"AF\"]\nnames = [\"db_af\"]\nops = [\"lua:vals[1]\"]\n",
+      "db.vcf.gz": "x",
+      "db.vcf.gz.tbi": "x",
+      "in.vcf.gz": "x"
+    },
+    "inputs": {
+      "vcf": "{tmp}/in.vcf.gz",
+      "annotation_files": ["{tmp}/db.vcf.gz"],
+      "annotation_indexes": ["{tmp}/db.vcf.gz.tbi"],
+      "vcfanno_config": "{tmp}/config.toml"
+    },
+    "has": [" -lua "]
+  },
+  {
+    "finding": "N0070",
+    "node": "annotatemyids",
+    "why": "Arabidopsis has no ENSEMBL ids in its annotation package.",
+    "source": "https://raw.githubusercontent.com/Bioconductor/AnnotationDbi/RELEASE_3_18/R/methods-geneCentricDbs.R",
+    "inputs": {"id_file": "{tmp}/ids.tsv", "organism": "At"},
+    "refuses": "TAIR"
+  },
+  {
+    "finding": "N0070",
+    "node": "annotatemyids",
+    "why": "Arabidopsis locus ids could not be used at all.",
+    "source": "https://raw.githubusercontent.com/Bioconductor/AnnotationDbi/RELEASE_3_18/R/methods-geneCentricDbs.R",
+    "inputs": {"id_file": "{tmp}/ids.tsv", "organism": "At", "id_type": "TAIR", "output_cols": ["TAIR", "SYMBOL"]},
+    "has": ["id_type <- \"TAIR\"", "output_cols <- \"TAIR,SYMBOL\""]
+  },
+  {
+    "finding": "N0071",
+    "node": "annovar",
+    "why": "gnomad40_genome does not exist for hg19, and it is in the default protocol.",
+    "source": "https://annovar.openbioinformatics.org/en/latest/user-guide/download/",
+    "inputs": {"vcf": "{tmp}/in.vcf.gz", "humandb_dir": "{tmp}/humandb", "buildver": "hg19"},
+    "refuses": "gnomad211_genome"
+  },
+  {
+    "finding": "N0099",
+    "node": "argnorm",
+    "why": "argNorm does not normalize ABRicate results for the sarg database, which was the default.",
+    "source": "https://raw.githubusercontent.com/BigDataBiology/argNorm/v1.0.0/argnorm/normalizers.py",
+    "inputs": {"input": "{tmp}/in.tsv", "tool": "abricate"},
+    "has": ["argnorm abricate --db ncbi"]
+  },
+  {
+    "finding": "N0099",
+    "node": "argnorm",
+    "why": "A stored resfinderfg value stops argNorm.",
+    "source": "https://raw.githubusercontent.com/BigDataBiology/argNorm/v1.0.0/argnorm/normalizers.py",
+    "inputs": {"input": "{tmp}/in.tsv", "tool": "abricate", "abricate_db": "resfinderfg"},
+    "refuses": "resfinderfg"
+  },
+  {
+    "finding": "N0098",
+    "node": "bakta",
+    "why": "A Bakta database with its own amrfinderplus-db folder stopped the command before Bakta started.",
+    "source": "https://raw.githubusercontent.com/oschwengers/bakta/v1.9.4/README.md",
+    "inputs": {"input_file": "{tmp}/g.fasta", "bakta_db": "{tmp}/db", "amrfinder_db": "{tmp}/amr"},
+    "has": ["/db/* database_path && rm -f database_path/amrfinderplus-db && mkdir -p database_path/amrfinderplus-db && ln -s"]
+  },
+  {
+    "finding": "N0073",
+    "node": "bakta",
+    "why": "Bakta draws no plot in metagenome mode, so copying it failed after the whole run.",
+    "source": "https://raw.githubusercontent.com/oschwengers/bakta/v1.9.4/bakta/main.py",
+    "inputs": {"input_file": "{tmp}/g.fasta", "bakta_db": "{tmp}/db", "amrfinder_db": "{tmp}/amr", "meta": true},
+    "lacks": ["bakta_output.svg"],
+    "files": ["annotation_tsv.tsv", "annotation_gff3.gff3", "annotation_ffn.fasta"]
+  },
+  {
+    "finding": "N0073",
+    "node": "bakta",
+    "why": "With --skip-cds Bakta writes no hypothetical protein files.",
+    "source": "https://raw.githubusercontent.com/oschwengers/bakta/v1.9.4/bakta/main.py",
+    "inputs": {
+      "input_file": "{tmp}/g.fasta",
+      "bakta_db": "{tmp}/db",
+      "amrfinder_db": "{tmp}/amr",
+      "skip_analysis": ["--skip-cds", "--skip-plot"],
+      "output_selection": ["file_tsv", "hypo_tsv", "hypo_fa", "file_plot"]
+    },
+    "lacks": ["hypotheticals", "bakta_output.svg"],
+    "files": ["annotation_tsv.tsv"]
+  },
+  {
+    "finding": "N0076",
+    "node": "barrnap",
+    "why": "barrnap 0.9 stops unless the reject threshold is above 0.",
+    "source": "https://raw.githubusercontent.com/tseemann/barrnap/0.9/bin/barrnap",
+    "inputs": {"fasta_file": "{tmp}/g.fasta", "reject": 0},
+    "refuses": "reject must be greater than 0"
+  },
+  {
+    "finding": "N0077",
+    "node": "bcftools_annotate",
+    "why": "A connected annotation file was left out without a message.",
+    "source": "https://raw.githubusercontent.com/samtools/bcftools/1.24/vcfannotate.c",
+    "inputs": {"input_file": "{tmp}/in.vcf.gz", "annotations": "{tmp}/db.vcf.gz", "columns": "INFO/AF"},
+    "has": ["--annotations "]
+  },
+  {
+    "finding": "N0077",
+    "node": "bcftools_annotate",
+    "why": "A stored 'none' with a connected file would leave the file out.",
+    "source": "https://raw.githubusercontent.com/samtools/bcftools/1.24/vcfannotate.c",
+    "inputs": {"input_file": "{tmp}/in.vcf.gz", "annotations": "{tmp}/db.vcf.gz", "columns": "INFO/AF", "annotation_format": "none"},
+    "refuses": "annotation_format 'none'"
+  },
+  {
+    "finding": "N0078",
+    "node": "bcftools_annotate",
+    "why": "A compressed annotation source was compressed a second time.",
+    "source": "https://raw.githubusercontent.com/samtools/htslib/1.23.1/bgzip.c",
+    "inputs": {"input_file": "{tmp}/in.vcf.gz", "annotations": "{tmp}/db.vcf.gz", "columns": "INFO/AF", "annotation_format": "vcf"},
+    "has": ["set -o pipefail && bgzip -dc ", "/db.vcf.gz | bgzip -c > "],
+    "lacks": ["bgzip -c {tmp}/db.vcf.gz"]
+  },
+  {
+    "finding": "N0079",
+    "node": "bcftools_annotate",
+    "why": "bcftools annotate has no --targets option.",
+    "source": "https://raw.githubusercontent.com/samtools/bcftools/1.24/vcfannotate.c",
+    "inputs": {"input_file": "{tmp}/in.vcf.gz", "targets": "chr1"},
+    "refuses": "use regions"
+  },
+  {
+    "finding": "N0080",
+    "node": "bcftools_annotate",
+    "why": "bcftools takes only one of --include and --exclude.",
+    "source": "https://raw.githubusercontent.com/samtools/bcftools/1.24/vcfannotate.c",
+    "inputs": {"input_file": "{tmp}/in.vcf.gz", "include": "QUAL>10", "exclude": "QUAL<5"},
+    "refuses": "include and exclude"
+  },
+  {
+    "finding": "N0081",
+    "node": "bcftools_annotate",
+    "why": "The annotation_columns input never reached the command.",
+    "source": "https://samtools.github.io/bcftools/bcftools.html#annotate",
+    "inputs": {"input_file": "{tmp}/in.vcf.gz", "annotations": "{tmp}/db.vcf.gz", "annotation_columns": "INFO/AF", "annotation_format": "vcf"},
+    "has": ["--columns INFO/AF"]
+  },
+  {
+    "finding": "N0084",
+    "node": "bp_genbank2gff3",
+    "why": "The script cannot open a web address as the ontology file.",
+    "source": "https://raw.githubusercontent.com/bioperl/bioperl-live/release-1-7-2/scripts/Bio-DB-GFF/bp_genbank2gff3.pl",
+    "inputs": {"genbank": "{tmp}/a.gbk", "sofile": "url", "so_url": "http://example.org/so.obo"},
+    "refuses": "so_file"
+  },
+  {
+    "finding": "N0084",
+    "node": "bp_genbank2gff3",
+    "why": "There was no way to give a downloaded ontology file.",
+    "source": "https://raw.githubusercontent.com/bioperl/bioperl-live/release-1-7-2/scripts/Bio-DB-GFF/bp_genbank2gff3.pl",
+    "inputs": {"genbank": "{tmp}/a.gbk", "sofile": "file", "so_file": "{tmp}/so.obo"},
+    "has": ["--sofile {tmp}/so.obo"]
+  },
+  {
+    "finding": "N0085",
+    "node": "bp_genbank2gff3",
+    "why": "The live download writes its messages into the GFF3 and its address is retired.",
+    "source": "https://raw.githubusercontent.com/bioperl/bioperl-live/release-1-7-2/scripts/Bio-DB-GFF/bp_genbank2gff3.pl",
+    "inputs": {"genbank": "{tmp}/a.gbk", "sofile": "live"},
+    "refuses": "live"
+  },
+  {
+    "finding": "N0086",
+    "node": "evidencemodeler",
+    "why": "The three re-search options are lengths in bp, and a real length was refused.",
+    "source": "https://raw.githubusercontent.com/EVidenceModeler/EVidenceModeler/EVidenceModeler-v2.1.0/EVidenceModeler",
+    "inputs": {
+      "input_genome": "{tmp}/g.fasta",
+      "input_predictions": "{tmp}/p.gff3",
+      "input_weights": "{tmp}/w.txt",
+      "input_proteins": "{tmp}/pr.gff3",
+      "search_long_introns": "10000",
+      "re_search_intergenic": "5000",
+      "terminal_intergenic_re_search": "20000"
+    },
+    "has": ["--search_long_introns 10000 --re_search_intergenic 5000 --terminal_intergenic_re_search 20000"]
+  },
+  {
+    "finding": "N0087",
+    "node": "evidencemodeler",
+    "why": "The shown default 0 did not switch the terminal re-search off; the tool uses 10000.",
+    "source": "https://raw.githubusercontent.com/EVidenceModeler/EVidenceModeler/EVidenceModeler-v2.1.0/EVidenceModeler",
+    "inputs": {"input_genome": "{tmp}/g.fasta", "input_predictions": "{tmp}/p.gff3", "input_weights": "{tmp}/w.txt", "input_proteins": "{tmp}/pr.gff3"},
+    "has": ["--terminal_intergenic_re_search 10000"]
+  },
+  {
+    "finding": "N0089",
+    "node": "evidencemodeler",
+    "why": "EVidenceModeler stops when the overlap is 0.",
+    "source": "https://raw.githubusercontent.com/EVidenceModeler/EVidenceModeler/EVidenceModeler-v2.1.0/EVidenceModeler",
+    "inputs": {"input_genome": "{tmp}/g.fasta", "input_predictions": "{tmp}/p.gff3", "input_weights": "{tmp}/w.txt", "input_proteins": "{tmp}/pr.gff3", "overlapsize": 0},
+    "refuses": "overlapsize must be >= 1"
+  },
+  {
+    "finding": "N0090",
+    "node": "fargene",
+    "why": "The quoted *.fasta reached fargene as a file name that does not exist.",
+    "source": "https://raw.githubusercontent.com/thanhleviet/fargene/v0.1/fargene_analysis/fargene_analysis.py",
+    "inputs": {"input_type": "sequence", "input_sequence": ["{tmp}/a.fasta", "{tmp}/b.fasta"]},
+    "has": ["fargene --infiles a.fasta.fasta b.fasta.fasta --hmm-model"],
+    "lacks": ["*.fasta"]
+  },
+  {
+    "finding": "N0090",
+    "node": "fargene",
+    "why": "The quoted *.fastq reached fargene as a file name that does not exist.",
+    "source": "https://raw.githubusercontent.com/thanhleviet/fargene/v0.1/fargene_analysis/fargene_analysis.py",
+    "inputs": {"input_type": "paired", "R1": "{tmp}/s_R1.fastq", "R2": "{tmp}/s_R2.fastq"},
+    "has": ["fargene --infiles s_R1.fastq.fastq s_R2.fastq.fastq --meta"],
+    "lacks": ["*.fastq"]
+  },
+  {
+    "finding": "N0092",
+    "node": "fargene",
+    "why": "Gzipped reads were linked under a .fastq name, which fargene cannot read.",
+    "source": "https://raw.githubusercontent.com/thanhleviet/fargene/v0.1/fargene_analysis/utils.py",
+    "inputs": {"input_type": "paired", "R1": "{tmp}/s_R1.fastq.gz", "R2": "{tmp}/s_R2.fastq.gz"},
+    "has": ["gzip -dc {tmp}/s_R1.fastq.gz > s_R1.fastq.fastq", "gzip -dc {tmp}/s_R2.fastq.gz > s_R2.fastq.fastq"],
+    "lacks": ["ln -fs {tmp}/s_R1.fastq.gz"]
+  },
+  {
+    "finding": "N0092",
+    "node": "fargene",
+    "why": "A gzipped pair of a collection was linked under a .fastq name.",
+    "source": "https://raw.githubusercontent.com/thanhleviet/fargene/v0.1/fargene_analysis/utils.py",
+    "inputs": {"input_type": "collection", "input_collection": [{"identifier": "s", "forward": "{tmp}/s_1.fq.gz", "reverse": "{tmp}/s_2.fq.gz"}]},
+    "has": ["gzip -dc {tmp}/s_1.fq.gz > s_1.fastq", "gzip -dc {tmp}/s_2.fq.gz > s_2.fastq", "--infiles s_1.fastq s_2.fastq"]
+  },
+  {
+    "finding": "N0093",
+    "node": "fargene",
+    "why": "The result folders ended up one level deeper than the outputs say.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/fargene/fargene.xml",
+    "inputs": {"input_type": "sequence", "input_sequence": ["{tmp}/a.fasta"]},
+    "has": ["cp -r fargene_output/hmmsearchresults/. ", "cp -r fargene_output/predictedGenes/. "]
+  },
+  {
+    "finding": "N0094",
+    "node": "fargene",
+    "why": "A list of read files, as the trimming nodes give, was refused as empty.",
+    "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/fargene/fargene.xml",
+    "inputs": {"input_type": "collection", "input_collection": ["{tmp}/a_R1.fastq", "{tmp}/a_R2.fastq", "{tmp}/b_R1.fastq", "{tmp}/b_R2.fastq"]},
+    "has": ["ln -fs {tmp}/b_R1.fastq pair_2_1.fastq", "--infiles pair_1_1.fastq pair_1_2.fastq pair_2_1.fastq pair_2_2.fastq --meta"]
+  },
+  {
+    "finding": "N0094",
+    "node": "fargene",
+    "why": "An odd number of read files cannot be paired.",
+    "source": "https://raw.githubusercontent.com/thanhleviet/fargene/v0.1/fargene_analysis/fargene_analysis.py",
+    "inputs": {"input_type": "collection", "input_collection": ["{tmp}/a_R1.fastq", "{tmp}/a_R2.fastq", "{tmp}/b_R1.fastq"]},
+    "refuses": "3 files"
+  },
+  {
+    "finding": "N0095",
+    "node": "fargene",
+    "why": "A minimum ORF length of 90 was shown but never passed; fargene then uses 90 percent of the model length.",
+    "source": "https://raw.githubusercontent.com/thanhleviet/fargene/v0.1/fargene_analysis/utils.py",
+    "inputs": {"input_type": "sequence", "input_sequence": ["{tmp}/a.fasta"], "min_orf_length": 90},
+    "has": ["--min-orf-length 90"]
+  },
+  {
+    "finding": "N0096",
+    "node": "fargene",
+    "why": "Four models that ship with fargene 0.1 could not be chosen.",
+    "source": "https://raw.githubusercontent.com/thanhleviet/fargene/v0.1/fargene_analysis/fargene_analysis.py",
+    "inputs": {"input_type": "sequence", "input_sequence": ["{tmp}/a.fasta"], "models": "tet_efflux"},
+    "has": ["--hmm-model tet_efflux"]
+  }
+]

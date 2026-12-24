@@ -3335,7 +3335,26 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1038/s41598-021-91456-0"]
     CITATION_TEXT = "AMRFinderPlus and the Reference Gene Catalog facilitate examination of the genomic links among antimicrobial resistance, stress response, and virulence."
     VERSION = "4.2.7"
+    # A database without version.txt is now labelled with its folder name.
+    CACHE_VERSION = "4.2.7-database-label"
     SHELL = True
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if cls._has_organism(inputs) and str(inputs.get("organism", "")) == "Klebsiella_aerogenes":
+            return (
+                "organism 'Klebsiella_aerogenes' is not in the AMRFinderPlus database; "
+                "use Klebsiella_pneumoniae, which also covers K. aerogenes"
+            )
+        ident_min = inputs.get("ident_min")
+        if ident_min not in (None, ""):
+            try:
+                identity = float(ident_min)
+            except (TypeError, ValueError):
+                return "ident_min must be a number"
+            if identity != -1 and not 0 <= identity <= 1:
+                return f"ident_min must be -1 (curated thresholds) or between 0 and 1, not {ident_min}"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def _report_path(cls, inputs: dict[str, Any], filename: str) -> str:
@@ -3396,7 +3415,7 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
     @classmethod
     def _add_version_columns_command(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         database = str(inputs.get("database", ""))
-        database_name = str(inputs.get("database_name", Path(database).name or "amrfinderplus_database"))
+        database_name = str(inputs.get("database_name") or Path(database).name or "amrfinderplus_database")
         cmd.extend([
             "&&",
             # "python -c" puts the working folder first on the module path, where another
@@ -3501,7 +3520,7 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
                 "organism": ("STRING", {"default": "", "options": AMRFINDERPLUS_ORGANISMS, "description": "Taxonomic group for point mutation screening"}),
                 "mutation_all": ("BOOLEAN", {"default": False, "description": "Report genotypes at all screened point mutation locations"}),
                 "report_common": ("BOOLEAN", {"default": False, "description": "Report proteins common to the taxonomy group when plus and organism options are enabled"}),
-                "ident_min": ("FLOAT", {"default": -1, "min": -1, "max": 1, "description": "Minimum amino acid identity; -1 uses curated thresholds"}),
+                "ident_min": ("FLOAT", {"default": -1, "min": -1, "max": 1, "description": "Minimum identity of a match, 0 to 1; -1 uses curated thresholds"}),
                 "coverage_min": ("FLOAT", {"default": 0.5, "min": 0, "max": 1, "description": "Minimum coverage of the reference protein"}),
                 "translation_table": ("STRING", {"default": "11", "options": AMRFINDERPLUS_TRANSLATION_TABLES, "description": "NCBI genetic code for translated BLAST"}),
                 "plus": ("BOOLEAN", {"default": False, "description": "Include stress response, biocide, virulence, and other plus genes"}),

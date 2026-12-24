@@ -36,7 +36,7 @@ class ArgNormNode(CommandNode):
     SHELL = True
 
     TOOLS = ["deeparg", "argsoap", "abricate", "resfinder", "amrfinderplus", "groot", "hamronization"]
-    ABRICATE_DBS = ["sarg", "ncbi", "resfinder", "resfinderfg", "deeparg", "megares", "argannot"]
+    ABRICATE_DBS = ["ncbi", "resfinder", "deeparg", "megares", "argannot"]
     GROOT_DBS = ["groot-resfinder", "groot-argannot", "groot-card", "groot-db", "groot-core-db"]
 
     @classmethod
@@ -52,7 +52,7 @@ class ArgNormNode(CommandNode):
         tool = cls._tool(inputs)
         cmd = ["argnorm", tool]
         if tool == "abricate":
-            cmd.extend(["--db", str(inputs.get("abricate_db", "sarg") or "sarg")])
+            cmd.extend(["--db", str(inputs.get("abricate_db", "ncbi") or "ncbi")])
         elif tool == "groot":
             cmd.extend(["--db", str(inputs.get("groot_db", "groot-resfinder") or "groot-resfinder")])
         cmd.extend(["-i", str(inputs.get("input", "")), "-o", cls._output_path(inputs)])
@@ -73,9 +73,12 @@ class ArgNormNode(CommandNode):
         tool = cls._tool(inputs)
         if tool not in cls.TOOLS:
             return f"tool must be one of: {', '.join(cls.TOOLS)}"
-        abricate_db = str(inputs.get("abricate_db", "sarg") or "sarg")
+        abricate_db = str(inputs.get("abricate_db", "ncbi") or "ncbi")
         if tool == "abricate" and abricate_db not in cls.ABRICATE_DBS:
-            return f"abricate_db must be one of: {', '.join(cls.ABRICATE_DBS)}"
+            return (
+                f"argNorm cannot normalize ABRicate results for the database '{abricate_db}'; "
+                f"abricate_db must be one of: {', '.join(cls.ABRICATE_DBS)}"
+            )
         groot_db = str(inputs.get("groot_db", "groot-resfinder") or "groot-resfinder")
         if tool == "groot" and groot_db not in cls.GROOT_DBS:
             return f"groot_db must be one of: {', '.join(cls.GROOT_DBS)}"
@@ -99,7 +102,7 @@ class ArgNormNode(CommandNode):
                 "abricate_db": (
                     "STRING",
                     {
-                        "default": "sarg",
+                        "default": "ncbi",
                         "options": cls.ABRICATE_DBS,
                         "description": "ABRicate database used for the input annotations",
                     },
