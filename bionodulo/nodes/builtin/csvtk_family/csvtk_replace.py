@@ -28,6 +28,7 @@ class CsvtkReplaceNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('csvtk_replace.out',)
+    BLANK_TEXTS = ('pattern',)
     DOCUMENTATION_URL = 'https://github.com/shenwei356/csvtk'
     REQUIRED_EXECUTABLES = ['csvtk']
     REQUIRED_CONDA_PACKAGES = ['csvtk']

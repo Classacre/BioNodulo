@@ -84,6 +84,6 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "output": {"type": "DIRECTORY", "from": "--out-dir"},
     },
     "seqkit_replace": {
-        "inputs": {"f_pattern_file": {"path": "file"}, "kv_file": {"path": "file"}},
+        "inputs": {"pattern": {"blanks": True}, "f_pattern_file": {"path": "file"}, "kv_file": {"path": "file"}},
     },
 }

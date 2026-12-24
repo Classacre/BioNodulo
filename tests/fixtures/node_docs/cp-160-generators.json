@@ -2170,5 +2170,62 @@
   ],
   "why": "The tool takes the word tab as three letters; it uses a real tab when the option is left out.",
   "source": "https://raw.githubusercontent.com/telatin/seqfu2/v1.28.0/src/fastx_tabulate.nim"
+ },
+ {
+  "finding": "review",
+  "node": "csvtk_sep",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "names": "a,b",
+   "sep": " "
+  },
+  "has": [
+   "--sep\n \n"
+  ],
+  "why": "The tool refuses only an empty separator; a space is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/sep.go"
+ },
+ {
+  "finding": "review",
+  "node": "csvtk_replace",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "pattern": "\t",
+   "replacement": "_"
+  },
+  "has": [
+   "--pattern\n\t\n"
+  ],
+  "why": "The tool refuses only an empty pattern; a tab is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/replace.go"
+ },
+ {
+  "finding": "review",
+  "node": "csvtk_rename2",
+  "inputs": {
+   "table": "{tmp}/t.tsv",
+   "fields": "1",
+   "pattern": " ",
+   "replacement": "_"
+  },
+  "has": [
+   "--pattern\n \n"
+  ],
+  "why": "The tool refuses only an empty pattern; a space is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/csvtk/4818152b6fb38954203ec1a570836949dea84091/csvtk/cmd/rename2.go"
+ },
+ {
+  "finding": "review",
+  "node": "seqkit_replace",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "pattern": " ",
+   "replacement": "_"
+  },
+  "has": [
+   "--pattern\n \n"
+  ],
+  "why": "The tool refuses only an empty pattern; a space is one.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/replace.go"
  }
 ]

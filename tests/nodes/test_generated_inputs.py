@@ -46,6 +46,9 @@ def test_a_text_that_stands_for_a_switch(value: Any, on: bool) -> None:
 @pytest.mark.parametrize(("inputs", "refusal"), [
     ({"name": "a"}, None),
     ({"name": " "}, "Input 'name' must not be empty"),
+    ({"name": "a", "mark": " "}, None),
+    ({"name": "a", "mark": "\t"}, None),
+    ({"name": "a", "mark": ""}, "Input 'mark' must not be empty"),
     ({"name": "a", "kind": "b"}, "Input 'kind' is 'b'; use one of: empty, a"),
     ({"name": "a", "share": 1.5}, "Input 'share' is 1.5; use 1 or less"),
     ({"name": "a", "number": 1.5}, "Input 'number' is 1.5; use a whole number"),
@@ -58,7 +61,7 @@ def test_a_text_that_stands_for_a_switch(value: Any, on: bool) -> None:
 def test_a_refusal_names_the_input_and_what_to_use(inputs: dict[str, Any], refusal: str | None) -> None:
     node = _node(
         types={
-            "required": {"name": ("STRING", {"default": ""})},
+            "required": {"name": ("STRING", {"default": ""}), "mark": ("STRING", {"default": ""})},
             "optional": {
                 "kind": ("STRING", {"default": "", "options": ["", "a"]}), "number": ("FLOAT", {}),
                 "share": ("FLOAT", {"max": 1}), "keep": ("BOOLEAN", {"default": False}),
@@ -66,10 +69,11 @@ def test_a_refusal_names_the_input_and_what_to_use(inputs: dict[str, Any], refus
             },
         },
         WHOLE_NUMBERS=("number",),
+        BLANK_TEXTS=("mark",),
         INPUT_RULES=(("only_one", "number", "share"), ("needs", "keep", "fast")),
     )
 
-    assert input_refusal(node, inputs) == refusal
+    assert input_refusal(node, {"mark": ",", **inputs}) == refusal
 
 
 def _run(node: type, folder: Path, written: list[str], **inputs: Any) -> dict[str, Any] | tuple[Any, ...]:

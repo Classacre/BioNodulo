@@ -28,6 +28,7 @@ class SeqkitReplaceNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_replace.out',)
+    BLANK_TEXTS = ('pattern',)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']

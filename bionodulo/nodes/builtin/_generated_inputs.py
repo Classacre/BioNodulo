@@ -78,19 +78,23 @@ def _value_refusal(name: str, kind: str, options: dict[str, Any], value: Any, wh
 def input_refusal(node_class: Any, inputs: dict[str, Any]) -> str | None:
     """Why the tool would refuse or misread *inputs*, in one sentence, or None.
 
-    Read from the declarations of the node: a required text must not be empty,
-    a choice or number keeps to what is offered, ``AT_LEAST`` says how many
-    files an input needs, ``WHOLE_NUMBERS`` names the inputs a decimal is
-    refused for, and ``INPUT_RULES`` holds what the tool says about several
-    inputs together: ``("only_one", ...)``, ``("any_of", ...)`` and
+    Read from the declarations of the node: a required text must not be empty
+    or hold only blanks, but ``BLANK_TEXTS`` names those for which a space or
+    tab is a value. A choice or number keeps to what is offered, ``AT_LEAST``
+    says how many files an input needs, ``WHOLE_NUMBERS`` names the inputs a
+    decimal is refused for, and ``INPUT_RULES`` holds what the tool says about
+    several inputs together: ``("only_one", ...)``, ``("any_of", ...)`` and
     ``("needs", name, other)``.
     """
     declared = _declared(node_class)
     whole = getattr(node_class, "WHOLE_NUMBERS", ())
+    blank_texts = getattr(node_class, "BLANK_TEXTS", ())
     for name, (section, kind, options) in declared.items():
         value = inputs.get(name)
-        if section == "required" and kind == "STRING" and not str("" if value is None else value).strip():
-            return f"Input '{name}' must not be empty"
+        if section == "required" and kind == "STRING":
+            text = str("" if value is None else value)
+            if not (text if name in blank_texts else text.strip()):
+                return f"Input '{name}' must not be empty"
         refusal = _value_refusal(name, kind, options, value, name in whole)
         if refusal is not None:
             return refusal

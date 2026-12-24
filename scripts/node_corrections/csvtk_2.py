@@ -19,13 +19,13 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {"names": {"required": True}},
     },
     "csvtk_rename2": {
-        "inputs": {"kv_file": {"path": "file"}},
+        "inputs": {"pattern": {"blanks": True}, "kv_file": {"path": "file"}},
     },
     "csvtk_replace": {
-        "inputs": {"kv_file": {"path": "file"}},
+        "inputs": {"pattern": {"blanks": True}, "kv_file": {"path": "file"}},
     },
     "csvtk_sep": {
-        "inputs": {"sep": {"required": True}, "names": {"required": True}},
+        "inputs": {"sep": {"required": True, "blanks": True}, "names": {"required": True}},
     },
     "csvtk_space2tab": {
         "delimited": False,

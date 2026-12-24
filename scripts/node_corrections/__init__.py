@@ -23,6 +23,8 @@ node id to a dictionary of these entries, all optional:
     ``description``, ``default``, ``options``, ``min``, ``max``
                      as in INPUT_TYPES; a value outside them is refused
     ``required``     True: the tool stops without it. False: it does not
+    ``blanks``       True: a space or tab is a value of this required text, such
+                     as a separator or a pattern; otherwise it counts as empty
     ``note``         a sentence to add to the description
     ``path``         "file" or "folder": the text names one the tool reads
     ``several``      how many files the input needs at least; it then takes a
@@ -82,8 +84,8 @@ ENTRIES = frozenset({
     "scratch_files", "not_offered", "check", "prepare", "extra", "members",
 })
 INPUT_ENTRIES = frozenset({
-    "type", "flag", "description", "default", "options", "min", "max", "required", "note", "path", "several", "separate",
-    "switch", "off", "whole", "no_effect", "passed", "always",
+    "type", "flag", "description", "default", "options", "min", "max", "required", "blanks", "note", "path", "several",
+    "separate", "switch", "off", "whole", "no_effect", "passed", "always",
 })
 
 

@@ -864,6 +864,7 @@ def build_node(binary: str, sub: str, parsed: dict, source_sha: str, commit: str
         ("EXTRA_FILES", tuple(extra_files)),
         ("AT_LEAST", several),
         ("WHOLE_NUMBERS", whole),
+        ("BLANK_TEXTS", tuple(name for name, entry in entries.items() if entry.get("blanks"))),
         ("INPUT_RULES", tuple(correction.get("rules", ()))),
     ) if value)
     if base_class == "CsvtkBase" and (input_port not in arguments or input_port in several):
