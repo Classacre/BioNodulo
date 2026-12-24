@@ -1838,6 +1838,77 @@ async def test_volcano_plot_rejects_bad_format(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_bar_chart_refuses_a_table_with_a_repeated_category(tmp_path: Path) -> None:
+    node_class = builtin_node_class("bar_chart")
+    table = tmp_path / "counts.tsv"
+    table.write_text("sample\tread_count\nA\t10\nA\t5\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="occurs more than once"):
+        await node_class().run(
+            table=str(table),
+            x_column="sample",
+            y_column="read_count",
+            context=SimpleNamespace(node_dir=tmp_path),
+        )
+
+
+@pytest.mark.asyncio
+async def test_bar_chart_draws_a_colour_written_by_name(tmp_path: Path) -> None:
+    node_class = builtin_node_class("bar_chart")
+    table = tmp_path / "counts.tsv"
+    table.write_text("sample\tread_count\nS1\t120\nS2\t150\n", encoding="utf-8")
+
+    result = await node_class().run(
+        table=str(table),
+        x_column="sample",
+        y_column="read_count",
+        color="red",
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["chart_image"]).read_text(encoding="utf-8")
+    assert 'fill="#FF0000"' in svg
+    assert 'fill="None"' not in svg
+    refusal = node_class.VALIDATE_INPUTS(
+        {"table": str(table), "x_column": "sample", "y_column": "read_count", "color": "mauve"}
+    )
+    assert "mauve" in str(refusal)
+
+
+@pytest.mark.asyncio
+async def test_bar_chart_png_shows_values_and_tells_groups_apart(tmp_path: Path) -> None:
+    from bionodulo.nodes.builtin.visualization_family.adapter import _bar_colour
+
+    node_class = builtin_node_class("bar_chart")
+    table = tmp_path / "counts.tsv"
+    table.write_text(
+        "sample\tread_count\tbatch\nS1\t120\tone\nS1\t90\ttwo\nS2\t150\tone\nS2\t70\ttwo\n",
+        encoding="utf-8",
+    )
+
+    async def chart(folder: str, show_values: bool) -> bytes:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await node_class().run(
+            table=str(table),
+            x_column="sample",
+            y_column="read_count",
+            group_column="batch",
+            show_values=show_values,
+            context=SimpleNamespace(node_dir=node_dir),
+        )
+        return Path(result["outputs"]["chart_image"]).read_bytes()
+
+    with_values = await chart("with", True)
+    without_values = await chart("without", False)
+
+    assert with_values.startswith(b"\x89PNG\r\n\x1a\n")
+    assert with_values != without_values
+    assert _bar_colour("#FF0000", 0) != _bar_colour("#FF0000", 1)
+
+
+@pytest.mark.asyncio
 async def test_bar_chart_rejects_missing_columns(tmp_path: Path) -> None:
     node_class = builtin_node_class("bar_chart")
     table = tmp_path / "bad.tsv"

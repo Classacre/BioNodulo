@@ -1359,6 +1359,45 @@ def _bar_value_range(rows: list[BarDatum]) -> tuple[float, float]:
     return (low - pad, high + pad)
 
 
+#: The basic colour names of the CSS specification, for charts that take a
+#: colour as free text.
+BASIC_COLOUR_NAMES: dict[str, str] = {
+    "aqua": "#00FFFF",
+    "black": "#000000",
+    "blue": "#0000FF",
+    "fuchsia": "#FF00FF",
+    "gray": "#808080",
+    "green": "#008000",
+    "grey": "#808080",
+    "lime": "#00FF00",
+    "maroon": "#800000",
+    "navy": "#000080",
+    "olive": "#808000",
+    "purple": "#800080",
+    "red": "#FF0000",
+    "silver": "#C0C0C0",
+    "teal": "#008080",
+    "white": "#FFFFFF",
+    "yellow": "#FFFF00",
+}
+BAR_PALETTE_NAMES = frozenset({"steelblue", "default", "tab10", "set1", "set2"})
+
+
+def _paler(color: str, steps: int) -> str:
+    """The shade a later group gets of one chosen colour."""
+    if steps <= 0:
+        return color
+    factor = min(0.6, 0.18 * steps)
+    channels = tuple(int(round(value + (255 - value) * factor)) for value in _hex_to_rgb(color))
+    return "#{:02X}{:02X}{:02X}".format(*channels)
+
+
+def _bar_colour_name(color: Any) -> str:
+    """The hex value of a colour a person may write as a name, or '' if unknown."""
+    text = str(color or "").strip()
+    return _normalise_hex_color(text, "") or BASIC_COLOUR_NAMES.get(text.lower(), "")
+
+
 def _bar_colour(color: str, group_index: int) -> str:
     default_palette = [
         "#2563EB",
@@ -1368,12 +1407,12 @@ def _bar_colour(color: str, group_index: int) -> str:
         "#EA580C",
         "#0891B2",
     ]
-    normalized = _normalise_hex_color(color, "")
-    if normalized:
-        return normalized
-    if color.lower() in {"steelblue", "default", "tab10", "set1", "set2"}:
+    if str(color or "").strip().lower() in BAR_PALETTE_NAMES:
         return default_palette[group_index % len(default_palette)]
-        return default_palette[group_index % len(default_palette)]
+    chosen = _bar_colour_name(color)
+    if chosen:
+        return _paler(chosen, group_index)
+    return default_palette[group_index % len(default_palette)]
 
 
 def _line_colour(palette: str, series_index: int) -> str:
@@ -6632,6 +6671,7 @@ def _render_bar_png(
     title: str = "",
     x_label: str = "",
     y_label: str = "",
+    show_values: bool = False,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -6643,6 +6683,7 @@ def _render_bar_png(
     groups = _bar_groups(rows)
     grouped = {(row.category, row.group or "Value"): row.value for row in rows}
     value_min, value_max = _bar_value_range(rows)
+    value_labels: list[tuple[int, int, str, Any]] = []
     x0 = layout.left
     x1 = layout.width - layout.right
     y0 = layout.top
@@ -6677,6 +6718,9 @@ def _render_bar_png(
                 for y in range(rect_y0, rect_y1 + 1):
                     for x in range(rect_x0, rect_x1 + 1):
                         _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+                if show_values:
+                    end_x = rect_x1 + 3 if value >= 0 else rect_x0 - 3
+                    value_labels.append((end_x, (rect_y0 + rect_y1) // 2, f"{value:g}", value < 0))
     else:
         zero_y = _bar_project_y(0.0, value_min, value_max, layout)
         category_band = layout.plot_width / max(1, len(categories))
@@ -6698,6 +6742,19 @@ def _render_bar_png(
                 for y in range(rect_y0, rect_y1 + 1):
                     for x in range(rect_x0, rect_x1 + 1):
                         _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+                if show_values:
+                    top_y = rect_y0 - 9 if value >= 0 else rect_y1 + 2
+                    value_labels.append(((rect_x0 + rect_x1) // 2, top_y, f"{value:g}", None))
+
+    if value_labels or len(groups) > 1:
+        _draw_bar_values_and_legend(
+            pixels,
+            layout=layout,
+            orientation=orientation,
+            value_labels=value_labels,
+            groups=groups,
+            color=color,
+        )
 
     _draw_bar_labels(
         pixels,
@@ -6722,6 +6779,43 @@ def _format_tick(value: float) -> str:
     if abs(value) >= 1000 or (value != 0 and abs(value) < 0.01):
         return f"{value:.3g}"
     return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def _draw_bar_values_and_legend(
+    pixels: bytearray,
+    *,
+    layout: PlotLayout,
+    orientation: str,
+    value_labels: list[tuple[int, int, str, Any]],
+    groups: list[str],
+    color: str,
+) -> None:
+    """Draw the value beside every bar and, for grouped bars, name the groups."""
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    width, height = layout.width, layout.height
+    text_color = (51, 65, 85)
+    for x, y, text, to_the_left in value_labels:
+        if orientation == "horizontal":
+            start = x - font.text_width(text, 1) if to_the_left else x
+            font.draw_text(pixels, width, height, max(2, start), y - font.GLYPH_H // 2, text, text_color, 1)
+        else:
+            font.draw_text_centered(pixels, width, height, x, max(2, y), text, text_color, 1)
+
+    if len(groups) <= 1:
+        return
+    x1 = width - layout.right
+    legend_y = layout.top + 6
+    swatch = font.GLYPH_H
+    for group_index, group in enumerate(groups):
+        name = group if len(group) <= 14 else group[:13] + "."
+        row_y = legend_y + group_index * (swatch + 4)
+        text_x = x1 - font.text_width(name, 1) - 4
+        box_x = text_x - swatch - 4
+        for y in range(row_y, row_y + swatch):
+            for x in range(box_x, box_x + swatch):
+                _set_pixel(pixels, width, height, x, y, _hex_to_rgb(_bar_colour(color, group_index)))
+        font.draw_text(pixels, width, height, text_x, row_y, name, text_color, 1)
 
 
 def _draw_bar_labels(
@@ -8386,6 +8480,19 @@ class _BarChartContract(VisualizationNode):
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        colour = str(inputs.get("color", "steelblue") or "steelblue").strip()
+        if colour.lower() not in BAR_PALETTE_NAMES and not _bar_colour_name(colour):
+            return (
+                f"color '{colour}' is not a colour this chart can draw; use a hex value such as "
+                "#2563EB or a basic colour name such as red"
+            )
+        return True
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -8431,6 +8538,18 @@ class _BarChartContract(VisualizationNode):
             y_column=y_column,
             group_column=group_column,
         )
+        # Every renderer keys the values by category and group, so a repeated
+        # key would quietly leave only the last row of it in the chart.
+        seen: set[tuple[str, str]] = set()
+        for row in rows:
+            key = (row.category, row.group or "Value")
+            if key in seen:
+                where = f"'{key[0]}' in group '{key[1]}'" if group_column else f"'{key[0]}'"
+                raise ValueError(
+                    f"Bar chart needs one value per category: {where} occurs more than once in "
+                    f"{x_column}; add up or average the table before charting it"
+                )
+            seen.add(key)
         width_px, height_px = _pixel_dimensions(
             kwargs.get("width", 10.0),
             kwargs.get("height", 6.0),
@@ -8474,6 +8593,7 @@ class _BarChartContract(VisualizationNode):
                 title=title,
                 x_label=x_column,
                 y_label=y_column,
+                show_values=show_values,
             )
 
         if context is not None and hasattr(context, "register_preview"):
