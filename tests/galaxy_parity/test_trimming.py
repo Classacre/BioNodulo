@@ -166,7 +166,7 @@ def test_trimn_exposes_galaxy_metadata_and_citations() -> None:
         "clip_regions_DNAnexus.py",
     ]
     assert node_info["required_conda_packages"] == ["trimns_vgp"]
-    assert node_info["documentation_url"] == "https://github.com/VGP/vgp-assembly/tree/master/pipeline/trim"
+    assert node_info["documentation_url"] == "https://github.com/VGP/vgp-assembly/tree/master/pipeline/bionano/trimNs"
     assert node_info["citation_dois"] == ["10.1101/2020.05.22.110833", "10.1101/2020.06.30.177956"]
     assert "https://doi.org/10.1101/2020.05.22.110833" in node_info["citation_urls"]
     assert "Vertebrate Genomes Project" in node_info["citation_text"]
@@ -260,7 +260,7 @@ def test_chopper_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     assert "NanoFilt" in node_info["search_aliases"]
     assert node_info["input"]["required"]["input"][0] == "FASTQ"
     assert node_info["input"]["optional"]["quality"][1]["default"] == 0
-    assert node_info["input"]["optional"]["maxqual"][1]["max"] == 60
+    assert node_info["input"]["optional"]["maxqual"][1]["max"] == 93
     assert node_info["input"]["optional"]["trim_approach"][1]["options"] == [
         "",
         "fixed-crop",
@@ -281,7 +281,7 @@ def test_chopper_renders_default_filtering_command_and_output(tmp_path: Path) ->
         }
     ) == (
         "chopper --input reads.fastq --threads ${GALAXY_SLOTS:-1} "
-        "--quality 0 --maxqual 60 --minlength 1 --mingc 0.0 --maxgc 1.0 "
+        "--quality 0 --minlength 1 --mingc 0.0 --maxgc 1.0 "
         "> /work/chopper/fq_filt.fastq"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "chopper" / "fq_filt.fastq"]
@@ -410,20 +410,25 @@ def test_filtlong_validates_thresholds_weights_and_unit_suffixes() -> None:
 
     assert node_class.VALIDATE_INPUTS({}) == "input_file is required"
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "keep_percent": 101}) == (
-        "keep_percent must be between 0 and 100"
+        "keep_percent must be above 0 and below 100"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "min_mean_q": -1}) == (
-        "min_mean_q must be greater than or equal to 0"
+        "min_mean_q must be above 0 and at most 100 (a percent identity, not a Phred score)"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "length_weight": -0.1}) == (
         "length_weight must be greater than or equal to 0"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "target_bases": "5xb"}) == (
-        "target_bases must be a positive integer with optional k/kb/m/mb/g/gb suffix"
+        "target_bases must be a positive number with optional k/kb/m/mb/g/gb suffix"
     )
-    assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "split": "0.5k"}) == (
-        "split must be a positive integer with optional k/kb/m/mb/g/gb suffix"
-    )
+    # Filtlong reads a decimal before the unit: 0.5k is 500.
+    assert node_class.VALIDATE_INPUTS(
+        {"input_file": "reads.fastq", "split": "0.5k", "assembly": "assembly.fa"}
+    ) is True
+    for wrong in ("0.0001k", "5b"):
+        assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "min_length": wrong}) == (
+            "min_length must be a positive number with optional k/kb/m/mb/g/gb suffix"
+        )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "min_length": "1000"}) is True
 
 

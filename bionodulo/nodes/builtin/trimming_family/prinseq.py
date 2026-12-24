@@ -56,6 +56,7 @@ class PrinseqNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{PRINSEQ_CITATION_DOI}"]
     CITATION_TEXT = PRINSEQ_CITATION_TEXT
     VERSION = "0.20.4+galaxy2"
+    CACHE_VERSION = "0.20.4+galaxy2-paired-switch"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
 
@@ -246,6 +247,8 @@ class PrinseqNode(CommandNode):
             return "input_mode must be one of: single, paired, paired_collection"
         if mode == "single":
             if not str(inputs.get("input_singles", "")).strip():
+                if inputs.get("paired"):
+                    return "input_mode is single, so the paired switch has no effect; set input_mode to paired"
                 return "input_singles is required for single mode"
         else:
             forward, reverse = cls._paired_reads(inputs)
@@ -254,6 +257,15 @@ class PrinseqNode(CommandNode):
                 return f"{source} must provide forward and reverse reads"
             if forward.endswith(".gz") != reverse.endswith(".gz"):
                 return "paired reads must use the same compression/file type"
+        if inputs.get("apply_filter_treatments", True):
+            if (inputs.get("lc_method") in (None, "")) != (inputs.get("lc_threshold") in (None, "")):
+                return "lc_method and lc_threshold work only together; set both or clear both"
+        if inputs.get("apply_trimming_treatments", True):
+            # A step of 0 never ends, and a window of 0 trims every read away.
+            for name in ("trim_qual_window", "trim_qual_step"):
+                value = inputs.get(name)
+                if value not in (None, "") and int(value) < 1:
+                    return f"{name} must be 1 or more"
         return True
 
     @classmethod
@@ -264,12 +276,18 @@ class PrinseqNode(CommandNode):
                 "input_mode": (
                     "STRING",
                     {
-                        "default": "single",
                         "options": ["single", "paired", "paired_collection"],
-                        "description": "Galaxy single, paired datasets, or paired collection mode",
+                        "description": "Single reads (the default), paired datasets, or a paired collection",
                     },
                 ),
-                "paired": ("BOOLEAN", {"default": False, "advanced": True, "description": "Legacy paired-mode switch"}),
+                "paired": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "Older switch for paired reads; used only while input_mode is not set",
+                    },
+                ),
                 "input_singles": ("FASTQ", {"default": "", "description": "Single-end FASTQ input"}),
                 "input_mate1": ("FASTQ", {"default": "", "description": "Paired-end mate 1 FASTQ"}),
                 "input_mate2": ("FASTQ", {"default": "", "description": "Paired-end mate 2 FASTQ"}),
@@ -305,8 +323,8 @@ class PrinseqNode(CommandNode):
                 "trim_qual_right": ("INT", {"default": 20, "min": 0, "max": 40, "description": "Right-end quality trimming threshold"}),
                 "trim_qual_type": ("STRING", {"default": "min", "options": ["min", "mean", "max", "sum"], "advanced": True}),
                 "trim_qual_rule": ("STRING", {"default": "lt", "options": ["lt", "gt", "et"], "advanced": True}),
-                "trim_qual_window": ("INT", {"default": 1, "min": 0, "advanced": True}),
-                "trim_qual_step": ("INT", {"default": 1, "min": 0, "advanced": True}),
+                "trim_qual_window": ("INT", {"default": 1, "min": 1, "advanced": True}),
+                "trim_qual_step": ("INT", {"default": 1, "min": 1, "advanced": True}),
                 "lc_method": ("STRING", {"default": "", "options": ["", "dust", "entropy"], "advanced": True}),
                 "lc_threshold": ("INT", {"default": "", "min": 0, "advanced": True}),
             },
