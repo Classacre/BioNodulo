@@ -3,10 +3,12 @@ import { test, expect, type Browser, type BrowserContext, type Page } from '@pla
 // A person signed in to their cloud account shares a workflow from the app's
 // own backend, which cannot check that account: real rooms, real refusals, the
 // real collaboration socket. Nothing is stubbed, so this needs the backend the
-// suite is started with.
+// suite is started with. That backend names the real website for a cloud
+// account: every context refuses it, so the made-up account never gets there.
 
 const ACCOUNT = { id: 'user_ada', name: 'Ada', color: '#3b82f6', kind: 'account' };
 const ACCOUNT_TOKEN = 'an-opaque-account-token';
+const WEBSITE = 'https://bionodulo.com';
 
 function workflow(id: string, name: string) {
   return {
@@ -19,6 +21,7 @@ async function person(
   browser: Browser, baseURL: string | undefined, tab: object, signedIn = false,
 ): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } });
+  await context.route(`${WEBSITE}/**`, route => route.abort());
   await context.addInitScript(({ stored, account, token }) => {
     // Once: a link opened later must find what the editor stored since.
     if (localStorage.getItem('e2e.seeded')) return;
@@ -47,6 +50,16 @@ function roomAnswers(page: Page): number[] {
   return answers;
 }
 
+/** What the page tried to ask of the website. */
+function askedWebsite(context: BrowserContext): Set<string> {
+  const paths = new Set<string>();
+  context.on('request', request => {
+    const url = new URL(request.url());
+    if (url.hostname.endsWith('bionodulo.com')) paths.add(url.origin === WEBSITE ? url.pathname : request.url());
+  });
+  return paths;
+}
+
 async function askForLink(page: Page) {
   await page.locator('.collab-badge').click();
   await page.getByRole('menuitem', { name: 'Create collaboration link' }).click();
@@ -68,6 +81,7 @@ test('sharing from this computer keeps the cloud account signed in and asks for 
   test.setTimeout(90_000);
   const host = await person(browser, baseURL, workflow('e2e-account-host', 'Trim and QC'), true);
   const { page } = host;
+  const asked = askedWebsite(host.context);
   await open(page, '/');
   const answers = roomAnswers(page);
 
@@ -92,6 +106,7 @@ test('sharing from this computer keeps the cloud account signed in and asks for 
   await page.keyboard.press('Escape');
 
   const guest = await person(browser, baseURL, workflow('e2e-account-guest', 'My analysis'));
+  const guestAsked = askedWebsite(guest.context);
   await open(guest.page, `/?workflow=${encodeURIComponent(room.workflow_id)}&invite=${encodeURIComponent(room.invite_token)}`);
   await guest.page.getByLabel('Your name').fill('Lin');
   await guest.page.getByRole('button', { name: 'Join', exact: true }).click();
@@ -99,6 +114,7 @@ test('sharing from this computer keeps the cloud account signed in and asks for 
   await expect(guest.page.getByRole('tab')).toHaveText([/My analysis/, /Trim and QC/]);
   await expect(page.locator('.collab-badge')).toContainText('2');
   await guest.context.close();
+  expect([...guestAsked]).toEqual([]);
 
   await page.locator('.collab-badge').click();
   await page.getByRole('menuitem', { name: 'Stop collaboration' }).click();
@@ -113,5 +129,7 @@ test('sharing from this computer keeps the cloud account signed in and asks for 
   await page.locator('.collab-badge').click();
   await page.getByRole('menuitem', { name: 'Stop collaboration' }).click();
   await expect(page.locator('.collab-badge')).not.toContainText('Live');
+  // The room, its people and the workflow are this computer's: the website hears of none.
+  expect([...asked].filter(path => !['/api/billing/credits', '/api/me'].includes(path))).toEqual([]);
   await host.context.close();
 });
