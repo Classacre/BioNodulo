@@ -49,6 +49,20 @@ class AmpliCanNode(CommandNode):
         "raw_events",
         "unassigned_reads",
     )
+    OUTPUT_NAME_BY_BASENAME = {
+        "config_summary.csv": "config_summary",
+        "barcode_reads_filters.csv": "barcode_reads",
+        "index.html": "output_html",
+        "RunParameters.txt": "parameters",
+        "AlignmentsExperimentSet.rds": "alignments_rds",
+        "alignments.fasta": "alignments_fasta",
+        "alignments.txt": "alignments_txt",
+        "events_filtered_shifted.csv": "events_filtered_shifted",
+        "events_filtered_shifted_normalized.csv": "events_filtered_shifted_normalized",
+        "raw_events.csv": "raw_events",
+        "unassigned_reads.csv": "unassigned_reads",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["Rscript"]
     DOCUMENTATION_URL = "https://bioconductor.org/packages/amplican"
     CITATION_DOIS = [AMPLICAN_CITATION_DOI]

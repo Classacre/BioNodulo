@@ -307,21 +307,29 @@ class EukRepNode(CommandNode):
         return f"input{suffix}"
 
     @classmethod
+    def _output_names(cls, inputs: dict[str, Any]) -> tuple[str, str]:
+        """The eukaryote and the prokaryote file: with seq_names EukRep writes only the names into both."""
+        if inputs.get("seq_names"):
+            return "eukaryote_names.txt", "prokaryote_names.txt"
+        return "output.fa", "output_prokarya.fa"
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         staged = cls._staged_input_name(inputs.get("input"))
+        eukaryotes, prokaryotes = cls._output_names(inputs)
         cmd = [
             "EukRep",
             "-i",
             staged,
             "-o",
-            f"{_out(inputs)}/output.fa",
+            f"{_out(inputs)}/{eukaryotes}",
             "--min",
             str(inputs.get("min", 3000)),
             "--kmer_len",
             str(inputs.get("kmer_len", 5)),
         ]
         if inputs.get("prokarya"):
-            cmd.extend(["--prokarya", f"{_out(inputs)}/output_prokarya.fa"])
+            cmd.extend(["--prokarya", f"{_out(inputs)}/{prokaryotes}"])
         if inputs.get("seq_names"):
             cmd.append("--seq_names")
         cmd.extend(
@@ -338,10 +346,8 @@ class EukRepNode(CommandNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        outputs = [out / "output.fa"]
-        if inputs.get("prokarya"):
-            outputs.append(out / "output_prokarya.fa")
-        return outputs
+        eukaryotes, prokaryotes = cls._output_names(inputs)
+        return [out / eukaryotes, *([out / prokaryotes] if inputs.get("prokarya") else [])]
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:

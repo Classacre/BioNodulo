@@ -32,6 +32,11 @@ class ClusteringFromDistmatNode(CommandNode):
     ]
     RETURN_TYPES = ("PHYLOGENY_TREE", "TSV")
     RETURN_NAMES = ("clustering_dendrogram", "clustering_assignment")
+    OUTPUT_NAME_BY_BASENAME = {
+        "clustering_dendrogram.newick": "clustering_dendrogram",
+        "clustering_assignment.tsv": "clustering_assignment",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://docs.scipy.org/doc/scipy/reference/cluster.hierarchy.html"
     CITATION_DOIS = [SCIPY_CITATION_DOI]

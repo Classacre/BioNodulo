@@ -98,6 +98,76 @@ def test_values_still_read_only_params_and_widgets() -> None:
     assert graph.values("n") == {"a": 2, "b": 3}
 
 
+# --- A number the run refuses to do without --------------------------------------------------------
+
+_NEEDED_NUMBERS = {
+    "csvtk_sample": ["proportion"],
+    "seqkit_restart": ["new_start"],
+    "seqkit_sample": ["number"],
+    "seqkit_sample2": ["number"],
+    "seqkit_sliding": ["step", "window"],
+    "vcflib_meltehh": ["position"],
+    # These declare no default at all; the editor stores an empty text for them.
+    "seqtk_sample": ["subsample_size"],
+    "ucsc_maffrag": ["start", "end"],
+}
+
+
+def _missing_numbers(result: ValidationResult, node_id: str = "a") -> list[str]:
+    numbers = {name for names in _NEEDED_NUMBERS.values() for name in names}
+    return [
+        entry["input"] for entry in result.node_errors.get(node_id, [])
+        if entry["code"] == "missing_required_value" and entry.get("input") in numbers
+    ]
+
+
+@pytest.mark.parametrize("place", [None, "params", "widgets", "inputs"])
+@pytest.mark.parametrize("node_type", _NEEDED_NUMBERS)
+def test_a_required_number_that_is_unset_or_emptied_is_missing(
+    registry: NodeRegistry, node_type: str, place: str | None
+) -> None:
+    names = _NEEDED_NUMBERS[node_type]
+    node: dict[str, Any] = {"id": "a", "type": node_type}
+    empty = node if place is None else {**node, place: dict.fromkeys(names, "")}
+
+    result = validate_workflow({"nodes": [empty], "edges": []}, registry)
+
+    assert _missing_numbers(result) == names
+    assert f"Node 'a' ({node_type}) missing required input '{names[0]}'" in result.errors
+    for number in (0, 5):
+        given = {**node, place or "params": dict.fromkeys(names, number)}
+        assert _missing_numbers(validate_workflow({"nodes": [given], "edges": []}, registry)) == []
+
+
+def test_a_required_number_that_a_link_or_a_subgraph_port_hands_in_is_not_missing(registry: NodeRegistry) -> None:
+    number = {"id": "n", "type": "float_primitive", "params": {"value": 0.1}}
+    sample = {"id": "a", "type": "csvtk_sample", "params": {"proportion": ""}}
+    linked = validate_workflow({"nodes": [number, sample], "edges": [_link("n", "value", "a", "proportion")]}, registry)
+    assert _missing_numbers(linked) == []
+
+    def in_a_subgraph(edges: list[dict[str, Any]], **node: Any) -> list[str]:
+        ports = [{"name": "share", "innerNodeId": "a", "innerSlot": "proportion"}]
+        params = {"workflow": {"nodes": [sample], "edges": []}, "input_ports": ports, "output_ports": []}
+        subgraph = {"id": "sub", "type": "subgraph", "params": params, **node}
+        errors = validate_workflow({"nodes": [number, subgraph], "edges": edges}, registry).errors
+        return [error for error in errors if "'proportion'" in error]
+
+    assert in_a_subgraph([_link("n", "value", "sub", "share")]) == []
+    assert in_a_subgraph([], ui={"muted": True}) == []
+    assert in_a_subgraph([]) == ["Subgraph 'sub': Node 'a' (csvtk_sample) missing required input 'proportion'"]
+
+
+def test_a_required_number_with_a_default_is_not_missing_when_it_is_emptied(registry: NodeRegistry) -> None:
+    """The run fills the default in, for a list of numbers too."""
+    nodes = [
+        {"id": "a", "type": "seqkit_sliding", "params": {"step": 1, "window": 2}},
+        {"id": "b", "type": "minigraph", "params": {"threads": ""}},
+        {"id": "c", "type": "aldex2", "params": {}},
+    ]
+    result = validate_workflow({"nodes": nodes, "edges": []}, registry)
+    assert not [error for error in result.errors if "'threads'" in error or "'num_cols'" in error]
+
+
 # --- Links into an input the node does not have ----------------------------------------------------
 
 

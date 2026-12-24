@@ -78,6 +78,31 @@ class AnnDataInspectNode(CommandNode):
         "obsm_X_diffmap",
         "varm_PCs",
     )
+    OUTPUT_NAME_BY_BASENAME = {
+        "general.txt": "general",
+        "X.tsv": "X",
+        "obs.tsv": "obs",
+        "var.tsv": "var",
+        "chunk_X.tsv": "chunk_X",
+        "uns_neighbors_connectivities.mtx": "uns_neighbors_connectivities",
+        "uns_neighbors_distances.mtx": "uns_neighbors_distances",
+        "uns_paga_connectivities.mtx": "uns_paga_connectivities",
+        "uns_paga_connectivities_tree.mtx": "uns_paga_connectivities_tree",
+        "uns_pca_variance.tsv": "uns_pca_variance",
+        "uns_pca_variance_ratio.tsv": "uns_pca_variance_ratio",
+        "uns_rank_genes_groups_names.tsv": "uns_rank_genes_groups_names",
+        "uns_rank_genes_groups_scores.tsv": "uns_rank_genes_groups_scores",
+        "uns_rank_genes_groups_logfoldchanges.tsv": "uns_rank_genes_groups_logfoldchanges",
+        "uns_rank_genes_groups_pvals.tsv": "uns_rank_genes_groups_pvals",
+        "uns_rank_genes_groups_pvals_adj.tsv": "uns_rank_genes_groups_pvals_adj",
+        "obsm_X_pca.tsv": "obsm_X_pca",
+        "obsm_X_umap.tsv": "obsm_X_umap",
+        "obsm_X_tsne.tsv": "obsm_X_tsne",
+        "obsm_X_draw_graph": "obsm_X_draw_graph",
+        "obsm_X_diffmap.tsv": "obsm_X_diffmap",
+        "varm_PCs.tsv": "varm_PCs",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://anndata.readthedocs.io/en/latest/generated/anndata.AnnData.html"
     CITATION_DOIS = [ANNDATA_SCANPY_CITATION_DOI]

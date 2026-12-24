@@ -87,7 +87,8 @@ class COMEBinNode(CommandNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        (out / "bins").mkdir(parents=True, exist_ok=True)
+        # Not the folder "bins": cp -r would put the bins into a folder below it.
+        out.mkdir(parents=True, exist_ok=True)
         return [out / "bins"]
 
     @classmethod
