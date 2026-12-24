@@ -289,7 +289,9 @@ def embed_workflow(state: RunState, artifacts: list[dict[str, Any]]) -> None:
     try:
         from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs
 
-        embed_workflow_in_outputs(state.workflow, artifacts, run_dir=state.run_root)
+        embed_workflow_in_outputs(
+            state.workflow, artifacts, run_dir=state.run_root, registry=state.executor.registry
+        )
     except Exception:
         logger.exception("Failed to embed workflow provenance for run %s", state.run_id)
 
@@ -297,12 +299,12 @@ def embed_workflow(state: RunState, artifacts: list[dict[str, Any]]) -> None:
 def _files_nobody_read(state: RunState, artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Those of *artifacts* a cancelled run may still write its workflow into.
 
-    Writing changes a picture's bytes, and the cache key of a step that read
-    it is made from those bytes. The run after the cancel, which may be the
-    recovery of a cloud machine that was taken away, must find every finished
-    step in the cache, so a picture one of them has read stays as it is. A
-    subgraph, or a control node with its body, may hold finished steps
-    without being finished itself: as a reader it counts once it has begun.
+    The run after the cancel, which may be the recovery of a cloud machine
+    that was taken away, must find every finished step in the cache. The cache
+    reads a picture past the workflow written into it, but a picture a
+    finished step has read stays as it is all the same. A subgraph, or a
+    control node with its body, may hold finished steps without being finished
+    itself: as a reader it counts once it has begun.
     A step a control node runs is judged by that control node, unless it has
     finished itself: a provider a loop pulled into its body may also have run
     in the outer graph, before a loop that never began.
@@ -421,6 +423,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
             write_run_crate(
                 state.run_root / "ro-crate",
                 state.workflow,
+                registry=executor.registry,
                 run_summary={
                     "status": final_status,
                     "metadata": run_metadata,
