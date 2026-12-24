@@ -515,7 +515,9 @@ pushed `desktop-v*` tag or by hand. It builds the web SPA once on Linux, then
 runs `tauri-apps/tauri-action` across macOS (aarch64 + x86_64), Windows and
 Linux into a **draft** release. A final job, `scripts/publish-updater.mjs`,
 verifies every platform's updater signature, uploads one `latest.json` and only
-then publishes the draft, so the updater never sees a half-built release.
+then publishes the draft, so the updater never sees a half-built release. That
+job belongs to the GitHub environment `desktop-release`: a required reviewer set
+there makes it wait for an approval; without one it runs at once.
 The text of the release is `docs/releases/<version>.md`: commit that file with
 the version bump. Without it the release has no notes, and the run says so in a
 warning.
