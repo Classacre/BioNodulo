@@ -351,3 +351,44 @@ def test_bedtools_registry_owns_compatibility_ids_once() -> None:
         for node_id, node_class in registry.all().items()
         if node_class.__module__.endswith("wrapped_bedtools")
     }
+
+
+@pytest.mark.parametrize(
+    ("node_class", "inputs", "flags"),
+    [
+        (
+            BEDToolsBamToBedNode,
+            {"input": "a.bam", "option": "bed12", "split": True, "tag": "AS"},
+            ["-bed12", "-split", "-tag", "AS"],
+        ),
+        (
+            BEDToolsIntersectBedNode,
+            {"inputA": "a.bed", "inputB": ["b.bed"], "overlap": 0.5, "overlap_b": 0.25, "either_fraction": True},
+            ["-f", "0.5", "-F", "0.25", "-e"],
+        ),
+        (
+            BEDToolsMultiCovNode,
+            {"input": "a.bed", "bams": ["a.bam"], "bam_indexes": ["a.bam.bai"], "overlap": 0.5, "split": True},
+            ["-f", "0.5", "-split"],
+        ),
+        (
+            BEDToolsSubtractNode,
+            {"inputA": "a.bed", "inputB": "b.bed", "overlap": 0.5, "remove_if_overlap": "remove_feature_sum"},
+            ["-f", "0.5", "-N"],
+        ),
+        (
+            BEDToolsShuffleNode,
+            {"inputA": "a.bedpe", "genome": "genome.sizes", "bedpe": True},
+            ["-bedpe"],
+        ),
+    ],
+)
+def test_bedtools_combinations_next_to_refused_ones_still_run(
+    node_class: type,
+    inputs: dict[str, object],
+    flags: list[str],
+) -> None:
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    command = node_class.render_command(inputs)
+    start = command.index(flags[0])
+    assert command[start : start + len(flags)] == flags
