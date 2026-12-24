@@ -126,12 +126,9 @@ jobs:
         run: python scripts/compile_catalog.py --check
 
       # Cloud workers never solve an environment, so every template must
-      # resolve to a committed lock. ROBUST Designer is the known exception:
-      # its environment abe4be5848158d47 pins awscli 2.36.2 and pod5 0.3.44,
-      # which cannot be installed together, so no lock can exist until one of
-      # them changes. The audit fails as soon as it passes.
+      # resolve to a committed lock.
       - name: Check template environment locks
-        run: python scripts/audit_template_environment_locks.py --known-failure robust_designer.json
+        run: python scripts/audit_template_environment_locks.py
 
       # The worker image installs with `pixi install --locked`, so a manifest
       # change without a regenerated lock must fail here, before a release.
@@ -301,6 +298,11 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12-10
+        with:
+          components: rustfmt
+
+      - name: Check the formatting of the desktop code
+        run: cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml
 
       - uses: swatinem/rust-cache@v2
         with:

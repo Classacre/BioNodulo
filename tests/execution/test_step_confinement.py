@@ -841,6 +841,35 @@ async def test_perl_does_not_get_the_working_folder_on_its_module_path(
     assert "PERL_USE_UNSAFE_INC" not in environment
 
 
+@pytest.mark.asyncio
+async def test_a_tool_does_not_inherit_the_desktop_apps_own_bytecode_cache(
+    person: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(tmp_path / "cache"))
+    monkeypatch.setenv("BIONODULO_LAUNCH_ID", "a-launch")
+
+    environment = await _tool_environment(tmp_path / "working")
+
+    assert "PYTHONPYCACHEPREFIX" not in environment
+
+
+@pytest.mark.asyncio
+async def test_a_bytecode_cache_the_node_or_the_person_chose_stays(
+    person: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(tmp_path / "cache"))
+    monkeypatch.setenv("BIONODULO_LAUNCH_ID", "a-launch")
+    chosen = str(tmp_path / "chosen by the node")
+
+    from_node = await _tool_environment(tmp_path / "working", env={"PYTHONPYCACHEPREFIX": chosen})
+    # A server a person started themselves has no launch id.
+    monkeypatch.delenv("BIONODULO_LAUNCH_ID")
+    from_person = await _tool_environment(tmp_path / "working")
+
+    assert from_node["PYTHONPYCACHEPREFIX"] == chosen
+    assert from_person["PYTHONPYCACHEPREFIX"] == str(tmp_path / "cache")
+
+
 def _rscript() -> str | None:
     return os.environ.get("BIONODULO_TEST_RSCRIPT") or shutil.which("Rscript")
 

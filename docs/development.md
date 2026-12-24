@@ -17,8 +17,9 @@ npm ci
 ```
 
 Optional extras: `cloud` adds boto3 for the S3-compatible environment-lock and
-reference caches, and `nanopore` adds pod5 for in-process ONT signal reading
-(for example `pip install -e ".[dev,nanopore]"`).
+reference caches, and `nanopore` adds pod5 for the tests of the POD5
+Subset step (for example `pip install -e ".[dev,nanopore]"`); a workflow gets
+pod5 from its own environment.
 
 ### Dependencies and locks
 

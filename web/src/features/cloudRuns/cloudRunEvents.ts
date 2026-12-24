@@ -12,7 +12,10 @@ import { handleRunEvent } from '../runs/bindRunEvents';
 
 /** Events asked for per request, the most the website answers. */
 export const EVENT_PAGE_LIMIT = 500;
-/** Pages read in one poll; the next poll goes on from there. The website allows 100 requests a minute. */
+/**
+ * Pages read in one poll; the next poll goes on from there. The website allows
+ * an address 300 reads of runs and their events a minute.
+ */
 export const MAX_PAGES_PER_POLL = 10;
 
 /**

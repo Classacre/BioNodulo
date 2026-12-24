@@ -126,7 +126,7 @@ class AmpliGoneNode(CommandNode):
                 "--primers",
                 primers,
                 "--threads",
-                f"${{GALAXY_SLOTS:-{inputs.get('threads', 2)}}}",
+                str(inputs.get("threads", 2)),
             ]
         )
         amplicon_type = str(inputs.get("amplicon_type", "end-to-end") or "")

@@ -89,14 +89,23 @@ describe('what counts as a workflow', () => {
   });
 
   it.each([
+    ['to a missing node', link('a', 'missing')],
+    ['in a flat form', { source: 'a', source_output: 'out', target: 'b', target_input: 'in' }],
+    ['that is no object', 'junk'],
+  ])('takes a workflow with a link %s, which is read or left out when it opens', (_what, edge) => {
+    const workflow = { nodes: [node('a'), node('b')], edges: [edge] };
+    expect(asWorkflow(workflow)).toBe(workflow);
+  });
+
+  it.each([
     ['nothing', null],
     ['a list', [node('a')]],
     ['other JSON', { a: 1 }],
     ['nodes without links', { nodes: [node('a')] }],
     ['a node without a type', { nodes: [{ id: 'a' }], edges: [] }],
     ['two nodes with one id', { nodes: [node('a'), node('a')], edges: [] }],
-    ['a link to a missing node', { nodes: [node('a')], edges: [link('a', 'missing')] }],
-    ['a link of another program', { nodes: [node('a')], edges: [{ source: 'a', target: 'a' }] }],
+    ['links without nodes', { edges: [link('a', 'b')] }],
+    ['links that are no list', { nodes: [node('a')], edges: { e: link('a', 'a') } }],
   ])('refuses %s', (_what, value) => {
     expect(asWorkflow(value)).toBeNull();
   });

@@ -29,9 +29,10 @@ export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workf
 /** How long a 429 without a usable Retry-After pauses the polling of a run: the website counts requests per minute. */
 export const RATE_LIMITED_WAIT_MS = 60_000;
 /**
- * How many runs are followed at the full pace at once. A poll asks the website
- * twice, and the 100 requests a minute it allows an address also cover the
- * editor's saves; with more runs each is polled less often.
+ * How many runs are followed at the full pace at once; with more runs each is
+ * polled less often. A poll asks the website twice, and all windows behind one
+ * address share the 300 reads of runs and their events it allows a minute,
+ * which are counted apart from the editor's saves.
  */
 export const RUNS_AT_FULL_PACE = 5;
 

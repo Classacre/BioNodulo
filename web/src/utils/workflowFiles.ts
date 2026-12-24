@@ -16,6 +16,14 @@ import { getInnerWorkflow, getSubgraphPorts } from './subgraphView';
 
 const DIRECTORY_TYPES: ReadonlySet<string> = new Set(CLOUD_FOLDER_TYPES);
 const FILE_TYPES: ReadonlySet<string> = new Set(CLOUD_FILE_TYPES);
+/**
+ * Types of data files that some steps also use for a word (gtf22, NA12878):
+ * only a text written like a file counts. They are not among the types of the
+ * contract, whose lists say that any value is a file. The backend keeps the
+ * same list (FILE_OR_WORD_TYPES in bionodulo/workflow/cloud_files.py); the
+ * shared cases hold the two together.
+ */
+const FILE_OR_WORD_TYPES: ReadonlySet<string> = new Set(['GFF3', 'TGZ', 'PAF', 'HMM', 'TXT']);
 
 const INPUT_SOURCE_KEYS = new Set([
   'path', 'file', 'filepath', 'file_path', 'input', 'input_file',
@@ -35,19 +43,33 @@ function normalizedTypes(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
-function isDirectoryType(value: string | undefined): boolean {
-  return normalizedTypes(value).some(type => {
-    const base = type.endsWith('_LIST') ? type.slice(0, -5) : type;
-    return DIRECTORY_TYPES.has(base) || base.endsWith('_DIR');
-  });
+/** What a value of a declared type names. */
+interface Declared {
+  kind: LocalInputArtifactKind;
+  /** The type takes a file or a folder: only the path itself can tell which. */
+  either?: true;
+  /** The type is also used for words: only a text written like a file counts. */
+  orWord?: true;
+  /** Such a word may hold a dot (N.meningitidis), so a text without a folder may still be one. */
+  dottedWord?: true;
 }
 
-function isFileType(value: string | undefined): boolean {
-  return normalizedTypes(value).some(type => {
-    const base = type.endsWith('_LIST') ? type.slice(0, -5) : type;
-    return FILE_TYPES.has(base) || base.endsWith('_FILE');
-  });
+/** What the values of this type name, null when neither a file nor a folder. */
+function declaredBy(type: string | undefined): Declared | null {
+  const bases = normalizedTypes(type).map(name => (name.endsWith('_LIST') ? name.slice(0, -5) : name));
+  const file = bases.some(base => FILE_TYPES.has(base) || base.endsWith('_FILE'));
+  if (bases.some(base => DIRECTORY_TYPES.has(base) || base.endsWith('_DIR'))) {
+    return file ? { kind: 'directory', either: true } : { kind: 'directory' };
+  }
+  if (file) return { kind: 'file' };
+  if (!bases.some(base => FILE_OR_WORD_TYPES.has(base))) return null;
+  return { kind: 'file', orWord: true, ...(bases.includes('TXT') ? { dottedWord: true as const } : {}) };
 }
+
+const holdsFolder = (path: string) => /[\\/]/.test(path);
+
+/** Whether a text of such a type is written like a file: with a folder, or with an extension that begins with a letter. */
+const looksLikeFile = (path: string) => holdsFolder(path) || /\.[a-z][a-z0-9]*$/i.test(path.trim());
 
 const PARAMETER_REFERENCE = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/;
 const PARAMETER_ONLY = /^\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}$/;
@@ -68,8 +90,10 @@ export interface LocalInputArtifact {
   /** The path as the workflow holds it, blanks at its ends included. */
   path: string;
   kind: LocalInputArtifactKind;
-  /** Named only inside subgraphs. */
+  /** Named only inside subgraphs, or only by a text that may be a word: sent when it exists, and no reason to refuse the run. */
   nested?: true;
+  /** Every place that names it takes a file or a folder, so `kind` is not certain. */
+  either?: true;
 }
 
 type Values = Record<string, unknown>;
@@ -77,7 +101,7 @@ type Values = Record<string, unknown>;
 const record = (value: unknown): Values => (value && typeof value === 'object' && !Array.isArray(value) ? value as Values : {});
 
 /** A file or folder input that has a value, wherever in the workflow it is. */
-export interface FileInput {
+export interface FileInput extends Declared {
   /** The ids of the subgraphs around the node, the outermost first. */
   path: readonly string[];
   node: WorkflowNode;
@@ -86,7 +110,6 @@ export interface FileInput {
   value: unknown;
   /** A parameter of the workflow brings the value. */
   fromParameter: boolean;
-  kind: LocalInputArtifactKind;
 }
 
 interface Level {
@@ -218,11 +241,14 @@ export function* fileInputs(
     for (const name of names) {
       const spec = specs[name];
       const older = canonicalInputNode && !spec && OLDER_SOURCE_KEYS.has(name);
-      const directory = isDirectoryType(spec?.type) || (canonicalInputNode && (name === 'directory' || name === 'dir_path'));
+      const folderSource = canonicalInputNode && (name === 'directory' || name === 'dir_path');
       // Input-node source values and declared artifact ports are paths even
       // when an extension is absent.
-      if (!directory && !isFileType(spec?.type)
-        && !(canonicalInputNode && INPUT_SOURCE_KEYS.has(name) && (older || !(name in hidden)))) continue;
+      const isSource = canonicalInputNode && INPUT_SOURCE_KEYS.has(name) && (older || !(name in hidden));
+      const typed = declaredBy(spec?.type);
+      const declared: Declared | null = folderSource && typed?.kind !== 'directory' ? { kind: 'directory' }
+        : isSource && (!typed || typed.orWord) ? { kind: 'file' } : typed;
+      if (!declared) continue;
       if (older && [...INPUT_SOURCE_KEYS].some(other => !OLDER_SOURCE_KEYS.has(other)
         && (!meta?.input_types || other in specs) && isFilled(other))) continue;
       if (!mayBeShown(name, spec, meta, given)) continue;
@@ -231,7 +257,7 @@ export function* fileInputs(
         if (!source || source === 'link') continue;
         const value = bound(source.value, source.parameters);
         if (value === undefined || value === null || value === spec?.default) continue;
-        yield { path, node, input: name, value, fromParameter: value !== source.value, kind: directory ? 'directory' : 'file' };
+        yield { path, node, input: name, value, fromParameter: value !== source.value, ...declared };
       }
     }
   }
@@ -266,29 +292,39 @@ export function collectLocalInputArtifacts(
   objectInfo: ObjectInfo = {},
   { includeCloudUploads = false }: { includeCloudUploads?: boolean } = {},
 ): LocalInputArtifact[] {
-  const out = new Map<string, { kind: LocalInputArtifactKind; rank: number }>();
-  const add = (value: unknown, kind: LocalInputArtifactKind, rank: number) => {
+  // For each path: whether a place that is sure to mean a file or a folder
+  // of the top level names it, and the kind of the surest place that takes
+  // only one. A place that takes either decides nothing.
+  const out = new Map<string, { atTop: boolean; certain?: { kind: LocalInputArtifactKind; rank: number } }>();
+  const add = (value: unknown, declared: Declared, rank: number) => {
     for (const path of textsOf(value)) {
-      if (!isLocalPath(path, includeCloudUploads)) continue;
-      const known = out.get(path);
-      if (known && known.rank === STATED && rank === STATED && known.kind !== kind) {
+      if (!isLocalPath(path, includeCloudUploads) || (declared.orWord && !looksLikeFile(path))) continue;
+      const known = out.get(path) ?? { atTop: false };
+      out.set(path, known);
+      if (rank !== NESTED && !(declared.dottedWord && !holdsFolder(path))) known.atTop = true;
+      if (declared.either) continue;
+      const { kind } = declared;
+      const { certain } = known;
+      if (certain && certain.rank === STATED && rank === STATED && certain.kind !== kind) {
         throw new Error(`Cloud input '${path}' is declared as both a file and a directory.`);
       }
       // One path that subgraphs use both ways is the file it can only be.
-      if (!known || rank > known.rank || (rank === known.rank && kind === 'file')) out.set(path, { kind, rank });
+      if (!certain || rank > certain.rank || (rank === certain.rank && kind === 'file')) known.certain = { kind, rank };
     }
   };
-  for (const { path, value, kind, fromParameter } of fileInputs(topLevel(workflow, runtimeParameters), objectInfo)) {
-    add(value, kind, path.length ? NESTED : fromParameter ? BY_PARAMETER : STATED);
+  for (const input of fileInputs(topLevel(workflow, runtimeParameters), objectInfo)) {
+    add(input.value, input, input.path.length ? NESTED : input.fromParameter ? BY_PARAMETER : STATED);
   }
 
   const definitions = new Map((workflow.parameters || []).map(parameter => [parameter.name, String(parameter.type || '')]));
   for (const [name, value] of Object.entries(runtimeParameters)) {
-    const type = definitions.get(name);
-    if (isDirectoryType(type)) add(value, 'directory', STATED);
-    else if (isFileType(type)) add(value, 'file', STATED);
+    const declared = declaredBy(definitions.get(name));
+    if (declared) add(value, declared, STATED);
   }
-  return [...out].map(([path, { kind, rank }]) => ({ path, kind, ...(rank === NESTED ? { nested: true as const } : {}) }));
+  return [...out].map(([path, { atTop, certain }]) => ({
+    path, kind: certain?.kind ?? 'directory',
+    ...(atTop ? {} : { nested: true as const }), ...(certain ? {} : { either: true as const }),
+  }));
 }
 
 /** Basename for a workspace path (handles both `/` and `\`). */

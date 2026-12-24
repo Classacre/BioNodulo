@@ -28,7 +28,7 @@ catalog: ## Regenerate node index/metadata and the catalog lock
 catalog-check: ## Fail if the node index, catalog lock or template environment locks are stale
 	$(PY) scripts/gen_node_index.py --check
 	$(PY) scripts/compile_catalog.py --check
-	$(PY) scripts/audit_template_environment_locks.py --known-failure robust_designer.json
+	$(PY) scripts/audit_template_environment_locks.py
 
 locks-check: ## Fail if pixi.lock no longer matches pixi.toml (fetches the pinned pixi if absent)
 	$(PY) -c 'import sys; from bionodulo.environments.pixi import install_managed_pixi; sys.exit(0 if install_managed_pixi() else 1)'

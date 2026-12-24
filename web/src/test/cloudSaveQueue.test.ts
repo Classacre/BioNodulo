@@ -91,6 +91,84 @@ describe('CloudSaveQueue', () => {
     expect(website.saveCloudWorkflow.mock.calls[1][1]).toEqual({ ...CONTEXT, expectedUpdatedAt: REV_2 });
   });
 
+  describe('while a run reads the row', () => {
+    const loaded = workflow('a');
+    const edited = { ...loaded, name: 'edited' };
+    const names = () => website.saveCloudWorkflow.mock.calls.map(([wf]) => (wf as Workflow).name);
+
+    it('keeps a save that falls due back, still as scheduled, and sends it once when the last run is done', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      const release = queue.hold('a');
+      const other = queue.hold('a');
+      queue.sync([edited], true);
+      await settle(5000);
+      // A render that changes nothing does not schedule a second one.
+      queue.sync([edited], true);
+      await settle(5000);
+      expect(names()).toEqual([]);
+      expect(queue.getStates().a).toMatchObject({ phase: 'pending' });
+
+      release();
+      release();
+      await settle(5000);
+      expect(names()).toEqual([]);
+      other();
+      await settle();
+      expect(names()).toEqual(['edited']);
+      expect(queue.getStates()).toEqual({});
+      await settle(5000);
+      expect(names()).toEqual(['edited']);
+    });
+
+    it('sends only the newest edit, and leaves a save whose time has not come to its timer', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      const release = queue.hold('a');
+      queue.sync([edited], true);
+      await settle(1300);
+      queue.sync([{ ...edited, name: 'newer' }], true);
+      release();
+      await settle(1199);
+      expect(names()).toEqual([]);
+      await settle(1);
+      expect(names()).toEqual(['newer']);
+    });
+
+    it('does not keep back the save a run asks for, nor another tab\'s', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.trackServerRow(workflow('b'), REV_1);
+      const release = queue.hold('a');
+      queue.sync([edited, { ...workflow('b'), name: 'b edited' }], true);
+      await settle(1200);
+      expect(names()).toEqual(['b edited']);
+      await queue.saveNow({ ...edited, name: 'row 1' });
+      expect(names()).toEqual(['b edited', 'row 1']);
+      // The row's save took the place of the one that was waiting.
+      release();
+      await settle(1200);
+      expect(names()).toEqual(['b edited', 'row 1']);
+    });
+
+    it('sends nothing after the account changed or the queue was given up', async () => {
+      for (const leave of [
+        (at: ReturnType<typeof setup>) => at.switchScope('user-b.team-b'),
+        (at: ReturnType<typeof setup>) => at.queue.dispose(),
+      ]) {
+        const at = setup();
+        at.queue.trackServerRow(loaded, REV_1);
+        const release = at.queue.hold('a');
+        at.queue.sync([edited], true);
+        await settle(1200);
+        leave(at);
+        release();
+        await settle(5000);
+        expect(names()).toEqual([]);
+      }
+    });
+  });
+
   it('sends no revision when none is known, and forgets one a save did not report', async () => {
     const { queue, documents } = setup();
     const loaded = workflow('a');

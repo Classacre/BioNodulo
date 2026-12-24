@@ -229,6 +229,14 @@ describe('the Local execution entry in Settings', () => {
     expect(shell.openLocalExecutionSetup).toHaveBeenCalledOnce();
   });
 
+  it('says that WSL does not answer, and still opens the setup page', async () => {
+    shell.desktop = true;
+    shell.status = { ...WINDOWS_NOT_SET_UP, enabled: true, state: 'wsl-not-answering', userFixable: false };
+    openExecution();
+    expect(await screen.findByText('WSL not answering')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open setup…' })).toBeInTheDocument();
+  });
+
   it('says why when the setup page cannot open', async () => {
     shell.desktop = true;
     shell.openLocalExecutionSetup.mockRejectedValue(new Error('This is already under way.'));

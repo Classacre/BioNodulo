@@ -96,6 +96,8 @@ class BioExtBam2MsaNode(CommandNode):
             return "region_start and region_end must be provided together"
         if start and end < start:
             return "region_end must be greater than or equal to region_start"
+        if not str(inputs.get("bam_index", inputs.get("input_index", "")) or "").strip():
+            return "bam_index is required: bam2msa reads an indexed alignment"
         return super().VALIDATE_INPUTS(inputs)
 
 class BioExtBealignNode(CommandNode):

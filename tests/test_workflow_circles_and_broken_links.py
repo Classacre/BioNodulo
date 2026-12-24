@@ -265,6 +265,44 @@ def test_a_run_of_selected_nodes_is_refused_when_the_link_may_have_fed_one_of_th
     assert (refusal.reasons() if refusal else []) == expected
 
 
+@pytest.mark.parametrize("selected", [[], ["a"]], ids=["the whole workflow", "one step"])
+@pytest.mark.parametrize("edges", [5, "ab", {"a": "b"}], ids=["a number", "a text", "an object"])
+def test_links_that_are_no_list_are_refused_with_one_reason(
+    registry: NodeRegistry, tmp_path: Path, edges: Any, selected: list[str]
+) -> None:
+    workflow = {**_workflow("ab"), "edges": edges}
+    executor = WorkflowExecutor(workspace_dir=tmp_path, registry=registry)
+
+    checked, _part = validate_selection(workflow, registry, selected)
+    refusal = validate_for_run(
+        workflow, registry, check_semantics=executor.check_semantics, options={"target_nodes": selected}
+    )
+
+    reason = "Invalid workflow: 'edges' must be a list"
+    assert (checked.errors, checked.graph_errors) == ([reason], [{"code": "invalid_edges", "message": reason}])
+    assert refusal is not None and refusal.reasons() == [reason]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [[], ["a"]], ids=["the whole workflow", "one step"])
+async def test_null_in_the_place_of_the_links_is_a_workflow_without_links(
+    registry: NodeRegistry, tmp_path: Path, selected: list[str]
+) -> None:
+    workflow = {"nodes": [_step(node_id, params={"value": 1}) for node_id in "ab"], "edges": None}
+    executor = WorkflowExecutor(workspace_dir=tmp_path, cache_dir=tmp_path / "cache", registry=registry)
+    options = {"target_nodes": selected}
+
+    checked, _part = validate_selection(workflow, registry, selected)
+    assert checked.valid, checked.errors
+    assert preflight_facts(workflow, registry, checked.sorted_node_order)["execution_node_ids"] == (selected or ["a", "b"])
+    assert validate_for_run(workflow, registry, check_semantics=executor.check_semantics, options=options) is None
+
+    planned = await executor.dry_run("plan", workflow, options=options)
+    result = await executor.execute("run", workflow, options=options)
+    assert (planned["status"], result["status"]) == ("dry_run", "completed"), result.get("error")
+    assert sorted(result["node_results"]) == (selected or ["a", "b"])
+
+
 def test_no_shipped_template_has_a_broken_link(registry: NodeRegistry) -> None:
     paths = [path for path in TEMPLATES.glob("*.json") if path.name != "index.json"]
     assert len(paths) > 20
