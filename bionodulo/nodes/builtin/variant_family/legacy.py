@@ -1072,11 +1072,22 @@ class _CNVnatorContract(VariantEvidenceContract):
         bin_size = str(inputs.get("bin_size", 100))
         root_file = f"{out_dir}/cnvnator.root"
         bam = str(inputs.get("bam", ""))
-        chrom_dir = str(inputs.get("chrom_dir", ""))
-        cmd = ["cnvnator", "-root", root_file, "-tree", bam, "&&"]
+        chrom_dir = str(inputs.get("chrom_dir", "") or "")
+        fasta = f"{out_dir}/reference.fa"
+        cmd: list[str] = []
+        if not chrom_dir:
+            # CNVnator ends a chromosome name at the first space, so each header line gets one.
+            cmd.extend([
+                "set", "-o", "pipefail", "&&",
+                "gzip", "-cdf", str(inputs.get("reference", "")), "|",
+                "sed", r"s/^>\([^[:space:]]*\).*/>\1 /", ">", fasta, "&&",
+            ])
+        cmd.extend(["cnvnator", "-root", root_file, "-tree", bam, "&&"])
         cmd.extend(["cnvnator", "-root", root_file, "-his", bin_size])
         if chrom_dir:
             cmd.extend(["-d", chrom_dir])
+        else:
+            cmd.extend(["-fasta", fasta, "&&", "rm", fasta])
         cmd.extend(["&&", "cnvnator", "-root", root_file, "-stat", bin_size, "&&"])
         cmd.extend(["cnvnator", "-root", root_file, "-partition", bin_size, "&&"])
         cmd.extend([
@@ -1091,15 +1102,22 @@ class _CNVnatorContract(VariantEvidenceContract):
         return cmd
 
     @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        return [node_out / "cnv_calls.txt", node_out / "cnvnator.root"]
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
                 "bam": ("BAM", {"description": "Input sorted, indexed BAM"}),
-                "reference": ("FASTA", {"description": "Reference FASTA"}),
-                "chrom_dir": ("DIRECTORY", {"description": "Directory with per-chromosome FASTA files"}),
+                "reference": ("FASTA", {"description": "Reference FASTA, plain or gzipped; used when chrom_dir is empty"}),
                 "bin_size": ("INT", {"default": 100, "min": 10}),
             },
-            "optional": {},
+            "optional": {
+                "chrom_dir": ("DIRECTORY", {"description": "Folder with one FASTA file per chromosome; empty to use the reference FASTA"}),
+            },
             "hidden": {
                 "output": ("STRING", {}),
             },

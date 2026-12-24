@@ -481,8 +481,8 @@ def test_cnvnator_is_registered_for_frontend_discovery(builtin_registry: NodeReg
     assert "copy number" in node_info["search_aliases"]
 
     inputs = node_info["input"]
-    assert set(inputs["required"]) == {"bam", "reference", "chrom_dir", "bin_size"}
-    assert set(inputs["optional"]) == set()
+    assert set(inputs["required"]) == {"bam", "reference", "bin_size"}
+    assert set(inputs["optional"]) == {"chrom_dir"}
 
 
 def test_cnvnator_renders_multistep_command_with_chrom_dir() -> None:
@@ -538,12 +538,26 @@ def test_cnvnator_omits_empty_chrom_dir_flag() -> None:
 
     cmd = node_class.render_command({
         "bam": "tumor.sorted.bam",
+        "reference": "hg38.fa",
         "chrom_dir": "",
         "output": "/tmp/run/cnvnator",
     })
 
     assert "-d" not in cmd
     assert cmd == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
+        "gzip",
+        "-cdf",
+        "hg38.fa",
+        "|",
+        "sed",
+        r"s/^>\([^[:space:]]*\).*/>\1 /",
+        ">",
+        "/tmp/run/cnvnator/reference.fa",
+        "&&",
         "cnvnator",
         "-root",
         "/tmp/run/cnvnator/cnvnator.root",
@@ -555,6 +569,11 @@ def test_cnvnator_omits_empty_chrom_dir_flag() -> None:
         "/tmp/run/cnvnator/cnvnator.root",
         "-his",
         "100",
+        "-fasta",
+        "/tmp/run/cnvnator/reference.fa",
+        "&&",
+        "rm",
+        "/tmp/run/cnvnator/reference.fa",
         "&&",
         "cnvnator",
         "-root",
@@ -584,8 +603,8 @@ def test_cnvnator_plans_call_and_root_outputs() -> None:
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
     assert [path.as_posix() for path in outputs] == [
-        "/tmp/run/cnvnator/cnv_calls.out",
-        "/tmp/run/cnvnator/root_file.out",
+        "/tmp/run/cnvnator/cnv_calls.txt",
+        "/tmp/run/cnvnator/cnvnator.root",
     ]
 
 
