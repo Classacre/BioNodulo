@@ -1,5 +1,6 @@
 import type * as Y from 'yjs';
 import type { WorkflowNode, WorkflowEdge, WorkflowParameter } from '../types';
+import { inLinkOrder } from '../utils/inputLinks';
 import type { Comment } from './types';
 import {
   serializeNode, deserializeNode, serializeEdge, deserializeEdge, LEGACY_GROUPS_MAP,
@@ -143,8 +144,10 @@ export class WorkflowYjsBridge {
   }
 
   onEdgesChanged(edges: WorkflowEdge[]) {
-    // An edge without an id is stored under its endpoints, with that key as its id.
-    this._writeList('edges', edges, this.callbacks.getEdges(), edgeKey,
+    // An edge without an id is stored under its endpoints, with that key as its
+    // id. Each link goes with the place the tab gives it: one an undo puts back
+    // may have none of its own.
+    this._writeList('edges', inLinkOrder(edges), this.callbacks.getEdges(), edgeKey,
       (edge, key) => serializeEdge(validId(edge.id) ? edge : { ...edge, id: key }));
   }
 

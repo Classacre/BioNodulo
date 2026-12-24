@@ -79,6 +79,30 @@ describe('what the canvas tooltip says', () => {
     expect(textOf(describeCanvasTarget(at('.bio-node-port'), lookup, t))).toHaveTextContent('ReadsFASTQReads to trim');
   });
 
+  it('says that an input takes several links, and how many it has', () => {
+    const port = document.createElement('div');
+    port.className = 'react-flow__node';
+    port.dataset.id = 'qc';
+    port.innerHTML = '<div class="react-flow__handle target" data-port="in:reads" data-type="FASTQ" data-gathers=""></div>';
+    const into = (count: number): CanvasLookup => ({
+      ...lookup, edges: () => Array.from({ length: count }, (_, index) => ({ id: `l${index}`, source: 'name', target: 'qc', targetHandle: 'reads' })),
+    });
+    const tip = (count: number) => textOf(describeCanvasTarget(port.firstElementChild as HTMLElement, into(count), t));
+    expect(tip(0)).toHaveTextContent('Takes several links');
+    expect(tip(1)).toHaveTextContent('Takes several links');
+    expect(tip(3)).toHaveTextContent('3 links, in the order the Inspector lists them');
+  });
+
+  it('names every link that sets a parameter which gathers them, and one for any other', () => {
+    const two: RFEdge[] = [...edges, { id: 'f', source: 'qc', sourceHandle: 'trimmed', target: 'qc', targetHandle: 'label' }];
+    const gathers = { ...meta, input_types: { ...meta.input_types, optional: { label: { type: 'STRING', multiple: true } } } };
+    const shown = (nodeMeta: NodeMetadata) => textOf(describeCanvasTarget(at('[data-widget="label"]'), {
+      node: id => (id === 'qc' ? { ...nodes[0], data: { g: graph({ linkedParams: ['label'], meta: nodeMeta }) } } : nodes[1]), edges: () => two,
+    }, t));
+    expect(shown(gathers)).toHaveTextContent('Set by the link from Sample name (value)Set by the link from Trim my reads (trimmed)');
+    expect(shown(meta)).not.toHaveTextContent('(trimmed)');
+  });
+
   it('gives a title the tool\'s name, the first line of what it does, what it needs and that it is not installed', () => {
     const tip = textOf(describeCanvasTarget(at('[data-node-title]'), lookup, t));
     expect(tip).toHaveTextContent('Trim my reads');

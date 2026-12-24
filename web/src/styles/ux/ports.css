@@ -38,6 +38,19 @@
 }
 .workflow-canvas-host .react-flow__handle.bio-handle:hover { scale: 1.25; }
 
+/* An input that keeps several links is an upright pill in the same colours:
+   the shape says it, in every palette. Its target is no taller than a dot's,
+   which reaches the next row already. On a collapsed node, whose ports share
+   one spot, it is a dot like the others. */
+.workflow-canvas-host .bio-node:not(.bio-node-collapsed) .react-flow__handle.bio-handle[data-gathers] {
+  height: 16px;
+  border-radius: 5px;
+}
+.workflow-canvas-host .bio-node:not(.bio-node-collapsed) .react-flow__handle.bio-handle[data-gathers]::before {
+  inset: -6px -9px;
+  border-radius: 9px;
+}
+
 /* A reroute is a 20 px dot itself; its two handles sit inside its edges. */
 .workflow-canvas-host .bio-node-reroute .react-flow__handle.bio-handle {
   width: 8px;

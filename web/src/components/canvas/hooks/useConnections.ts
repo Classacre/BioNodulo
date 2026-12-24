@@ -3,8 +3,10 @@
 // let go of on a node's body goes to the first free port of that node that
 // fits it; one let go of in empty canvas opens Quick Add for it. Both hold for
 // a link drawn from a boundary panel's port or its '+' too. A link that
-// is refused, on a port or on a node's body, says why (connectionRules), and
-// a link that takes over an input says which link it replaced, with Undo.
+// is refused, on a port or on a node's body, says why (connectionRules). A new
+// link takes an input over, and a message says which link it replaced, with
+// Undo; an input made to gather values keeps all its links, in the order they
+// were drawn (utils/inputLinks.ts), and a message comes with the second one.
 import { useCallback, useMemo, useRef } from 'react';
 import type { Connection, FinalConnectionState, Edge as RFEdge } from '@xyflow/react';
 import type { TFunction } from 'i18next';
@@ -13,11 +15,13 @@ import { choosePort, portsOfNode, type PortDirection } from '../../../features/c
 import { isEmptyCanvasTarget, openQuickAdd } from '../../../features/canvasInput/quickAdd';
 import { dismissNotification, toast } from '../../../state/notifications';
 import type { ObjectInfo, WorkflowEdge } from '../../../types';
+import { inputGathers, joinInput, sameInput, sameLink } from '../../../utils/inputLinks';
 import { ADD_PORT_HANDLE, IO_INPUTS_TYPE, IO_OUTPUTS_TYPE, isIOPanelNode, viewPrefix, wirePort } from '../../../utils/subgraphView';
 import type { FlowPoint } from '../canvasModel';
 import { REFUSAL_TOAST_ID, explainRefusal, type LinkAttempt, type LinkGraph, type Refusal } from '../connectionRules';
 import { adjacencyOf, connectionTypeWarning } from '../model/connections';
 import { nodeMeta } from '../model/toGraphNode';
+import { REPLACED_TOAST_ID, noteSecondLink, noteSecondPanelLink } from './secondLink';
 import type { SubgraphView } from './useSubgraphView';
 
 interface ConnectionsInput {
@@ -29,8 +33,7 @@ interface ConnectionsInput {
   onPushHistory: () => void;
 }
 
-// Toasts about the latest link: the next link's toast takes their place.
-const REPLACED_TOAST_ID = 'connection-replaced';
+// A toast about the latest link: the next link's takes its place.
 const TYPE_TOAST_ID = 'connection-type';
 
 /** Where a mouse or touch gesture ended, in screen coordinates. */
@@ -50,10 +53,6 @@ function refusalMessage(t: TFunction, refusal: Refusal, source: string, target: 
     case 'boundary': return t('canvas.connection.refused.boundary');
   }
 }
-
-const sameSlot = (a: WorkflowEdge, b: WorkflowEdge) => a.to.node === b.to.node && a.to.input === b.to.input;
-const sameLink = (a: WorkflowEdge, b: WorkflowEdge) => sameSlot(a, b)
-  && a.from.node === b.from.node && a.from.output === b.from.output;
 
 export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, onPushHistory }: ConnectionsInput) {
   const { t } = useTranslation();
@@ -76,6 +75,14 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
     return node.ui?.title || nodeMeta(node, objectInfo)?.display_name || node.type || id;
   }, [refs, objectInfo]);
 
+  const gathers = useCallback((nodeId: string, input: string) => {
+    const node = refs.nodes.current.find(n => n.id === nodeId);
+    return inputGathers(node, node && nodeMeta(node, objectInfo), input);
+  }, [refs, objectInfo]);
+
+  // What the message about an input's second link needs (secondLink).
+  const host = useMemo(() => ({ refs, emitEdges, objectInfo, onPushHistory, t }), [refs, emitEdges, objectInfo, onPushHistory, t]);
+
   const refuse = useCallback((refusal: Refusal, source: string, target: string) => {
     toast.warning(refusalMessage(t, refusal, titleOf(source), titleOf(target)), { id: REFUSAL_TOAST_ID });
   }, [t, titleOf]);
@@ -84,8 +91,8 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
   // link it was moved from comes back (`before`, for a moved link end), and so
   // do the links its input gave up (`replaced`), which a toast names. A link
   // comes back only while it still makes sense: both its nodes are there, its
-  // input is free and it closes no loop; otherwise Undo says so (and a moved
-  // end that cannot go back stays where it is).
+  // input is free (one that gathers always is) and it closes no loop; otherwise
+  // Undo says so (and a moved end that cannot go back stays where it is).
   const commitLink = useCallback((next: WorkflowEdge[], made: WorkflowEdge, before: WorkflowEdge | null, replaced: WorkflowEdge[]) => {
     emitEdges(next);
     onPushHistory();
@@ -102,7 +109,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
         ? { inputs: `${levelPrefix}${IO_INPUTS_TYPE}`, outputs: `${levelPrefix}${IO_OUTPUTS_TYPE}` }
         : undefined;
       const fits = (edge: WorkflowEdge, edges: readonly WorkflowEdge[]) => present.has(edge.from.node) && present.has(edge.to.node)
-        && !edges.some(e => sameSlot(e, edge))
+        && !edges.some(e => (gathers(edge.to.node, edge.to.input) ? sameLink : sameInput)(e, edge))
         && explainRefusal(
           { fromNode: edge.from.node, fromType: 'source', toNode: edge.to.node, toType: 'target' },
           { adjacency: adjacencyOf(edges), boundary },
@@ -127,9 +134,11 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
         id: REPLACED_TOAST_ID,
         actions: [{ label: t('common.undo'), onClick: undo, dismiss: true }],
       });
+    } else if (gathers(made.to.node, made.to.input) && !replaced.length && !(before && sameInput(before, made))) {
+      noteSecondLink(host, made, next);
     }
     return undo;
-  }, [refs, emitEdges, onPushHistory, t, titleOf]);
+  }, [refs, emitEdges, onPushHistory, t, titleOf, gathers, host]);
 
   const onConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || !connection.sourceHandle || !connection.targetHandle) return;
@@ -139,8 +148,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
     // edits the host's params.input_ports / params.output_ports (the engine
     // contract) instead of adding an edge. The visible wire is derived from
     // the port entry, so it appears on its own after the write-back.
-    const path = refs.path.current;
-    const root = refs.root.current;
+    const { path: { current: path }, root: { current: root } } = refs;
     if (path.length > 0) {
       const levelPrefix = viewPrefix(path);
       const inputsId = `${levelPrefix}${IO_INPUTS_TYPE}`;
@@ -151,12 +159,11 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
         const portType = connection.sourceHandle === ADD_PORT_HANDLE
           ? (inTypeByNodeInput.get(`${connection.target}:${connection.targetHandle}`) || '*')
           : (outTypeByNodeOutput.get(`${connection.source}:${connection.sourceHandle}`) || '*');
-        emitRoot(wirePort(
-          root.nodes, root.edges, path, 'input',
-          connection.sourceHandle === ADD_PORT_HANDLE ? null : connection.sourceHandle,
-          innerNode, connection.targetHandle, portType,
-        ));
+        const port = connection.sourceHandle === ADD_PORT_HANDLE ? null : connection.sourceHandle;
+        const joins = gathers(connection.target, connection.targetHandle);
+        emitRoot(wirePort(root.nodes, root.edges, path, 'input', port, innerNode, connection.targetHandle, portType, joins));
         onPushHistory();
+        if (joins) noteSecondPanelLink(host, port, { node: connection.target, input: connection.targetHandle });
         return;
       }
       if (connection.target === outputsId) {
@@ -165,11 +172,8 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
         const portType = connection.targetHandle === ADD_PORT_HANDLE
           ? (outTypeByNodeOutput.get(`${connection.source}:${connection.sourceHandle}`) || '*')
           : (inTypeByNodeInput.get(`${connection.target}:${connection.targetHandle}`) || '*');
-        emitRoot(wirePort(
-          root.nodes, root.edges, path, 'output',
-          connection.targetHandle === ADD_PORT_HANDLE ? null : connection.targetHandle,
-          innerNode, connection.sourceHandle, portType,
-        ));
+        const port = connection.targetHandle === ADD_PORT_HANDLE ? null : connection.targetHandle;
+        emitRoot(wirePort(root.nodes, root.edges, path, 'output', port, innerNode, connection.sourceHandle, portType));
         onPushHistory();
         return;
       }
@@ -178,15 +182,19 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       if (connection.source === outputsId || connection.target === inputsId) return;
     }
 
+    // With the level's prefix, as every id on screen: the messages find the link again by it.
     const newEdge: WorkflowEdge = {
-      id: `e_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: `${viewPrefix(path)}e_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       from: { node: connection.source, output: connection.sourceHandle },
       to: { node: connection.target, input: connection.targetHandle },
     };
+    const current = refs.edges.current;
+    const joins = gathers(connection.target, connection.targetHandle);
+    // Drawn once more, a link that is there already is no edit.
+    if (joins && current.some(e => sameLink(e, newEdge))) return;
     // One connection per input slot: the link takes the slot over.
-    const replaced = refs.edges.current.filter(e => sameSlot(e, newEdge));
-    const kept = refs.edges.current.filter(e => !sameSlot(e, newEdge));
-    const undo = commitLink([...kept, newEdge], newEdge, null, replaced);
+    const undo = joins ? commitLink(joinInput(current, newEdge), newEdge, null, [])
+      : commitLink([...current.filter(e => !sameInput(e, newEdge)), newEdge], newEdge, null, current.filter(e => sameInput(e, newEdge)));
 
     // The link is made either way. If our type model disagrees with it, say so
     // rather than refusing: the model is sometimes wrong, and the tool itself
@@ -204,7 +212,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
         actions: [{ label: t('common.undo'), onClick: undo, dismiss: true }],
       });
     }
-  }, [refs, emitRoot, onPushHistory, outTypeByNodeOutput, inTypeByNodeInput, commitLink, t]);
+  }, [refs, emitRoot, onPushHistory, outTypeByNodeOutput, inTypeByNodeInput, commitLink, gathers, host, t]);
 
   // Native connection gate: React Flow calls this while the user drags a link
   // and marks the port it is over valid or not. Self-links, cycles and a wire
@@ -240,11 +248,22 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       from: { node: newConn.source, output: newConn.sourceHandle },
       to: { node: newConn.target, input: newConn.targetHandle },
     };
-    const before = refs.edges.current.find(e => e.id === oldEdge.id) ?? null;
-    const others = refs.edges.current.filter(e => e.id !== oldEdge.id);
-    const replaced = others.filter(e => sameSlot(e, moved));
-    commitLink([...others.filter(e => !sameSlot(e, moved)), moved], moved, before, replaced);
-  }, [refs, commitLink]);
+    const current = refs.edges.current;
+    const before = current.find(e => e.id === oldEdge.id) ?? null;
+    const others = current.filter(e => e.id !== oldEdge.id);
+    if (!gathers(moved.to.node, moved.to.input)) {
+      commitLink([...others.filter(e => !sameInput(e, moved)), moved], moved, before, others.filter(e => sameInput(e, moved)));
+      return;
+    }
+    // Moved onto a link that is there already, one of the two remains, in that
+    // one's place; an end moved within its input keeps the place it had.
+    const twin = others.find(e => sameLink(e, moved));
+    const inPlaceOf = twin ?? (before && sameInput(before, moved) ? before : null);
+    const next = inPlaceOf
+      ? (twin ? others : current).map(e => (e === inPlaceOf ? { ...e, ...moved } : e))
+      : joinInput(others, moved);
+    commitLink(next, moved, before, twin ? [twin] : []);
+  }, [refs, commitLink, gathers]);
   const onReconnectEnd = useCallback((_evt: unknown, edge: RFEdge) => {
     if (!edgeReconnectSuccessful.current && !reconnectRefused.current) {
       emitEdges(refs.edges.current.filter(e => e.id !== edge.id));
@@ -297,10 +316,12 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       }
       const direction: PortDirection = fromOutput ? 'input' : 'output';
       const ports = portsOfNode(target, nodeMeta(target, objectInfo), direction);
-      const taken = new Set(fromOutput
-        ? refs.edges.current.filter(e => e.to.node === target.id).map(e => e.to.input)
-        : []);
-      const port = choosePort(ports, direction, dataType, taken);
+      const links = fromOutput ? refs.edges.current.filter(e => e.to.node === target.id) : [];
+      // A free port first, then an input that gathers and does not hold this very link.
+      const full = links.filter(e => !gathers(target.id, e.to.input)
+        || (e.from.node === fromNode.id && e.from.output === fromHandle.id));
+      const port = choosePort(ports, direction, dataType, new Set(links.map(e => e.to.input)))
+        ?? choosePort(ports, direction, dataType, new Set(full.map(e => e.to.input)));
       if (!port) {
         const title = target.ui?.title || nodeMeta(target, objectInfo)?.display_name || target.type;
         const fits = choosePort(ports, direction, dataType) !== null;
@@ -323,7 +344,7 @@ export function useConnections({ view, objectInfo, outTypeByNodeOutput, inTypeBy
       flow: screenToFlow(point),
       pending: { nodeId: fromNode.id, handleId: fromHandle.id, handleType: fromOutput ? 'source' : 'target', dataType },
     });
-  }, [refs, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, explain, refuse, onConnect, t]);
+  }, [refs, objectInfo, outTypeByNodeOutput, inTypeByNodeInput, screenToFlow, explain, refuse, onConnect, gathers, t]);
 
   return { onConnect, onConnectEnd, isValidConnection, explain, onReconnectStart, onReconnect, onReconnectEnd };
 }

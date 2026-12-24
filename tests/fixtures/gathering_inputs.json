@@ -1,0 +1,15 @@
+[
+  {"name": "a file", "spec": ["FILE", {"default": ""}], "gathers": false},
+  {"name": "a file that says multiple", "spec": ["FILE", {"default": "", "multiple": true}], "gathers": true},
+  {"name": "multiple as text", "spec": ["FILE", {"multiple": "true"}], "gathers": false},
+  {"name": "multiple switched off", "spec": ["FILE", {"multiple": false}], "gathers": false},
+  {"name": "a list of FASTQ files", "spec": ["FASTQ_LIST", {}], "gathers": true},
+  {"name": "a union with a list in it", "spec": ["FILE_LIST|QC_REPORT_DIR|DIRECTORY", {"description": "Reports"}], "gathers": true},
+  {"name": "a list type in lower case", "spec": ["fastq_list", {}], "gathers": true},
+  {"name": "a type alone", "spec": ["BAM_LIST"], "gathers": true},
+  {"name": "a text that says multiple", "spec": ["STRING", {"multiple": true}], "gathers": true},
+  {"name": "a choice from a list", "spec": [["LIST_A", "LIST_B"], {"default": "LIST_A"}], "gathers": false},
+  {"name": "a choice that says multiple", "spec": [["a", "b"], {"multiple": true}], "gathers": true},
+  {"name": "a file whose options say list", "spec": ["FILE", {"list": true}], "gathers": false},
+  {"name": "a file whose options say is_list", "spec": ["FILE", {"is_list": true}], "gathers": false}
+]

@@ -29,8 +29,11 @@ export interface GraphNode {
   category: string;
   width: number;
   height: number;
-  /** `label`: what a subgraph node's port is called (the inner port it leads to); others are named from the catalogue. */
-  inputs: { name: string; type: string; connected: boolean; label?: string }[];
+  /**
+   * `label`: what a subgraph node's port is called (the inner port it leads to); others are named from the catalogue.
+   * `gathers`: the input keeps several links (utils/inputLinks.ts).
+   */
+  inputs: { name: string; type: string; connected: boolean; label?: string; gathers?: boolean }[];
   outputs: { name: string; type: string; connected: boolean; label?: string }[];
   // Connected engine-only ports anchor to the fixed header without new rows.
   headerInputs?: { name: string; type: string; connected: boolean }[];
@@ -85,6 +88,12 @@ export interface CanvasActions extends BioNodeActions {
   convertSelectionToSubgraph: () => void;
   /** Remove a link; a subgraph boundary link removes its port. */
   removeEdge: (edgeId: string) => void;
+  /**
+   * Give the links into one input this order, which is the order of their
+   * values in a run. One undo step; nothing when they stand so already. The
+   * links of a subgraph's Inputs panel come before them and are left out.
+   */
+  orderLinks: (edgeIds: readonly string[]) => void;
   /** Split a link with a reroute node at `at`. */
   insertReroute: (edgeId: string, at: FlowPoint) => void;
   addReroute: (at: FlowPoint) => void;

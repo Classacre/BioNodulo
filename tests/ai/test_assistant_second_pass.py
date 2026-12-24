@@ -290,7 +290,7 @@ EDITOR_WORKFLOW: dict[str, Any] = {
         {"id": "e1", "from": {"node": "string_primitive_1a2b3c4d", "output": "value"},
          "to": {"node": "string_operations_5e6f7a8b", "input": "string"}},
         {"id": "e2", "from": {"node": "string_operations_5e6f7a8b", "output": "result"},
-         "to": {"node": "group_1", "input": "in__inner_up__string"}},
+         "to": {"node": "group_1", "input": "in__inner_up__string"}, "order": 1},
     ],
     "groups": [{"id": "g1", "name": "Old group", "position": [0, 0], "width": 10, "height": 10, "color": "#fff",
                 "collapsed": False, "selected": False}],
@@ -460,6 +460,7 @@ NOT_THE_EDITOR_S_FORM: dict[str, tuple[Any, str]] = {
     "a link without a from": (_edge(**{"from": ...}), "does not name a node"),
     "a link to a node that is not there": (_edge(to={"node": "gone", "input": "string"}), "names a node that is not there"),
     "a link whose id is a number": (_edge(id=1), "is not written as id, from and to"),
+    "a link whose place is a text": (_edge(order="1"), "is not written as id, from and to"),
     "a link written with handles": (
         _top(edges=[{"id": "e1", "source": "string_primitive_1a2b3c4d", "sourceHandle": "value",
                      "target": "string_operations_5e6f7a8b", "targetHandle": "string"}]),
