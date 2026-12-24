@@ -776,7 +776,8 @@ class _SnippyContract(SnippyContractNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        (out / "out").mkdir(parents=True, exist_ok=True)
+        # Not "out" itself: the command copies the Snippy folder to that name, and into it when it is there.
+        out.mkdir(parents=True, exist_ok=True)
         outputs: list[Path] = []
         selected = set(cls._selected_outputs(inputs))
         for selection in cls.OUTPUT_SELECTIONS:
