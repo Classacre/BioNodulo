@@ -178,6 +178,9 @@ async def test_view_text_file_is_bounded_and_fails_closed(tmp_path: Path) -> Non
     source.write_text("one\ntwo\nthree\n", encoding="utf-8")
 
     assert await ViewTextFileNode().run(file=str(source), max_lines=2) == ("one\ntwo\n... (2 lines shown)",)
+    most = ViewTextFileNode.INPUT_TYPES()["optional"]["max_lines"][1]["max"]
+    assert ViewTextFileNode.VALIDATE_INPUTS({"file": str(source), "max_lines": most}) is True
+    assert ViewTextFileNode.VALIDATE_INPUTS({"file": str(source), "max_lines": most + 1}) is not True
     with pytest.raises(ValueError, match="not found"):
         await ViewTextFileNode().run(file=str(tmp_path / "missing.txt"), max_lines=2)
 

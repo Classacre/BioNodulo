@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from bionodulo.core.paths import is_absolute_name, scratch_place_refusal
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
 
 from .adapter import UnikmerBase
 
@@ -29,6 +30,7 @@ class UnikmerSortNode(UnikmerBase):
     OUTPUT_FILENAMES = ('unikmer_sort.unik',)
     STDOUT_OUTPUT_INDEX = 0
     CACHE_VERSION = '0.20.0-unik'
+    INPUT_RULES = (('only_one', 'unique', 'repeated'),)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -76,6 +78,9 @@ class UnikmerSortNode(UnikmerBase):
                     f"Input 'force' cannot be used with a {name} outside the step's own "
                     "folder: unikmer would delete what it finds there, which it may not have made"
                 )
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
         return True
 
     @classmethod

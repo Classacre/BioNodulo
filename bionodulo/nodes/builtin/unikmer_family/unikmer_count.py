@@ -29,6 +29,7 @@ class UnikmerCountNode(UnikmerBase):
     OUTPUT_FILENAMES = ('unikmer_count.unik',)
     STDOUT_OUTPUT_INDEX = 0
     CACHE_VERSION = '0.20.0-unik'
+    INPUT_RULES = (('only_one', 'unique', 'repeated'), ('only_one', 'linear', 'sort'), ('only_one', 'taxid', 'parse_taxid'), ('only_one', 'minimizer_w', 'syncmer_s'), ('needs', 'parse_taxid', 'parse_taxid_regexp'))
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/unikmer/'
     REQUIRED_EXECUTABLES = ['unikmer']
     REQUIRED_CONDA_PACKAGES = ['unikmer']
@@ -47,15 +48,15 @@ class UnikmerCountNode(UnikmerBase):
                 "linear": ('BOOLEAN', {'description': 'output k-mers in linear order, duplicate k-mers are not removed', 'default': False}),
                 "minimizer_w": ('INT', {'description': 'minimizer window size'}),
                 "more_verbose": ('BOOLEAN', {'description': 'print extra verbose information', 'default': False}),
-                "parse_taxid": ('BOOLEAN', {'description': 'parse taxid from FASTA/Q header', 'default': False}),
-                "parse_taxid_regexp": ('STRING', {'description': 'regular expression for passing taxid', 'default': ''}),
-                "repeated": ('BOOLEAN', {'description': 'only count duplicate k-mers, for removing singleton in FASTQ', 'default': False}),
+                "parse_taxid": ('BOOLEAN', {'description': 'parse taxid from FASTA/Q header. Needs parse_taxid_regexp and, unless linear is on, the taxonomy of data_dir.', 'default': False}),
+                "parse_taxid_regexp": ('STRING', {'description': 'regular expression for passing taxid. The TaxId stands in round brackets, such as taxid=(\\d+).', 'default': ''}),
+                "repeated": ('BOOLEAN', {'description': 'only count duplicate k-mers, for removing singleton in FASTQ. Ignored with linear.', 'default': False}),
                 "scale": ('INT', {'description': 'scale/down-sample factor', 'default': 1}),
                 "seq_name_filter": ('STRING', {'description': 'list of regular expressions for filtering out sequences by header/name, case ignored.', 'default': ''}),
                 "sort": ('BOOLEAN', {'description': 'sort k-mers, this significantly reduce file size for k<=25. This flag overides global flag -c/--compact', 'default': False}),
                 "syncmer_s": ('INT', {'description': 'closed syncmer length'}),
                 "taxid": ('STRING', {'description': 'global taxid', 'default': ''}),
-                "unique": ('BOOLEAN', {'description': 'only count unique k-mers, which are not duplicate', 'default': False}),
+                "unique": ('BOOLEAN', {'description': 'only count unique k-mers, which are not duplicate. Ignored with linear.', 'default': False}),
                 "data_dir": ('DIRECTORY', {'description': 'Folder with nodes.dmp and merged.dmp of the NCBI taxonomy, for k-mers with TaxIds. Without it the tool looks in ~/.unikmer or the folder UNIKMER_DB names'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -69,6 +70,11 @@ class UnikmerCountNode(UnikmerBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
+        if inputs.get("parse_taxid") and ")" not in str(inputs["parse_taxid_regexp"]).partition("(")[2][1:]:
+            return (
+                f"Input 'parse_taxid_regexp' is {inputs['parse_taxid_regexp']}; put the part that matches the TaxId "
+                "in round brackets"
+            )
         return True
 
     @classmethod

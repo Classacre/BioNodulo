@@ -34,8 +34,26 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {
             "input": {"description": "Input FASTA/FASTQ file"},
             "kmer_len": {"required": True, "min": 1, "max": 64},
+            "unique": {"note": "Ignored with linear"},
+            "repeated": {"note": "Ignored with linear"},
+            "parse_taxid": {"note": "Needs parse_taxid_regexp and, unless linear is on, the taxonomy of data_dir"},
+            "parse_taxid_regexp": {"note": r"The TaxId stands in round brackets, such as taxid=(\d+)"},
             "data_dir": _TAXONOMY,
         },
+        "rules": (
+            ("only_one", "unique", "repeated"),
+            ("only_one", "linear", "sort"),
+            ("only_one", "taxid", "parse_taxid"),
+            ("only_one", "minimizer_w", "syncmer_s"),
+            ("needs", "parse_taxid", "parse_taxid_regexp"),
+        ),
+        "check": """
+            if inputs.get("parse_taxid") and ")" not in str(inputs["parse_taxid_regexp"]).partition("(")[2][1:]:
+                return (
+                    f"Input 'parse_taxid_regexp' is {inputs['parse_taxid_regexp']}; put the part that matches the TaxId "
+                    "in round brackets"
+                )
+        """,
     },
     "unikmer_decode": {
         "inputs": {
@@ -56,7 +74,12 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     },
     "unikmer_dump": {
         **_kmer_file("dump"),
-        "inputs": {"input": {"description": "Text file with one k-mer per line, or k-mer and TaxId separated by a tab"}},
+        "inputs": {
+            "input": {"description": "Text file with one k-mer per line, or k-mer and TaxId separated by a tab"},
+            "hashed": {"note": "Needs kmer_len"},
+            "kmer_len": {"note": "Only used with hashed"},
+        },
+        "rules": (("only_one", "canonical_only", "hash"), ("needs", "hashed", "kmer_len")),
     },
     "unikmer_encode": {
         "inputs": {"input": {"description": "Text file with one k-mer per line"}},
@@ -90,7 +113,16 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {"input": _CANONICAL, "genome": {"required": True, "path": "file"}},
     },
     "unikmer_map": {
-        "inputs": {"input": _CANONICAL, "genome": {"path": "file"}},
+        "inputs": {
+            "input": _CANONICAL,
+            "genome": {"path": "file"},
+            "max_gap_size": {"note": "Needs max_gap_num"},
+            "max_gap_num": {"note": "Only used with max_gap_size"},
+        },
+        "rules": (
+            ("only_one", "allow_multiple_mapped_kmers", "seqs_in_a_file_as_one_genome"),
+            ("needs", "max_gap_size", "max_gap_num"),
+        ),
     },
     "unikmer_merge": {
         **_kmer_file("merge"),
@@ -107,6 +139,8 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
         "inputs": {
             "input": {"description": "Input k-mer file (.unik) with TaxIds"},
             "data_dir": {**_TAXONOMY, "description": f"{_TAXONOMY['description']}. Not needed for list_order"},
+            "list_order": {"note": "The result is then text, not a k-mer file"},
+            "list_ranks": {"note": "The result is then text, not a k-mer file"},
         },
     },
     "unikmer_sample": {
@@ -116,6 +150,7 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "unikmer_sort": {
         **_kmer_file("sort"),
         "inputs": {"input": _KMERS, "data_dir": _TAXONOMY},
+        "rules": (("only_one", "unique", "repeated"),),
     },
     "unikmer_split": {
         "inputs": {"input": _KMERS, "data_dir": _TAXONOMY},
