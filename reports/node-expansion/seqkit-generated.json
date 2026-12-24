@@ -86,7 +86,7 @@
     {
       "node_id": "seqkit_bam",
       "subcommand": "bam",
-      "description": "monitoring and online histograms of BAM record features",
+      "description": "monitoring and online histograms of BAM record features; the result is what seqkit prints, BAM with pass or tool, or a folder of BAM files with bundle",
       "flags_total": 39,
       "flags_exposed": [
         "bins",
