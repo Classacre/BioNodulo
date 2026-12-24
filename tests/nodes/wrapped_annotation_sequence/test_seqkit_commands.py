@@ -41,7 +41,9 @@ seqkit() {
         cat "$2" ;;
     esac
 }
-export -f seqkit
+# The awk of Git for Windows drops carriage returns unless it is told not to; elsewhere this changes nothing.
+awk() { command awk -v BINMODE=3 "$@"; }
+export -f seqkit awk
 """
 
 
@@ -80,6 +82,7 @@ GTF = "#head\nc\ts\tCDS\t1\t9\t.\t+\t0\tx\nc\ts\tCDS\t1\t9\t.\t-\t0\ty\nc\ts\tCD
 BED = "c\t0\t9\tx\t0\t+\nc\t0\t9\ty\t0\t-\nc\t4\t9\tz\t0\t+\nc\t0\t9\n"
 
 
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
 @pytest.mark.parametrize(
     ("kind", "text", "side", "kept"),
     [
@@ -90,9 +93,9 @@ BED = "c\t0\t9\tx\t0\t+\nc\t0\t9\ty\t0\t-\nc\t4\t9\tz\t0\t+\nc\t0\t9\n"
     ],
 )
 def test_a_flank_is_not_asked_for_where_the_sequence_begins(
-    kind: str, text: str, side: str, kept: list[str], tmp_path: Path
+    kind: str, text: str, side: str, kept: list[str], line_end: str, tmp_path: Path
 ) -> None:
-    (tmp_path / f"in.{kind}").write_text(text, encoding="utf-8", newline="\n")
+    (tmp_path / f"in.{kind}").write_text(text, encoding="utf-8", newline=line_end)
     done = _run(SeqkitSubseqNode, tmp_path, {"sequence": "in.fa", kind: f"in.{kind}", "only_flank": True, side: 5})
     assert done.returncode == 0, done.stderr
     given = done.stdout.splitlines()

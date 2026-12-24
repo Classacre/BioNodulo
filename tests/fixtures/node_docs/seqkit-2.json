@@ -228,6 +228,21 @@
   "inputs": {
    "sequence": "{tmp}/a.fa",
    "bed": "{tmp}/r.bed",
+   "only_flank": true,
+   "up_stream": 5
+  },
+  "has": [
+   "r+$/, \"\")} $2 != 0 || $6 == \"-\""
+  ],
+  "why": "With Windows line ends the strand, the last column, was read with the line end, so a minus feature at base 1 lost its flank.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/bed.go"
+ },
+ {
+  "finding": "N0617",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "bed": "{tmp}/r.bed",
    "down_stream": 5
   },
   "has": [

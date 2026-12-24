@@ -101,7 +101,8 @@ class SeqkitSubseqNode(SeqkitBase):
             start, strand = ("$4 != 1", "$7") if kind == "gtf" else ("$2 != 0", "$6")
             keep = f'{start} || {strand} {"==" if inputs.get("up_stream") else "!="} "-"'
             # The first line keeps the file from being empty, which the tool refuses.
-            program = f'BEGIN {{print "#"}} {keep}'
+            # The tool cuts Windows line ends off as well; the strand can be the last column.
+            program = f'BEGIN {{print "#"}} {{sub(/\\r+$/, "")}} {keep}'
             command[:0] = ["bash", "-c", cls.SELECT_FEATURES, "select", features, program, inputs[kind]]
         command.append(str(inputs.get('sequence', "")))
         return command
