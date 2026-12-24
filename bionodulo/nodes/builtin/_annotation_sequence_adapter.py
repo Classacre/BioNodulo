@@ -1832,21 +1832,21 @@ class _ArticGuppyplexContract(ToolsIUCCommandContract):
     CITATION_URLS = [ARTIC_CITATION_URL]
     CITATION_TEXT = ARTIC_CITATION_TEXT
     VERSION = "1.7.3+galaxy1"
+    CACHE_VERSION = "1.7.3-gzip"
     SHELL = True
 
     STRUCTURES = ["one_to_one", "one_to_many"]
     FASTQ_FORMATS = ["fastq", "fastq.gz", "fastqsanger", "fastqsanger.gz"]
 
     @classmethod
+    def _read_ext(cls, inputs: dict[str, Any], read: str) -> str:
+        """The ending a read file is linked with: guppyplex skips a gzip file whose name does not end in .gz."""
+        ext = str(inputs.get("input_ext", "") or "") or "fastq"
+        return f"{ext}.gz" if read.lower().endswith(".gz") and not ext.endswith(".gz") else ext
+
+    @classmethod
     def _input_ext(cls, inputs: dict[str, Any]) -> str:
-        explicit_ext = str(inputs.get("input_ext", "") or "")
-        if explicit_ext:
-            return explicit_ext
-        first_read = _as_list(inputs.get("reads"))[0] if _as_list(inputs.get("reads")) else ""
-        suffixes = [suffix.lstrip(".") for suffix in Path(first_read).suffixes]
-        if len(suffixes) >= 2 and suffixes[-1] == "gz":
-            return f"{suffixes[-2]}.gz"
-        return suffixes[-1] if suffixes else "fastq"
+        return cls._read_ext(inputs, next(iter(_as_list(inputs.get("reads"))), ""))
 
     @classmethod
     def _compressed(cls, inputs: dict[str, Any]) -> bool:
@@ -1863,14 +1863,15 @@ class _ArticGuppyplexContract(ToolsIUCCommandContract):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         reads = _as_list(inputs.get("reads"))
-        input_ext = cls._input_ext(inputs)
         commands = [_shell_join(["mkdir", "-p", cls._inputs_dir(inputs)])]
         if str(inputs.get("structure", "one_to_one") or "one_to_one") == "one_to_one":
             if reads:
-                commands.append(_shell_join(["ln", "-s", reads[0], f"{cls._inputs_dir(inputs)}/1.{input_ext}"]))
+                link = f"{cls._inputs_dir(inputs)}/1.{cls._read_ext(inputs, reads[0])}"
+                commands.append(_shell_join(["ln", "-s", reads[0], link]))
         else:
             for idx, read in enumerate(reads):
-                commands.append(_shell_join(["ln", "-s", read, f"{cls._inputs_dir(inputs)}/{idx}.{input_ext}"]))
+                link = f"{cls._inputs_dir(inputs)}/{idx}.{cls._read_ext(inputs, read)}"
+                commands.append(_shell_join(["ln", "-s", read, link]))
 
         cmd = [
             "artic",
@@ -1934,7 +1935,14 @@ class _ArticGuppyplexContract(ToolsIUCCommandContract):
                     "STRING",
                     {"default": "one_to_one", "options": cls.STRUCTURES, "description": "One or multiple input datasets"},
                 ),
-                "input_ext": ("STRING", {"default": "fastq", "options": cls.FASTQ_FORMATS}),
+                "input_ext": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", *cls.FASTQ_FORMATS],
+                        "description": "Format of the reads; empty takes it from the file name",
+                    },
+                ),
                 "max_length": (
                     "INT",
                     {"default": 700, "min": 1, "description": "Remove reads greater than this number of base pairs"},
@@ -1979,14 +1987,20 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         "coverage_mask",
         "analysis_log",
     )
-    REQUIRED_EXECUTABLES = ["artic", "run_clair3.sh", "samtools", "bgzip", "sed", "tar"]
+    REQUIRED_EXECUTABLES = ["artic", "run_clair3.sh", "samtools", "bgzip", "python", "tar"]
     DOCUMENTATION_URL = ARTIC_DOCUMENTATION_URL
     CITATION_DOIS = []
     CITATION_URLS = [ARTIC_CITATION_URL]
     CITATION_TEXT = ARTIC_CITATION_TEXT
     VERSION = "1.7.3+galaxy1"
     SHELL = True
+    # artic minion writes every file, named after the sample, into the folder it runs in.
+    RUN_IN_NODE_OUTPUT_DIR = True
 
+    CSV_TO_TSV = (
+        "import csv, sys\n"
+        "csv.writer(sys.stdout, delimiter='\\t', lineterminator='\\n').writerows(csv.reader(sys.stdin))\n"
+    )
     FETCH_OPTIONS = ["yes", "no"]
     MODEL_SOURCES = ["built-in", "datatable", "history"]
     BUILT_IN_MODELS = ["r941_prom_sup_g5014", "r941_prom_hac_g360+g422"]
@@ -1999,7 +2013,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
 
     @classmethod
     def _checked_sample_name(cls, inputs: dict[str, Any]) -> str:
-        """The sample name, which artic, bgzip and sed use to name files in the working folder."""
+        """The sample name, which artic and bgzip use to name files in the working folder."""
         sample_name = cls._sample_name(inputs)
         refusal = file_name_refusal("sample_name", sample_name)
         if refusal is not None:
@@ -2053,10 +2067,11 @@ class _ArticMinionContract(ToolsIUCCommandContract):
                     str(inputs.get("scheme_name", "") or ""),
                     "--scheme-version",
                     str(inputs.get("scheme_version", "") or ""),
-                    "--scheme-length",
-                    str(inputs.get("scheme_length", 400)),
                 ]
             )
+            scheme_length = int(inputs.get("scheme_length", 0) or 0)
+            if scheme_length > 0:
+                cmd.extend(["--scheme-length", str(scheme_length)])
         cmd.extend(
             [
                 "--model-dir",
@@ -2077,20 +2092,24 @@ class _ArticMinionContract(ToolsIUCCommandContract):
             cmd.append("--linearise-fasta")
         if inputs.get("allow_mismatched_primers", False):
             cmd.append("--allow-mismatched-primers")
-        normalise = int(inputs.get("normalise", 0))
-        if normalise > 0:
-            cmd.extend(["--normalise", str(normalise)])
-        # A plain file name (letters, digits, '.', '-', '_'): nothing in it is
-        # read by the shell inside double quotes, so it is written there as it is,
-        # quoted once. artic gets it wrapped in single quotes, as Galaxy passes it,
-        # and sed takes those quotes out of the consensus header again.
         sample_name = cls._checked_sample_name(inputs)
-        minion_command = _shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}")
-        commands.append(f"{minion_command} \"'{sample_name}'\"")
+        cmd.extend(["--normalise", str(inputs.get("normalise", 100)), sample_name])
+        commands.append(_shell_join(cmd).replace("'${GALAXY_SLOTS:-1}'", "${GALAXY_SLOTS:-1}"))
         commands.append(_shell_join(["bgzip", "-f", f"{sample_name}.fail.vcf"]))
+        report = f"{sample_name}.alignreport"
         commands.append(
-            f"sed -i \"1s/'{sample_name}'/{sample_name}/\" "
-            f"{shlex.quote(f'{sample_name}.consensus.fasta')}"
+            _shell_join([
+                # The step runs in its own folder, which artic minion fills with the primer scheme it
+                # fetches: "python -c" would put that folder first on the module path, so a file named
+                # csv.py there would be imported. PYTHONSAFEPATH=1 leaves it out from Python 3.11 on,
+                # python_code_start's code on every version.
+                "PYTHONSAFEPATH=1",
+                *python_code_start(cls.CSV_TO_TSV),
+                "<",
+                f"{report}.csv",
+                ">",
+                f"{report}.tsv",
+            ])
         )
         return " && ".join(commands)
 
@@ -2101,7 +2120,7 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         sample_name = cls._checked_sample_name(inputs)
         return [
             out / f"{sample_name}.primertrimmed.rg.sorted.bam",
-            out / f"{sample_name}.alignreport.txt",
+            out / f"{sample_name}.alignreport.tsv",
             out / f"{sample_name}.merged.vcf.gz",
             out / f"{sample_name}.fail.vcf.gz",
             out / f"{sample_name}.pass.vcf.gz",
@@ -2137,11 +2156,13 @@ class _ArticMinionContract(ToolsIUCCommandContract):
         ):
             return "ont_license_agree is required for Rerio models"
         try:
-            normalise = int(inputs.get("normalise", 0))
+            normalise = int(inputs.get("normalise", 100))
         except (TypeError, ValueError):
             return "normalise must be an integer"
         if normalise < 0:
             return "normalise must be greater than or equal to 0"
+        if normalise > 10000:
+            return f"normalise must be 10000 or less, or 0 to use all reads: artic minion refuses {normalise}"
         return file_name_refusal("sample_name", cls._sample_name(inputs)) or True
 
     @classmethod
@@ -2158,15 +2179,30 @@ class _ArticMinionContract(ToolsIUCCommandContract):
                 ),
                 "scheme_name": ("STRING", {"default": "", "description": "ARTIC scheme name when fetching primers"}),
                 "scheme_version": ("STRING", {"default": "", "description": "ARTIC scheme version when fetching primers"}),
-                "scheme_length": ("INT", {"default": 400, "min": 1, "description": "ARTIC scheme amplicon length"}),
+                "scheme_length": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "description": "Amplicon length, needed when the scheme has several; 0 leaves it out",
+                    },
+                ),
                 "primer_scheme_source_selector": (
                     "STRING",
-                    {"default": "tool_data_table", "options": cls.PRIMER_SCHEME_SOURCES},
+                    {
+                        "default": "tool_data_table",
+                        "options": cls.PRIMER_SCHEME_SOURCES,
+                        "description": "Has no effect: the primers come from the scheme or from the bed input",
+                    },
                 ),
                 "bed": ("BED", {"description": "Primer BED file when not fetching a scheme"}),
                 "reference_source_selector": (
                     "STRING",
-                    {"default": "cached", "options": cls.REFERENCE_SOURCES},
+                    {
+                        "default": "cached",
+                        "options": cls.REFERENCE_SOURCES,
+                        "description": "Has no effect: the reference comes from the scheme or from the reference input",
+                    },
                 ),
                 "reference": ("FASTA", {"description": "Reference FASTA when not fetching a scheme"}),
                 "model_source": (
@@ -2183,7 +2219,15 @@ class _ArticMinionContract(ToolsIUCCommandContract):
                 "min_depth": ("INT", {"default": 20, "min": 0}),
                 "min_mapq": ("INT", {"default": 20, "min": 0}),
                 "primer_match_threshold": ("INT", {"default": 35, "min": 0}),
-                "normalise": ("INT", {"default": 0, "min": 0}),
+                "normalise": (
+                    "INT",
+                    {
+                        "default": 100,
+                        "min": 0,
+                        "max": 10000,
+                        "description": "Highest number of reads kept per amplicon and strand; 0 uses all reads",
+                    },
+                ),
                 "align_consensus": ("BOOLEAN", {"default": False}),
                 "linearise_fasta": ("BOOLEAN", {"default": False}),
                 "allow_mismatched_primers": ("BOOLEAN", {"default": False}),
@@ -2338,7 +2382,10 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
     DISPLAY_NAME = "HTSeq-count"
     REQUIRED_CONDA_PACKAGES = ["htseq", "samtools"]
     CATEGORY = "rna_seq"
-    DESCRIPTION = "Count aligned reads in SAM/BAM files that overlap GFF/GTF features."
+    DESCRIPTION = (
+        "Count aligned reads in SAM/BAM files that overlap GFF/GTF features. The last five rows of the counts "
+        "table, whose names start with __, count the reads that were not assigned to a feature."
+    )
     SEARCH_ALIASES = [BIONODULO_BUILTIN_ALIAS, "htseq-count", "htseq", "gene counts", "rna-seq counts"]
     RETURN_TYPES = ("COUNTS",)
     RETURN_NAMES = ("counts",)
@@ -2348,6 +2395,7 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1093/bioinformatics/btu638"]
     CITATION_TEXT = "HTSeq: a Python framework to work with high-throughput sequencing data."
     VERSION = "2.1.2"
+    CACHE_VERSION = "2.1.2-defaults"
     SHELL = True
 
     @classmethod
@@ -2363,12 +2411,12 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
             "--format=bam" if str(inputs.get("samfile", "")).lower().endswith(".bam") else "--format=sam",
             f"--mode={inputs.get('mode', 'union')}",
             f"--stranded={inputs.get('stranded', 'yes')}",
-            f"--minaqual={inputs.get('minaqual', 0)}",
+            f"--minaqual={inputs.get('minaqual', 10)}",
             f"--type={inputs.get('featuretype', 'exon')}",
             f"--idattr={inputs.get('idattr', 'gene_id')}",
             f"--nonunique={inputs.get('nonunique', 'none')}",
-            f"--secondary-alignments={inputs.get('secondary_alignments', 'score')}",
-            f"--supplementary-alignments={inputs.get('supplementary_alignments', 'score')}",
+            f"--secondary-alignments={inputs.get('secondary_alignments', 'ignore')}",
+            f"--supplementary-alignments={inputs.get('supplementary_alignments', 'ignore')}",
             f"--order={inputs.get('order', 'pos')}",
             samfile,
             str(inputs.get("gfffile", "")),
@@ -2392,12 +2440,15 @@ class _HTSeqCountContract(ToolsIUCCommandContract):
             "optional": {
                 "mode": ("STRING", {"default": "union", "options": ["union", "intersection-strict", "intersection-nonempty"]}),
                 "stranded": ("STRING", {"default": "yes", "options": ["yes", "no", "reverse"]}),
-                "minaqual": ("INT", {"default": 0, "min": 0}),
+                "minaqual": (
+                    "INT",
+                    {"default": 10, "min": 0, "description": "Skip reads whose mapping quality is below this"},
+                ),
                 "featuretype": ("STRING", {"default": "exon"}),
                 "idattr": ("STRING", {"default": "gene_id"}),
                 "nonunique": ("STRING", {"default": "none", "options": ["none", "all", "fraction", "random"]}),
-                "secondary_alignments": ("STRING", {"default": "score", "options": ["score", "ignore"], "advanced": True}),
-                "supplementary_alignments": ("STRING", {"default": "score", "options": ["score", "ignore"], "advanced": True}),
+                "secondary_alignments": ("STRING", {"default": "ignore", "options": ["score", "ignore"], "advanced": True}),
+                "supplementary_alignments": ("STRING", {"default": "ignore", "options": ["score", "ignore"], "advanced": True}),
                 "order": ("STRING", {"default": "pos", "options": ["pos", "name"], "advanced": True}),
                 "sort_bam": ("BOOLEAN", {"default": False, "description": "Name-sort BAM with samtools before counting", "advanced": True}),
             },
@@ -3488,7 +3539,26 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1038/s41598-021-91456-0"]
     CITATION_TEXT = "AMRFinderPlus and the Reference Gene Catalog facilitate examination of the genomic links among antimicrobial resistance, stress response, and virulence."
     VERSION = "4.2.7"
+    # A database without version.txt is now labelled with its folder name.
+    CACHE_VERSION = "4.2.7-database-label"
     SHELL = True
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if cls._has_organism(inputs) and str(inputs.get("organism", "")) == "Klebsiella_aerogenes":
+            return (
+                "organism 'Klebsiella_aerogenes' is not in the AMRFinderPlus database; "
+                "use Klebsiella_pneumoniae, which also covers K. aerogenes"
+            )
+        ident_min = inputs.get("ident_min")
+        if ident_min not in (None, ""):
+            try:
+                identity = float(ident_min)
+            except (TypeError, ValueError):
+                return "ident_min must be a number"
+            if identity != -1 and not 0 <= identity <= 1:
+                return f"ident_min must be -1 (curated thresholds) or between 0 and 1, not {ident_min}"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def _report_path(cls, inputs: dict[str, Any], filename: str) -> str:
@@ -3549,7 +3619,7 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
     @classmethod
     def _add_version_columns_command(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         database = str(inputs.get("database", ""))
-        database_name = str(inputs.get("database_name", Path(database).name or "amrfinderplus_database"))
+        database_name = str(inputs.get("database_name") or Path(database).name or "amrfinderplus_database")
         cmd.extend([
             "&&",
             # "python -c" puts the working folder first on the module path, where another
@@ -3654,7 +3724,7 @@ class _AMRFinderPlusContract(ToolsIUCCommandContract):
                 "organism": ("STRING", {"default": "", "options": AMRFINDERPLUS_ORGANISMS, "description": "Taxonomic group for point mutation screening"}),
                 "mutation_all": ("BOOLEAN", {"default": False, "description": "Report genotypes at all screened point mutation locations"}),
                 "report_common": ("BOOLEAN", {"default": False, "description": "Report proteins common to the taxonomy group when plus and organism options are enabled"}),
-                "ident_min": ("FLOAT", {"default": -1, "min": -1, "max": 1, "description": "Minimum amino acid identity; -1 uses curated thresholds"}),
+                "ident_min": ("FLOAT", {"default": -1, "min": -1, "max": 1, "description": "Minimum identity of a match, 0 to 1; -1 uses curated thresholds"}),
                 "coverage_min": ("FLOAT", {"default": 0.5, "min": 0, "max": 1, "description": "Minimum coverage of the reference protein"}),
                 "translation_table": ("STRING", {"default": "11", "options": AMRFINDERPLUS_TRANSLATION_TABLES, "description": "NCBI genetic code for translated BLAST"}),
                 "plus": ("BOOLEAN", {"default": False, "description": "Include stress response, biocide, virulence, and other plus genes"}),

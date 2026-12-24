@@ -106,6 +106,16 @@ class HyPhyStrikeAmbigsNode(ToolsIUCCommandContract):
                         "description": "HyPhy genetic code for codon interpretation",
                     },
                 ),
+                "batch_file": (
+                    "FILE",
+                    {
+                        "default": "",
+                        "description": (
+                            "Full path of the helper script strike-ambigs.bf (it comes with the Galaxy HyPhy tool, "
+                            "not with HyPhy); leave blank when HYPHY_STRIKE_AMBIGS_BF names it"
+                        ),
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

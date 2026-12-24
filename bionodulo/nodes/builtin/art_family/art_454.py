@@ -14,4 +14,3 @@ class ART454Node(_NodeContract):
         "output1.aln": "output_aln1_paired",
         "output2.aln": "output_aln2_paired",
     }
-    CACHE_VERSION = "outputs-by-name"

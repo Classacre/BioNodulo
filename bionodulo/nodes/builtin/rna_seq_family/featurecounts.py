@@ -481,8 +481,22 @@ class FeatureCountsNode(CommandNode):
                     "STRING",
                     {"default": "single_end", "options": cls.PAIRED_END_OPTIONS, "advanced": True},
                 ),
-                "only_both_ends": ("BOOLEAN", {"default": False, "advanced": True}),
-                "exclude_chimerics": ("BOOLEAN", {"default": False, "advanced": True}),
+                "only_both_ends": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "Count only pairs with both ends mapped; used when read pairs are counted",
+                    },
+                ),
+                "exclude_chimerics": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "advanced": True,
+                        "description": "Leave out pairs whose ends map apart; used when read pairs are counted",
+                    },
+                ),
                 "check_distance": ("BOOLEAN", {"default": False, "advanced": True}),
                 "minimum_fragment_length": ("INT", {"default": 50, "min": 0, "advanced": True}),
                 "maximum_fragment_length": ("INT", {"default": 600, "min": 1, "advanced": True}),

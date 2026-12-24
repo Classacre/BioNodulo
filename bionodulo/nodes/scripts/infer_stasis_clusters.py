@@ -76,6 +76,33 @@ def merge_segments(segments: list[dict[str, Any]], merge_dist: int = 15) -> list
     return merged
 
 
+def write_result(
+    args: argparse.Namespace,
+    gene_length: int,
+    stasis_sites: int,
+    crit_p: float | None,
+    clusters: list[dict[str, Any]],
+) -> None:
+    """Write the JSON result; the critical p-value is null when there was nothing to test."""
+    if not args.output:
+        return
+    output_data = {
+        "input_file": args.input,
+        "parameters": vars(args),
+        "summary": {
+            "gene_length": gene_length,
+            "total_stasis_sites": stasis_sites,
+            "critical_p_value": crit_p,
+            "num_clusters": len(clusters),
+        },
+        "clusters": clusters,
+    }
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(output_data, indent=4) + "\n", encoding="utf-8")
+    print(f"\nDetailed results saved to {args.output}")
+
+
 def infer_stasis_clusters(args: argparse.Namespace) -> None:
     """Run the Galaxy B-STILL cluster inference workflow."""
     try:
@@ -88,13 +115,17 @@ def infer_stasis_clusters(args: argparse.Namespace) -> None:
     sites = data.get("MLE", {}).get("content", {}).get("0", [])
     ebfs = [site[12] if len(site) > 12 and isinstance(site[12], (int, float)) else 0 for site in sites]
     gene_length = len(ebfs)
-
-    if gene_length < 10:
-        print("Alignment too short for cluster analysis.")
-        sys.exit(0)
+    if gene_length == 0:
+        print("The JSON holds no site results: give the JSON file of a B-STILL run.")
+        sys.exit(1)
 
     stasis_indices = np.array([i for i, value in enumerate(ebfs) if value >= args.ebf])
     stasis_sites = len(stasis_indices)
+
+    if gene_length < 10:
+        print("Alignment too short for cluster analysis.")
+        write_result(args, gene_length, stasis_sites, None, [])
+        return
 
     print("--- B-STILL Cluster Inference ---")
     print(f"Input: {args.input}")
@@ -103,7 +134,8 @@ def infer_stasis_clusters(args: argparse.Namespace) -> None:
 
     if stasis_sites < 3:
         print("Insufficient stasis sites to form clusters (minimum 3 required).")
-        sys.exit(0)
+        write_result(args, gene_length, stasis_sites, None, [])
+        return
 
     print(f"Running {args.permutations} permutations for FWER control...")
     null_min_ps = []
@@ -156,22 +188,7 @@ def infer_stasis_clusters(args: argparse.Namespace) -> None:
                 )
             )
 
-    if args.output:
-        output_data = {
-            "input_file": args.input,
-            "parameters": vars(args),
-            "summary": {
-                "gene_length": gene_length,
-                "total_stasis_sites": stasis_sites,
-                "critical_p_value": crit_p,
-                "num_clusters": len(final_clusters),
-            },
-            "clusters": final_clusters,
-        }
-        output_path = Path(args.output)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(json.dumps(output_data, indent=4) + "\n", encoding="utf-8")
-        print(f"\nDetailed results saved to {args.output}")
+    write_result(args, gene_length, stasis_sites, crit_p, final_clusters)
 
 
 def build_parser() -> argparse.ArgumentParser:

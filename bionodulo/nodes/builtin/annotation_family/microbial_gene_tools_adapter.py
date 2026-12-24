@@ -29,12 +29,15 @@ class FragGeneScanNode(CommandNode):
     RETURN_TYPES = ("TSV", "FASTA", "FASTA", "GFF")
     RETURN_NAMES = ("coordinates", "nucleotide_sequences", "protein_sequences", "gff")
     REQUIRED_EXECUTABLES = ["run_FragGeneScan.pl"]
-    DOCUMENTATION_URL = "https://omics.informatics.indiana.edu/FragGeneScan/"
+    DOCUMENTATION_URL = "https://sourceforge.net/projects/fraggenescan/"
     CITATION_DOIS = [FRAGGENESCAN_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{FRAGGENESCAN_CITATION_DOI}"]
     CITATION_TEXT = FRAGGENESCAN_CITATION_TEXT
     VERSION = "1.30.0"
+    CACHE_VERSION = "1.30.0-models"
     SHELL = True
+    # Files in FragGeneScan's train folder that every run loads; none of them is a model for -train.
+    FIXED_TABLES = ("gene", "rgene", "noncoding", "start", "stop", "start1", "stop1", "pwm")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -67,6 +70,12 @@ class FragGeneScanNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not inputs.get("genome"):
             return "input FASTA is required"
+        train = str(inputs.get("train", "454_5"))
+        if train in cls.FIXED_TABLES:
+            return (
+                f"train '{train}' is a number table that FragGeneScan reads on every run, not a model; "
+                "use complete or one of the 454, sanger or illumina models"
+            )
         threads = inputs.get("threads", 4)
         try:
             if int(threads) < 1:
@@ -98,21 +107,16 @@ class FragGeneScanNode(CommandNode):
                             "454_10",
                             "454_30",
                             "complete",
-                            "gene",
                             "illumina_1",
                             "illumina_5",
                             "illumina_10",
-                            "noncoding",
-                            "pwm",
-                            "rgene",
                             "sanger_5",
                             "sanger_10",
-                            "start",
-                            "start1",
-                            "stop",
-                            "stop1",
                         ],
-                        "description": "FragGeneScan training model",
+                        "description": (
+                            "FragGeneScan training model: the sequencing technology and error rate of the reads, "
+                            "or complete for complete genomes and sequences without errors"
+                        ),
                     },
                 ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 64}),
@@ -146,13 +150,14 @@ class ProdigalNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{PRODIGAL_CITATION_DOI}"]
     CITATION_TEXT = PRODIGAL_CITATION_TEXT
     VERSION = "2.6.3+galaxy0"
+    CACHE_VERSION = "2.6.3-training"
 
     OUTPUT_FORMATS = {
         "gbk": "gbk",
         "gff": "gff3",
-        "sqn": "sqn",
         "sco": "sco",
     }
+    TRANS_TABLES = tuple(str(value) for value in range(1, 26) if value not in (7, 8, 17, 18, 19, 20))
 
     @classmethod
     def _coordinates_output(cls, inputs: dict[str, Any]) -> str:
@@ -208,8 +213,10 @@ class ProdigalNode(CommandNode):
         if not inputs.get("input_fa"):
             return "input FASTA is required"
         out_format = str(inputs.get("out_format", "gbk") or "gbk")
+        if out_format == "sqn":
+            return "out_format 'sqn' is not written by Prodigal 2.6.3; use gbk, gff or sco"
         if out_format not in cls.OUTPUT_FORMATS:
-            return "out_format must be one of: gbk, gff, sqn, sco"
+            return "out_format must be one of: gbk, gff, sco"
         procedure = str(inputs.get("procedure", "single") or "single")
         if procedure not in {"single", "meta"}:
             return "procedure must be one of: single, meta"
@@ -220,6 +227,26 @@ class ProdigalNode(CommandNode):
             return "trans_table must be an integer from 1 to 25"
         if not 1 <= trans_table_int <= 25:
             return "trans_table must be an integer from 1 to 25"
+        if str(trans_table_int) not in cls.TRANS_TABLES:
+            return f"trans_table {trans_table_int} is refused by Prodigal; use 1 to 6, 9 to 16 or 21 to 25"
+        input_train = str(inputs.get("input_train") or "")
+        if input_train:
+            # Prodigal reads the -t file as raw memory, so a long FASTA file would pass without an error.
+            if re.search(r"\.(fa|fas|fasta|fna|ffn|faa|fsa)(\.gz)?$", input_train, re.IGNORECASE):
+                return (
+                    f"input_train '{Path(input_train).name}' is a FASTA file; give the binary training file "
+                    "that 'prodigal -t' writes for a related genome"
+                )
+            if procedure == "meta":
+                return (
+                    "input_train cannot be used with procedure meta, which uses its own preset models; "
+                    "remove the training file or use procedure single"
+                )
+            if inputs.get("force_nonsd"):
+                return (
+                    "input_train cannot be used with force_nonsd, because the training file already holds "
+                    "the start model; remove one of them"
+                )
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -232,12 +259,21 @@ class ProdigalNode(CommandNode):
                 "input_fa": ("FASTA", {"description": "Input microbial genome, assembly, or metagenomic FASTA"}),
             },
             "optional": {
-                "input_train": ("FASTA", {"default": "", "description": "Optional Prodigal training file"}),
+                "input_train": (
+                    "FASTA",
+                    {
+                        "default": "",
+                        "description": (
+                            "Optional binary training file written by prodigal -t for a related genome "
+                            "(not a FASTA sequence); single mode only"
+                        ),
+                    },
+                ),
                 "out_format": (
                     "STRING",
                     {
                         "default": "gbk",
-                        "options": ["gbk", "gff", "sqn", "sco"],
+                        "options": ["gbk", "gff", "sco"],
                         "description": "Coordinates output format",
                     },
                 ),
@@ -253,8 +289,11 @@ class ProdigalNode(CommandNode):
                     "STRING",
                     {
                         "default": "11",
-                        "options": [str(value) for value in range(1, 26)],
-                        "description": "NCBI translation table",
+                        "options": list(cls.TRANS_TABLES),
+                        "description": (
+                            "NCBI translation table, used in single mode; "
+                            "meta mode takes the table of its preset models"
+                        ),
                     },
                 ),
                 "closed": ("BOOLEAN", {"default": False, "description": "Do not allow partial genes at sequence edges"}),
@@ -296,20 +335,17 @@ class EukRepNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{EUKREP_CITATION_DOI}"]
     CITATION_TEXT = EUKREP_CITATION_TEXT
     VERSION = "0.6.7+galaxy0"
+    CACHE_VERSION = "0.6.7-names"
     SHELL = True
 
     @classmethod
     def _staged_input_name(cls, input_path: Any) -> str:
-        suffixes = Path(str(input_path or "")).suffixes
-        if len(suffixes) >= 2 and suffixes[-2:] == [".fa", ".gz"]:
-            return "input.fa.gz"
-        if len(suffixes) >= 2 and suffixes[-2:] == [".fasta", ".gz"]:
-            return "input.fasta.gz"
-        suffix = suffixes[-1] if suffixes else ".fa"
-        return f"input{suffix}"
+        path = Path(str(input_path or ""))
+        suffix = Path(path.stem).suffix if path.suffix.lower() == ".gz" else path.suffix
+        return f"input{suffix or '.fa'}"
 
     @classmethod
-    def _output_names(cls, inputs: dict[str, Any]) -> tuple[str, str]:
+    def _result_names(cls, inputs: dict[str, Any]) -> tuple[str, str]:
         """The eukaryote and the prokaryote file: with seq_names EukRep writes only the names into both."""
         if inputs.get("seq_names"):
             return "eukaryote_names.txt", "prokaryote_names.txt"
@@ -317,8 +353,9 @@ class EukRepNode(CommandNode):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
-        staged = cls._staged_input_name(inputs.get("input"))
-        eukaryotes, prokaryotes = cls._output_names(inputs)
+        source = str(inputs.get("input", ""))
+        staged = cls._staged_input_name(source)
+        eukaryotes, prokaryotes = cls._result_names(inputs)
         cmd = [
             "EukRep",
             "-i",
@@ -342,14 +379,38 @@ class EukRepNode(CommandNode):
                 str(inputs.get("tie", "euk") or "euk"),
             ]
         )
-        return f"ln -s {shlex.quote(str(inputs.get('input', '')))} {staged} && {_shell_join(cmd)}"
+        if source.lower().endswith(".gz"):
+            stage = f"gunzip -c {shlex.quote(source)} > {staged}"
+        else:
+            stage = f"ln -s {shlex.quote(source)} {staged}"
+        return f"{stage} && {_shell_join(cmd)}"
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        eukaryotes, prokaryotes = cls._output_names(inputs)
-        return [out / eukaryotes, *([out / prokaryotes] if inputs.get("prokarya") else [])]
+        eukaryotes, prokaryotes = cls._result_names(inputs)
+        outputs = [out / eukaryotes]
+        if inputs.get("prokarya"):
+            outputs.append(out / prokaryotes)
+        return outputs
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        names = {
+            "output.fa": "eukaryote_sequences",
+            "output_prokarya.fa": "prokaryote_sequences",
+            "eukaryote_names.txt": "eukaryote_names",
+            "prokaryote_names.txt": "prokaryote_names",
+        }
+        return {names[path.name]: path for path in planned_paths}
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        if not isinstance(result, tuple):
+            return result
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        return {"outputs": {name: str(path) for name, path in mapped.items()}}
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -359,8 +420,8 @@ class EukRepNode(CommandNode):
             min_length = int(inputs.get("min", 3000))
         except (TypeError, ValueError):
             return "min must be an integer"
-        if min_length < 0:
-            return "min must be >= 0"
+        if not 1 <= min_length <= 5000:
+            return f"min {min_length} does not work: EukRep cuts sequences into pieces of 5000 bases, use between 1 and 5000"
         try:
             kmer_len = int(inputs.get("kmer_len", 5))
         except (TypeError, ValueError):
@@ -385,10 +446,10 @@ class EukRepNode(CommandNode):
                 "input": ("FASTA", {"description": "Metagenomic sequences in FASTA or FASTA.GZ format"}),
             },
             "optional": {
-                "min": ("INT", {"default": 3000, "min": 0, "description": "Minimum sequence length for prediction"}),
+                "min": ("INT", {"default": 3000, "min": 1, "max": 5000, "description": "Minimum sequence length for prediction"}),
                 "kmer_len": ("INT", {"default": 5, "min": 3, "max": 6, "description": "K-mer length"}),
-                "prokarya": ("BOOLEAN", {"default": False, "description": "Also output predicted prokaryotic sequences"}),
-                "seq_names": ("BOOLEAN", {"default": False, "description": "Output sequence headers instead of full FASTA records"}),
+                "prokarya": ("BOOLEAN", {"default": False, "description": "Also output all sequences not called eukaryotic, including those too short to classify; with seq_names only the names called prokaryotic"}),
+                "seq_names": ("BOOLEAN", {"default": False, "description": "Output only sequence names, on the two name outputs, instead of FASTA records"}),
                 "stringency": (
                     "STRING",
                     {
@@ -528,6 +589,7 @@ class GAMMASNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{GAMMA_CITATION_DOI}"]
     CITATION_TEXT = GAMMA_CITATION_TEXT
     VERSION = "2.2+galaxy0"
+    CACHE_VERSION = "2.2-allprotein"
     SHELL = True
 
     @classmethod
@@ -567,6 +629,11 @@ class GAMMASNode(CommandNode):
                 return f"{key} must be an integer"
             if not 0 <= value <= 100:
                 return f"{key} must be between 0 and 100"
+        if inputs.get("all") and inputs.get("protein"):
+            return (
+                "all cannot be used together with protein, because GAMMA-S 2.2 then searches the protein "
+                "sequences as DNA; turn one of them off"
+            )
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -586,7 +653,12 @@ class GAMMASNode(CommandNode):
                 "protein": ("BOOLEAN", {"default": False, "description": "Perform protein-protein comparisons"}),
                 "minimum": (
                     "INT",
-                    {"default": 20, "min": 0, "max": 100, "description": "Minimum length percent match"},
+                    {
+                        "default": 20,
+                        "min": 0,
+                        "max": 100,
+                        "description": "Minimum length percent match; not used with all",
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
@@ -707,21 +779,36 @@ class AbriTAMRNode(CommandNode):
     # for an output folder there (Collate.save_files passes path='').
     RUN_IN_NODE_OUTPUT_DIR = True
 
+    # species_config.json of abriTAMR 1.3.0. Its misspelled Vibrio_vulfinicus is left
+    # out: abriTAMR hands the name on to AMRFinderPlus, which does not know it.
     VALID_SPECIES = {
-        "Neisseria",
-        "Clostridioides_difficile",
         "Acinetobacter_baumannii",
+        "Burkholderia_cepacia",
+        "Burkholderia_pseudomallei",
+        "Burkholderia_mallei",
         "Campylobacter",
+        "Citrobacter_freundii",
+        "Clostridioides_difficile",
+        "Corynebacterium_diphtheriae",
+        "Enterobacter_asburiae",
+        "Enterobacter_cloacae",
         "Enterococcus_faecalis",
         "Enterococcus_faecium",
         "Escherichia",
-        "Klebsiella",
+        "Klebsiella_oxytoca",
+        "Klebsiella_pneumoniae",
+        "Neisseria_gonorrhoeae",
+        "Neisseria_meningitidis",
+        "Pseudomonas_aeruginosa",
         "Salmonella",
+        "Serratia_marcescens",
         "Staphylococcus_aureus",
         "Staphylococcus_pseudintermedius",
         "Streptococcus_agalactiae",
         "Streptococcus_pneumoniae",
         "Streptococcus_pyogenes",
+        "Vibrio_cholerae",
+        "Vibrio_parahaemolyticus",
     }
 
     @classmethod
@@ -796,6 +883,11 @@ class AbriTAMRNode(CommandNode):
         return outputs
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # abriTAMR writes the combined table only when some isolate has a hit.
+        return [path for path in outputs if path.name != "abritamr.txt"]
+
+    @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         contigs = cls._contigs(inputs)
         if not contigs:
@@ -818,8 +910,11 @@ class AbriTAMRNode(CommandNode):
                     f"contig_labels repeats {', '.join(repr(label) for label in repeated)}: "
                     "abriTAMR writes one folder per label, so rows that share one report the same isolate"
                 )
-        if inputs.get("species") not in (None, "") and str(inputs.get("species")) not in cls.VALID_SPECIES:
-            return "species must be one of the supported abriTAMR species"
+        species = str(inputs.get("species") or "")
+        if species and species not in cls.VALID_SPECIES:
+            close = sorted(name for name in cls.VALID_SPECIES if name.startswith(f"{species}_"))
+            use = f"use {' or '.join(close)}" if close else "choose a species from the list or leave it empty"
+            return f"species '{species}' is not one abriTAMR 1.3.0 can use; {use}"
         if inputs.get("identity") not in (None, ""):
             try:
                 identity = float(inputs.get("identity"))
@@ -899,7 +994,8 @@ class NonpareilNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        staged = f"{out}/input"
+        source = str(inputs.get("input", ""))
+        staged = f"{out}/input.gz" if source.lower().endswith(".gz") else f"{out}/input"
         summary_path = f"{out}/{cls._summary_label(inputs)}"
         slots = f"${{GALAXY_SLOTS:-{inputs.get('threads', 2)}}}"
         memory = f"${{NONPAREIL_MAX_MEMORY:-{inputs.get('max_memory', 1024)}}}"
@@ -958,7 +1054,7 @@ class NonpareilNode(CommandNode):
         command = _shell_join(cmd)
         command = command.replace(shlex.quote(memory), memory).replace(shlex.quote(slots), slots)
         parts = [
-            f"ln -s {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(staged)}",
+            f"ln -s {shlex.quote(source)} {shlex.quote(staged)}",
             command,
             f"cp {shlex.quote(summary_path)} {shlex.quote(f'{out}/summary.tsv')}",
         ]
@@ -993,8 +1089,12 @@ class NonpareilNode(CommandNode):
                 value = float(inputs.get(key, {"subsampling": 0.7, "max_sampling_portion": 1, "sampling_portion_interval": 0.01}.get(key, 0)))
             except (TypeError, ValueError):
                 return f"{key} must be a number"
-            if value < 0:
-                return f"{key} must be >= 0"
+            if key == "subsampling" and not 0 <= value < 1:
+                return f"subsampling {value:g} does not work: use 0 or more, and below 1"
+            if key == "sampling_portion_interval" and not 0 < value <= 1:
+                return f"sampling_portion_interval {value:g} does not work: use a value above 0 and at most 1"
+            if not 0 <= value <= 1:
+                return f"{key} must be between 0 and 1"
         for key, default in (
             ("subsample_per_point", 1024),
             ("max_query_reads", 1000),
@@ -1011,12 +1111,16 @@ class NonpareilNode(CommandNode):
                 return f"{key} must be >= 0"
             if key in {"threads", "max_memory"} and value < 1:
                 return f"{key} must be >= 1"
+            if key == "subsample_per_point" and value < 1:
+                return "subsample_per_point must be at least 1"
+            if key == "kmer_size" and not 1 <= value <= 32:
+                return "kmer_size must be between 1 and 32"
         try:
             min_overlapping = int(inputs.get("min_overlapping", 50))
         except (TypeError, ValueError):
             return "min_overlapping must be an integer"
-        if not 0 <= min_overlapping <= 100:
-            return "min_overlapping must be between 0 and 100"
+        if not 1 <= min_overlapping <= 100:
+            return "min_overlapping must be between 1 and 100"
         for key in ("sim_thres", "proba"):
             if inputs.get(key) in (None, ""):
                 continue
@@ -1024,8 +1128,10 @@ class NonpareilNode(CommandNode):
                 value = float(inputs.get(key))
             except (TypeError, ValueError):
                 return f"{key} must be a number"
-            if value < 0:
-                return f"{key} must be >= 0"
+            if key == "sim_thres" and not 0 < value <= 1:
+                return f"sim_thres {value:g} does not work: use a value above 0 and at most 1"
+            if not 0 <= value <= 1:
+                return f"{key} must be between 0 and 1"
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -1040,19 +1146,19 @@ class NonpareilNode(CommandNode):
                 "input_format": ("STRING", {"default": "fastq", "options": ["fastq", "fasta"], "description": "Sequence file format"}),
             },
             "optional": {
-                "subsampling": ("FLOAT", {"default": 0.7, "min": 0, "description": "Iterative subsampling factor"}),
-                "subsample_per_point": ("INT", {"default": 1024, "min": 0, "description": "Subsamples per point"}),
-                "min_overlapping": ("INT", {"default": 50, "min": 0, "max": 100, "description": "Minimum aligned overlap percent"}),
+                "subsampling": ("FLOAT", {"default": 0.7, "min": 0, "max": 1, "description": "Iterative subsampling factor, below 1"}),
+                "subsample_per_point": ("INT", {"default": 1024, "min": 1, "description": "Subsamples per point"}),
+                "min_overlapping": ("INT", {"default": 50, "min": 1, "max": 100, "description": "Minimum aligned overlap percent"}),
                 "max_query_reads": ("INT", {"default": 1000, "min": 0, "description": "Maximum query reads"}),
                 "use_portion_in_output": ("BOOLEAN", {"default": False, "description": "Report sampled portions as fractions"}),
-                "min_sampling_portion": ("FLOAT", {"default": 0, "min": 0, "advanced": True}),
-                "max_sampling_portion": ("FLOAT", {"default": 1, "min": 0, "advanced": True}),
-                "sampling_portion_interval": ("FLOAT", {"default": 0.01, "min": 0, "advanced": True}),
+                "min_sampling_portion": ("FLOAT", {"default": 0, "min": 0, "max": 1, "advanced": True}),
+                "max_sampling_portion": ("FLOAT", {"default": 1, "min": 0, "max": 1, "advanced": True}),
+                "sampling_portion_interval": ("FLOAT", {"default": 0.01, "min": 0, "max": 1, "advanced": True, "description": "Step between sampled portions, above 0"}),
                 "use_rev_comp": ("BOOLEAN", {"default": False, "description": "Do not use reverse-complement matching"}),
                 "n_as_mismatches": ("BOOLEAN", {"default": False, "description": "Treat Ns as mismatches"}),
-                "sim_thres": ("FLOAT", {"default": "", "min": 0, "description": "Similarity threshold"}),
-                "kmer_size": ("INT", {"default": 24, "min": 0, "description": "K-mer size"}),
-                "proba": ("FLOAT", {"default": "", "min": 0, "description": "Probability of using a sequence as query"}),
+                "sim_thres": ("FLOAT", {"default": "", "min": 0, "max": 1, "description": "Similarity threshold, above 0"}),
+                "kmer_size": ("INT", {"default": 24, "min": 1, "max": 32, "description": "K-mer size"}),
+                "proba": ("FLOAT", {"default": "", "min": 0, "max": 1, "description": "Probability of using a sequence as query"}),
                 "seed": ("INT", {"default": 1000, "min": 0, "description": "Random seed"}),
                 "threads": ("INT", {"default": 2, "min": 1, "max": 128}),
                 "max_memory": ("INT", {"default": 1024, "min": 1, "description": "Fallback maximum memory in MB"}),

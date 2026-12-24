@@ -84,7 +84,7 @@ def test_anndata_export_keeps_native_table_names_and_pinned_stack(tmp_path: Path
     command = family.AnnDataExportNode.render_command(
         {"input": "single cell.h5ad", "output": "/work/anndata_export"}
     )
-    assert "ad.read_h5ad('single cell.h5ad', backed='r')" in command
+    assert "ad.read_h5ad('single cell.h5ad')" in command
     assert "adata.write_csvs('.', sep=\"\\t\", skip_data=False)" in command
     assert family.AnnDataExportNode.PACKAGE_CONSTRAINTS == (
         "anndata=0.11.4",

@@ -6,6 +6,10 @@ from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
 
+def _random_seed(inputs: dict[str, Any]) -> int:
+    seed = inputs.get("rndSeed", -1)
+    return -1 if seed in (None, "") else int(seed)
+
 class ARTIlluminaNode(CommandNode):
     """Simulate Illumina reads with ART using the Galaxy IUC wrapper options."""
 
@@ -40,6 +44,7 @@ class ARTIlluminaNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{ART_CITATION_DOI}"]
     CITATION_TEXT = ART_CITATION_TEXT
     VERSION = "2016.06.05+galaxy2016.06.05"
+    CACHE_VERSION = "2016.06.05-seed"
     GENERATE_CHOICES = ["single_end", "paired_end", "mate_pair"]
 
     @classmethod
@@ -84,7 +89,7 @@ class ARTIlluminaNode(CommandNode):
                 str(inputs.get("delRate2", "0.00023")),
             ]
         )
-        rnd_seed = int(inputs.get("rndSeed", -1) or -1)
+        rnd_seed = _random_seed(inputs)
         if rnd_seed > -1:
             cmd.extend(["--rndSeed", str(rnd_seed)])
         cmd.extend(["--out", f"{_out(inputs)}/output"])
@@ -228,6 +233,7 @@ class ART454Node(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{ART_CITATION_DOI}"]
     CITATION_TEXT = ART_CITATION_TEXT
     VERSION = "2016.06.05+galaxy2016.06.05"
+    CACHE_VERSION = "2016.06.05-seed"
     GENERATE_CHOICES = ["single_end", "paired_end"]
 
     @classmethod
@@ -244,21 +250,22 @@ class ART454Node(CommandNode):
             cmd.append("-a")
         if inputs.get("sam"):
             cmd.append("-s")
-        rnd_seed = int(inputs.get("rndSeed", -1) or -1)
+        rnd_seed = _random_seed(inputs)
         if rnd_seed > -1:
             cmd.extend(["-r", str(rnd_seed)])
-        if inputs.get("c", 100) not in (None, ""):
-            cmd.extend(["-c", str(inputs.get("c", 100))])
+        if inputs.get("c") not in (None, ""):
+            cmd.extend(["-c", str(inputs.get("c"))])
         if inputs.get("amplicon"):
             cmd.append("-A" if choice == "single_end" else "-B")
-        cmd.extend([str(inputs.get("input_seq_file", "")), f"{_out(inputs)}/output", str(inputs.get("fold_coverage", 20))])
-        if choice != "single_end":
-            cmd.extend([str(inputs.get("fragment_size", 200)), str(inputs.get("fragment_sd", 0))])
+        cmd.extend([str(inputs.get("input_seq_file", "")), f"{_out(inputs)}/output"])
+        # With -A or -B the count per amplicon stands in the place of the coverage and the fragment size.
         if inputs.get("amplicon"):
-            if choice == "single_end":
-                cmd.append(str(inputs.get("reads_per_amplicon", 0)))
-            else:
-                cmd.append(str(inputs.get("read_pairs_per_amplicon", 0)))
+            count_name = "reads_per_amplicon" if choice == "single_end" else "read_pairs_per_amplicon"
+            cmd.append(str(inputs.get(count_name, 0)))
+        else:
+            cmd.append(str(inputs.get("fold_coverage", 20)))
+            if choice != "single_end":
+                cmd.extend([str(inputs.get("fragment_size", 200)), str(inputs.get("fragment_sd", 0))])
         return _shell_join(cmd)
 
     @classmethod
@@ -274,13 +281,13 @@ class ART454Node(CommandNode):
                 outputs.append(out / "output.aln")
             return outputs
 
-        outputs = [out / "output1.fq", out / "output2.fq"]
+        # art_454 numbers the first files only when it is given a fragment size.
+        first = "output" if inputs.get("amplicon") else "output1"
+        outputs = [out / f"{first}.fq", out / "output2.fq"]
         if inputs.get("sam"):
             outputs.append(out / "output.sam")
         if inputs.get("aln"):
-            outputs.append(out / "output1.aln")
-        if inputs.get("amplicon"):
-            outputs.append(out / "output2.aln")
+            outputs.extend([out / f"{first}.aln", out / "output2.aln"])
         return outputs
 
     @classmethod
@@ -292,7 +299,7 @@ class ART454Node(CommandNode):
             return f"generate_choice must be one of: {', '.join(cls.GENERATE_CHOICES)}"
         for name, default, minimum in (
             ("fold_coverage", 20, 1),
-            ("c", 100, 1),
+            ("c", None, 1),
             ("rndSeed", -1, -1),
         ):
             raw = inputs.get(name, default)
@@ -304,13 +311,13 @@ class ART454Node(CommandNode):
                 return f"{name} must be an integer"
             if value < minimum:
                 return f"{name} must be >= {minimum}"
-        if choice != "single_end":
+        if choice != "single_end" and not inputs.get("amplicon"):
             try:
                 fragment_size = int(inputs.get("fragment_size", 200))
             except (TypeError, ValueError):
                 return "fragment_size must be an integer"
-            if fragment_size < 1:
-                return f"fragment_size must be >= 1 for {choice} input"
+            if fragment_size <= 100:
+                return f"fragment_size must be above 100 for {choice} input: art_454 refuses {fragment_size}"
             try:
                 fragment_sd = int(inputs.get("fragment_sd", 0))
             except (TypeError, ValueError):
@@ -323,8 +330,8 @@ class ART454Node(CommandNode):
                 amplicon_count = int(inputs.get(amplicon_count_name, 0))
             except (TypeError, ValueError):
                 return f"{amplicon_count_name} must be an integer"
-            if amplicon_count < 0:
-                return f"{amplicon_count_name} must be >= 0"
+            if amplicon_count < 1:
+                return f"{amplicon_count_name} must be >= 1 when amplicon is on"
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -345,8 +352,15 @@ class ART454Node(CommandNode):
                 ),
             },
             "optional": {
-                "fold_coverage": ("INT", {"default": 20, "min": 1, "description": "Fold read coverage over references"}),
-                "fragment_size": ("INT", {"default": 200, "min": 1, "description": "Average DNA fragment size"}),
+                "fold_coverage": ("INT", {"default": 20, "min": 1, "description": "Fold read coverage over references; not used when amplicon is on"}),
+                "fragment_size": (
+                    "INT",
+                    {
+                        "default": 200,
+                        "min": 101,
+                        "description": "Average DNA fragment size of read pairs, above 100; not used when amplicon is on",
+                    },
+                ),
                 "fragment_sd": ("INT", {"default": 0, "min": 0, "description": "Fragment size standard deviation"}),
                 "amplicon": ("BOOLEAN", {"default": False, "description": "Enable amplicon sequencing simulation"}),
                 "reads_per_amplicon": (
@@ -363,7 +377,13 @@ class ART454Node(CommandNode):
                     "BOOLEAN",
                     {"default": False, "description": "Use the built-in GS FLX Titanium read profile"},
                 ),
-                "c": ("INT", {"default": 100, "min": 1, "description": "Number of sequencer flow cycles"}),
+                "c": (
+                    "INT",
+                    {
+                        "min": 1,
+                        "description": "Number of sequencer flow cycles; leave out for 100, or 200 with the Titanium profile",
+                    },
+                ),
                 "rndSeed": ("INT", {"default": -1, "description": "Fixed random seed; -1 requests a random seed"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -402,6 +422,7 @@ class ARTSOLiDNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{ART_CITATION_DOI}"]
     CITATION_TEXT = ART_CITATION_TEXT
     VERSION = "2016.06.05+galaxy2016.06.05"
+    CACHE_VERSION = "2016.06.05-seed"
     GENERATE_CHOICES = ["single_end", "paired_end", "mate_pair"]
 
     @classmethod
@@ -414,36 +435,24 @@ class ARTSOLiDNode(CommandNode):
         cmd = ["art_SOLiD"]
         if inputs.get("sam"):
             cmd.append("-s")
-        rnd_seed = int(inputs.get("rndSeed", -1) or -1)
+        rnd_seed = _random_seed(inputs)
         if rnd_seed > -1:
             cmd.extend(["-r", str(rnd_seed)])
         if inputs.get("amplicon"):
             cmd.extend(["-A", {"single_end": "s", "paired_end": "p", "mate_pair": "m"}.get(choice, "s")])
         cmd.extend([str(inputs.get("input_seq_file", "")), f"{_out(inputs)}/output"])
         if choice == "paired_end":
-            cmd.extend(
-                [
-                    str(inputs.get("LEN_READ_F3", 100)),
-                    str(inputs.get("LEN_READ_F5", 100)),
-                    str(inputs.get("fold_coverage", 20)),
-                    str(inputs.get("fragment_size", 200)),
-                    str(inputs.get("fragment_sd", 0)),
-                ]
-            )
+            cmd.extend([str(inputs.get("LEN_READ_F3", 35)), str(inputs.get("LEN_READ_F5", 35))])
         else:
-            cmd.extend(
-                [
-                    str(inputs.get("LEN_READ", 100)),
-                    str(inputs.get("fold_coverage", 20)),
-                ]
-            )
-            if choice == "mate_pair":
-                cmd.extend([str(inputs.get("fragment_size", 200)), str(inputs.get("fragment_sd", 0))])
+            cmd.append(str(inputs.get("LEN_READ", 35)))
+        # With -A the count per amplicon stands in the place of the coverage and the fragment size.
         if inputs.get("amplicon"):
-            if choice == "single_end":
-                cmd.append(str(inputs.get("reads_per_amplicon", 0)))
-            else:
-                cmd.append(str(inputs.get("read_pairs_per_amplicon", 0)))
+            count_name = "reads_per_amplicon" if choice == "single_end" else "read_pairs_per_amplicon"
+            cmd.append(str(inputs.get(count_name, 0)))
+        else:
+            cmd.append(str(inputs.get("fold_coverage", 20)))
+            if choice != "single_end":
+                cmd.extend([str(inputs.get("fragment_size", 200)), str(inputs.get("fragment_sd", 0))])
         return _shell_join(cmd)
 
     @classmethod
@@ -481,11 +490,13 @@ class ARTSOLiDNode(CommandNode):
         read_length_names = ("LEN_READ_F3", "LEN_READ_F5") if choice == "paired_end" else ("LEN_READ",)
         for name in read_length_names:
             try:
-                value = int(inputs.get(name, 100))
+                value = int(inputs.get(name, 35))
             except (TypeError, ValueError):
                 return f"{name} must be an integer"
             if value < 1:
                 return f"{name} must be >= 1"
+            if value > 75:
+                return f"{name} must be 75 or less, best 35: the built-in profile of art_SOLiD does not cover {value}"
         if choice != "single_end":
             try:
                 fragment_size = int(inputs.get("fragment_size", 200))
@@ -505,8 +516,8 @@ class ARTSOLiDNode(CommandNode):
                 amplicon_count = int(inputs.get(amplicon_count_name, 0))
             except (TypeError, ValueError):
                 return f"{amplicon_count_name} must be an integer"
-            if amplicon_count < 0:
-                return f"{amplicon_count_name} must be >= 0"
+            if amplicon_count < 1:
+                return f"{amplicon_count_name} must be >= 1 when amplicon is on"
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -527,11 +538,35 @@ class ARTSOLiDNode(CommandNode):
                 ),
             },
             "optional": {
-                "fold_coverage": ("INT", {"default": 20, "min": 1, "description": "Fold read coverage over references"}),
-                "LEN_READ": ("INT", {"default": 100, "min": 1, "description": "Length of F3/R3 reads"}),
-                "LEN_READ_F3": ("INT", {"default": 100, "min": 1, "description": "Length of F3 reads"}),
-                "LEN_READ_F5": ("INT", {"default": 100, "min": 1, "description": "Length of F5 reads"}),
-                "fragment_size": ("INT", {"default": 200, "min": 1, "description": "Average DNA fragment size"}),
+                "fold_coverage": ("INT", {"default": 20, "min": 1, "description": "Fold read coverage over references; not used when amplicon is on"}),
+                "LEN_READ": (
+                    "INT",
+                    {
+                        "default": 35,
+                        "min": 1,
+                        "max": 75,
+                        "description": "Length of F3/R3 reads; above 35 ART uses a profile meant for testing",
+                    },
+                ),
+                "LEN_READ_F3": (
+                    "INT",
+                    {
+                        "default": 35,
+                        "min": 1,
+                        "max": 75,
+                        "description": "Length of F3 reads; above 35 ART uses a profile meant for testing",
+                    },
+                ),
+                "LEN_READ_F5": (
+                    "INT",
+                    {
+                        "default": 35,
+                        "min": 1,
+                        "max": 75,
+                        "description": "Length of F5 reads; above 35 ART uses a profile meant for testing",
+                    },
+                ),
+                "fragment_size": ("INT", {"default": 200, "min": 1, "description": "Average DNA fragment size; not used when amplicon is on"}),
                 "fragment_sd": ("INT", {"default": 0, "min": 0, "description": "Fragment size standard deviation"}),
                 "amplicon": ("BOOLEAN", {"default": False, "description": "Enable amplicon sequencing simulation"}),
                 "reads_per_amplicon": (

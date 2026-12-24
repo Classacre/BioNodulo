@@ -59,10 +59,17 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
             return value.lower() in {"true", "yes", "1", "on"}
         return bool(value)
 
+    @staticmethod
+    def _places(value: Any) -> list[str]:
+        """The entries of a list with its blank places kept: the lists belong together by position."""
+        if isinstance(value, (list, tuple)):
+            return ["" if item is None else str(item) for item in value]
+        return _as_list(value)
+
     @classmethod
     def _multiple_inputs(cls, inputs: dict[str, Any]) -> list[dict[str, str]]:
         raw = inputs.get("input_data_and_tree")
-        if isinstance(raw, list):
+        if isinstance(raw, list) and raw:
             normalized = []
             for item in raw:
                 if not isinstance(item, dict):
@@ -76,18 +83,16 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                 )
             return normalized
 
-        input_files = _as_list(inputs.get("input_files"))
-        input_exts = _as_list(inputs.get("input_exts"))
-        input_trees = _as_list(inputs.get("input_trees"))
+        input_files = cls._places(inputs.get("input_files"))
+        input_exts = cls._places(inputs.get("input_exts"))
+        input_trees = cls._places(inputs.get("input_trees"))
         normalized = []
         for index, input_file in enumerate(input_files):
-            normalized.append(
-                {
-                    "input_file": input_file,
-                    "input_ext": input_exts[index] if index < len(input_exts) else "fasta",
-                    "input_nhx": input_trees[index] if index < len(input_trees) else "",
-                }
-            )
+            input_ext = input_exts[index] if index < len(input_exts) else ""
+            input_nhx = input_trees[index] if index < len(input_trees) else ""
+            if not input_file.strip() and not input_nhx.strip():
+                continue
+            normalized.append({"input_file": input_file, "input_ext": input_ext or "fasta", "input_nhx": input_nhx})
         return normalized
 
     @classmethod
@@ -192,14 +197,38 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                 return f"Unsupported HyPhy-RELAX input extension: {input_ext}"
             return None
         input_data_and_tree = cls._multiple_inputs(inputs)
-        if not input_data_and_tree:
-            return "HyPhy-RELAX multiple-input mode requires at least one alignment"
+        if len(input_data_and_tree) < 2:
+            return "HyPhy-RELAX multiple-input mode requires at least two alignments; use single mode for one"
         for input_data in input_data_and_tree:
             if not input_data["input_file"].strip():
                 return "HyPhy-RELAX multiple-input mode requires non-empty alignment files"
             input_ext = str(input_data["input_ext"] or "fasta").strip().lstrip(".")
             if input_ext not in cls.INPUT_EXTENSIONS:
                 return f"Unsupported HyPhy-RELAX input extension: {input_ext}"
+        return cls._missing_tree_error(input_data_and_tree)
+
+    @staticmethod
+    def _missing_tree_error(input_data_and_tree: list[dict[str, str]]) -> str | None:
+        """The trees go to the files in list order, so a FASTA alignment without one takes another file's tree."""
+        trees = sum(1 for input_data in input_data_and_tree if input_data["input_nhx"].strip())
+        if not trees:
+            return None
+        for number, input_data in enumerate(input_data_and_tree, start=1):
+            name = Path(input_data["input_file"]).name
+            nexus = input_data["input_ext"] == "nex" or Path(name).suffix.lower() in {".nex", ".nexus", ".nxs"}
+            if not nexus and not input_data["input_nhx"].strip():
+                return (
+                    f"HyPhy-RELAX alignment {number} ({name}) has no tree while another alignment has one; "
+                    "give every FASTA alignment its tree and put NEXUS files that hold their own tree last"
+                )
+        # HyPhy takes a single --tree for the first file, then asks for a tree at every
+        # other file, also at a NEXUS file that holds one; from two trees on it does not.
+        if trees == 1:
+            return (
+                f"HyPhy-RELAX has one tree for {len(input_data_and_tree)} alignments: HyPhy gives a single tree to the "
+                "first file and then stops at the next one, even a NEXUS file that holds its own tree; put the alignment "
+                "with the tree first and give the next one its tree as a file too"
+            )
         return None
 
     @classmethod
@@ -221,8 +250,13 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
         mode = str(inputs.get("mode", "Classic mode") or "Classic mode")
         if mode not in cls.MODE_OPTIONS:
             return f"Unsupported HyPhy-RELAX run mode: {mode}"
+        if mode == "Group mode" and not str(inputs.get("reference_group", "")).strip():
+            return (
+                "HyPhy-RELAX Group mode needs reference_group, the label of the reference set of branches; "
+                "to test one set against another use Classic mode"
+            )
         for key, default, low, high, label in [
-            ("grid_size", 250, 1, 5000, "grid size"),
+            ("grid_size", 250, 10, 5000, "grid size"),
             ("starting_points", 1, 1, 1000, "starting points"),
             ("syn_rates", 3, 1, 10, "synonymous rate classes"),
             ("rates", 3, 2, 10, "non-synonymous rate classes"),
@@ -232,6 +266,12 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
             )
             if message:
                 return message
+        grid_size, starting_points = int(inputs.get("grid_size", 250)), int(inputs.get("starting_points", 1))
+        if starting_points > grid_size // 10:
+            return (
+                f"HyPhy-RELAX starting points {starting_points} is too many for a grid size of {grid_size}: "
+                f"use at most {grid_size // 10}, one tenth of the grid"
+            )
         srv = str(inputs.get("srv", "No") or "No")
         if srv not in cls.SRV_OPTIONS:
             return f"Unsupported HyPhy-RELAX synonymous rate variation setting: {srv}"
@@ -276,7 +316,7 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                     "JSON",
                     {
                         "default": [],
-                        "description": "Galaxy repeat-style list of alignment/tree dictionaries for multiple mode",
+                        "description": "Galaxy repeat-style list of alignment/tree dictionaries for multiple mode (at least two)",
                     },
                 ),
                 "input_files": (
@@ -284,7 +324,7 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Alignment files for multiple mode",
+                        "description": "Alignment files for multiple mode, at least two",
                     },
                 ),
                 "input_trees": (
@@ -292,7 +332,12 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Optional Newick/NHX trees matching input_files",
+                        "description": (
+                            "Newick/NHX trees in the order of input_files; none, or at least two with one for every FASTA "
+                            "alignment. Put NEXUS files that hold their own tree last in input_files and give them no "
+                            "tree: HyPhy uses the file's tree and hands a listed one to the next file. With only one "
+                            "FASTA alignment, put it first and list a tree for the second file too"
+                        ),
                     },
                 ),
                 "input_exts": (
@@ -326,7 +371,13 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                 ),
                 "reference": (
                     "STRING",
-                    {"default": "", "description": "Optional branch label used as the RELAX reference set"},
+                    {
+                        "default": "",
+                        "description": (
+                            "Branch label used as the RELAX reference set; needed in Classic mode when the tree has "
+                            "more than two sets of branches (unlabeled branches count as one)"
+                        ),
+                    },
                 ),
                 "mode": (
                     "STRING",
@@ -338,13 +389,13 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                 ),
                 "reference_group": (
                     "STRING",
-                    {"default": "", "description": "Reference branch group for group mode"},
+                    {"default": "", "description": "Reference branch group, required in Group mode"},
                 ),
                 "grid_size": (
                     "INT",
                     {
                         "default": 250,
-                        "min": 1,
+                        "min": 10,
                         "max": 5000,
                         "description": "Points in the initial distributional guess",
                     },
@@ -355,7 +406,7 @@ class HyPhyRELAXNode(ToolsIUCCommandContract):
                         "default": 1,
                         "min": 1,
                         "max": 1000,
-                        "description": "Initial random guesses for rate optimization",
+                        "description": "Initial random guesses for rate optimization, at most one tenth of grid_size",
                     },
                 ),
                 "syn_rates": (
