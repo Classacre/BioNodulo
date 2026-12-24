@@ -259,7 +259,7 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
         }
     ) == (
         "magicblast -num_threads ${GALAXY_SLOTS:-6} -query <(gunzip -c reads.fastq.gz) -infmt fastq "
-        "-db /db/ref/blastdb -word_size 18 -gapopen 0 -gapextend 0 -penalty -4 -max_intron_length 500000 "
+        "-db /db/ref/blastdb -word_size 18 -gapopen 0 -gapextend 4 -penalty -4 -max_intron_length 500000 "
         "-validate_seqs true -limit_lookup true -max_db_word_count 30 -lookup_stride 0 -score 0 -splice true "
         "-reftype genome -no_unaligned -no_discordant -out /work/magicblast/output.tabular -outfmt tabular"
     )
