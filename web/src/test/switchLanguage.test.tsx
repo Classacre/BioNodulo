@@ -12,7 +12,7 @@ import i18n from '../i18n';
 import { switchLanguage } from '../i18n/switchLanguage';
 import { dismissAllNotifications, getNotificationsSnapshot as getNotifications } from '../state/notifications';
 import { CUSTOM_ROWS } from '../settings/customRows';
-import { settingRows } from '../settings/schema';
+import { settingRows } from '../settings/settingRows';
 
 function languageRow() {
   const row = settingRows({ editorMode: false, collabActive: false, hasShareLink: false, desktop: false })
