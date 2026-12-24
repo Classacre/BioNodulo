@@ -106,6 +106,21 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     inputs = {name: _sample_value(name, spec) for name, spec in node_class.INPUT_TYPES().get("required", {}).items()}
     inputs["output"] = f"/work/{node_class.NODE_ID}"
 
+    # A Beacon collection query needs a filter, and a range needs end after start.
+    if node_class.NODE_ID == "beacon2_range":
+        inputs["end"] = 2
+    elif node_class.NODE_ID == "beacon2_cnv":
+        inputs["gene"] = "BRCA1"
+    elif node_class.NODE_ID in {
+        "beacon2_analyses",
+        "beacon2_biosamples",
+        "beacon2_cohorts",
+        "beacon2_datasets",
+        "beacon2_individuals",
+        "beacon2_runs",
+    }:
+        inputs["identification"] = "record1"
+
     if node_class.NODE_ID == "centrifuge":
         inputs["unpaired_reads"] = ["/inputs/reads.fastq"]
     elif node_class.NODE_ID == "hmmer_alimask":
@@ -300,7 +315,8 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
     )
     assert "beacon2-search" in beacon
     assert "--geneId BRCA1" in beacon
-    assert beacon.endswith("> /work/beacon/gene_query_findings.json")
+    assert "> /work/beacon/gene_query_findings.json && python " in beacon
+    assert beacon.endswith(" /work/beacon/gene_query_findings.json")
 
 
 def test_beacon_records_the_missing_separate_upstream_package_commit() -> None:

@@ -1,9 +1,22 @@
 from __future__ import annotations
 
+import json
+import pprint
+import shlex
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
+
+from bionodulo.nodes.builtin.wrapped_beacon_ucsc_family.adapter import asset_path
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+
+
+def _as_json(output_file: str) -> str:
+    return " && " + shlex.join(["python", asset_path("beacon2_findings_to_json.py"), output_file])
 
 
 def test_beacon2_analyses_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -62,6 +75,7 @@ def test_beacon2_analyses_renders_search_command_outputs_and_validation(tmp_path
         "/work/beacon2_analyses/beacon2_db_auth.json --aligner bwa-0.7.8 --biosampleId S0002 "
         "--identification refvar-66bf2f3c0db372483f7bd37b --individualId NA24694 "
         "--pipelineName 'GATK Pipeline 4.2.3.0' > /work/beacon2_analyses/analyses_query_findings.json"
+        + _as_json("/work/beacon2_analyses/analyses_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -73,7 +87,8 @@ def test_beacon2_analyses_renders_search_command_outputs_and_validation(tmp_path
     assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "db_port": "bad"}) == (
         "db_port must be an integer"
     )
-    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}) is True
+    assert "at least one filter" in str(node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}))
+    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "runId": "run0001"}) is True
 
 
 def test_beacon2_biosamples_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -132,6 +147,7 @@ def test_beacon2_biosamples_renders_search_command_outputs_and_validation(tmp_pa
         "--collectionDate 2021-04-23 --sampleOriginDetail 'wall of urinary bladde' "
         "--tumorGrade 'Grade 2 Lesion' --tumorProgression 'Primary Malignant Neoplasm' "
         "> /work/beacon2_biosamples/biosamples_query_findings.json"
+        + _as_json("/work/beacon2_biosamples/biosamples_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -143,7 +159,8 @@ def test_beacon2_biosamples_renders_search_command_outputs_and_validation(tmp_pa
     assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "db_port": "bad"}) == (
         "db_port must be an integer"
     )
-    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}) is True
+    assert "at least one filter" in str(node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}))
+    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "identification": "sample0001"}) is True
 
 
 def test_beacon2_bracket_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -203,6 +220,7 @@ def test_beacon2_bracket_renders_search_command_outputs_and_validation(tmp_path:
         "/work/beacon2_bracket/beacon2_db_auth.json --start-minimum 12345 --start-maximum 67890 "
         "--end-minimum 12350 --end-maximum 67900 --variantType SNV --referenceName chr4 "
         "> /work/beacon2_bracket/bracket_query_findings.json"
+        + _as_json("/work/beacon2_bracket/bracket_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -240,7 +258,9 @@ def test_beacon2_cnv_exposes_galaxy_metadata_inputs_outputs_and_citation() -> No
     assert node_info["display_name"] == "Beacon2 CNV"
     assert node_info["category"] == "metadata"
     assert node_info["description"] == (
-        "Query copy number variants from the Beacon genomicVariations collection with optional overlap filters."
+        "Query copy number variants: only those lying entirely between start and end are returned, not ones "
+        "that merely overlap. Expects flat CNV records (variantInternalId, definitions.Location, variantState), "
+        "not standard Beacon v2 genomicVariations records."
     )
     assert node_info["output"] == ["JSON"]
     assert node_info["output_name"] == ["out_cnv_query"]
@@ -301,6 +321,7 @@ def test_beacon2_cnv_renders_search_command_outputs_and_validation(tmp_path: Pat
         "--start 43044295 --end 43170245 --chromosome 17 --variantStateId EFO:0030068 "
         "--primarySite breast --diseaseType 'adnexal and skin appendage neoplasms' --gene BRCA1 "
         "> /work/beacon2_cnv/cnv_query_findings.json"
+        + _as_json("/work/beacon2_cnv/cnv_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -379,6 +400,7 @@ def test_beacon2_cohorts_renders_search_command_outputs_and_validation(tmp_path:
         "--cohortDesign 'longitudinal study design' --cohortSize 42 --identification cohort0001 "
         "--cohortType study-defined --genders female --name 'GIAB cohort' "
         "> /work/beacon2_cohorts/cohorts_query_findings.json"
+        + _as_json("/work/beacon2_cohorts/cohorts_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -393,7 +415,8 @@ def test_beacon2_cohorts_renders_search_command_outputs_and_validation(tmp_path:
     assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "genders": "unknown"}) == (
         "genders must be one of: , male, female"
     )
-    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}) is True
+    assert "at least one filter" in str(node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}))
+    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "cohortSize": 42}) is True
 
 
 def test_beacon2_datasets_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -452,6 +475,7 @@ def test_beacon2_datasets_renders_search_command_outputs_and_validation(tmp_path
         "--ontologyModifiers 'coronary artery disease' --identification refvar-66bf2f5ead2a4a766ce987ee "
         "--name 'The Genome in a Bottle Consortium (GIAB)' "
         "> /work/beacon2_datasets/datasets_query_findings.json"
+        + _as_json("/work/beacon2_datasets/datasets_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -463,7 +487,8 @@ def test_beacon2_datasets_renders_search_command_outputs_and_validation(tmp_path
     assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "db_port": "bad"}) == (
         "db_port must be an integer"
     )
-    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}) is True
+    assert "at least one filter" in str(node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}))
+    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "name": "GIAB"}) is True
 
 
 def test_beacon2_gene_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -505,8 +530,6 @@ def test_beacon2_gene_renders_search_command_outputs_and_validation(tmp_path: Pa
             "alternateBases": "A",
             "variantType": "SNV",
             "aminoacidChange": "p.Val600Glu",
-            "variantMinLength": 4,
-            "variantMaxLength": 8,
             "output": "/work/beacon2_gene",
         }
     ) == (
@@ -521,8 +544,8 @@ def test_beacon2_gene_renders_search_command_outputs_and_validation(tmp_path: Pa
         "beacon2-search gene --db-host 20.108.51.167 --db-port 27017 --database beacon "
         "--collection test --advance-connection --db-auth-config "
         "/work/beacon2_gene/beacon2_db_auth.json --geneId BRCA1 --alternateBases A "
-        "--variantType SNV --aminoacidChange p.Val600Glu --variantMinLength 4 "
-        "--variantMaxLength 8 > /work/beacon2_gene/gene_query_findings.json"
+        "--variantType SNV --aminoacidChange p.Val600Glu > /work/beacon2_gene/gene_query_findings.json"
+        + _as_json("/work/beacon2_gene/gene_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -541,6 +564,9 @@ def test_beacon2_gene_renders_search_command_outputs_and_validation(tmp_path: Pa
     assert node_class.VALIDATE_INPUTS(
         {"database": "beacon", "collection": "test", "geneId": "BRCA1", "variantMaxLength": "bad"}
     ) == "variantMaxLength must be an integer"
+    assert "does not filter by length" in str(node_class.VALIDATE_INPUTS(
+        {"database": "beacon", "collection": "test", "geneId": "BRCA1", "variantMaxLength": 8}
+    ))
     assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "geneId": "BRCA1"}) is True
 
 
@@ -549,7 +575,7 @@ def test_beacon2_import_exposes_galaxy_metadata_inputs_outputs_and_citation() ->
 
     assert node_info["display_name"] == "Beacon2 Import"
     assert node_info["category"] == "metadata"
-    assert node_info["description"] == "Import a Beacon JSON document into a Beacon MongoDB collection."
+    assert node_info["description"] == "Import a JSON array of Beacon records into a Beacon MongoDB collection."
     assert node_info["output"] == ["TEXT"]
     assert node_info["output_name"] == ["out_logs"]
     assert node_info["required_executables"] == ["beacon2-import"]
@@ -689,6 +715,7 @@ def test_beacon2_individuals_renders_search_command_outputs_and_validation(tmp_p
         "--ethnicity 'Han Chinese' --geographicOrigin 'United States of America' "
         "--identification refvar-668fd04e32491a13d36d3a46 --assayCode 'Platelets [#/volume] in Blood' "
         "--sex male > /work/beacon2_individuals/individuals_query_findings.json"
+        + _as_json("/work/beacon2_individuals/individuals_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -706,7 +733,8 @@ def test_beacon2_individuals_renders_search_command_outputs_and_validation(tmp_p
     assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "sex": "unknown"}) == (
         "sex must be one of: , male, female"
     )
-    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}) is True
+    assert "at least one filter" in str(node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}))
+    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "sex": "male"}) is True
 
 
 def test_beacon2_range_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -714,7 +742,10 @@ def test_beacon2_range_exposes_galaxy_metadata_inputs_outputs_and_citation() -> 
 
     assert node_info["display_name"] == "Beacon2 Range"
     assert node_info["category"] == "metadata"
-    assert node_info["description"] == "Query Beacon genomic variants overlapping a start and end position range."
+    assert node_info["description"] == (
+        "Query Beacon genomic variants overlapping a start and end position range (0-based, end not included). "
+        "With alternateBases or aminoacidChange, only variants lying entirely inside the range are returned."
+    )
     assert node_info["output"] == ["JSON"]
     assert node_info["output_name"] == ["out_ranged_query"]
     assert node_info["required_executables"] == ["beacon2-search"]
@@ -750,8 +781,6 @@ def test_beacon2_range_renders_search_command_outputs_and_validation(tmp_path: P
             "alternateBases": "A",
             "variantType": "SNV",
             "aminoacidChange": "p.Val600Glu",
-            "variantMinLength": 4,
-            "variantMaxLength": 8,
             "output": "/work/beacon2_range",
         }
     ) == (
@@ -765,10 +794,20 @@ def test_beacon2_range_renders_search_command_outputs_and_validation(tmp_path: P
         "JSON\n"
         "beacon2-search range --db-host 20.108.51.167 --db-port 27017 --database beacon "
         "--collection test --advance-connection --db-auth-config "
-        "/work/beacon2_range/beacon2_db_auth.json --start 12345 --end 67900 --referenceName chr1 "
-        "--alternateBases A --variantType SNV --aminoacidChange p.Val600Glu --variantMinLength 4 "
-        "--variantMaxLength 8 > /work/beacon2_range/ranged_query_findings.json"
+        "/work/beacon2_range/beacon2_db_auth.json --start 12345 --end 67900 --variantMinLength 12345 "
+        "--variantMaxLength 67900 --referenceName chr1 --alternateBases A --variantType SNV "
+        "--aminoacidChange p.Val600Glu > /work/beacon2_range/ranged_query_findings.json"
+        + _as_json("/work/beacon2_range/ranged_query_findings.json")
     )
+
+    overlap = node_class.render_command(
+        {"database": "beacon", "collection": "test", "start": 12345, "end": 67900, "output": "/work/beacon2_range"}
+    )
+    assert "beacon2-search bracket " in overlap
+    assert (
+        "--start-minimum -1 --start-maximum 67899 --end-minimum 12346 --end-maximum 2147483647 "
+        "> /work/beacon2_range/ranged_query_findings.json"
+    ) in overlap
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "beacon2_range" / "ranged_query_findings.json",
@@ -853,6 +892,7 @@ def test_beacon2_runs_renders_search_command_outputs_and_validation(tmp_path: Pa
         "--libraryLayout PAIRED --librarySelection LD-PCR --librarySource 'KAPA library quantification kit' "
         "--libraryStrategy WGS --platform 'Illumina ' --platformModel 2017-04-30 --runDate 2017-04-30 "
         "> /work/beacon2_runs/runs_query_findings.json"
+        + _as_json("/work/beacon2_runs/runs_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -864,7 +904,8 @@ def test_beacon2_runs_renders_search_command_outputs_and_validation(tmp_path: Pa
     assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "db_port": "bad"}) == (
         "db_port must be an integer"
     )
-    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}) is True
+    assert "at least one filter" in str(node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test"}))
+    assert node_class.VALIDATE_INPUTS({"database": "beacon", "collection": "test", "identification": "run0001"}) is True
 
 
 def test_beacon2_sequence_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -873,7 +914,8 @@ def test_beacon2_sequence_exposes_galaxy_metadata_inputs_outputs_and_citation() 
     assert node_info["display_name"] == "Beacon2 Sequence"
     assert node_info["category"] == "metadata"
     assert node_info["description"] == (
-        "Query Beacon for the existence of a specified sequence at a genomic position."
+        "Query Beacon for variants with a given reference and alternate allele. A start position is the lowest "
+        "one searched, not an exact position: check the positions of the returned records."
     )
     assert node_info["output"] == ["JSON"]
     assert node_info["output_name"] == ["out_sequence_query"]
@@ -907,7 +949,6 @@ def test_beacon2_sequence_renders_search_command_outputs_and_validation(tmp_path
             "referenceBases": "T",
             "referenceName": "chr2",
             "start": 100000,
-            "collectionIds": "dataset0001",
             "output": "/work/beacon2_sequence",
         }
     ) == (
@@ -922,8 +963,9 @@ def test_beacon2_sequence_renders_search_command_outputs_and_validation(tmp_path
         "beacon2-search sequence --db-host 20.108.51.167 --db-port 27017 --database beacon "
         "--collection test --advance-connection --db-auth-config "
         "/work/beacon2_sequence/beacon2_db_auth.json --alternateBases G --referenceBases T "
-        "--referenceName chr2 --start 100000 --collectionIds dataset0001 "
+        "--referenceName chr2 --start 100000 "
         "> /work/beacon2_sequence/sequenced_query_findings.json"
+        + _as_json("/work/beacon2_sequence/sequenced_query_findings.json")
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -967,7 +1009,10 @@ def test_beacon2_nodes_expose_galaxy_metadata_inputs_outputs_and_citation() -> N
     pxf2bff = object_info["beacon2_pxf2bff"]
     assert pxf2bff["display_name"] == "Beacon2 PXF2BFF"
     assert pxf2bff["category"] == "metadata"
-    assert pxf2bff["description"] == "Combine Phenopacket JSON files into Beacon Friendly Format JSON."
+    assert pxf2bff["description"] == (
+        "Convert Phenopacket JSON in the RD-Connect export layout (top-level 'phenopacket' and 'interpretation') "
+        "into Beacon Friendly Format individuals. A plain GA4GH Phenopacket is not read."
+    )
     assert pxf2bff["output"] == ["JSON"]
     assert pxf2bff["output_name"] == ["BFF_JSON_File"]
     assert pxf2bff["required_executables"] == ["pxf2bff"]
@@ -1025,7 +1070,15 @@ def test_beacon2_pxf2bff_renders_symlinked_phenopacket_command_and_output(tmp_pa
     ) == (
         "ln -s phenopackets/EGAF00005572750.json /work/beacon2_pxf2bff/EGAF00005572750.json && "
         "ln -s 'phenopackets/case two.json' /work/beacon2_pxf2bff/case_two.json && "
-        "pxf2bff -i /work/beacon2_pxf2bff/EGAF00005572750.json "
+        + shlex.join(
+            [
+                "perl",
+                asset_path("check_phenopacket.pl"),
+                "/work/beacon2_pxf2bff/EGAF00005572750.json",
+                "/work/beacon2_pxf2bff/case_two.json",
+            ]
+        )
+        + " && pxf2bff -i /work/beacon2_pxf2bff/EGAF00005572750.json "
         "-i /work/beacon2_pxf2bff/case_two.json -o /work/beacon2_pxf2bff"
     )
 
@@ -1075,3 +1128,161 @@ def test_beacon2_nodes_validate_required_and_option_inputs() -> None:
         "format must be bff because hash/json modes do not produce the declared JSON artifact"
     )
     assert vcf2bff.VALIDATE_INPUTS({"input": "test.vcf.gz", "dataset_id": "beacon", "genome": "hg19"}) is True
+
+
+class _ObjectId:
+    def __repr__(self) -> str:
+        return "ObjectId('66bf2f3c0db372483f7bd37b')"
+
+
+def _findings_as_json(tmp_path: Path, printed: str) -> subprocess.CompletedProcess[str]:
+    findings = tmp_path / "findings.json"
+    findings.write_text(printed, encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, asset_path("beacon2_findings_to_json.py"), str(findings)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_beacon2_search_findings_become_a_json_array(tmp_path: Path) -> None:
+    records = [
+        {"_id": _ObjectId(), "id": "a", "note": "long text " * 20, "flag": True, "none": None, "value": -1.5},
+        {"_id": _ObjectId(), "id": "b", "nested": {"list": [1, {"label": "it's"}]}},
+    ]
+    printed = "Constructed query: {'variation.alternateBases': 'G'}\n" + "".join(
+        pprint.pformat(record) + "\n" for record in records
+    )
+
+    done = _findings_as_json(tmp_path, printed)
+
+    assert done.returncode == 0, done.stderr
+    expected = [{**record, "_id": "66bf2f3c0db372483f7bd37b"} for record in records]
+    assert json.loads((tmp_path / "findings.json").read_text(encoding="utf-8")) == expected
+
+
+def test_beacon2_search_without_matches_gives_an_empty_json_array(tmp_path: Path) -> None:
+    done = _findings_as_json(
+        tmp_path, "No records found that match the provided criteria. Please try different parameters.\n"
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads((tmp_path / "findings.json").read_text(encoding="utf-8")) == []
+
+
+def test_beacon2_search_that_printed_nothing_fails_instead_of_giving_no_records(tmp_path: Path) -> None:
+    done = _findings_as_json(tmp_path, "")
+
+    assert done.returncode != 0
+    assert "No records found" in done.stderr
+
+
+@pytest.mark.parametrize(
+    "content",
+    ['{"id": "a"}\n{"id": "b"}\n', '{"id": "a"}', "[]", '["a"]'],
+    ids=["one-record-per-line", "single-object", "empty-array", "array-of-text"],
+)
+def test_beacon2_import_stops_before_the_import_for_a_file_it_cannot_load(tmp_path: Path, content: str) -> None:
+    records = tmp_path / "records.json"
+    records.write_text(content, encoding="utf-8")
+
+    done = subprocess.run(
+        [sys.executable, asset_path("check_beacon_records.py"), str(records)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode != 0
+    assert "JSON array of records" in done.stderr
+
+
+def test_beacon2_import_accepts_a_json_array_of_records(tmp_path: Path) -> None:
+    records = tmp_path / "records.json"
+    records.write_text('[\n{"id": "a"},\n{"id": "b"}\n]\n', encoding="utf-8")
+
+    done = subprocess.run(
+        [sys.executable, asset_path("check_beacon_records.py"), str(records)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.skipif(shutil.which("perl") is None, reason="needs perl, which pxf2bff itself runs on")
+def test_beacon2_pxf2bff_stops_for_a_phenopacket_it_would_read_as_empty(tmp_path: Path) -> None:
+    export = tmp_path / "export.json"
+    export.write_text('{"phenopacket": {"subject": {"id": "p1"}}, "interpretation": {}}', encoding="utf-8")
+    standard = tmp_path / "standard.json"
+    standard.write_text('{"id": "p2", "subject": {"id": "p2"}, "diseases": []}', encoding="utf-8")
+
+    def check(*files: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [shutil.which("perl"), asset_path("check_phenopacket.pl"), *[file.as_posix() for file in files]],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert check(export).returncode == 0
+    refused = check(export, standard)
+    assert refused.returncode != 0
+    assert "standard.json" in refused.stderr
+    assert "'phenopacket'" in refused.stderr
+
+
+@pytest.mark.parametrize(
+    "node_id,input_name,phrase",
+    [
+        ("beacon2_biosamples", "biosampleStatus", "label, not the ontology ID"),
+        ("beacon2_biosamples", "obtentionProcedure", "label, not the ontology ID"),
+        ("beacon2_biosamples", "featureType", "label, not the ontology ID"),
+        ("beacon2_biosamples", "severity", "label, not the ontology ID"),
+        ("beacon2_biosamples", "diagnosticMarkers", "Has no effect"),
+        ("beacon2_individuals", "diseaseCode", "label, not the code"),
+        ("beacon2_individuals", "assayCode", "measures"),
+        ("beacon2_individuals", "ethnicity", "label, not the ontology ID"),
+        ("beacon2_individuals", "geographicOrigin", "label, not the ontology ID"),
+        ("beacon2_individuals", "ageGroup", "ages at onset are not searched"),
+        ("beacon2_individuals", "familyHistory", "as plain text"),
+        ("beacon2_individuals", "severity", "as plain text"),
+        ("beacon2_individuals", "stage", "as plain text"),
+        ("beacon2_bracket", "referenceName", "sequence_id"),
+        ("beacon2_range", "referenceName", "sequence_id"),
+        ("beacon2_sequence", "referenceName", "sequence_id"),
+        ("beacon2_bracket", "start_minimum", "0-based"),
+        ("beacon2_bracket", "end_maximum", "0-based"),
+        ("beacon2_range", "start", "0-based"),
+        ("beacon2_range", "end", "not included"),
+        ("beacon2_range", "variantMinLength", "Has no effect"),
+        ("beacon2_gene", "variantMaxLength", "Has no effect"),
+        ("beacon2_sequence", "start", "not an exact position"),
+        ("beacon2_sequence", "collectionIds", "Cannot be used"),
+        ("beacon2_cnv", "start", "entirely"),
+        ("beacon2_cnv", "end", "entirely"),
+        ("beacon2_import", "input_json_file", "JSON array"),
+    ],
+)
+def test_beacon2_input_texts_say_what_the_tool_does(node_id: str, input_name: str, phrase: str) -> None:
+    inputs = shared_builtin_registry().object_info()[node_id]["input"]
+    spec = inputs["required"].get(input_name) or inputs["optional"][input_name]
+
+    assert phrase in spec[1]["description"]
+
+
+@pytest.mark.parametrize(
+    "node_id,phrase",
+    [
+        ("beacon2_cnv", "entirely between start and end"),
+        ("beacon2_cnv", "not standard Beacon v2"),
+        ("beacon2_sequence", "not an exact position"),
+        ("beacon2_range", "entirely inside"),
+        ("beacon2_pxf2bff", "RD-Connect"),
+        ("beacon2_import", "JSON array"),
+    ],
+)
+def test_beacon2_node_texts_say_what_the_tool_does(node_id: str, phrase: str) -> None:
+    assert phrase in shared_builtin_registry().object_info()[node_id]["description"]
