@@ -50,23 +50,39 @@ class _KaijuContract(KaijuContractNode):
     CITATION_URLS = [f"{DOI_URL}10.1038/ncomms11257"]
     CITATION_TEXT = "Fast and sensitive taxonomic classification for metagenomics with Kaiju."
     VERSION = "1.10.1"
+    CACHE_VERSION = "1.10.1-mem-match-length"
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         normalized = dict(inputs)
         input_type = str(inputs.get("input_type", "single") or "single")
-        normalized.setdefault("reads", "unused")
-        normalized.setdefault("reads_1", "unused")
-        normalized.setdefault("reads_2", "unused")
+        # Only the reads of the chosen input type are needed; they are checked below.
+        for name in ("reads", "reads_1", "reads_2"):
+            if not str(normalized.get(name) or "").strip():
+                normalized[name] = "unused"
         validation = super().VALIDATE_INPUTS(normalized)
         if validation is not True:
             return validation
-        if input_type == "single" and not str(inputs.get("reads", "")).strip():
+        if input_type == "single" and not str(inputs.get("reads") or "").strip():
             return "reads is required when input_type=single"
         if input_type == "paired" and not all(
-            str(inputs.get(name, "")).strip() for name in ("reads_1", "reads_2")
+            str(inputs.get(name) or "").strip() for name in ("reads_1", "reads_2")
         ):
             return "reads_1 and reads_2 are required when input_type=paired"
+        if input_type == "paired" and inputs.get("protein", False):
+            return "Kaiju takes one file of protein sequences: use input_type=single, not input_type=paired, with protein"
+        if str(inputs.get("task", "tax")) == "best_sequence" and not inputs.get("low_complexity", True):
+            return (
+                "task=best_sequence cannot run with low_complexity off: kaijux and kaijup always filter "
+                "low-complexity regions; turn low_complexity on or use task=tax"
+            )
+        if str(inputs.get("mode", "greedy")) == "greedy":
+            try:
+                evalue = float(inputs.get("evalue", 0.01))
+            except (TypeError, ValueError):
+                return "evalue must be a number"
+            if evalue <= 0:
+                return f"evalue {evalue:g} is not allowed: Kaiju needs a value greater than 0"
         return True
 
     @classmethod
@@ -98,25 +114,18 @@ class _KaijuContract(KaijuContractNode):
             cmd.extend(["-i", str(inputs.get("reads", ""))])
 
         cmd.extend(["-z", str(inputs.get("threads", 1))])
-        if protein:
+        # kaijux and kaijup take neither -p nor -X: the program chosen above says what the input is.
+        if task == "tax" and protein:
             cmd.append("-p")
         cmd.append("-x" if inputs.get("low_complexity", True) else "-X")
 
         mode = str(inputs.get("mode", "greedy"))
         cmd.extend(["-a", mode])
         if mode == "greedy":
-            cmd.extend(
-                [
-                    "-e",
-                    str(inputs.get("mismatches", 3)),
-                    "-m",
-                    str(inputs.get("match_length", 11)),
-                    "-s",
-                    str(inputs.get("match_score", 65)),
-                    "-E",
-                    str(inputs.get("evalue", 0.01)),
-                ]
-            )
+            cmd.extend(["-e", str(inputs.get("mismatches", 3))])
+        cmd.extend(["-m", str(inputs.get("match_length", 11))])
+        if mode == "greedy":
+            cmd.extend(["-s", str(inputs.get("match_score", 65)), "-E", str(inputs.get("evalue", 0.01))])
         if inputs.get("verbose", False):
             cmd.append("-v")
         return cmd
@@ -137,33 +146,36 @@ class _KaijuContract(KaijuContractNode):
                     "STRING",
                     {"default": "single", "options": ["single", "paired"], "description": "Single or paired read inputs"},
                 ),
-                "reads": ("FASTQ", {"description": "Single-end FASTA/FASTQ reads"}),
-                "reads_1": ("FASTQ", {"description": "Forward reads for paired input"}),
-                "reads_2": ("FASTQ", {"description": "Reverse reads for paired input"}),
                 "reference_database": (
                     "DIRECTORY",
                     {"description": "Kaiju database directory containing database.fmi and nodes.dmp"},
                 ),
             },
             "optional": {
+                "reads": ("FASTQ", {"description": "Single-end FASTA/FASTQ reads; needed when input_type is single"}),
+                "reads_1": ("FASTQ", {"description": "Forward reads; needed when input_type is paired"}),
+                "reads_2": ("FASTQ", {"description": "Reverse reads; needed when input_type is paired"}),
                 "task": (
                     "STRING",
                     {"default": "tax", "options": ["tax", "best_sequence"], "description": "Taxonomic classification or best sequence lookup"},
                 ),
                 "protein": (
                     "BOOLEAN",
-                    {"default": False, "description": "Input sequences are protein sequences"},
+                    {"default": False, "description": "Input sequences are protein sequences; one file only"},
                 ),
                 "low_complexity": (
                     "BOOLEAN",
-                    {"default": True, "description": "Enable SEG low-complexity filtering"},
+                    {
+                        "default": True,
+                        "description": "Enable SEG low-complexity filtering; cannot be turned off for task=best_sequence",
+                    },
                 ),
                 "mode": (
                     "STRING",
                     {"default": "greedy", "options": ["greedy", "mem"], "description": "Kaiju MEM or greedy search mode"},
                 ),
                 "mismatches": ("INT", {"default": 3, "min": 0, "description": "Greedy-mode mismatches allowed"}),
-                "match_length": ("INT", {"default": 11, "min": 1, "description": "Greedy-mode minimum match length"}),
+                "match_length": ("INT", {"default": 11, "min": 1, "description": "Minimum match length (both modes)"}),
                 "match_score": ("INT", {"default": 65, "min": 1, "description": "Greedy-mode minimum match score"}),
                 "evalue": ("FLOAT", {"default": 0.01, "min": 0, "description": "Greedy-mode minimum E-value"}),
                 "verbose": (
@@ -199,6 +211,15 @@ class _KaijuAddTaxonNamesContract(KaijuContractNode):
     CITATION_URLS = _KaijuContract.CITATION_URLS
     CITATION_TEXT = _KaijuContract.CITATION_TEXT
     VERSION = _KaijuContract.VERSION
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        if str(inputs.get("rank", "") or "") and inputs.get("print_full_taxon_path", False):
+            return "rank and print_full_taxon_path exclude each other: leave rank empty or turn the full path off"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -243,21 +264,21 @@ class _KaijuAddTaxonNamesContract(KaijuContractNode):
             "optional": {
                 "exclude_unclassified": (
                     "BOOLEAN",
-                    {"default": False, "description": "Do not count unclassified reads in percentage totals"},
+                    {"default": False, "description": "Leave unclassified reads out of the output table"},
                 ),
                 "rank": (
                     "STRING",
                     {
                         "default": "",
                         "options": ["", "phylum", "class", "order", "family", "genus", "species"],
-                        "description": "Optional rank whose taxon name should be appended",
+                        "description": "Optional rank whose taxon name should be appended; not together with the full path",
                     },
                 ),
                 "print_full_taxon_path": (
                     "BOOLEAN",
                     {
                         "default": False,
-                        "description": "Print the full taxon path instead of a rank-specific taxon name",
+                        "description": "Print the full taxon path instead of a rank-specific taxon name; leave rank empty",
                     },
                 ),
             },
@@ -288,6 +309,7 @@ class _Kaiju2KronaContract(KaijuContractNode):
     CITATION_URLS = _KaijuContract.CITATION_URLS
     CITATION_TEXT = _KaijuContract.CITATION_TEXT
     VERSION = _KaijuContract.VERSION
+    CACHE_VERSION = "1.10.1-rank-list"
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -306,7 +328,7 @@ class _Kaiju2KronaContract(KaijuContractNode):
         ]
         if inputs.get("include_unclassified", False):
             cmd.append("-u")
-        selected_ranks = ".".join(_as_list(inputs.get("selected_ranks")))
+        selected_ranks = ",".join(_as_list(inputs.get("selected_ranks")))
         if selected_ranks:
             cmd.extend(["-l", selected_ranks])
         return cmd
@@ -339,7 +361,7 @@ class _Kaiju2KronaContract(KaijuContractNode):
                         "default": [],
                         "options": ranks,
                         "multiple": True,
-                        "description": "Taxonomic ranks to print as dot-delimited Krona paths",
+                        "description": "Taxonomic ranks to keep in the Krona path",
                     },
                 ),
             },
@@ -371,6 +393,16 @@ class _KaijuMergeOutputsContract(KaijuContractNode):
     CITATION_TEXT = _KaijuContract.CITATION_TEXT
     VERSION = _KaijuContract.VERSION
     SHELL = True
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        conflict_mode = str(inputs.get("conflict_mode", "lca"))
+        if conflict_mode in {"lca", "lowest"} and not str(inputs.get("reference_database") or "").strip():
+            return f"reference_database is required when conflict_mode is {conflict_mode}: it reads nodes.dmp from it"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -420,7 +452,7 @@ class _KaijuMergeOutputsContract(KaijuContractNode):
             "optional": {
                 "reference_database": (
                     "DIRECTORY",
-                    {"description": "Kaiju database directory containing nodes.dmp for LCA conflict modes"},
+                    {"description": "Kaiju database directory containing nodes.dmp; needed when conflict_mode is lca or lowest"},
                 ),
                 "conflict_mode": (
                     "STRING",

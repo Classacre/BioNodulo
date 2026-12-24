@@ -36,6 +36,20 @@ class _Kaiju2TableContract(KaijuContractNode):
     SHELL = True
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        if str(inputs.get("tax_path_report", "")) == "partial":
+            selected = ",".join(_as_list(inputs.get("selected_ranks")))
+            if not selected:
+                return "selected_ranks is required when tax_path_report is partial"
+            rank = str(inputs.get("rank", "phylum"))
+            if rank not in selected.split(","):
+                return f"selected_ranks must include the rank '{rank}' when tax_path_report is partial"
+        return True
+
+    @classmethod
     def _linked_names(cls, inputs: dict[str, Any], tables: list[str]) -> list[str]:
         labels = _as_list(inputs.get("element_identifiers"))
         names: list[str] = []
@@ -140,7 +154,7 @@ class _Kaiju2TableContract(KaijuContractNode):
                 ),
                 "expand_viruses": (
                     "BOOLEAN",
-                    {"default": False, "description": "Always show viruses as full taxon paths"},
+                    {"default": False, "description": "List each viral taxon instead of one summed Viruses row"},
                 ),
                 "exclude_unclassified": (
                     "BOOLEAN",
@@ -159,7 +173,7 @@ class _Kaiju2TableContract(KaijuContractNode):
                     {
                         "default": [],
                         "multiple": True,
-                        "description": "Ranks included when tax_path_report is partial",
+                        "description": "Ranks included when tax_path_report is partial; must hold the chosen rank",
                     },
                 ),
             },
