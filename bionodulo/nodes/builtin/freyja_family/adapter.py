@@ -88,6 +88,7 @@ class FreyjaDemixNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.1038/s41586-022-05049-6"]
     CITATION_TEXT = "Wastewater sequencing reveals early cryptic SARS-CoV-2 variant transmission."
     VERSION = "2.0.1"
+    CACHE_VERSION = "2.0.1-samplename"
     SHELL = True
 
     @classmethod
@@ -124,8 +125,6 @@ class FreyjaDemixNode(CommandNode):
         _add_if_value(cmd, "--meta", inputs.get("meta"))
         if inputs.get("confirmedonly"):
             cmd.append("--confirmedonly")
-        if inputs.get("wgisaid"):
-            cmd.append("--wgisaid")
         if str(inputs.get("barcodes_source", "repo")) == "custom":
             cmd.extend(["--barcodes", f"{out}/usher_barcodes.csv"])
         cmd.extend([
@@ -135,12 +134,19 @@ class FreyjaDemixNode(CommandNode):
             f"{out}/abundances_raw.tsv",
             "&&",
             "sed",
-            f"s/{staged_name}/{sample_name}/",
+            # The column header is the path freyja was given: the whole of it becomes the sample name.
+            "1s/\\t.*/\\t" + sub(r"([\\/&])", r"\\\1", sample_name) + "/",
             f"{out}/abundances_raw.tsv",
             ">",
             f"{out}/abundances.tsv",
         ])
         return cmd
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("wgisaid"):
+            return "wgisaid: freyja demix 2.0.1 has no --wgisaid option; switch it off"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -176,7 +182,13 @@ class FreyjaDemixNode(CommandNode):
                 "meta": ("JSON", {"default": "", "description": "Optional custom lineage metadata JSON"}),
                 "eps": ("FLOAT", {"default": "", "min": 0, "description": "Minimum lineage abundance to include"}),
                 "confirmedonly": ("BOOLEAN", {"default": False, "description": "Remove unconfirmed lineages"}),
-                "wgisaid": ("BOOLEAN", {"default": False, "description": "Use the larger non-public GISAID lineage library"}),
+                "wgisaid": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Not available: freyja demix 2.0.1 has no --wgisaid option, so leave this off",
+                    },
+                ),
                 "depth_cutoff": ("INT", {"default": 10, "min": 0, "description": "Depth cutoff for coverage estimate"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -240,6 +252,16 @@ class FreyjaBootNode(CommandNode):
         return cmd
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        pathogen = str(inputs.get("pathogen", "SARS-CoV-2"))
+        if pathogen != "SARS-CoV-2" and str(inputs.get("barcodes_source", "repo")) != "custom":
+            return (
+                f"pathogen '{pathogen}' needs a barcode file of your own, because Freyja 2.0.1 comes with "
+                "barcodes for SARS-CoV-2 only: set barcodes_source to custom and give usher_barcodes"
+            )
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
@@ -272,7 +294,10 @@ class FreyjaBootNode(CommandNode):
                     {
                         "default": "SARS-CoV-2",
                         "options": ["SARS-CoV-2", "MPXV", "H5NX", "H1N1pdm", "FLU-B-VIC", "MEASLESN450", "MEASLES", "RSVa", "RSVb"],
-                        "description": "Pathogen barcode set to use",
+                        "description": (
+                            "Pathogen barcode set to use. Only SARS-CoV-2 comes with Freyja 2.0.1; "
+                            "the others need barcodes_source custom"
+                        ),
                     },
                 ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
@@ -323,9 +348,11 @@ class FreyjaAggregatePlotNode(CommandNode):
             return
         demix_dir = f"{out}/demix_outputs"
         cmd.extend(["mkdir", "-p", demix_dir])
-        for demix_file in _as_list(inputs.get("demix_file")):
-            cmd.extend(["&&", "ln", "-sf", demix_file, f"{demix_dir}/{_safe_name(demix_file)}"])
-        cmd.extend(["&&", "freyja", "aggregate", demix_dir, "--output", f"{out}/aggregated.tsv"])
+        # Numbered: every Freyja Demix table is called abundances.tsv.
+        for number, demix_file in enumerate(_as_list(inputs.get("demix_file")), start=1):
+            cmd.extend(["&&", "ln", "-sf", demix_file, f"{demix_dir}/{number}_{_safe_name(demix_file)}"])
+        # freyja aggregate puts each file name straight after the folder, so the slash is needed.
+        cmd.extend(["&&", "freyja", "aggregate", f"{demix_dir}/", "--output", f"{out}/aggregated.tsv"])
 
     @classmethod
     def _add_dash_command(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -394,6 +421,18 @@ class FreyjaAggregatePlotNode(CommandNode):
         return cmd
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        plot_format = str(inputs.get("plot_format", "none"))
+        if plot_format in {"dash", "plot_and_dash"} and not str(inputs.get("csv_meta", "") or "").strip():
+            return f"csv_meta is needed for plot_format '{plot_format}': freyja dash reads the sample metadata"
+        if plot_format == "none" and str(inputs.get("aggregation_mode", "aggregate")) == "provided":
+            return (
+                "plot_format 'none' with aggregation_mode 'provided' leaves nothing to do: "
+                "choose plot, dash or plot_and_dash"
+            )
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
@@ -430,7 +469,10 @@ class FreyjaAggregatePlotNode(CommandNode):
                         "displayOptions": {"show": {"aggregation_mode": ["provided"]}},
                     },
                 ),
-                "csv_meta": ("CSV", {"default": "", "description": "Sample metadata CSV for plot or dashboard output"}),
+                "csv_meta": (
+                    "CSV",
+                    {"default": "", "description": "Sample metadata CSV; needed for the dashboard, optional for the plot"},
+                ),
                 "plot_title": ("STRING", {"default": "", "description": "Dashboard title"}),
                 "plot_intro": ("STRING", {"default": "", "description": "Dashboard introduction"}),
                 "lineages": ("BOOLEAN", {"default": False, "description": "Use lineage-specific breakdown in the plot"}),
