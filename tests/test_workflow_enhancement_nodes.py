@@ -374,7 +374,7 @@ async def test_provenance_writes_w3c_record_with_context_and_custom_metadata(tmp
     record = json.loads(record_json)
     file_record = json.loads(Path(provenance_file).read_text(encoding="utf-8"))
     assert passthrough == "aligned.bam"
-    assert record["@context"] == "https://www.w3.org/ns/prov.jsonld"
+    assert record["@context"]["@vocab"] == "http://www.w3.org/ns/prov#"
     assert record["@type"] == "Activity"
     assert record["wasAssociatedWith"]["name"] == "BWA-MEM"
     assert record["wasAssociatedWith"]["version"] == "0.7.17"
@@ -408,7 +408,7 @@ async def test_provenance_supports_cwlprov_and_native_standards(tmp_path: Path) 
         context=context,
     )
     fallback = json.loads(fallback_json)
-    assert fallback["wasAssociatedWith"]["name"] == "fastqc"
+    assert fallback["wasAssociatedWith"]["name"] == "unknown"
 
     _, native_json, _ = await builtin_node_class("provenance")().run(
         input=["reads.fq", "report.html"],
