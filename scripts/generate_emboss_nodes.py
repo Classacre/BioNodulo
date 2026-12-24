@@ -438,6 +438,8 @@ def generate(program_name: str, program: dict, existing: set[str],
     if unknown:
         raise SystemExit(f"emboss_corrections: {node_id}: {program_name} has no input {unknown}")
 
+    executable = correction.get("program") or program_name
+
     class_name = "Emboss" + "".join(part.capitalize() for part in program_name.split("_")) + "Node"
     doc = (correction.get("description")
            or (program.get("documentation") or "")).replace('"', "'")[:300]
@@ -507,8 +509,10 @@ def generate(program_name: str, program: dict, existing: set[str],
     # Only the outputs the ACD declares are written as a qualifier of the command;
     # a further output names a file the program writes on its own.
     flag_names = [name for name, _file in output_specs]
+    output_types: dict[str, str] = {}
     for extra in correction.get("more_outputs") or ():
         output_specs.append((extra["name"], extra["file"]))
+        output_types[extra["name"]] = extra.get("type", "FILE")
         if extra.get("required") is False:
             not_required.append(extra["file"])
     out_names = [name for name, _file in output_specs]
@@ -577,7 +581,7 @@ def generate(program_name: str, program: dict, existing: set[str],
     filenames = tuple(filename for _name, filename in output_specs)
     # RETURN_TYPES must have one entry per output. Emitting a single ("DIRECTORY",)
     # for a multi-output node fails the linter with a length mismatch.
-    return_types = repr(tuple("FILE" for _ in out_names))
+    return_types = repr(tuple(output_types.get(name, "FILE") for name in out_names))
     stdout_line = "    STDOUT_OUTPUT_INDEX = 0\n" if stdout_only else ""
     return_names = repr(tuple(out_names))
     output_filenames = repr(filenames)
@@ -637,6 +641,7 @@ def generate(program_name: str, program: dict, existing: set[str],
         "        return super().VALIDATE_INPUTS(inputs)", ""])
     member_lines = "" if not correction.get("members") else "\n".join(
         ["", *(f"    {line}" for line in correction["members"]), ""])
+    command_lines = "".join(f"        {line}\n" for line in correction.get("command") or ())
     path_import = "from pathlib import Path\n" if not_required else ""
     skipped_paths = tuple(name for name in no_effect_names if name in path_names)
     path_lines = [
@@ -691,10 +696,10 @@ class {class_name}(EmbossBase):
     RETURN_TYPES = {return_types}
     RETURN_NAMES = {return_names}
     OUTPUT_FILENAMES = {output_filenames}
-{stdout_line}    REQUIRED_EXECUTABLES = [{program_name!r}]
+{stdout_line}    REQUIRED_EXECUTABLES = [{executable!r}]
     REQUIRED_CONDA_PACKAGES = {package_list}{deprecation_lines}
     VERSION = EMBOSS_VERSION
-{cache_line}    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{program_name}.html"
+{cache_line}    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{executable}.html"
     PATH_INPUTS = {all_paths}
     REQUIRED_PATH_INPUTS = {required_paths}
 {value_lists_line}{chr(10).join(knowledge)}
@@ -713,7 +718,7 @@ class {class_name}(EmbossBase):
 {required_outputs_lines}{check_lines}{member_lines}
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        command = [{program_name!r}]
+        command = [{executable!r}]
 {path_loop}
         output_dir = cls.output_dir(inputs)
         graph_flag = {graph_name!r}
@@ -753,7 +758,7 @@ class {class_name}(EmbossBase):
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")
-        return command
+{command_lines}        return command
 '''
     info["status"] = "generated"
     return body, info
