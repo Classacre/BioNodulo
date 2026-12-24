@@ -5,7 +5,8 @@ import type { TFunction } from 'i18next';
 import type { RunOutput, RunOutputs } from '@bionodulo/contract';
 import type { RunRecord, ObjectInfo } from '../../types';
 import { openModal } from '../../features/modals/modalRegistry';
-import { openRunIdAtom, revealRunAtom } from '../../features/runs/runDetail';
+import { useOlderRuns } from '../../features/runs/olderRuns';
+import { loadRunDetail, openRunIdAtom, revealRunAtom } from '../../features/runs/runDetail';
 import Icon from '../ui/Icon';
 import { call } from '../../api/website';
 import { openVerifiedCloudDownload } from '../../utils/cloudOutputDownload';
@@ -18,6 +19,7 @@ import { cloudPreviewKind, withoutCloudDownloadUrl } from '../../utils/cloudPrev
 import type { NodeNaming } from '../../utils/runDisplay';
 import { isActiveRun, useRuns } from '../../state/runs';
 import { formatDateClock } from '../../utils/runTime';
+import OlderRuns from './runs/OlderRuns';
 import RunFilters, { matchesRunFilter, type RunFilter } from './runs/RunFilters';
 import RunRow, { type QueueMoveDirection, type RunRowActions } from './runs/RunRow';
 import '../../i18n/locales/en-surfaces/console';
@@ -49,6 +51,8 @@ interface RunsDrawerProps {
   objectInfo?: ObjectInfo;
   /** Runs have an output folder on this computer (not in the hosted editor). */
   outputFolders?: boolean;
+  /** The engine on this computer has a run store to read older runs from (not in the hosted editor). */
+  olderRuns?: boolean;
 }
 
 /** What the Runs panel does to runs and shows about them; the shell opens and closes it. */
@@ -80,6 +84,25 @@ function runTimestamp(run: RunRecord): number {
   if (!value) return 0;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * The finished runs with the older ones at their place by time. Those listed
+ * keep their order: an older run goes before the first of them that is older
+ * than it, and one without a time counts as having the time of the one before it.
+ */
+function withOlderRuns(listed: RunRecord[], older: RunRecord[]): RunRecord[] {
+  if (older.length === 0) return listed;
+  const waiting = [...older].sort((a, b) => runTimestamp(b) - runTimestamp(a));
+  const merged: RunRecord[] = [];
+  let next = 0;
+  let time = Number.POSITIVE_INFINITY;
+  for (const run of listed) {
+    time = runTimestamp(run) || time;
+    while (next < waiting.length && runTimestamp(waiting[next]) > time) merged.push(waiting[next++]);
+    merged.push(run);
+  }
+  return [...merged, ...waiting.slice(next)];
 }
 
 function bucketIdForRun(run: RunRecord, now: Date): HistoryBucketId {
@@ -170,10 +193,11 @@ function CloudOutputs({ run, t, locale }: { run: RunRecord & { cloud_outputs: Ru
 
 // A run update replaces only that run's record, so memoised cards of the
 // other runs skip rendering (a cloud card also holds three atom subscriptions).
-const RunCard = memo(function RunCard({ run, expanded, reveal, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale }: {
+const RunCard = memo(function RunCard({ run, expanded, reveal, older, onToggle, actions, queuePosition, names, objectInfo, outputFolder, t, locale }: {
   run: RunRecord;
   expanded: boolean;
   reveal: number;
+  older: boolean;
   onToggle: (runId: string) => void;
   actions: RunRowActions;
   queuePosition?: { index: number; count: number };
@@ -189,6 +213,7 @@ const RunCard = memo(function RunCard({ run, expanded, reveal, onToggle, actions
       run={run}
       expanded={expanded}
       reveal={reveal}
+      older={older}
       onToggle={onToggle}
       actions={actions}
       queuePosition={queuePosition}
@@ -239,6 +264,7 @@ function RunsDrawerBody({
   nodeNames,
   objectInfo,
   outputFolders = true,
+  olderRuns = false,
 }: Omit<RunsDrawerProps, 'open'>) {
   const { t, i18n } = useTranslation();
   // Every run is listed, whoever started it: any of them can be followed and cancelled from here.
@@ -250,7 +276,9 @@ function RunsDrawerBody({
 
   // In the order they start: what runs now, then what waits, next one first.
   const queue = useMemo(() => runs.filter(isActiveRun).reverse(), [runs]);
-  const historicalRuns = useMemo(() => runs.filter(run => !isActiveRun(run)), [runs]);
+  const older = useOlderRuns();
+  const olderIds = useMemo(() => new Set(older.map(run => run.run_id)), [older]);
+  const historicalRuns = useMemo(() => withOlderRuns(runs.filter(run => !isActiveRun(run)), older), [runs, older]);
   const allRuns = useMemo(() => [...queue, ...historicalRuns], [queue, historicalRuns]);
   const filteredRuns = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
@@ -278,10 +306,23 @@ function RunsDrawerBody({
     openModal('outputDiff', { leftRunId: run.run_id, rightRunId: other?.run_id });
   }, []);
 
+  // The new run takes the steps of the one it repeats, which an older run's summary leaves out.
+  const olderIdsRef = useRef(olderIds);
+  olderIdsRef.current = olderIds;
+  const retryRun = useCallback((run: RunRecord) => {
+    if (!olderIdsRef.current.has(run.run_id)) {
+      void onRetryRun?.(run);
+      return;
+    }
+    void loadRunDetail(run)
+      .then(detail => ({ ...run, execution_plan: detail.plan }), () => run)
+      .then(known => { void onRetryRun?.(known); });
+  }, [onRetryRun]);
+
   const actions = useMemo<RunRowActions>(() => ({
-    onCancelRun, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, onMoveRun,
+    onCancelRun, onRetryRun: onRetryRun && retryRun, onLoadRunWorkflow, onDeleteHistoryEntry, onMoveRun,
     onCompareRun: allowCompare ? onCompareRun : undefined,
-  }), [onCancelRun, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, onMoveRun, allowCompare, onCompareRun]);
+  }), [onCancelRun, onRetryRun, onLoadRunWorkflow, onDeleteHistoryEntry, onMoveRun, allowCompare, onCompareRun, retryRun]);
 
   const toggleRun = useCallback((runId: string) => {
     setExpandedRunId(previous => previous === runId ? null : runId);
@@ -310,6 +351,8 @@ function RunsDrawerBody({
     setCollapsedHistoryBuckets(previous => (previous.has(bucket) ? new Set([...previous].filter(id => id !== bucket)) : previous));
   }, [revealRequest, revealListed]);
 
+  const wantedRun = olderRuns && !revealListed && revealRequest && revealRequest.seq > handledRevealSeq ? revealRequest : null;
+
   const toggleHistoryBucket = (id: HistoryBucketId) => {
     setCollapsedHistoryBuckets(prev => {
       const next = new Set(prev);
@@ -325,6 +368,7 @@ function RunsDrawerBody({
       run={run}
       expanded={expandedRunId === run.run_id}
       reveal={revealRequest?.runId === run.run_id ? revealRequest.seq : 0}
+      older={olderIds.has(run.run_id)}
       onToggle={toggleRun}
       actions={actions}
       queuePosition={queuePosition}
@@ -429,6 +473,7 @@ function RunsDrawerBody({
             )}
           </>
         )}
+        {olderRuns && <OlderRuns filtered={statusFilter !== 'all' || query.trim() !== ''} wantedRun={wantedRun} t={t} />}
       </div>
     </aside>
   );

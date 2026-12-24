@@ -1690,11 +1690,22 @@ const es = {
     outputUnavailable: 'Esta salida verificada ya no está disponible para descargar.',
     outputChanged: 'Esta salida ha cambiado. Actualiza la ejecución antes de descargarla.',
     downloadFailed: 'No se pudo descargar esta salida.',
+    older: {
+      show: 'Mostrar ejecuciones anteriores',
+      loading: 'Cargando ejecuciones anteriores…',
+      added_one: 'Se añadió {{count}} ejecución anterior.',
+      added_other: 'Se añadieron {{count}} ejecuciones anteriores.',
+      all: 'Se muestran todas las ejecuciones guardadas.',
+      failed: 'No se pudieron leer las ejecuciones anteriores. Inténtalo de nuevo.',
+      filterNote: 'El filtro y la búsqueda solo abarcan las ejecuciones mostradas hasta ahora.',
+      gone: 'Esta ejecución ya no está guardada.',
+    },
   },
   runDetail: {
     copied: 'Copiado al portapapeles',
     copyFailed: 'No se pudo copiar al portapapeles',
     noNodes: 'Esta ejecución no tiene plan de nodos.',
+    loading: 'Cargando esta ejecución…',
     nodesLabel: 'Nodos en orden de ejecución',
     state: {
       pending: 'En espera',
