@@ -39,7 +39,16 @@ def test_input_node_schemas_are_preserved() -> None:
             }),
         },
         "optional": {
-            "sample_name": ("STRING", {"default": "sample"}),
+            "sample_name": (
+                "STRING",
+                {
+                    "default": "sample",
+                    "description": (
+                        "A label for this read set. It stays in the workflow: no tool reads it and no "
+                        "output file is named after it"
+                    ),
+                },
+            ),
         },
         "hidden": {},
     }
@@ -252,6 +261,39 @@ def test_ncbi_efetch_url_builder() -> None:
     assert "id=A.1%2CB.2" in multi or "id=A.1,B.2" in multi
     assert "tool=bionodulo" in url
     assert "email=user%40example.org" in url
+
+
+def test_input_fasta_names_an_ncbi_download_after_its_accession(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from bionodulo.nodes.builtin.input_family import adapter
+
+    node_dir = tmp_path / "node"
+    node_dir.mkdir()
+    asked: dict[str, str] = {}
+
+    def fake_download(url: str, context: object, *, decompress_gzip: bool = True, filename: str = "") -> Path:
+        asked["url"] = url
+        asked["filename"] = filename
+        staged = tmp_path / (filename or "efetch.fcgi")
+        staged.write_text(">a\nACGT\n", encoding="utf-8")
+        return staged
+
+    monkeypatch.setattr(adapter, "_download_to_cache", fake_download)
+    ctx = SimpleNamespace(workspace_dir=str(tmp_path), node_dir=str(node_dir))
+
+    asyncio.run(
+        InputFASTANode().run(
+            reference="NR_074517.1",
+            source="ncbi",
+            email="user@example.org",
+            context=ctx,
+        )
+    )
+
+    assert asked["filename"] == "NR_074517.1.fasta"
 
 
 def test_input_fasta_source_modes_resolve(tmp_path: Path) -> None:

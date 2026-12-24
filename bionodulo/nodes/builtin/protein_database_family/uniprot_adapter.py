@@ -28,10 +28,13 @@ _UNIPROT_CACHE = APICache.from_environment(default_ttl_seconds=UNIPROT_CACHE_TTL
 _UNIPROT_RATE_LIMITER = TokenBucketRateLimiter(rate_per_second=UNIPROT_RATE_LIMIT_PER_SECOND, burst=1)
 UNIPROT_SEARCH_FIELDS = "accession,id,gene_names,organism_name,protein_name,length"
 UNIPROT_SEARCH_DATABASES = ("uniprotkb", "uniref", "uniparc")
+# The formats each search endpoint accepts; it answers "Requested media
+# type/format not accepted" for any other, so RDF (an entry and stream format)
+# and XML for UniRef are left out.
 UNIPROT_SEARCH_FORMATS_BY_DATABASE = {
-    "uniprotkb": ("json", "tsv", "xml", "fasta", "rdf", "gff"),
-    "uniref": ("json", "tsv", "xml", "fasta", "rdf"),
-    "uniparc": ("json", "tsv", "xml", "fasta", "rdf"),
+    "uniprotkb": ("json", "tsv", "xml", "fasta", "gff"),
+    "uniref": ("json", "tsv", "fasta"),
+    "uniparc": ("json", "tsv", "xml", "fasta"),
 }
 UNIPROT_SEARCH_FORMATS = tuple(
     dict.fromkeys(output_format for formats in UNIPROT_SEARCH_FORMATS_BY_DATABASE.values() for output_format in formats)

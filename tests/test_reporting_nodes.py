@@ -175,6 +175,43 @@ async def test_qc_dashboard_writes_dashboard_from_metrics_and_registers_preview(
 
 
 @pytest.mark.asyncio
+async def test_qc_dashboard_reads_primary_counts_and_every_depth_bin(tmp_path: Path) -> None:
+    node_class = builtin_node_class("qc_dashboard")
+    flagstat = tmp_path / "sample.flagstat"
+    flagstat.write_text(
+        "1200 + 0 in total (QC-passed reads + QC-failed reads)\n"
+        "1000 + 0 primary\n"
+        "150 + 0 secondary\n"
+        "50 + 0 supplementary\n"
+        "1100 + 0 mapped (91.67% : N/A)\n"
+        "900 + 0 primary mapped (90.00% : N/A)\n"
+        "800 + 0 properly paired (80.00% : N/A)\n",
+        encoding="utf-8",
+    )
+    coverage = tmp_path / "coverage.csv"
+    coverage.write_text(
+        "depth,count\n" + "".join(f"{depth},{depth * 2}\n" for depth in range(1, 151)),
+        encoding="utf-8",
+    )
+
+    result = await node_class().run(
+        run_name="Sample_001",
+        alignment_stats=str(flagstat),
+        coverage_stats=str(coverage),
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    dashboard = Path(result["outputs"]["qc_dashboard"]).read_text(encoding="utf-8")
+    assert "Primary mapped %" in dashboard
+    assert "90.00%" in dashboard
+    assert "91.67%" not in dashboard
+    assert ">1000<" in dashboard
+    assert ">1200<" not in dashboard
+    assert 'data-depth="150"' in dashboard
+    assert 'data-count="300"' in dashboard
+
+
+@pytest.mark.asyncio
 async def test_qc_dashboard_derives_read_retention_from_custom_metrics(tmp_path: Path) -> None:
     node_class = builtin_node_class("qc_dashboard")
     context = SimpleNamespace(node_dir=tmp_path)

@@ -1713,6 +1713,193 @@ async def test_scatter_plot_writes_default_png(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_ma_plot_keeps_rows_without_an_adjusted_p_value(tmp_path: Path) -> None:
+    node_class = builtin_node_class("ma_plot")
+    table = tmp_path / "deseq2_results.tsv"
+    table.write_text(
+        "gene\tbaseMean\tlog2FoldChange\tpadj\nTP53\t120\t2.5\t0.0001\nLOW1\t3\t0.4\tNA\n",
+        encoding="utf-8",
+    )
+
+    result = await node_class().run(
+        results_table=str(table),
+        mean_column="baseMean",
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        format="svg",
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["ma_image"]).read_text(encoding="utf-8")
+    assert svg.count("data-gene=") == 2
+    assert 'data-significant="false"' in svg
+
+
+@pytest.mark.asyncio
+async def test_png_plots_carry_their_titles_and_labels(tmp_path: Path) -> None:
+    results = tmp_path / "deseq2_results.tsv"
+    results.write_text(
+        "gene\tbaseMean\tlog2FoldChange\tpadj\nTP53\t120\t2.5\t0.0001\nBRCA1\t55\t-2.0\t0.001\n",
+        encoding="utf-8",
+    )
+    points = tmp_path / "points.tsv"
+    points.write_text("x\ty\tgroup\n0\t0\tone\n1\t1\ttwo\n2\t4\tone\n", encoding="utf-8")
+    tree = tmp_path / "tree.nwk"
+    tree.write_text("((A:0.1,B:0.2)95:0.3,C:0.3);", encoding="utf-8")
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t100\t.\tA\tG\t50\tPASS\tDP=12\n",
+        encoding="utf-8",
+    )
+
+    async def render(node_id: str, output: str, folder: str, **inputs: object) -> bytes:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await builtin_node_class(node_id)().run(
+            context=SimpleNamespace(node_dir=node_dir), **inputs
+        )
+        return Path(result["outputs"][output]).read_bytes()
+
+    volcano_titled = await render(
+        "volcano_plot",
+        "volcano_image",
+        "volcano-titled",
+        results_table=str(results),
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="Volcano",
+    )
+    volcano_plain = await render(
+        "volcano_plot",
+        "volcano_image",
+        "volcano-plain",
+        results_table=str(results),
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="",
+        label_top_n=0,
+    )
+    ma_titled = await render(
+        "ma_plot",
+        "ma_image",
+        "ma-titled",
+        results_table=str(results),
+        mean_column="baseMean",
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="MA",
+    )
+    ma_plain = await render(
+        "ma_plot",
+        "ma_image",
+        "ma-plain",
+        results_table=str(results),
+        mean_column="baseMean",
+        logfc_column="log2FoldChange",
+        pvalue_column="padj",
+        gene_column="gene",
+        title="",
+        label_top_n=0,
+    )
+    scatter_titled = await render(
+        "scatter_plot",
+        "plot_image",
+        "scatter-titled",
+        table=str(points),
+        x_column="x",
+        y_column="y",
+        color_column="group",
+        title="Scatter",
+        alpha=0.3,
+    )
+    scatter_plain = await render(
+        "scatter_plot",
+        "plot_image",
+        "scatter-plain",
+        table=str(points),
+        x_column="x",
+        y_column="y",
+        color_column="group",
+        title="",
+        xlabel=" ",
+        ylabel=" ",
+        alpha=1.0,
+    )
+    tree_titled = await render(
+        "phylo_tree_viewer", "tree_image", "tree-titled", tree_file=str(tree), title="Tree"
+    )
+    tree_plain = await render(
+        "phylo_tree_viewer",
+        "tree_image",
+        "tree-plain",
+        tree_file=str(tree),
+        title="",
+        show_bootstrap=False,
+    )
+    vcf_titled = await render("vcf_stats_chart", "stats_image", "vcf-titled", vcf=str(vcf), title="Variants")
+    vcf_plain = await render("vcf_stats_chart", "stats_image", "vcf-plain", vcf=str(vcf), title="")
+
+    for titled, plain in (
+        (volcano_titled, volcano_plain),
+        (ma_titled, ma_plain),
+        (scatter_titled, scatter_plain),
+        (tree_titled, tree_plain),
+        (vcf_titled, vcf_plain),
+    ):
+        assert titled.startswith(b"\x89PNG\r\n\x1a\n")
+        assert titled != plain
+
+
+@pytest.mark.asyncio
+async def test_scatter_plot_palette_changes_its_colours(tmp_path: Path) -> None:
+    node_class = builtin_node_class("scatter_plot")
+    table = tmp_path / "points.tsv"
+    table.write_text("x\ty\tgroup\n0\t0\tone\n1\t1\ttwo\n", encoding="utf-8")
+
+    async def svg(folder: str, palette: str) -> str:
+        node_dir = tmp_path / folder
+        node_dir.mkdir()
+        result = await node_class().run(
+            table=str(table),
+            x_column="x",
+            y_column="y",
+            color_column="group",
+            palette=palette,
+            format="svg",
+            context=SimpleNamespace(node_dir=node_dir),
+        )
+        return Path(result["outputs"]["plot_image"]).read_text(encoding="utf-8")
+
+    assert "#1F77B4" in await svg("tab10", "tab10")
+    assert "#2563EB" in await svg("default", "default")
+
+
+@pytest.mark.asyncio
+async def test_phylo_tree_reads_supports_written_as_fractions(tmp_path: Path) -> None:
+    node_class = builtin_node_class("phylo_tree_viewer")
+    tree = tmp_path / "tree.nwk"
+    tree.write_text("((A:0.1,B:0.2)0.99:0.3,C:0.3);", encoding="utf-8")
+
+    result = await node_class().run(
+        tree_file=str(tree),
+        format="svg",
+        color_branches=True,
+        context=SimpleNamespace(node_dir=tmp_path),
+    )
+
+    svg = Path(result["outputs"]["tree_image"]).read_text(encoding="utf-8")
+    # 0.99 is strong support, not weak: the threshold counts percent.
+    assert 'data-bootstrap="99"' in svg
+    assert ">0.99<" in svg
+    assert "#DC2626" not in svg
+
+
+@pytest.mark.asyncio
 async def test_bar_chart_writes_default_png(tmp_path: Path) -> None:
     node_class = builtin_node_class("bar_chart")
     table = tmp_path / "counts.tsv"

@@ -279,5 +279,21 @@
     "refuses": "gff needs a reference",
     "why": "QUAST runs its feature analysis only where contigs are aligned to a reference, so features given without one leave the report without any feature statistics and without a warning.",
     "source": "https://raw.githubusercontent.com/ablab/quast/c3eb988/quast.py"
+  },
+  {
+    "finding": "N0972",
+    "node": "deeptools_bamcoverage",
+    "inputs": {
+      "bam": "{tmp}/sample.bam",
+      "bam_index": "{tmp}/sample.bam.bai",
+      "center_reads": true
+    },
+    "make": {
+      "sample.bam": "BAM\u0001 placeholder\n",
+      "sample.bam.bai": "BAI\u0001\n"
+    },
+    "refuses": "center_reads needs extend_reads",
+    "why": "Centring uses the fragment length; without --extendReads deepTools returns the aligned blocks of a read before it reaches the centring step, so the track is uncentred and nothing says so.",
+    "source": "https://raw.githubusercontent.com/deeptools/deepTools/ea0f68bb4a1587d713dacb3791861308751ef7d0/deeptools/countReadsPerBin.py"
   }
 ]

@@ -117,7 +117,14 @@ class ScanpyUmapNode(PythonScriptNode):
             if _source.is_dir():
                 # STARsolo writes a Matrix-Market triple, not an HDF5. Reading
                 # either shape lets one node serve Cell Ranger and STARsolo.
-                adata = sc.read_10x_mtx(_source, var_names="gene_symbols", cache=False)
+                # Scanpy looks for the gzipped names unless told otherwise, and
+                # STARsolo leaves its three files uncompressed.
+                adata = sc.read_10x_mtx(
+                    _source,
+                    var_names="gene_symbols",
+                    cache=False,
+                    compressed=(_source / "matrix.mtx.gz").is_file(),
+                )
             else:
                 adata = sc.read_10x_h5(_source, gex_only=True)
             adata.var_names_make_unique()

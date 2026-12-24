@@ -416,6 +416,7 @@ def _download_to_cache(
     context: Any,
     *,
     decompress_gzip: bool = True,
+    filename: str = "",
 ) -> Path:
     """Download *url* into the workspace cache, returning the local path.
 
@@ -436,7 +437,7 @@ def _download_to_cache(
     """
     cache_dir = _cache_root(context) / _url_cache_key(url)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    fname = _safe_filename(url)
+    fname = _safe_filename(filename or url)
     gunzip = decompress_gzip and fname.lower().endswith(".gz")
     if gunzip:
         fname = fname[:-3] or "download"
@@ -963,10 +964,15 @@ class CopyInputNode(CommandNode):
             validation = validate_email(email)
             if validation is not True:
                 raise ValueError(str(validation))
+            accessions = [part.strip() for part in str(source).split(",") if part.strip()]
+            # The last part of the efetch address is efetch.fcgi, so without a
+            # name the staged file would be called that and lose the extension
+            # the FASTA check and the next steps go by.
             return _download_to_cache(
                 _ncbi_efetch_url(source, email=email),
                 context,
                 decompress_gzip=cls.DECOMPRESS_GZIP,
+                filename=f"{accessions[0]}.fasta" if len(accessions) == 1 else "ncbi.fasta",
             )
         if mode == "url" and isinstance(source, str) and source.strip():
             if cls.EXPECTED_KIND == "directory" and _looks_like_archive(_safe_filename(source)):
@@ -1226,7 +1232,16 @@ class _InputFASTQContract(CopyInputNode):
                 }),
             },
             "optional": {
-                "sample_name": ("STRING", {"default": "sample"}),
+                "sample_name": (
+                    "STRING",
+                    {
+                        "default": "sample",
+                        "description": (
+                            "A label for this read set. It stays in the workflow: no tool reads it and no "
+                            "output file is named after it"
+                        ),
+                    },
+                ),
             },
             "hidden": {},
         }

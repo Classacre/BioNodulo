@@ -446,7 +446,7 @@ async def test_uniprot_search_accepts_planned_tsv_format(
     format_input = node_class.INPUT_TYPES()["optional"]["format"]
     assert format_input == (
         "STRING",
-        {"default": "json", "options": ["json", "tsv", "xml", "fasta", "rdf", "gff"], "advanced": True},
+        {"default": "json", "options": ["json", "tsv", "xml", "fasta", "gff"], "advanced": True},
     )
 
     result = await node_class().run(

@@ -74,7 +74,7 @@ def _sniff_delimiter(path: Path, handle: Any) -> str:
         return max(counts, key=counts.get) if any(counts.values()) else ","
 
 
-def read_table_rows(path: Path, *, max_body_rows: int) -> tuple[list[str], list[list[str]]]:
+def read_table_rows(path: Path, *, max_body_rows: int | None) -> tuple[list[str], list[list[str]]]:
     with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
         delimiter = _sniff_delimiter(path, handle)
         reader = csv.reader(handle, delimiter=delimiter)
