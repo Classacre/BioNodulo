@@ -166,7 +166,8 @@ async def cloud_upload_directory(request: Request, state: State) -> dict[str, An
 async def cloud_download(request: Request, state: State) -> dict[str, Any]:
     """Relay a cloud file down to the local workspace via a presigned GET.
 
-    Saves under workspace/cloud-downloads/, never over another file. Returns a
+    Saves under workspace/cloud-downloads/, in the ``folder`` below it when the
+    request names one, and never over another file. Returns a
     transfer id and the relative path chosen now; the transfer's own record
     (``save_path``) has the final one, which differs when a file of that name
     came there while the download ran.
@@ -185,8 +186,10 @@ async def cloud_download(request: Request, state: State) -> dict[str, Any]:
     # the file's place is a name that is taken: it is neither followed nor replaced.
     if downloads_root.parent != settings.project_root.resolve():
         raise HTTPException(status_code=400, detail="Invalid save path")
+    raw_folder = str(body.get("folder") or "").strip()
+    directory = service.download_folder(downloads_root, raw_folder) if raw_folder else downloads_root
 
-    transfer = state.cloud_transfers.start_download(name, url, downloads_root / name)
+    transfer = state.cloud_transfers.start_download(name, url, directory / name, downloads_root=downloads_root)
     return {"transfer_id": transfer["transfer_id"], "save_path": transfer["save_path"]}
 
 

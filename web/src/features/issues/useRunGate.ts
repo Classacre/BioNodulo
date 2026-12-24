@@ -32,7 +32,7 @@ export interface GatedRun {
 export const gatedBlockers = (issues: Issue[]) => issues.filter(issue => GATED_KINDS.has(issue.kind) && issue.severity === 'blocker');
 
 /** The node ids the run executes: the targets and every node upstream of them. */
-function upstreamOf(workflow: Workflow, targets: readonly string[]): Set<string> {
+export function upstreamOf(workflow: Workflow, targets: readonly string[]): Set<string> {
   const scope = new Set(targets);
   const queue = [...targets];
   while (queue.length > 0) {

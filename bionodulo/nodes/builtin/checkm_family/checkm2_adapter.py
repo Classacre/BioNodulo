@@ -82,12 +82,11 @@ class _CheckM2Contract(CheckM2ContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output"
-        protein_out = out / "protein_files"
-        diamond_out = out / "diamond_output"
-        protein_out.mkdir(parents=True, exist_ok=True)
-        diamond_out.mkdir(parents=True, exist_ok=True)
-        return [out / "quality_report.tsv", protein_out, diamond_out]
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # CheckM2 makes both folders in every run, and stops when its output folder is not empty.
+        out = node_dir / "output"
+        return [out / "quality_report.tsv", out / "protein_files", out / "diamond_output"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

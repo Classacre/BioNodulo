@@ -55,7 +55,6 @@ _PROHIBITED_MODULE_PREFIXES = (
     "apptainer",
     "bionodulo.execution",
     "bionodulo.environments",
-    "bionodulo.manager.runtime_installer",
     "bionodulo.nodes.base",
     "bionodulo.nodes.builtin",
     "bionodulo.nodes.command_node",

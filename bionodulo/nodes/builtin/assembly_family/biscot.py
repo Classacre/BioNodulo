@@ -28,6 +28,12 @@ class BiSCoTNode(CommandNode):
     ]
     RETURN_TYPES = ("TXT", "FASTA", "AGP")
     RETURN_NAMES = ("log", "fasta", "agp")
+    OUTPUT_NAME_BY_BASENAME = {
+        "biscot.log": "log",
+        "scaffolds.fasta": "fasta",
+        "scaffolds.agp": "agp",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["biscot"]
     DOCUMENTATION_URL = "https://github.com/institut-de-genomique/biscot"
     CITATION_DOIS = ["10.7717/peerj.10150"]

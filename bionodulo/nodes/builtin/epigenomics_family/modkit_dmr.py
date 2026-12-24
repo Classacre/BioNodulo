@@ -91,12 +91,10 @@ class ModkitDMRNode(SparseOutputEpigenomicsNode):
         return ordered
 
     @classmethod
-    def MAP_PLANNED_OUTPUTS(cls, inputs: dict[str, Any], planned_paths: list[Path]) -> dict[str, Path]:
-        names = ["dmr"]
-        if inputs.get("segment"):
-            names.append("segments")
-        names.append("log")
-        return dict(zip(names, planned_paths, strict=True))
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        """Name each file by its ending; what stands before it is the prefix the person chose."""
+        endings = {".dmr.bed": "dmr", ".segments.bed": "segments", ".dmr.log": "log"}
+        return {name: path for path in planned_paths for ending, name in endings.items() if path.name.endswith(ending)}
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

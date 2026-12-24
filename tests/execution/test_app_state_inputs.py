@@ -35,6 +35,8 @@ from typing import Any
 import pytest
 
 from bionodulo.core.paths import app_file_check, app_file_holder_check, is_sensitive_workspace_path
+from bionodulo.execution import executor as executor_module
+from bionodulo.execution.cache import CacheStore
 from bionodulo.execution.engine import inputs as engine_inputs
 from bionodulo.execution.engine import node_runner
 from bionodulo.execution.engine.inputs import file_parameter_names, with_defaults
@@ -140,15 +142,36 @@ class Registry:
         return self.CLASSES.get(node_type)
 
 
+# A new SQLite file and a new result cache each take longer to write to disk
+# than the step under test takes to run, so the module makes one of each.
+@pytest.fixture(scope="module")
+def store_bytes(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    path = tmp_path_factory.mktemp("store") / "store.db"
+    connection = sqlite3.connect(path)
+    connection.execute("create table t(x)")
+    connection.commit()
+    connection.close()
+    return path.read_bytes()
+
+
+@pytest.fixture(scope="module")
+def result_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[CacheStore]:
+    cache = CacheStore(tmp_path_factory.mktemp("cache"))
+    yield cache
+    cache.close()
+
+
 @pytest.fixture()
-def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store_bytes: bytes, result_cache: CacheStore
+) -> Path:
+    # Empty for every case: a step replayed from the cache would not be checked.
+    result_cache.clear()
+    monkeypatch.setattr(executor_module, "CacheStore", lambda _cache_dir: result_cache)
     root = tmp_path / "ws"
     (root / "data").mkdir(parents=True)
     for name in ("audit.db", "collab.db", "crdt_ystore.db"):
-        connection = sqlite3.connect(root / name)
-        connection.execute("create table t(x)")
-        connection.commit()
-        connection.close()
+        (root / name).write_bytes(store_bytes)
     (root / "permissions.json").write_text('{"permissions": {}}', encoding="utf-8")
     (root / "bionodulo.settings.json").write_text("{}", encoding="utf-8")
     (root / "data" / "collab.db").write_bytes(b"mine")
@@ -163,9 +186,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _executor(workspace: Path, settings: Any = None) -> WorkflowExecutor:
-    return WorkflowExecutor(
-        workspace_dir=workspace, cache_dir=workspace.parent / "cache", registry=Registry(), settings=settings,
-    )
+    return WorkflowExecutor(workspace_dir=workspace, registry=Registry(), settings=settings)
 
 
 async def _run_one(executor: WorkflowExecutor, node_type: str, params: dict[str, Any]) -> dict[str, Any]:

@@ -442,7 +442,9 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
     if (wf) queue.retry(wf);
   }, [workflows, queue]);
 
+  /** Only the hosted editor has cloud tabs: a workflow of the desktop app is copied to the cloud, never moved there. */
   const addCloudWorkflow = useCallback((wf: Workflow) => {
+    if (!editorMode) throw new Error('This editor keeps its workflows on this computer');
     if (!wf.id) throw new Error('A cloud workflow must have a server ID');
     const { workflow: added, dropped } = openedFromOutside(wf);
     queue.trackServerRow(added, cloudWorkflowRevision(wf), dropped > 0);
@@ -452,18 +454,19 @@ export function useCloudWorkflows({ editorMode, tabs, isLocalHistory, onOwnerCha
       return [...prev, added];
     });
     noteDroppedLinks(added.id, added.name, dropped);
-  }, [queue, setWorkflows, setActiveIndex]);
+  }, [editorMode, queue, setWorkflows, setActiveIndex]);
 
   // Open a DB-backed cloud workflow as a tab. If it's already open, just focus
-  // it; otherwise fetch it and append a tab. No-op outside editor mode.
+  // it; otherwise fetch it and append a tab, which only the hosted editor does.
   const openCloudWorkflow = useCallback(async (id: string): Promise<boolean> => {
-    if (!editorMode || !id || !queue.alive()) return false;
+    if (!id || !queue.alive()) return false;
     const already = current.current.findIndex(w => w.id === id);
     if (already >= 0) {
       workflowDocuments.announceLeave();
       setActiveIndex(already);
       return true;
     }
+    if (!editorMode) return false;
     try {
       const row = await getCloudWorkflow(id);
       if (!queue.alive()) return false;
