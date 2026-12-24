@@ -27,6 +27,11 @@ class EmbossEprimer32Node(EmbossBase):
     OUTPUT_FILENAMES = ('outfile.out',)
     REQUIRED_EXECUTABLES = ['eprimer32']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
+    DEPRECATED = True
+    DEPRECATION_MESSAGE = (
+        "eprimer32 starts the program primer32_core, which is primer3 2.2.3 under another name. No conda "
+        "channel has that version, and the emboss package does not bring it. Use EMBOSS eprimer3 instead."
+    )
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/eprimer32.html"
     PATH_INPUTS = ('sequence', 'mishyblibraryfile', 'mispriminglibraryfile')

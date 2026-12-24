@@ -26,7 +26,7 @@ class EmbossEmmaNode(EmbossBase):
     RETURN_NAMES = ('outseq', 'dendoutfile')
     OUTPUT_FILENAMES = ('outseq.out', 'dendoutfile.out')
     REQUIRED_EXECUTABLES = ['emma']
-    REQUIRED_CONDA_PACKAGES = ["emboss"]
+    REQUIRED_CONDA_PACKAGES = ["emboss", "clustalw"]
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/emma.html"
     PATH_INPUTS = ('sequence', 'dendfile', 'pairwisedatafile', 'mamatrixfile')
