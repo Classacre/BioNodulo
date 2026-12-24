@@ -30,9 +30,11 @@ class MetaBAT2Node(CommandNode):
     CITATION_URLS = [f"{DOI_URL}10.7717/peerj.7359"]
     CITATION_TEXT = "MetaBAT 2: an adaptive binning algorithm for robust and efficient genome reconstruction from metagenome assemblies."
     VERSION = "2.18.23"
+    CACHE_VERSION = "2.18.23-bins"
     SHELL = True
 
     EXTRA_OUTPUTS = ["lowDepth", "tooShort", "unbinned", "log"]
+    UNBINNED_OUTPUTS = {"lowDepth", "tooShort", "unbinned"}
 
     @classmethod
     def _extra_outputs(cls, inputs: dict[str, Any]) -> list[str]:
@@ -41,6 +43,13 @@ class MetaBAT2Node(CommandNode):
     @classmethod
     def _base_coverage_depth(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("base_coverage_depth", "no") or "no")
+
+    @staticmethod
+    def _copy_bins(pattern: str, folder: str) -> str:
+        """Make the bin folder after the tool ran and copy the numbered bins into it; MetaBAT2 may have made none."""
+        target = shlex.quote(f"{folder}/")
+        make = _shell_join(["mkdir", "-p", folder])
+        return f'{make} && for bin in bins/{pattern}; do [ ! -e "$bin" ] || cp "$bin" {target} || exit 1; done'
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -56,7 +65,7 @@ class MetaBAT2Node(CommandNode):
             if inputs.get("abdFile"):
                 cmd.extend(["--abdFile", str(inputs.get("abdFile"))])
             elif inputs.get("cvExt"):
-                cmd.extend(["--cvExt", str(inputs.get("cvExt"))])
+                cmd.extend(["--abdFile", str(inputs.get("cvExt")), "--cvExt"])
         cmd.extend(
             [
                 "--minContig",
@@ -96,8 +105,8 @@ class MetaBAT2Node(CommandNode):
         if inputs.get("saveCls"):
             if inputs.get("fullHeader"):
                 cmd.append("--fullHeader")
-            cmd.append("--noBinOut")
-        if "unbinned" in cls._extra_outputs(inputs):
+            cmd.extend(["--saveCls", "--noBinOut"])
+        if cls.UNBINNED_OUTPUTS.intersection(cls._extra_outputs(inputs)):
             cmd.append("--unbinned")
         command = _shell_join(cmd).replace("'${GALAXY_SLOTS:-", "${GALAXY_SLOTS:-").replace("}'", "}") + " > process_log.txt"
         commands = [_shell_join(["mkdir", "-p", "bins", out]), command]
@@ -107,9 +116,9 @@ class MetaBAT2Node(CommandNode):
         if inputs.get("saveCls") and not inputs.get("onlyLabel"):
             commands.append(_shell_join(["cp", "bins/bin.MemberMatrix.txt", f"{out}/bin.MemberMatrix.txt"]))
         elif inputs.get("onlyLabel"):
-            commands.append(_shell_join(["cp", "-r", "bins", f"{out}/bin_onlyLabel"]))
+            commands.append(cls._copy_bins("bin.[0-9]*", f"{out}/bin_onlyLabel"))
         else:
-            commands.append(_shell_join(["cp", "-r", "bins", f"{out}/bins"]))
+            commands.append(cls._copy_bins("bin.[0-9]*.fa", f"{out}/bins"))
         for name, filename in [
             ("lowDepth", "bin.lowDepth.fa"),
             ("tooShort", "bin.tooShort.fa"),
@@ -122,15 +131,14 @@ class MetaBAT2Node(CommandNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
+        # Not the folders in it: cp -r would put the bins into a folder below them.
         out.mkdir(parents=True, exist_ok=True)
         outputs: list[Path]
         if inputs.get("saveCls") and not inputs.get("onlyLabel"):
             outputs = [out / "bin.MemberMatrix.txt"]
         elif inputs.get("onlyLabel"):
-            (out / "bin_onlyLabel").mkdir(parents=True, exist_ok=True)
             outputs = [out / "bin_onlyLabel"]
         else:
-            (out / "bins").mkdir(parents=True, exist_ok=True)
             outputs = [out / "bins"]
             extra_outputs = cls._extra_outputs(inputs)
             for name, filename in [
@@ -156,10 +164,10 @@ class MetaBAT2Node(CommandNode):
                 "cvExt": ("TSV", {"default": "", "description": "Base coverage depth file without variance"}),
                 "minContig": ("INT", {"default": 2500, "min": 1500}),
                 "minSmallContig": ("INT", {"default": 1000, "min": 500}),
-                "maxP": ("INT", {"default": 95, "min": 1, "max": 100}),
-                "minS": ("INT", {"default": 60, "min": 1, "max": 99}),
+                "maxP": ("INT", {"default": 95, "min": 1, "max": 99}),
+                "minS": ("INT", {"default": 60, "min": 2, "max": 99}),
                 "maxEdges": ("INT", {"default": 200, "min": 1}),
-                "pTNF": ("INT", {"default": 0, "min": 0}),
+                "pTNF": ("INT", {"default": 0, "min": 0, "max": 99}),
                 "noAdd": ("BOOLEAN", {"default": False}),
                 "minRecruitingSize": ("INT", {"default": 10, "min": 0}),
                 "minCV": ("FLOAT", {"default": 1.0, "min": 0}),
@@ -169,7 +177,7 @@ class MetaBAT2Node(CommandNode):
                 "onlyLabel": ("BOOLEAN", {"default": False, "description": "Output only sequence labels"}),
                 "saveCls": ("BOOLEAN", {"default": False, "description": "Save cluster memberships as matrix"}),
                 "fullHeader": ("BOOLEAN", {"default": False, "description": "Preserve full FASTA headers when saving cluster matrix"}),
-                "extra_outputs": ("STRING_LIST", {"default": [], "options": cls.EXTRA_OUTPUTS, "description": "Additional MetaBAT2 outputs"}),
+                "extra_outputs": ("STRING_LIST", {"default": [], "options": cls.EXTRA_OUTPUTS, "description": "Additional MetaBAT2 outputs. lowDepth needs a depth file; with onlyLabel or saveCls only log is returned"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128, "display": "slider"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -189,13 +197,20 @@ class MetaBAT2Node(CommandNode):
         for output in cls._extra_outputs(inputs):
             if output not in cls.EXTRA_OUTPUTS:
                 return "extra_outputs values must be one or more of: lowDepth, tooShort, unbinned, log"
+        if (
+            base == "no"
+            and "lowDepth" in cls._extra_outputs(inputs)
+            and not inputs.get("saveCls")
+            and not inputs.get("onlyLabel")
+        ):
+            return "extra_outputs lowDepth needs a depth file: set base_coverage_depth to yes, or leave lowDepth out"
         integer_bounds = {
             "minContig": (1500, None),
             "minSmallContig": (500, None),
-            "maxP": (1, 100),
-            "minS": (1, 99),
+            "maxP": (1, 99),
+            "minS": (2, 99),
             "maxEdges": (1, None),
-            "pTNF": (0, None),
+            "pTNF": (0, 99),
             "minRecruitingSize": (0, None),
             "seed": (0, None),
             "minClsSize": (0, None),
@@ -241,14 +256,15 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
         "contig coverage depth",
         "BAM contig depths",
     ]
-    RETURN_TYPES = ("TSV", "FASTA", "TSV", "TSV", "TSV")
-    RETURN_NAMES = ("outputDepth", "outputPairedContigs", "outputGC", "outputReadStats", "outputKmers")
+    RETURN_TYPES = ("TSV", "FASTA", "TSV", "TSV", "TSV", "DIRECTORY")
+    RETURN_NAMES = ("outputDepth", "outputPairedContigs", "outputGC", "outputReadStats", "outputKmers", "depthFiles")
     REQUIRED_EXECUTABLES = ["jgi_summarize_bam_contig_depths"]
     DOCUMENTATION_URL = "https://bitbucket.org/berkeleylab/metabat/src/master/"
     CITATION_DOIS = ["10.7717/peerj.7359"]
     CITATION_URLS = [f"{DOI_URL}10.7717/peerj.7359"]
     CITATION_TEXT = "MetaBAT 2: an adaptive binning algorithm for robust and efficient genome reconstruction from metagenome assemblies."
     VERSION = "2.18.23"
+    CACHE_VERSION = "2.18.23-depth"
 
     MODE_TYPES = ["individual", "co"]
 
@@ -269,11 +285,20 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
-        cmd = [
-            "mkdir",
-            "-p",
-            out,
-            "&&",
+        bams = cls._bam_inputs(inputs)
+        cmd = ["mkdir", "-p", out, "&&"]
+        collect: list[str] = []
+        if inputs.get("showDepth"):
+            # The tool writes <bam>.depth beside each BAM, so it reads them through links in this step's folder.
+            links = [f"{out}/bam/{number}/{Path(bam).name}" for number, bam in enumerate(bams, start=1)]
+            cmd.extend(["mkdir", "-p", *(f"{out}/bam/{number}" for number in range(1, len(bams) + 1)), "&&"])
+            # The folder of the depth files is made after the tool ran: planning makes the node's own and none below.
+            collect.extend(["&&", "mkdir", "-p", f"{out}/per_base_depth"])
+            for number, (bam, link) in enumerate(zip(bams, links, strict=True), start=1):
+                cmd.extend(["ln", "-s", bam, link, "&&"])
+                collect.extend(["&&", "mv", f"{link}.depth", f"{out}/per_base_depth/{number}_{Path(bam).name}.depth"])
+            bams = links
+        cmd += [
             "jgi_summarize_bam_contig_depths",
             "--outputDepth",
             f"{out}/outputDepth.tsv",
@@ -281,7 +306,7 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
             str(inputs.get("percentIdentity", 97)),
         ]
         if inputs.get("output_paired_contigs"):
-            cmd.extend(["--pairedContigs", f"{out}/outputPairedContigs.fa"])
+            cmd.extend(["--pairedContigs", f"{out}/outputPairedContigs.tsv"])
         if inputs.get("noIntraDepthVariance"):
             cmd.append("--noIntraDepthVariance")
         if inputs.get("showDepth"):
@@ -301,7 +326,8 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
         cmd.extend(["--shredDepth", str(inputs.get("shredDepth", 5))])
         cmd.extend(["--minContigLength", str(inputs.get("minContigLength", 1))])
         cmd.extend(["--minContigDepth", str(inputs.get("minContigDepth", 0.0))])
-        cmd.extend(cls._bam_inputs(inputs))
+        cmd.extend(bams)
+        cmd.extend(collect)
         return _shell_join(cmd)
 
     @classmethod
@@ -310,10 +336,23 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
         out.mkdir(parents=True, exist_ok=True)
         outputs = [out / "outputDepth.tsv"]
         if inputs.get("output_paired_contigs"):
-            outputs.append(out / "outputPairedContigs.fa")
+            outputs.append(out / "outputPairedContigs.tsv")
         if cls._use_reference(inputs) == "yes":
             outputs.extend([out / "outputGC.tsv", out / "outputReadStats.tsv", out / "outputKmers.tsv"])
+        if inputs.get("showDepth"):
+            outputs.append(out / "per_base_depth")
         return outputs
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        return {"depthFiles" if path.name == "per_base_depth" else path.stem: path for path in planned_paths}
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        if not isinstance(result, tuple):
+            return result
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        return {"outputs": {name: str(path) for name, path in mapped.items()}}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -325,13 +364,13 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
                 "bam_indiv_input": ("BAM", {"default": "", "description": "BAM for individual mode"}),
                 "bam_co_inputs": ("BAM", {"default": [], "multiple": True, "description": "BAM files for co-processing mode"}),
                 "use_reference": ("STRING", {"default": "no", "options": ["no", "yes"], "description": "Use the reference genome for additional outputs"}),
-                "reference_source": ("STRING", {"default": "cached", "options": ["cached", "history"], "advanced": True}),
+                "reference_source": ("STRING", {"default": "cached", "options": ["cached", "history"], "advanced": True, "description": "Has no effect: the reference is always the file in referenceFasta"}),
                 "referenceFasta": ("FASTA", {"default": "", "description": "Reference FASTA used for read mapping"}),
                 "gcWindow": ("INT", {"default": 100, "min": 1, "description": "Sliding window size for GC calculations"}),
                 "percentIdentity": ("INT", {"default": 97, "min": 0, "max": 100, "description": "Minimum end-to-end percent identity"}),
-                "output_paired_contigs": ("BOOLEAN", {"default": False, "description": "Output sparse matrix of contigs spanned by paired reads"}),
+                "output_paired_contigs": ("BOOLEAN", {"default": False, "description": "Output a table of the contigs spanned by paired reads; needs paired reads with both mates mapped"}),
                 "noIntraDepthVariance": ("BOOLEAN", {"default": False, "description": "Remove variance from mean depth"}),
-                "showDepth": ("BOOLEAN", {"default": False, "description": "Output per-base depth files"}),
+                "showDepth": ("BOOLEAN", {"default": False, "description": "Output one per-base depth file per BAM; needs the depth variance or a reference"}),
                 "minMapQual": ("INT", {"default": 0, "min": 0, "description": "Minimum mapping quality"}),
                 "weightMapQual": ("FLOAT", {"default": 0.0, "min": 0, "description": "Weight per-base depth by mapping quality"}),
                 "includeEdgeBases": ("BOOLEAN", {"default": False, "description": "Include edge bases when calculating depth"}),
@@ -358,6 +397,8 @@ class MetaBAT2JgiSummarizeBamContigDepthsNode(CommandNode):
             return "use_reference must be one of: no, yes"
         if use_reference == "yes" and not str(inputs.get("referenceFasta", "")).strip():
             return "referenceFasta is required when use_reference is yes"
+        if inputs.get("showDepth") and inputs.get("noIntraDepthVariance") and use_reference == "no":
+            return "showDepth writes nothing together with noIntraDepthVariance unless a reference is used: turn one of the two off"
         for name, minimum, maximum in [
             ("percentIdentity", 0, 100),
             ("gcWindow", 1, None),

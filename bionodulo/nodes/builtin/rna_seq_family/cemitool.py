@@ -53,6 +53,19 @@ class CEMiToolNode(CommandNode):
         "interactions_output",
         "output_html",
     )
+    OUTPUT_NAME_BY_BASENAME = {
+        "Plots": "plots",
+        "module.tsv": "module",
+        "modules_genes.gmt": "modules_genes",
+        "parameters.tsv": "parameters",
+        "selected_genes.txt": "selected_genes",
+        "summary_eigengene.tsv": "summary_eigengene",
+        "summary_mean.tsv": "summary_mean",
+        "summary_median.tsv": "summary_median",
+        "interactions.tsv": "interactions_output",
+        "report.html": "output_html",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["Rscript"]
     DOCUMENTATION_URL = "https://bioconductor.org/packages/CEMiTool"
     CITATION_DOIS = CEMITOOL_CITATION_DOIS
@@ -67,7 +80,7 @@ class CEMiToolNode(CommandNode):
     NETWORK_TYPES = ["signed", "unsigned"]
     TOM_TYPES = ["signed", "unsigned"]
     SUMMARY_METHODS = ["mean", "median"]
-    SAMPLE_COLUMN_PATTERN = re.compile(r"[0-9a-zA-Z:-_]+")
+    SAMPLE_COLUMN_PATTERN = re.compile(r"[0-9a-zA-Z:_-]+")
     TABLE_OUTPUTS = [
         ("module", "module.tsv"),
         ("modules_genes", "modules_genes.gmt"),
@@ -153,28 +166,29 @@ class CEMiToolNode(CommandNode):
                 str(inputs.get("sample_column_name", "SampleName") or "SampleName"),
             ]
         )
-        return f"{_shell_join(['mkdir', '-p', out])} && cd {shlex.quote(out)} && {_shell_join(cmd)}"
+        commands = [_shell_join(["mkdir", "-p", out]), f"cd {shlex.quote(out)}", _shell_join(cmd)]
+        if "plots" in cls._selected_outputs(inputs):
+            # The folder is the output, also when CEMiTool drew nothing.
+            commands.append("mkdir -p Plots")
+        return " && ".join(commands)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
+        # Only the node's own folder: CEMiTool makes the others, and generate_report stops when its folder exists.
         out.mkdir(parents=True, exist_ok=True)
         selected = set(cls._selected_outputs(inputs))
         outputs: list[Path] = []
         if "plots" in selected:
-            plots = out / "Plots"
-            plots.mkdir(parents=True, exist_ok=True)
-            outputs.append(plots)
+            outputs.append(out / "Plots")
         if "tables" in selected:
             tables = out / "Tables"
-            tables.mkdir(parents=True, exist_ok=True)
             outputs.extend(tables / filename for _, filename in cls.TABLE_OUTPUTS)
             if str(inputs.get("interactions", "")).strip():
                 outputs.append(tables / "interactions.tsv")
         if "report" in selected:
-            report_dir = out / "Reports" / "Report"
-            report_dir.mkdir(parents=True, exist_ok=True)
-            outputs.append(report_dir / "report.html")
+            # The script makes this folder itself and stops when it already exists.
+            outputs.append(out / "Reports" / "Report" / "report.html")
         return outputs
 
     @classmethod
@@ -233,6 +247,11 @@ class CEMiToolNode(CommandNode):
             result = cls._validate_int_min(inputs, name, minimum, default)
             if result is not True:
                 return result
+        if str(inputs.get("annotation") or "").strip() and inputs.get("beta") not in (None, ""):
+            return (
+                "beta cannot be used with annotation: with a sample annotation the CEMiTool script chooses "
+                "beta itself, so clear beta or remove the annotation"
+            )
         choice_checks = [
             ("cor_method", cls.COR_METHODS, "pearson"),
             ("cor_function", cls.COR_FUNCTIONS, "cor"),
@@ -247,7 +266,7 @@ class CEMiToolNode(CommandNode):
                 return result
         sample_column_name = str(inputs.get("sample_column_name", "SampleName") or "SampleName")
         if cls.SAMPLE_COLUMN_PATTERN.fullmatch(sample_column_name) is None:
-            return "sample_column_name must match [0-9a-zA-Z:-_]+"
+            return "sample_column_name must match [0-9a-zA-Z:_-]+"
         return True
 
     @classmethod
@@ -267,20 +286,46 @@ class CEMiToolNode(CommandNode):
                 ),
                 "cemitool_script": ("FILE", {"default": "CEMiTool.R", "advanced": True}),
                 "filter": ("BOOLEAN", {"default": True}),
-                "filter_pval": ("FLOAT", {"default": 0.1, "min": 0, "max": 1}),
+                "filter_pval": (
+                    "FLOAT",
+                    {
+                        "default": 0.1,
+                        "min": 0,
+                        "max": 1,
+                        "description": "Has no effect: genes are picked by n_genes, which the script always sets",
+                    },
+                ),
                 "apply_vst": ("BOOLEAN", {"default": False}),
                 "n_genes": ("INT", {"default": 1000, "min": 0}),
-                "eps": ("FLOAT", {"default": 0.1, "min": 0, "max": 1}),
+                "eps": (
+                    "FLOAT",
+                    {"default": 0.1, "min": 0, "max": 1, "description": "Has no effect: CEMiTool 1.34.0 always uses 0.1"},
+                ),
                 "cor_method": ("STRING", {"default": "pearson", "options": cls.COR_METHODS}),
                 "cor_function": ("STRING", {"default": "cor", "options": cls.COR_FUNCTIONS}),
                 "network_type": ("STRING", {"default": "unsigned", "options": cls.NETWORK_TYPES}),
-                "tom_type": ("STRING", {"default": "unsigned", "options": cls.TOM_TYPES}),
+                "tom_type": (
+                    "STRING",
+                    {
+                        "default": "unsigned",
+                        "options": cls.TOM_TYPES,
+                        "description": "Kind of topological overlap; CEMiTool itself uses signed unless told otherwise",
+                    },
+                ),
                 "merge_similar": ("BOOLEAN", {"default": False}),
                 "rank_method": ("STRING", {"default": "mean", "options": cls.SUMMARY_METHODS}),
                 "min_ngen": ("INT", {"default": 30, "min": 0}),
                 "diss_thresh": ("FLOAT", {"default": 0.8, "min": 0, "max": 1}),
                 "center_func": ("STRING", {"default": "mean", "options": cls.SUMMARY_METHODS}),
-                "ora_pval": ("FLOAT", {"default": 0.05, "min": 0, "max": 1}),
+                "ora_pval": (
+                    "FLOAT",
+                    {
+                        "default": 0.05,
+                        "min": 0,
+                        "max": 1,
+                        "description": "Has no effect on the results: the script draws the enrichment plots at 0.05",
+                    },
+                ),
                 "gsea_scale": ("BOOLEAN", {"default": True}),
                 "gsea_min_size": ("INT", {"default": 15, "min": 0}),
                 "gsea_max_size": ("INT", {"default": 1000, "min": 0}),

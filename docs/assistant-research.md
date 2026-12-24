@@ -47,4 +47,4 @@ counts and the most influential citing works.
 
 Implementation: `bionodulo/ai/research_tools.py`, registered in
 `bionodulo/ai/tools.py`; tests in `tests/ai/test_research_tools.py` and
-`tests/test_ai_literature.py`.
+`tests/ai/test_ai_literature.py`.

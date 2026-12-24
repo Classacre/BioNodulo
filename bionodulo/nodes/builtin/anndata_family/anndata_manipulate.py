@@ -43,12 +43,17 @@ class AnnDataManipulateNode(CommandNode):
     ]
     RETURN_TYPES = ("H5AD", "DIRECTORY")
     RETURN_NAMES = ("anndata", "output_h5ad_split")
+    OUTPUT_NAME_BY_BASENAME = {
+        "anndata.h5ad": "anndata",
+        "output_split": "output_h5ad_split",
+    }
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://anndata.readthedocs.io/en/latest/generated/anndata.AnnData.html"
     CITATION_DOIS = [ANNDATA_SCANPY_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{ANNDATA_SCANPY_CITATION_DOI}"]
     CITATION_TEXT = ANNDATA_SCANPY_CITATION_TEXT
     VERSION = "0.11.4+galaxy3"
+    CACHE_VERSION = "0.11.4-copyx"
     SHELL = True
 
     FUNCTIONS = [
@@ -79,6 +84,12 @@ class AnnDataManipulateNode(CommandNode):
     @classmethod
     def _function(cls, inputs: dict[str, Any]) -> str:
         return str(inputs.get("function", "concatenate") or "concatenate")
+
+    @classmethod
+    def _concat_join(cls, inputs: dict[str, Any]) -> str:
+        # The input is shared with the make_unique functions, whose separators mean no choice was made here.
+        join = str(inputs.get("join", "") or "inner")
+        return "inner" if join in cls.JOIN_OPTIONS else join
 
     @staticmethod
     def _bool_value(value: Any, default: bool = False) -> bool:
@@ -142,7 +153,7 @@ class AnnDataManipulateNode(CommandNode):
             uns_merge = str(inputs.get("uns_merge", "None") or "None")
             params.update(
                 other_adatas=_as_list(inputs.get("other_adatas")),
-                join=str(inputs.get("join", "inner") or "inner"),
+                join=cls._concat_join(inputs),
                 index_unique=index_unique if index_unique != "" else None,
                 uns_merge=uns_merge if uns_merge != "None" else None,
                 batch_key=str(inputs.get("batch_key", "batch") or "batch"),
@@ -262,8 +273,11 @@ class AnnDataManipulateNode(CommandNode):
                 f"        print({label!r}, row['source_key'], 'not found in source AnnData.')",
             ]
         if function == "copy_X":
-            target = "adata.layers[params['target_key']]" if str(inputs.get("target_key", "") or "") else "adata.X"
-            return ["source_adata = ad.read_h5ad(params['source_adata'], backed='r')", f"{target} = source_adata.X"]
+            source = "source_adata = ad.read_h5ad(params['source_adata'], backed='r')"
+            if str(inputs.get("target_key", "") or ""):
+                return [source, "adata.layers[params['target_key']] = source_adata.X"]
+            # The matrix of a file opened for reading cannot be replaced.
+            return ["adata = adata.to_memory()", source, "adata.X = source_adata.to_memory().X"]
         if function == "save_raw":
             return ["adata = adata.to_memory()", "adata.raw = adata"]
         return []
@@ -287,9 +301,7 @@ class AnnDataManipulateNode(CommandNode):
             "    adata.var[key_name] = adata.var[key]",
             "    adata.rename_categories(key=key_name, categories=categories)",
             "else:",
-            "    print('changing key in uns')",
-            "    adata.uns[key_name] = adata.uns[key]",
-            "    adata.rename_categories(key=key_name, categories=categories)",
+            "    raise KeyError(f'{key} is neither an observation nor a variable annotation')",
         ]
 
     @staticmethod
@@ -370,6 +382,8 @@ class AnnDataManipulateNode(CommandNode):
             return f"function must be one of: {', '.join(cls.FUNCTIONS)}"
         if function == "concatenate" and not _as_list(inputs.get("other_adatas")):
             return "other_adatas is required when function is concatenate"
+        if function == "concatenate" and cls._concat_join(inputs) not in cls.CONCAT_JOIN_OPTIONS:
+            return f"join is {str(inputs['join'])!r}, but concatenate takes only inner or outer"
         if function in {"obs_names_make_unique", "var_names_make_unique"}:
             if str(inputs.get("join", "-") or "-") not in cls.JOIN_OPTIONS:
                 return f"join must be one of: {', '.join(cls.JOIN_OPTIONS)}"
@@ -418,11 +432,19 @@ class AnnDataManipulateNode(CommandNode):
                     "H5AD",
                     {"default": "", "multiple": True, "description": "Additional AnnData matrices for concatenation"},
                 ),
-                "join": ("STRING", {"default": "-", "options": [*cls.JOIN_OPTIONS, *cls.CONCAT_JOIN_OPTIONS]}),
+                "join": (
+                    "STRING",
+                    {
+                        "default": "-",
+                        "options": [*cls.JOIN_OPTIONS, *cls.CONCAT_JOIN_OPTIONS],
+                        "description": "concatenate: inner keeps the shared variables, outer keeps all; "
+                        "a separator means inner. make_unique functions: the separator before the number",
+                    },
+                ),
                 "batch_key": ("STRING", {"default": "batch"}),
                 "uns_merge": ("STRING", {"default": "None", "options": cls.UNS_MERGE_OPTIONS}),
                 "index_unique": ("STRING", {"default": "-", "options": ["", *cls.JOIN_OPTIONS]}),
-                "key": ("STRING", {"default": "", "description": "Observation, variable, or unstructured annotation key"}),
+                "key": ("STRING", {"default": "", "description": "Observation or variable annotation key"}),
                 "categories": ("STRING", {"default": "", "description": "Comma-separated replacement categories"}),
                 "new_key": ("STRING", {"default": "no", "options": ["yes", "no"]}),
                 "key_name": ("STRING", {"default": ""}),
@@ -452,7 +474,10 @@ class AnnDataManipulateNode(CommandNode):
                         "description": "Galaxy repeat-style key mappings with source_key and optional target_key",
                     },
                 ),
-                "target_key": ("STRING", {"default": ""}),
+                "target_key": (
+                    "STRING",
+                    {"default": "", "description": "copy_X: the layer to copy to; empty replaces the main matrix"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

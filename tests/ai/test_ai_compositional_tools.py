@@ -2,7 +2,7 @@
 
 Covers add_group, add_note, save_as_template, extract_subgraph,
 add_subgraph_instance, get_run_events, and list_flow_control_nodes using the
-same ToolContext + execute_tool pattern as tests/test_ai_tools.py.
+same ToolContext + execute_tool pattern as tests/ai/test_ai_tools.py.
 """
 
 from __future__ import annotations

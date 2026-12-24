@@ -12,13 +12,19 @@ They read the workflows as data (jobs, needs, conditions, inputs), not as text.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from bionodulo.execution.posix_shell import posix_shell_program
+
 yaml = pytest.importorskip("yaml")
 
-WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / ".github" / "workflows"
 CI = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
 RELEASE = yaml.safe_load((WORKFLOWS / "desktop-release.yml").read_text(encoding="utf-8"))
 
@@ -72,6 +78,63 @@ def test_it_releases_only_what_is_not_released_yet() -> None:
     assert CHECK["outputs"]["needed"] == "${{ steps.check.outputs.needed }}"
 
 
+INSTALLERS = [
+    "BioNodulo_1.0.0_x64-setup.exe",
+    "BioNodulo_1.0.0_amd64.deb",
+    "BioNodulo_1.0.0_x64.dmg",
+    "BioNodulo_1.0.0_aarch64.dmg",
+]
+
+
+@pytest.mark.parametrize(
+    ("assets", "needed"),
+    [
+        pytest.param(INSTALLERS, "false", id="every installer"),
+        pytest.param(INSTALLERS[1:], "true", id="one installer missing"),
+        pytest.param([f"{INSTALLERS[0]}.sig", *INSTALLERS[1:]], "true", id="a signature without its installer"),
+        pytest.param([], "true", id="a release without files"),
+        pytest.param(None, "true", id="no release"),
+    ],
+)
+def test_the_step_itself_answers_once_and_right(tmp_path: Path, assets: list[str] | None, needed: str) -> None:
+    """The step's own shell, run with a stand-in for gh.
+
+    Read as text, a pipe that never starts the script looks right; the step
+    would then succeed without an answer and no release would ever be made.
+    """
+    (tmp_path / "assets").write_text("".join(f"{name}\n" for name in assets or []), encoding="utf-8", newline="\n")
+    here = tmp_path.as_posix()
+    gh = tmp_path / "gh"
+    gh.write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{here}/asked'\ncat '{here}/assets'\nexit {1 if assets is None else 0}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    gh.chmod(0o755)
+    output = tmp_path / "output"
+    run = subprocess.run(
+        # The shell GitHub starts for a step without a shell of its own.
+        [posix_shell_program(), "-e", "-c", _step(CHECK, step_id="check")["run"]],
+        cwd=ROOT,
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": output.as_posix()},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert run.returncode == 0, run.stderr
+    version = json.loads((ROOT / "web/package.json").read_text(encoding="utf-8"))["version"]
+    assert output.read_text(encoding="utf-8").splitlines() == [f"tag=desktop-v{version}", f"needed={needed}"]
+    asked = (tmp_path / "asked").read_text(encoding="utf-8").splitlines()
+    assert [call.split()[:3] for call in asked] == [["release", "view", f"desktop-v{version}"]]
+    assert "--json assets" in asked[0]
+
+
+def test_the_answer_comes_from_the_tested_script_alone() -> None:
+    run = _step(CHECK, step_id="check")["run"]
+    assert "desktop/scripts/release-needed.mjs" in run
+    assert "needed=" not in run
+
+
 def test_it_waits_for_every_check() -> None:
     # A release built from a red commit is worse than a late release.
     assert "ci-gate" in CALL["needs"]
@@ -85,7 +148,11 @@ def test_the_release_is_a_draft_until_one_publisher_promotes_it() -> None:
     tauri = _step(RELEASE["jobs"]["build"], uses="tauri-apps/tauri-action")
     assert tauri["with"]["releaseDraft"] is True
     assert tauri["with"]["includeUpdaterJson"] is False
-    assert RELEASE["jobs"]["publish-updater"]["needs"] == "build"
+    publisher = RELEASE["jobs"]["publish-updater"]
+    assert publisher["needs"] == "build"
+    # A reviewer set on this GitHub environment gets the pause between the
+    # finished draft and the public release.
+    assert publisher["environment"] == "desktop-release"
 
 
 def test_the_release_is_named_by_its_version_and_carries_its_notes() -> None:

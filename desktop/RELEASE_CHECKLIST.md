@@ -4,6 +4,11 @@ What only a packaged build can show. CI builds every desktop release as a
 draft (see "What runs in CI" in `README.md`); run these on Windows before the
 draft is promoted, and on macOS and Linux where a check says so.
 
+The same run promotes the draft as soon as it is complete, unless the GitHub
+environment `desktop-release` has a required reviewer (repository settings,
+Environments): then the last job waits for that person's approval, and these
+checks go before it.
+
 ## Every release
 
 1. Start with the backend made to fail (for example rename

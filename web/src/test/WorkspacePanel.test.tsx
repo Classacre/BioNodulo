@@ -552,15 +552,19 @@ describe('WorkspacePanel', () => {
       expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     });
 
-    it('does not let a cloud file be dragged onto the canvas, where this computer could not read it', async () => {
+    it('lets an uploaded cloud file be dragged onto the canvas, for a run in the cloud, and no output of a run', async () => {
       show(ada);
+      website.mockResolvedValue(Response.json({ success: true, data: [READS, { ...READS, key: 'team-a/run-1/report.html', name: 'report.html', source: 'output' }] }));
       await openCloudTab();
       const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
-      expect(row).toHaveAttribute('draggable', 'false');
-      expect(row).toHaveAttribute('title', 'Download');
+      expect(row).toHaveAttribute('draggable', 'true');
+      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
       const setData = vi.fn();
       fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } });
-      expect(setData).not.toHaveBeenCalled();
+      expect(setData).toHaveBeenCalledWith('application/bionodulo-workspace-file', READS.key);
+      const output = screen.getByText('report.html').closest('.workspace-file-row')!;
+      expect(output).toHaveAttribute('draggable', 'false');
+      expect(output).toHaveAttribute('title', 'Download');
     });
 
     it('lets it be dragged in the hosted editor', async () => {
@@ -572,6 +576,49 @@ describe('WorkspacePanel', () => {
       const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
       expect(row).toHaveAttribute('draggable', 'true');
       expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
+    });
+
+    describe('in Spanish', () => {
+      beforeEach(async () => {
+        const { default: i18n } = await import('../i18n');
+        const { default: es } = await import('../i18n/locales/es');
+        i18n.addResourceBundle('es', 'translation', es);
+        await i18n.changeLanguage('es');
+      });
+      afterEach(async () => { await (await import('../i18n')).default.changeLanguage('en'); });
+
+      const listing = [{ ...READS, url: undefined }, { ...READS, key: 'uploads/team-a/late', name: 'late.fastq', verificationPending: true }];
+
+      it.each(['the hosted editor', 'the MCP window'])('says in %s that a file came without a link', async place => {
+        const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+        const openLink = vi.fn();
+        if (place === 'the MCP window') {
+          runtimeMock.current = { teamId: 'team-a', request: async () => Response.json({ success: true, data: listing }), host: { tool: vi.fn() }, openLink };
+        }
+        getDefaultStore().set(authUserAtom, ada);
+        getDefaultStore().set(cloudConfigAtom, { ...desktop(null), editorMode: true });
+        fetchSpy.mockResolvedValue(Response.json({ success: true, data: listing }));
+        render(<WorkspacePanel onClose={() => undefined} />);
+        fireEvent.doubleClick(await screen.findByText('reads.fastq'));
+        expect(await screen.findByText('No hay un enlace de descarga disponible para este archivo.')).toBeInTheDocument();
+        expect(openLink).not.toHaveBeenCalled();
+      });
+
+      it('names the upload and what is still to be verified', async () => {
+        const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+        getDefaultStore().set(authUserAtom, ada);
+        getDefaultStore().set(cloudConfigAtom, { ...desktop(null), editorMode: true });
+        fetchSpy.mockResolvedValue(Response.json({ success: true, data: listing }));
+        render(<WorkspacePanel onClose={() => undefined} />);
+        const late = (await screen.findByText('late.fastq')).closest('.workspace-file-row')!;
+        expect(screen.getByRole('button', { name: 'Subir' })).toBeEnabled();
+        expect(late).toHaveTextContent('Verificación pendiente');
+        expect(late).toHaveAttribute('title', 'La subida necesita verificación; haz doble clic para reintentar');
+        expect(screen.getByText('reads.fastq').closest('.workspace-file-row'))
+          .toHaveAttribute('title', 'Arrastra al lienzo para usarlo como archivo de entrada; doble clic para descargar');
+        fireEvent.contextMenu(late, { clientX: 1, clientY: 1 });
+        expect(screen.getByText('Verificar subida')).toBeInTheDocument();
+      });
     });
 
     it.each<[string, () => Promise<Response>, string]>([

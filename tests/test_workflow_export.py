@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bionodulo.converter import cwl_node_runner
 from bionodulo.converter.cwl_converter import export_to_cwl
 from bionodulo.converter.galaxy_converter import export_to_galaxy
 from bionodulo.converter.nextflow_converter import export_to_nextflow, import_from_nextflow
@@ -432,6 +433,38 @@ def test_cwl_export_supports_core_table_transform_nodes_with_builtin_runner(
             "outputBinding": {"glob": f"{output_name}_output"},
         }
     }
+
+
+def test_cwl_step_runs_on_the_default_of_an_emptied_number(tmp_path: Path) -> None:
+    table = tmp_path / "counts.tsv"
+    table.write_text("gene\ts1\ts2\ng1\t1\t3\ng2\t7\t0\n", encoding="utf-8")
+
+    def normalized(pseudocount: str) -> str:
+        out = tmp_path / f"out{pseudocount}"
+        out.mkdir()
+        given = {"table": str(table), "method": "log2", "id_columns": "gene", "pseudocount": pseudocount}
+        arguments = [part for name, value in given.items() for part in ("--input", name, value)]
+        assert cwl_node_runner.main(["--node-type", "normalize_data", "--output-dir", str(out), *arguments]) == 0
+        return (out / "normalized_table_output").read_text(encoding="utf-8")
+
+    assert normalized("") == normalized("1.0")
+    assert normalized("4") != normalized("1")
+
+
+def test_cwl_step_goes_without_an_emptied_number_that_has_no_default() -> None:
+    class Counts:
+        @classmethod
+        def INPUT_TYPES(cls) -> dict:
+            return {
+                "required": {"size": ("INT", {"default": 5}), "share": ("FLOAT", {})},
+                "optional": {"depth": ("INT", {"default": ""}), "ratio": ("FLOAT", {}), "label": ("STRING", {"default": ""})},
+            }
+
+    given = {"size": "", "share": "0.5", "depth": "", "ratio": "", "label": ""}
+    assert cwl_node_runner._coerce_inputs(Counts, given) == {"size": 5, "share": 0.5, "label": ""}
+    # A number the step needs is still refused.
+    with pytest.raises(ValueError, match="could not convert"):
+        cwl_node_runner._coerce_inputs(Counts, {**given, "share": ""})
 
 
 def test_cwl_exported_extract_columns_command_executes(tmp_path: Path) -> None:

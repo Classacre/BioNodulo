@@ -352,7 +352,8 @@ describe('cloud runs', () => {
     await run({ mode: 'cloud' }, h);
 
     expect(mocks.uploadWorkspaceFileToCloud).toHaveBeenCalledExactlyOnceWith('reads.fq', 'reads.fq');
-    expect(mocks.confirmDialog).not.toHaveBeenCalled();
+    expect(mocks.confirmDialog).toHaveBeenCalledOnce();
+    expect(mocks.confirmDialog.mock.invocationCallOrder[0]).toBeLessThan(mocks.uploadWorkspaceFileToCloud.mock.invocationCallOrder[0]);
     const options = vi.mocked(h.submit).mock.calls[0][1];
     expect(options).toMatchObject({
       forceCloud: true, name: 'RNA-seq QC',

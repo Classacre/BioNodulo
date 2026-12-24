@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode, branch_selection_error
 
 class HyPhySLACNode(ToolsIUCCommandContract):
     """Detect pervasive site-level selection with HyPhy SLAC."""
@@ -126,7 +126,7 @@ class HyPhySLACNode(ToolsIUCCommandContract):
             return f"Unsupported HyPhy genetic code: {gencodeid}"
         branch_sel = str(inputs.get("branch_sel", "All") or "All")
         if branch_sel not in cls.BRANCH_SELECTIONS:
-            return f"Unsupported HyPhy-SLAC branch selection: {branch_sel}"
+            return branch_selection_error("HyPhy-SLAC", branch_sel)
         if branch_sel == "specify" and not str(inputs.get("branch_label", "")).strip():
             return "HyPhy-SLAC custom branch selection requires a branch label"
         message = cls._validate_unit_float(

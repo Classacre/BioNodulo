@@ -7,6 +7,7 @@ import { activeRunAtom, activeRunsOfWorkflow } from '../../features/runs/runProg
 import { haltSubmission, runsLeftToSend } from '../../features/runs/runSubmission';
 import { COMMAND_GROUPS } from '../../state/commandPalette';
 import { confirmDialog } from '../../state/dialogs';
+import { runUploadingAtom } from '../../state/runAtoms';
 import { canvasRunScopeAtom, getRuns, updateRun } from '../../state/runs';
 import type { RunRecord } from '../../types';
 import { canSubmitRun, getCommandContext, type CommandContext } from '../context';
@@ -88,7 +89,7 @@ function stopOrder(runs: RunRecord[]): RunRecord[] {
 export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   const active = store.get(activeRunAtom);
   if (!active?.workflow_id) {
-    // No run yet: a press of the open workflow may still be waiting (for its tools to be installed).
+    // No run yet: a press of the open workflow may still be waiting (for its tools, or for the upload of its files).
     const open = store.get(canvasRunScopeAtom).workflow?.id;
     if (open) haltSubmission(open);
     return;
@@ -116,10 +117,11 @@ export async function stopActiveRun(now: number = Date.now()): Promise<void> {
   await createCancelRunsHandler({ updateRun, workflowName })(stopOrder(first), later);
 }
 
-/** A press of Run on the open workflow is out with no run yet: it waits for its tools to be installed. */
+/** A press of Run on the open workflow is out with no run yet: it waits for its tools to be installed, or its files to be uploaded. */
 function pressWaiting(ctx: CommandContext): boolean {
   const open = store.get(canvasRunScopeAtom).workflow?.id;
-  return ctx.submittingRun && Boolean(open) && store.get(environmentInstallAtom)?.workflowId === open;
+  return ctx.submittingRun && Boolean(open)
+    && (store.get(environmentInstallAtom)?.workflowId === open || store.get(runUploadingAtom) === open);
 }
 
 export const RUN_CONTROL_COMMANDS: Command[] = [

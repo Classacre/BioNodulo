@@ -34,14 +34,23 @@ class CellTypistNode(CommandNode):
     ]
     RETURN_TYPES = ("H5AD", "IMAGE", "PDF_REPORT", "IMAGE")
     RETURN_NAMES = ("anndata_out", "out_png", "out_pdf", "out_svg")
+    OUTPUT_NAME_BY_BASENAME = {
+        "anndata.h5ad": "anndata_out",
+        # celltypist.dotplot saves through savefig_or_show("CellTypist_dotplot_"), so the format is the whole name.
+        "CellTypist_dotplot_.png": "out_png",
+        "CellTypist_dotplot_.pdf": "out_pdf",
+        "CellTypist_dotplot_.svg": "out_svg",
+    }
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://www.celltypist.org/"
     CITATION_DOIS = [CELLTYPIST_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{CELLTYPIST_CITATION_DOI}"]
     CITATION_TEXT = CELLTYPIST_CITATION_TEXT
     VERSION = "1.7.1+galaxy1"
+    CACHE_VERSION = "1.7.1-transpose"
     SHELL = True
 
+    DEFAULT_MODEL = "Immune_All_High.pkl"
     MODEL_SOURCES = ["cached", "history"]
     HISTORY_MODEL_SELECTS = ["select_model", "train_model"]
     MODES = ["best match", "prob match"]
@@ -79,6 +88,12 @@ class CellTypistNode(CommandNode):
         return str(inputs.get("dotplot_prediction", "majority_voting") or "majority_voting")
 
     @classmethod
+    def _cached_model(cls, inputs: dict[str, Any]) -> str:
+        # Galaxy's name for the default model, which older workflows hold; CellTypist does not know it.
+        model = str(inputs.get("cached_model", cls.DEFAULT_MODEL))
+        return cls.DEFAULT_MODEL if model == "Immune_All_High_v1" else model
+
+    @classmethod
     def _out_path(cls, inputs: dict[str, Any], filename: str) -> str:
         return f"{_out(inputs)}/{filename}"
 
@@ -90,12 +105,17 @@ class CellTypistNode(CommandNode):
             "from celltypist import models",
             f"adata = sc.read_h5ad({str(inputs.get('adata', ''))!r})",
         ]
+        if cls._bool_value(inputs.get("transpose_input"), False):
+            # annotate transposes only text files that it reads itself.
+            lines.append("adata = adata.transpose()")
         if cls._model_source(inputs) == "history" and cls._history_model_select(inputs) == "train_model":
+            mini_batch = cls._bool_value(inputs.get("mini_batch"), False)
             lines.extend(
                 [
                     f"train_adata = sc.read_h5ad({str(inputs.get('train_anndata', ''))!r})",
                     "model = celltypist.train(X=train_adata,",
                     f"                    labels={str(inputs.get('labels', ''))!r},",
+                    *(["                    use_SGD=True,", "                    mini_batch=True,"] if mini_batch else []),
                     f"                    batch_number={int(inputs.get('batch_number', 100))},",
                     f"                    batch_size={int(inputs.get('batch_size', 1000))},",
                     f"                    epochs={int(inputs.get('epochs', 10))},",
@@ -106,13 +126,11 @@ class CellTypistNode(CommandNode):
         elif cls._model_source(inputs) == "history":
             lines.append(f"model = models.Model.load(model={str(inputs.get('history_model', ''))!r})")
         else:
-            lines.append(f"model = models.Model.load(model={str(inputs.get('cached_model', 'Immune_All_High_v1'))!r})")
+            lines.append(f"model = models.Model.load(model={cls._cached_model(inputs)!r})")
 
         lines.extend(["predictions = celltypist.annotate(adata,", "                model=model,"])
         if cls._bool_value(inputs.get("majority_voting"), False):
             lines.append("                majority_voting=True,")
-        if cls._bool_value(inputs.get("transpose_input"), False):
-            lines.append("                transpose_input=True,")
         lines.extend(
             [
                 f"                mode={str(inputs.get('mode', 'best match') or 'best match')!r},",
@@ -154,7 +172,7 @@ class CellTypistNode(CommandNode):
         if cls._dotplot_generate(inputs) == "yes":
             figures = out / "figures"
             figures.mkdir(parents=True, exist_ok=True)
-            outputs.append(figures / f"{cls._dotplot_prediction(inputs)}.{cls._dotplot_format(inputs)}")
+            outputs.append(figures / f"CellTypist_dotplot_.{cls._dotplot_format(inputs)}")
         return outputs
 
     @classmethod
@@ -203,6 +221,11 @@ class CellTypistNode(CommandNode):
             dotplot_format = cls._dotplot_format(inputs)
             if dotplot_format not in cls.DOTPLOT_FORMATS:
                 return f"dotplot_format must be one of: {', '.join(cls.DOTPLOT_FORMATS)}"
+            if prediction == "majority_voting" and not cls._bool_value(inputs.get("majority_voting"), False):
+                return (
+                    "dotplot_prediction is majority_voting, but majority_voting is off: "
+                    "turn it on, or set dotplot_prediction to predicted_labels"
+                )
         numeric_mins = {
             "batch_number": (0, 100),
             "batch_size": (1, 1000),
@@ -216,6 +239,13 @@ class CellTypistNode(CommandNode):
                 return f"{name} must be numeric"
             if value < minimum:
                 return f"{name} must be greater than or equal to {minimum}"
+        if (
+            model_source == "history"
+            and cls._history_model_select(inputs) == "train_model"
+            and cls._bool_value(inputs.get("mini_batch"), False)
+            and int(inputs.get("batch_number", 100)) == 0
+        ):
+            return "batch_number is 0, but training with mini_batch needs at least one batch: use 1 or more"
         return True
 
     @classmethod
@@ -226,7 +256,14 @@ class CellTypistNode(CommandNode):
             },
             "optional": {
                 "model_source": ("STRING", {"default": "cached", "options": cls.MODEL_SOURCES}),
-                "cached_model": ("STRING", {"default": "Immune_All_High_v1"}),
+                "cached_model": (
+                    "STRING",
+                    {
+                        "default": cls.DEFAULT_MODEL,
+                        "description": "File name of a CellTypist model. The first use downloads the models, "
+                        "which needs the internet",
+                    },
+                ),
                 "history_model_select": (
                     "STRING",
                     {"default": "select_model", "options": cls.HISTORY_MODEL_SELECTS},
@@ -234,13 +271,29 @@ class CellTypistNode(CommandNode):
                 "history_model": ("FILE", {"default": ""}),
                 "train_anndata": ("H5AD", {"default": ""}),
                 "labels": ("STRING", {"default": ""}),
-                "batch_number": ("INT", {"default": 100, "min": 0}),
-                "batch_size": ("INT", {"default": 1000, "min": 1}),
-                "epochs": ("INT", {"default": 10, "min": 1}),
+                "batch_number": (
+                    "INT",
+                    {
+                        "default": 100,
+                        "min": 0,
+                        "description": "Batches in each epoch, 1 or more; used only with mini_batch",
+                    },
+                ),
+                "batch_size": (
+                    "INT",
+                    {"default": 1000, "min": 1, "description": "Cells in each batch; used only with mini_batch"},
+                ),
+                "epochs": (
+                    "INT",
+                    {"default": 10, "min": 1, "description": "Rounds of training; used only with mini_batch"},
+                ),
                 "feature_selection": ("BOOLEAN", {"default": False}),
                 "top_genes": ("INT", {"default": 300, "min": 1}),
                 "majority_voting": ("BOOLEAN", {"default": False}),
-                "transpose_input": ("BOOLEAN", {"default": False}),
+                "transpose_input": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Turn on when the rows of the input are genes, not cells"},
+                ),
                 "mode": ("STRING", {"default": "best match", "options": cls.MODES}),
                 "p_thres": ("FLOAT", {"default": 0.5, "min": 0, "max": 1}),
                 "min_prop": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
@@ -251,6 +304,10 @@ class CellTypistNode(CommandNode):
                     {"default": "majority_voting", "options": cls.DOTPLOT_PREDICTIONS},
                 ),
                 "dotplot_format": ("STRING", {"default": "png", "options": cls.DOTPLOT_FORMATS}),
+                "mini_batch": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Train on batches of cells, for very large training sets"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }

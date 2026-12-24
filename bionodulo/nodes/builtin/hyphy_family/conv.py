@@ -5,7 +5,7 @@ from __future__ import annotations
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 
 from bionodulo.nodes.builtin.comparative_genomics_family.contracts import ToolsIUCCommandContract
-from .absrel import HYPHY_LIBRARY, HyPhyABSRELNode, hyphy_start
+from .absrel import HYPHY, HYPHY_LIBRARY, HyPhyABSRELNode
 
 class HyPhyCONVNode(ToolsIUCCommandContract):
     """Translate in-frame codon alignments to protein alignments with HyPhy CONV."""
@@ -47,14 +47,14 @@ class HyPhyCONVNode(ToolsIUCCommandContract):
         deletions = str(inputs.get("deletions", "Skip Deletions") or "Skip Deletions")
         commands = [HYPHY_LIBRARY, _shell_join(["cp", str(inputs.get("input_file", "")), "conv_input.fa"])]
         cmd = [
+            "ENV=TOLERATE_NUMERICAL_ERRORS=1;",
             "conv",
             str(inputs.get("gencodeid", "Universal") or "Universal"),
             deletions,
             "conv_input.fa",
             f"{out}/proteins.nex",
         ]
-        launcher = "ENV='TOLERATE_NUMERICAL_ERRORS=1;' "
-        commands.append(f"{hyphy_start(launcher=launcher)} {_shell_join(cmd)}")
+        commands.append(f"{HYPHY} {_shell_join(cmd)}")
         return " && ".join(commands)
 
     @classmethod

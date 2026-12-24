@@ -336,7 +336,7 @@ def test_ancombc_exposes_galaxy_metadata_and_citation() -> None:
         "fdr",
         "none",
     ]
-    assert info["input"]["optional"]["zero_cut"][1]["default"] == 0.1
+    assert info["input"]["optional"]["zero_cut"][1]["default"] == 0.9
     assert info["input"]["optional"]["zero_cut"][1]["min"] == 0
     assert info["input"]["optional"]["zero_cut"][1]["max"] == 1
     assert info["input"]["optional"]["global_test"][0] == "BOOLEAN"
@@ -527,6 +527,21 @@ def test_fastspar_reduce_renders_sparse_filter_command_outputs_and_validation(tm
         {"correlation_table": "cor.tsv", "pvalue_table": "p.tsv", "pvalue": -0.01}
     ) == "pvalue must be between 0 and 1"
     assert node_class.VALIDATE_INPUTS({"correlation_table": "cor.tsv", "pvalue_table": "p.tsv"}) is True
+
+
+def test_fastspar_pvalues_publishes_the_p_values_as_p_values(tmp_path: Path) -> None:
+    node_class = _node_class("fastspar_pvalues")
+
+    def named(mode: str) -> dict[str, str]:
+        planned = node_class.PLAN_OUTPUTS({"correlation_mode": mode}, tmp_path)
+        return {name: path.name for name, path in node_class.MAP_PLANNED_OUTPUTS(planned).items()}
+
+    assert named("original") == {"pvalues": "pvalues.tsv"}
+    assert named("new") == {
+        "correlation": "median_correlation.tsv",
+        "covariance": "median_covariance.tsv",
+        "pvalues": "pvalues.tsv",
+    }
 
 
 def test_fastspar_pvalues_renders_bootstrap_pipeline_outputs_and_validation(tmp_path: Path) -> None:

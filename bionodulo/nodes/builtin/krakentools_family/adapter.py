@@ -196,6 +196,7 @@ class _KrakentoolsBetaDiversityContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{KRAKENTOOLS_DOI}"]
     CITATION_TEXT = KRAKENTOOLS_CITATION_TEXT
     VERSION = "1.2.1"
+    CACHE_VERSION = "1.2.1-krona-level"
     SHELL = True
 
     @classmethod
@@ -232,6 +233,18 @@ class _KrakentoolsBetaDiversityContract(ToolsIUCCommandContract):
         return " && ".join(commands)
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        sample_type = str(inputs.get("sample_type", inputs.get("type", "single")))
+        if sample_type == "simple":
+            return "sample_type 'simple' crashes beta_diversity.py 1.2.1: use single, bracken, kreport or krona"
+        if sample_type == "krona" and str(inputs.get("level", "all")) == "all":
+            return (
+                "level 'all' counts the read count and every parent rank of a Krona file as taxa: "
+                "choose S, G, F or O"
+            )
+        return super().VALIDATE_INPUTS(inputs)
+
+    @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
@@ -259,7 +272,7 @@ class _KrakentoolsBetaDiversityContract(ToolsIUCCommandContract):
                     "STRING",
                     {
                         "default": "single",
-                        "options": ["single", "simple", "bracken", "kreport", "krona"],
+                        "options": ["single", "bracken", "kreport", "krona"],
                         "description": "Input file type used by KrakenTools beta_diversity.py",
                     },
                 ),
@@ -268,7 +281,7 @@ class _KrakentoolsBetaDiversityContract(ToolsIUCCommandContract):
                     {
                         "default": "all",
                         "options": ["all", "S", "G", "F", "O"],
-                        "description": "Taxonomic level used for Kraken report or Krona inputs",
+                        "description": "Taxonomic level for Kraken report or Krona inputs; Krona needs S, G, F or O",
                     },
                 ),
             },
@@ -502,7 +515,7 @@ class _MothurTaxonomyToKronaContract(ToolsIUCCommandContract):
     RETURN_TYPES = ("TSV",)
     RETURN_NAMES = ("outputfile",)
     REQUIRED_EXECUTABLES = ["cat", "tail", "cut", "sed"]
-    DOCUMENTATION_URL = "https://marbl.github.io/Krona/Documentation/"
+    DOCUMENTATION_URL = "https://github.com/marbl/Krona/wiki"
     CITATION_DOIS = [MOTHUR_DOI, KRONA_CITATION_DOIS[0]]
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CITATION_DOIS]
     CITATION_TEXT = f"{MOTHUR_CITATION_TEXT} {KRONA_CITATION_TEXT.split(';', 1)[0]}."
@@ -657,6 +670,7 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
     CITATION_URLS = [f"{DOI_URL}{KRAKENTOOLS_DOI}"]
     CITATION_TEXT = KRAKENTOOLS_CITATION_TEXT
     VERSION = "1.2.1"
+    CACHE_VERSION = "1.2.1-paired-folder"
     SHELL = True
 
     @classmethod
@@ -726,6 +740,15 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
             return "Taxonomic ID(s) must be a space-separated list of numeric tax IDs"
         if (inputs.get("include_parents") or inputs.get("include_children")) and not inputs.get("report"):
             return "Report is required when including parent or child taxonomic assignments"
+        library_type = cls._library_type(inputs)
+        if library_type == "paired_collection":
+            if not all(cls._input_paths(inputs)):
+                return "paired_collection is required when library_type is paired_collection"
+            return True
+        if not str(inputs.get("input_1") or "").strip():
+            return f"input_1 is required when library_type is {library_type}"
+        if library_type == "paired" and not str(inputs.get("input_2") or "").strip():
+            return "input_2 is required when library_type is paired: without it the reverse reads come out empty"
         return True
 
     @classmethod
@@ -766,18 +789,40 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
             gzip_2 = ["gzip", "-cvf", cls._temp_output_name(inputs, 2)]
             _add_shell_redirect(gzip_2, f"{out}/{cls._compressed_output_name(inputs, 2)}")
             commands.append(_shell_join(gzip_2))
+            pair_folder = f"{out}/paired_reads"
+            commands.append(_shell_join(["mkdir", "-p", pair_folder]))
+            for index, name in ((1, "forward"), (2, "reverse")):
+                source = f"{out}/{cls._compressed_output_name(inputs, index)}"
+                commands.append(_shell_join(["cp", source, f"{pair_folder}/{name}.{cls._output_ext(inputs)}.gz"]))
         return " && ".join(commands)
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
+        out.mkdir(parents=True, exist_ok=True)
+        forward = out / cls._compressed_output_name(inputs, 1)
+        if not cls._is_paired(inputs):
+            return [forward]
         paired_out = out / "paired_reads"
-        paired_out.mkdir(parents=True, exist_ok=True)
-        return [
-            out / cls._compressed_output_name(inputs, 1),
-            out / cls._compressed_output_name(inputs, 2),
-            paired_out,
-        ]
+        paired_out.mkdir(exist_ok=True)
+        return [forward, out / cls._compressed_output_name(inputs, 2), paired_out]
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        """Bind each planned path to the port of its name: single input has no reverse reads."""
+        return {
+            "paired_reads" if path.name == "paired_reads"
+            else "reverse_reads" if path.name.startswith("output_2.")
+            else "forward_reads": path
+            for path in planned_paths
+        }
+
+    async def run(self, **kwargs: Any) -> Any:
+        result = await super().run(**kwargs)
+        if not isinstance(result, tuple):
+            return result
+        mapped = self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in result])
+        return {"outputs": {name: str(path) for name, path in mapped.items()}}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -792,7 +837,6 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
                         "description": "Single, paired, or paired-collection read input mode",
                     },
                 ),
-                "input_1": ("FASTQ", {"description": "Single-end input or paired-end forward reads"}),
                 "results": ("TSV", {"description": "Kraken, KrakenUniq, or Kraken2 classification results file"}),
                 "taxid": (
                     "STRING",
@@ -800,10 +844,18 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
                 ),
             },
             "optional": {
+                "input_1": (
+                    "FASTQ",
+                    {"description": "Single-end input or paired-end forward reads; not needed with paired_collection"},
+                ),
                 "input_2": ("FASTQ", {"default": "", "description": "Paired-end reverse reads"}),
                 "paired_collection": (
                     "DIRECTORY",
-                    {"default": "", "description": "Directory or collection-like value containing forward and reverse reads"},
+                    {
+                        "default": "",
+                        "description": "For paired_collection: folder with two read files named forward and reverse; "
+                        "if they are gzipped, set input_1_ext and input_2_ext to a .gz format",
+                    },
                 ),
                 "report": (
                     "TSV",
@@ -814,7 +866,7 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
                 ),
                 "max_reads": (
                     "INT",
-                    {"default": 100000000, "min": 1, "description": "Maximum number of reads to save for each taxonomic ID"},
+                    {"default": 100000000, "min": 1, "description": "Maximum number of reads to save in total, over all taxonomic IDs"},
                 ),
                 "exclude": (
                     "BOOLEAN",
@@ -822,7 +874,11 @@ class _KrakentoolsExtractKrakenReadsContract(ToolsIUCCommandContract):
                 ),
                 "fastq_output": (
                     "BOOLEAN",
-                    {"default": False, "description": "Write FASTQ output instead of the default FASTA output"},
+                    {
+                        "default": False,
+                        "description": "Write FASTQ output instead of FASTA (the input must be FASTQ); "
+                        "the read ports keep their FASTA label",
+                    },
                 ),
                 "include_parents": (
                     "BOOLEAN",

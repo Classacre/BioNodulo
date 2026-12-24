@@ -5,7 +5,7 @@
 // panel shows the editor's own copy.
 
 import { useEffect, useState } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import type { ComputeCaps, ComputeEstimate, ComputeRates } from '@bionodulo/contract';
 import { websiteRequest } from '../../api/website';
 import { authUserAtom, cloudAccountAtom, cloudAccountReadyAtom, cloudConfigAtom, computeRatesAtom } from '../../state/appAtoms';
@@ -54,6 +54,29 @@ function loadTerms(key: string): Promise<ComputeTerms> {
   return answer;
 }
 
+/** Whose answer it is: another account, team or plan is asked for anew. */
+const termsKey = (userId?: string, teamId?: string, plan?: string | null) => [userId, teamId, plan].join('\n');
+
+/** How long a question that names a price waits for the website's. */
+const RATES_WAIT_MS = 5_000;
+
+/**
+ * The website's prices for a question that names one, asked for now when no
+ * panel has yet; those known here when it does not answer in time. They are
+ * kept, so the run is asked for by the same.
+ */
+export async function loadComputeRates(): Promise<ComputeRates> {
+  const store = getDefaultStore();
+  const config = store.get(cloudConfigAtom);
+  const answer = loadTerms(termsKey(config?.user?.id ?? store.get(authUserAtom)?.id, config?.team?.id, store.get(cloudAccountAtom)?.plan))
+    .catch((error: unknown) => { logError('cloud.computeRates', error); return null; });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const terms = await Promise.race([answer, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), RATES_WAIT_MS); })]);
+  clearTimeout(timer);
+  if (terms?.rates) store.set(computeRatesAtom, terms.rates);
+  return store.get(computeRatesAtom);
+}
+
 /** For tests: forget every answer. */
 export function forgetComputeTerms(): void {
   answers.clear();
@@ -67,7 +90,7 @@ export function useComputeTerms(): { rates: ComputeRates; caps: Pick<ComputeCaps
   const accountPlan = useAtomValue(cloudAccountAtom)?.plan ?? null;
   const rates = useAtomValue(computeRatesAtom);
   const setRates = useSetAtom(computeRatesAtom);
-  const key = [config?.user?.id ?? user?.id, config?.team?.id, accountPlan].join('\n');
+  const key = termsKey(config?.user?.id ?? user?.id, config?.team?.id, accountPlan);
   const [terms, setTerms] = useState<{ key: string; value: ComputeTerms } | null>(null);
 
   useEffect(() => {

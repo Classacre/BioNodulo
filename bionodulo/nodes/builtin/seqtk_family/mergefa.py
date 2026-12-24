@@ -32,7 +32,7 @@ class SeqTKMergeFANode(SeqtkStdoutNode):
                 "q": ("INT", {"default": 0, "min": 0, "description": "FASTQ quality threshold"}),
                 "i": ("BOOLEAN", {"default": False, "description": "Take the base intersection"}),
                 "m": ("BOOLEAN", {"default": False, "description": "Mask when either input base is N"}),
-                "r": ("BOOLEAN", {"default": False, "description": "Choose a random allele from heterozygotes"}),
+                "r": ("BOOLEAN", {"default": False, "description": "Choose a random allele from heterozygotes; not together with i or m"}),
                 "h": ("BOOLEAN", {"default": False, "description": "Suppress heterozygous input bases"}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -51,6 +51,8 @@ class SeqTKMergeFANode(SeqtkStdoutNode):
             return validation
         if inputs.get("i") and inputs.get("m"):
             return "Seqtk mergefa options -i and -m are mutually exclusive"
+        if inputs.get("r") and (inputs.get("i") or inputs.get("m")):
+            return "Seqtk mergefa option -r has no effect together with -i or -m: use only one of them"
         return True
 
     @classmethod

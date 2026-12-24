@@ -29,6 +29,7 @@ class VSearchChimeraDetectionNode(VSearchNodeBase):
     ]
     RETURN_TYPES = ("FASTA", "FASTA", "STATS_FILE", "TSV")
     RETURN_NAMES = ("chimeras", "nonchimeras", "uchime_alignments", "uchimeout")
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["vsearch"]
     DOCUMENTATION_URL = "https://github.com/torognes/vsearch"
     CITATION_DOIS = ["10.7717/peerj.2584"]
@@ -121,19 +122,23 @@ class VSearchChimeraDetectionNode(VSearchNodeBase):
         unsupported = [name for name in requested if name not in {"nonchimeras", "uchimealns", "uchimeout"}]
         if unsupported:
             return f"outputs contains unsupported values: {', '.join(unsupported)}"
-        for name in ("abskew", "dn", "xn", "mindiv", "minh"):
+        for name, default in (("abskew", 2.0), ("dn", 1.4), ("xn", 8.0), ("mindiv", 0.8), ("minh", 0.28)):
             try:
-                value = float(inputs.get(name, {"abskew": 2.0, "dn": 1.4, "xn": 8.0, "mindiv": 0.8, "minh": 0.28}[name]))
+                value = float(inputs.get(name, default))
             except (TypeError, ValueError):
                 return f"{name} must be a number"
-            if value < 0:
-                return f"{name} must be >= 0"
+            if name == "abskew" and value < 0:
+                return "abskew must be >= 0"
+            if name == "xn" and value <= 1:
+                return f"xn must be above 1, not {value:g}; VSEARCH stops otherwise (the default is 8)"
+            if name != "abskew" and value <= 0:
+                return f"{name} must be above 0, not {value:g}; VSEARCH stops otherwise (the default is {default:g})"
         try:
             mindiffs = int(inputs.get("mindiffs", 3))
         except (TypeError, ValueError):
             return "mindiffs must be an integer"
-        if mindiffs < 0:
-            return "mindiffs must be >= 0"
+        if mindiffs <= 0:
+            return f"mindiffs must be above 0, not {mindiffs}; VSEARCH stops otherwise (the default is 3)"
         return cls._validate_common(inputs)
 
     @classmethod
@@ -156,11 +161,11 @@ class VSearchChimeraDetectionNode(VSearchNodeBase):
                     {"default": "", "description": "Reference database required only for uchime_ref mode"},
                 ),
                 "abskew": ("FLOAT", {"default": 2.0, "min": 0, "description": "Minimum abundance ratio of parent versus chimera"}),
-                "dn": ("FLOAT", {"default": 1.4, "min": 0, "description": "UCHIME no-vote pseudo-count"}),
-                "xn": ("FLOAT", {"default": 8.0, "min": 0, "description": "UCHIME no-vote weight"}),
-                "mindiffs": ("INT", {"default": 3, "min": 0, "description": "Minimum differences in segment"}),
-                "mindiv": ("FLOAT", {"default": 0.8, "min": 0, "description": "Minimum divergence from closest parent"}),
-                "minh": ("FLOAT", {"default": 0.28, "min": 0, "description": "Minimum chimera score"}),
+                "dn": ("FLOAT", {"default": 1.4, "min": 0, "description": "UCHIME no-vote pseudo-count, above 0"}),
+                "xn": ("FLOAT", {"default": 8.0, "min": 1, "description": "UCHIME no-vote weight, above 1"}),
+                "mindiffs": ("INT", {"default": 3, "min": 1, "description": "Minimum differences in segment"}),
+                "mindiv": ("FLOAT", {"default": 0.8, "min": 0, "description": "Minimum divergence from closest parent, above 0"}),
+                "minh": ("FLOAT", {"default": 0.28, "min": 0, "description": "Minimum chimera score, above 0"}),
                 "self_param": ("BOOLEAN", {"default": False, "description": "Exclude identical labels for uchime_ref"}),
                 "selfid_param": ("BOOLEAN", {"default": False, "description": "Exclude identical sequences for uchime_ref"}),
                 "outputs": (

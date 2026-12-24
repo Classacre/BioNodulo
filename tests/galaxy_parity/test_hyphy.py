@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from bionodulo.nodes.scripts import script_path
 from tests.galaxy_parity._helpers import _galaxy_helper, _hyphy_started, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -78,7 +82,7 @@ def test_hyphy_absrel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> No
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["multiple_hits"][1]["default"] == "None"
@@ -180,7 +184,7 @@ def test_hyphy_absrel_validates_wrapper_inputs() -> None:
         "HyPhy-aBSREL threads must be a positive integer"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "blb": -0.1}) == (
-        "HyPhy-aBSREL BLB resampling value must be non-negative"
+        "HyPhy-aBSREL BLB resampling value must be between 0.01 and 1 (1 is no resampling), not -0.1"
     )
     assert node_class.VALIDATE_INPUTS(
         {
@@ -447,7 +451,7 @@ def test_hyphy_b_still_renders_collapsed_gibbs_command_without_tree() -> None:
     assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
         "hyphy b-still --alignment ./input.nex --code Vertebrate-mtDNA "
-        "--method Collapsed-Gibbs --chains 7 --chain-length 3000000 "
+        "--method Collapsed-Gibbs --chain-length 3000000 "
         "--burn-in 1200000 --samples 250 --grid 35 --concentration_parameter 0.75 "
         "--non-zero Yes --ebf 25 --radius-threshold 0.75 --kill-zero-lengths Constrain "
         "--output /work/hyphy_b_still/b_still_output.json "
@@ -492,7 +496,7 @@ def test_hyphy_b_still_validates_wrapper_inputs() -> None:
     ) == "HyPhy-B-STILL chain length must be between 500000 and 50000000"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Metropolis-Hastings", "burn_in": 99999}
-    ) == "HyPhy-B-STILL burn-in samples must be between 100000 and 1900000"
+    ) == "HyPhy-B-STILL burn-in samples must be between 100000 and 1900000 for a chain length of 2000000, not 99999"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "samples": 49}
     ) == "HyPhy-B-STILL samples per chain must be between 50 and 1000000"
@@ -578,7 +582,7 @@ def test_hyphy_bgm_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["chain_length"][1]["default"] == 100000
@@ -602,7 +606,7 @@ def test_hyphy_bgm_renders_default_codon_command_and_outputs(tmp_path: Path) -> 
     ) == _hyphy_started(
         "ln -s bgm-in1.nhx input.nhx && "
         "ln -s bgm-in1.fa input.fasta && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=4 bgm --alignment ./input.fasta "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=4 bgm --alignment ./input.fasta "
         "--tree input.nhx --type codon --code Universal --branches All --steps 100000 "
         "--burn-in 10000 --samples 100 --max-parents 1 --min-subs 1 "
         "--output /work/hyphy_bgm/bgm_output.json > /work/hyphy_bgm/bgm_stdout.md"
@@ -637,7 +641,7 @@ def test_hyphy_bgm_renders_amino_acid_command_with_custom_branch_without_tree() 
 
     assert command == _hyphy_started(
         "ln -s 'protein alignment.fasta' input.fasta && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=8 bgm --alignment ./input.fasta "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=8 bgm --alignment ./input.fasta "
         "--type amino-acid --baseline_model WAG --branches 'Compensatory clade' "
         "--steps 250000 --burn-in 50000 --samples 250 --max-parents 2 --min-subs 3 "
         "--output /work/hyphy_bgm/bgm_output.json > /work/hyphy_bgm/bgm_stdout.md"
@@ -672,7 +676,7 @@ def test_hyphy_bgm_validates_wrapper_inputs() -> None:
         "HyPhy-BGM burn-in must be between 0 and 1000000000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "samples": 0}) == (
-        "HyPhy-BGM samples must be between 1 and 100000"
+        "HyPhy-BGM samples must be between 100 and 100000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "parents": 4}) == (
         "HyPhy-BGM maximum parents must be between 1 and 3"
@@ -743,7 +747,7 @@ def test_hyphy_fade_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["model"][1]["default"] == "GTR"
@@ -862,7 +866,7 @@ def test_hyphy_fade_validates_wrapper_inputs() -> None:
     ) == "HyPhy-FADE chain length must be between 500000 and 50000000"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "burn_in": 99999}
-    ) == "HyPhy-FADE burn-in samples must be between 100000 and 1900000"
+    ) == "HyPhy-FADE burn-in samples must be between 100000 and 1900000 for a chain length of 2000000, not 99999"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "samples": 49}) == (
         "HyPhy-FADE samples per chain must be between 50 and 1000000"
     )
@@ -927,13 +931,13 @@ def test_hyphy_fel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None:
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["multiple_hits"][1]["default"] == "None"
     assert info["input"]["optional"]["multiple_hits"][1]["options"] == ["None", "Double", "Double+Triple"]
     assert info["input"]["optional"]["site_multihit"][1]["default"] == "Estimate"
-    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "No"]
+    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "Global"]
     assert info["input"]["optional"]["srv"][1]["default"] == "Yes"
     assert info["input"]["optional"]["srv"][1]["options"] == ["Yes", "No"]
     assert info["input"]["optional"]["pvalue"][1]["default"] == 0.1
@@ -987,7 +991,7 @@ def test_hyphy_fel_renders_advanced_mpi_command_without_tree() -> None:
             "branch_sel": "specify",
             "branch_label": "Foreground clade",
             "multiple_hits": "Double+Triple",
-            "site_multihit": "No",
+            "site_multihit": "Global",
             "srv": "No",
             "pvalue": 0.05,
             "ci": True,
@@ -1007,9 +1011,9 @@ def test_hyphy_fel_renders_advanced_mpi_command_without_tree() -> None:
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI fel --alignment ./input.nex --code Vertebrate-mtDNA --multiple-hits Double+Triple "
-        "--branches 'Foreground clade' --srv No --pvalue 0.05 --resample 25 --limit-to-sites 1,2,3 "
-        "--save-lf-for-sites 4,5 --precision reduced --ci Yes --output /work/hyphy_fel/fel_output.json "
-        "--site-multihit No --kill-zero-lengths Constrain > /work/hyphy_fel/fel_stdout.md"
+        "--branches 'Foreground clade' --srv No --pvalue 0.05 --resample 25 --limit-to-sites ,1,2,3 "
+        "--save-lf-for-sites ,4,5 --precision reduced --ci Yes --output /work/hyphy_fel/fel_output.json "
+        "--site-multihit Global --kill-zero-lengths Constrain > /work/hyphy_fel/fel_stdout.md"
     )
     assert "--tree" not in command
     assert "--full-model" not in command
@@ -1035,8 +1039,8 @@ def test_hyphy_fel_validates_wrapper_inputs() -> None:
         "Unsupported HyPhy-FEL multiple-hits mode: Triple"
     )
     assert node_class.VALIDATE_INPUTS(
-        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Global"}
-    ) == "Unsupported HyPhy-FEL site-multihit mode: Global"
+        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Local"}
+    ) == "Unsupported HyPhy-FEL site-multihit mode: Local"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "srv": "Maybe"}) == (
         "Unsupported HyPhy-FEL synonymous rate variation setting: Maybe"
     )
@@ -1183,7 +1187,7 @@ def test_hyphy_fubar_renders_mcmc_command_without_tree() -> None:
         "ln -s 'codon alignment.nex' input.nex && "
         "ln -s /work/hyphy_fubar/fubar_output.json input.nex.FUBAR.json && "
         "hyphy fubar --alignment ./input.nex --code Vertebrate-mtDNA --method Collapsed-Gibbs "
-        "--chains 7 --chain-length 3000000 --burn-in 1200000 --samples 250 "
+        "--chain-length 3000000 --burn-in 1200000 --samples 250 "
         "--grid 35 --concentration_parameter 0.75 --non-zero Yes --kill-zero-lengths Constrain "
         "> /work/hyphy_fubar/fubar_stdout.md"
     )
@@ -1220,7 +1224,7 @@ def test_hyphy_fubar_validates_wrapper_inputs() -> None:
     ) == "HyPhy-FUBAR chain length must be between 500000 and 50000000"
     assert node_class.VALIDATE_INPUTS(
         {"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "burn_in": 99999}
-    ) == "HyPhy-FUBAR burn-in samples must be between 100000 and 1900000"
+    ) == "HyPhy-FUBAR burn-in samples must be between 100000 and 1900000 for a chain length of 2000000, not 99999"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "method": "Collapsed-Gibbs", "samples": 49}) == (
         "HyPhy-FUBAR samples per chain must be between 50 and 1000000"
     )
@@ -1609,7 +1613,7 @@ def test_hyphy_meme_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["p_value"][1]["default"] == 0.1
@@ -1624,15 +1628,15 @@ def test_hyphy_meme_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
     assert info["input"]["optional"]["multiple_hits"][1]["default"] == "None"
     assert info["input"]["optional"]["multiple_hits"][1]["options"] == ["None", "Double", "Double+Triple"]
     assert info["input"]["optional"]["site_multihit"][1]["default"] == "Estimate"
-    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "No"]
+    assert info["input"]["optional"]["site_multihit"][1]["options"] == ["Estimate", "Global"]
     assert info["input"]["optional"]["impute_states"][1]["default"] is False
     assert info["input"]["optional"]["precision"][1]["default"] == "standard"
     assert info["input"]["optional"]["precision"][1]["options"] == ["standard", "reduced"]
     assert info["input"]["optional"]["kill_zero_lengths"][1]["default"] == "Yes"
     assert info["input"]["optional"]["kill_zero_lengths"][1]["options"] == ["Yes", "Constrain", "No"]
     assert info["input"]["optional"]["restrict_sites"][1]["default"] is False
-    assert info["input"]["optional"]["limit_to_sites"][1]["default"] == ""
-    assert info["input"]["optional"]["save_lf_for_sites"][1]["default"] == ""
+    assert info["input"]["optional"]["limit_to_sites"][1]["default"] == "null"
+    assert info["input"]["optional"]["save_lf_for_sites"][1]["default"] == "null"
     assert info["input"]["optional"]["full_model"][1]["default"] is True
     assert info["input"]["optional"]["threads"][1]["default"] == 4
 
@@ -1677,7 +1681,7 @@ def test_hyphy_meme_renders_advanced_mpi_command_without_tree() -> None:
             "resample": 25,
             "rates": 4,
             "multiple_hits": "Double+Triple",
-            "site_multihit": "No",
+            "site_multihit": "Global",
             "impute_states": True,
             "precision": "reduced",
             "kill_zero_lengths": "Constrain",
@@ -1694,9 +1698,9 @@ def test_hyphy_meme_renders_advanced_mpi_command_without_tree() -> None:
         "ln -s 'codon alignment.nex' input.nex && "
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI meme --alignment ./input.nex --code Vertebrate-mtDNA --branches 'Foreground clade' "
-        "--pvalue 0.05 --resample 25 --rates 4 --multiple-hits Double+Triple --site-multihit No "
-        "--impute-states Yes --precision reduced --kill-zero-lengths Constrain --limit-to-sites 1,2,3 "
-        "--save-lf-for-sites 4,5 --output /work/hyphy_meme/meme_output.json --full-model No "
+        "--pvalue 0.05 --resample 25 --rates 4 --multiple-hits Double+Triple --site-multihit Global "
+        "--impute-states Yes --precision reduced --kill-zero-lengths Constrain --limit-to-sites ,1,2,3 "
+        "--save-lf-for-sites ,4,5 --output /work/hyphy_meme/meme_output.json --full-model No "
         "> /work/hyphy_meme/meme_stdout.md"
     )
     assert "--tree" not in command
@@ -1731,8 +1735,8 @@ def test_hyphy_meme_validates_wrapper_inputs() -> None:
         "Unsupported HyPhy-MEME multiple-hits mode: Triple"
     )
     assert node_class.VALIDATE_INPUTS(
-        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Global"}
-    ) == "Unsupported HyPhy-MEME site-multihit mode: Global"
+        {"input_file": "alignment.fa", "multiple_hits": "Double", "site_multihit": "Local"}
+    ) == "Unsupported HyPhy-MEME site-multihit mode: Local"
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "precision": "exact"}) == (
         "Unsupported HyPhy-MEME optimization precision: exact"
     )
@@ -1809,7 +1813,7 @@ def test_hyphy_prime_exposes_galaxy_aligned_inputs_outputs_and_citation() -> Non
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["prop_source_type"][1]["default"] == "builtin"
@@ -2141,7 +2145,7 @@ def test_hyphy_relax_validates_wrapper_inputs() -> None:
         "Unsupported HyPhy-RELAX run mode: Batch mode"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "grid_size": 5001}) == (
-        "HyPhy-RELAX grid size must be between 1 and 5000"
+        "HyPhy-RELAX grid size must be between 10 and 5000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "starting_points": 0}) == (
         "HyPhy-RELAX starting points must be between 1 and 1000"
@@ -2165,18 +2169,24 @@ def test_hyphy_relax_validates_wrapper_inputs() -> None:
         "HyPhy-RELAX threads must be a positive integer"
     )
     assert node_class.VALIDATE_INPUTS({"input_type": "multiple", "input_data_and_tree": []}) == (
-        "HyPhy-RELAX multiple-input mode requires at least one alignment"
+        "HyPhy-RELAX multiple-input mode requires at least two alignments; use single mode for one"
     )
     assert node_class.VALIDATE_INPUTS(
         {
             "input_type": "multiple",
-            "input_data_and_tree": [{"input_file": "alignment.fa", "input_ext": "stockholm"}],
+            "input_data_and_tree": [
+                {"input_file": "alignment.fa", "input_ext": "stockholm"},
+                {"input_file": "second.fa", "input_ext": "fasta"},
+            ],
         }
     ) == "Unsupported HyPhy-RELAX input extension: stockholm"
     assert node_class.VALIDATE_INPUTS(
         {
             "input_type": "multiple",
-            "input_data_and_tree": [{"input_file": "alignment.fa", "input_ext": "fasta"}],
+            "input_data_and_tree": [
+                {"input_file": "alignment.fa", "input_ext": "fasta"},
+                {"input_file": "second.fa", "input_ext": "fasta"},
+            ],
             "test": "TEST",
         }
     ) is True
@@ -2231,7 +2241,7 @@ def test_hyphy_slac_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["p_value"][1]["default"] == 0.1
@@ -2675,7 +2685,7 @@ def test_hyphy_busted_exposes_galaxy_aligned_inputs_outputs_and_citation() -> No
         "All",
         "Internal",
         "Leaves",
-        "Unlabeled-branches",
+        "Unlabeled branches",
         "specify",
     ]
     assert info["input"]["optional"]["syn_rates"][1]["default"] == 3
@@ -2720,7 +2730,7 @@ def test_hyphy_busted_renders_default_command_and_outputs(tmp_path: Path) -> Non
     ) == _hyphy_started(
         "ln -s absrel-in1.nhx input.nhx && "
         "ln -s absrel-in1.fa input.fasta && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=4 busted --alignment ./input.fasta "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=4 busted --alignment ./input.fasta "
         "--tree input.nhx --code Universal --branches All --output /work/hyphy_busted/busted_output.json "
         "--syn-rates 3 --rates 3 --grid-size 250 --starting-points 1 --error-sink Yes "
         "--kill-zero-lengths Yes > /work/hyphy_busted/busted_stdout.md"
@@ -2733,7 +2743,7 @@ def test_hyphy_busted_renders_default_command_and_outputs(tmp_path: Path) -> Non
     assert node_class.PLAN_OUTPUTS({"save_alternative_model": True}, tmp_path) == [
         tmp_path / "hyphy_busted" / "busted_output.json",
         tmp_path / "hyphy_busted" / "busted_stdout.md",
-        tmp_path / "hyphy_busted" / "alternative_model.nhx",
+        tmp_path / "hyphy_busted" / "alternative_model.nex",
     ]
 
 
@@ -2766,10 +2776,10 @@ def test_hyphy_busted_renders_advanced_command_with_saved_model_and_mss() -> Non
 
     assert command == _hyphy_started(
         "ln -s 'codon alignment.nex' input.nex && "
-        "TOLERATE_NUMERICAL_ERRORS=1 hyphy CPU=8 busted --alignment ./input.nex "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' CPU=8 busted --alignment ./input.nex "
         "--code Vertebrate-mtDNA --branches 'Foreground clade' "
         "--output /work/hyphy_busted/busted_output.json --syn-rates 5 --rates 4 "
-        "--grid-size 500 --starting-points 10 --save-fit /work/hyphy_busted/alternative_model.nhx "
+        "--grid-size 500 --starting-points 10 --save-fit /work/hyphy_busted/alternative_model.nex "
         "--mss Yes --mss-type Codon-file --mss-file 'mss partitions.tsv' --mss-neutral NEUTRAL "
         "--kill-zero-lengths Constrain > /work/hyphy_busted/busted_stdout.md"
     )
@@ -2798,7 +2808,7 @@ def test_hyphy_busted_validates_wrapper_inputs() -> None:
         "HyPhy-BUSTED non-synonymous rate classes must be between 2 and 10"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "grid_size": 0}) == (
-        "HyPhy-BUSTED grid size must be between 1 and 5000"
+        "HyPhy-BUSTED grid size must be between 10 and 5000"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "alignment.fa", "starting_points": 0}) == (
         "HyPhy-BUSTED starting points must be between 1 and 1000"
@@ -2822,7 +2832,7 @@ def test_hyphy_busted_validates_wrapper_inputs() -> None:
             "mss_type": "Random",
             "mss_classes": 0,
         }
-    ) == "HyPhy-BUSTED MSS classes must be a positive integer"
+    ) == "HyPhy-BUSTED MSS classes must be between 2 and 10, not 0"
     assert node_class.VALIDATE_INPUTS(
         {
             "input_file": "alignment.fa",
@@ -2868,8 +2878,8 @@ def test_hyphy_cfel_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "site-wise selection",
         "phylogenetics",
     ]
-    assert info["output"] == ["JSON", "TEXT"]
-    assert info["output_name"] == ["cfel_output", "cfel_md_report"]
+    assert info["output"] == ["JSON", "TEXT", "JSON"]
+    assert info["output_name"] == ["cfel_output", "cfel_md_report", "intermediate_fits"]
     assert info["required_executables"] == ["HYPHYMPI", "mpirun"]
     assert info["required_conda_packages"] == ["hyphy"]
     assert info["documentation_url"] == "http://www.hyphy.org/methods/other/contrast-fel/"
@@ -2925,7 +2935,7 @@ def test_hyphy_cfel_renders_default_mpi_command_and_outputs(tmp_path: Path) -> N
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 4} '
         "HYPHYMPI contrast-fel --alignment input.fasta --tree input.nhx --code Universal "
         "--branch-set 'Internal branches' --branch-set 'Terminal branches' --srv Yes --permutations No "
-        "--pvalue 0.05 --qvalue 0.2 --kill-zero-lengths Yes "
+        "--p-value 0.05 --q-value 0.2 --kill-zero-lengths Yes "
         "--output /work/hyphy_cfel/cfel_output.json > /work/hyphy_cfel/cfel_stdout.md"
     )
 
@@ -2949,7 +2959,7 @@ def test_hyphy_cfel_renders_advanced_command_without_tree() -> None:
             "pvalue": 0.01,
             "qvalue": 0.1,
             "limit_to_sites": "1,3,5",
-            "save_lf_for_sites": "2-4",
+            "save_lf_for_sites": "2,4",
             "intermediate_fits": True,
             "kill_zero_lengths": "Constrain",
             "threads": 8,
@@ -2962,7 +2972,7 @@ def test_hyphy_cfel_renders_advanced_command_without_tree() -> None:
         '${GALAXY_MPIRUN:-mpirun --allow-run-as-root --oversubscribe -mca orte_tmpdir_base "${TMPDIR:-.}" -np 8} '
         "HYPHYMPI contrast-fel --alignment input.nex --code Vertebrate-mtDNA "
         "--branch-set Test --branch-set 'Reference group' --srv No --permutations Yes "
-        "--pvalue 0.01 --qvalue 0.1 --limit-to-sites 1,3,5 --save-lf-for-sites 2-4 "
+        "--p-value 0.01 --q-value 0.1 --limit-to-sites ,1,3,5 --save-lf-for-sites ,2,4 "
         "--intermediate-fits /work/hyphy_cfel/intermediate_fits.json --kill-zero-lengths Constrain "
         "--output /work/hyphy_cfel/cfel_output.json > /work/hyphy_cfel/cfel_stdout.md"
     )
@@ -3063,7 +3073,7 @@ def test_hyphy_conv_renders_default_command_and_outputs(tmp_path: Path) -> None:
         }
     ) == _hyphy_started(
         "cp conv-in1.fa conv_input.fa && "
-        "ENV='TOLERATE_NUMERICAL_ERRORS=1;' hyphy conv Universal 'Skip Deletions' "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' conv Universal 'Skip Deletions' "
         "conv_input.fa /work/hyphy_conv/proteins.nex"
     )
 
@@ -3084,7 +3094,7 @@ def test_hyphy_conv_renders_keep_deletions_command() -> None:
         }
     ) == _hyphy_started(
         "cp 'codon alignment.fa' conv_input.fa && "
-        "ENV='TOLERATE_NUMERICAL_ERRORS=1;' hyphy conv Vertebrate-mtDNA 'Keep Deletions' "
+        "hyphy 'ENV=TOLERATE_NUMERICAL_ERRORS=1;' conv Vertebrate-mtDNA 'Keep Deletions' "
         "conv_input.fa /work/hyphy_conv/proteins.nex"
     )
 
@@ -3230,3 +3240,62 @@ def test_hyphy_cln_validates_wrapper_inputs() -> None:
             "threads": 4,
         }
     ) is True
+
+
+def test_hyphy_cfel_returns_the_intermediate_fits_it_writes(tmp_path: Path) -> None:
+    node_class = _node_class("hyphy_cfel")
+
+    planned = node_class.PLAN_OUTPUTS({"intermediate_fits": True}, tmp_path)
+
+    assert [path.name for path in planned] == ["cfel_output.json", "cfel_stdout.md", "intermediate_fits.json"]
+    assert node_class.RETURN_NAMES[len(planned) - 1] == "intermediate_fits"
+
+
+def _stasis_run(tmp_path: Path, rows: list[list[float]]) -> tuple[subprocess.CompletedProcess[str], Path]:
+    pytest.importorskip("scipy")
+    source = tmp_path / "b_still.json"
+    source.write_text(json.dumps({"MLE": {"content": {"0": rows}}}), encoding="utf-8")
+    output = tmp_path / "clusters.json"
+    ran = subprocess.run(
+        [sys.executable, str(script_path("infer_stasis_clusters.py")), str(source), "--output", str(output)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return ran, output
+
+
+@pytest.mark.parametrize(("codons", "stasis"), [(20, 0), (20, 2), (6, 6)])
+def test_hyphy_infer_stasis_clusters_writes_an_empty_result_when_there_is_nothing_to_cluster(
+    tmp_path: Path, codons: int, stasis: int
+) -> None:
+    rows = [[0.0] * 12 + [100.0 if index < stasis else 1.0] for index in range(codons)]
+
+    ran, output = _stasis_run(tmp_path, rows)
+
+    assert ran.returncode == 0, ran.stderr
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["clusters"] == []
+    assert result["summary"] == {
+        "gene_length": codons,
+        "total_stasis_sites": stasis,
+        "critical_p_value": None,
+        "num_clusters": 0,
+    }
+
+
+def test_hyphy_infer_stasis_clusters_stops_on_a_file_without_b_still_sites(tmp_path: Path) -> None:
+    ran, output = _stasis_run(tmp_path, [])
+
+    assert ran.returncode != 0
+    assert "no site results" in ran.stdout
+    assert not output.exists()
+
+
+def test_hyphy_strike_ambigs_offers_a_field_for_its_helper_script() -> None:
+    info = shared_builtin_registry().object_info()["hyphy_strike_ambigs"]
+
+    kind, options = info["input"]["optional"]["batch_file"]
+    assert kind == "FILE"
+    assert options["default"] == ""
+    assert "strike-ambigs.bf" in options["description"]

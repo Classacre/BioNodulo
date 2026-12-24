@@ -26,6 +26,18 @@ class BreseqNode(CommandNode):
     ]
     RETURN_TYPES = ("HTML_REPORT", "HTML_REPORT", "TSV", "TSV", "ZIP", "TXT", "TSV", "PHYLIP", "JSON")
     RETURN_NAMES = ("report", "annreport", "output", "genomediff", "zip_output", "log", "tabdelim", "phylipout", "jsonout")
+    OUTPUT_NAME_BY_BASENAME = {
+        "report.html": "report",
+        "annotated_report.html": "annreport",
+        "output.gd": "output",
+        "annotated.gd": "genomediff",
+        "results.tar.gz": "zip_output",
+        "log.txt": "log",
+        "annotated.tsv": "tabdelim",
+        "comparison.phy": "phylipout",
+        "annotated.json": "jsonout",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["breseq", "gdtools", "tar"]
     DOCUMENTATION_URL = "https://barricklab.org/twiki/bin/view/Lab/ToolsBacterialGenomeResequencing"
     CITATION_DOIS = ["10.1007/978-1-4939-0554-6_12"]

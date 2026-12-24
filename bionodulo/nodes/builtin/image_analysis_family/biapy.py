@@ -29,6 +29,15 @@ class BiaPyNode(CommandNode):
     ]
     RETURN_TYPES = ("DIRECTORY", "DIRECTORY", "DIRECTORY", "DIRECTORY", "DIRECTORY", "YAML")
     RETURN_NAMES = ("predictions_raw", "predictions_post_proc", "test_metrics", "train_charts", "train_logs", "config_file")
+    OUTPUT_NAME_BY_BASENAME = {
+        "raw": "predictions_raw",
+        "post_proc": "predictions_post_proc",
+        "metrics": "test_metrics",
+        "train_charts": "train_charts",
+        "train_logs": "train_logs",
+        "config.yaml": "config_file",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["biapy", "ln", "mkdir", "mktemp", "mv", "python3"]
     REQUIRES_GPU = True
     DOCUMENTATION_URL = "https://biapy.readthedocs.io/"

@@ -29,11 +29,12 @@ class CDHitNode(CommandNode):
     RETURN_TYPES = ("TXT", "FASTA")
     RETURN_NAMES = ("clusters_out", "fasta_out")
     REQUIRED_EXECUTABLES = ["cd-hit", "cd-hit-est", "cd-hit-2d", "cd-hit-est-2d"]
-    DOCUMENTATION_URL = "http://weizhongli-lab.org/cd-hit/"
+    DOCUMENTATION_URL = "https://github.com/weizhongli/cdhit"
     CITATION_DOIS = CD_HIT_CITATION_DOIS
     CITATION_URLS = [f"{DOI_URL}{doi}" for doi in CD_HIT_CITATION_DOIS]
     CITATION_TEXT = CD_HIT_CITATION_TEXT
     VERSION = "4.8.1+galaxy0"
+    CACHE_VERSION = "4.8.1-limits"
     SHELL = True
 
     SEQUENCE_TYPES = ["protein", "nucleotide"]
@@ -109,21 +110,20 @@ class CDHitNode(CommandNode):
 
         if operation == "2d":
             cmd.extend(["-i2", str(inputs.get("fasta_in2", ""))])
-            if identity_style == "local":
-                cmd.extend(["-s2", str(inputs.get("cutoff_diff_len2", 1.0))])
-                cmd.extend(["-S2", str(inputs.get("aa_cutoff_diff_len2", 0))])
+            cmd.extend(["-s2", str(inputs.get("cutoff_diff_len2", 1.0))])
+            cmd.extend(["-S2", str(inputs.get("aa_cutoff_diff_len2", 0))])
 
         cmd.extend(["-b", str(inputs.get("band_width", 20))])
         cmd.extend(["-l", str(inputs.get("throw_away_len", 10))])
         if identity_style == "local":
             cmd.extend(["-G", "0"])
-            cmd.extend(["-aL", str(inputs.get("align_coverage_long", 0.0))])
-            cmd.extend(["-AL", str(inputs.get("align_coverage_long_control", 99999999))])
-            cmd.extend(["-aS", str(inputs.get("align_coverage_short", 0.0))])
-            cmd.extend(["-AS", str(inputs.get("align_coverage_short_control", 99999999))])
-            cmd.extend(["-A", str(inputs.get("align_coverage_min", 0))])
-            cmd.extend(["-s", str(inputs.get("cutoff_diff_len", 0.0))])
-            cmd.extend(["-S", str(inputs.get("aa_cutoff_diff_len", 999999))])
+        cmd.extend(["-aL", str(inputs.get("align_coverage_long", 0.0))])
+        cmd.extend(["-AL", str(inputs.get("align_coverage_long_control", 99999999))])
+        cmd.extend(["-aS", str(inputs.get("align_coverage_short", 0.0))])
+        cmd.extend(["-AS", str(inputs.get("align_coverage_short_control", 99999999))])
+        cmd.extend(["-A", str(inputs.get("align_coverage_min", 0))])
+        cmd.extend(["-s", str(inputs.get("cutoff_diff_len", 0.0))])
+        cmd.extend(["-S", str(inputs.get("aa_cutoff_diff_len", 999999))])
         cmd.extend(["-uL", str(inputs.get("max_unmatched_per_l", 1.0))])
         cmd.extend(["-uS", str(inputs.get("max_unmatched_per_s", 1.0))])
         cmd.extend(["-U", str(inputs.get("max_unmatched_len", 99999999))])
@@ -132,7 +132,8 @@ class CDHitNode(CommandNode):
         cmd.extend(["-sc", cls._bool_flag(inputs, "sort_cluster", False)])
         cmd.extend(["-sf", cls._bool_flag(inputs, "sort_fasta", False)])
         if inputs.get("print_alignment_overlap"):
-            cmd.extend(["-p", "1", "-d", str(inputs.get("desclen", 20))])
+            cmd.extend(["-p", "1"])
+        cmd.extend(["-d", str(inputs.get("desclen", 20))])
         cmd.extend(["-M", "${GALAXY_MEMORY_MB:-0}", "-T", "${GALAXY_SLOTS:-1}"])
         return _shell_join(cmd).replace("'${GALAXY_MEMORY_MB:-0}'", "${GALAXY_MEMORY_MB:-0}").replace(
             "'${GALAXY_SLOTS:-1}'",
@@ -211,6 +212,9 @@ class CDHitNode(CommandNode):
             validation = cls._validate_int_range(inputs, "protein_wordsize", 5, 2, 5)
             if validation is not True:
                 return validation
+            validation = cls._validate_int_range(inputs, "redtol", 2, 0, 5)
+            if validation is not True:
+                return validation
         for key in ("band_width", "throw_away_len"):
             validation = cls._validate_int_range(inputs, key, 20 if key == "band_width" else 10, 1)
             if validation is not True:
@@ -222,21 +226,27 @@ class CDHitNode(CommandNode):
         validation = cls._validate_int_range(inputs, "max_unmatched_len", 99999999, 0)
         if validation is not True:
             return validation
-        if style == "local":
-            for key in ("align_coverage_long", "align_coverage_short", "cutoff_diff_len", "cutoff_diff_len2"):
-                validation = cls._validate_float_range(inputs, key, 0.0 if key != "cutoff_diff_len2" else 1.0, 0.0, 1.0)
-                if validation is not True:
-                    return validation
-            for key, default in (
-                ("align_coverage_long_control", 99999999),
-                ("align_coverage_short_control", 99999999),
-                ("align_coverage_min", 0),
-                ("aa_cutoff_diff_len", 999999),
-                ("aa_cutoff_diff_len2", 0),
-            ):
-                validation = cls._validate_int_range(inputs, key, default, 0)
-                if validation is not True:
-                    return validation
+        for key in ("align_coverage_long", "align_coverage_short", "cutoff_diff_len", "cutoff_diff_len2"):
+            validation = cls._validate_float_range(inputs, key, 0.0 if key != "cutoff_diff_len2" else 1.0, 0.0, 1.0)
+            if validation is not True:
+                return validation
+        for key, default in (
+            ("align_coverage_long_control", 99999999),
+            ("align_coverage_short_control", 99999999),
+            ("align_coverage_min", 0),
+            ("aa_cutoff_diff_len", 999999),
+            ("aa_cutoff_diff_len2", 0),
+        ):
+            validation = cls._validate_int_range(inputs, key, default, 0)
+            if validation is not True:
+                return validation
+        if style == "local" and not any(
+            float(inputs.get(key) or 0) for key in ("align_coverage_long", "align_coverage_short", "align_coverage_min")
+        ):
+            return (
+                "identity_style local needs align_coverage_long, align_coverage_short or align_coverage_min above 0: "
+                "cd-hit does not run without one"
+            )
         return True
 
     @classmethod
@@ -258,7 +268,7 @@ class CDHitNode(CommandNode):
                 "similarity": ("FLOAT", {"default": 0.9, "min": 0.4, "max": 1.0, "description": "Sequence identity threshold"}),
                 "protein_wordsize": ("INT", {"default": 5, "min": 2, "max": 5, "description": "Protein word size"}),
                 "nucleotide_wordsize": ("INT", {"default": 10, "min": 4, "max": 11, "description": "Nucleotide word size"}),
-                "redtol": ("INT", {"default": 2, "description": "Tolerance for redundancy in protein mode"}),
+                "redtol": ("INT", {"default": 2, "min": 0, "max": 5, "description": "Tolerance for redundancy in protein mode, 0 to 5"}),
                 "compare_both_strands": ("BOOLEAN", {"default": False, "description": "Compare both strands in nucleotide mode"}),
                 "mask": ("STRING", {"default": "", "description": "Masking letters for nucleotide mode, for example NX"}),
                 "match": ("INT", {"default": 2, "description": "Nucleotide match score"}),
@@ -269,17 +279,24 @@ class CDHitNode(CommandNode):
                 "throw_away_len": ("INT", {"default": 10, "min": 1, "description": "Length threshold for throwing away short sequences"}),
                 "identity_style": (
                     "STRING",
-                    {"default": "global", "options": cls.IDENTITY_STYLES, "description": "Use global or local sequence identity"},
+                    {
+                        "default": "global",
+                        "options": cls.IDENTITY_STYLES,
+                        "description": (
+                            "Use global or local sequence identity; local needs align_coverage_long, align_coverage_short "
+                            "or align_coverage_min above 0"
+                        ),
+                    },
                 ),
-                "align_coverage_long": ("FLOAT", {"default": 0.0, "min": 0, "max": 1, "description": "Local-mode coverage for longer sequence"}),
+                "align_coverage_long": ("FLOAT", {"default": 0.0, "min": 0, "max": 1, "description": "Minimum part of the longer sequence the alignment covers"}),
                 "align_coverage_long_control": ("INT", {"default": 99999999, "min": 0, "description": "Maximum uncovered residues for longer sequence"}),
-                "align_coverage_short": ("FLOAT", {"default": 0.0, "min": 0, "max": 1, "description": "Local-mode coverage for shorter sequence"}),
+                "align_coverage_short": ("FLOAT", {"default": 0.0, "min": 0, "max": 1, "description": "Minimum part of the shorter sequence the alignment covers"}),
                 "align_coverage_short_control": ("INT", {"default": 99999999, "min": 0, "description": "Maximum uncovered residues for shorter sequence"}),
                 "align_coverage_min": ("INT", {"default": 0, "min": 0, "description": "Minimum alignment coverage in residues"}),
                 "cutoff_diff_len": ("FLOAT", {"default": 0.0, "min": 0, "max": 1, "description": "Length difference cutoff"}),
                 "aa_cutoff_diff_len": ("INT", {"default": 999999, "min": 0, "description": "Length difference cutoff in residues"}),
-                "cutoff_diff_len2": ("FLOAT", {"default": 1.0, "min": 0, "max": 1, "description": "2D local-mode length difference cutoff"}),
-                "aa_cutoff_diff_len2": ("INT", {"default": 0, "min": 0, "description": "2D local-mode length difference cutoff in residues"}),
+                "cutoff_diff_len2": ("FLOAT", {"default": 1.0, "min": 0, "max": 1, "description": "Length difference cutoff for the second dataset in 2d"}),
+                "aa_cutoff_diff_len2": ("INT", {"default": 0, "min": 0, "description": "Length difference cutoff for the second dataset in 2d, in residues"}),
                 "max_unmatched_per_l": ("FLOAT", {"default": 1.0, "min": 0, "max": 1, "description": "Maximum unmatched fraction for longer sequence"}),
                 "max_unmatched_per_s": ("FLOAT", {"default": 1.0, "min": 0, "max": 1, "description": "Maximum unmatched fraction for shorter sequence"}),
                 "max_unmatched_len": ("INT", {"default": 99999999, "min": 0, "description": "Maximum unmatched length"}),

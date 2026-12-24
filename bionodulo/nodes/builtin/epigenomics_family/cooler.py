@@ -26,11 +26,7 @@ class CoolerNode(SparseOutputEpigenomicsNode):
     REQUIRED_EXECUTABLES = ["cooler"]
     REQUIRED_CONDA_PACKAGES = ["cooler"]
     TRANSITIVE_EXECUTABLES = ("sort", "bgzip", "pairix")
-    CONDITIONAL_OUTPUTS = {
-        "cload": ("base_cool", "mcool"),
-        "csort": ("sorted_pairs", "sorted_pairs_index"),
-        "balance": ("balanced_cooler",),
-    }
+    MODES = ("cload", "csort", "balance")
     SHELL = True
 
     @classmethod
@@ -61,7 +57,7 @@ class CoolerNode(SparseOutputEpigenomicsNode):
         if path_value(_split_uri(inputs.get("input_data", ""))[0]) is None:
             return "input_data is required"
         mode = str(inputs.get("mode", "cload"))
-        if mode not in cls.CONDITIONAL_OUTPUTS:
+        if mode not in cls.MODES:
             return "mode must be one of: cload, csort, balance"
         if mode in {"cload", "csort"} and path_value(inputs.get("chrom_sizes")) is None:
             return f"chrom_sizes is required for {mode}"
@@ -93,9 +89,15 @@ class CoolerNode(SparseOutputEpigenomicsNode):
         return cls._mode_paths(inputs, node_out)
 
     @classmethod
-    def MAP_PLANNED_OUTPUTS(cls, inputs: dict[str, Any], planned_paths: list[Path]) -> dict[str, Path]:
-        names = cls.CONDITIONAL_OUTPUTS[str(inputs.get("mode", "cload"))]
-        return dict(zip(names, planned_paths, strict=True))
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Path]:
+        names = {
+            "matrix.cool": "base_cool",
+            "mcool.mcool": "mcool",
+            "sorted.pairs.gz": "sorted_pairs",
+            "sorted.pairs.gz.px2": "sorted_pairs_index",
+            "balanced.cool": "balanced_cooler",
+        }
+        return {names[path.name]: path for path in planned_paths}
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

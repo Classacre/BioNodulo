@@ -1,0 +1,146 @@
+// The one question before the desktop app runs a workflow in the cloud: which
+// files leave this computer, on which machine the run goes and what it costs
+// while it runs, and which passwords go along. Asked before the first byte is
+// sent. A run that names no file of this computer and holds no password is not
+// asked about: the press was the answer. And what the message of such a run says
+// of where it is found later. Loaded with the first run in the cloud.
+
+import type { RunCompute } from '@bionodulo/contract';
+import { getDefaultStore } from 'jotai';
+import { createElement } from 'react';
+import i18n from '../../i18n';
+import '../../i18n/locales/en-surfaces/cloudRunQuestion';
+import { cloudConfigAtom, computeSpecAtom } from '../../state/appAtoms';
+import { confirmDialog } from '../../state/dialogs';
+import { runQuestionOpenAtom } from '../../state/runAtoms';
+import type { InputSpec, ObjectInfo, Workflow } from '../../types';
+import { specCreditsPerHour, specLabel, specToRunBody } from '../../utils/computeSpec';
+import { accountUrlFrom } from '../../utils/accountUrl';
+import { formatBytes } from '../../utils/formatBytes';
+import { openExternal } from '../../utils/links';
+import { paramLabel } from '../../utils/paramLabels';
+import { redactSecrets } from '../../utils/redaction';
+import { getInnerWorkflow } from '../../utils/subgraphView';
+import { loadComputeRates } from '../cloudRuns/computeRates';
+import { nodeTitleOf } from '../issues/graphChecks';
+import type { RunNote } from '../runFeedback/runFeedback';
+
+/** Files, and places of passwords, that are named before the rest is counted. */
+const NAMED = 8;
+
+/** A file or a folder of this computer that the run reads. */
+export interface LocalInput {
+  /** The text the step holds. */
+  path: string;
+  size: number;
+}
+
+const store = getDefaultStore();
+
+type Values = Record<string, unknown>;
+const isRecord = (value: unknown): value is Values => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/** A value that only names a run parameter; whether that one is a password is asked of the parameter. */
+const isReference = (value: unknown) => typeof value === 'string' && /^\s*\{\{[^{}]*\}\}\s*$/.test(value);
+
+/** What a subgraph node holds beside values: its steps and its own parameters are read one by one, and its ports hold names. */
+const SUBGRAPH_STRUCTURE: ReadonlySet<string> = new Set(['workflow', 'input_ports', 'output_ports']);
+
+/**
+ * Where the workflow or the run's parameters hold a password, by the rule that
+ * masks them elsewhere (utils/redaction), as "S3 Download: Secret key". Steps
+ * that are switched off count: the whole workflow is stored. A subgraph's own
+ * workflow may declare parameters too, which an imported one does.
+ */
+export function passwordPlaces(workflow: Workflow, parameters: Values, objectInfo: ObjectInfo): string[] {
+  const places = new Set<string>();
+  const add = (step: string, name: string, spec?: InputSpec) => {
+    places.add(i18n.t('cloudRunQuestion.place', { step, field: paramLabel(name, spec) }));
+  };
+  const read = ({ nodes, parameters: declared }: Partial<Workflow>, around: readonly string[], given: Values) => {
+    for (const node of nodes ?? []) {
+      const meta = objectInfo[node.type] ?? node.node_info ?? null;
+      const titles = [...around, nodeTitleOf(node, meta)];
+      const inner = node.type === 'subgraph' ? getInnerWorkflow(node) : null;
+      // The parameters of a run reach the top level only.
+      if (inner) read({ ...inner, parameters: (node.params.workflow as Partial<Workflow>).parameters }, titles, {});
+      // An importer may write a node's values under inputs or widgets.
+      for (const values of [node.params, (node as unknown as Values).inputs, (node as unknown as Values).widgets]) {
+        if (!isRecord(values)) continue;
+        const own = Object.fromEntries(Object.entries(values).filter(([name]) => !inner || !SUBGRAPH_STRUCTURE.has(name)));
+        const masked = (redactSecrets({ type: node.type, params: own }) as { params: Values }).params;
+        for (const [name, value] of Object.entries(own)) {
+          if (isReference(value) || JSON.stringify(masked[name]) === JSON.stringify(value)) continue;
+          add(titles.join(' / '), name, meta?.input_types?.required?.[name] ?? meta?.input_types?.optional?.[name]);
+        }
+      }
+    }
+    for (const parameter of Array.isArray(declared) ? declared : []) {
+      if (!parameter?.name) continue;
+      const held = [given[parameter.name], parameter.value, parameter.default];
+      const masked = held.map(value => redactSecrets(value, parameter.name));
+      if (JSON.stringify(masked) !== JSON.stringify(held)) add(around.join(' / ') || i18n.t('parameters.runPromptTitle'), parameter.name);
+    }
+  };
+  read(workflow, [], parameters);
+  return [...places];
+}
+
+/** The first of a list by name, then how many more. */
+function named(texts: readonly string[]): string {
+  const files = texts.slice(0, NAMED).join(', ');
+  return texts.length > NAMED ? i18n.t('cloudRunQuestion.andMore', { files, count: texts.length - NAMED }) : files;
+}
+
+/** The person's answer; `machine` is the one the question named, which the run then asks for whatever is chosen meanwhile. */
+export type CloudRunAnswer = { go: false } | { go: true; machine?: RunCompute };
+
+export async function askBeforeCloudRun(
+  workflow: Workflow, parameters: Values, objectInfo: ObjectInfo, files: readonly LocalInput[],
+): Promise<CloudRunAnswer> {
+  const passwords = passwordPlaces(workflow, parameters, objectInfo);
+  if (files.length === 0 && passwords.length === 0) return { go: true };
+
+  const rates = await loadComputeRates();
+  const spec = store.get(computeSpecAtom);
+  const size = (bytes: number) => formatBytes(bytes, i18n.t, i18n.language);
+  const text = [
+    ...(files.length > 0 ? [i18n.t('cloudRunQuestion.files', {
+      count: files.length,
+      files: named(files.map(file => i18n.t('cloudRunQuestion.file', { path: file.path.trim(), size: size(file.size) }))),
+      size: size(files.reduce((sum, file) => sum + file.size, 0)),
+    })] : []),
+    i18n.t('cloudRunQuestion.machine', {
+      machine: specLabel(spec, rates), each: specCreditsPerHour(spec, rates).toLocaleString(i18n.language),
+    }),
+    i18n.t(files.length > 0 ? 'cloudRunQuestion.storedWithPaths' : 'cloudRunQuestion.stored'),
+    ...(passwords.length > 0
+      ? [i18n.t('cloudRunQuestion.password', { count: passwords.length, places: named(passwords) })] : []),
+  ];
+  store.set(runQuestionOpenAtom, true);
+  try {
+    const go = await confirmDialog({
+      title: i18n.t('cloudRunQuestion.title', { name: workflow.name || i18n.t('common.untitled') }),
+      // A path has no blank to break at. Many long ones scroll by themselves:
+      // what is said after them, a password above all, stays in sight.
+      message: createElement('div', { style: { overflowWrap: 'anywhere' } },
+        ...text.map((line, index) => createElement('p', {
+          key: index,
+          ...(index === 0 && files.length > 1 ? { tabIndex: 0, style: { margin: 0, maxHeight: '30vh', overflowY: 'auto' } }
+            : { style: { margin: index ? '10px 0 0' : 0 } }),
+        }, line))),
+      confirmLabel: i18n.t(files.length > 0 ? 'cloudRunQuestion.uploadAndRun' : 'cloudRunQuestion.run'),
+    });
+    return go ? { go, machine: specToRunBody(spec, rates) } : { go };
+  } finally {
+    store.set(runQuestionOpenAtom, false);
+  }
+}
+
+/** This app does not list a cloud run again after a restart: its message says where the run is found then, with the way there. */
+export function whereTheRunIsFound(): RunNote {
+  const url = `${accountUrlFrom(store.get(cloudConfigAtom)?.accountUrl)}/dashboard`;
+  return {
+    message: i18n.t('cloudRunQuestion.whereFound'),
+    actions: [{ label: i18n.t('cloudRunQuestion.openAccount'), onClick: () => openExternal(url) }],
+  };
+}
