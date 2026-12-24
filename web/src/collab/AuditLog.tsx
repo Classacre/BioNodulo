@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { AuditEntry } from './types';
 import Dialog from '../components/ui/Dialog';
 import { apiGet, apiGetBlob } from '../api/client';
+import { collabHostOf } from '../api/remoteBase';
 import { logError } from '../state/logging';
 import '../i18n/locales/en-surfaces/collab';
 
@@ -51,7 +52,7 @@ export default function AuditLog({ workflowId, isOpen, onClose }: AuditLogProps)
       if (filterTo) params.set('to_date', filterTo);
       const query = params.toString();
       const data = await apiGet<{ entries: AuditEntry[]; count: number }>(
-        `${API_BASE}/workflows/${workflowId}/audit${query ? `?${query}` : ''}`,
+        `${API_BASE}/workflows/${workflowId}/audit${query ? `?${query}` : ''}`, { collabHost: collabHostOf(workflowId) },
       );
       setEntries(data.entries ?? []);
       setError(null);
@@ -113,7 +114,7 @@ export default function AuditLog({ workflowId, isOpen, onClose }: AuditLogProps)
       if (filterTo) params.set('to_date', filterTo);
       const query = params.toString();
       const blob = await apiGetBlob(
-        `${API_BASE}/workflows/${workflowId}/audit/export${query ? `?${query}` : ''}`,
+        `${API_BASE}/workflows/${workflowId}/audit/export${query ? `?${query}` : ''}`, { collabHost: collabHostOf(workflowId) },
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
