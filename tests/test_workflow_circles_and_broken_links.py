@@ -342,8 +342,11 @@ def _semantic_errors(workflow: dict[str, Any], registry: NodeRegistry) -> int:
     ({"inputs": {"method": {"value": "cpm"}}}, ["cpm"]),
     ({"params": {"method": "cpm"}, "inputs": {"method": "log2"}}, []),
     ({"params": {"method": "cpm"}, "inputs": {"method": {"value": "log2"}}}, []),
-    ({"params": {"method": "cpm"}, "inputs": {"method": {"type": "STRING"}}}, ["cpm"]),
-    ({"params": {"method": "cpm"}, "inputs": {"method": None}}, ["cpm"]),
+    # A bare type description and a null under ``inputs`` are what the RUN hands
+    # the step, so the checks read them and judge nothing: the state the step
+    # guarantees is unknown, which is a warning on the link, not a violation.
+    ({"params": {"method": "cpm"}, "inputs": {"method": {"type": "STRING"}}}, []),
+    ({"params": {"method": "cpm"}, "inputs": {"method": None}}, []),
 ])
 def test_the_data_contracts_judge_the_value_under_inputs(
     registry: NodeRegistry, tmp_path: Path, normalize: dict[str, Any], observed: list[str]
@@ -353,6 +356,18 @@ def test_the_data_contracts_judge_the_value_under_inputs(
 
     assert _semantic_errors(workflow, registry) == len(observed)
     assert [violation.observed_value for violation in executor.check_semantics(workflow, {}).violations] == observed
+
+
+@pytest.mark.parametrize("entry", [{"type": "STRING"}, None])
+def test_a_step_handed_a_description_instead_of_a_value_is_said_so_and_refused_by_nothing(
+    registry: NodeRegistry, entry: Any
+) -> None:
+    """What the run hands the step is no value of its field: the person is told, and nothing is refused for it."""
+    result = validate_workflow(_normalized_into_deseq2(params={"method": "cpm"}, inputs={"method": entry}), registry)
+
+    assert [warning for warning in result.warnings if "'method'" in warning and "holds" in warning] != []
+    # The workflow has an unrelated error of its own (DESeq2 needs its sample sheet); none is about 'method'.
+    assert [error for error in result.errors if "'method'" in error] == []
 
 
 @pytest.mark.parametrize("entry", ["{{m}}", {"value": "{{ m }}"}])

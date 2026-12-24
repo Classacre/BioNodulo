@@ -167,7 +167,8 @@ describe('pressing Run on a proposed run', () => {
     await press.finish(['r-closed']);
 
     // The saved chat has it, so a reload shows it too.
-    expect(savedSteps().map(step => step.runProposalOutcome).filter(Boolean)).toEqual([{ choice: 'run', runIds: ['r-closed'] }]);
+    expect(savedSteps().map(step => step.runProposalOutcome).filter(Boolean))
+      .toEqual([{ choice: 'run', runIds: ['r-closed'], where: 'local' }]);
     await chat();
     expect(settledCards()).toHaveLength(1);
     expect(settledCards()[0]).toHaveTextContent('You started this run.');

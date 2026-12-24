@@ -758,9 +758,11 @@ HOSTILE: dict[str, tuple[dict[str, Any], str, bool]] = {
         _workflow(TEXT, EMPTY_CMD, edges=[{"source_node": "src", "output": "value", "target_node": "cmd_1", "input": "command"}]),
         SHAPE, True),
     "a link with an empty target beside its to": (_workflow(TEXT, EMPTY_CMD, edges=[{**TEXT_TO_CMD, "target": ""}]), SHAPE, True),
+    # The engine reads the editor's own form first where it is complete for both
+    # ends, so the flat name beside it reaches nothing: the command stays empty.
     "a link whose to names another input beside it": (
         _workflow(TEXT, EMPTY_CMD, edges=[{"id": "e1", "from": {"node": "src", "output": "value"},
-                                           "to": {"node": "cmd_1", "input": "timeout"}, "target_input": "command"}]), SHAPE, True),
+                                           "to": {"node": "cmd_1", "input": "timeout"}, "target_input": "command"}]), SHAPE, False),
     "links under another key: the executor reads only edges": (
         {**_workflow(TEXT, EMPTY_CMD), "links": [TEXT_TO_CMD], "connections": [TEXT_TO_CMD]}, SHAPE, False),
     "a link written inside inputs as a pair: the executor takes it as a value": (
