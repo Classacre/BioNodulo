@@ -103,10 +103,10 @@ class BigWigOutlierBedNode(CommandNode):
             return validation
         # The helper takes a cut-off of 0 for none at all and then leaves that region file out.
         outputs = cls._output_names(str(inputs.get("outbeds", "outhilo")))
-        for name, output_name in (("qlo", "bedoutlo"), ("qhi", "bedouthi")):
+        for name, output_name, word in (("qlo", "bedoutlo", "low"), ("qhi", "bedouthi", "high")):
             value = inputs.get(name)
             if output_name in outputs and value not in (None, "") and float(value) == 0:
-                return f"{name} 0 writes no {output_name[5:]} region file: use a {name} above 0 or another outbeds choice"
+                return f"{name} 0 writes no file of {word} regions: use a {name} above 0 or another outbeds choice"
         return True
 
     @classmethod

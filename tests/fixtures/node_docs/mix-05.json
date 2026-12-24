@@ -16,7 +16,7 @@
     "source": "https://github.com/galaxyproject/tools-iuc/blob/main/tools/bigwig_outlier_bed/bigwig_outlier_bed.py",
     "make": {"bigwig_outlier_bed.py": "# stand-in for the helper\n"},
     "inputs": {"bigwig": ["/data/a.bw"], "outbeds": "outlohi", "qlo": 0, "script": "{tmp}/bigwig_outlier_bed.py"},
-    "refuses": "qlo 0"
+    "refuses": "qlo 0 writes no file of low regions"
   },
   {
     "finding": "N0965",
@@ -25,7 +25,7 @@
     "source": "https://github.com/galaxyproject/tools-iuc/blob/main/tools/bigwig_outlier_bed/bigwig_outlier_bed.py",
     "make": {"bigwig_outlier_bed.py": "# stand-in for the helper\n"},
     "inputs": {"bigwig": ["/data/a.bw"], "outbeds": "outhi", "qhi": 0, "script": "{tmp}/bigwig_outlier_bed.py"},
-    "refuses": "qhi 0"
+    "refuses": "qhi 0 writes no file of high regions"
   },
   {
     "finding": "N0944",
