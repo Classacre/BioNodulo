@@ -10,5 +10,5 @@ class MMseqs2TaxonomyAssignmentNode(_MMseqs2TaxonomyAssignmentContract):
         "taxo_result.txt": "kraken_report",
         "taxo_result.html": "krona_report",
     }
-    CACHE_VERSION = "outputs-by-name"
+    CACHE_VERSION = "17-b804f-tooldefaults-outputs-by-name"
     UPSTREAM_SYMBOL = "MMseqs2TaxonomyAssignmentNode"

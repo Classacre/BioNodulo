@@ -118,7 +118,7 @@
   "delly_call": {"bam_index": "@bam.bam.bai"},
   "dorado_demux": {"kit_name": "SQK-NBD114-24"},
   "dss_dmr": {"methylation_files": ["@one.tsv", "@two.tsv"]},
-  "exonerate": {"gff3_converter": "@exonerategff_to_gff3.py"},
+  "exonerate": {"gff3_converter": "@my_exonerate_gff3.py"},
   "extract_metaphlan_database": {"customizemetadata_script": "@customizemetadata.py"},
   "fargene": {"R1": "@", "R2": "@"},
   "fasta-stats": {"script_path": "@fasta-stats.py"},
@@ -235,6 +235,7 @@
    {"reference_genome_source": "history", "genome_fasta": "@", "fa_outputs": ["exons", "cds", "pep"]},
    {"merge_sel": "merge", "merge_options": ["dupinfo"]}
   ],
+  "gtftobed12": [{"advanced_options_selector": "advanced", "infoOut": true}],
   "hybpiper": [{
    "hybpiper_job": "stats", "hybpiper_results": ["@results.tar"], "sample_names": ["a"], "heatmap": true,
    "sequence_type_select": ["dna", "aa", "intron", "supercontig"]
@@ -246,6 +247,7 @@
    {"input_selector": "paired", "reads": ["@a_1.fastq", "@a_2.fastq"]},
    {"input_selector": "aligned", "aligned_input": "@a.bam", "aligned_input_index": "@a.bam.bai", "subsample_type": "coverage", "coverage": 10}
   ],
+  "star_align": [{"chim_segment_min": 15}],
   "taxpasta": [{"output_format": "BIOM", "action": "merge"}]
  },
  "helper_folders": {
@@ -363,7 +365,7 @@
    }
   },
   "the run hands on what is planned": {
-   "at_most": 27,
+   "at_most": 28,
    "nodes": {
     "bismark_genome_preparation": "needs real file content",
     "bwa_mem2_idx": "needs real file content",
@@ -381,6 +383,7 @@
     "minigraph_cactus": "needs real file content",
     "msdial_processing": "needs real file content",
     "mzmine_batch_processing": "needs real file content",
+    "pggb_build": "needs real file content",
     "qualimap": "needs real file content",
     "qualimap_bamqc": "needs real file content",
     "rnaeval_energy": "needs real file content",

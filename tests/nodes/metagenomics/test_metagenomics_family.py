@@ -381,6 +381,12 @@ def test_humann_argv_requires_upstream_taxonomy_and_both_reference_databases() -
         "1",
         "--taxonomic-profile",
         "profile.tsv",
+        # Against the tool's intent, and only until the humann environment pins
+        # a MetaPhlAn whose `--version` last line HUMAnN can parse: without the
+        # flag every run aborts at startup. The flag makes the required profile
+        # and --prescreen-threshold inert (N1096); the node's own comment says
+        # what has to happen before it goes.
+        "--bypass-prescreen",
         "--nucleotide-database",
         "/db/chocophlan",
         "--protein-database",

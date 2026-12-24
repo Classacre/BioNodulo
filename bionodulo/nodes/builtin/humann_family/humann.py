@@ -39,7 +39,6 @@ class HUMAnNNode(MetagenomicsCommandNode):
     # environment: the bioconda humann build targets 3.12 but does not say so.
     REQUIRED_CONDA_PACKAGES = ["humann", "python"]
     VERSION = "3.9"
-    CACHE_VERSION = "3.9-prescreen"
     BIOCONDA_VERSION = VERSION
     BIOCONDA_CONSTRAINT = "humann=3.9"
     BIOCONDA_PACKAGE_URL = "https://anaconda.org/bioconda/humann/files?version=3.9"
@@ -271,14 +270,20 @@ class HUMAnNNode(MetagenomicsCommandNode):
             str(inputs.get("threads", 1)),
             "--taxonomic-profile",
             path_value(inputs.get("taxonomic_profile")),
-            # --bypass-prescreen must not be sent: with it, create_custom_database
+            # Sent against the tool's intent, and only until the environment can
+            # do without it. With this flag create_custom_database
             # (humann/search/prescreen.py) adds every file of the ChocoPhlAn
             # directory and never reads the species of the profile, so the
-            # required profile and prescreen_threshold would do nothing. HUMAnN
-            # version-checks MetaPhlAn instead by the last line of
-            # `metaphlan --version`, which is only the version below 4.1.2, so
-            # the environment needs such a MetaPhlAn. Build 2 of the bioconda
-            # humann 3.9 package asks for it; build 0 takes any from 4.0.
+            # required profile and --prescreen-threshold do nothing: the search
+            # covers the whole database. Dropping it is the repair, but then
+            # HUMAnN version-checks MetaPhlAn by the LAST line of
+            # `metaphlan --version`, and the metaphlan 4.2.4 this environment
+            # pins prints a database line after the version, so the parse raises
+            # and every run aborts with "CRITICAL ERROR: Can not call software
+            # version for metaphlan". The flag goes once the humann environment
+            # pins metaphlan >=4.0,<4.1.2 (or bioconda humann 3.9 build 2, which
+            # carries that limit itself) and the lock is made again.
+            "--bypass-prescreen",
             "--nucleotide-database",
             path_value(inputs.get("nucleotide_database")),
             "--protein-database",
