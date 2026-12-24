@@ -443,7 +443,7 @@ def test_column_maker_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
     assert info["output_name"] == ["out_file1"]
     assert info["required_executables"] == ["python"]
     assert info["required_conda_packages"] == ["python", "numpy"]
-    assert info["documentation_url"] == "https://doi.org/10.1093/nar/gkae410"
+    assert info["documentation_url"] == "https://github.com/galaxyproject/tools-iuc/tree/main/tools/column_maker"
     assert info["citation_dois"] == ["10.1093/nar/gkae410"]
     assert info["citation_urls"] == ["https://doi.org/10.1093/nar/gkae410"]
     assert "Galaxy platform for accessible" in info["citation_text"]
@@ -674,6 +674,34 @@ def test_compose_text_param_validates_components_and_parameter_types() -> None:
         "float component_value must be numeric"
     )
     assert node_class.VALIDATE_INPUTS({"components": [{"select_param_type": "text", "component_value": "ok"}]}) is True
+
+
+def test_compose_text_param_single_component_is_used_when_components_is_empty() -> None:
+    node_class = _node_class("compose_text_param")
+
+    assert node_class.VALIDATE_INPUTS({"components": [], "select_param_type": "text", "component_value": "abc"}) is True
+    assert asyncio.run(node_class().run(components=[], select_param_type="text", component_value="abc")) == ("abc",)
+    assert asyncio.run(node_class().run(components=[], select_param_type="integer", component_value="7")) == ("7",)
+    assert asyncio.run(
+        node_class().run(
+            components=[{"select_param_type": "text", "component_value": "x"}], component_value="ignored"
+        )
+    ) == ("x",)
+    assert node_class.VALIDATE_INPUTS({"components": [], "select_param_type": "integer", "component_value": "1.5"}) == (
+        "integer component_value must be an integer"
+    )
+    assert node_class.VALIDATE_INPUTS({"components": [], "component_value": ""}) == "at least one component is required"
+
+
+def test_calculate_numeric_param_single_value_inputs_do_not_replace_components() -> None:
+    node_class = _node_class("calculate_numeric_param")
+    inputs = node_class.INPUT_TYPES()["optional"]
+
+    assert "no effect" in inputs["component_value"][1]["description"]
+    assert "no effect" in inputs["arith"][1]["description"]
+    assert node_class.VALIDATE_INPUTS({"components": [], "component_value": 5, "arith": "+"}) == (
+        "at least two components are required"
+    )
 
 
 def test_compress_file_exposes_galaxy_metadata_without_citations() -> None:

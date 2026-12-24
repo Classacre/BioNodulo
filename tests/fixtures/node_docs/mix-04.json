@@ -99,5 +99,26 @@
     ],
     "why": "With -t datamash writes its result with the same delimiter, so a comma file gave comma-separated text in a file that is typed and named as tab-separated.",
     "source": "https://manpages.debian.org/unstable/datamash/datamash.1.en.html"
+  },
+  {
+    "finding": "N0931",
+    "node": "Add_a_column1",
+    "inputs": {
+      "input": "{tmp}/in.tsv",
+      "column_types": "str,int",
+      "header_lines_select": "yes",
+      "cond": "c2*2",
+      "script_path": "{tmp}/helper/column_maker.py"
+    },
+    "make": {
+      "in.tsv": "name\tn\na\t1\n",
+      "helper/column_maker.py": "# helper\n"
+    },
+    "has": [
+      "c2*2;;New Column'",
+      "--header"
+    ],
+    "why": "With a header line and no column name the tool stops with a request for a name; the Galaxy wrapper sends New Column when none is typed.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/8eb66da/tools/column_maker/column_maker.py"
   }
 ]
