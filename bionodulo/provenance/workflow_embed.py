@@ -19,7 +19,7 @@ from typing import Any
 from uuid import uuid4
 
 from bionodulo.core.paths import lies_in_run, own_run_file
-from bionodulo.workflow.workflow_file import workflow_for_file
+from bionodulo.workflow.workflow_file import workflow_for_result
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ def embed_workflow_in_outputs(
     custom_metadata: dict[str, Any] | None = None,
     *,
     run_dir: str | Path,
+    registry: Any = None,
 ) -> list[str]:
     """Embed workflow provenance into the output files of one run.
 
@@ -56,11 +57,14 @@ def embed_workflow_in_outputs(
         custom_metadata: Additional metadata to include alongside workflow.
         run_dir: The folder of the run; for the inner run of a subgraph, the
             folder of the subgraph's step.
+        registry: The node registry of the run, which knows the defaults that
+            are no credentials (see
+            :func:`~bionodulo.workflow.workflow_file.workflow_for_result`).
 
     Returns:
         List of file paths that were successfully embedded.
     """
-    provenance_payload = _build_provenance_payload(workflow, custom_metadata)
+    provenance_payload = _build_provenance_payload(workflow, custom_metadata, registry)
     embedded: list[str] = []
 
     for artifact in artifact_paths:
@@ -250,13 +254,14 @@ def _extract_from_text(path: Path) -> dict[str, Any] | None:
 def _build_provenance_payload(
     workflow: dict[str, Any],
     custom_metadata: dict[str, Any] | None,
+    registry: Any = None,
 ) -> dict[str, Any]:
     """Build the provenance payload dict."""
     from bionodulo import __version__
     from bionodulo.core.credentials import redact_tree
 
     payload = {
-        "workflow": redact_tree(workflow_for_file(workflow)),
+        "workflow": workflow_for_result(workflow, registry),
         "embedded_at": datetime.now(timezone.utc).isoformat(),
         "bionodulo_version": __version__,
     }

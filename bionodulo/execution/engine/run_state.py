@@ -289,7 +289,9 @@ def embed_workflow(state: RunState, artifacts: list[dict[str, Any]]) -> None:
     try:
         from bionodulo.provenance.workflow_embed import embed_workflow_in_outputs
 
-        embed_workflow_in_outputs(state.workflow, artifacts, run_dir=state.run_root)
+        embed_workflow_in_outputs(
+            state.workflow, artifacts, run_dir=state.run_root, registry=state.executor.registry
+        )
     except Exception:
         logger.exception("Failed to embed workflow provenance for run %s", state.run_id)
 
@@ -421,6 +423,7 @@ async def finish_run(state: RunState, semantic_result: Any) -> dict[str, Any]:
             write_run_crate(
                 state.run_root / "ro-crate",
                 state.workflow,
+                registry=executor.registry,
                 run_summary={
                     "status": final_status,
                     "metadata": run_metadata,
