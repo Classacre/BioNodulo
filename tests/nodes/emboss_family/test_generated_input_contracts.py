@@ -167,3 +167,25 @@ def test_every_page_of_the_plot_is_collected_in_one_folder(node_id: str, tmp_pat
     assert node.OUTPUT_FILENAMES[-2:] == ("pages/graph.1.png", "pages")
     node.PREPARE_EXECUTION({"output": str(step)}, [step / "out"])
     assert (step / "pages").is_dir()
+
+
+def test_pepinfo_does_not_demand_a_plot_it_was_told_not_to_draw(tmp_path: Path) -> None:
+    """pepinfo plots nothing with generalplot and hydropathyplot both off.
+
+    ``do_plot = do_general || do_hydropathy`` in emboss/pepinfo.c, and only under
+    it is a page displayed, so the table may be the whole result of a run.
+    """
+    node = node_class("emboss_pepinfo")
+    step = tmp_path / "run" / "emboss_pepinfo"
+    step.mkdir(parents=True)
+    inputs = {
+        "sequence": str(tmp_path / "protein.fasta"),
+        "generalplot": False,
+        "hydropathyplot": False,
+        "output": str(step),
+    }
+
+    planned = node.PLAN_OUTPUTS(dict(inputs), step.parent)
+    assert [path.name for path in planned] == ["outfile.out", "graph.1.png", "pages"]
+    required = node.REQUIRED_OUTPUT_PATHS(dict(inputs), planned)
+    assert [path.name for path in required] == ["outfile.out", "pages"]

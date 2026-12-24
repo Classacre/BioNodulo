@@ -650,11 +650,14 @@ def generate(program_name: str, program: dict, existing: set[str],
         words.append("pattern")
     cache_line = (f"    CACHE_VERSION = {f'{EMBOSS_VERSION}-' + '-'.join(words)!r}\n"
                   if words else "")
+    # A corrected name may carry a folder (a plot whose pages are collected in
+    # one), while a planned path is held against its own name.
+    not_required_names = tuple(name.rsplit("/", 1)[-1] for name in not_required)
     required_outputs_lines = "" if not not_required else f'''
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in {tuple(not_required)!r}]
+        return [path for path in outputs if path.name not in {not_required_names!r}]
 '''
     value_lists_line = "" if not value_lists else f"    VALUE_LISTS = {value_lists!r}\n"
     list_check = [] if not value_lists else [
@@ -735,8 +738,13 @@ def generate(program_name: str, program: dict, existing: set[str],
     path_lines.append('            command.extend([f"-{name}", text])')
     path_loop = "\n".join(path_lines)
     no_effect_settings = tuple(name for name in no_effect_names if name not in skipped_paths)
-    no_effect_skip = ("" if not no_effect_settings else
-                      f"                if name in {no_effect_settings!r}:\n"
+    # A port a correction added for a prepared data file is no qualifier of the
+    # program either, and the loop above skips only the paths the ACD declares.
+    settings_skip = no_effect_settings + tuple(
+        name for name in data_files
+        if name not in path_names and name not in no_effect_settings)
+    no_effect_skip = ("" if not settings_skip else
+                      f"                if name in {settings_skip!r}:\n"
                       "                    continue\n")
 
     # The plot's basename is the flag name unless a correction moved the pages

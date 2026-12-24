@@ -104,6 +104,8 @@ class EmbossPscanNode(EmbossBase):
             for name, spec in declared_types.get(category, {}).items():
                 if name in cls.PATH_INPUTS:
                     continue
+                if name in ('prints',):
+                    continue
                 value = inputs.get(name)
                 if value in (None, ""):
                     continue

@@ -61,7 +61,7 @@ class EmbossPepinfoNode(EmbossBase):
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in ('pages/graph.1.png',)]
+        return [path for path in outputs if path.name not in ('graph.1.png',)]
 
     @classmethod
     def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

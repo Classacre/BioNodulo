@@ -33,6 +33,16 @@
     "refuses": "Required input 'prosite' is missing"
   },
   {
+    "finding": "N0330",
+    "node": "emboss_patmatmotifs",
+    "why": "The ACD of patmatmotifs declares sequence, full, prune and outfile and nothing else, so a -prosite qualifier makes EMBOSS stop; the folder is only copied beside the run.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/master/emboss/acd/patmatmotifs.acd",
+    "make": {"PROSITE/prosite.lines": "lines\n"},
+    "inputs": {"sequence": "{tmp}/protein.fasta", "prosite": "{tmp}/PROSITE"},
+    "has": ["-sequence"],
+    "lacks": ["-prosite"]
+  },
+  {
     "finding": "N0331",
     "node": "emboss_pscan",
     "why": "pscan calls embMatPrintsInit, which opens PRINTS/prints.mat and dies 'file not found. Create it with printsextract.'",

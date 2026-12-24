@@ -1,4 +1,4 @@
-"""EMBOSS printsextract: Extract data from the PRINTS database for use by pscan. The files go into the EMBOSS data .
+"""EMBOSS printsextract: Extract PRINTS data for pscan; it lands in the EMBOSS data folder, not in this step.
 
 Generated from the suite's own ACD definition for printsextract in the pinned
 emboss==6.6.0 image. ACD SHA-256: d1f5100ebdd4b6faecff5d79c4f4dde06f0e21216d82f5cfb3fccd4228488dab
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossPrintsextractNode(EmbossBase):
-    """Extract data from the PRINTS database for use by pscan. The files go into the EMBOSS data folder of the environment, not into this step."""
+    """Extract PRINTS data for pscan; it lands in the EMBOSS data folder, not in this step"""
 
     NODE_ID = 'emboss_printsextract'
     DISPLAY_NAME = 'EMBOSS printsextract'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Extract data from the PRINTS database for use by pscan. The files go into the EMBOSS data folder of the environment, not into this step.'
+    DESCRIPTION = 'Extract PRINTS data for pscan; it lands in the EMBOSS data folder, not in this step'
     SEARCH_ALIASES = ["emboss", 'printsextract']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('stdout',)

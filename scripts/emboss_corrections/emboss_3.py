@@ -71,11 +71,12 @@ CORRECTIONS: dict[str, dict] = {
     # environment they run in and print nothing, so the step's own output is an
     # empty file. Nothing in the node can change where they write: the package
     # wraps each program in a shell script that exports its own EMBOSS_DATA.
+    # The text is kept short enough for the module summary, which is cut at 90.
     "emboss_printsextract": {
-        "description": "Extract data from the PRINTS database for use by pscan. The files go into the EMBOSS data folder of the environment, not into this step.",
+        "description": "Extract PRINTS data for pscan; it lands in the EMBOSS data folder, not in this step",
     },
     "emboss_rebaseextract": {
-        "description": "Process the REBASE database for the restriction enzyme programs. The files go into the EMBOSS data folder of the environment, not this step.",
+        "description": "Process REBASE for the enzyme programs; it lands in the EMBOSS data folder, not this step",
     },
     "emboss_preg": {
         "inputs": {
