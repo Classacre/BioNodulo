@@ -13,7 +13,7 @@ import { workflowDocuments } from '../../features/workflow/documents';
 import { offerLocalDraftImport } from '../../features/workflow/importLocalDrafts';
 import { loadLocalWorkflows, LocalWorkflowWriter } from '../../features/workflow/localWorkflowStore';
 import {
-  createRequestId, emptyWorkflow, normalizeWorkflow, workflowSaveKey, type OpenWorkflow,
+  createRequestId, emptyWorkflow, normalizeWorkflow, noteDroppedLinks, workflowSaveKey, type OpenWorkflow,
 } from '../../features/workflow/openWorkflow';
 import { isHostedEditorBuild } from '../../hostedBuild';
 import { cloudSaveState, isStored, localSaveState, type TabSave, type TabSaveState } from '../../features/workflow/saveState';
@@ -29,6 +29,7 @@ import { toast } from '../../state/notifications';
 import { forgetNodeStatusAtoms } from '../../state/runs';
 import type { Workflow } from '../../types';
 import { browserStorageKey, resolveBrowserStorageScope } from '../../utils/browserStorageScope';
+import { withReadableLinks } from '../../utils/workflowEdges';
 import { createWorkflowId } from '../../utils/workflowId';
 import { distinctWorkflowName } from '../../utils/workflowNaming';
 import { queueContentOpened } from './useQueueMode';
@@ -322,8 +323,10 @@ export function useWorkflow() {
   const addWorkflow = useCallback((wf: Workflow, options: { distinctName?: boolean } = {}): string => {
     const name = options.distinctName && wf.name
       ? distinctWorkflowName(wf.name, current.current.map(open => open.name || '')) : wf.name;
-    const added = tabFor(name === wf.name ? wf : { ...wf, name });
+    const { workflow, dropped } = withReadableLinks(name === wf.name ? wf : { ...wf, name });
+    const added = tabFor(workflow);
     appendTab(added);
+    noteDroppedLinks(added.id, added.name, dropped);
     return added.id;
   }, [tabFor, appendTab]);
 

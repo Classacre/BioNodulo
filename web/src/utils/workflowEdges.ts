@@ -1,7 +1,7 @@
-// Edge sanitising applied at the workflow state boundary. Both helpers hand
-// back the input array when there is nothing to fix, so an edit that leaves
+// Edge sanitising applied at the workflow state boundary. The helpers hand
+// back what they were given when there is nothing to fix, so an edit that leaves
 // the edges alone keeps their identity and every memo keyed on them holds.
-import type { Workflow } from '../types';
+import type { Workflow, WorkflowNode } from '../types';
 import { logError } from '../state/logging';
 
 /**
@@ -28,6 +28,42 @@ export function usableEdges(wf: Partial<Pick<Workflow, 'edges' | 'nodes' | 'name
     new Error(`Dropped ${wf.edges.length - kept.length} unusable edge(s) from "${wf.name || wf.id}"`),
   );
   return kept;
+}
+
+/**
+ * The nodes of one level with the links inside their subgraphs that the
+ * editor cannot use left out, at every depth. Ids are compared as text: the
+ * engine reads them so, and a subgraph whose nodes have numbers for ids works.
+ */
+function readableInside(nodes: WorkflowNode[]): { nodes: WorkflowNode[]; dropped: number } {
+  let dropped = 0;
+  const read = nodes.map(node => {
+    const held = node?.type === 'subgraph' ? node.params?.workflow as Pick<Workflow, 'nodes' | 'edges'> | undefined : undefined;
+    if (!held || !Array.isArray(held.nodes)) return node;
+    const inside = readableInside(held.nodes);
+    const ids = new Set(held.nodes.map(inner => String(inner?.id)));
+    const joins = (end: { node?: unknown } | undefined) => end?.node !== undefined && ids.has(String(end.node));
+    const links = Array.isArray(held.edges) ? held.edges : [];
+    const edges = links.filter(edge => joins(edge?.from) && joins(edge?.to));
+    const here = inside.dropped + links.length - edges.length;
+    if (here === 0) return node;
+    dropped += here;
+    return { ...node, params: { ...node.params, workflow: { ...held, nodes: inside.nodes, edges } } };
+  });
+  return dropped ? { nodes: read, dropped } : { nodes, dropped };
+}
+
+/**
+ * A workflow that comes from outside, without the links the editor cannot use
+ * at any level, and how many those were; the same object when there are none.
+ * Only for what is being opened, where the person is told: an edit, a stored
+ * tab or a live room would lose such a link without a word.
+ */
+export function withReadableLinks(workflow: Workflow): { workflow: Workflow; dropped: number } {
+  const inside = readableInside(Array.isArray(workflow.nodes) ? workflow.nodes : []);
+  const edges = Array.isArray(workflow.edges) ? usableEdges(workflow) : workflow.edges;
+  const dropped = inside.dropped + (workflow.edges?.length ?? 0) - (edges?.length ?? 0);
+  return dropped ? { workflow: { ...workflow, nodes: inside.nodes, edges }, dropped } : { workflow, dropped };
 }
 
 let edgeIdSeq = 0;

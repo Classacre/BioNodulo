@@ -7,6 +7,7 @@ import { addSurfaceStrings } from '../../surfaceStrings';
 export default addSurfaceStrings({
   issues: {
     engine: '{{text}}',
+    cycle: 'Wired in a circle: {{nodes}}. Remove one of the links between them.',
     sections: {
       connection: 'Connections',
       value: 'Values',

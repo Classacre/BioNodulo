@@ -2,8 +2,9 @@ import { useEffect, type RefObject } from 'react';
 import { rowToWorkflow } from '../../api/website';
 import { getMcpRuntime } from '../../mcp/runtime';
 import { logError } from '../../state/logging';
+import type { Workflow } from '../../types';
 import type { CloudSaveQueue } from './cloudSaveQueue';
-import { normalizeWorkflow, type OpenWorkflow } from './openWorkflow';
+import type { OpenWorkflow } from './openWorkflow';
 
 const POLL_INTERVAL_MS = 8_000;
 
@@ -21,7 +22,7 @@ export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt 
   enabled: boolean;
   queue: CloudSaveQueue;
   current: RefObject<OpenWorkflow[]>;
-  adopt: (remote: OpenWorkflow, revision: string) => void;
+  adopt: (row: Workflow, revision: string) => void;
 }): void {
   // A paid run's review checks the revision of its tab in the same store.
   useEffect(() => getMcpRuntime()?.readTabRevisions(id => queue.revision(id)), [queue]);
@@ -49,7 +50,7 @@ export function useMcpRevisionPoller({ activeId, enabled, queue, current, adopt 
           queue.meetNewerRow(open, rowToWorkflow(row), row.updatedAt);
           return;
         }
-        adopt(normalizeWorkflow(rowToWorkflow(row)), row.updatedAt);
+        adopt(rowToWorkflow(row), row.updatedAt);
       } catch (error) {
         logError('mcp.workflow.poll', error);
       } finally {
