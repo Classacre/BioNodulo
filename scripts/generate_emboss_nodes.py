@@ -434,9 +434,25 @@ def generate(program_name: str, program: dict, existing: set[str],
     correction = CORRECTIONS.get(node_id) or {}
     input_corrections: dict[str, dict] = correction.get("inputs") or {}
     declared_names = {p["name"] for p in input_files} | {p["name"] for _kind, p in tunables}
-    unknown = sorted(set(input_corrections) - declared_names)
+    # A program whose data folder the package does not fill (REBASE, PRINTS,
+    # PROSITE) has nowhere in its ACD to take that file, so the correction may
+    # add the port. Only then: an input the ACD does declare keeps its type,
+    # because a saved workflow holds the value of the old one.
+    new_inputs = {name: asked for name, asked in input_corrections.items() if asked.get("type")}
+    declared_twice = sorted(set(new_inputs) & declared_names)
+    if declared_twice:
+        raise SystemExit(f"emboss_corrections: {node_id}: {program_name} already has "
+                         f"{declared_twice}; an input may not change its type")
+    unknown = sorted(set(input_corrections) - declared_names - set(new_inputs))
     if unknown:
         raise SystemExit(f"emboss_corrections: {node_id}: {program_name} has no input {unknown}")
+    # Where a prepared file belongs beside the run. EMBOSS looks for REBASE/,
+    # PRINTS/ and PROSITE/ relative to the working directory first
+    # (ajax/core/ajfiledata.c, ajDatafileNewInNameS), and setting EMBOSS_DATA
+    # cannot reach these programs: the bioconda package wraps each one in a
+    # shell script that exports its own.
+    data_files = {name: asked["data_file"] for name, asked in input_corrections.items()
+                  if asked.get("data_file")}
 
     class_name = "Emboss" + "".join(part.capitalize() for part in program_name.split("_")) + "Node"
     doc = (correction.get("description")
@@ -507,8 +523,19 @@ def generate(program_name: str, program: dict, existing: set[str],
     # Only the outputs the ACD declares are written as a qualifier of the command;
     # a further output names a file the program writes on its own.
     flag_names = [name for name, _file in output_specs]
+    # EMBOSS appends ``.<page>.png`` to the ``-goutfile`` basename, so the part
+    # of the plot's file name before ``.1.png`` is where every page lands. A
+    # corrected name with a folder in it therefore collects all the pages.
+    graph_base = graph_name
+    if graph_name:
+        page = next(filename for name, filename in output_specs if name == graph_name)
+        if page.endswith(".1.png"):
+            graph_base = page[: -len(".1.png")]
+    port_types: dict[str, str] = {}
     for extra in correction.get("more_outputs") or ():
         output_specs.append((extra["name"], extra["file"]))
+        if extra.get("type"):
+            port_types[extra["name"]] = extra["type"]
         if extra.get("required") is False:
             not_required.append(extra["file"])
     out_names = [name for name, _file in output_specs]
@@ -577,14 +604,16 @@ def generate(program_name: str, program: dict, existing: set[str],
     filenames = tuple(filename for _name, filename in output_specs)
     # RETURN_TYPES must have one entry per output. Emitting a single ("DIRECTORY",)
     # for a multi-output node fails the linter with a length mismatch.
-    return_types = repr(tuple("FILE" for _ in out_names))
+    return_types = repr(tuple(port_types.get(name, "FILE") for name in out_names))
     stdout_line = "    STDOUT_OUTPUT_INDEX = 0\n" if stdout_only else ""
     return_names = repr(tuple(out_names))
     output_filenames = repr(filenames)
     path_names = tuple(p["name"] for p in input_files)
     all_paths = repr(path_names)
-    required_paths = repr(tuple(p["name"] for p in input_files
-                                if p["name"] in required_input_names))
+    required_paths = repr(tuple([p["name"] for p in input_files
+                                 if p["name"] in required_input_names]
+                                + [name for name in new_inputs
+                                   if name in required_input_names]))
     output_flags = repr(flag_names)
     pattern_files = [p["name"] for p in input_files if p.get("_kind") in PATTERN_FILE_TYPES]
     for param in input_files:
@@ -600,6 +629,15 @@ def generate(program_name: str, program: dict, existing: set[str],
             no_effect_names.append(name)
             description = f"{description.rstrip('.')}. Has no effect: {asked['no_effect']}"
         line = f'                {name!r}: ({declared_type}, {{"description": {description!r}}}),'
+        (req_lines if name in required_input_names else opt_lines).append(line)
+    # The port for a prepared data file comes last, after everything the ACD
+    # declares, so the editor shows the program's own inputs first.
+    for name, asked in new_inputs.items():
+        description = asked.get("description") or name
+        if asked.get("note"):
+            description = f"{description.rstrip('.')}. {asked['note']}"
+        line = (f'                {name!r}: ({asked["type"]!r}, '
+                f'{{"description": {description.replace(chr(34), chr(39))[:300]!r}}}),')
         (req_lines if name in required_input_names else opt_lines).append(line)
     required_block = "\n".join(req_lines)
     optional_block = "\n".join(opt_lines)
@@ -637,8 +675,48 @@ def generate(program_name: str, program: dict, existing: set[str],
         "        return super().VALIDATE_INPUTS(inputs)", ""])
     member_lines = "" if not correction.get("members") else "\n".join(
         ["", *(f"    {line}" for line in correction["members"]), ""])
-    path_import = "from pathlib import Path\n" if not_required else ""
+    # Folders the tool writes into but does not create itself: a plot collected
+    # in one folder, and a folder output of its own.
+    made_folders = [extra["file"] for extra in correction.get("more_outputs") or ()
+                    if extra.get("type") == "DIRECTORY"]
+    made_folders += [filename.rsplit("/", 1)[0] for _name, filename in output_specs
+                     if "/" in filename]
+    # The step's own folder is already there; only a folder below it is made.
+    folders = tuple(name for name in dict.fromkeys(made_folders) if name not in (".", ""))
+    data_attrs = "".join([
+        f"    DATA_FILES = {data_files!r}\n    RUN_IN_NODE_OUTPUT_DIR = True\n" if data_files else "",
+        f"    OUTPUT_FOLDERS = {folders!r}\n" if folders else "",
+    ])
+    prepare_body = [
+        *(["        for name, place in cls.DATA_FILES.items():",
+           "            given = inputs.get(name)",
+           '            if given in (None, ""):',
+           "                continue",
+           "            source = Path(str(given))",
+           "            target = folder / place",
+           "            target.parent.mkdir(parents=True, exist_ok=True)",
+           "            if source.is_dir():",
+           "                shutil.copytree(source, target, dirs_exist_ok=True)",
+           "            else:",
+           "                shutil.copy2(source, target)"] if data_files else []),
+        *(["        for name in cls.OUTPUT_FOLDERS:",
+           "            (folder / name).mkdir(parents=True, exist_ok=True)"] if folders else []),
+    ]
+    data_lines = "" if not prepare_body else "\n".join([
+        "", "    @classmethod",
+        "    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:",
+        '        """Put a prepared data file where the program looks, and make the folder it writes into."""',
+        "        folder = cls.output_dir(inputs)",
+        *prepare_body, ""])
+    path_import = ("from pathlib import Path\n" if not_required or data_lines else "")
+    if data_files:
+        path_import = "import shutil\n" + path_import
     skipped_paths = tuple(name for name in no_effect_names if name in path_names)
+    # A prepared data file is put beside the run, not passed as a qualifier:
+    # restover closes the same file twice when it is given as -datafile, and
+    # remap, recoder, pscan and patmatmotifs have no qualifier for it at all.
+    skipped_paths += tuple(name for name in data_files
+                           if name in path_names and name not in skipped_paths)
     path_lines = [
         "        for name in cls.PATH_INPUTS:",
         "            value = inputs.get(name)",
@@ -660,6 +738,13 @@ def generate(program_name: str, program: dict, existing: set[str],
     no_effect_skip = ("" if not no_effect_settings else
                       f"                if name in {no_effect_settings!r}:\n"
                       "                    continue\n")
+
+    # The plot's basename is the flag name unless a correction moved the pages
+    # into a folder of their own; only then does the rendered command need it.
+    moved_graph = graph_base != graph_name
+    graph_base_line = f"        graph_base = {graph_base!r}\n" if moved_graph else ""
+    in_loop_base = "graph_base" if moved_graph else "flag"
+    extra_base = "graph_base" if moved_graph else "graph_flag"
 
     package_list = json.dumps(["emboss", *EXTRA_CONDA_PACKAGES.get(program_name, [])])
     deprecation_lines = DEPRECATION_LINES.get(program_name, "")
@@ -697,7 +782,7 @@ class {class_name}(EmbossBase):
 {cache_line}    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{program_name}.html"
     PATH_INPUTS = {all_paths}
     REQUIRED_PATH_INPUTS = {required_paths}
-{value_lists_line}{chr(10).join(knowledge)}
+{value_lists_line}{data_attrs}{chr(10).join(knowledge)}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -710,25 +795,25 @@ class {class_name}(EmbossBase):
             }},
             "hidden": {{"output": ("STRING", {{}})}},
         }}
-{required_outputs_lines}{check_lines}{member_lines}
+{required_outputs_lines}{check_lines}{data_lines}{member_lines}
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = [{program_name!r}]
 {path_loop}
         output_dir = cls.output_dir(inputs)
         graph_flag = {graph_name!r}
-        # A stdout-only program has no output qualifier at all; its planned file
+{graph_base_line}        # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
         declared: list[str] = [] if {stdout_only!r} else list({output_flags})
         for index, flag in enumerate(declared):
             if flag == graph_flag:
-                command.extend([f"-{{flag}}", "png", "-goutfile", str(output_dir / flag)])
+                command.extend([f"-{{flag}}", "png", "-goutfile", str(output_dir / {in_loop_base})])
             else:
                 command.extend([f"-{{flag}}", str(output_dir / cls.OUTPUT_FILENAMES[index])])
         # Request the plot even when it is not a required output, so EMBOSS does
         # not fall back to an interactive device and hang.
         if graph_flag and graph_flag not in declared:
-            command.extend([f"-{{graph_flag}}", "png", "-goutfile", str(output_dir / graph_flag)])
+            command.extend([f"-{{graph_flag}}", "png", "-goutfile", str(output_dir / {extra_base})])
         # Required scalar parameters must be rendered too. Emitting only the
         # optional ones silently dropped inputs like fuzznuc's ``-pattern`` and
         # made the tool fail with "Bad value for '-pattern'".
