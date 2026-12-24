@@ -68,6 +68,14 @@
     "has": ["-1 /data/a.fq,/data/b.fq,/data/c.fq -r /data/ref.fa"]
   },
   {
+    "finding": "N0002",
+    "node": "chromap",
+    "why": "chromap opens one barcode file per read file without comparing the counts, so one barcode file for two read files makes it read past the end of its list.",
+    "source": "https://raw.githubusercontent.com/haowenz/chromap/v0.3.2/src/chromap.h",
+    "inputs": {"ref": "/data/ref.fa", "single_reads": ["/data/a.fq", "/data/b.fq"], "barcode": "/data/bc.fq"},
+    "refuses": "single_reads"
+  },
+  {
     "finding": "N0006",
     "node": "chromap",
     "why": "The node's own values overrode the hic preset: MAPQ 30 and BEDPE in place of MAPQ 1 and pairs.",

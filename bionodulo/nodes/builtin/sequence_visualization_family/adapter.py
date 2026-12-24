@@ -1656,7 +1656,11 @@ class _CIAlignContract(_MappedOutputContract):
                 ),
                 "logo_end": (
                     "INT",
-                    {"default": "", "min": 0, "description": "Last logo column, counted from 0; empty: the end"},
+                    {
+                        "default": "",
+                        "min": 0,
+                        "description": "The logo stops before this column, counted from 0; empty: the end",
+                    },
                 ),
                 "plot_stats_input": ("BOOLEAN", {"default": False}),
                 "plot_stats_output": ("BOOLEAN", {"default": False}),
@@ -1916,8 +1920,14 @@ class _ChromapContract(_MappedOutputContract):
         if read_type not in cls.READ_TYPES:
             return f"read_type must be one of: {', '.join(cls.READ_TYPES)}"
         if read_type == "single":
-            if not cls._single_reads(inputs):
+            single_reads = cls._single_reads(inputs)
+            if not single_reads:
                 return "at least one single_reads value is required"
+            if len(single_reads) > 1 and inputs.get("barcode") not in (None, "", []):
+                return (
+                    "single_reads holds several files but barcode only one; give one read file, or first join "
+                    "the read files into one and their barcode files into one, in the same order"
+                )
         else:
             forward, reverse = cls._paired_reads(inputs)
             if not forward or not reverse:
