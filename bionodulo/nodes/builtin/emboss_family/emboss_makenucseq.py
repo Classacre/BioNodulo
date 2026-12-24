@@ -30,7 +30,7 @@ class EmbossMakenucseqNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/makenucseq.html"
     PATH_INPUTS = ('codonfile',)
-    REQUIRED_PATH_INPUTS = ('codonfile',)
+    REQUIRED_PATH_INPUTS = ()
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/makenucseq',
@@ -43,7 +43,7 @@ class EmbossMakenucseqNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'codonfile': ("FILE", {"description": 'Codon usage file (optional)'}),
+
             },
             "optional": {
                 "amount": ('INT', {'min': 1, 'default': 100, 'description': 'Number of sequences created'}),
@@ -51,6 +51,7 @@ class EmbossMakenucseqNode(EmbossBase):
                 "useinsert": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Do you want to make an insert'}),
                 "insert": ('STRING', {'description': 'Inserted string'}),
                 "start": ('INT', {'min': 1, 'default': 1, 'description': 'Start point of inserted sequence'}),
+                'codonfile': ("FILE", {"description": 'Codon usage table the sequences follow; left empty, A, C, G and T are equally likely'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

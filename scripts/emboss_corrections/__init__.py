@@ -47,6 +47,9 @@ Entries of a node:
                   the person set nothing.
 ``members``       lines of Python added to the class body, for what no entry
                   above can say (``PREPARE_EXECUTION``, ``PLAN_OUTPUTS``).
+``new_inputs``    name of an optional input the ACD does not have to
+                  ``{"type", "description"}``. It is not passed to the tool;
+                  ``members`` say what it does.
 
 The sentences are for the people using the app: short, plain, no finding numbers.
 """
@@ -55,10 +58,11 @@ from __future__ import annotations
 
 from . import emboss_1, emboss_2, emboss_3, emboss_4
 
-ENTRY_KEYS = {"description", "cache", "inputs", "outputs", "more_outputs", "check", "members"}
+ENTRY_KEYS = {"description", "cache", "inputs", "outputs", "more_outputs", "check", "members", "new_inputs"}
 INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default", "required"}
 OUTPUT_KEYS = {"file", "required"}
 MORE_OUTPUT_KEYS = {"name", "file", "required"}
+NEW_INPUT_KEYS = {"type", "description"}
 
 PORTIONS = {
     "emboss-1": emboss_1.CORRECTIONS,
@@ -84,6 +88,9 @@ def _check_entry(node_id: str, entry: dict) -> None:
         unknown = set(correction) - OUTPUT_KEYS
         if unknown:
             _fault(f"{node_id}.{name}", f"unknown entries {sorted(unknown)}; known are {sorted(OUTPUT_KEYS)}")
+    for name, added in (entry.get("new_inputs") or {}).items():
+        if set(added) != NEW_INPUT_KEYS:
+            _fault(f"{node_id}.{name}", f"a new input has {sorted(NEW_INPUT_KEYS)}")
     for correction in entry.get("more_outputs") or ():
         unknown = set(correction) - MORE_OUTPUT_KEYS
         if unknown:

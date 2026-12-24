@@ -54,8 +54,8 @@ class EmbossIepNode(EmbossBase):
                 "lysinemodified": ('INT', {'min': 0, 'default': 0, 'description': 'Number of modified lysines'}),
                 "disulphides": ('INT', {'min': 0, 'default': 0, 'description': 'Number of disulphide bridges'}),
                 "step": ('FLOAT', {'default': 0.5, 'description': 'Step value for pH'}),
-                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Plot charge vs pH'}),
-                "report": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Write results to a file'}),
+                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Plot charge vs pH. With Y the graph is returned too; only the page of the first sequence is returned'}),
+                "report": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Write results to a file. With N no table is written and outfile is empty'}),
                 'pkdata': ("FILE", {"description": 'Amino acid pKa data file'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -65,6 +65,12 @@ class EmbossIepNode(EmbossBase):
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
         return [path for path in outputs if path.name not in ('graph.1.png',)]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if inputs.get("report") == "N" and inputs.get("plot") != "Y":
+            return "report is N and plot is N, so iep would write nothing: set report to Y for the table or plot to Y for the graph"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

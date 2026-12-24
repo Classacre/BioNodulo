@@ -30,7 +30,7 @@ class EmbossMakeprotseqNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/makeprotseq.html"
     PATH_INPUTS = ('pepstatsfile',)
-    REQUIRED_PATH_INPUTS = ('pepstatsfile',)
+    REQUIRED_PATH_INPUTS = ()
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/makeprotseq',
@@ -43,7 +43,7 @@ class EmbossMakeprotseqNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'pepstatsfile': ("FILE", {"description": 'Pepstats program output file (optional)'}),
+
             },
             "optional": {
                 "amount": ('INT', {'min': 1, 'default': 100, 'description': 'Number of sequences created'}),
@@ -51,6 +51,7 @@ class EmbossMakeprotseqNode(EmbossBase):
                 "useinsert": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Do you want to make an insert'}),
                 "insert": ('STRING', {'description': 'Inserted string'}),
                 "start": ('INT', {'min': 1, 'default': 1, 'description': 'Start point of inserted sequence'}),
+                'pepstatsfile': ("FILE", {"description": 'Pepstats report whose composition the sequences follow; left empty, all amino acids are equally likely'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

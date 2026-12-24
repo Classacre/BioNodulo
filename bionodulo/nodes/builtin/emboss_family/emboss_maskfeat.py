@@ -43,7 +43,7 @@ class EmbossMaskfeatNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'sequence': ((("FASTA", "FILE")), {"description": 'Sequence with its feature table (EMBL, GenBank or GFF); a plain FASTA file has no features and comes back unmasked, without a warning'}),
             },
             "optional": {
                 "type": ('STRING', {'default': 'repeat*', 'description': 'Type of feature to mask'}),
