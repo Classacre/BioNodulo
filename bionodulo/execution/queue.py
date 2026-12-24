@@ -22,7 +22,7 @@ from typing import Any, Callable, Literal
 
 from bionodulo.core.credentials import redact_error_text
 from bionodulo.execution.checkpoints import CheckpointManifest
-from bionodulo.execution.engine.plan import ExecutionPlan, PlanError, build_execution_plan
+from bionodulo.execution.engine.plan import ExecutionPlan, PlanError, build_execution_plan, executed_when_resumed
 from bionodulo.execution.events import (
     NODE_BYPASS,
     NODE_CACHE_HIT,
@@ -101,8 +101,11 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
-# What a step that needs no further run is recorded with.
-FINISHED_NODE_STATUSES = frozenset({"completed", "cached", "resumed", "muted", "bypassed"})
+# What a step that did its own work, or was handed its result, is recorded with.
+_RAN = frozenset({"completed", "cached", "resumed"})
+# What a step that needs no further run is recorded with. A skipped step is not
+# in it: it counts by what feeds it (see covering_checkpoint).
+FINISHED_NODE_STATUSES = _RAN | {"muted", "bypassed"}
 
 
 def recorded_node_statuses(result: Any) -> dict[str, str]:
@@ -151,27 +154,37 @@ def covering_checkpoint(
     included, must have finished, by the statuses *recorded* for the run that is
     repeated: a step can write its checkpoint and then fail its output check. A
     step without a recorded status counts as finished only when it is the
-    checkpoint's own or one the checkpoint was written after. A checkpoint the
-    plan refuses (inside a loop body or a subgraph, outside the targeted part,
-    its file gone) is passed over.
+    checkpoint's own or one the checkpoint was written after.
 
-    Reads the checkpoint files and may import node modules: call it off the
-    event loop.
+    A skipped step is finished when every step it waits for is: what skipped it,
+    a mute or a branch not taken, will skip it again. Behind a failure, a cancel
+    or a step without a status it is not. The checkpoint's own step must have
+    run itself: one that was muted, bypassed or skipped wrote no checkpoint, so
+    an entry under its id is another step's.
+
+    A checkpoint the plan refuses (inside a loop body or a subgraph, outside the
+    targeted part, its file gone) is passed over. Only the file of a checkpoint
+    that covers is read. It may import node modules too: call it off the event
+    loop where that can be done.
     """
     base = {key: value for key, value in options.items() if key != "resume_checkpoint"}
     full = _plan_for_resume(registry, workflow, base)
     if full is None:
         return None
+    finished: set[str] = set()
+    for node_id in full.order:
+        status = recorded.get(node_id)
+        if status in FINISHED_NODE_STATUSES or (status == "skipped" and finished.issuperset(full.upstream_of[node_id])):
+            finished.add(node_id)
     for candidate in candidates:
-        resumed = _plan_for_resume(registry, workflow, {**base, "resume_checkpoint": candidate})
-        if resumed is None or resumed.resume is None:
+        restored = str(candidate.get("node_id", "") or "")
+        if restored not in full.nodes or (restored in recorded and recorded[restored] not in _RAN):
             continue
-        restored = resumed.resume.node_id
-        behind = reachable({restored}, full.upstream_of)
-        if all(
-            recorded[node_id] in FINISHED_NODE_STATUSES if node_id in recorded else node_id in behind
-            for node_id in (set(full.nodes) - set(resumed.nodes)) | {restored}
-        ):
+        left_out = set(full.nodes) - executed_when_resumed(restored, full.upstream_of, full.downstream_of)
+        written_after = reachable({restored}, full.upstream_of)
+        if not all(node_id in (finished if node_id in recorded else written_after) for node_id in left_out):
+            continue
+        if _plan_for_resume(registry, workflow, {**base, "resume_checkpoint": candidate}) is not None:
             return dict(candidate)
     return None
 
@@ -488,7 +501,9 @@ class RunQueue:
         Runs left non-terminal by a dead process are marked ``interrupted``;
         the ``max_history`` runs that finished last are loaded back into
         history, in the order they finished, so the UI keeps showing them (older ones stay in the store and are
-        read on demand). With ``execution.on_interrupt == "auto_resume"`` (see
+        read on demand). It runs on the caller's thread, because it starts tasks on the running
+        loop; of the checkpoint files it opens only those of checkpoints that cover, usually one
+        per interrupted run. With ``execution.on_interrupt == "auto_resume"`` (see
         docs/decisions/0001) interrupted runs that have a checkpoint covering
         their unfinished steps (:func:`covering_checkpoint`) are resubmitted
         with ``resume_checkpoint`` set and metadata tagged

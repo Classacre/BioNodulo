@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 import bionodulo.ai.tools as tools_module
+from bionodulo.ai.assistant import _truncate_tool_payload
 from bionodulo.ai.tools import ToolContext, execute_tool, get_tool
 from bionodulo.workflow.validation import validate_workflow
 
@@ -488,12 +489,84 @@ def test_get_run_events_formats_timeline_and_honors_limit() -> None:
     result = execute_tool("get_run_events", {"run_id": "r1", "limit": 10}, ctx)
 
     assert result["status"] == "ok", result
-    assert calls == {"run_id": "r1", "limit": 10}
+    assert calls == {"run_id": "r1", "limit": 1000}
     payload = result["result"]
     assert payload["count"] == 2
     assert payload["events"] == events
     assert payload["timeline"][0] == "#1 [queue_submit] {\"status\": \"pending\"}"
     assert payload["timeline"][1].startswith("#2 [node_complete]")
+
+
+def _own_events(first_seq: int, count: int) -> list[dict[str, Any]]:
+    types = ["queue_submit", "queue_start"] + ["node_start", "node_finished"] * count
+    return [
+        {"run_id": "r1", "seq": first_seq + index, "ts": 1.0, "type": types[index],
+         "payload": {"node_id": f"n{index}", "node_type": "fastqc", "scope": "outer"}}
+        for index in range(count)
+    ]
+
+
+def _loop_events(first_seq: int, count: int) -> list[dict[str, Any]]:
+    """What a For Each with one body step stores, two events per pass."""
+    return [
+        {"run_id": "r1", "seq": first_seq + index, "ts": 1798000000.1234567,
+         "type": "node_finished" if index % 2 else "node_start",
+         "payload": {"node_id": "align", "node_type": "bwa_mem", **({"attempts": 1} if index % 2 else {}),
+                     "scope": "loop_body", "loop_parent": "loop", "iteration": index // 2 + 1,
+                     "scoped_id": f"loop@{index // 2 + 1:04d}/align"}}
+        for index in range(count)
+    ]
+
+
+def _read_events(events: list[dict[str, Any]], **arguments: Any) -> dict[str, Any]:
+    queue = SimpleNamespace(get_run_events=lambda _run_id, limit: events[-limit:])
+    result = execute_tool("get_run_events", {"run_id": "r1", **arguments}, ToolContext(workflow={}, run_queue=queue))
+    assert result["status"] == "ok", result
+    return result["result"]
+
+
+@pytest.mark.parametrize(
+    ("own", "inside", "limit", "expected"),
+    [
+        (8, 500, 50, [*range(1, 9), *range(467, 509)]),
+        (100, 500, 50, [*range(1, 13), *range(88, 101), *range(576, 601)]),
+        (100, 5, 50, [*range(1, 23), *range(78, 101), *range(101, 106)]),
+        (80, 0, 10, [*range(71, 81)]),
+        (0, 80, 10, [*range(71, 81)]),
+        (8, 500, 1, [8]),
+        (8, 500, 2, [8, 508]),
+        (8, 20, 50, [*range(1, 29)]),
+    ],
+)
+def test_get_run_events_keeps_the_beginning_of_a_run_with_a_loop(
+    own: int, inside: int, limit: int, expected: list[int]
+) -> None:
+    answer = _read_events([*_own_events(1, own), *_loop_events(own + 1, inside)], limit=limit)
+
+    assert [event["seq"] for event in answer["events"]] == expected
+    assert answer["count"] == len(answer["timeline"]) == len(expected)
+    assert answer["left_out"] == own + inside - len(expected)
+
+
+def test_get_run_events_is_in_order_when_the_run_went_on_after_the_loop() -> None:
+    events = [*_own_events(1, 6), *_loop_events(7, 500), *_own_events(507, 4)]
+
+    seqs = [event["seq"] for event in _read_events(events)["events"]]
+
+    assert seqs == [*range(1, 7), *range(467, 507), *range(507, 511)]
+
+
+def test_the_model_still_reads_how_a_run_with_a_long_loop_began() -> None:
+    """The answer is cut before the model reads it, so what comes first in it counts."""
+    answer = _read_events([*_own_events(1, 8), *_loop_events(9, 500)])
+    whole = json.dumps({"status": "ok", "result": answer}, default=str)
+
+    cut = _truncate_tool_payload(whole)
+
+    assert len(cut) < len(whole)
+    assert '"left_out": 458' in cut
+    for line in answer["timeline"][:8]:
+        assert json.dumps(line) in cut
 
 
 def test_get_run_events_handles_missing_store_and_queue() -> None:
