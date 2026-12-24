@@ -21,7 +21,7 @@ import {
 } from '../../state/runs';
 import { nodeDownloadProgressAtom } from '../../state/runAtoms';
 import { runFeedback } from '../runFeedback/runFeedback';
-import { failureReason } from '../runFeedback/runResults';
+import { failureReason, subgraphPathOf } from '../runFeedback/runResults';
 import type { LogEntry, NodeStatus } from '../../types';
 import { applySnapshot, isInSnapshot } from './runSnapshot';
 import { loadHistory } from './useRunQueueBootstrap';
@@ -227,7 +227,7 @@ export function handleRunEvent(message: unknown, { t, quiet = false }: RunEventD
     // canvas (its subgraph node is, and reports for it) and may share the id of
     // a node that is. A step of a loop or try/catch body is on the canvas and
     // shows its latest pass.
-    const path = typeof payload.subgraph_path === 'string' ? payload.subgraph_path.split('.').filter(Boolean) : [];
+    const path = subgraphPathOf(payload);
     if (path.length === 0 && payload.scope !== 'subgraph') {
       setNodeRunStatus(runId, nodeId, old ? null : nodeEvent.status, error, nodeRunDetails(type, payload, timestamp));
     } else if (error !== undefined && path.length > 0) {

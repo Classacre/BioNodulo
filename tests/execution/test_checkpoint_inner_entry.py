@@ -194,3 +194,46 @@ def test_a_manifest_that_is_being_read_can_still_be_replaced(tmp_path: Path) -> 
     reader.join()
 
     assert set(CheckpointManifest(tmp_path).load()["latest_by_run_node"]) == {"r1:first", "r1:second"}
+
+
+def _refusing(monkeypatch: pytest.MonkeyPatch, times: int | None) -> list[Path]:
+    """Refuse the first *times* reads of a manifest (every one with None), as Windows does while it is replaced."""
+    refused: list[Path] = []
+    read_text = Path.read_text
+
+    def read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path.name == "checkpoint_manifest.json" and (times is None or len(refused) < times):
+            refused.append(path)
+            raise PermissionError(13, "Permission denied", str(path))
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    return refused
+
+
+def test_a_manifest_that_is_being_replaced_is_read_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(tmp_path, "ckpt")
+    refused = _refusing(monkeypatch, 2)
+
+    entries = CheckpointManifest(tmp_path).for_run("r1")
+
+    assert [entry["node_id"] for entry in entries] == ["ckpt"]
+    assert len(refused) == 2
+
+
+def test_a_manifest_that_can_never_be_read_counts_as_none_after_a_moment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, "ckpt")
+    refused = _refusing(monkeypatch, None)
+    started = time.monotonic()
+
+    assert CheckpointManifest(tmp_path).for_run("r1") == []
+
+    assert len(refused) > 1
+    assert time.monotonic() - started < 5
+
+
+def test_a_workspace_without_a_manifest_has_no_checkpoint(tmp_path: Path) -> None:
+    assert CheckpointManifest(tmp_path).for_run("r1") == []
+    assert CheckpointManifest(tmp_path).load()["latest_by_run_node"] == {}

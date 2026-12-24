@@ -51,6 +51,8 @@ from bionodulo.core.paths import (
     plain_name_problem,
     safe_run_dir,
 )
+from bionodulo.execution.events import SCOPE_OUTER
+from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
@@ -1508,25 +1510,64 @@ def _add_subgraph_instance(
     return {"workflow": wf, "added_node": node, "template": path.stem}
 
 
+def _chosen_events(events: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """The *limit* events of a run that say most about it, in their order.
+
+    In a run without a loop, a try/catch or a subgraph those are the newest.
+    What happens inside such a step can be thousands of events, so there the
+    run's own steps come first: the events from inside get at least half of the
+    places, and more only as far as the run's own leave them free. When the
+    run's own do not all fit, half of theirs go to the beginning of the run.
+    """
+    if len(events) <= limit:
+        return events
+
+    def is_inside(event: dict[str, Any]) -> bool:
+        payload = event.get("payload")
+        return isinstance(payload, dict) and payload.get("scope", SCOPE_OUTER) != SCOPE_OUTER
+
+    inside = [event for event in events if is_inside(event)]
+    own = [event for event in events if not is_inside(event)]
+    if not inside:
+        return own[-limit:]
+    inside_places = min(len(inside), max(limit // 2, limit - len(own)))
+    own_places = limit - inside_places
+    first = own_places // 2 if own_places < len(own) else 0
+    chosen = [
+        *own[:first],
+        *own[len(own) - (own_places - first):],
+        *inside[len(inside) - inside_places:],
+    ]
+    return sorted(chosen, key=lambda event: event["seq"])
+
+
 def _get_run_events(ctx: ToolContext, run_id: str, limit: int | None = 50, **kwargs: Any) -> dict[str, Any]:
     """Durable per-run event log (queue lifecycle, node start/complete, retries)."""
     queue = ctx.run_queue
     if queue is None:
         return {"error": "No run event log is available in this context."}
     try:
-        count = max(1, min(int(limit) if limit is not None else 50, 1000))
+        count = max(1, min(int(limit) if limit is not None else 50, RUN_EVENT_RETENTION))
     except (TypeError, ValueError):
         count = 50
-    events = queue.get_run_events(run_id, count)
-    if events is None:
+    stored = queue.get_run_events(run_id, RUN_EVENT_RETENTION)
+    if stored is None:
         return {"error": "No durable run store is configured for this queue."}
+    events = _chosen_events(stored, count)
     timeline: list[str] = []
     for event in events:
         payload = json.dumps(event.get("payload", {}), default=str)
         if len(payload) > 300:
             payload = payload[:300] + "..."
         timeline.append(f"#{event.get('seq', '?')} [{event.get('type', '?')}] {payload}")
-    return {"run_id": run_id, "count": len(events), "events": events, "timeline": timeline}
+    # A long answer is cut at its end before the model reads it: the short lines come before the events they are made of.
+    return {
+        "run_id": run_id,
+        "count": len(events),
+        "left_out": len(stored) - len(events),
+        "timeline": timeline,
+        "events": events,
+    }
 
 
 _FLOW_CONTROL_NODE_GUIDE: list[dict[str, Any]] = [
@@ -3361,10 +3402,10 @@ _WORKFLOW_TOOLS: list[ToolDefinition] = [
     ),
     ToolDefinition(
         "get_run_events",
-        "Read a run's durable event log (queue lifecycle, node start/complete, retries, typed errors) as an execution timeline. More granular than get_run_status.",
+        "Read a run's durable event log (queue lifecycle, node start/complete, retries, typed errors) as an execution timeline. More granular than get_run_status. Events of the run's own steps are kept before those from inside a loop, a try/catch or a subgraph; left_out says how many stored events are not in the answer.",
         [
             ToolParameter("run_id", "string", "Run identifier"),
-            ToolParameter("limit", "integer", "Most recent events to return", required=False, default=50),
+            ToolParameter("limit", "integer", "How many events to return: the most recent, and in a run with a loop also those it began with", required=False, default=50),
         ],
         _get_run_events,
     ),

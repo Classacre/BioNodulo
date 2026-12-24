@@ -265,6 +265,20 @@ describe('a step inside another one', () => {
     ]);
   });
 
+  it.each([
+    ['a subgraph whose id holds a dot', 'qc.v1/math', 'qc.v1', ['qc.v1']],
+    ['one in another, both with a dot', 'top.x/a.b/math', 'top.x.a.b', ['top.x', 'a.b']],
+    ['a subgraph in a loop', 'loop@0003/sub/math', 'sub', ['sub']],
+    ['a loop in a subgraph', 'sub/loop@0001/math', 'sub', ['sub']],
+    ['a try/catch in a subgraph', 'sub/guard@try-1/math', 'sub', ['sub']],
+    ['an event that names only the path', undefined, 'sub.inner', ['sub', 'inner']],
+  ])('is filed under the right nodes: %s', (_name, scoped_id, subgraph_path, path) => {
+    setRuns([record({ run_id: 'r1' })]);
+    send('node_start', { run_id: 'r1', node_id: path[0] });
+    send('node_error', { run_id: 'r1', node_id: 'math', error: 'no', scope: 'subgraph', scoped_id, subgraph_path });
+    expect(getRuns()[0].node_statuses).toMatchObject([{ node_id: path[0], failed_inside: { node_id: 'math', path } }]);
+  });
+
   it('paints a step of a loop body with its latest pass', () => {
     setRuns([record({ run_id: 'r1' })]);
     for (const type of ['node_start', 'node_complete', 'node_start']) {

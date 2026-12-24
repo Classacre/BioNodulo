@@ -134,7 +134,21 @@ class _Wiring:
         return self.body_ports.get(node_id) is LOOP_BODY_PORTS
 
     def walk(self, control_id: str, ports: tuple[str, ...], *, through_nested: bool = True) -> set[str]:
-        """See :func:`body_walk`."""
+        """The nodes downstream of the body *ports* of a control node.
+
+        The walk never enters the control node itself, so a link back into it
+        does not pull it into its own body. It passes a loop or try/catch node
+        nested in the body by that node's ordinary outputs only: what follows
+        the ports that start the nested node's own body belongs to the nested
+        node, which runs it itself. Without *through_nested* a nested control
+        node is reached and not passed.
+
+        This is what the control node reaches, not yet its body: a step of a
+        nested node that also reads a value of this body is reached from here
+        as well, and through its link back into the nested node the walk finds
+        that the nested node belongs in this body. :func:`find_loop_body` and
+        :func:`find_try_catch_branch` leave such a step to the nested node.
+        """
         found: set[str] = set()
         pending = [target for port, target in self.out_of.get(control_id, ()) if port in ports]
         while pending:
@@ -265,33 +279,6 @@ class _Wiring:
 _RETURN_PORT = {"try": "_try_result", "catch": "_catch_result"}
 
 
-def body_walk(
-    control_node_id: str,
-    body_ports: tuple[str, ...],
-    links: Iterable[Any],
-    nodes: Mapping[str, Any],
-    node_class: Callable[[str], Any],
-    *,
-    through_nested: bool = True,
-) -> set[str]:
-    """The nodes downstream of the *body_ports* of a control node.
-
-    The walk never enters the control node itself, so a link back into it
-    does not pull it into its own body. It passes a loop or try/catch node
-    nested in the body by that node's ordinary outputs only: what follows
-    the ports that start the nested node's own body belongs to the nested
-    node, which runs it itself. Without *through_nested* a nested control
-    node is reached and not passed.
-
-    This is what the control node reaches, not yet its body: a step of a
-    nested node that also reads a value of this body is reached from here
-    as well, and through its link back into the nested node the walk finds
-    that the nested node belongs in this body. :func:`find_loop_body` and
-    :func:`find_try_catch_branch` leave such a step to the nested node.
-    """
-    return _Wiring(nodes, links, node_class).walk(control_node_id, body_ports, through_nested=through_nested)
-
-
 def find_loop_body(
     loop_node_id: str,
     links: Iterable[Any],
@@ -343,7 +330,7 @@ def control_bodies(
     ``_loop_state``.
 
     A body is what the walk from the control node's body ports reaches
-    (:func:`body_walk`). A node the walks of two nested control nodes both
+    (``_Wiring.walk``). A node the walks of two nested control nodes both
     reach (a step of an inner loop that also reads a value of the loop
     around it) belongs to the innermost one (:func:`innermost_bodies`); a
     try branch that hands a result back is only what that result is made
