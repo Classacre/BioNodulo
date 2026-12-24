@@ -303,6 +303,10 @@ def test_bandage_info_renders_headless_statistics_command_and_output(tmp_path: P
             "output": "/work/bandage_info",
         }
     ) == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "ln",
         "-sf",
         "assembly graph.gfa",

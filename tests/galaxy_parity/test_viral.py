@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from bionodulo.nodes.command_node import render_command_for_run
+from bionodulo.nodes.scripts import script_path
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
+from tests.test_node_value_injection import _shell, needs_shell
 
 
 def test_artic_guppyplex_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
@@ -282,13 +285,31 @@ def test_lofreq_call_renders_configured_variant_call_command_and_output(tmp_path
             "output": "/work/lofreq",
         }
     ) == [
+        "ln",
+        "-sf",
+        "ref.fa",
+        "/work/lofreq/ref.fa",
+        "&&",
+        "ln",
+        "-sf",
+        "reads.bam",
+        "/work/lofreq/reads.bam",
+        "&&",
+        "samtools",
+        "faidx",
+        "/work/lofreq/ref.fa",
+        "&&",
+        "samtools",
+        "index",
+        "/work/lofreq/reads.bam",
+        "&&",
         "lofreq",
         "call-parallel",
         "--pp-threads",
         "4",
         "--verbose",
         "--ref",
-        "ref.fa",
+        "/work/lofreq/ref.fa",
         "--out",
         "/work/lofreq/variants.vcf",
         "--call-indels",
@@ -327,7 +348,7 @@ def test_lofreq_call_renders_configured_variant_call_command_and_output(tmp_path
         "--bonf",
         "dynamic",
         "--no-default-filter",
-        "reads.bam",
+        "/work/lofreq/reads.bam",
     ]
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "lofreq_call" / "variants.vcf"]
@@ -803,7 +824,7 @@ def test_freyja_demix_renders_lineage_abundance_command_and_output(tmp_path: Pat
             "meta": "lineage_meta.json",
             "eps": 0.0001,
             "confirmedonly": True,
-            "wgisaid": True,
+            "wgisaid": False,
             "depth_cutoff": 20,
             "output": "/work/freyja_demix",
         }
@@ -827,7 +848,6 @@ def test_freyja_demix_renders_lineage_abundance_command_and_output(tmp_path: Pat
         "--meta",
         "lineage_meta.json",
         "--confirmedonly",
-        "--wgisaid",
         "--barcodes",
         "/work/freyja_demix/usher_barcodes.csv",
         "--covcut",
@@ -836,7 +856,7 @@ def test_freyja_demix_renders_lineage_abundance_command_and_output(tmp_path: Pat
         "/work/freyja_demix/abundances_raw.tsv",
         "&&",
         "sed",
-        "s/Sample_One.tsv/Sample One/",
+        "1s/\\t.*/\\tSample One/",
         "/work/freyja_demix/abundances_raw.tsv",
         ">",
         "/work/freyja_demix/abundances.tsv",
@@ -852,6 +872,8 @@ def test_freyja_demix_renders_lineage_abundance_command_and_output(tmp_path: Pat
     )
     assert "/work/freyja_demix/wastewater-sample.vcf" in auto_cmd
     assert "--barcodes" not in auto_cmd
+    refused = node_class.VALIDATE_INPUTS({"wgisaid": True})
+    assert refused == "wgisaid: freyja demix 2.0.1 has no --wgisaid option; switch it off"
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "freyja_demix" / "abundances.tsv"]
 
@@ -955,16 +977,16 @@ def test_freyja_aggregate_plot_renders_aggregate_dashboard_and_plot_outputs(tmp_
         "ln",
         "-sf",
         "sample A.tsv",
-        "/work/freyja_aggregate_plot/demix_outputs/sample_A.tsv",
+        "/work/freyja_aggregate_plot/demix_outputs/1_sample_A.tsv",
         "&&",
         "ln",
         "-sf",
         "sample_B.tsv",
-        "/work/freyja_aggregate_plot/demix_outputs/sample_B.tsv",
+        "/work/freyja_aggregate_plot/demix_outputs/2_sample_B.tsv",
         "&&",
         "freyja",
         "aggregate",
-        "/work/freyja_aggregate_plot/demix_outputs",
+        "/work/freyja_aggregate_plot/demix_outputs/",
         "--output",
         "/work/freyja_aggregate_plot/aggregated.tsv",
         "&&",
@@ -1047,6 +1069,10 @@ def test_ivar_variants_renders_mpileup_pipeline_and_outputs(tmp_path: Path) -> N
             "output": "/work/ivar",
         }
     ) == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "mpileup",
         "-A",
@@ -1072,7 +1098,8 @@ def test_ivar_variants_renders_mpileup_pipeline_and_outputs(tmp_path: Path) -> N
         "-g",
         "genes.gff",
         "&&",
-        "ivar_variants_to_vcf.py",
+        "python",
+        str(script_path("ivar_variants_to_vcf.py")),
         "--pass_only",
         "/work/ivar/variants.tsv",
         "/work/ivar/variants.vcf",
@@ -1102,6 +1129,10 @@ def test_ivar_consensus_renders_mpileup_pipeline_and_output(tmp_path: Path) -> N
             "output": "/work/ivar_consensus",
         }
     ) == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
         "samtools",
         "mpileup",
         "-A",
@@ -1152,15 +1183,43 @@ def test_ivar_filtervariants_renders_replicate_filter_command_and_output(tmp_pat
             "output": "/work/ivar_filtervariants",
         }
     ) == [
+        "set",
+        "-o",
+        "pipefail",
+        "&&",
+        "cut",
+        "-f1-19",
+        "replicate-a.tsv",
+        ">",
+        "/work/ivar_filtervariants/1_replicate-a.tsv",
+        "&&",
+        "cut",
+        "-f1-19",
+        "replicate-b.tsv",
+        ">",
+        "/work/ivar_filtervariants/2_replicate-b.tsv",
+        "&&",
+        "cut",
+        "-f1-19",
+        "replicate-c.tsv",
+        ">",
+        "/work/ivar_filtervariants/3_replicate-c.tsv",
+        "&&",
+        "cd",
+        "/work/ivar_filtervariants",
+        "&&",
         "ivar",
         "filtervariants",
         "-t",
         "0.5",
         "-p",
-        "/work/ivar_filtervariants/filtered",
-        "replicate-a.tsv",
-        "replicate-b.tsv",
-        "replicate-c.tsv",
+        "filtered",
+        "1_replicate-a.tsv",
+        "2_replicate-b.tsv",
+        "3_replicate-c.tsv",
+        "|",
+        "awk",
+        "/did not match/ { skipped = 1 } { print } END { exit skipped }",
     ]
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "ivar_filtervariants" / "filtered.tsv"]
@@ -1261,3 +1320,130 @@ def test_ivar_removereads_renders_mask_and_remove_pipeline_and_output(tmp_path: 
     )
     assert "-a" not in computed_cmd
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "ivar_removereads" / "removed_reads.bam"]
+
+
+@needs_shell
+def test_ivar_filtervariants_hands_ivar_tables_whose_header_it_reads(tmp_path: Path) -> None:
+    node_class = _node_class("ivar_filtervariants")
+    columns = (
+        "REGION POS REF ALT REF_DP REF_RV REF_QUAL ALT_DP ALT_RV ALT_QUAL ALT_FREQ TOTAL_DP PVAL PASS "
+        "GFF_FEATURE REF_CODON REF_AA ALT_CODON ALT_AA"
+    ).split()
+    inputs = []
+    for sample in ("one", "two"):
+        table = tmp_path / "given here" / sample / "variants.tsv"
+        table.parent.mkdir(parents=True)
+        # What iVar 1.4.4 variants writes: the nineteen columns and POS_AA.
+        table.write_text("\t".join([*columns, "POS_AA"]) + "\n", encoding="utf-8", newline="\n")
+        inputs.append(table.as_posix())
+    step = tmp_path / "run" / "ivar_filtervariants"
+    step.mkdir(parents=True)
+    command, _shown = render_command_for_run(
+        node_class, {"inputs": inputs, "min_fraction": 1.0, "output": step.as_posix()}
+    )
+    # A stand-in that reads a header as iVar 1.4.4 does: nineteen names, else the file is skipped with a line.
+    ivar = (
+        'shift 5\n'
+        'for table in "$@"; do\n'
+        '  if [ "$(head -n 1 "$table" | awk -F \'\\t\' \'{print NF}\')" != 19 ]; then\n'
+        '    echo "Header format of $table did not match!"\n'
+        '  fi\n'
+        'done\n'
+        'echo "$@" > filtered.tsv'
+    )
+
+    ran = _shell(tmp_path, str(command), {"ivar": ivar})
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert (step / "filtered.tsv").read_text(encoding="utf-8").split() == ["1_variants.tsv", "2_variants.tsv"]
+
+    # A file iVar cannot read stops the step instead of being left out of the result.
+    Path(inputs[1]).write_text("CHROM\tPOS\n", encoding="utf-8", newline="\n")
+    ran = _shell(tmp_path, str(command), {"ivar": ivar})
+
+    assert ran.returncode != 0
+    assert "did not match" in ran.stdout
+
+
+@needs_shell
+def test_lofreq_call_leaves_a_text_vcf_when_call_parallel_copies_its_gzip_file(tmp_path: Path) -> None:
+    node_class = _node_class("lofreq_call")
+    data = tmp_path / "given here"
+    data.mkdir()
+    for name in ("sample.bam", "genome.fasta"):
+        (data / name).write_text(name, encoding="utf-8", newline="\n")
+    step = tmp_path / "run" / "lofreq_call"
+    step.mkdir(parents=True)
+    command, _shown = render_command_for_run(
+        node_class,
+        {
+            "reads": (data / "sample.bam").as_posix(),
+            "reference": (data / "genome.fasta").as_posix(),
+            "bonf": "1000",
+            "no_default_filter": True,
+            "output": step.as_posix(),
+        },
+    )
+    # call-parallel with a fixed bonf and no default filter: the .vcf name gets the gzip file and its index.
+    programs = {
+        "samtools": 'case "$1" in faidx) : > "$2.fai";; index) : > "$2.bai";; esac',
+        "lofreq": (
+            'while [ "$#" -gt 1 ]; do\n'
+            '  case "$1" in --ref) ref=$2;; --out) out=$2;; esac\n'
+            '  shift\n'
+            'done\n'
+            '[ -f "$ref.fai" ] && [ -f "$1.bai" ] || exit 1\n'
+            'printf "##fileformat=VCFv4.0\\n" | gzip -c > "$out"\n'
+            ': > "$out.tbi"'
+        ),
+    }
+
+    ran = _shell(tmp_path, str(command), programs)
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert (step / "variants.vcf").read_bytes() == b"##fileformat=VCFv4.0\n"
+    assert not (step / "variants.vcf.tbi").exists()
+    assert sorted(path.name for path in data.iterdir()) == ["genome.fasta", "sample.bam"]
+
+
+def test_ivar_variants_vcf_converter_writes_indels_filters_and_one_line_per_variant(tmp_path: Path) -> None:
+    from bionodulo.nodes.scripts.ivar_variants_to_vcf import convert
+
+    columns = (
+        "REGION POS REF ALT REF_DP REF_RV REF_QUAL ALT_DP ALT_RV ALT_QUAL ALT_FREQ TOTAL_DP PVAL PASS "
+        "GFF_FEATURE REF_CODON REF_AA ALT_CODON ALT_AA POS_AA"
+    ).split()
+
+    def row(pos: str, ref: str, alt: str, passed: str, feature: str = "NA") -> str:
+        values = ["MN908947.3", pos, ref, alt, "30", "10", "37", "70", "20", "36", "0.7", "100", "0.001", passed]
+        return "\t".join([*values, feature, "NA", "NA", "NA", "NA", "NA"])
+
+    table = tmp_path / "variants.tsv"
+    rows = [
+        row("241", "C", "T", "TRUE", "cds-1"),
+        row("241", "C", "T", "TRUE", "cds-2"),  # the same variant, once per annotated feature
+        row("500", "A", "+GG", "TRUE"),
+        row("600", "G", "-TAC", "FALSE"),
+    ]
+    table.write_text("\n".join(["\t".join(columns), *rows]) + "\n", encoding="utf-8", newline="\n")
+
+    convert(table, tmp_path / "all.vcf")
+    convert(table, tmp_path / "pass.vcf", pass_only=True)
+
+    lines = (tmp_path / "all.vcf").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "##fileformat=VCFv4.2"
+    assert all(line.startswith("##") and line.endswith(">") for line in lines[2 : lines.index(
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO")])
+    records = [line.split("\t") for line in lines if not line.startswith("#")]
+    assert [record[:7] for record in records] == [
+        ["MN908947.3", "241", ".", "C", "T", ".", "PASS"],
+        ["MN908947.3", "500", ".", "A", "AGG", ".", "PASS"],
+        ["MN908947.3", "600", ".", "GTAC", "G", ".", "FAIL"],
+    ]
+    assert records[0][7] == (
+        "DP=100;REF_DP=30;REF_RV=10;REF_QUAL=37;ALT_DP=70;ALT_RV=20;ALT_QUAL=36;AF=0.7;DP4=20,10,50,20"
+    )
+    assert records[1][7].split(";")[-2] == "INDEL"
+    passed = [line.split("\t")[1] for line in (tmp_path / "pass.vcf").read_text(encoding="utf-8").splitlines()
+              if not line.startswith("#")]
+    assert passed == ["241", "500"]

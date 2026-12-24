@@ -33,30 +33,41 @@ class LoFreqCallNode(CommandNode):
 
     LEGACY_NODE_ID = "lofreq_call"
     DISPLAY_NAME = "LoFreq Call"
-    REQUIRED_CONDA_PACKAGES = ["lofreq"]
+    REQUIRED_CONDA_PACKAGES = ["lofreq", "samtools"]
     CATEGORY = "variant"
     DESCRIPTION = "Call sequence-quality-aware SNVs and indels from mapped reads using LoFreq."
     SEARCH_ALIASES = [BIONODULO_BUILTIN_ALIAS, "lofreq", "lofreq call", "variant caller", "low frequency variants", "SNV"]
     RETURN_TYPES = ("VCF",)
     RETURN_NAMES = ("variants",)
-    REQUIRED_EXECUTABLES = ["lofreq"]
+    REQUIRED_EXECUTABLES = ["lofreq", "samtools"]
     DOCUMENTATION_URL = "http://csb5.github.io/lofreq/"
     CITATION_DOIS = ["10.1093/nar/gks918"]
     CITATION_URLS = [f"{DOI_URL}10.1093/nar/gks918"]
     CITATION_TEXT = "LoFreq: a sequence-quality aware, ultra-sensitive variant caller for high-throughput sequencing datasets."
     VERSION = "2.1.5"
+    CACHE_VERSION = "2.1.5-textvcf"
+    SHELL = True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         out = _out(inputs)
+        reference = str(inputs.get("reference", ""))
+        staged_reference = f"{out}/ref.fa.gz" if reference.endswith(".gz") else f"{out}/ref.fa"
+        staged_reads = f"{out}/reads.bam"
+        # call-parallel needs the .fai of the reference and the index of the BAM. Both are made
+        # beside links in the step folder, so nothing is written next to the inputs.
         cmd = [
+            "ln", "-sf", reference, staged_reference, "&&",
+            "ln", "-sf", str(inputs.get("reads", "")), staged_reads, "&&",
+            "samtools", "faidx", staged_reference, "&&",
+            "samtools", "index", staged_reads, "&&",
             "lofreq",
             "call-parallel",
             "--pp-threads",
             str(inputs.get("threads", 1)),
             "--verbose",
             "--ref",
-            str(inputs.get("reference", "")),
+            staged_reference,
             "--out",
             f"{out}/variants.vcf",
         ]
@@ -68,8 +79,12 @@ class LoFreqCallNode(CommandNode):
         _add_if_value(cmd, "--max-depth", inputs.get("max_depth"))
         if inputs.get("use_orphan"):
             cmd.append("--use-orphan")
-        _add_if_value(cmd, "--min-bq", inputs.get("min_bq"))
-        _add_if_value(cmd, "--min-alt-bq", inputs.get("min_alt_bq"))
+        min_bq, min_alt_bq = inputs.get("min_bq"), inputs.get("min_alt_bq")
+        # lofreq stops when min-bq is above min-alt-bq (6 when not given).
+        if min_bq not in (None, "") and int(min_bq) > int(6 if min_alt_bq in (None, "") else min_alt_bq):
+            min_alt_bq = min_bq
+        _add_if_value(cmd, "--min-bq", min_bq)
+        _add_if_value(cmd, "--min-alt-bq", min_alt_bq)
         _add_if_value(cmd, "--def-alt-bq", inputs.get("def_alt_bq"))
         alnquals_to_use = _declared_choice(inputs.get("alnquals_to_use", ""))
         if alnquals_to_use:
@@ -95,7 +110,12 @@ class LoFreqCallNode(CommandNode):
         _add_if_value(cmd, "--bonf", inputs.get("bonf", "dynamic"))
         if inputs.get("no_default_filter"):
             cmd.append("--no-default-filter")
-        cmd.append(str(inputs.get("reads", "")))
+        cmd.append(staged_reads)
+        if inputs.get("no_default_filter") and str(inputs.get("bonf", "dynamic")) not in ("", "dynamic"):
+            # With a fixed bonf and no default filter call-parallel copies its gzip file to the .vcf name
+            # (CSB5/lofreq issue 85); the index copied beside it belongs to the gzip file.
+            vcf = f"{out}/variants.vcf"
+            cmd.extend(["&&", "mv", vcf, f"{vcf}.gz", "&&", "gzip", "-df", f"{vcf}.gz", "&&", "rm", "-f", f"{vcf}.tbi"])
         return cmd
 
     @classmethod
@@ -103,6 +123,9 @@ class LoFreqCallNode(CommandNode):
         problem = _choice_problem(cls, inputs, ("variant_types", "alnquals_to_use", "extended_baq"))
         if problem is not None:
             return problem
+        if inputs.get("src_qual") and len(_as_list(inputs.get("ign_vcf"))) > 2:
+            # lofreq 2.1.5 splits the list at a comma once and at spaces after that.
+            return "ign_vcf: LoFreq 2.1.5 reads at most two files here; merge them into one or two VCF files"
         return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
@@ -125,16 +148,37 @@ class LoFreqCallNode(CommandNode):
                 "min_cov": ("INT", {"default": 1, "min": 1}),
                 "max_depth": ("INT", {"default": 1000000, "min": 1}),
                 "use_orphan": ("BOOLEAN", {"default": False, "advanced": True}),
-                "min_bq": ("INT", {"default": 6, "min": 0}),
-                "min_alt_bq": ("INT", {"default": 6, "min": 0}),
+                "min_bq": ("INT", {"default": 6, "min": 0, "description": "Skip bases with a quality below this"}),
+                "min_alt_bq": (
+                    "INT",
+                    {
+                        "default": 6,
+                        "min": 0,
+                        "description": (
+                            "Skip alternate bases with a quality below this; raised to min_bq when that is higher, "
+                            "as LoFreq asks"
+                        ),
+                    },
+                ),
                 "def_alt_bq": ("INT", {"default": "", "advanced": True}),
                 "alnquals_to_use": ("STRING", {"default": "", "options": ["", "-A", "-B", "-A -B"], "advanced": True}),
-                "extended_baq": ("STRING", {"default": "", "options": ["", "-e"], "advanced": True}),
+                "extended_baq": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "-e"],
+                        "advanced": True,
+                        "description": "Empty uses extended BAQ; -e turns it off and uses normal BAQ (--no-ext-baq)",
+                    },
+                ),
                 "min_mq": ("INT", {"default": 0, "min": 0}),
                 "max_mq": ("INT", {"default": 255, "min": 0}),
                 "no_mq": ("BOOLEAN", {"default": False, "advanced": True}),
                 "src_qual": ("BOOLEAN", {"default": False, "advanced": True}),
-                "ign_vcf": ("VCF_LIST", {"description": "Known variants to ignore for source quality", "advanced": True}),
+                "ign_vcf": (
+                    "VCF_LIST",
+                    {"description": "Known variants to ignore for source quality, at most two files", "advanced": True},
+                ),
                 "def_nm_q": ("INT", {"default": -1, "advanced": True}),
                 "min_jq": ("INT", {"default": 0, "min": 0, "advanced": True}),
                 "min_alt_jq": ("INT", {"default": 0, "min": 0, "advanced": True}),
@@ -445,7 +489,10 @@ class LoFreqFilterNode(CommandNode):
                         "default": 1,
                         "min": 0,
                         "max": 1,
-                        "description": "Multiple-testing corrected SNV p-value threshold",
+                        "description": (
+                            "Multiple-testing corrected SNV p-value threshold. The default 1 filters "
+                            "practically nothing; LoFreq's own value is 0.01"
+                        ),
                         "displayOptions": {"show": {"snvqual_filter": ["mtc"]}},
                     },
                 ),
@@ -463,7 +510,10 @@ class LoFreqFilterNode(CommandNode):
                     {
                         "default": 1,
                         "min": 1,
-                        "description": "Estimated number of SNV tests performed",
+                        "description": (
+                            "Number of SNV tests to correct for. With the default 1 practically nothing is "
+                            "filtered; LoFreq itself would count the variants"
+                        ),
                         "displayOptions": {"show": {"snvqual_filter": ["mtc"]}},
                     },
                 ),
@@ -491,7 +541,10 @@ class LoFreqFilterNode(CommandNode):
                         "default": 1,
                         "min": 0,
                         "max": 1,
-                        "description": "Multiple-testing corrected indel p-value threshold",
+                        "description": (
+                            "Multiple-testing corrected indel p-value threshold. The default 1 filters "
+                            "practically nothing; LoFreq's own value is 0.01"
+                        ),
                         "displayOptions": {"show": {"indelqual_filter": ["mtc"]}},
                     },
                 ),
@@ -509,7 +562,10 @@ class LoFreqFilterNode(CommandNode):
                     {
                         "default": 1,
                         "min": 1,
-                        "description": "Estimated number of indel tests performed",
+                        "description": (
+                            "Number of indel tests to correct for. With the default 1 practically nothing is "
+                            "filtered; LoFreq itself would count the variants"
+                        ),
                         "displayOptions": {"show": {"indelqual_filter": ["mtc"]}},
                     },
                 ),
