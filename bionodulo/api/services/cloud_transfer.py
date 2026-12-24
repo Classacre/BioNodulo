@@ -261,14 +261,7 @@ def validate_s3_url(url: str) -> None:
         raise HTTPException(status_code=400, detail="URL is not an S3 endpoint")
 
 
-def _sync_s3_put(
-    info: dict[str, Any],
-    local_path: Path,
-    url: str,
-    content_type: str,
-    *,
-    remove_after: bool = False,
-) -> None:
+def _sync_s3_put(info: dict[str, Any], local_path: Path, url: str, content_type: str) -> None:
     import httpx
     try:
         size = local_path.stat().st_size
@@ -298,9 +291,6 @@ def _sync_s3_put(
     except Exception as exc:  # noqa: BLE001 - surfaced to the client via the registry
         info["status"] = "error"
         info["error"] = str(exc)
-    finally:
-        if remove_after:
-            local_path.unlink(missing_ok=True)
 
 
 def _sync_s3_get(info: dict[str, Any], url: str, save_path: Path) -> None:
@@ -374,9 +364,15 @@ class CloudTransferService:
     ) -> dict[str, Any]:
         """Start sending *local_path* to the presigned *url*; returns the new transfer with its ``transfer_id``."""
         info = {"direction": "upload", "name": name, "loaded": 0, "total": total, "status": "active", "error": None}
-        return self._start(
-            info, "cloud upload", lambda: _sync_s3_put(info, local_path, url, content_type, remove_after=remove_after)
-        )
+
+        def send() -> None:
+            try:
+                _sync_s3_put(info, local_path, url, content_type)
+            finally:
+                if remove_after:
+                    self._remove_file(local_path)
+
+        return self._start(info, "cloud upload", send)
 
     def start_download(self, name: str, url: str, save_path: Path) -> dict[str, Any]:
         """Start fetching the presigned *url* into *save_path*; returns the new transfer with its ``transfer_id``."""

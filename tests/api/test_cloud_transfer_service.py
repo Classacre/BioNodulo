@@ -36,7 +36,7 @@ async def _settle(service: CloudTransferService) -> None:
 async def test_a_finished_transfer_stays_readable_until_its_time_runs_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fake_put(info: dict[str, Any], local_path: Path, url: str, content_type: str, *, remove_after: bool) -> None:
+    def fake_put(info: dict[str, Any], local_path: Path, url: str, content_type: str) -> None:
         info["loaded"] = info["total"]
         info["status"] = "done"
 
@@ -352,3 +352,57 @@ def test_a_failing_archive_cleanup_does_not_stop_the_app_shutdown(
         client.app.state.collab_tunnel_process = Tunnel()
 
     assert ran == ["installer shut down", "tunnel terminated"]
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_archive_that_cannot_be_deleted_leaves_the_upload_done_and_goes_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fake_put(info: dict[str, Any], local_path: Path, url: str, content_type: str) -> None:
+        assert local_path.is_file()
+        info["status"] = "done"
+
+    monkeypatch.setattr(cloud_transfer, "_sync_s3_put", fake_put)
+    service = CloudTransferService()
+    stuck = _StuckFiles(monkeypatch)
+    archive_id, _, _ = service.prepare_archive(_folder(tmp_path), _settings(tmp_path))
+    record = service.take_archive(archive_id)
+    assert record is not None
+    path = stuck.hold(record["path"])
+
+    with caplog.at_level(logging.WARNING, logger=cloud_transfer.__name__):
+        started = service.start_upload(
+            record["name"], record["size"], path, "https://bucket.s3.amazonaws.com/k", "application/x-tar",
+            remove_after=True,
+        )
+        await _settle(service)
+
+    assert service.transfer(started["transfer_id"])["status"] == "done"
+    assert "failed" not in caplog.text
+    assert [entry.levelno for entry in caplog.records if str(path) in entry.message] == [logging.WARNING]
+    assert path.exists()
+
+    stuck.release()
+    service.prune()
+    assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_the_archive_of_a_failed_upload_is_deleted_and_a_workspace_file_never_is(tmp_path: Path) -> None:
+    service = CloudTransferService()
+    archive_id, _, _ = service.prepare_archive(_folder(tmp_path), _settings(tmp_path))
+    record = service.take_archive(archive_id)
+    assert record is not None
+    source = tmp_path / "project" / "reads.fq"
+
+    # The real transfer: an address httpx refuses before it connects to anything.
+    archived = service.start_upload(
+        record["name"], record["size"], Path(record["path"]), "no-address", "application/x-tar", remove_after=True,
+    )
+    plain = service.start_upload("reads.fq", 4, source, "no-address", "text/plain")
+    await _settle(service)
+
+    assert service.transfer(archived["transfer_id"])["status"] == "error"
+    assert service.transfer(plain["transfer_id"])["status"] == "error"
+    assert not Path(record["path"]).exists()
+    assert source.is_file()
