@@ -426,6 +426,7 @@ export type ValidationErrorCode =
   | "semantic_violation"
   | "invalid_nodes"
   | "invalid_edges"
+  | "invalid_edge"
   | "invalid_parameter"
   | "unknown_node"
   | "unknown_target_node"
@@ -438,12 +439,16 @@ export interface NodeError {
   message: string;
   /** The input concerned, for the two missing_required codes. */
   input?: string | null;
+  /** For the code cycle: the nodes of one circle, each feeding the next and the last the first; a node inside a subgraph as <subgraph id>/<node id>. Absent from a backend that does not name them. */
+  node_ids?: string[] | null;
 }
 
 /** One error of the workflow as a whole. */
 export interface GraphError {
   code: ValidationErrorCode;
   message: string;
+  /** For the code cycle: the nodes of one circle, each feeding the next and the last the first; a node inside a subgraph as <subgraph id>/<node id>. Absent from a backend that does not name them. */
+  node_ids?: string[] | null;
 }
 
 /** The validation report of one workflow. */

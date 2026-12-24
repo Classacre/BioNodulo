@@ -6,6 +6,7 @@ import { getDefaultStore } from 'jotai';
 import type { GraphError, NodeError, ValidationErrorCode } from '@bionodulo/contract';
 import type { ObjectInfo, Workflow } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
+import { getInnerWorkflow } from '../../utils/subgraphView';
 import { issueId, nodeTitleOf } from './graphChecks';
 import '../../i18n/locales/en-surfaces/issues';
 import { contentOf, engineIssuesAtom, issueSourcesAtom, type EngineIssue, type Issue } from './issuesStore';
@@ -24,7 +25,49 @@ const VALUE_CODES: ReadonlySet<ValidationErrorCode> = new Set([
 /** The engine names the node at the start of its text; the row names it already, by its title. */
 const NODE_PREFIX = /^Node '[^']*'(?: \([^)]*\))?:? /;
 
+/** The node an id of the engine names, one inside a subgraph as `<subgraph id>/<node id>`; null when it is not there. */
+function nodeNamed(id: string, workflow: Workflow, objectInfo: ObjectInfo): { nodeId: string; path: string[]; title: string } | null {
+  const path = id.split('/');
+  const last = path.pop();
+  let nodes = workflow.nodes;
+  for (const hostId of path) {
+    const host = nodes.find(node => String(node.id) === hostId);
+    nodes = (host && getInnerWorkflow(host)?.nodes) ?? [];
+  }
+  const node = nodes.find(candidate => String(candidate.id) === last);
+  return node ? { nodeId: node.id, path, title: nodeTitleOf(node, objectInfo[node.type] ?? node.node_info ?? null) } : null;
+}
+
+/**
+ * Nodes wired in a circle, by their titles in the order they are linked. Null
+ * when the engine did not say which (an older one), or a node is not there:
+ * then its own text is shown. The row leads to the first of them, or to the
+ * loop or subgraph node that holds the circle.
+ */
+function circleIssue(error: NodeError | GraphError, workflow: Workflow, objectInfo: ObjectInfo, holderId?: string): EngineIssue | null {
+  if (error.code !== 'cycle' || !error.node_ids?.length) return null;
+  const circle = error.node_ids.map(id => nodeNamed(id, workflow, objectInfo));
+  const first = holderId === undefined ? circle[0] : nodeNamed(holderId, workflow, objectInfo);
+  if (!first || circle.includes(null)) return null;
+  const titles = circle.map(node => node!.title);
+  return {
+    issue: {
+      id: `engine:${holderId ?? ''}:cycle:${error.node_ids.join(',')}`,
+      kind: 'connection',
+      severity: 'blocker',
+      nodeId: first.nodeId,
+      ...(first.path.length ? { path: first.path } : {}),
+      title: first.title,
+      message: { key: 'issues.cycle', values: { nodes: [...titles, titles[0]].join(' → ') } },
+    },
+    foundIn: contentOf(workflow),
+    whole: true,
+  };
+}
+
 function engineIssue(error: NodeError | GraphError, workflow: Workflow, objectInfo: ObjectInfo, nodeId?: string): EngineIssue {
+  const circle = circleIssue(error, workflow, objectInfo, nodeId);
+  if (circle) return circle;
   const node = workflow.nodes.find(candidate => candidate.id === nodeId);
   const meta = node ? objectInfo[node.type] ?? node.node_info ?? null : null;
   const kind = VALUE_CODES.has(error.code) ? 'value' : 'connection';

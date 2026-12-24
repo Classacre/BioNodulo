@@ -43,15 +43,20 @@ from bionodulo.core.credentials import (
     restore_masked,
     same_value,
 )
-from bionodulo.core.paths import ensure_within, is_sensitive_workspace_path, new_run_id, plain_name_problem, safe_run_dir
+from bionodulo.core.paths import (
+    TEMPLATES_DIR,
+    ensure_within,
+    is_sensitive_workspace_path,
+    new_run_id,
+    plain_name_problem,
+    safe_run_dir,
+)
 from bionodulo.execution.events import SCOPE_OUTER
 from bionodulo.execution.run_store import RUN_EVENT_RETENTION
 from bionodulo.workflow.graph import WorkflowGraph
 from bionodulo.workflow.validation import RunRefusal, RunRefusedError, validate_for_run
 
 logger = logging.getLogger(__name__)
-
-TEMPLATES_DIR = REPO_ROOT / "templates"
 
 
 class ToolContext:
