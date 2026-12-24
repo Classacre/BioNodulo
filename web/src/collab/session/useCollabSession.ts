@@ -11,12 +11,18 @@
 // person gives a name, its host issues a guest token, and that token goes with
 // the join (CollabLinkTarget.host). Their sign-in in this browser is neither
 // used nor touched.
+//
+// The app's own backend cannot check the token of a cloud account either (a
+// self-hosted app with the account's provider can). A person who is signed in
+// is asked for a name when it refuses them; what it then issues is kept beside
+// the account (auth/authStorage), and a refusal ends only that.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDefaultStore, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { retryEvents } from '../../api/events';
 import { setCollabHost, type CollabHost } from '../../api/remoteBase';
-import { clearToken, type AuthSession } from '../../auth/authStorage';
+import { clearOwnSession, clearToken, cloudAccount, type AuthSession } from '../../auth/authStorage';
 import { cloudInviteSessionAtom, storedGuestName } from '../../auth/inviteSession';
 import { promptDialog, toast } from '../../components/ui';
 import { useAuth } from '../../hooks/collab/useAuth';
@@ -101,7 +107,7 @@ function dispatch(event: CollabSessionEvent): void {
   // Another machine's host is where the open room's requests go, and only
   // while it is open: a join that is under way or came to nothing changes
   // nothing about where they go.
-  setCollabHost(next.status === 'active' ? next.host : null);
+  setCollabHost(next.status === 'active' ? next.host : null, next.joined?.workflowId);
   store.set(collabSessionAtom, next);
 }
 
@@ -118,6 +124,8 @@ export interface CollabSessionApi {
   authDialog: {
     open: boolean;
     cloud: boolean;
+    /** The name the field starts with: the account's, or the one the person goes by already. */
+    name: string;
     onLogin: (name: string) => void;
     onLoginWithAccount?: () => void;
     /** The room on another machine the name is asked for, and what the sign-in there resumes. */
@@ -158,17 +166,34 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
   const setRequestedWorkflowId = useSetAtom(requestedWorkflowIdAtom);
   const setInviteSession = useSetAtom(cloudInviteSessionAtom);
 
-  const latest = useRef({ shell, t, authUser, transport });
-  latest.current = { shell, t, authUser, transport };
+  const latest = useRef({ shell, t, authUser, transport, editorMode });
+  latest.current = { shell, t, authUser, transport, editorMode };
+
+  // The cloud account whose sign-in the app's own backend has no say in. In
+  // the hosted editor there is none: the account is that backend's to know,
+  // and until the website has confirmed a stored one it says nothing.
+  const accountBeside = useCallback(() => (latest.current.editorMode ? null : cloudAccount()), []);
 
   const requireAuth = useCallback((action: CollabAuthAction) => {
-    dispatch({ type: 'authRequired', action });
+    // The dialog first: an account stays signed in, so with it closed the
+    // waiting action would run again by itself.
     if (!hostOf(action)) setShowAuthDialog(true);
+    dispatch({ type: 'authRequired', action });
   }, [setShowAuthDialog]);
+
+  /** The app's own backend refused this person: what it issued goes. The account is not its to end. */
+  const dropSignIn = useCallback(() => {
+    if (accountBeside()) {
+      clearOwnSession();
+      return;
+    }
+    clearToken();
+    setAuthUser(null);
+  }, [accountBeside, setAuthUser]);
 
   const create = useCallback(async () => {
     const { shell: host, t: tr, authUser: user, transport: via } = latest.current;
-    if (!user) {
+    if (!user && !accountBeside()) {
       requireAuth({ type: 'create' });
       return;
     }
@@ -176,12 +201,12 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     try {
       dispatch({ type: 'opened', ...await via.create(host, tr) });
     } catch (err) {
-      if (recoverAndReprompt(err, { clearToken, setAuthUser, requestCollabAuth: requireAuth, action: { type: 'create' } })) return;
+      if (recoverAndReprompt(err, { dropSignIn, requestCollabAuth: requireAuth, action: { type: 'create' } })) return;
       dispatch({ type: 'failed' });
       toast.error(tr('collab.appCreateLinkError'), { message: collabErrorMessage(err) });
       logError('collab.room.create', err);
     }
-  }, [requireAuth, setAuthUser]);
+  }, [accountBeside, dropSignIn, requireAuth]);
 
   const join = useCallback(async (target?: CollabLinkTarget) => {
     const { shell: host, t: tr, transport: via } = latest.current;
@@ -215,7 +240,7 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     const giveUp = () => setRequestedWorkflowId(requestedBefore === roomWorkflowId ? null : requestedBefore);
 
     setRequestedWorkflowId(joinTarget.workflowId);
-    if (!roomHost && !latest.current.authUser) {
+    if (!roomHost && !latest.current.authUser && !accountBeside()) {
       requireAuth({ type: 'join', target: joinTarget });
       return;
     }
@@ -229,13 +254,13 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     } catch (err) {
       // What another machine's host refuses is its own guest token, which is
       // dropped with this join. It says nothing about the sign-in here.
-      if (!roomHost && recoverAndReprompt(err, { clearToken, setAuthUser, requestCollabAuth: requireAuth, action: { type: 'join', target: joinTarget } })) return;
+      if (!roomHost && recoverAndReprompt(err, { dropSignIn, requestCollabAuth: requireAuth, action: { type: 'join', target: joinTarget } })) return;
       giveUp();
       dispatch({ type: 'failed' });
       toast.error(tr('collab.appJoinError'), { message: collabErrorMessage(err) });
       logError('collab.room.join', err);
     }
-  }, [requireAuth, setAuthUser, setRequestedWorkflowId]);
+  }, [accountBeside, dropSignIn, requireAuth, setRequestedWorkflowId]);
 
   const leave = useCallback((endedByHost = false) => {
     const { shell: host, t: tr, transport: via } = latest.current;
@@ -262,13 +287,18 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
 
   // The action that waited for sign-in. One for another machine's host waits
   // for the name given to that host (below), whoever is signed in here.
+  //
+  // An account stays signed in while the dialog asks for a name, so there the
+  // answer is that the dialog is gone (closing it drops the action). In the
+  // hosted editor the account itself is what was waited for.
   useEffect(() => {
     if (session.status !== 'authPending' || !session.pending || !authReady || !authUser) return;
+    if (showAuthDialog && !editorMode) return;
     const action = session.pending;
     if (hostOf(action)) return;
     if (action.type === 'create') void create();
     else void join(action.target);
-  }, [authReady, authUser, create, join, session.pending, session.status]);
+  }, [authReady, authUser, create, editorMode, join, session.pending, session.status, showAuthDialog]);
 
   const joinAsGuest = useCallback((target: CollabLinkTarget, guest: AuthSession) => {
     // The dialog was closed, or another link was followed, while the host answered.
@@ -357,9 +387,14 @@ export function useCollabSession({ shell, accountSignIn, transport = sessionTran
     authDialog: {
       open: showAuthDialog || invitePrompt || Boolean(guestRoom),
       cloud: invitePrompt || editorMode,
+      name: editorMode || !authUser || authUser.name === authUser.id ? '' : authUser.name,
       onLogin: invitePrompt
         ? name => { setInvitePrompt(false); void redeemInvite(name); }
-        : handleAuthLogin,
+        : name => {
+          handleAuthLogin(name);
+          // The account stays who the person is, so nothing else says that there is a new token.
+          if (accountBeside()) retryEvents();
+        },
       onLoginWithAccount: accountSignIn && (() => {
         setInvitePrompt(false);
         accountSignIn();

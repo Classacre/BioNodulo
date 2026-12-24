@@ -11,7 +11,7 @@ import type { CollabUser } from '../collab/types';
 import { MAX_REFUSED_RENEWALS, TOKEN_RENEW_BEFORE_MS, useCollab } from '../collab/useCollab';
 
 const transport = vi.hoisted(() => ({ COLLAB_TRANSPORT: 'local' as 'local' | 'cloud', CLOUD_COLLAB_HOST: 'rooms.example' }));
-const auth = vi.hoisted(() => ({ getToken: vi.fn<() => string | null>() }));
+const auth = vi.hoisted(() => ({ getToken: vi.fn<() => string | null>(), ownSession: () => null }));
 const logging = vi.hoisted(() => ({ logError: vi.fn() }));
 const website = vi.hoisted(() => {
   class WebsiteApiError extends Error {

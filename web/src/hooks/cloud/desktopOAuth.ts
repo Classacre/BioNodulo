@@ -8,9 +8,10 @@
 // replaces the earlier short-lived-JWT hand-off.
 import { apiPost } from '../../api/client';
 import { getUserColor } from '../../auth/userColor';
-import { setToken, setAuthUser, clearToken } from '../../auth/authStorage';
+import { setToken, setAuthUser, setAuthSession, clearToken, getToken, getAuthUser, ownSession } from '../../auth/authStorage';
 import { getDefaultStore } from 'jotai';
 import { authUserAtom } from '../../state/appAtoms';
+import { collabSessionAtom } from '../../state/collabSession';
 
 export interface OAuthConfig { clientId: string; authorizeUrl: string; tokenUrl: string; }
 export const OAUTH_SCOPES = 'openid profile email offline_access user:org:read';
@@ -69,6 +70,10 @@ function decodeJwt(token: string): { sub?: string; name?: string; email?: string
 /** Persist tokens, publish the bearer + identity, and schedule the next refresh. */
 export function applyTokens(oauth: OAuthConfig, tokens: TokenResponse): boolean {
   if (!tokens.access_token) return false;
+  // Who was here before. A guest's token is one the app's own backend issued,
+  // and what a session on it goes on with.
+  const before = getAuthUser();
+  const guestToken = before?.kind === 'guest' ? getToken() : null;
   setToken(tokens.access_token);
   const expMs = Date.now() + Math.max(30, tokens.expires_in ?? 3600) * 1000;
   try {
@@ -77,12 +82,14 @@ export function applyTokens(oauth: OAuthConfig, tokens: TokenResponse): boolean 
   } catch { /* ignore */ }
 
   // Identity for display comes from the id_token (openid scope). The opaque
-  // access token can't be decoded.
-  if (tokens.id_token) {
-    const claims = decodeJwt(tokens.id_token);
+  // access token can't be decoded. A renewal may come without one: the stored
+  // account stays, but a guest's name must not stand beside the account's token.
+  if (tokens.id_token || before?.kind !== 'account') {
+    const claims = decodeJwt(tokens.id_token ?? '');
     const id = claims.sub || 'me';
     const user = { id, name: claims.name || claims.email || id, color: getUserColor(id), kind: 'account' as const };
     setAuthUser(user);
+    if (before && guestToken) setAuthSession({ token: guestToken, user: before });
     store.set(authUserAtom, user);
   }
   scheduleRefresh(oauth);
@@ -156,7 +163,10 @@ export async function initDesktopOAuth(oauth: OAuthConfig): Promise<void> {
   }
 }
 
-/** Clear the OAuth session (bearer + refresh token + timer). */
+/**
+ * Clear the OAuth session (bearer + refresh token + timer). A person in a
+ * session on the app's own backend goes on there as the guest they are to it.
+ */
 export function signOutOAuth(): void {
   sessionGeneration += 1;
   if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
@@ -164,6 +174,9 @@ export function signOutOAuth(): void {
     localStorage.removeItem(REFRESH_KEY);
     localStorage.removeItem(EXP_KEY);
   } catch { /* ignore */ }
+  const { status, host } = store.get(collabSessionAtom);
+  const own = status !== 'idle' && !host ? ownSession() : null;
   clearToken();
-  store.set(authUserAtom, null);
+  if (own) setAuthSession(own);
+  store.set(authUserAtom, getAuthUser());
 }
