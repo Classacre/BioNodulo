@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -766,7 +768,7 @@ def test_ampvis2_heatmap_renders_script_outputs_and_validates(tmp_path: Path) ->
     assert "sort_by =" not in raw_command
     assert "plot_functions = TRUE" not in raw_command
     assert "textmap = TRUE," in raw_command
-    assert 'write.table(raw, file = "/work/ampvis2_heatmap/plot_raw.tsv", sep = "\\t")' in raw_command
+    assert 'write.table(raw, file = "/work/ampvis2_heatmap/plot_raw.tsv", sep = "\\t", col.names = NA)' in raw_command
     assert "ggsave(" not in raw_command
 
     default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_heatmap"})
@@ -788,7 +790,7 @@ def test_ampvis2_heatmap_renders_script_outputs_and_validates(tmp_path: Path) ->
     assert "min_abundance = 0.1," in default_command
     assert "max_abundance =" not in default_command
     assert "normalise_by = NULL," in default_command
-    assert 'color_vector = c("", ""),' in default_command
+    assert "color_vector" not in default_command
     assert "plot_functions = TRUE" not in default_command
 
     assert node_class.PLAN_OUTPUTS({"out_format": "svg"}, tmp_path) == [
@@ -910,7 +912,11 @@ def test_ampvis2_load_renders_script_outputs_and_validates(tmp_path: Path) -> No
     )
     assert "library(ampvis2, quietly = TRUE)" in command
     assert "library(readr, quietly = TRUE)" in command
-    assert 'metadata <- read.table("metadata.tsv", header = TRUE, sep = "\\t", colClasses = "character", check.names=F)' in command
+    assert 'metadata_text <- readLines("metadata.tsv")' in command
+    assert (
+        'metadata <- read.table(text = metadata_text, header = TRUE, sep = "\\t", colClasses = "character", '
+        'check.names=F, comment.char = "", quote = "\\"")'
+    ) in command
     assert 'colnames(metadata)[1] <- "SampleID"' in command
     assert 'rownames(metadata) <- metadata[["SampleID"]]' in command
     assert 'otutable = "otutable.tsv",' in command
@@ -1050,7 +1056,7 @@ def test_ampvis2_mergereplicates_exposes_galaxy_metadata_and_citation() -> None:
     assert info["version"] == "2.8.11+galaxy2"
     assert info["input"]["required"]["data"][0] == "FILE"
     assert info["input"]["required"]["data"][1]["description"] == "Ampvis2 RDS dataset generated with ampvis2: load"
-    assert info["input"]["required"]["metadata_list"][0] == "TSV"
+    assert info["input"]["optional"]["metadata_list"][0] == "TSV"
     assert info["input"]["required"]["merge_var"][0] == "STRING"
     assert info["input"]["optional"]["round"][1]["default"] == ""
     assert info["input"]["optional"]["round"][1]["options"] == ["", "up", "down"]
@@ -1106,9 +1112,7 @@ def test_ampvis2_mergereplicates_renders_script_outputs_and_validates(tmp_path: 
     assert node_class.VALIDATE_INPUTS({"data": "", "metadata_list": "metadata.list", "merge_var": "Period"}) == (
         "data is required"
     )
-    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "", "merge_var": "Period"}) == (
-        "metadata_list is required"
-    )
+    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "", "merge_var": "Period"}) is True
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "metadata.list", "merge_var": ""}) == (
         "merge_var is required"
     )
@@ -1192,7 +1196,7 @@ def test_ampvis2_octave_renders_script_outputs_and_validates(tmp_path: Path) -> 
     default_command = node_class.build_script({"data": "AalborgWWTPs.rds", "output": "/work/ampvis2_octave"})
     assert 'tax_aggregate = "OTU",' in default_command
     assert "group_by =" not in default_command
-    assert "scales =" not in default_command
+    assert 'scales = "fixed",' in default_command
     assert 'device = "pdf"' in default_command
 
     assert node_class.PLAN_OUTPUTS({"out_format": "png"}, tmp_path) == [
@@ -1343,13 +1347,13 @@ def test_ampvis2_ordinate_renders_script_outputs_and_validates(tmp_path: Path) -
     nmds_command = node_class.build_script(
         {
             "data": "AalborgWWTPs.rds",
-            "type": "NMDS",
+            "type": "MMDS",
             "distmeasure": "unifrac",
             "sample_trajectory_group": "Plant",
             "output": "/work/ampvis2_ordinate",
         }
     )
-    assert 'type = "NMDS",' in nmds_command
+    assert 'type = "MMDS",' in nmds_command
     assert 'distmeasure = "unifrac",' in nmds_command
     assert 'transform = "none",' in nmds_command
     assert "constrain =" not in nmds_command
@@ -1379,7 +1383,7 @@ def test_ampvis2_ordinate_renders_script_outputs_and_validates(tmp_path: Path) -
     )
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "type": "NMDS", "distmeasure": "bad"}) == (
         "distmeasure must be one of: wunifrac, unifrac, jsd, manhattan, euclidean, canberra, bray, kulczynski, "
-        "jaccard, gower, altGower, morisita, horn, mountford, raup, binomial, chao, cao, mahalanobis, clark, "
+        "jaccard, gower, morisita, horn, mountford, raup, binomial, chao, cao, mahalanobis, clark, "
         "chisq, chord, hellinger, aitchison, robust.aitchison"
     )
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "transform": "bad"}) == (
@@ -1432,7 +1436,7 @@ def test_ampvis2_otu_network_exposes_galaxy_metadata_and_citation() -> None:
     ]
     assert info["input"]["optional"]["tax_add"][1]["multiple"] is True
     assert info["input"]["optional"]["tax_show_mode"][1]["default"] == "number"
-    assert info["input"]["optional"]["tax_show_mode"][1]["options"] == ["number", "explicit"]
+    assert info["input"]["optional"]["tax_show_mode"][1]["options"] == ["number"]
     assert info["input"]["optional"]["taxonomy_list"][0] == "TSV"
     assert info["input"]["optional"]["tax_show"][1]["default"] == 10
     assert info["input"]["optional"]["tax_empty"][1]["default"] == "best"
@@ -1465,8 +1469,8 @@ def test_ampvis2_otu_network_renders_script_outputs_and_validates(tmp_path: Path
             "color_by": "Plant",
             "tax_aggregate": "Genus",
             "tax_add": ["Family", "Phylum"],
-            "tax_show_mode": "explicit",
-            "tax_show": ["Nitrospira", "Accumulibacter"],
+            "tax_show_mode": "number",
+            "tax_show": 15,
             "taxonomy_list": "AalborgWWTPs-taxonomy.list",
             "tax_empty": "OTU",
             "normalise": False,
@@ -1485,7 +1489,7 @@ def test_ampvis2_otu_network_renders_script_outputs_and_validates(tmp_path: Path
     assert 'color_by = "Plant",' in command
     assert 'tax_aggregate = "Genus",' in command
     assert 'tax_add = c("Family", "Phylum"),' in command
-    assert 'tax_show = c("Nitrospira", "Accumulibacter"),' in command
+    assert "tax_show = 15," in command
     assert "tax_class = NULL," in command
     assert 'tax_empty = "OTU",' in command
     assert "normalise = FALSE" in command
@@ -1520,8 +1524,8 @@ def test_ampvis2_otu_network_renders_script_outputs_and_validates(tmp_path: Path
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "tax_add": ["bad"]}) == (
         "tax_add contains unsupported values: bad"
     )
-    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "tax_show_mode": "explicit", "tax_show": []}) == (
-        "tax_show must include at least one taxon when tax_show_mode is explicit"
+    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "tax_show_mode": "explicit", "tax_show": []}).startswith(
+        "tax_show_mode explicit does not work here"
     )
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "tax_show": 0}) == "tax_show must be >= 1"
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "tax_empty": "bad"}) == (
@@ -1543,7 +1547,7 @@ def test_ampvis2_rankabundance_exposes_galaxy_metadata_and_citation() -> None:
     assert info["version"] == "2.8.11+galaxy2"
     assert info["input"]["required"]["data"][0] == "FILE"
     assert info["input"]["required"]["data"][1]["description"] == "Ampvis2 RDS dataset generated with ampvis2: load"
-    assert info["input"]["required"]["metadata_list"][0] == "TSV"
+    assert info["input"]["optional"]["metadata_list"][0] == "TSV"
     assert info["input"]["required"]["group_by"][0] == "STRING"
     assert info["input"]["required"]["group_by"][1]["description"] == "Discrete metadata variable used to group samples"
     assert info["input"]["optional"]["showSD"][1]["default"] is True
@@ -1615,9 +1619,7 @@ def test_ampvis2_rankabundance_renders_script_outputs_and_validates(tmp_path: Pa
     assert node_class.VALIDATE_INPUTS({"data": "", "metadata_list": "metadata.list", "group_by": "Plant"}) == (
         "data is required"
     )
-    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "", "group_by": "Plant"}) == (
-        "metadata_list is required"
-    )
+    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "", "group_by": "Plant"}) is True
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "metadata.list", "group_by": ""}) == (
         "group_by is required"
     )
@@ -1731,7 +1733,7 @@ def test_ampvis2_setmetadata_exposes_galaxy_metadata_and_citation() -> None:
     assert info["version"] == "2.8.11+galaxy2"
     assert info["input"]["required"]["data"][0] == "FILE"
     assert info["input"]["required"]["data"][1]["description"] == "Ampvis2 RDS dataset generated with ampvis2: load"
-    assert info["input"]["required"]["metadata_list"][0] == "TSV"
+    assert info["input"]["optional"]["metadata_list"][0] == "TSV"
     assert info["input"]["optional"]["character"][1]["multiple"] is True
     assert info["input"]["optional"]["numbers"][1]["multiple"] is True
     assert info["input"]["optional"]["integers"][1]["multiple"] is True
@@ -1788,14 +1790,14 @@ def test_ampvis2_setmetadata_renders_script_outputs_and_validates(tmp_path: Path
     assert "as.numeric" not in default_command
     assert "as.integer" not in default_command
     assert "as_date" not in default_command
-    assert "as.character" not in default_command
+    assert "as.character(data$metadata" not in default_command
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "ampvis2_setmetadata" / "ampvis.rds",
         tmp_path / "ampvis2_setmetadata" / "metadata_list.tsv",
     ]
     assert node_class.VALIDATE_INPUTS({"data": "", "metadata_list": "metadata.list"}) == "data is required"
-    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": ""}) == "metadata_list is required"
+    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": ""}) is True
     assert node_class.VALIDATE_INPUTS(
         {"data": "dataset.rds", "metadata_list": "metadata.list", "numbers": ["Year"], "integers": ["Year"]}
     ) == "metadata columns can only be assigned to one type: Year"
@@ -1814,7 +1816,7 @@ def test_ampvis2_subset_samples_exposes_galaxy_metadata_and_citation() -> None:
     assert info["version"] == "2.8.11+galaxy2"
     assert info["input"]["required"]["data"][0] == "FILE"
     assert info["input"]["required"]["data"][1]["description"] == "Ampvis2 RDS dataset generated with ampvis2: load"
-    assert info["input"]["required"]["metadata_list"][0] == "TSV"
+    assert info["input"]["optional"]["metadata_list"][0] == "TSV"
     assert info["input"]["required"]["var"][0] == "STRING"
     assert info["input"]["required"]["vals"][1]["multiple"] is True
     assert info["input"]["optional"]["invert"][1]["default"] is False
@@ -1863,7 +1865,7 @@ def test_ampvis2_subset_samples_renders_script_outputs_and_validates(tmp_path: P
     assert "    minreads = 1000," in command
     assert "    rarefy = 5000," in command
     assert "    normalise = TRUE," in command
-    assert "    removeAbsents = FALSE" in command
+    assert "    removeAbsentOTUs = FALSE" in command
     assert 'saveRDS(data, "/work/ampvis2_subset_samples/ampvis.rds")' in command
     assert 'file="/work/ampvis2_subset_samples/metadata_list.tsv"' in command
 
@@ -1880,7 +1882,7 @@ def test_ampvis2_subset_samples_renders_script_outputs_and_validates(tmp_path: P
     assert "rarefy =" not in default_command
     assert "    minreads = 0," in default_command
     assert "    normalise = FALSE," in default_command
-    assert "    removeAbsents = TRUE" in default_command
+    assert "    removeAbsentOTUs = TRUE" in default_command
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "ampvis2_subset_samples" / "ampvis.rds",
@@ -1889,9 +1891,7 @@ def test_ampvis2_subset_samples_renders_script_outputs_and_validates(tmp_path: P
     assert node_class.VALIDATE_INPUTS({"data": "", "metadata_list": "metadata.list", "var": "Plant", "vals": ["A"]}) == (
         "data is required"
     )
-    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "", "var": "Plant", "vals": ["A"]}) == (
-        "metadata_list is required"
-    )
+    assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "", "var": "Plant", "vals": ["A"]}) is True
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "metadata_list": "metadata.list", "var": "", "vals": ["A"]}) == (
         "var is required"
     )
@@ -1994,7 +1994,7 @@ def test_ampvis2_subset_taxa_renders_script_outputs_and_validates(tmp_path: Path
         "select_param must be one of: option_input_file, option_input_selected_file"
     )
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "select_param": "option_input_file", "taxonomy_list": ""}) == (
-        "taxonomy_list is required when select_param is option_input_file"
+        "tax_vector must include at least one taxon"
     )
     assert node_class.VALIDATE_INPUTS(
         {"data": "dataset.rds", "select_param": "option_input_file", "taxonomy_list": "tax.list", "tax_vector": []}
@@ -2077,7 +2077,7 @@ def test_ampvis2_timeseries_renders_script_outputs_and_validates(tmp_path: Path)
     assert 'group_by = "Plant",' in command
     assert 'tax_aggregate = "Family",' in command
     assert 'tax_add = c("Phylum", "Class"),' in command
-    assert 'tax_show = c("f__Caldilineaceae", "p__Elusimicrobia"),' in command
+    assert 'tax_show = c("f__Caldilineaceae", "Caldilineaceae", "p__Elusimicrobia", "Elusimicrobia"),' in command
     assert "tax_class = NULL," in command
     assert 'tax_empty = "OTU",' in command
     assert "split = TRUE," in command
@@ -2154,7 +2154,7 @@ def test_ampvis2_venn_exposes_galaxy_metadata_and_citation() -> None:
     assert info["input"]["optional"]["cut_f"][1]["max"] == 100
     assert info["input"]["optional"]["text_size"][1]["default"] == 5
     assert info["input"]["optional"]["text_size"][1]["min"] == 1
-    assert info["input"]["optional"]["normalise"][1]["default"] is False
+    assert info["input"]["optional"]["normalise"][1]["default"] is True
     assert info["input"]["optional"]["out_format"][1]["options"] == ["pdf", "png", "svg"]
     assert info["output"] == ["IMAGE"]
     assert info["output_name"] == ["plot"]
@@ -2208,7 +2208,7 @@ def test_ampvis2_venn_renders_script_outputs_and_validates(tmp_path: Path) -> No
     assert "cut_a = 0.1," in default_command
     assert "cut_f = 80," in default_command
     assert "text_size = 5," in default_command
-    assert "normalise = FALSE" in default_command
+    assert "normalise = TRUE" in default_command
     assert 'device = "pdf"' in default_command
 
     assert node_class.PLAN_OUTPUTS({"out_format": "png"}, tmp_path) == [
@@ -2230,3 +2230,147 @@ def test_ampvis2_venn_renders_script_outputs_and_validates(tmp_path: Path) -> No
     )
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds", "plot_width": 0.5}) == "plot_width must be >= 1"
     assert node_class.VALIDATE_INPUTS({"data": "dataset.rds"}) is True
+
+
+# What the R scripts hold, against ampvis2 at b1a664b4 (the source of 2.8.11). The command of these nodes is
+# only "Rscript <script>", so tests/test_node_docs.py cannot show it.
+_TAXA_TYPED = 'tax_show = c("Chloroflexi", "p__Firmicutes", "Firmicutes")'
+_EXPLICIT = {"tax_show_mode": "explicit", "tax_show": "Chloroflexi, p__Firmicutes"}
+
+
+@pytest.mark.parametrize(
+    ("node_id", "inputs", "has", "lacks"),
+    [
+        # An empty plot_group_by is not a column: the default step left no output.
+        ("ampvis2_alpha_diversity", {}, ["plot = TRUE"], ["plot_group_by"]),
+        # ggsave reads a size as inches unless it is told the unit.
+        ("ampvis2_alpha_diversity", {"plot_width": 20}, ['width = 20,\n    units = "cm"'], []),
+        ("ampvis2_boxplot", {"plot_width": 20, "plot_height": 12}, ['height = 12,\n    units = "cm"'], []),
+        ("ampvis2_venn", {"plot_height": 12}, ['height = 12,\n    units = "cm"'], []),
+        ("ampvis2_venn", {}, [], ["units"]),
+        # A typed list of names is several names, and ampvis2 cuts prefixes such as p__ before it matches.
+        ("ampvis2_boxplot", _EXPLICIT, [_TAXA_TYPED], []),
+        ("ampvis2_heatmap", _EXPLICIT, [_TAXA_TYPED], []),
+        ("ampvis2_timeseries", {"time_variable": "Date", **_EXPLICIT}, [_TAXA_TYPED], []),
+        (
+            "ampvis2_boxplot",
+            {"tax_show_mode": "explicit", "tax_show": "p__Firmicutes; g__Bacillus"},
+            ['tax_show = c("p__Firmicutes; g__Bacillus", "Firmicutes; Bacillus")'],
+            [],
+        ),
+        # Empty colour names stopped every image output; the table output draws no colours.
+        ("ampvis2_heatmap", {}, ["amp_heatmap("], ["color_vector"]),
+        ("ampvis2_heatmap", {"color_palette_end": "red", "out_format": "tabular"}, ["textmap = TRUE"], ["color_vector"]),
+        # The taxa are row names, so the header needs a cell for them.
+        ("ampvis2_heatmap", {"out_format": "tabular"}, ['sep = "\\t", col.names = NA)'], []),
+        (
+            "ampvis2_heatmap",
+            {"tax_aggregate": "Genus", "plot_functions_mode": "midasfieldguide"},
+            ['functions = c("MiDAS", "Filamentous", "AOB", "NOB", "PAO", "GAO")'],
+            [],
+        ),
+        # amp_octave draws one panel per sample by default.
+        ("ampvis2_octave", {"scales": "free"}, ['scales = "free"'], ["group_by"]),
+        # cut_a is a percentage.
+        ("ampvis2_venn", {}, ["cut_a = 0.1", "normalise = TRUE"], []),
+        ("ampvis2_venn", {"normalise": False}, ["normalise = FALSE"], []),
+        # data$tax is Kingdom..Species, OTU, and phyloseq must join the two tables by OTU name.
+        (
+            "ampvis2_export_otu",
+            {},
+            [
+                'data$tax[, c("OTU", colnames(data$tax)[1:7])]',
+                "OTU <- otu_table(as.matrix(data$abund), taxa_are_rows = TRUE)",
+                "TAX <- tax_table(as.matrix(data$tax[, 1:7]))",
+            ],
+            ["ncol(tax_table)", "as.numeric"],
+        ),
+        ("ampvis2_export_otu", {"norm": True}, ["otu_table(as.matrix(data_norm$abund), taxa_are_rows = TRUE)"], []),
+        # amp_load makes the sample IDs text; type_convert must not turn them back into numbers.
+        (
+            "ampvis2_load",
+            {"otutable": "otu.tsv"},
+            [
+                "sample_ids <- data$metadata[[1]]\n"
+                "data$metadata <- readr::type_convert(data$metadata, guess_integer=TRUE)\n"
+                "data$metadata[[1]] <- sample_ids",
+            ],
+            [],
+        ),
+        ("ampvis2_load", {"otutable": "otu.tsv", "guess_column_types": False}, [], ["sample_ids"]),
+        # matchOTUs writes one set of names onto both tables, so they need one order.
+        (
+            "ampvis2_load",
+            {"otutable": "otu.tsv", "taxonomy": "tax.tsv", "asv_sequences": True},
+            ["data$tax <- data$tax[intersect(rownames(data$abund), rownames(data$tax)), , drop = FALSE]\n"
+             'seq <- as.DNAbin(strsplit(rownames(data$abund), ""))'],
+            [],
+        ),
+        # A #SampleID header line is not a comment, and an apostrophe does not open a quote.
+        (
+            "ampvis2_load",
+            {"otutable": "otu.tsv", "metadata": "meta.tsv"},
+            ['metadata_text <- readLines("meta.tsv")', 'comment.char = "", quote = "\\"")'],
+            ['read.table("meta.tsv"'],
+        ),
+        # The parameter of amp_filter_samples is removeAbsentOTUs.
+        (
+            "ampvis2_subset_samples",
+            {"var": "Plant", "vals": ["A"], "removeAbsents": False},
+            ["removeAbsentOTUs = FALSE"],
+            ["removeAbsents"],
+        ),
+        # An empty name matches every OTU with an unassigned rank.
+        (
+            "ampvis2_subset_taxa",
+            {"select_param": "option_input_selected_file", "selected_taxonomy_list": "taxa.tsv"},
+            ["tax_vector <- trimws(lines)\ntax_vector <- tax_vector[nzchar(tax_vector)]"],
+            [],
+        ),
+    ],
+)
+def test_ampvis2_script_follows_the_ampvis2_source(
+    node_id: str, inputs: dict, has: list[str], lacks: list[str]
+) -> None:
+    script = _node_class(node_id).build_script({"data": "d.rds", "output": "/work/step", **inputs})
+
+    for part in has:
+        assert part in script
+    for part in lacks:
+        assert part not in script
+
+
+@pytest.mark.parametrize(
+    ("node_id", "extra"),
+    [
+        ("ampvis2_load", {"otutable": "otu.tsv"}),
+        ("ampvis2_mergereplicates", {"merge_var": "Plant"}),
+        ("ampvis2_setmetadata", {}),
+        ("ampvis2_subset_samples", {"var": "Plant", "vals": ["A"]}),
+    ],
+)
+def test_ampvis2_metadata_list_is_written_from_a_text_copy(node_id: str, extra: dict) -> None:
+    """Text cannot go into a Date column, and a date-time column has two classes."""
+    script = _node_class(node_id).build_script({"data": "d.rds", "output": "/work/step", **extra})
+
+    assert "classes <- sapply(data$metadata, function(x) class(x)[1])" in script
+    assert 'listed[] <- lapply(listed, as.character)\nlisted[is.na(listed)] <- "NA"' in script
+    assert 'data$metadata[is.na(data$metadata)] <- "NA"' not in script
+    assert "for(m in unique(listed[[name]])){" in script
+
+
+def test_ampvis2_inputs_without_effect_say_so() -> None:
+    info = shared_builtin_registry().object_info()
+    descriptions = {
+        (node_id, name): spec[1]["description"]
+        for node_id, node in info.items()
+        if node_id.startswith("ampvis2_")
+        for section in ("required", "optional")
+        for name, spec in node["input"].get(section, {}).items()
+    }
+
+    lists = [key for key in descriptions if key[1] in ("metadata_list", "taxonomy_list")]
+    assert len(lists) == 19
+    for key in [*lists, ("ampvis2_boxplot", "adjust_zero")]:
+        assert descriptions[key].startswith("Has no effect"), key
+    assert "normalise is off" in descriptions[("ampvis2_heatmap", "scale_by")]

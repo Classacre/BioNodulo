@@ -128,15 +128,16 @@ class RSeQCTINNode(RSeQCCommandNode):
         legacy: str,
         default: Any,
     ) -> tuple[Any, bool | str]:
-        canonical_present = canonical in inputs and inputs[canonical] is not None
-        legacy_present = legacy in inputs and inputs[legacy] is not None
-        if canonical_present and legacy_present and inputs[canonical] != inputs[legacy]:
+        value = inputs.get(canonical)
+        legacy_value = inputs.get(legacy)
+        if legacy_value is None:
+            return default if value is None else value, True
+        # A run fills the current input with its default, which must not hide an older one.
+        if value is None or value == default:
+            return legacy_value, True
+        if legacy_value not in (default, value):
             return default, f"Inputs '{canonical}' and '{legacy}' conflict"
-        if canonical_present:
-            return inputs[canonical], True
-        if legacy_present:
-            return inputs[legacy], True
-        return default, True
+        return value, True
 
     @classmethod
     def _resolved_options(cls, inputs: dict[str, Any]) -> tuple[dict[str, Any], bool | str]:

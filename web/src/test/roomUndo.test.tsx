@@ -86,6 +86,23 @@ describe('undo in a live room', () => {
     endSession();
   });
 
+  it('a room taken at the join is no step: undo right after it does nothing, and after an own edit takes back only that edit', async () => {
+    const session = workflow('wf', 'Shared', [node('a', { threads: 8 }), node('theirs')]);
+    room = await openLiveRoom(workflow('wf', 'Shared', [node('a')]), { holds: session });
+    const taken: Array<[string, unknown]> = [['a', { threads: 8 }], ['theirs', {}]];
+    await waitFor(() => expectBoth(taken));
+    expect(room.api.current.history.canUndo()).toBe(false);
+    await room.undo();
+    expectBoth(taken);
+
+    room.edit(tab => ({ nodes: [...tab.nodes, node('mine')] }));
+    expectBoth([...taken.slice(0, 1), ['mine', {}], ...taken.slice(1)]);
+    await room.undo();
+    expectBoth(taken);
+    expect(room.api.current.history.canUndo()).toBe(false);
+    expect(notices()).toEqual([]);
+  });
+
   it('takes back the person\'s own node and leaves the one a collaborator added after it; redo brings the own one back', async () => {
     room = await openLiveRoom(workflow('wf', 'Shared', [node('a')]));
     room.edit(tab => ({ nodes: [...tab.nodes, node('mine')] }));

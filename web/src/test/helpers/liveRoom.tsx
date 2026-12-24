@@ -10,6 +10,7 @@ import { expect } from 'vitest';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { attachAwareness } from '../../collab/awarenessStore';
+import { roomContentId, workflowToDoc } from '../../collab/yjsDoc';
 import { workflowDocuments } from '../../features/workflow/documents';
 import { LOCAL_WORKFLOWS_KEY } from '../../features/workflow/localWorkflowStore';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../../state/appAtoms';
@@ -69,8 +70,13 @@ export interface LiveRoom {
   unmount: () => void;
 }
 
-/** Opens `start` in a tab and brings the tab into its room, which holds nothing yet: the room gets the tab. */
-export async function openLiveRoom(start: Workflow): Promise<LiveRoom> {
+/**
+ * Opens `start` in a tab and brings the tab into its room, which holds nothing
+ * yet: the room gets the tab. With `session.holds` the room holds that
+ * instead, and the tab is as it was when it last held what the room held: the
+ * tab takes the room.
+ */
+export async function openLiveRoom(start: Workflow, session?: { holds: Workflow }): Promise<LiveRoom> {
   localStorage.setItem(LOCAL_WORKFLOWS_KEY, JSON.stringify({ workflows: [start], activeIndex: 0 }));
   const held: { current: Editor | null } = { current: null };
   const view = render(<EditorWithRoom api={held} />);
@@ -78,6 +84,11 @@ export async function openLiveRoom(start: Workflow): Promise<LiveRoom> {
   const id = start.id!;
   const server = new Y.Doc();
   const { doc } = sessionDocs().entry(id, () => new Y.Doc());
+  if (session) {
+    workflowToDoc(session.holds, server);
+    sessionDocs().noteMatched(id, roomContentId(start));
+    syncFrom(server, doc);
+  }
   act(() => reportConnection({ room: { doc, workflowId: id }, connected: true }));
   act(() => reportConnection({ synced: true }));
   await waitFor(() => expect(sessionDocs().get(id)?.sync?.bound).toBe(true));

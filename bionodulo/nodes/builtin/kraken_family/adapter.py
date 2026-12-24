@@ -273,6 +273,7 @@ class _KrakenContract(KrakenContractNode):
     """Assign taxonomy to reads with classic Kraken."""
 
     LEGACY_NODE_ID = "kraken"
+    CACHE_VERSION = "1.1.1-reads"
     DISPLAY_NAME = "Kraken"
     REQUIRED_CONDA_PACKAGES = ["kraken"]
     CATEGORY = "metagenomics"
@@ -303,23 +304,23 @@ class _KrakenContract(KrakenContractNode):
 
     @classmethod
     def _input_format(cls, inputs: dict[str, Any]) -> str:
+        """The format to announce, or "" when neither the setting nor a file name says it."""
         input_format = str(inputs.get("input_format", "")).lower()
         if input_format in {"fasta", "fastq"}:
             return input_format
+        return next((named for named in map(cls._named_format, cls._read_inputs(inputs)) if named), "")
 
-        paths = [
-            str(inputs.get("input_sequences", "")),
-            str(inputs.get("forward_input", "")),
-            str(inputs.get("reverse_input", "")),
-        ]
-        raw_pair = inputs.get("input_pair")
-        if isinstance(raw_pair, dict):
-            paths.extend([str(raw_pair.get("forward", "")), str(raw_pair.get("reverse", ""))])
-        elif isinstance(raw_pair, (list, tuple)):
-            paths.extend(str(value) for value in raw_pair)
-        if any(Path(path).suffix.lower() in {".fa", ".fasta", ".fna"} for path in paths if path):
-            return "fasta"
-        return "fastq"
+    @staticmethod
+    def _compression(path: str) -> str:
+        return {".gz": "gzip", ".bz2": "bzip2"}.get(Path(path).suffix.lower(), "")
+
+    @classmethod
+    def _named_format(cls, path: str) -> str:
+        name = Path(path)
+        suffix = Path(name.stem).suffix if cls._compression(path) else name.suffix
+        return {".fa": "fasta", ".fasta": "fasta", ".fna": "fasta", ".fq": "fastq", ".fastq": "fastq"}.get(
+            suffix.lower(), ""
+        )
 
     @classmethod
     def _paired_collection(cls, inputs: dict[str, Any]) -> tuple[str, str]:
@@ -343,10 +344,6 @@ class _KrakenContract(KrakenContractNode):
         return [str(inputs.get("input_sequences", ""))]
 
     @classmethod
-    def _split_suffix(cls, inputs: dict[str, Any]) -> str:
-        return "fasta" if cls._input_format(inputs) == "fasta" else "fastq"
-
-    @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not str(inputs.get("db", "")).strip():
             return "Kraken database is required"
@@ -362,6 +359,24 @@ class _KrakenContract(KrakenContractNode):
                 return "Paired collection input is required"
         elif not str(inputs.get("input_sequences", "")).strip():
             return "Single-end input sequences are required"
+
+        reads = cls._read_inputs(inputs)
+        input_format = cls._input_format(inputs)
+        for path in reads:
+            if cls._compression(path) != cls._compression(reads[0]):
+                return f"{reads[0]} and {path} are not compressed in the same way: Kraken reads both files alike"
+        named_formats = [cls._named_format(path) for path in reads]
+        if {"fasta", "fastq"} <= set(named_formats):
+            return (
+                f"{reads[0]} is named as {named_formats[0].upper()} and {reads[1]} as {named_formats[1].upper()}: "
+                "both files of a pair must have the same format"
+            )
+        for path, named in zip(reads, named_formats, strict=True):
+            if named not in {"", input_format}:
+                return (
+                    f"input_format is {input_format}, but {path} is named as {named.upper()}: "
+                    f"set input_format to {named} or auto"
+                )
 
         if str(inputs.get("quick", "no")) == "yes":
             try:
@@ -387,20 +402,25 @@ class _KrakenContract(KrakenContractNode):
             cmd.append("--only-classified-output")
         if str(inputs.get("quick", "no")) == "yes":
             cmd.extend(["--quick", "--min-hits", str(inputs.get("min_hits", 1))])
-        cmd.append("--fastq-input" if input_format == "fastq" else "--fasta-input")
-        cmd.extend(read for read in cls._read_inputs(inputs) if read)
+        reads = [read for read in cls._read_inputs(inputs) if read]
+        if input_format:
+            cmd.append(f"--{input_format}-input")
+            # With a format given, kraken no longer looks for compression itself.
+            compression = cls._compression(reads[0]) if reads else ""
+            if compression:
+                cmd.append(f"--{compression}-compressed")
+        cmd.extend(reads)
         if input_type in {"paired", "paired_collection"}:
             cmd.append("--paired")
             if inputs.get("check_names", False):
                 cmd.append("--check-names")
         if inputs.get("split_reads", False):
-            suffix = cls._split_suffix(inputs)
             cmd.extend(
                 [
                     "--classified-out",
-                    f"{_out(inputs)}/classified_reads.{suffix}",
+                    f"{_out(inputs)}/classified_reads.fasta",
                     "--unclassified-out",
-                    f"{_out(inputs)}/unclassified_reads.{suffix}",
+                    f"{_out(inputs)}/unclassified_reads.fasta",
                 ]
             )
         _add_shell_redirect(cmd, cls._output_path(inputs))
@@ -412,8 +432,7 @@ class _KrakenContract(KrakenContractNode):
         out.mkdir(parents=True, exist_ok=True)
         outputs = [out / "classification.kraken"]
         if inputs.get("split_reads", False):
-            suffix = cls._split_suffix(inputs)
-            outputs.extend([out / f"classified_reads.{suffix}", out / f"unclassified_reads.{suffix}"])
+            outputs.extend([out / "classified_reads.fasta", out / "unclassified_reads.fasta"])
         return outputs
 
     @classmethod
@@ -464,11 +483,21 @@ class _KrakenContract(KrakenContractNode):
                 ),
                 "input_format": (
                     "STRING",
-                    {"default": "fastq", "options": ["fastq", "fasta"], "description": "Input read format"},
+                    {
+                        "default": "auto",
+                        "options": ["auto", "fastq", "fasta"],
+                        "description": "Input read format; auto goes by the file name, then by the content",
+                    },
                 ),
                 "split_reads": (
                     "BOOLEAN",
-                    {"default": False, "description": "Write classified and unclassified read outputs"},
+                    {
+                        "default": False,
+                        "description": (
+                            "Write classified and unclassified reads as FASTA without qualities, also for FASTQ "
+                            "input; a pair becomes one record, its mates joined by an N"
+                        ),
+                    },
                 ),
                 "quick": (
                     "STRING",

@@ -14,6 +14,7 @@ from bionodulo.nodes.builtin.annotation_family import (
     VEPNode,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.builtin_registry import shared_builtin_registry
 from tests.support.paths import posix
 
 
@@ -641,3 +642,17 @@ async def test_intersect_genes_fails_closed_on_bad_table_schema(tmp_path: Path) 
             database_format="tsv",
             output_dir=tmp_path,
         )
+
+
+@pytest.mark.parametrize(
+    ("node_id", "name", "words"),
+    [
+        ("interproscan", "iprlookup", "always on when goterms or pathways is on"),
+        ("vep", "symbol", "VCF output always has them"),
+        ("vep_annotate", "symbol", "VCF output always has them"),
+    ],
+)
+def test_a_switch_the_tool_overrides_says_so(node_id: str, name: str, words: str) -> None:
+    node_class = shared_builtin_registry().get(node_id)
+
+    assert words in node_class.INPUT_TYPES()["optional"][name][1].get("description", "")

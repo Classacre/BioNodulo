@@ -28,8 +28,16 @@ class SeqTKTrimFQNode(SeqtkStdoutNode):
                 "in_file": (("FASTA", "FASTQ"), {"description": "Input FASTA/Q, optionally gzip-compressed"}),
             },
             "optional": {
-                "l": ("INT", {"default": 30, "min": 0, "description": "Minimum retained length for quality trimming"}),
-                "q": ("FLOAT", {"default": 0.05, "min": 0.0, "max": 1.0, "description": "Error-rate threshold"}),
+                "l": ("INT", {"default": 30, "min": 0, "description": "Minimum retained length for quality trimming; not used when b, e or L is set"}),
+                "q": (
+                    "FLOAT",
+                    {
+                        "default": 0.05,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "description": "Error-rate threshold; not used when b, e or L is set",
+                    },
+                ),
                 "b": ("INT", {"default": 0, "min": 0, "description": "Trim bases from the left"}),
                 "e": ("INT", {"default": 0, "min": 0, "description": "Trim bases from the right"}),
                 "L": (

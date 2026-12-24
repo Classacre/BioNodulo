@@ -218,6 +218,7 @@ def _uncased_key(value: Any, path: tuple[str, ...] = ()) -> str | None:
 # key is one vcfanno ignores and is refused so that what the check reads is what
 # vcfanno reads.
 _VCFANNO_TOP_LEVEL_KEYS = ("annotation", "postannotation")
+_LUA_FILE = "functions.lua"
 
 
 def _top_level_problem(payload: Mapping[str, Any]) -> str | None:
@@ -234,6 +235,12 @@ def _top_level_problem(payload: Mapping[str, Any]) -> str | None:
                 "[[annotation]] and [[postannotation]] blocks"
             )
     return None
+
+
+def _has_lua_op(config_path: str) -> bool:
+    """Whether the vcfanno configuration holds a 'lua:' op, which vcfanno runs only with -lua."""
+    payload = tomllib.loads(Path(config_path).read_text(encoding="utf-8"))
+    return any(text.startswith("lua:") for _, text in _config_strings(payload, ()))
 
 
 def _index_suffix(annotation: Path, index: Path) -> str | None:
@@ -470,6 +477,8 @@ class AnnotateVCFNode(CommandNode):
             command = ["set", "-euo", "pipefail", "&&", "cd", str(source_dir), "&&", "vcfanno"]
             if threads > 0:
                 command.extend(["-p", str(threads)])
+            if _has_lua_op(str(inputs["vcfanno_config"])):
+                command.extend(["-lua", str(source_dir / _LUA_FILE)])
             command.extend(
                 [
                     "-base-path",
@@ -590,3 +599,6 @@ class AnnotateVCFNode(CommandNode):
         if str(inputs.get("mode", "vcfanno") or "vcfanno").lower() == "vcfanno":
             staged_config = stage_file(str(inputs["vcfanno_config"]), source_dir / "vcfanno.toml")
             inputs["vcfanno_config"] = str(staged_config)
+            if _has_lua_op(str(staged_config)):
+                # The ops are whole expressions, so the file defines no functions.
+                (source_dir / _LUA_FILE).write_text("-- no custom functions\n", encoding="utf-8", newline="\n")

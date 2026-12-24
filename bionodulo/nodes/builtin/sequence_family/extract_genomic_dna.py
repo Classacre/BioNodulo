@@ -9,5 +9,4 @@ class ExtractGenomicDnaNode(_ExtractGenomicDnaContract):
         "output.fasta": "output_fasta",
         "output.interval": "output_interval",
     }
-    CACHE_VERSION = "outputs-by-name"
     UPSTREAM_SYMBOL = "ExtractGenomicDnaNode"

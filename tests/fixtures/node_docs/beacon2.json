@@ -1,0 +1,367 @@
+[
+  {
+    "finding": "N0165",
+    "node": "beacon2_analyses",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records"
+    },
+    "refuses": "at least one filter",
+    "why": "The tool exits 1 when a collection query has no filter.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_biosamples",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records"
+    },
+    "refuses": "at least one filter",
+    "why": "The tool exits 1 when a collection query has no filter.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_cnv",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records"
+    },
+    "refuses": "at least one filter",
+    "why": "The tool exits 1 when a collection query has no filter.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_cohorts",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records"
+    },
+    "refuses": "at least one filter",
+    "why": "The tool exits 1 when a collection query has no filter.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_datasets",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records"
+    },
+    "refuses": "at least one filter",
+    "why": "The tool exits 1 when a collection query has no filter.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_individuals",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records"
+    },
+    "refuses": "at least one filter",
+    "why": "The tool exits 1 when a collection query has no filter.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_runs",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records"
+    },
+    "refuses": "at least one filter",
+    "why": "The tool exits 1 when a collection query has no filter.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_cnv",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start": 0
+    },
+    "refuses": "at least one filter",
+    "why": "A start of 0 as the only filter counts as no filter for the tool.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0165",
+    "node": "beacon2_cohorts",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "cohortSize": 0
+    },
+    "refuses": "at least one filter",
+    "why": "A cohort size of 0 as the only filter counts as no filter for the tool.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0166",
+    "node": "beacon2_analyses",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "runId": "r1"
+    },
+    "has": [
+      "beacon2_findings_to_json.py",
+      "analyses_query_findings.json"
+    ],
+    "why": "The tool prints Python text, not JSON, into the file declared as JSON.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0166",
+    "node": "beacon2_gene",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "geneId": "BRCA1"
+    },
+    "has": [
+      "beacon2_findings_to_json.py",
+      "gene_query_findings.json"
+    ],
+    "why": "The tool prints Python text, not JSON, into the file declared as JSON.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0161",
+    "node": "beacon2_biosamples",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "diagnosticMarkers": "T2b"
+    },
+    "refuses": "diagnosticMarkers",
+    "why": "The query never uses diagnosticMarkers, so every biosample came back.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0176",
+    "node": "beacon2_bracket",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start_minimum": 0,
+      "start_maximum": 500,
+      "end_minimum": 0,
+      "end_maximum": 600
+    },
+    "has": [
+      "--start-minimum -1",
+      "--end-minimum -1",
+      "--start-maximum 500"
+    ],
+    "why": "The tool reads a minimum of 0 as a missing value; -1 allows the same positions.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0176",
+    "node": "beacon2_bracket",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start_minimum": 0,
+      "start_maximum": 0,
+      "end_minimum": 1,
+      "end_maximum": 600
+    },
+    "refuses": "start_maximum cannot be 0",
+    "why": "The tool reads a maximum of 0 as a missing value.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0160",
+    "node": "beacon2_gene",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "geneId": "BRCA1",
+      "variantMaxLength": 1000
+    },
+    "refuses": "variantMaxLength",
+    "why": "The tool compares variantMaxLength with the end position, not with a length.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0160",
+    "node": "beacon2_gene",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "geneId": "BRCA1",
+      "variantMinLength": 50
+    },
+    "refuses": "variantMinLength",
+    "why": "The tool compares variantMinLength with the start position, not with a length.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0160",
+    "node": "beacon2_range",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start": 100,
+      "end": 200,
+      "variantMaxLength": 1000
+    },
+    "refuses": "variantMaxLength",
+    "why": "The tool compares variantMaxLength with the end position, not with a length.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0178",
+    "node": "beacon2_import",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "input_json_file": "records.json",
+      "db_auth_source": "admin",
+      "db_user": "root",
+      "db_password": "secret",
+      "clearAll": true
+    },
+    "has": [
+      "check_beacon_records.py"
+    ],
+    "why": "A file that is not a JSON array imports nothing and exits 0, after clearing.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0180",
+    "node": "beacon2_import",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "input_json_file": "records.json",
+      "db_auth_source": "admin",
+      "db_user": "lab@site",
+      "db_password": "p@ss:/1%+"
+    },
+    "has": [
+      "\"db_user\": \"lab%40site\"",
+      "\"db_password\": \"p%40ss%3A%2F1%25%2B\""
+    ],
+    "why": "User and password go unescaped into a mongodb:// address.",
+    "source": "https://raw.githubusercontent.com/mongodb/mongo-python-driver/4.8.0/pymongo/uri_parser.py"
+  },
+  {
+    "finding": "N0180",
+    "node": "beacon2_runs",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "runId": "x",
+      "identification": "r1",
+      "db_password": "a b&c;$d"
+    },
+    "has": [
+      "\"db_password\": \"a+b%26c%3B%24d\""
+    ],
+    "why": "User and password go unescaped into a mongodb:// address.",
+    "source": "https://raw.githubusercontent.com/mongodb/mongo-python-driver/4.8.0/pymongo/uri_parser.py"
+  },
+  {
+    "finding": "N0168",
+    "node": "beacon2_pxf2bff",
+    "inputs": {
+      "input": [
+        "a.json",
+        "b.json"
+      ]
+    },
+    "has": [
+      "check_phenopacket.pl"
+    ],
+    "why": "pxf2bff reads only a top-level phenopacket object; other layouts give empty records.",
+    "source": "https://raw.githubusercontent.com/EGA-archive/beacon2-ri-tools/0d367babe07c8d36111777f729951ccf1826edb8/utils/pxf2bff/pxf2bff"
+  },
+  {
+    "finding": "N0159",
+    "node": "beacon2_range",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start": 100,
+      "end": 200,
+      "referenceName": "17"
+    },
+    "has": [
+      "beacon2-search bracket",
+      "--start-minimum -1 --start-maximum 199 --end-minimum 101 --end-maximum 2147483647",
+      "--referenceName 17"
+    ],
+    "lacks": [
+      "beacon2-search range"
+    ],
+    "why": "range drops --start and --end; bracket gives the overlap query.",
+    "source": "https://docs.genomebeacons.org/variant-queries/"
+  },
+  {
+    "finding": "N0159",
+    "node": "beacon2_range",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start": 0,
+      "end": 200
+    },
+    "has": [
+      "--start-maximum 199 --end-minimum 1 "
+    ],
+    "why": "Position 0 is the first base and must be usable.",
+    "source": "https://docs.genomebeacons.org/variant-queries/"
+  },
+  {
+    "finding": "N0159",
+    "node": "beacon2_range",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start": 100,
+      "end": 200,
+      "alternateBases": "A"
+    },
+    "has": [
+      "beacon2-search range",
+      "--alternateBases A",
+      "--variantMinLength 100 --variantMaxLength 200"
+    ],
+    "why": "With an allele filter the tool only reads positions from the two length options.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  },
+  {
+    "finding": "N0159",
+    "node": "beacon2_range",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "start": 200,
+      "end": 200
+    },
+    "refuses": "end must be larger than start",
+    "why": "An empty or reversed range finds nothing and reads like a true answer.",
+    "source": "https://docs.genomebeacons.org/variant-queries/"
+  },
+  {
+    "finding": "N0162",
+    "node": "beacon2_sequence",
+    "inputs": {
+      "database": "beacon",
+      "collection": "records",
+      "alternateBases": "G",
+      "referenceBases": "T",
+      "collectionIds": "dataset0001"
+    },
+    "refuses": "collectionIds",
+    "why": "collectionIds goes into $in as one string, which MongoDB rejects.",
+    "source": "https://files.pythonhosted.org/packages/cf/2c/8a8e0c20512b8abbe8c85c59b3ffc7ba7621860f27f0927e85034bd369af/beacon2_import-2.2.4.tar.gz"
+  }
+]

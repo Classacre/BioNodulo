@@ -212,6 +212,7 @@ class GffReadNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{GFFREAD_CITATION_DOI}"]
     CITATION_TEXT = GFFREAD_CITATION_TEXT
     VERSION = "0.12.7"
+    CACHE_VERSION = "0.12.7-trackname"
     SHELL = True
 
     GFF_FORMATS = ["none", "gff", "gtf", "bed"]
@@ -326,7 +327,7 @@ class GffReadNode(CommandNode):
                 cmd.append("-R")
         cls._add_merge_options(cmd, inputs)
         if inputs.get("chr_replace"):
-            cmd.append(f"-m={inputs.get('chr_replace')}")
+            cmd.extend(["-m", str(inputs.get("chr_replace"))])
         if inputs.get("full_gff_attribute_preservation"):
             cmd.append("-F")
         if inputs.get("decode_url"):
@@ -346,6 +347,8 @@ class GffReadNode(CommandNode):
                 cmd.append("-L")
             cmd.extend(["-o", cls._output_path(inputs)])
         elif cls._writes_annotation_output(inputs):
+            if inputs.get("tname"):
+                cmd.extend(["-t", str(inputs.get("tname"))])
             cmd.extend(["-o", cls._output_path(inputs)])
 
         command = _shell_join(cmd)
@@ -413,6 +416,11 @@ class GffReadNode(CommandNode):
         filtering = _as_list(inputs.get("filtering"))
         if any(value not in cls.FILTERING_OPTIONS for value in filtering):
             return f"filtering values must be one of: {', '.join(cls.FILTERING_OPTIONS)}"
+        if "-O" in filtering and gff_fmt in {"gtf", "bed"}:
+            return (
+                f"filtering -O cannot be used with gff_fmt {gff_fmt}, because gffread allows it only with "
+                "GFF3 output; use gff_fmt gff or remove -O"
+            )
         ref_filtering = _as_list(inputs.get("ref_filtering"))
         if any(value not in cls.REF_FILTERING_OPTIONS for value in ref_filtering):
             return f"ref_filtering values must be one of: {', '.join(cls.REF_FILTERING_OPTIONS)}"
@@ -556,7 +564,7 @@ class GffReadNode(CommandNode):
                 "expose": ("BOOLEAN", {"default": False, "description": "Expose warning diagnostics from gffread"}),
                 "tname": (
                     "STRING",
-                    {"default": "", "description": "Track name to use in the second column of GFF output"},
+                    {"default": "", "description": "Track name to use in the second column of GFF or GTF output"},
                 ),
                 "ensembl": (
                     "BOOLEAN",
@@ -604,6 +612,7 @@ class GffCompareNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{GFFREAD_CITATION_DOI}"]
     CITATION_TEXT = GFFREAD_CITATION_TEXT
     VERSION = "0.12.10"
+    CACHE_VERSION = "0.12.10-options"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
 
@@ -663,7 +672,12 @@ class GffCompareNode(CommandNode):
             and not inputs.get("X")
             and cls._duplication_selector(inputs) == ""
             and not inputs.get("S")
+            and cls._prefix(inputs) == "TCONS"
         )
+
+    @classmethod
+    def _prefix(cls, inputs: dict[str, Any]) -> str:
+        return str(inputs.get("p", "TCONS") or "TCONS")
 
     @classmethod
     def _duplication_selector(cls, inputs: dict[str, Any]) -> str:
@@ -671,7 +685,8 @@ class GffCompareNode(CommandNode):
 
     @classmethod
     def _refmap_tmap(cls, inputs: dict[str, Any]) -> bool:
-        return bool(inputs.get("refmap_tmap", True))
+        # With more than six query files gffcompare writes no .tmap or .refmap file.
+        return bool(inputs.get("refmap_tmap", True)) and len(cls._gffinputs(inputs)) <= 6
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -704,18 +719,18 @@ class GffCompareNode(CommandNode):
                 cmd.append("-R")
             if inputs.get("Q"):
                 cmd.append("-Q")
-            if inputs.get("strict_match"):
-                cmd.extend(["--strict-match", "-e", str(inputs.get("e", 100))])
-            discard_single_exon = str(inputs.get("discard_single_exon", "") or "")
-            if discard_single_exon:
-                cmd.append(discard_single_exon)
-            duplication_selector = cls._duplication_selector(inputs)
-            if duplication_selector:
-                cmd.append(duplication_selector)
-                if inputs.get("S"):
-                    cmd.append("-S")
-            if inputs.get("no_merge"):
-                cmd.append("--no-merge")
+        if inputs.get("strict_match"):
+            cmd.extend(["--strict-match", "-e", str(inputs.get("e", 100))])
+        discard_single_exon = str(inputs.get("discard_single_exon", "") or "")
+        if discard_single_exon:
+            cmd.append(discard_single_exon)
+        duplication_selector = cls._duplication_selector(inputs)
+        if duplication_selector:
+            cmd.append(duplication_selector)
+        if inputs.get("S") and (duplication_selector or len(staged_names) > 1):
+            cmd.append("-S")
+        if inputs.get("no_merge"):
+            cmd.append("--no-merge")
         if not cls._refmap_tmap(inputs):
             cmd.append("-T")
         if cls._seq_selector(inputs) == "yes":
@@ -723,7 +738,9 @@ class GffCompareNode(CommandNode):
         cmd.extend(["-d", str(inputs.get("max_dist_group", 100))])
         if inputs.get("chr_stats"):
             cmd.append("--chr-stats")
-        cmd.extend(["-p", str(inputs.get("p", "TCONS") or "TCONS")])
+        # Any -p switches off annotation mode, and TCONS is gffcompare's own prefix.
+        if cls._prefix(inputs) != "TCONS":
+            cmd.extend(["-p", cls._prefix(inputs)])
         for flag in ("A", "C", "X", "K"):
             if inputs.get(flag):
                 cmd.append(f"-{flag}")
@@ -839,7 +856,12 @@ class GffCompareNode(CommandNode):
         duplication_selector = cls._duplication_selector(inputs)
         if duplication_selector not in cls.DUPLICATION_OPTIONS:
             return f"duplication_selector must be one of: {', '.join(cls.DUPLICATION_OPTIONS)}"
-        if inputs.get("S") and duplication_selector != "-D":
+        if discard_single_exon == "-N" and annotation_selector != "yes":
+            return (
+                "discard_single_exon -N discards single-exon reference transcripts and needs a reference; "
+                "set annotation_selector to yes or use -M"
+            )
+        if inputs.get("S") and duplication_selector != "-D" and len(cls._gffinputs(inputs)) < 2:
             return "S requires duplication_selector=-D"
         for name in ("e", "max_dist_group"):
             value = inputs.get(name, "")
@@ -851,7 +873,7 @@ class GffCompareNode(CommandNode):
                 return f"{name} must be an integer"
             if number < 0:
                 return f"{name} must be greater than or equal to 0"
-        prefix = str(inputs.get("p", "TCONS") or "TCONS")
+        prefix = cls._prefix(inputs)
         if not re.fullmatch(r"[0-9A-Za-z_-]+", prefix):
             return "p must contain only letters, digits, underscores, and hyphens"
         return True
@@ -877,19 +899,19 @@ class GffCompareNode(CommandNode):
                 ),
                 "reference_annotation": ("GFF_GTF", {"description": "Reference annotation from history"}),
                 "reference_index_path": ("GFF_GTF", {"description": "Cached reference annotation path"}),
-                "R": ("BOOLEAN", {"default": False, "description": "Apply Sn correction using only overlapped reference transcripts"}),
-                "Q": ("BOOLEAN", {"default": False, "description": "Apply Sp correction using only query transcripts overlapping references"}),
+                "R": ("BOOLEAN", {"default": False, "description": "Apply Sn correction using only overlapped reference transcripts; needs a reference"}),
+                "Q": ("BOOLEAN", {"default": False, "description": "Apply Sp correction using only query transcripts overlapping references; needs a reference"}),
                 "strict_match": ("BOOLEAN", {"default": False, "description": "Require stricter transcript-level matching"}),
                 "e": ("INT", {"default": 100, "min": 0, "description": "Allowed terminal exon end variation for strict matching"}),
                 "discard_single_exon": (
                     "STRING",
-                    {"default": "", "options": cls.DISCARD_SINGLE_EXON_OPTIONS, "description": "Discard single-exon transfrags or reference transcripts"},
+                    {"default": "", "options": cls.DISCARD_SINGLE_EXON_OPTIONS, "description": "Discard single-exon transfrags and reference transcripts (-M) or reference transcripts only (-N, needs a reference)"},
                 ),
                 "duplication_selector": (
                     "STRING",
                     {"default": "", "options": cls.DUPLICATION_OPTIONS, "description": "Discard duplicate query transfrags"},
                 ),
-                "S": ("BOOLEAN", {"default": False, "description": "Use strict duplicate checking when duplicate filtering is enabled"}),
+                "S": ("BOOLEAN", {"default": False, "description": "Use strict duplicate checking; needs duplicate filtering (-D) or several query files"}),
                 "no_merge": ("BOOLEAN", {"default": False, "description": "Disable close-exon merging"}),
                 "seq_selector": (
                     "STRING",
@@ -900,8 +922,8 @@ class GffCompareNode(CommandNode):
                 "seq_index_path": ("FASTA", {"description": "Cached reference genome FASTA path"}),
                 "max_dist_group": ("INT", {"default": 100, "min": 0, "description": "Maximum distance for grouping transcript start sites"}),
                 "chr_stats": ("BOOLEAN", {"default": False, "description": "Report stats per reference contig or chromosome"}),
-                "refmap_tmap": ("BOOLEAN", {"default": True, "description": "Generate TMAP and RefMap files for each input"}),
-                "p": ("STRING", {"default": "TCONS", "description": "Name prefix for consensus transcripts"}),
+                "refmap_tmap": ("BOOLEAN", {"default": True, "description": "Generate TMAP and RefMap files for each input; gffcompare writes none for more than six query files"}),
+                "p": ("STRING", {"default": "TCONS", "description": "Name prefix for consensus transcripts; another prefix than TCONS turns annotation mode off, so a combined GTF is written"}),
                 "A": ("BOOLEAN", {"default": False, "description": "Discard contained transfrags except alternate TSS cases"}),
                 "C": ("BOOLEAN", {"default": False, "description": "Discard matching and contained transfrags"}),
                 "X": ("BOOLEAN", {"default": False, "description": "Discard contained transfrags with ends inside container introns"}),

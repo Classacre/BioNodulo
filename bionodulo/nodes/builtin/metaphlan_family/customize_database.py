@@ -106,8 +106,15 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
     @classmethod
     def _taxonomy_values(cls, inputs: dict[str, Any], key: str) -> list[str]:
         values = _as_list(inputs.get(key))
-        if not values and key == "genbank_accessions":
-            values = [""] * len(_as_list(inputs.get("genome_lengths")))
+        if key != "genbank_accessions":
+            return values
+        genomes = len(_as_list(inputs.get("genome_lengths")))
+        if not values:
+            return [""] * genomes
+        # A genome may have no GCA: its empty entry keeps the others in place.
+        given = inputs.get(key)
+        if isinstance(given, (list, tuple)) and len(given) == genomes:
+            return ["" if value is None else str(value) for value in given]
         return values
 
     @classmethod
@@ -200,6 +207,8 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
                     return "Add-marker taxonomy fields must have the same number of values as genome_lengths"
         elif not inputs.get("markers"):
             return "markers is required when removing or keeping markers"
+        elif "\n" in str(inputs["markers"]).strip():
+            return "markers takes the path of a file with one marker name per line, not the names themselves"
         return True
 
     @classmethod
@@ -243,7 +252,10 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
                 "marker_length": ("INT", {"default": 0, "min": 0, "description": "Length of the new marker"}),
                 "markers": (
                     "TEXT",
-                    {"default": "", "description": "Text or tabular file with one marker per line for remove/keep modes"},
+                    {
+                        "default": "",
+                        "description": "Path of a text or tabular file with one marker per line (not the names themselves)",
+                    },
                 ),
                 "genome_lengths": ("INT", {"default": [], "multiple": True, "description": taxonomy_description}),
                 "genbank_accessions": ("STRING", {"default": [], "multiple": True, "description": taxonomy_description}),
@@ -266,7 +278,10 @@ class CustomizeMetaPhlAnDatabaseNode(ToolsIUCCommandContract):
                     "FILE",
                     {
                         "default": "customizemetadata.py",
-                        "description": "Path to MetaPhlAn customizemetadata.py used to edit marker metadata JSON",
+                        "description": (
+                            "Path to customizemetadata.py, a script of the Galaxy tools-iuc wrapper (not part of "
+                            "MetaPhlAn) that edits the marker metadata JSON: https://github.com/galaxyproject/tools-iuc/blob/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/metaphlan/customizemetadata.py"
+                        ),
                     },
                 ),
             },

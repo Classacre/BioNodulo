@@ -18,6 +18,7 @@ import type { RoomDocs } from '../collab/roomDocs';
 import { EMPTY_ROOM_WAIT_MS, FILL_SETTLE_MS, RoomSync } from '../collab/roomSync';
 import type { CollabRoomState } from '../collab/useCollab';
 import { docContentId, readRoomStamp, roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
+import { CloudSaveQueue, LIVE_ROOM_WINS } from '../features/workflow/cloudSaveQueue';
 import { workflowDocuments } from '../features/workflow/documents';
 import { authUserAtom, cloudConfigAtom, requestedWorkflowIdAtom, showAuthDialogAtom, type CloudConfig } from '../state/appAtoms';
 import {
@@ -366,7 +367,7 @@ describe('a team member whose saved workflow is newer joins a room only a share-
     view.unmount();
   }, 30000);
 
-  it('"Use the session\'s version" puts the room into the tab as one undo step and keeps the person\'s version in a tab of its own', async () => {
+  it('"Use the session\'s version" puts the room into the tab without an undo step and keeps the person\'s version in a tab of its own', async () => {
     const { api, view } = await openCloudEditor(tuesday, R2);
     openRoom('saved-a', staleRoom(false), true);
     await waitFor(() => expect(getDialogSnapshot()).toHaveLength(1));
@@ -378,9 +379,9 @@ describe('a team member whose saved workflow is newer joins a room only a share-
     expect(api.current.workflows[1].name).toBe('Team workflow (my copy)');
     expect(tabNodes(api.current.workflows[1])).toEqual(TUESDAY);
 
-    expect(api.current.history.canUndo()).toBe(true);
+    expect(api.current.history.canUndo()).toBe(false);
     act(() => api.current.history.undo());
-    await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual(TUESDAY));
+    expect(tabNodes(api.current.activeWorkflow)).toEqual(staleNodes(false));
     view.unmount();
   }, 30000);
 
@@ -482,8 +483,8 @@ describe('a team member whose saved workflow is newer joins a room only a share-
     expect(store.get(collabUnansweredAtom)).toEqual([]);
     expect(workflowDocuments.shared()).toBe('saved-a');
 
-    // So a save of someone in the room is not a conflict for this tab.
-    savedElsewhere(workflow('saved-a', 'Team workflow', [...tuesday.nodes, node('colleague')]));
+    // So a save of someone in the room, which their tab stamps the room with, is not a conflict for this tab.
+    workflowDocuments.noteRoomStamp('saved-a', savedElsewhere(workflow('saved-a', 'Team workflow', [...tuesday.nodes, node('colleague')])));
     const edited = [...api.current.activeWorkflow.nodes, node('mine')];
     act(() => {
       collabRoom.current?.onNodesChanged(edited);
@@ -636,7 +637,7 @@ describe('the save stamp of a room a team member works in', () => {
     expect(asked).toEqual([]);
     expect(sync.bound).toBe(true);
     expect(tabNodes(second.current)).toEqual([...TUESDAY, ['d', {}], ['theirs', {}]]);
-    expect(beforeReplace).toHaveBeenCalledTimes(1);
+    expect(beforeReplace).not.toHaveBeenCalled();
     sync.stop();
     saves.open();
     view.unmount();
@@ -667,6 +668,15 @@ describe('the save stamp of a room a team member works in', () => {
   }, 30000);
 });
 
+/** The rule from before a room's stamp decided: in a live room every row counts as a save of the room. */
+function withLiveRoomWinning(cases: () => void) {
+  describe('while a live room wins over every row (LIVE_ROOM_WINS)', () => {
+    beforeEach(() => { CloudSaveQueue.liveRoomWins = true; });
+    afterEach(() => { CloudSaveQueue.liveRoomWins = LIVE_ROOM_WINS; });
+    cases();
+  });
+}
+
 describe('the save stamp of a room and a revision the save queue only read from the row', () => {
   beforeEach(cloudSetup);
   afterEach(cloudTeardown);
@@ -684,7 +694,61 @@ describe('the save stamp of a room and a revision the save queue only read from 
     return { tab, asked, sync };
   }
 
-  it('stays where it is after a refused save whose resend fails, and whoever saved the row from outside is asked', async () => {
+  it('stays where it is after a save that was refused for a save from outside the session: nothing is sent again, and whoever saved the row is asked', async () => {
+    const { api, view, puts, rowNodes, savedElsewhere } = await openCloudEditor(tuesday, R2);
+    const doc = openRoom('saved-a', roomOf(tuesday, { revision: R2 }), true);
+    await settle(300);
+    const stamp = { revision: R2, content: roomContentId(tuesday) };
+    expect(readRoomStamp(doc)).toEqual(stamp);
+
+    // Someone who is not in the session saves the row: the room never held their node, and no stamp follows.
+    const outsideWork = workflow('saved-a', 'Team workflow', [...tuesday.nodes, node('outside')]);
+    const outside = savedElsewhere(outsideWork);
+    const edited = [...api.current.activeWorkflow.nodes, node('mine')];
+    act(() => {
+      collabRoom.current?.onNodesChanged(edited);
+      api.current.updateWorkflow(api.current.activeIndex, { nodes: edited });
+    });
+    await waitFor(() => expect(workflowDocuments.isConflicted('saved-a')).toBe(true), { timeout: 8000 });
+
+    expect(puts.map(put => put.status)).toEqual([409]);
+    expect(workflowDocuments.updatedAt('saved-a')).toBe(R2);
+    expect(rowNodes()).toEqual(['a', 'b', 'c', 'outside']);
+    expect(readRoomStamp(doc)).toEqual(stamp);
+
+    const author = joinsAlone(doc, outsideWork, outside);
+    await waitFor(() => expect(author.asked).toEqual([{ kind: 'saved', workflowName: 'Team workflow' }]));
+    expect(tabNodes(author.tab.current)).toEqual([...TUESDAY, ['outside', {}]]);
+    author.sync.stop();
+    view.unmount();
+  }, 30000);
+
+  it('stays where it is when someone outside put the row back to what the tab held before it took the room: that save is not written over', async () => {
+    const { api, view, puts, rowNodes, savedElsewhere } = await openCloudEditor(tuesday, R2);
+    const session = workflow('saved-a', 'Team workflow', [node('a', { x: 3 }), node('s')]);
+    const sessionSave = savedElsewhere(session);
+    const putBack = savedElsewhere(tuesday);
+    const server = roomOf(session, { revision: sessionSave });
+    server.getMap('nodes').set('late', stored('late'));
+    const stamp = { revision: sessionSave, content: roomContentId(session) };
+
+    // The room is stamped after the tab's revision: the tab takes it, and its save is refused.
+    const doc = openRoom('saved-a', server, true);
+    await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 3 }], ['late', {}], ['s', {}]]));
+    await waitFor(() => expect(workflowDocuments.isConflicted('saved-a')).toBe(true), { timeout: 8000 });
+
+    // The row looks like the tab's last save, but the tab is older than the room's stamp: its last save says nothing here.
+    expect(puts.map(put => put.status)).toEqual([409]);
+    expect(rowNodes()).toEqual(['a', 'b', 'c']);
+    expect(readRoomStamp(doc)).toEqual(stamp);
+
+    const author = joinsAlone(doc, tuesday, putBack);
+    await waitFor(() => expect(author.asked).toEqual([{ kind: 'saved', workflowName: 'Team workflow' }]));
+    author.sync.stop();
+    view.unmount();
+  }, 30000);
+
+  withLiveRoomWinning(() => it('stays where it is after a refused save whose resend fails, and whoever saved the row from outside is asked', async () => {
     const { api, view, puts, row, rowNodes, saves, savedElsewhere } = await openCloudEditor(tuesday, R2);
     const doc = openRoom('saved-a', roomOf(tuesday, { revision: R2 }), true);
     await settle(300);
@@ -731,9 +795,9 @@ describe('the save stamp of a room and a revision the save queue only read from 
     expect(row().updatedAt).not.toBe(outside);
     expect(workflowDocuments.baseline('saved-a')?.rebased).toBeUndefined();
     view.unmount();
-  }, 30000);
+  }, 30000));
 
-  it('stays where it is when the row was only moved to a revision that holds what the tab had before it took the room', async () => {
+  withLiveRoomWinning(() => it('stays where it is when the row was only moved to a revision that holds what the tab had before it took the room', async () => {
     const { api, view, puts, saves, savedElsewhere } = await openCloudEditor(tuesday, R2);
     // A session saved its work, and someone outside it then put Tuesday's content back: the tab has heard of neither.
     const session = workflow('saved-a', 'Team workflow', [node('a', { x: 3 }), node('s')]);
@@ -761,7 +825,7 @@ describe('the save stamp of a room and a revision the save queue only read from 
     expect(tabNodes(author.tab.current)).toEqual(TUESDAY);
     author.sync.stop();
     view.unmount();
-  }, 30000);
+  }, 30000));
 });
 
 describe('two team members reach an empty room at the same moment and see each other', () => {
@@ -844,7 +908,7 @@ describe('an empty room against a tab with content', () => {
   afterEach(() => { vi.useRealTimers(); });
   const row = workflow('wf', 'Team workflow', [node('a'), node('b')]);
 
-  it('stays empty when it was emptied and saved after the joiner\'s row: the tab takes it as one undo step', () => {
+  it('stays empty when it was emptied and saved after the joiner\'s row: the tab takes it, and that is no undo step', () => {
     // People in a live session deleted everything, and that was saved as revision R3.
     const emptied = workflow('wf', 'Team workflow', []);
     const server = roomOf(workflow('wf', 'Team workflow', [node('a')]));
@@ -863,7 +927,7 @@ describe('an empty room against a tab with content', () => {
 
     expect(roomNodes(doc)).toEqual([]);
     expect(tabNodes(tab.current)).toEqual([]);
-    expect(beforeReplace).toHaveBeenCalledTimes(1);
+    expect(beforeReplace).not.toHaveBeenCalled();
     expect(sync.bound).toBe(true);
     sync.stop();
   });

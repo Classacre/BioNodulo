@@ -8,6 +8,7 @@ import pytest
 
 from bionodulo.nodes.base import BaseNode
 from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.validation import validate_workflow
 
 
 EXPECTED_OUTPUTS = {
@@ -106,8 +107,27 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     inputs = {name: _sample_value(name, spec) for name, spec in node_class.INPUT_TYPES().get("required", {}).items()}
     inputs["output"] = f"/work/{node_class.NODE_ID}"
 
+    # A Beacon collection query needs a filter, and a range needs end after start.
+    if node_class.NODE_ID == "beacon2_range":
+        inputs["end"] = 2
+    elif node_class.NODE_ID == "beacon2_cnv":
+        inputs["gene"] = "BRCA1"
+    elif node_class.NODE_ID in {
+        "beacon2_analyses",
+        "beacon2_biosamples",
+        "beacon2_cohorts",
+        "beacon2_datasets",
+        "beacon2_individuals",
+        "beacon2_runs",
+    }:
+        inputs["identification"] = "record1"
+
     if node_class.NODE_ID == "centrifuge":
         inputs["unpaired_reads"] = ["/inputs/reads.fastq"]
+    elif node_class.NODE_ID == "kaiju":
+        inputs["reads"] = "/inputs/reads.fastq"
+    elif node_class.NODE_ID == "kaiju_merge_outputs":
+        inputs["reference_database"] = "/inputs/kaiju-db"
     elif node_class.NODE_ID == "hmmer_alimask":
         inputs["ranges"] = ["1-10"]
     elif node_class.NODE_ID in {"hmmer_hmmscan", "hmmer_nhmmscan"}:
@@ -300,10 +320,42 @@ def test_representative_commands_preserve_documented_argument_order() -> None:
     )
     assert "beacon2-search" in beacon
     assert "--geneId BRCA1" in beacon
-    assert beacon.endswith("> /work/beacon/gene_query_findings.json")
+    assert "> /work/beacon/gene_query_findings.json && python " in beacon
+    assert beacon.endswith(" /work/beacon/gene_query_findings.json")
 
 
 def test_beacon_records_the_missing_separate_upstream_package_commit() -> None:
     beacon = _node_classes()["beacon2_analyses"]
     assert beacon.UPSTREAM_PACKAGE_GIT_COMMIT == ""
     assert "no separate upstream package commit" in beacon.UPSTREAM_PACKAGE_PIN_STATUS
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"reads": "reads.fastq", "reference_database": "/db/kaiju"},
+        {"input_type": "paired", "reads_1": "R1.fastq", "reads_2": "R2.fastq", "reference_database": "/db/kaiju"},
+    ],
+)
+def test_kaiju_passes_the_run_check_with_only_the_reads_of_its_mode(params: dict[str, Any]) -> None:
+    registry = NodeRegistry.create_isolated()
+
+    result = validate_workflow({"nodes": [{"id": "kaiju", "type": "kaiju", "params": params}], "edges": []}, registry)
+
+    assert result.valid, result.errors
+
+
+@pytest.mark.parametrize(
+    ("params", "error"),
+    [
+        ({}, "selected_ranks is required"),
+        ({"selected_ranks": ["family", "genus"]}, "must include the rank 'phylum'"),
+        ({"selected_ranks": ["phylum", "genus"]}, None),
+    ],
+)
+def test_kaiju2table_partial_path_needs_the_chosen_rank_in_its_list(params: dict[str, Any], error: str | None) -> None:
+    validation = _node_classes()["kaiju2table"].VALIDATE_INPUTS(
+        {"kaiju_tables": ["kaiju.tsv"], "reference_database": "/db/kaiju", "tax_path_report": "partial", **params}
+    )
+
+    assert validation is True if error is None else error in str(validation)

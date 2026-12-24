@@ -18,6 +18,7 @@ import { submitCloudRun, type CloudRunHost } from '../api/runs';
 import type { WorkflowRow } from '@bionodulo/contract';
 import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import '../features/workflow/newest';
 import { RoomSync, rowBase } from '../collab/roomSync';
 import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
 import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
@@ -582,6 +583,8 @@ describe('a save while the workflow is shared live', () => {
     // The other participant saves the merged content, as their editor holds it.
     site.saveElsewhere({ ...merged, nodes: [...merged.nodes].reverse(), name: 'Merged by them' });
     const theirs = site.revision();
+    // Their bound tab stamps the room with that save, and this tab sees the stamp.
+    documents.noteRoomStamp('wf', theirs);
     const more = { ...merged, name: 'Merged more' };
     queue.sync([more], true);
     await settle(1200);
@@ -600,9 +603,12 @@ describe('a save while the workflow is shared live', () => {
     queue.setShared('wf');
     website.saveCloudWorkflow.mockRejectedValue(new WebsiteApiError('Workflow changed since it was opened.', 409));
     let reads = 0;
-    website.getCloudWorkflow.mockImplementation(async () => rowToWorkflow({
-      ...structuredClone(site.row()), name: 'Theirs', updatedAt: new Date(Date.parse(START) + (reads += 1) * 1000).toISOString(),
-    }));
+    // Each of those saves is the room's: its stamp is there by the time the row is read.
+    website.getCloudWorkflow.mockImplementation(async () => {
+      const updatedAt = new Date(Date.parse(START) + (reads += 1) * 1000).toISOString();
+      documents.noteRoomStamp('wf', updatedAt);
+      return rowToWorkflow({ ...structuredClone(site.row()), name: 'Theirs', updatedAt });
+    });
     const mine = { ...loaded, name: 'Mine' };
     queue.sync([mine], true);
     await settle(1200);
@@ -635,6 +641,7 @@ describe('a save while the workflow is shared live', () => {
     // The other participant saves last, then the session ends.
     site.saveElsewhere({ ...merged, name: 'Merged by them' });
     const left = site.revision();
+    documents.noteRoomStamp('wf', left);
     queue.setShared(null);
     await settle();
     expect(website.getCloudWorkflow).toHaveBeenCalledTimes(1);
@@ -672,6 +679,8 @@ describe('a save while the workflow is shared live', () => {
     // The tab came back to a room others had gone on editing and saving, and are gone from.
     documents.noteRoomContent('wf');
     site.saveElsewhere({ ...loaded, name: 'Saved by the room meanwhile' });
+    // The room's stamp, read when the tab was bound to it, names that save.
+    documents.noteRoomStamp('wf', site.revision());
     const synced = { ...loaded, name: 'Synced from the room' };
     queue.sync([synced], true);
     await settle(1200);

@@ -619,7 +619,7 @@ def test_maxbin_exposes_documented_prefix_artifacts_and_list_inputs(tmp_path: Pa
         "maxbin.marker",
         "maxbin.noclass",
         "maxbin.tooshort",
-        "maxbin.marker_of_each_gene.tar.gz",
+        "maxbin.marker_of_each_bin.tar.gz",
     ]
 
 
