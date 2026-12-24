@@ -238,5 +238,378 @@
   ],
   "why": "Without only_flank the file is used as it is.",
   "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0590",
+  "node": "seqkit_sort",
+  "inputs": {
+   "input": [
+    "{tmp}/a.fq"
+   ]
+  },
+  "has": [
+   "ln -sf {tmp}/a.fq "
+  ],
+  "lacks": [
+   "["
+  ],
+  "why": "The reads of an Input node are a list, also for one file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sort.go"
+ },
+ {
+  "finding": "N0590",
+  "node": "seqkit_sort",
+  "inputs": {
+   "input": [
+    "{tmp}/a.fq",
+    "{tmp}/b.fq"
+   ]
+  },
+  "refuses": "Input 'input' takes one file, and 2 are given",
+  "why": "The reads of an Input node are a list, also for one file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sort.go"
+ },
+ {
+  "finding": "N0591",
+  "node": "seqkit_sort",
+  "inputs": {
+   "input": "{tmp}/a.fa"
+  },
+  "files": [
+   "sorted.fasta"
+  ],
+  "why": "The records keep the format of the input, whatever the file is called.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/seqkit/seqkit_sort.xml"
+ },
+ {
+  "finding": "N0591",
+  "node": "seqkit_sort",
+  "inputs": {
+   "input": "{tmp}/a.fna.gz"
+  },
+  "files": [
+   "sorted.fasta.gz"
+  ],
+  "why": "The records keep the format of the input, whatever the file is called.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/seqkit/seqkit_sort.xml"
+ },
+ {
+  "finding": "N0591",
+  "node": "seqkit_sort",
+  "inputs": {
+   "input": "{tmp}/a.fq.gz"
+  },
+  "files": [
+   "sorted.fastq.gz"
+  ],
+  "why": "The records keep the format of the input, whatever the file is called.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/seqkit/seqkit_sort.xml"
+ },
+ {
+  "finding": "N0591",
+  "node": "seqkit_sort",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "output_ext": "fasta.gz"
+  },
+  "files": [
+   "sorted.fasta.gz"
+  ],
+  "why": "A chosen ending stays.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/seqkit/seqkit_sort.xml"
+ },
+ {
+  "finding": "N0596",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "paired_collection",
+   "input_1": "{tmp}/r1.fq.gz",
+   "input_2": "{tmp}/r2.fq.gz",
+   "split_selector": "by_size",
+   "by_size": 100
+  },
+  "has": [
+   "-s 100 --by-size-prefix 'seqkit_split2_R{read}_' -o"
+  ],
+  "lacks": [
+   "string"
+  ],
+  "why": "The option takes one value, the prefix.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split2.go"
+ },
+ {
+  "finding": "N0597",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "paired_collection",
+   "input_1": "{tmp}/r1.fq.gz",
+   "input_2": "{tmp}/r2.fq.gz",
+   "split_selector": "by_length",
+   "by_length": "50K"
+  },
+  "has": [
+   "-l 50K --by-length-prefix 'seqkit_split2_R{read}_' -o"
+  ],
+  "why": "Without a prefix both mates are written to the same files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split2.go"
+ },
+ {
+  "finding": "N0598",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "paired_collection",
+   "input_1": "{tmp}/r1.fq.gz",
+   "input_2": "{tmp}/r2.fq.gz"
+  },
+  "has": [
+   "input_1.fastq.gz",
+   "input_2.fastq.gz"
+  ],
+  "lacks": [
+   "fasta"
+  ],
+  "why": "The parts take their ending from the name of the input.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/seqkit/seqkit_split2.xml"
+ },
+ {
+  "finding": "N0598",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "single",
+   "input_1": "{tmp}/a.fastq"
+  },
+  "has": [
+   " input.fastq "
+  ],
+  "lacks": [
+   "fasta",
+   ".gz"
+  ],
+  "why": "The parts take their ending from the name of the input.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/seqkit/seqkit_split2.xml"
+ },
+ {
+  "finding": "N0598",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "single",
+   "input_1": "{tmp}/a.fastq",
+   "input_1_ext": "fastqsanger"
+  },
+  "has": [
+   " input.fastqsanger "
+  ],
+  "why": "A chosen ending stays.",
+  "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/seqkit/seqkit_split2.xml"
+ },
+ {
+  "finding": "N0599",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "single",
+   "input_1": [
+    "{tmp}/a.fq.gz"
+   ]
+  },
+  "has": [
+   "ln -sf {tmp}/a.fq.gz input.fastq.gz"
+  ],
+  "lacks": [
+   "["
+  ],
+  "why": "The reads of an Input node are a list, also for one file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split2.go"
+ },
+ {
+  "finding": "N0599",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "paired_collection",
+   "input_1": [
+    "{tmp}/r1.fq.gz",
+    "{tmp}/r2.fq.gz"
+   ]
+  },
+  "has": [
+   "ln -sf {tmp}/r1.fq.gz input_1.fastq.gz",
+   "ln -sf {tmp}/r2.fq.gz input_2.fastq.gz"
+  ],
+  "why": "A pair can come as one list.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split2.go"
+ },
+ {
+  "finding": "N0599",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "single",
+   "input_1": [
+    "{tmp}/r1.fq.gz",
+    "{tmp}/r2.fq.gz"
+   ]
+  },
+  "refuses": "Input 'input_1' takes one file, and 2 are given",
+  "why": "One file at a time, or a pair.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split2.go"
+ },
+ {
+  "finding": "N0599",
+  "node": "seqkit_split2",
+  "inputs": {
+   "input_type": "paired_collection",
+   "input_1": "{tmp}/r1.fq.gz"
+  },
+  "refuses": "needs two files",
+  "why": "A pair is two files.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split2.go"
+ },
+ {
+  "finding": "N0600",
+  "node": "seqkit_stats",
+  "inputs": {
+   "input": [
+    "{tmp}/a.fq.gz",
+    "{tmp}/b.fq.gz"
+   ]
+  },
+  "has": [
+   "seqkit stats {tmp}/a.fq.gz {tmp}/b.fq.gz --tabular"
+  ],
+  "why": "Each file is an argument of its own.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/stat.go"
+ },
+ {
+  "finding": "N0611",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": [
+    "{tmp}/a.fq",
+    "{tmp}/b.fq"
+   ]
+  },
+  "has": [
+   "seqkit translate {tmp}/a.fq {tmp}/b.fq -o"
+  ],
+  "why": "Each file is an argument of its own.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/translate.go"
+ },
+ {
+  "finding": "N0616",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "frame": "-1"
+  },
+  "has": [
+   "seqkit seq --seq-type unlimit --rna2dna {tmp}/a.fa | seqkit translate -o",
+   "set -o pipefail",
+   "-f -1 "
+  ],
+  "why": "The tool leaves U as it is when it makes the reverse complement.",
+  "source": "https://raw.githubusercontent.com/shenwei356/bio/v0.13.9/seq/codon_tables.go"
+ },
+ {
+  "finding": "N0616",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "frame": "6"
+  },
+  "has": [
+   "seqkit seq --seq-type unlimit --rna2dna {tmp}/a.fa | seqkit translate -o",
+   "set -o pipefail",
+   "-f 6 "
+  ],
+  "why": "The tool leaves U as it is when it makes the reverse complement.",
+  "source": "https://raw.githubusercontent.com/shenwei356/bio/v0.13.9/seq/codon_tables.go"
+ },
+ {
+  "finding": "N0616",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "frame": "1,-2"
+  },
+  "has": [
+   "seqkit seq --seq-type unlimit --rna2dna {tmp}/a.fa | seqkit translate -o",
+   "set -o pipefail",
+   "-f 1,-2 "
+  ],
+  "why": "The tool leaves U as it is when it makes the reverse complement.",
+  "source": "https://raw.githubusercontent.com/shenwei356/bio/v0.13.9/seq/codon_tables.go"
+ },
+ {
+  "finding": "N0616",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "frame": "2"
+  },
+  "lacks": [
+   "rna2dna"
+  ],
+  "why": "Forward frames read U as T.",
+  "source": "https://raw.githubusercontent.com/shenwei356/bio/v0.13.9/seq/codon_tables.go"
+ },
+ {
+  "finding": "N0609",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "frame": "1, 2,3"
+  },
+  "has": [
+   "-f 1,2,3 "
+  ],
+  "why": "Several frames are separated by commas.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/translate.go"
+ },
+ {
+  "finding": "N0609",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "frame": "4"
+  },
+  "refuses": "Input 'frame' is '4'",
+  "why": "There is no such frame.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/translate.go"
+ },
+ {
+  "finding": "N0610",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "output_ext": "fastq.gz"
+  },
+  "refuses": "Input 'output_ext' is 'fastq.gz'; use fasta.gz",
+  "why": "Proteins are always written as FASTA.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/translate.go"
+ },
+ {
+  "finding": "N0619",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "allow_unknown_codon": true
+  },
+  "has": [
+   "--allow-unknown-codon"
+  ],
+  "why": "The switch is independent of the others.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/translate.go"
+ },
+ {
+  "finding": "N0619",
+  "node": "seqkit_translate",
+  "inputs": {
+   "input": "{tmp}/a.fa",
+   "trim": true,
+   "unknown_action": "translate"
+  },
+  "has": [
+   "--trim"
+  ],
+  "why": "The switch is independent of the others.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/translate.go"
  }
 ]

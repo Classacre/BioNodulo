@@ -2539,7 +2539,7 @@ class _SeqKitStatsContract(ToolsIUCCommandContract):
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        cmd = ["seqkit", "stats", str(inputs.get("input", ""))]
+        cmd = ["seqkit", "stats", *(_as_list(inputs.get("input")) or [""])]
         if inputs.get("all"):
             cmd.append("--all")
         if inputs.get("basename"):
@@ -2560,12 +2560,18 @@ class _SeqKitStatsContract(ToolsIUCCommandContract):
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
-            "required": {"input": ("FASTQ_LIST", {"description": "FASTA or FASTQ file"})},
+            "required": {"input": ("FASTQ_LIST", {"description": "FASTA or FASTQ files"})},
             "optional": {
-                "all": ("BOOLEAN", {"default": False, "description": "Output all statistics"}),
+                "all": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": "Output all statistics. SeqKit 2.13.0 counts N50_num (L50) wrongly when sequences have the same length",
+                    },
+                ),
                 "basename": ("BOOLEAN", {"default": False, "description": "Report input basename only"}),
                 "skip_err": ("BOOLEAN", {"default": False, "description": "Skip errors and show warnings"}),
-                "tabular": ("BOOLEAN", {"default": True, "description": "Output tabular format"}),
+                "tabular": ("BOOLEAN", {"default": True, "description": "Output tabular format. Off gives an aligned text table that steps reading TSV cannot use"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -2846,6 +2852,19 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
             "hidden": {"output": ("STRING", {})},
         }
 
+def _sequence_extension(path: str) -> str:
+    """``fasta`` or ``fastq``, with ``.gz`` for a compressed file, read from a file name; empty when it does not tell."""
+    name = Path(path).name.lower()
+    plain = name.removesuffix(".gz")
+    for extension, endings in (
+        ("fasta", (".fasta", ".fa", ".fna", ".fas", ".ffn", ".faa")),
+        ("fastq", (".fastq", ".fq", ".fastqsanger")),
+    ):
+        if plain.endswith(endings):
+            return extension if plain == name else f"{extension}.gz"
+    return ""
+
+
 class _SeqKitSortContract(ToolsIUCCommandContract):
     """Sort FASTA/Q records with SeqKit sort."""
 
@@ -2855,14 +2874,15 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
     CATEGORY = "sequence"
     DESCRIPTION = "Sort FASTA or FASTQ records by sequence ID, name, sequence, non-gap bases, or length with SeqKit."
     SEARCH_ALIASES = [BIONODULO_BUILTIN_ALIAS, "seqkit", "sort", "SeqKit sort", "sort FASTA", "sort FASTQ", "sort by length", "sort by sequence"]
-    RETURN_TYPES = ("FASTQ",)
-    RETURN_NAMES = ("sorted_sequences",)
+    RETURN_TYPES = ("FASTQ", "FASTA")
+    RETURN_NAMES = ("sorted_sequences", "sorted_fasta")
     REQUIRED_EXECUTABLES = ["seqkit"]
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/seqkit/usage/#sort"
     CITATION_DOIS = ["10.1371/journal.pone.0163962"]
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-names"
     SHELL = True
 
     @classmethod
@@ -2872,8 +2892,28 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
-        ext = str(inputs.get("output_ext", "fastq.gz")).strip().lstrip(".") or "fastq.gz"
+        ext = str(inputs.get("output_ext") or "").strip().lstrip(".")
+        if not ext:
+            ext = _sequence_extension("".join(_as_list(inputs.get("input"))[:1])) or "fastq.gz"
         return f"sorted.{ext}"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        count = len(_as_list(inputs.get("input")))
+        if count > 1:
+            return f"Input 'input' takes one file, and {count} are given; use one step for each file"
+        return True
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Any]:
+        path = planned_paths[0]
+        outputs = {"sorted_sequences": path}
+        if ".fasta" in path.name:
+            outputs["sorted_fasta"] = path
+        return outputs
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -2886,7 +2926,8 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
         if sort_by:
             cmd.append(sort_by)
         cmd.extend(["-o", output_path, "--threads", str(inputs.get("threads", 4))])
-        return f"ln -sf {shlex.quote(str(inputs.get('input', '')))} {shlex.quote(input_name)} && " + " ".join(
+        source = "".join(_as_list(inputs.get("input"))[:1])
+        return f"ln -sf {shlex.quote(source)} {shlex.quote(input_name)} && " + " ".join(
             shlex.quote(part) for part in cmd
         )
 
@@ -2912,7 +2953,14 @@ class _SeqKitSortContract(ToolsIUCCommandContract):
                 "reverse": ("BOOLEAN", {"default": False, "description": "Reverse the sorted result"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
                 "input_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"], "advanced": True}),
-                "output_ext": ("STRING", {"default": "fastq.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"]}),
+                "output_ext": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "options": ["", "fasta.gz", "fasta", "fastq.gz", "fastq"],
+                        "description": "Ending of the output file; empty takes it from the input file. The records keep the format of the input",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -3053,6 +3101,9 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-rna"
+    SHELL = True
+    FRAMES = ("1", "2", "3", "-1", "-2", "-3", "6")
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
@@ -3060,34 +3111,45 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
         return f"translated.{ext}"
 
     @classmethod
-    def _frames(cls, value: Any) -> str:
-        frames = _as_list(value)
-        if not frames:
-            return "1"
-        return ",".join(frame.replace(",", "") for frame in frames if frame.replace(",", ""))
+    def _frames(cls, value: Any) -> list[str]:
+        frames = [frame.strip() for text in _as_list(value) for frame in text.split(",")]
+        return [frame for frame in frames if frame] or ["1"]
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        for frame in cls._frames(inputs.get("frame")):
+            if frame not in cls.FRAMES:
+                return f"Input 'frame' is '{frame}'; use one or more of {', '.join(cls.FRAMES)}, separated by commas"
+        ext = str(inputs.get("output_ext") or "")
+        if "fastq" in ext:
+            other = ext.replace("fastq", "fasta")
+            return f"Input 'output_ext' is '{ext}'; use {other} and the output translated_fasta, because proteins are written as FASTA"
+        return True
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
-        cmd = [
-            "seqkit",
-            "translate",
-            str(inputs.get("input", "")),
-            "-o",
-            f"{_out(inputs)}/{cls._output_name(inputs)}",
-        ]
-        unknown_action = str(inputs.get("unknown_action", inputs.get("selector", "trimming")))
-        if unknown_action == "translate":
-            if inputs.get("allow_unknown_codon"):
-                cmd.append("--allow-unknown-codon")
-        elif inputs.get("trim"):
-            cmd.append("--trim")
+        frames = cls._frames(inputs.get("frame"))
+        cmd = ["seqkit", "translate", *(_as_list(inputs.get("input")) or [""])]
+        if any(frame.startswith("-") or frame == "6" for frame in frames):
+            # SeqKit 2.13.0 does not complement U. The type "unlimit" has every record converted,
+            # also when the first one holds no U.
+            cmd = [
+                "set", "-o", "pipefail", "&&",
+                "seqkit", "seq", "--seq-type", "unlimit", "--rna2dna", *cmd[2:], "|", *cmd[:2],
+            ]
+        cmd.extend(["-o", f"{_out(inputs)}/{cls._output_name(inputs)}"])
         for key, flag in (
+            ("allow_unknown_codon", "--allow-unknown-codon"),
+            ("trim", "--trim"),
             ("append_frame", "--append-frame"),
             ("clean", "--clean"),
         ):
             if inputs.get(key):
                 cmd.append(flag)
-        cmd.extend(["-f", cls._frames(inputs.get("frame", "1"))])
+        cmd.extend(["-f", ",".join(frames)])
         if inputs.get("init_codon_as_M"):
             cmd.append("--init-codon-as-M")
         transl_table = str(inputs.get("transl_table", "1"))
@@ -3110,8 +3172,8 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
                     "STRING",
                     {
                         "default": "1",
-                        "options": ["1", "2", "3", "-1", "-2", "-3", "6"],
-                        "description": "Frame or comma-separated frames to translate",
+                        "options": [*cls.FRAMES, "1,2,3", "-1,-2,-3"],
+                        "description": "Frame to translate, or several separated by commas; 6 stands for all six",
                     },
                 ),
                 "append_frame": ("BOOLEAN", {"default": False, "description": "Append frame information to sequence IDs"}),
@@ -3154,13 +3216,13 @@ class _SeqKitTranslateContract(ToolsIUCCommandContract):
                     {
                         "default": "trimming",
                         "options": ["trimming", "translate"],
-                        "description": "Trim terminal unknowns/stops or translate unknown codons to X",
+                        "description": "No effect: trim and allow_unknown_codon work on their own",
                     },
                 ),
-                "trim": ("BOOLEAN", {"default": False, "description": "Remove X and * characters from the right end"}),
-                "allow_unknown_codon": ("BOOLEAN", {"default": False, "description": "Translate unknown codons to X"}),
+                "trim": ("BOOLEAN", {"default": False, "description": "End each protein before its first X or *"}),
+                "allow_unknown_codon": ("BOOLEAN", {"default": False, "description": "Translate unknown codons to X instead of stopping"}),
                 "init_codon_as_M": ("BOOLEAN", {"default": False, "description": "Translate initial codon as M"}),
-                "output_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta.gz", "fasta", "fastq.gz", "fastq"]}),
+                "output_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta.gz", "fasta"]}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -3192,19 +3254,42 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
     CITATION_URLS = ["https://doi.org/10.1371/journal.pone.0163962"]
     CITATION_TEXT = "SeqKit: a cross-platform and ultrafast toolkit for FASTA/Q file manipulation."
     VERSION = "2.13.0"
+    CACHE_VERSION = "2.13.0-pairs"
     SHELL = True
+    INPUT_EXTENSIONS = ["", "fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"]
 
     @classmethod
     def _input_name(cls, inputs: dict[str, Any], index: int | None = None) -> str:
         key = "input_1_ext" if index in {None, 1} else "input_2_ext"
         default = "fastqsanger.gz" if index == 2 else "fasta.gz"
-        ext = str(inputs.get(key, default)).strip().lstrip(".") or default
+        ext = str(inputs.get(key) or "").strip().lstrip(".")
+        if not ext:
+            source = "".join(cls._sources(inputs)[1 if index == 2 else 0:][:1])
+            ext = _sequence_extension(source) or default
         prefix = "input" if index is None else f"input_{index}"
         return f"{prefix}.{ext}"
 
     @classmethod
     def _is_paired(cls, inputs: dict[str, Any]) -> bool:
         return str(inputs.get("input_type", inputs.get("type", "single"))) == "paired_collection"
+
+    @classmethod
+    def _sources(cls, inputs: dict[str, Any]) -> list[str]:
+        """The input files; a pair may come as one list on input_1."""
+        first = _as_list(inputs.get("input_1", inputs.get("input")))
+        return [*first, *_as_list(inputs.get("input_2"))] if cls._is_paired(inputs) else first
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        count = len(cls._sources(inputs))
+        if cls._is_paired(inputs) and count != 2:
+            return f"The input_type paired_collection needs two files, one on input_1 and one on input_2; it has {count}"
+        if count > 1 and not cls._is_paired(inputs):
+            return f"Input 'input_1' takes one file, and {count} are given; for a pair set input_type to paired_collection"
+        return True
 
     @classmethod
     def _output_name(cls, inputs: dict[str, Any]) -> str:
@@ -3216,9 +3301,11 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
         if split_selector == "by_size":
             cmd.extend(["-s", str(inputs.get("by_size", ""))])
             if cls._is_paired(inputs):
-                cmd.extend(["--by-size-prefix", "string", "seqkit_split2_R{read}_"])
+                cmd.extend(["--by-size-prefix", "seqkit_split2_R{read}_"])
         elif split_selector == "by_length":
             cmd.extend(["-l", str(inputs.get("by_length", ""))])
+            if cls._is_paired(inputs):
+                cmd.extend(["--by-length-prefix", "seqkit_split2_R{read}_"])
         else:
             cmd.extend(["-p", str(inputs.get("by_part", ""))])
             if cls._is_paired(inputs):
@@ -3238,6 +3325,7 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out_dir = f"{_out(inputs)}/{cls._output_name(inputs)}"
         parts = ["mkdir", "-p", out_dir]
+        sources = [*cls._sources(inputs), "", ""]
         if cls._is_paired(inputs):
             input_1_name = cls._input_name(inputs, 1)
             input_2_name = cls._input_name(inputs, 2)
@@ -3246,8 +3334,8 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
             cmd.extend(["-o", "seqkit_split2", "-O", out_dir, "-j", str(inputs.get("threads", 4))])
             commands = [
                 " ".join(shlex.quote(part) for part in parts),
-                f"ln -sf {shlex.quote(str(inputs.get('input_1', '')))} {shlex.quote(input_1_name)}",
-                f"ln -sf {shlex.quote(str(inputs.get('input_2', '')))} {shlex.quote(input_2_name)}",
+                f"ln -sf {shlex.quote(sources[0])} {shlex.quote(input_1_name)}",
+                f"ln -sf {shlex.quote(sources[1])} {shlex.quote(input_2_name)}",
                 " ".join(shlex.quote(part) for part in cmd),
                 cls._paired_rename_command(out_dir),
             ]
@@ -3258,7 +3346,7 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
             cmd.extend(["-o", "seqkit_split2", "-O", out_dir, "-j", str(inputs.get("threads", 4))])
             commands = [
                 " ".join(shlex.quote(part) for part in parts),
-                f"ln -sf {shlex.quote(str(inputs.get('input_1', inputs.get('input', ''))))} {shlex.quote(input_name)}",
+                f"ln -sf {shlex.quote(sources[0])} {shlex.quote(input_name)}",
                 " ".join(shlex.quote(part) for part in cmd),
             ]
         return " && ".join(commands)
@@ -3295,10 +3383,10 @@ class _SeqKitSplit2Contract(ToolsIUCCommandContract):
                 ),
                 "by_part": ("INT", {"default": 2, "min": 1, "description": "Number of output parts"}),
                 "by_size": ("INT", {"default": 1000, "min": 1, "description": "Sequences per output part"}),
-                "by_length": ("STRING", {"default": "50K", "description": "Chunk size with optional K/M/G suffix"}),
+                "by_length": ("STRING", {"default": "50K", "description": "Bases per output part, with optional K/M/G suffix. In a pair each file is cut on its own, so reads of a pair can land in parts with different numbers"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
-                "input_1_ext": ("STRING", {"default": "fasta.gz", "options": ["fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"], "advanced": True}),
-                "input_2_ext": ("STRING", {"default": "fastqsanger.gz", "options": ["fasta", "fasta.gz", "fastqsanger", "fastqsanger.gz"], "advanced": True}),
+                "input_1_ext": ("STRING", {"default": "", "options": cls.INPUT_EXTENSIONS, "description": "Ending of the output parts; empty takes it from the input file", "advanced": True}),
+                "input_2_ext": ("STRING", {"default": "", "options": cls.INPUT_EXTENSIONS, "description": "Ending of the output parts; empty takes it from the input file", "advanced": True}),
             },
             "hidden": {"output": ("STRING", {})},
         }
