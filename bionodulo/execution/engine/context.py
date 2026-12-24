@@ -155,7 +155,8 @@ class ExecutionContext:
             stderr_path = self.node_dir / "stderr.log"
 
         if self.env_prefix and isinstance(cmd, str):
-            shell = posix_shell_program()
+            # Looking for the shell can wait for a network folder on PATH.
+            shell = await asyncio.to_thread(posix_shell_program)
             wrapped_cmd: str | list[str] = self._wrap_with_env_prefix(
                 posix_shell_script(cmd), self.env_prefix, shell=shell
             )

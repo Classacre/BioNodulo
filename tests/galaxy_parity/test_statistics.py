@@ -378,6 +378,10 @@ def test_ancombc_renders_wrapper_command_outputs_and_validates(tmp_path: Path) -
         "--zero_cut 0.9 --lib_cut 10 --group patient_status --struc_zero true --neg_lb true --tol 1e-05 "
         "--max_iter 200 --conserve true --alpha 0.01 --global true --output_dir /work/ancombc/output_collection"
     )
+    # A formula alone needs no group: the option is left out, not passed on empty.
+    for group in ({}, {"group": ""}):
+        command = node_class.render_command({"phyloseq": "input.phyloseq", "formula": "age", "output": "/work", **group})
+        assert "--lib_cut 0 --struc_zero false" in command
 
     expected_output_files = [
         "feature_table.tabular",

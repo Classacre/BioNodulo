@@ -94,6 +94,7 @@ export default addSurfaceStrings({
       on: 'On',
       off: 'Off',
       wslMissing: 'WSL2 needed',
+      notAnswering: 'WSL not answering',
       rebootRequired: 'Restart Windows',
       distroMissing: 'Not set up',
       wslV1: 'WSL 1 only',

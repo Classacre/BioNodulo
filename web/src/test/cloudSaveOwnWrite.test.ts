@@ -467,6 +467,19 @@ describe('a run does not write a workflow that has no unsaved change', () => {
     expect(queue.getStates()).toEqual({});
   });
 
+  it('does not submit a run again whose refusal was not about the row, as when it was cancelled while its inputs were copied', async () => {
+    const { queue, documents, run } = editor();
+    queue.trackServerRow(loaded, START);
+    website.submitCloudRun.mockRejectedValue(
+      new CloudRunSubmissionError('The run ended before its worker was dispatched.', false, 'wf', 409),
+    );
+
+    await expect(run(loaded)).rejects.toThrow('The run ended before its worker was dispatched.');
+    expect(website.submitCloudRun).toHaveBeenCalledOnce();
+    expect(documents.isConflicted('wf')).toBe(false);
+    expect(queue.getStates()).toEqual({});
+  });
+
   it('inside an MCP host, marks that second submission as part of the attempt the person reviewed', async () => {
     const runtime = { allowResubmission: vi.fn() };
     installMcpRuntime(runtime as unknown as McpCloudRuntime);

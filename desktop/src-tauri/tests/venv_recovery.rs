@@ -41,11 +41,7 @@ use app_lib::paths;
 
 /// Repository root: this crate is at desktop/src-tauri.
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .expect("repository root")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().expect("repository root")
 }
 
 fn assets() -> PathBuf {
@@ -112,27 +108,12 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
     // Stand in for the interpreter a previous installation owned. Copying it
     // rather than using the bundled one directly is what makes it removable.
     let owned_by_old_install = work.join("python-embedded");
-    copy_tree(
-        bundled.parent().expect("python-embedded dir"),
-        &owned_by_old_install,
-    );
+    copy_tree(bundled.parent().expect("python-embedded dir"), &owned_by_old_install);
     let old_python = owned_by_old_install.join("python.exe");
 
-    let out = uv(
-        &[
-            "venv",
-            &venv.to_string_lossy(),
-            "--python",
-            &old_python.to_string_lossy(),
-            "--seed",
-        ],
-        &venv,
-    );
-    assert!(
-        out.status.success(),
-        "uv venv failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out =
+        uv(&["venv", &venv.to_string_lossy(), "--python", &old_python.to_string_lossy(), "--seed"], &venv);
+    assert!(out.status.success(), "uv venv failed: {}", String::from_utf8_lossy(&out.stderr));
 
     // What uv actually recorded. Printed because the entire question is which
     // key it writes, and a future uv could change it.
@@ -143,10 +124,7 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
         .into_iter()
         .next()
         .expect("uv wrote no interpreter this app can read");
-    assert_eq!(
-        recorded, old_python,
-        "the app reads a different interpreter than uv was given"
-    );
+    assert_eq!(recorded, old_python, "the app reads a different interpreter than uv was given");
 
     // A healthy venv must not be rebuilt: doing so on every launch costs the
     // user minutes and is how an over-eager check gets reverted.
@@ -172,10 +150,7 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
     // The trap that let this ship twice. Whether the venv still starts depends
     // on how it was built -- a launcher stub exits 103, a self-contained copy
     // runs fine -- so starting is not the property that decides anything.
-    println!(
-        "venv python still starts after the base was removed: {}",
-        starts(&paths::venv_python(&venv))
-    );
+    println!("venv python still starts after the base was removed: {}", starts(&paths::venv_python(&venv)));
 
     assert!(
         !paths::venv_is_usable_against(&venv, &old_python),
@@ -204,11 +179,7 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
             "pip",
             "install",
             "-e",
-            &repo_root()
-                .join("desktop")
-                .join("assets")
-                .join("bionodulo-backend")
-                .to_string_lossy(),
+            &repo_root().join("desktop").join("assets").join("bionodulo-backend").to_string_lossy(),
             "--index-strategy",
             "unsafe-best-match",
         ],
@@ -216,10 +187,7 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     println!("=== uv pip install into the stale venv ===\n{stderr}");
-    assert!(
-        !out.status.success(),
-        "installing into a venv with a dead base unexpectedly succeeded"
-    );
+    assert!(!out.status.success(), "installing into a venv with a dead base unexpectedly succeeded");
     assert!(
         app_lib::provision::is_dead_environment(&stderr),
         "uv refused the environment in a way the app does not recognise, so it \
@@ -229,25 +197,9 @@ fn a_venv_whose_base_interpreter_is_gone_is_rejected_and_rebuildable() {
     // Recovery, exactly as provisioning performs it: drop the venv and rebuild
     // from the interpreter this installation ships.
     std::fs::remove_dir_all(&venv).expect("remove stale venv");
-    let out = uv(
-        &[
-            "venv",
-            &venv.to_string_lossy(),
-            "--python",
-            &bundled.to_string_lossy(),
-            "--seed",
-        ],
-        &venv,
-    );
-    assert!(
-        out.status.success(),
-        "rebuild failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        paths::venv_is_usable_against(&venv, &bundled),
-        "the rebuilt venv is still judged unusable"
-    );
+    let out = uv(&["venv", &venv.to_string_lossy(), "--python", &bundled.to_string_lossy(), "--seed"], &venv);
+    assert!(out.status.success(), "rebuild failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(paths::venv_is_usable_against(&venv, &bundled), "the rebuilt venv is still judged unusable");
 
     let _ = std::fs::remove_dir_all(&work);
 }

@@ -631,6 +631,37 @@ def with_defaults(
     return params
 
 
+def without_empty_numbers(node_class: Any, values: dict[str, Any]) -> dict[str, Any]:
+    """*values* as a node gets them: an empty text where it takes a number is no number given.
+
+    Such an input gets its declared default when that is a number, and is
+    left out when it is optional. A required one without such a default keeps
+    the empty text, for the node's own check to refuse. Any other value, also
+    a blank or a text that is no number, stays what it is.
+
+    Called where a step's values are handed to its node, in the run and in
+    the dry run, and never before the cache key: the key of a step says what
+    the workflow holds, so no stored result is lost to this rule. Returns
+    *values* itself when nothing changes, and never changes them.
+    """
+    input_types = declared_input_types(node_class) or {}
+    given = values
+    for section in ("required", "optional"):
+        for name, declaration in (input_types.get(section) or {}).items():
+            value = given.get(name)
+            if _type_token(declaration) not in ("INT", "FLOAT") or not isinstance(value, str) or value:
+                continue
+            if given is values:
+                given = dict(values)
+            options = declaration[1] if isinstance(declaration, (list, tuple)) and len(declaration) > 1 else None
+            default = options.get("default") if isinstance(options, dict) else None
+            if isinstance(default, (int, float)) and not isinstance(default, bool):
+                given[name] = default
+            elif section == "optional":
+                del given[name]
+    return given
+
+
 def resolve_workflow_parameters(raw_parameters: Any, runtime_values: Any) -> dict[str, Any]:
     """Resolve workflow parameter definitions plus runtime overrides."""
     if raw_parameters in (None, {}):

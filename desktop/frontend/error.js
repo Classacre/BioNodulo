@@ -80,9 +80,11 @@ function render(state, fallbackMessage) {
   button.hidden = !action;
   if (action) {
     button.textContent = action.label;
-    // The fix for this failure is the main choice; Retry stays beside it.
-    button.classList.remove("secondary");
-    $("restart").classList.add("secondary");
+    // The fix for this failure is the main choice; Retry stays beside it. A
+    // WSL that did not answer usually does a moment later: there Retry is it.
+    const retryFirst = error.kind === "wsl_not_answering";
+    button.classList.toggle("secondary", retryFirst);
+    $("restart").classList.toggle("secondary", !retryFirst);
   }
 }
 

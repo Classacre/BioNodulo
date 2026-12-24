@@ -140,6 +140,7 @@
   background: var(--surface);
   color: var(--danger);
 }
+.bio-node-issue-mark[data-severity='warning'] { color: var(--warning); }
 
 .missing-tools-list {
   display: flex;

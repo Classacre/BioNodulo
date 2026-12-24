@@ -11,7 +11,7 @@ use tokio::process::{Child, Command};
 
 use crate::backend_log::BackendLog;
 use crate::discovery::{self, Discovery};
-use crate::failure::{ShellError, COMPONENTS_NOT_UPDATED, LOCAL_EXECUTION_NOT_READY, STOPPED_AFTER_START};
+use crate::failure::{local_execution_failure, ShellError, COMPONENTS_NOT_UPDATED, STOPPED_AFTER_START};
 use crate::provision::{self, BeforeStart, NativeVenv, Runtime};
 use crate::{paths, port, settings, wsl};
 
@@ -60,10 +60,7 @@ pub fn waiting_label(elapsed_secs: u64, budget: Duration) -> String {
     } else if elapsed_secs < 30 {
         format!("Still starting… ({elapsed_secs}s)")
     } else {
-        format!(
-            "Starting (this can take up to {}s on first launch)… ({elapsed_secs}s)",
-            budget.as_secs()
-        )
+        format!("Starting (this can take up to {}s on first launch)… ({elapsed_secs}s)", budget.as_secs())
     }
 }
 
@@ -255,11 +252,8 @@ impl Launch {
         pycache: String,
         cloudflared: Option<String>,
     ) -> Vec<(String, String)> {
-        let allowed_hosts = if self.via_wsl {
-            wsl::allowed_hosts(self.vm_ip.as_deref())
-        } else {
-            "localhost".to_string()
-        };
+        let allowed_hosts =
+            if self.via_wsl { wsl::allowed_hosts(self.vm_ip.as_deref()) } else { "localhost".to_string() };
         let mut envs: Vec<(String, String)> = vec![
             ("PYTHONPATH".into(), py_path),
             ("PYTHONUNBUFFERED".into(), "1".into()),
@@ -268,10 +262,7 @@ impl Launch {
             ("BIONODULO_HOST".into(), self.bind_host().into()),
             ("BIONODULO_PORT".into(), self.port.to_string()),
             ("BIONODULO_ALLOWED_HOSTS".into(), allowed_hosts),
-            (
-                "BIONODULO_CORS_ORIGINS".into(),
-                format!("{},https://cloud.bionodulo.com", self.loopback_url()),
-            ),
+            ("BIONODULO_CORS_ORIGINS".into(), format!("{},https://cloud.bionodulo.com", self.loopback_url())),
             ("BIONODULO_CORS_ALLOW_LOOPBACK".into(), "1".into()),
             ("BIONODULO_LAUNCH_ID".into(), self.launch_id.clone()),
         ];
@@ -341,10 +332,7 @@ async fn check_child(
 }
 
 fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 impl Supervisor {
@@ -466,11 +454,8 @@ impl Supervisor {
         // distribution, the process is launched through wsl.exe, and the
         // socket has to be reachable across the VM boundary.
         let via_wsl = crate::wsl_mode_enabled(app);
-        let checking = if via_wsl {
-            "Checking the Linux environment…"
-        } else {
-            "Checking Python environment…"
-        };
+        let checking =
+            if via_wsl { "Checking the Linux environment…" } else { "Checking Python environment…" };
         self.progress(app, "check_env", checking, false);
 
         let venv = paths::venv_path(app);
@@ -481,10 +466,7 @@ impl Supervisor {
         let logs = paths::logs_path(app);
 
         if !main_script.exists() {
-            return Err(format!(
-                "Backend entry script not found at \"{}\".",
-                main_script.display()
-            ));
+            return Err(format!("Backend entry script not found at \"{}\".", main_script.display()));
         }
         self.prepare_runtime(app, via_wsl).await?;
 
@@ -505,7 +487,9 @@ impl Supervisor {
         };
         let earlier_use = self.inner.lock().unwrap().earlier_use;
         if let Some(home) = port::seed_home(stored.home, earlier_use.used_base(via_wsl), base_port) {
-            log::info!("[supervisor] port {home} is the home port: earlier versions kept the editor's data there");
+            log::info!(
+                "[supervisor] port {home} is the home port: earlier versions kept the editor's data there"
+            );
             settings::set_internal(app, keys.home, serde_json::json!(home));
             stored.home = Some(home);
         }
@@ -522,11 +506,7 @@ impl Supervisor {
         let free = choice.port;
         self.handles().update(app, |state| state.address = Some(choice.address()));
 
-        let starting = if via_wsl {
-            "Starting backend inside WSL2…"
-        } else {
-            "Starting local backend…"
-        };
+        let starting = if via_wsl { "Starting backend inside WSL2…" } else { "Starting local backend…" };
         self.progress(app, "start_process", starting, false);
         let vm_ip = match vm_ip_lookup {
             Some(lookup) => lookup.await.ok().flatten(),
@@ -545,11 +525,8 @@ impl Supervisor {
 
         // Under WSL the workspace lives on ext4 inside the distribution. Runs
         // touch a great many files, and /mnt/c costs roughly 10x each time.
-        let project_root: String = if via_wsl {
-            wsl::linux_workspace()
-        } else {
-            workspace.to_string_lossy().into_owned()
-        };
+        let project_root: String =
+            if via_wsl { wsl::linux_workspace() } else { workspace.to_string_lossy().into_owned() };
 
         let cf = paths::cloudflared_path(app);
 
@@ -566,11 +543,7 @@ impl Supervisor {
         let script = to_side(&main_script)?;
         let workdir = to_side(&backend)?;
         let py_path = to_side(&backend)?;
-        let venv_dir = if via_wsl {
-            wsl::venv_path()
-        } else {
-            venv.to_string_lossy().into_owned()
-        };
+        let venv_dir = if via_wsl { wsl::venv_path() } else { venv.to_string_lossy().into_owned() };
 
         let pycache = if via_wsl {
             wsl::pycache_path()
@@ -586,14 +559,8 @@ impl Supervisor {
         let envs = launch.env(py_path, venv_dir, pycache, cloudflared);
 
         let mut cmd = if via_wsl {
-            let mut c = Command::new("wsl.exe");
-            c.args(wsl::backend_argv(
-                &workdir,
-                &wsl::linux_python(),
-                &script,
-                &app_args,
-                &envs,
-            ));
+            let mut c = wsl::runtime::wsl_command();
+            c.args(wsl::backend_argv(&workdir, &wsl::linux_python(), &script, &app_args, &envs));
             c
         } else {
             let mut c = Command::new(&python);
@@ -603,9 +570,7 @@ impl Supervisor {
             }
             c
         };
-        cmd.stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(false);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(false);
         #[cfg(windows)]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -681,9 +646,9 @@ impl Supervisor {
         let backend = paths::backend_path(app);
         let bundled = provision::deps_stamp(&backend)?;
         let (runtime, installed) = if via_wsl {
-            let readiness = crate::local_execution_readiness(app).await;
+            let readiness = crate::local_execution_readiness(app, true).await;
             if readiness.state != wsl::WslReadiness::Ready {
-                return Err(format!("{LOCAL_EXECUTION_NOT_READY}: {}", readiness.state.message()));
+                return Err(local_execution_failure(&readiness.state));
             }
             // Versions that kept the archive the distribution was imported
             // from left it next to the disk image.
@@ -693,7 +658,9 @@ impl Supervisor {
                 // virtual machine), so its stamp was not read either. That is
                 // no reason to reinstall its packages: the start itself says
                 // what is wrong with it, if anything is.
-                log::warn!("[supervisor] the distribution did not say which packages it holds; starting as it is");
+                log::warn!(
+                    "[supervisor] the distribution did not say which packages it holds; starting as it is"
+                );
                 self.progress(app, "check_env", "Linux environment ready", true);
                 return Ok(());
             }
@@ -716,11 +683,7 @@ impl Supervisor {
 
         match provision::before_start(runtime, installed.as_deref(), &bundled) {
             BeforeStart::Start => {
-                let ready = if via_wsl {
-                    "Linux environment ready"
-                } else {
-                    "Python environment ready"
-                };
+                let ready = if via_wsl { "Linux environment ready" } else { "Python environment ready" };
                 self.progress(app, "check_env", ready, true);
             }
             BeforeStart::BuildEnvironment => {
@@ -740,8 +703,10 @@ impl Supervisor {
                 log::info!("[supervisor] the environment holds another dependency set than this version asks for; updating it");
                 self.progress(app, "update_components", "Updating components", false);
                 let updated = if via_wsl {
-                    wsl::runtime::install_backend(&backend, &bundled, &mut |event| provision::report_wsl(app, event))
-                        .await
+                    wsl::runtime::install_backend(&backend, &bundled, &mut |event| {
+                        provision::report_wsl(app, event)
+                    })
+                    .await
                 } else {
                     provision::sync_dependencies(app).await
                 };
@@ -777,7 +742,12 @@ impl Supervisor {
                 self.progress(app, "start_process", &format!("Port {home} is reserved by Windows"), false);
                 home_port_dialog(app, port::reserved_notice(home), false).await
             } else {
-                self.progress(app, "start_process", &format!("Port {home} is in use by another program"), false);
+                self.progress(
+                    app,
+                    "start_process",
+                    &format!("Port {home} is in use by another program"),
+                    false,
+                );
                 home_port_dialog(app, port::away_question(home, holder.as_ref()), true).await
             };
             if !wait {
@@ -845,9 +815,8 @@ impl Supervisor {
     #[cfg(windows)]
     fn adopt_into_job(&self, child: &Child) {
         let adopted = job::Job::kill_on_close().and_then(|job| {
-            let handle = child
-                .raw_handle()
-                .ok_or_else(|| std::io::Error::other("the backend has already exited"))?;
+            let handle =
+                child.raw_handle().ok_or_else(|| std::io::Error::other("the backend has already exited"))?;
             job.assign(handle)?;
             Ok(job)
         });
@@ -907,10 +876,8 @@ impl Supervisor {
         budget: Duration,
         launch_id: &str,
     ) -> Result<String, String> {
-        let client = reqwest::Client::builder()
-            .timeout(HEALTH_REQ_TIMEOUT)
-            .build()
-            .map_err(|e| e.to_string())?;
+        let client =
+            reqwest::Client::builder().timeout(HEALTH_REQ_TIMEOUT).build().map_err(|e| e.to_string())?;
 
         let start = Instant::now();
         let mut someone_else_answered = false;
@@ -1016,10 +983,7 @@ impl Supervisor {
 
     // Cheap handle clone for the reader and ticker tasks (shares the Arcs).
     fn handles(&self) -> SupervisorHandles {
-        SupervisorHandles {
-            inner: self.inner.clone(),
-            log_order: self.log_order.clone(),
-        }
+        SupervisorHandles { inner: self.inner.clone(), log_order: self.log_order.clone() }
     }
 }
 
@@ -1036,12 +1000,8 @@ async fn home_port_dialog(app: &AppHandle, text: String, offer_retry: bool) -> b
     } else {
         MessageDialogButtons::OkCustom(port::CONTINUE_AWAY.into())
     };
-    let mut dialog = app
-        .dialog()
-        .message(text)
-        .title("BioNodulo")
-        .kind(MessageDialogKind::Warning)
-        .buttons(buttons);
+    let mut dialog =
+        app.dialog().message(text).title("BioNodulo").kind(MessageDialogKind::Warning).buttons(buttons);
     if let Some(window) = app.get_webview_window(crate::main_window::LABEL) {
         // A dialog over a window that is not shown yet would be hidden too.
         crate::main_window::reveal(&window);
@@ -1354,7 +1314,9 @@ mod tests {
     fn startup_state_serialises_for_the_pages() {
         let state = StartupState { stage: "health_wait".into(), rev: 3, ..Default::default() };
         let json = serde_json::to_value(&state).unwrap();
-        for key in ["stage", "label", "done", "elapsed_secs", "error", "notices", "rev", "recent_log", "address"] {
+        for key in
+            ["stage", "label", "done", "elapsed_secs", "error", "notices", "rev", "recent_log", "address"]
+        {
             assert!(json.get(key).is_some(), "{key} missing from {json}");
         }
     }
@@ -1380,10 +1342,7 @@ mod tests {
     fn compiled_modules_go_to_a_folder_the_user_can_write() {
         let native = Launch::new(false, 8188, None).unwrap();
         let envs = native.env("/b".into(), "/v".into(), r"C:\Users\a\AppData\Roaming\x\pycache".into(), None);
-        assert_eq!(
-            env_value(&envs, "PYTHONPYCACHEPREFIX"),
-            Some(r"C:\Users\a\AppData\Roaming\x\pycache")
-        );
+        assert_eq!(env_value(&envs, "PYTHONPYCACHEPREFIX"), Some(r"C:\Users\a\AppData\Roaming\x\pycache"));
         // Inside the distribution it is on ext4, not on the Windows drive the
         // sources are read from.
         assert_eq!(wsl::pycache_path(), "/opt/bionodulo/pycache");
@@ -1441,7 +1400,10 @@ mod tests {
                     "{}",
                     launch.launch_id
                 );
-                assert_eq!(env_value(&launch_env(launch), "BIONODULO_LAUNCH_ID"), Some(launch.launch_id.as_str()));
+                assert_eq!(
+                    env_value(&launch_env(launch), "BIONODULO_LAUNCH_ID"),
+                    Some(launch.launch_id.as_str())
+                );
             }
             assert_ne!(first.launch_id, second.launch_id);
         }
@@ -1480,8 +1442,10 @@ mod tests {
                     }
                 }
                 let _ = stream.write_all(
-                    format!("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n{extra_headers}Connection: close\r\n\r\n")
-                        .as_bytes(),
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n{extra_headers}Connection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
                 );
             }
         });
