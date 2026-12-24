@@ -104,6 +104,11 @@ class BWANode(BwaCommandNode):
                 find_index_prefix(str(inputs["ref_file"]), require_reference=False)
             except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
                 return str(exc)
+        elif Path(str(inputs["ref_file"])).is_dir():
+            return (
+                f"ref_file {inputs['ref_file']} is a folder; "
+                "for a ready BWA index set reference_source_selector to cached"
+            )
         algorithm = str(inputs.get("index_a", "auto") or "auto")
         if algorithm not in cls.INDEX_ALGORITHMS:
             return f"index_a must be one of: {', '.join(cls.INDEX_ALGORITHMS)}"

@@ -24,7 +24,7 @@ def test_bwameth_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     assert "Fast and accurate alignment of long bisulfite-seq reads" in info["citation_text"]
     assert "BioNodulo builtin" in info["search_aliases"]
     assert "BS-Seq alignment" in info["search_aliases"]
-    assert info["input"]["required"]["input_singles"][0] == "FASTQ"
+    assert info["input"]["optional"]["input_singles"][0] == "FASTQ"
     assert info["input"]["optional"]["reference_source"][1]["options"] == ["history", "indexed"]
     assert info["input"]["optional"]["single_or_paired_opts"][1]["options"] == ["single", "paired", "paired_collection"]
     assert info["input"]["optional"]["input_mate1"][0] == "FASTQ"
@@ -394,14 +394,20 @@ def test_cialign_renders_alignment_cleaning_command_outputs_and_validation(tmp_p
         "--plot_similarity_palette bone --plot_similarity_gap_col '#eeeeee' --plot_sub_matrix_name BLOSUM62 "
         "--palette CBS --make_sequence_logo --sequence_logo_type both --sequence_logo_dpi 300 "
         "--sequence_logo_font monospace --sequence_logo_nt_per_row 40 --logo_start 2 --logo_end 80 "
-        "--plot_stats_input --plot_stats_output --plot_stats_dpi 250 --plot_stats_height 7 --plot_stats_width 5 "
+        "--plot_stats_input --plot_stats_output --plot_stats_dpi 250 --plot_stats_height 5 --plot_stats_width 7 "
         "--plot_stats_colour '#0000ff' --make_consensus --consensus_type majority_nongap --consensus_keep_gaps "
         "--pwm_input --pwm_output --pwm_start 1 --pwm_end 100 --pwm_freqtype equal --pwm_alphatype calc "
         "--pwm_alphaval 1 --pwm_output_blamm --pwm_output_meme --make_similarity_matrix_input "
         "--make_similarity_matrix_output --make_simmatrix_keepgaps 1 --make_simmatrix_dp 4 "
         "--make_simmatrix_minoverlap 2 --get_section --section_start 10 --section_end 50 --replace_input_tu "
         "--replace_input_ut --replace_output_tu --replace_output_ut --unalign_input --unalign_output "
-        "--deduplicate_ids --duporder last"
+        "--deduplicate_ids --duporder last && "
+        "mkdir -p input_stats_plots && mv output_input_coverage.png output_input_information_content.png "
+        "output_input_shannon_entropy.png output_input_resfreq.png input_stats_plots/ && "
+        "if [ -f output_input_changefreq.png ]; then mv output_input_changefreq.png input_stats_plots/; fi && "
+        "mkdir -p output_stats_plots && mv output_output_coverage.png output_output_information_content.png "
+        "output_output_shannon_entropy.png output_output_resfreq.png output_stats_plots/ && "
+        "if [ -f output_output_changefreq.png ]; then mv output_output_changefreq.png output_stats_plots/; fi"
     )
     planned = node_class.PLAN_OUTPUTS({"all": True, "make_sequence_logo": True, "sequence_logo_type": "both"}, tmp_path)
     assert tmp_path / "cialign" / "output_cleaned.fasta" in planned
@@ -447,7 +453,7 @@ def test_chromap_renders_mapping_command_outputs_and_validation(tmp_path: Path) 
     assert info["input"]["required"]["ref"][0] == "FASTA"
     assert info["input"]["optional"]["preset"][1]["default"] == "atac"
     assert info["input"]["optional"]["preset"][1]["options"] == ["atac", "chip", "hic"]
-    assert info["input"]["optional"]["out_format"][1]["options"] == ["--SAM", "--BED", "--TagAlign", "--pairs"]
+    assert info["input"]["optional"]["out_format"][1]["options"] == ["", "--SAM", "--BED", "--TagAlign", "--pairs"]
     assert info["input"]["optional"]["MAPQ_threshold"][1]["max"] == 60
     assert info["output"] == ["BED", "TXT"]
     assert info["output_name"] == ["mapping_out", "summary_out"]
@@ -514,10 +520,10 @@ def test_chromap_renders_mapping_command_outputs_and_validation(tmp_path: Path) 
         }
     ) == (
         "mkdir -p /work/chromap && cd /work/chromap && chromap -i -r ref.fa -o chromap_index -k 15 -w 5 && "
-        "chromap --preset atac -1 read1.fq 'read two.fq' -r ref.fa -x chromap_index -b barcode.fq "
+        "chromap --preset atac -1 'read1.fq,read two.fq' -r ref.fa -x chromap_index -b barcode.fq "
         "--barcode-whitelist whitelist.txt --read-format r1:0:-1,bc:0:-1 --barcode-translate translate.tsv "
-        "--split-alignment --error-threshold 8 --min-num-seeds 2 --max-seed-frequencies 500,1000 "
-        "--max-insert-size 1000 --MAPQ-threshold 30 --min-read-length 30 --trim-adapters --Tn5-shift "
+        "--split-alignment --min-num-seeds 2 --max-seed-frequencies 500,1000 "
+        "--min-read-length 30 --trim-adapters --Tn5-shift "
         "--bc-error-threshold 1 --bc-probability-threshold 0.9 --chr-order chr_order.tsv "
         "--pairs-natural-chr-order pairs.tsv --SAM -t ${GALAXY_SLOTS:-8} -o /work/chromap/mapping.sam"
     )
@@ -1836,9 +1842,12 @@ def test_exonerate_renders_pairwise_alignment_command_outputs_and_validation(tmp
         "--showalignment no --showvulgar no --showtargetgff no --showquerygff yes > /work/exonerate/output.gff "
         f"&& python {quoted} /work/exonerate/output.gff > /work/exonerate/output.gff3"
     )
-    assert node_class.PLAN_OUTPUTS({"outformat": "targetgff"}, tmp_path) == [
+    assert node_class.PLAN_OUTPUTS({"outformat": "targetgff", "gff3_converter": str(helper)}, tmp_path) == [
         tmp_path / "exonerate" / "output.gff",
         tmp_path / "exonerate" / "output.gff3",
+    ]
+    assert node_class.PLAN_OUTPUTS({"outformat": "targetgff"}, tmp_path) == [
+        tmp_path / "exonerate" / "output.gff",
     ]
     assert node_class.PLAN_OUTPUTS({"outformat": "alignment"}, tmp_path) == [
         tmp_path / "exonerate" / "output.txt",

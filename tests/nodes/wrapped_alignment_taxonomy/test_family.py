@@ -17,6 +17,7 @@ from bionodulo.nodes.builtin._alignment_taxonomy_contracts import (
     TOOLS_IUC_GIT_COMMIT,
 )
 from bionodulo.nodes.registry import NodeRegistry
+from bionodulo.workflow.validation import validate_workflow
 
 
 EXPECTED_OUTPUTS = {
@@ -132,7 +133,11 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     inputs["output"] = f"/work/{node_class.NODE_ID}"
     overrides = {
         "som.py": {"reference_source": "history", "history_item": "/inputs/reference.fa"},
-        "bwameth": {"reference_source": "history", "reference": "/inputs/reference.fa"},
+        "bwameth": {
+            "reference_source": "history",
+            "reference": "/inputs/reference.fa",
+            "input_singles": "/inputs/reads.fastq",
+        },
         "barcode_splitter": {
             "run_type": "single",
             "snglinput": "/inputs/reads.fastq",
@@ -376,3 +381,10 @@ def test_source_conflicts_and_implicit_runtime_dependencies_remain_explicit() ->
     for node_id in ("som.py", "bwameth"):
         assert "samtools" in classes[node_id].REQUIRED_CONDA_PACKAGES
         assert all(not constraint.startswith("samtools==") for constraint in classes[node_id].PACKAGE_CONSTRAINTS)
+
+
+def test_a_paired_bwameth_workflow_needs_no_single_end_file(builtin_registry: Any) -> None:
+    params = {"single_or_paired_opts": "paired", "reference": "r.fa", "input_mate1": "1.fq", "input_mate2": "2.fq"}
+    workflow = {"nodes": [{"id": "align", "type": "bwameth", "params": params}], "edges": []}
+
+    assert validate_workflow(workflow, builtin_registry).errors == []

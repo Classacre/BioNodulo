@@ -1266,6 +1266,12 @@ class _CawlignContract(ToolsIUCCommandContract):
             if cls._scoring_matrix(inputs) not in matrix_options:
                 return f"scoring_matrix must be one of for {datatype}: {', '.join(matrix_options)}"
 
+        if datatype == "protein" and reference_source == "builtin":
+            return (
+                f"datatype protein cannot use the built-in reference {cls._reference_value(inputs)}, "
+                "a nucleotide sequence; set reference_source to history and give a protein reference"
+            )
+
         for key, options in (
             ("local_alignment", cls.LOCAL_ALIGNMENT_OPTIONS),
             ("format", cls.FORMAT_OPTIONS),
@@ -1274,6 +1280,9 @@ class _CawlignContract(ToolsIUCCommandContract):
             choice = cls._choice_validation(str(inputs.get(key, options[0]) or options[0]), key, options)
             if choice is not True:
                 return choice
+        reverse_complement = str(inputs.get("reverse_complement", "none") or "none")
+        if datatype == "protein" and reverse_complement != "none":
+            return f"reverse_complement {reverse_complement} does not work with datatype protein; set it to none"
         return True
 
     @classmethod
@@ -1286,7 +1295,11 @@ class _CawlignContract(ToolsIUCCommandContract):
                 "reference_source": ("STRING", {"default": "builtin", "options": cls.REFERENCE_SOURCE_OPTIONS}),
                 "reference_builtin": (
                     "STRING",
-                    {"default": "HXB2_pol", "options": cls.REFERENCE_OPTIONS},
+                    {
+                        "default": "HXB2_pol",
+                        "options": cls.REFERENCE_OPTIONS,
+                        "description": "Built-in nucleotide reference; not for datatype protein",
+                    },
                 ),
                 "reference_history": (
                     "FASTA",
@@ -1309,7 +1322,11 @@ class _CawlignContract(ToolsIUCCommandContract):
                 "format": ("STRING", {"default": "refmap", "options": cls.FORMAT_OPTIONS}),
                 "reverse_complement": (
                     "STRING",
-                    {"default": "none", "options": cls.REVERSE_COMPLEMENT_OPTIONS},
+                    {
+                        "default": "none",
+                        "options": cls.REVERSE_COMPLEMENT_OPTIONS,
+                        "description": "Must stay none for datatype protein",
+                    },
                 ),
                 "affine_gap": (
                     "BOOLEAN",
