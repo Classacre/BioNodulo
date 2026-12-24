@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from bionodulo.execution.engine.context import ExecutionContext
 from bionodulo.execution.engine.env_prefix import WorkflowEnv
+from bionodulo.execution.engine.inputs import gathered, list_input_ports
+from bionodulo.execution.engine.plan import workflow_nodes
 from bionodulo.execution.errors import EnvironmentMissingError
 from bionodulo.execution.events import RUN_COMPLETE, RUN_START
 from bionodulo.execution.subprocess_runner import CommandCancelledError
@@ -256,7 +258,9 @@ async def execute_subgraph_node(
     cancel_event, environment) with a recursion context: its artifacts
     root at the subgraph node's own directory, its events are tagged with
     the nested ``subgraph_path``, and the parent's resolved port inputs are
-    mapped onto the inner nodes via ``input_overrides``.
+    mapped onto the inner nodes via ``input_overrides``: of several ports
+    into one inner input the last with a value counts, and all of them, in
+    the order of the ports, where that input gathers.
     """
     raw_params = node.get("params")
     params = raw_params if isinstance(raw_params, dict) else {}
@@ -271,7 +275,7 @@ async def execute_subgraph_node(
         workflow_parameters = {}
     inner_seed = subgraph_seed(workflow_parameters, ctx.node_id)
 
-    input_overrides: dict[str, dict[str, Any]] = {}
+    handed_in: dict[tuple[str, str], list[Any]] = {}
     for port in input_ports:
         if not port["inner_node_id"] or not port["inner_slot"]:
             continue
@@ -283,7 +287,12 @@ async def execute_subgraph_node(
             value = inner_seed
         else:
             continue
-        input_overrides.setdefault(port["inner_node_id"], {})[port["inner_slot"]] = value
+        handed_in.setdefault((port["inner_node_id"], port["inner_slot"]), []).append(value)
+    inner_nodes = {str(item.get("id", "")): item for item in workflow_nodes(inner_workflow) if isinstance(item, dict)}
+    input_overrides: dict[str, dict[str, Any]] = {}
+    for (inner_id, slot), values in handed_in.items():
+        gathers = len(values) > 1 and slot in list_input_ports(executor.registry, inner_nodes.get(inner_id, {}))
+        input_overrides.setdefault(inner_id, {})[slot] = gathered(values) if gathers else values[-1]
 
     parent_path = str(ctx.run_metadata.get("subgraph_path", "") or "")
     child_path = f"{parent_path}.{ctx.node_id}" if parent_path else ctx.node_id

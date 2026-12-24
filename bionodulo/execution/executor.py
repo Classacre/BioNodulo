@@ -134,7 +134,8 @@ class WorkflowExecutor:
             cancel_event: Asyncio event for cancellation signaling.
             emit: Callback for WebSocket events.
             input_overrides: Per-node input values applied after edge
-                resolution (override wins); used to feed a subgraph's mapped
+                resolution (override wins, but an input that gathers keeps its
+                links' values behind it); used to feed a subgraph's mapped
                 parent inputs to its inner nodes.
             _run_dir: Internal — artifact root for this (possibly nested)
                 execution; defaults to ``workspace/runs/<run_id>``.
