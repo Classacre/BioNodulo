@@ -116,6 +116,8 @@ class CutadaptNode(CommandNode):
                         int(field)
             except ValueError:
                 return "minimum_length must use Cutadapt LEN[:LEN2] syntax."
+            if len(fields) == 2 and len(reads) != 2:
+                return "minimum_length takes two lengths only for paired reads; give one number for single reads."
 
         quality_cutoff = inputs.get("quality_cutoff")
         if quality_cutoff is not None:

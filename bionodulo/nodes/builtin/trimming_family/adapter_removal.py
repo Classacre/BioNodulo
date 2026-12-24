@@ -39,13 +39,21 @@ class AdapterRemovalNode(CommandNode):
     )
     CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["AdapterRemoval"]
-    DOCUMENTATION_URL = "https://adapterremoval.readthedocs.io/"
+    DOCUMENTATION_URL = "https://adapterremoval.readthedocs.io/en/2.3.x/"
     CITATION_DOIS = [ADAPTER_REMOVAL_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{ADAPTER_REMOVAL_CITATION_DOI}"]
     CITATION_TEXT = ADAPTER_REMOVAL_CITATION_TEXT
     VERSION = "2.3.4+galaxy0"
+    CACHE_VERSION = "2.3.4+galaxy0-merged-and-interleaved"
     SHELL = True
     RUN_IN_NODE_OUTPUT_DIR = True
+    # The output_select value, the option that names its file, and the output.
+    OPTIONAL_OUTPUTS = (
+        ("output_singleton", "--singleton", "output_singleton_truncated"),
+        ("output_collapsed", "--outputcollapsed", "output_collapsed"),
+        ("output_collapsed_truncated", "--outputcollapsedtruncated", "output_collapsed_truncated"),
+        ("output_discarded", "--discarded", "output_discarded"),
+    )
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any], name: str) -> str:
@@ -69,6 +77,25 @@ class AdapterRemovalNode(CommandNode):
         if isinstance(value, bool):
             return value
         return str(value) == "yes"
+
+    @classmethod
+    def _identifying(cls, inputs: dict[str, Any]) -> bool:
+        return bool(inputs.get("identify_adapters")) and cls._input_type(inputs) != "single"
+
+    @classmethod
+    def _collapsing(cls, inputs: dict[str, Any]) -> bool:
+        return any(inputs.get(name) for name in ("collapse", "collapse_deterministic", "collapse_conservatively"))
+
+    @classmethod
+    def _combined(cls, inputs: dict[str, Any]) -> bool:
+        # --combined-output is passed for paired reads only.
+        return bool(inputs.get("combined_output")) and cls._input_type(inputs) != "single"
+
+    @classmethod
+    def _own_adapters(cls, inputs: dict[str, Any]) -> list[str]:
+        """The adapter inputs that hold something else than their default."""
+        defaults = {"adapter1": ADAPTER_REMOVAL_ADAPTER1, "adapter2": ADAPTER_REMOVAL_ADAPTER2}
+        return [name for name, default in defaults.items() if str(inputs.get(name) or default) != default]
 
     @classmethod
     def _read_pair(cls, inputs: dict[str, Any]) -> tuple[str, str]:
@@ -127,15 +154,18 @@ class AdapterRemovalNode(CommandNode):
 
     @classmethod
     def _add_trimming_options(cls, parts: list[str], inputs: dict[str, Any]) -> None:
-        parts.extend(
-            [
-                "--adapter1",
-                str(inputs.get("adapter1") or ADAPTER_REMOVAL_ADAPTER1),
-                "--adapter2",
-                str(inputs.get("adapter2") or ADAPTER_REMOVAL_ADAPTER2),
-            ]
-        )
-        cls._append_flag_value(parts, "--adapter-list", inputs.get("adapter_list"))
+        # The tool takes the list or the two sequences, not both.
+        if inputs.get("adapter_list"):
+            cls._append_flag_value(parts, "--adapter-list", inputs.get("adapter_list"))
+        else:
+            parts.extend(
+                [
+                    "--adapter1",
+                    str(inputs.get("adapter1") or ADAPTER_REMOVAL_ADAPTER1),
+                    "--adapter2",
+                    str(inputs.get("adapter2") or ADAPTER_REMOVAL_ADAPTER2),
+                ]
+            )
         parts.extend(
             [
                 "--minadapteroverlap",
@@ -193,33 +223,32 @@ class AdapterRemovalNode(CommandNode):
 
     @classmethod
     def _primary_output_names(cls, inputs: dict[str, Any]) -> list[str]:
-        input_type = cls._input_type(inputs)
-        if input_type == "single":
+        if cls._identifying(inputs):
+            return ["output_settings"]
+        if cls._input_type(inputs) == "single":
             return ["output_settings", "output_truncated"]
-        if input_type in {"pair", "paired"}:
-            if cls._interleaved_output_enabled(inputs):
-                return ["output_settings", "output_interleaved_truncated"]
-            return ["output_settings", "output_forward_truncated", "output_reverse_truncated"]
-        if input_type == "interleaved" and cls._interleaved_output_enabled(inputs):
+        if cls._interleaved_output_enabled(inputs):
             return ["output_settings", "output_interleaved_truncated"]
-        return ["output_settings"]
+        return ["output_settings", "output_forward_truncated", "output_reverse_truncated"]
 
     @classmethod
     def _planned_output_names(cls, inputs: dict[str, Any]) -> list[str]:
         names = cls._primary_output_names(inputs)
-        selected = cls._output_select(inputs)
-        optional_map = {
-            "output_singleton": "output_singleton_truncated",
-            "output_collapsed": "output_collapsed",
-            "output_collapsed_truncated": "output_collapsed_truncated",
-            "output_discarded": "output_discarded",
-        }
-        names.extend(output for option, output in optional_map.items() if option in selected)
+        if cls._identifying(inputs):
+            return names
+        wanted = cls._output_select(inputs)
+        # Every collapsing run writes the merged reads, under a default name that no output returns.
+        if cls._collapsing(inputs) and not cls._combined(inputs):
+            wanted.add("output_collapsed")
+            if not inputs.get("preserve5p"):
+                wanted.add("output_collapsed_truncated")
+        names.extend(output for option, _flag, output in cls.OPTIONAL_OUTPUTS if option in wanted)
         return names
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         input_type = cls._input_type(inputs)
+        identifying = cls._identifying(inputs)
         read1, read2 = cls._read_pair(inputs)
         read1_identifier = cls._read_identifier(inputs, "read1", read1)
         read2_identifier = cls._read_identifier(inputs, "read2", read2)
@@ -228,31 +257,31 @@ class AdapterRemovalNode(CommandNode):
             setup.append(f"ln -sf {shlex.quote(read2)} {shlex.quote(read2_identifier)}")
 
         parts = ["AdapterRemoval", "--file1", read1_identifier]
-        if input_type == "interleaved":
-            parts.extend(["--interleaved", "--interleaved-input"])
-            if cls._interleaved_output_enabled(inputs):
-                parts.extend(["--interleaved-output", cls._output_path(inputs, "output_interleaved_truncated")])
-            if inputs.get("combined_output"):
-                parts.append("--combined-output")
-        elif input_type in {"pair", "paired"}:
+        if input_type in {"pair", "paired"}:
             parts.extend(["--file2", read2_identifier])
-            if inputs.get("identify_adapters"):
+        if input_type != "single":
+            # --interleaved would also switch the output to one interleaved file.
+            if input_type == "interleaved":
+                parts.append("--interleaved-input")
+            if identifying:
                 parts.append("--identify-adapters")
-            if cls._interleaved_output_enabled(inputs):
+            elif cls._interleaved_output_enabled(inputs):
                 parts.append("--interleaved-output")
-            if inputs.get("combined_output"):
+            if cls._combined(inputs):
                 parts.append("--combined-output")
 
         parts.extend(["--threads", "${GALAXY_SLOTS:-8}"])
         cls._add_fastq_options(parts, inputs)
         cls._add_trimming_options(parts, inputs)
         cls._add_merging_options(parts, inputs)
-        parts.extend(["--settings", cls._output_path(inputs, "output_settings")])
 
-        if input_type == "single":
-            parts.extend(["--output1", cls._output_path(inputs, "output_truncated")])
-        elif input_type in {"pair", "paired"}:
-            if cls._interleaved_output_enabled(inputs):
+        # Identifying adapters writes no file: the report is what the program prints.
+        if not identifying:
+            planned = cls._planned_output_names(inputs)
+            parts.extend(["--settings", cls._output_path(inputs, "output_settings")])
+            if input_type == "single":
+                parts.extend(["--output1", cls._output_path(inputs, "output_truncated")])
+            elif cls._interleaved_output_enabled(inputs):
                 parts.extend(["--output1", cls._output_path(inputs, "output_interleaved_truncated")])
             else:
                 parts.extend(
@@ -263,19 +292,13 @@ class AdapterRemovalNode(CommandNode):
                         cls._output_path(inputs, "output_reverse_truncated"),
                     ]
                 )
-
-        selected = cls._output_select(inputs)
-        optional_flags = [
-            ("output_singleton", "--singleton", "output_singleton_truncated"),
-            ("output_collapsed", "--outputcollapsed", "output_collapsed"),
-            ("output_collapsed_truncated", "--outputcollapsedtruncated", "output_collapsed_truncated"),
-            ("output_discarded", "--discarded", "output_discarded"),
-        ]
-        for option, flag, output_name in optional_flags:
-            if option in selected:
-                parts.extend([flag, cls._output_path(inputs, output_name)])
+            for _option, flag, output_name in cls.OPTIONAL_OUTPUTS:
+                if output_name in planned:
+                    parts.extend([flag, cls._output_path(inputs, output_name)])
 
         command = " && ".join(setup + [" ".join(shlex.quote(part) for part in parts)])
+        if identifying:
+            command = f"{command} > {shlex.quote(cls._output_path(inputs, 'output_settings'))}"
         return command.replace("'${GALAXY_SLOTS:-8}'", "${GALAXY_SLOTS:-8}")
 
     @classmethod
@@ -324,6 +347,28 @@ class AdapterRemovalNode(CommandNode):
         }
         if unsupported:
             return f"output_select contains unsupported values: {', '.join(sorted(unsupported))}"
+        if inputs.get("adapter_list") and cls._own_adapters(inputs):
+            return (
+                f"adapter_list cannot be used together with {' and '.join(cls._own_adapters(inputs))}; "
+                "clear one or the other"
+            )
+        if not cls._identifying(inputs):
+            selected = cls._output_select(inputs)
+            if selected and cls._combined(inputs):
+                return (
+                    "combined_output writes no file that output_select offers; "
+                    "set output_select to none or switch combined_output off"
+                )
+            if "output_singleton" in selected and input_type == "single":
+                return "output_singleton is written for paired reads only; take it out of output_select"
+            merged = sorted(selected & {"output_collapsed", "output_collapsed_truncated"})
+            if merged and not cls._collapsing(inputs):
+                return f"{merged[0]} needs merged reads; switch collapse on or take it out of output_select"
+            if "output_collapsed_truncated" in selected and inputs.get("preserve5p"):
+                return (
+                    "preserve5p writes no output_collapsed_truncated file; "
+                    "take it out of output_select or switch preserve5p off"
+                )
         for name, default, minimum, maximum in (
             ("qualitymax", 41, 0, 93),
             ("minadapteroverlap", 0, 0, None),
@@ -372,14 +417,23 @@ class AdapterRemovalNode(CommandNode):
                 "read1_ext": ("STRING", {"default": "", "description": "Galaxy datatype extension for read1 symlink naming", "advanced": True}),
                 "read2_ext": ("STRING", {"default": "", "description": "Galaxy datatype extension for read2 symlink naming", "advanced": True}),
                 "interleaved_output": ("STRING", {"default": "no", "options": ["no", "yes"], "description": "Write paired-end reads to one interleaved output"}),
-                "identify_adapters": ("BOOLEAN", {"default": False, "description": "Attempt consensus adapter identification from overlapping pairs"}),
+                "identify_adapters": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Only report the adapters found in overlapping read pairs, on output_settings; no reads "
+                            "are trimmed or written. Has no effect on single reads"
+                        ),
+                    },
+                ),
                 "combined_output": ("BOOLEAN", {"default": False, "description": "Replace discarded or merged reads with a single N in paired output"}),
                 "qualitymax": ("INT", {"default": 41, "min": 0, "max": 93, "description": "Maximum Phred score expected in input and output files"}),
                 "convert_uracils": ("BOOLEAN", {"default": False, "description": "Convert uracils to thymine"}),
                 "mask_degenerate_bases": ("BOOLEAN", {"default": False, "description": "Mask ambiguous IUPAC bases"}),
                 "adapter1": ("STRING", {"default": ADAPTER_REMOVAL_ADAPTER1, "description": "Adapter sequence expected in mate 1 reads"}),
                 "adapter2": ("STRING", {"default": ADAPTER_REMOVAL_ADAPTER2, "description": "Adapter sequence expected in mate 2 reads"}),
-                "adapter_list": ("TSV", {"default": "", "description": "Optional tabular adapter sequence list"}),
+                "adapter_list": ("TSV", {"default": "", "description": "Optional table of adapter sequences, used instead of adapter1 and adapter2"}),
                 "minadapteroverlap": ("INT", {"default": 0, "min": 0, "description": "Minimum adapter overlap for single-end trimming"}),
                 "mm": ("FLOAT", {"default": 3.0, "description": "Mismatch fraction or reciprocal mismatch rate"}),
                 "shift": ("INT", {"default": 2, "min": 0, "max": 93, "description": "Allow alignment slip at the 5' end"}),
@@ -398,7 +452,16 @@ class AdapterRemovalNode(CommandNode):
                 "preserve5p": ("BOOLEAN", {"default": False, "description": "Preserve 5' bases during quality trimming"}),
                 "minlength": ("INT", {"default": 15, "min": 0, "description": "Discard reads shorter than this"}),
                 "maxlength": ("INT", {"default": 4294967295, "min": 0, "description": "Discard reads longer than this"}),
-                "collapse": ("BOOLEAN", {"default": False, "description": "Merge overlapping reads into consensus sequences"}),
+                "collapse": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "description": (
+                            "Merge overlapping reads into consensus sequences, returned on output_collapsed and "
+                            "output_collapsed_truncated"
+                        ),
+                    },
+                ),
                 "minalignmentlength": ("INT", {"default": 11, "min": 0, "description": "Minimum mate overlap for collapsing"}),
                 "collapse_deterministic": ("BOOLEAN", {"default": False, "description": "Use deterministic consensus bases when collapsing"}),
                 "collapse_conservatively": ("BOOLEAN", {"default": False, "description": "Use conservative FASTQ-join inspired collapsing"}),
@@ -414,7 +477,7 @@ class AdapterRemovalNode(CommandNode):
                             "output_collapsed_truncated",
                             "output_discarded",
                         ],
-                        "description": "Optional Galaxy outputs to request",
+                        "description": "Optional outputs to request; merged reads are returned without asking",
                     },
                 ),
             },

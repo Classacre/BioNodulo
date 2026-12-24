@@ -35,6 +35,8 @@ def test_adapter_removal_exposes_galaxy_aligned_outputs() -> None:
         info["citation_text"]
         == "AdapterRemoval v2: rapid adapter trimming, identification, and read merging."
     )
+    # The manual of the pinned 2.3 series; the plain address opens that of 3.0.
+    assert info["documentation_url"] == "https://adapterremoval.readthedocs.io/en/2.3.x/"
 
 
 def test_adapter_removal_renders_single_read_defaults_and_outputs(tmp_path: Path) -> None:
@@ -72,8 +74,6 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
             "read1": "sample R1.fq.gz",
             "read2": "sample R2.fq.gz",
             "interleaved_output": "yes",
-            "identify_adapters": True,
-            "combined_output": True,
             "convert_uracils": True,
             "mask_degenerate_bases": True,
             "adapter_list": "adapters.tsv",
@@ -87,7 +87,6 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
             "trimqualities": True,
             "sliding_window": True,
             "window_size": 8,
-            "preserve5p": True,
             "collapse": True,
             "collapse_deterministic": True,
             "collapse_conservatively": True,
@@ -98,14 +97,12 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
         "ln -sf 'sample R1.fq.gz' read1fastqsanger.gz && "
         "ln -sf 'sample R2.fq.gz' read2fastqsanger.gz && "
         "AdapterRemoval --file1 read1fastqsanger.gz --file2 read2fastqsanger.gz "
-        "--identify-adapters --interleaved-output --combined-output "
+        "--interleaved-output "
         "--threads ${GALAXY_SLOTS:-8} --qualitybase 33 --qualitybase-output 33 --qualitymax 41 "
         "--convert-uracils --mask-degenerate-bases "
-        "--adapter1 AGATCGGAAGAGCACACGTCTGAACTCCAGTCACNNNNNNATCTCGTATGCCGTCTTCTGCTTG "
-        "--adapter2 AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGTAGATCTCGGTGGTCGCCGTATCATT "
         "--adapter-list adapters.tsv --minadapteroverlap 0 --mm 3.0 --shift 2 "
         "--trim5p 2 3 --trim3p 4 5 --trimns --maxns 1000 --trimqualities "
-        "--trimwindows 8 --minquality 2 --preserve5p --minlength 15 --maxlength 4294967295 "
+        "--trimwindows 8 --minquality 2 --minlength 15 --maxlength 4294967295 "
         "--collapse --minalignmentlength 11 --collapse-deterministic --collapse-conservatively "
         "--settings /work/adapter_removal/output_settings.txt "
         "--output1 /work/adapter_removal/output_interleaved_truncated.fastq "
@@ -136,6 +133,43 @@ def test_adapter_removal_renders_paired_interleaved_command_and_optional_outputs
     ]
 
 
+def test_adapter_removal_passes_the_paired_output_switches() -> None:
+    command = _node_class("adapter_removal").render_command(
+        {
+            "input_type": "pair",
+            "read1": "r1.fq",
+            "read2": "r2.fq",
+            "combined_output": True,
+            "preserve5p": True,
+            "output": "/work/adapter_removal",
+        }
+    )
+
+    assert "--file2 read2fastqsanger --combined-output --threads" in command
+    assert " --preserve5p " in command
+
+
+def test_adapter_removal_identifies_adapters_in_a_run_of_its_own(tmp_path: Path) -> None:
+    node_class = _node_class("adapter_removal")
+    inputs = {
+        "input_type": "interleaved",
+        "read1": "pairs.fq",
+        "identify_adapters": True,
+        "output_select": "output_discarded",
+        "output": "/work/adapter_removal",
+    }
+
+    assert node_class.VALIDATE_INPUTS(inputs) is True
+    command = node_class.render_command(inputs)
+    assert "--file1 read1fastqsanger --interleaved-input --identify-adapters --threads" in command
+    assert command.endswith(" > /work/adapter_removal/output_settings.txt")
+    assert "--settings" not in command and "--output1" not in command and "--discarded" not in command
+    assert node_class.PLAN_OUTPUTS(inputs, tmp_path) == [tmp_path / "adapter_removal" / "output_settings.txt"]
+    # With single reads the switch does nothing, as before.
+    single = {"input_type": "single", "read1": "reads.fq", "identify_adapters": True, "output": "/work/adapter_removal"}
+    assert "--identify-adapters" not in node_class.render_command(single)
+
+
 def test_trimn_exposes_galaxy_metadata_and_citations() -> None:
     node_info = shared_builtin_registry().object_info()["trimn"]
 
@@ -150,7 +184,7 @@ def test_trimn_exposes_galaxy_metadata_and_citations() -> None:
         "clip_regions_DNAnexus.py",
     ]
     assert node_info["required_conda_packages"] == ["trimns_vgp"]
-    assert node_info["documentation_url"] == "https://github.com/VGP/vgp-assembly/tree/master/pipeline/trim"
+    assert node_info["documentation_url"] == "https://github.com/VGP/vgp-assembly/tree/master/pipeline/bionano/trimNs"
     assert node_info["citation_dois"] == ["10.1101/2020.05.22.110833", "10.1101/2020.06.30.177956"]
     assert "https://doi.org/10.1101/2020.05.22.110833" in node_info["citation_urls"]
     assert "Vertebrate Genomes Project" in node_info["citation_text"]
@@ -244,7 +278,7 @@ def test_chopper_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     assert "NanoFilt" in node_info["search_aliases"]
     assert node_info["input"]["required"]["input"][0] == "FASTQ"
     assert node_info["input"]["optional"]["quality"][1]["default"] == 0
-    assert node_info["input"]["optional"]["maxqual"][1]["max"] == 60
+    assert node_info["input"]["optional"]["maxqual"][1]["max"] == 93
     assert node_info["input"]["optional"]["trim_approach"][1]["options"] == [
         "",
         "fixed-crop",
@@ -265,7 +299,7 @@ def test_chopper_renders_default_filtering_command_and_output(tmp_path: Path) ->
         }
     ) == (
         "chopper --input reads.fastq --threads ${GALAXY_SLOTS:-1} "
-        "--quality 0 --maxqual 60 --minlength 1 --mingc 0.0 --maxgc 1.0 "
+        "--quality 0 --minlength 1 --mingc 0.0 --maxgc 1.0 "
         "> /work/chopper/fq_filt.fastq"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "chopper" / "fq_filt.fastq"]
@@ -394,20 +428,25 @@ def test_filtlong_validates_thresholds_weights_and_unit_suffixes() -> None:
 
     assert node_class.VALIDATE_INPUTS({}) == "input_file is required"
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "keep_percent": 101}) == (
-        "keep_percent must be between 0 and 100"
+        "keep_percent must be above 0 and below 100"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "min_mean_q": -1}) == (
-        "min_mean_q must be greater than or equal to 0"
+        "min_mean_q must be above 0 and at most 100 (a percent identity, not a Phred score)"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "length_weight": -0.1}) == (
         "length_weight must be greater than or equal to 0"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "target_bases": "5xb"}) == (
-        "target_bases must be a positive integer with optional k/kb/m/mb/g/gb suffix"
+        "target_bases must be a positive number with optional k/kb/m/mb/g/gb suffix"
     )
-    assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "split": "0.5k"}) == (
-        "split must be a positive integer with optional k/kb/m/mb/g/gb suffix"
-    )
+    # Filtlong reads a decimal before the unit: 0.5k is 500.
+    assert node_class.VALIDATE_INPUTS(
+        {"input_file": "reads.fastq", "split": "0.5k", "assembly": "assembly.fa"}
+    ) is True
+    for wrong in ("0.0001k", "5b"):
+        assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "min_length": wrong}) == (
+            "min_length must be a positive number with optional k/kb/m/mb/g/gb suffix"
+        )
     assert node_class.VALIDATE_INPUTS({"input_file": "reads.fastq", "min_length": "1000"}) is True
 
 
@@ -485,9 +524,10 @@ def test_flash_renders_individual_reads_command_and_outputs(tmp_path: Path) -> N
         "-p",
         "33",
         "-z",
-        "--output-prefix",
-        "/work/flash/out",
-        "--output-suffix=",
+        "-d",
+        "/work/flash",
+        "-o",
+        "out",
         ">",
         "/work/flash/flash.log",
     ]
@@ -539,9 +579,10 @@ def test_flash_renders_collection_reads_command_and_validates_inputs(tmp_path: P
         "collection_R2.fastq",
         "-p",
         "64",
-        "--output-prefix",
-        "/work/flash/out",
-        "--output-suffix=",
+        "-d",
+        "/work/flash",
+        "-o",
+        "out",
     ]
     assert node_class.PLAN_OUTPUTS({"allow_outies": False, "generate_histogram": False, "save_log": False}, tmp_path) == [
         tmp_path / "flash" / "out.extendedFrags.fastq",

@@ -26,4 +26,4 @@ class BBToolsBBDukNode(_NodeContract):
         "entropy_histogram.tsv": "entropy_histogram",
         "bbduk.log": "log",
     }
-    CACHE_VERSION = "outputs-by-name"
+    CACHE_VERSION = "39.08+galaxy4-outputs-by-name-reference-refused"

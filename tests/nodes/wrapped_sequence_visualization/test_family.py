@@ -171,7 +171,7 @@ CASES: dict[str, tuple[type[BaseNode], dict[str, Any], str, tuple[str, ...], tup
     ),
     "filtlong": (
         family.FiltlongNode,
-        {"input_file": "reads.fastq"},
+        {"input_file": "reads.fastq", "min_length": "1000"},
         "filtlong",
         ("output.fastq",),
         ("outfile",),
