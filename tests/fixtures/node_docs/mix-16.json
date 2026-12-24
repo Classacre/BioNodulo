@@ -621,6 +621,26 @@
     ]
   },
   {
+    "finding": "N1391",
+    "node": "celltypist",
+    "why": "With batch_number 0 the mini-batch training makes no batch, so the model is never fitted and the run stops.",
+    "source": "https://raw.githubusercontent.com/Teichlab/celltypist/1.7.1/celltypist/train.py",
+    "inputs": {
+      "adata": "{tmp}/a.h5ad",
+      "model_source": "history",
+      "history_model_select": "train_model",
+      "train_anndata": "{tmp}/t.h5ad",
+      "labels": "cell_type",
+      "mini_batch": true,
+      "batch_number": 0
+    },
+    "make": {
+      "a.h5ad": "x",
+      "t.h5ad": "x"
+    },
+    "refuses": "batch_number is 0"
+  },
+  {
     "finding": "N1392",
     "node": "celltypist",
     "why": "transpose_input is ignored for data already in memory, which is what the node passes.",

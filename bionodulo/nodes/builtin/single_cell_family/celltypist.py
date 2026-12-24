@@ -232,6 +232,13 @@ class CellTypistNode(CommandNode):
                 return f"{name} must be numeric"
             if value < minimum:
                 return f"{name} must be greater than or equal to {minimum}"
+        if (
+            model_source == "history"
+            and cls._history_model_select(inputs) == "train_model"
+            and cls._bool_value(inputs.get("mini_batch"), False)
+            and int(inputs.get("batch_number", 100)) == 0
+        ):
+            return "batch_number is 0, but training with mini_batch needs at least one batch: use 1 or more"
         return True
 
     @classmethod
@@ -259,7 +266,11 @@ class CellTypistNode(CommandNode):
                 "labels": ("STRING", {"default": ""}),
                 "batch_number": (
                     "INT",
-                    {"default": 100, "min": 0, "description": "Batches in each epoch; used only with mini_batch"},
+                    {
+                        "default": 100,
+                        "min": 0,
+                        "description": "Batches in each epoch, 1 or more; used only with mini_batch",
+                    },
                 ),
                 "batch_size": (
                     "INT",

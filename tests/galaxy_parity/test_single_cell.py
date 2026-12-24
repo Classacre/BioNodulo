@@ -244,6 +244,23 @@ def test_celltypist_renders_training_model_pdf_dotplot_command_and_validates(tmp
     assert node_class.VALIDATE_INPUTS({"adata": "query.h5ad"}) is True
 
 
+def test_celltypist_accepts_batch_number_0_where_no_batches_are_used() -> None:
+    node_class = _node_class("celltypist")
+    training = {
+        "adata": "query.h5ad",
+        "model_source": "history",
+        "history_model_select": "train_model",
+        "train_anndata": "training.h5ad",
+        "labels": "cell_type",
+        "batch_number": 0,
+    }
+
+    assert node_class.VALIDATE_INPUTS(training) is True
+    assert node_class.VALIDATE_INPUTS({**training, "mini_batch": False}) is True
+    assert node_class.VALIDATE_INPUTS({**training, "model_source": "cached", "mini_batch": True}) is True
+    assert node_class.VALIDATE_INPUTS({**training, "mini_batch": True, "batch_number": 1}) is True
+
+
 def test_modify_loom_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     assert file_extension_for("LOOM") == ".loom"
 
