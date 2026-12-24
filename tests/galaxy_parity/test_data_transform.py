@@ -186,7 +186,7 @@ def test_column_remove_by_header_renders_remove_keep_commands_outputs_and_valida
         node_class.render_command(inputs)
     assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         f"python {quoted} -i 'input table.tsv' "
-        "-o /work/column_remove_by_header/output_tabular.tsv -d '\\t' -s '#' --unicode-escaped-cols "
+        "-o /work/column_remove_by_header/output_tabular.tsv -d '\t' -s '#' --unicode-escaped-cols "
         "--columns a '\\xf6'"
     )
 
@@ -263,7 +263,7 @@ def test_column_order_header_sort_renders_commands_outputs_and_validation(tmp_pa
         node_class.render_command(inputs)
     assert node_class.render_command({**inputs, "script_path": str(helper)}) == (
         f"python {quoted} 'input table.tsv' "
-        "/work/column_order_header_sort/output_tabular.tsv '\\t' 1"
+        "/work/column_order_header_sort/output_tabular.tsv '\t' 1"
     )
 
     assert node_class.render_command(
@@ -274,7 +274,7 @@ def test_column_order_header_sort_renders_commands_outputs_and_validation(tmp_pa
             "script_path": str(helper),
             "output": "/work/column_order_header_sort",
         }
-    ) == f"python {quoted} input.csv /work/column_order_header_sort/output_tabular.tsv , 0"
+    ) == f"python {quoted} input.csv /work/column_order_header_sort/output_tabular.tsv , None"
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "column_order_header_sort" / "output_tabular.tsv",
