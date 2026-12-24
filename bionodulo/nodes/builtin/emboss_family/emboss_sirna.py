@@ -43,7 +43,7 @@ class EmbossSirnaNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'sequence': ((("FASTA", "FILE")), {"description": 'mRNA sequence to scan, one record per file: with more than one the program stops after the first'}),
             },
             "optional": {
                 "poliii": ('BOOLEAN', {'default': False, 'description': 'Select probes for Pol III expression vectors'}),

@@ -43,13 +43,21 @@ class EmbossSplitsourceNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'sequence': ((("FASTA", "FILE")), {"description": 'Annotated entry with source features, GenBank or EMBL; a plain FASTA has no feature table and the program stops'}),
             },
             "optional": {
                 "feature": ('BOOLEAN', {'default': False, 'description': 'Retain feature information'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        sequence = str(inputs.get("sequence") or "")
+        if sequence.lower().rsplit(".", 1)[-1] in ("fa", "fasta", "fna", "fas", "faa", "fsa", "ffn"):
+            return (f"{sequence} looks like a plain FASTA file and has no source features; "
+                    "splitsource needs an annotated entry, GenBank or EMBL.")
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

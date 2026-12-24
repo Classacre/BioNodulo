@@ -45,7 +45,7 @@ class EmbossTaxgetrankNode(EmbossBase):
         return {
             "required": {
                 "rank": ('STRING', {'default': 'kingdom,phylum,class,order,family,genus,species', 'description': 'Find taxons at rank. Values: kingdom = Kingdom, phylum = Phylum, class = Class, order = Order, family = Family, genus = Genus, species = Species, tribe = Tribe, varietas, species group = Species group, species subgroup = Species subgroup, no rank = None, superkingdom = Superkingdom, ...; up to 28, c'}),
-                'taxons': ("FILE", {"description": 'Primary input file'}),
+                'taxons': ("FILE", {"description": 'Taxon to read: a query on the taxon database that comes with EMBOSS, such as taxon:9606, or a file of taxon records in NCBI format. A list of queries needs an @ in front of the file name. A record read from a plain file carries no database name, so the taxons around it cannot be looked up.'}),
             },
             "optional": {
                 "hidden": ('BOOLEAN', {'default': False, 'description': 'Show taxons hidden in GenBank'}),

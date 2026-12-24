@@ -50,7 +50,7 @@ class EmbossTcodeNode(EmbossBase):
             "optional": {
                 "window": ('INT', {'min': 200, 'default': 200, 'description': 'Length of sliding window'}),
                 "step": ('INT', {'min': 1, 'default': 3, 'description': 'Stepping increment for the window'}),
-                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Graphical display'}),
+                "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Graphical display. One page is drawn per sequence and the port returns the first'}),
                 'datafile': ("FILE", {"description": 'Testcode data file'}),
             },
             "hidden": {"output": ("STRING", {})},

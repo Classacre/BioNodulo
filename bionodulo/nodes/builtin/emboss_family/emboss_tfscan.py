@@ -46,13 +46,19 @@ class EmbossTfscanNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['F', 'I', 'P', 'V', 'O', 'C'], 'default': 'V', 'description': 'Select class. Values: F = fungi, I = insect, P = plant, V = vertebrate, O = other, C = Custom'}),
+                "menu": ('STRING', {'options': ['F', 'I', 'P', 'V', 'O', 'C'], 'default': 'V', 'description': 'Select class. Values: F = fungi, I = insect, P = plant, V = vertebrate, O = other, C = Custom. Classes F, I, P, V and O read a table that EMBOSS tfextract must have written into the environment; C reads the file below'}),
                 "mismatch": ('INT', {'min': 0, 'default': 0, 'description': 'Number of mismatches'}),
                 "minlength": ('INT', {'min': 1, 'default': 1, 'description': 'Display matches equal to or above this length'}),
-                'custom': ("FILE", {"description": 'Transfac database data file (optional)'}),
+                'custom': ("FILE", {"description": 'Transfac database data file (optional). Read only when the class is C'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        if str(inputs.get("menu") or "").strip().upper() == "C" and not inputs.get("custom"):
+            return "Class C (Custom) needs a Transfac database data file; give one or choose another class."
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
