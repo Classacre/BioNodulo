@@ -29,6 +29,7 @@ class VSearchChimeraDetectionNode(VSearchNodeBase):
     ]
     RETURN_TYPES = ("FASTA", "FASTA", "STATS_FILE", "TSV")
     RETURN_NAMES = ("chimeras", "nonchimeras", "uchime_alignments", "uchimeout")
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["vsearch"]
     DOCUMENTATION_URL = "https://github.com/torognes/vsearch"
     CITATION_DOIS = ["10.7717/peerj.2584"]

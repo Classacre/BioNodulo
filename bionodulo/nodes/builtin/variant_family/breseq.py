@@ -26,6 +26,18 @@ class BreseqNode(CommandNode):
     ]
     RETURN_TYPES = ("HTML_REPORT", "HTML_REPORT", "TSV", "TSV", "ZIP", "TXT", "TSV", "PHYLIP", "JSON")
     RETURN_NAMES = ("report", "annreport", "output", "genomediff", "zip_output", "log", "tabdelim", "phylipout", "jsonout")
+    OUTPUT_NAME_BY_BASENAME = {
+        "report.html": "report",
+        "annotated_report.html": "annreport",
+        "output.gd": "output",
+        "annotated.gd": "genomediff",
+        "results.tar.gz": "zip_output",
+        "log.txt": "log",
+        "annotated.tsv": "tabdelim",
+        "comparison.phy": "phylipout",
+        "annotated.json": "jsonout",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["breseq", "gdtools", "tar"]
     DOCUMENTATION_URL = "https://barricklab.org/twiki/bin/view/Lab/ToolsBacterialGenomeResequencing"
     CITATION_DOIS = ["10.1007/978-1-4939-0554-6_12"]
@@ -71,7 +83,7 @@ class BreseqNode(CommandNode):
     @classmethod
     def _detect_command(cls, inputs: dict[str, Any], out: str) -> list[str]:
         results_dir = f"{out}/results"
-        cmd = ["breseq", "--num-processors", f"${{GALAXY_SLOTS:-{inputs.get('threads', 4)}}}", "-o", results_dir]
+        cmd = ["breseq", "--num-processors", str(inputs.get("threads", 4)), "-o", results_dir]
         cls._add_references(cmd, inputs)
         cmd.extend(_as_list(inputs.get("fastqs", inputs.get("reads"))))
         if inputs.get("name"):

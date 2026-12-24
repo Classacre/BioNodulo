@@ -23,6 +23,15 @@ class CraminoNode(CraminoCommandNode):
     SEARCH_ALIASES = [GALAXY_ALIAS, "cramino", "BAM CRAM QC", "long read QC", "NanoPack2"]
     RETURN_TYPES = ("STATS_FILE", "FILE", "TSV")
     RETURN_NAMES = ("metrics", "arrow_output", "histogram")
+    OUTPUT_NAME_BY_BASENAME = {
+        "metrics.txt": "metrics",
+        "metrics.json": "metrics",
+        "metrics.tsv": "metrics",
+        "reads.arrow": "arrow_output",
+        "histogram.txt": "histogram",
+        "histogram_counts.tsv": "histogram",
+    }
+    CACHE_VERSION = "outputs-by-name"
     STDOUT_OUTPUT_INDEX = 0
 
     @classmethod

@@ -615,6 +615,16 @@ class CommandNode(BaseNode):
     STDERR_OUTPUT_INDEX: ClassVar[int | None] = None
     """Optional planned-output index that receives the command's stderr."""
 
+    # Without ClassVar, as the contracts that had such a table first declare it: a type checker takes no mix.
+    OUTPUT_NAME_BY_BASENAME: dict[str, str] = {}
+    """The last part of each path PLAN_OUTPUTS can plan, and the output that file belongs to.
+
+    Declare it when the settings decide which files are written: without it a file belongs to the output at its
+    position, and that is another output as soon as one before it is left out. Two files of one output reach it as a
+    list. A node whose file names vary with its inputs declares a class method ``MAP_PLANNED_OUTPUTS(planned_paths)``
+    instead, which returns the paths by output name.
+    """
+
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str | list[str]:
         """Render the COMMAND template with actual input values.

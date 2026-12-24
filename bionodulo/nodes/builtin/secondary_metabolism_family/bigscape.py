@@ -26,6 +26,15 @@ class BiGSCAPENode(CommandNode):
     ]
     RETURN_TYPES = ("HTML_REPORT", "DIRECTORY", "DIRECTORY", "DIRECTORY", "DIRECTORY", "TXT")
     RETURN_NAMES = ("html", "network_annotations", "clan_tables", "clustering_tables", "network_files", "logfile")
+    OUTPUT_NAME_BY_BASENAME = {
+        "index.html": "html",
+        "network_annotations": "network_annotations",
+        "clan_tables": "clan_tables",
+        "clustering_tables": "clustering_tables",
+        "network_files": "network_files",
+        "bigscape.log": "logfile",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["bigscape", "hmmpress"]
     DOCUMENTATION_URL = "https://github.com/medema-group/BiG-SCAPE"
     CITATION_DOIS = ["10.1038/s41589-019-0400-9"]
@@ -91,7 +100,7 @@ class BiGSCAPENode(CommandNode):
         cmd.extend(["--outputdir", result_dir])
         if inputs.get("label"):
             cmd.extend(["--label", str(inputs.get("label"))])
-        cmd.extend(["--pfam_dir", pfam_dir, "--cores", f"${{GALAXY_SLOTS:-{inputs.get('threads', 8)}}}"])
+        cmd.extend(["--pfam_dir", pfam_dir, "--cores", str(inputs.get("threads", 8))])
         if inputs.get("verbose"):
             cmd.append("--verbose")
         if inputs.get("include_singletons"):

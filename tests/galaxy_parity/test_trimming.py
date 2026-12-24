@@ -472,7 +472,7 @@ def test_flash_renders_individual_reads_command_and_outputs(tmp_path: Path) -> N
         }
     ) == [
         "flash",
-        "--threads=${GALAXY_SLOTS:-8}",
+        "--threads=8",
         "-m",
         "12",
         "-M",
@@ -528,7 +528,7 @@ def test_flash_renders_collection_reads_command_and_validates_inputs(tmp_path: P
         }
     ) == [
         "flash",
-        "--threads=${GALAXY_SLOTS:-4}",
+        "--threads=4",
         "-m",
         "10",
         "-M",

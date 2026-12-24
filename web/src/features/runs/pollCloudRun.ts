@@ -26,12 +26,15 @@ import '../../i18n/locales/en-surfaces/console';
 
 export type CloudRunPollContext = Partial<Pick<RunRecord, 'workflow_id' | 'workflow_name' | 'execution_plan' | 'start_time'>>;
 
+/** How often in a row a 503 that names a wait is waited out before it counts as a failed check. */
+export const UNAVAILABLE_WAITS = 3;
 /** How long a 429 without a usable Retry-After pauses the polling of a run: the website counts requests per minute. */
 export const RATE_LIMITED_WAIT_MS = 60_000;
 /**
- * How many runs are followed at the full pace at once. A poll asks the website
- * twice, and the 100 requests a minute it allows an address also cover the
- * editor's saves; with more runs each is polled less often.
+ * How many runs are followed at the full pace at once; with more runs each is
+ * polled less often. A poll asks the website twice, and all windows behind one
+ * address share the 300 reads of runs and their events it allows a minute,
+ * which are counted apart from the editor's saves.
  */
 export const RUNS_AT_FULL_PACE = 5;
 
@@ -193,8 +196,9 @@ export function createCloudRunPoller({
     let unavailableAnnounced = false;
     let startupDelayAnnounced = false;
     let lastSuccessfulCheckAt: string | undefined;
-    // While the website's rate limit asks to wait, ticks ask nothing.
-    let rateLimitedUntil = 0;
+    // While the website asks to wait, ticks ask nothing.
+    let askNothingUntil = 0;
+    let unavailableWaits = 0;
     let lastPolledAt = 0;
     // The run was seen queued or running, so its end happens while the editor watches.
     let sawActive = false;
@@ -212,10 +216,20 @@ export function createCloudRunPoller({
         timestamp: new Date().toISOString(),
       });
     };
-    /** Too many requests from this address say nothing about the run: ask again when the website allows it. */
-    const waitsOutRateLimit = (error: unknown): boolean => {
-      if (!(error instanceof CloudRunPollingError) || error.status !== 429) return false;
-      rateLimitedUntil = Date.now() + (error.retryAfterMs ?? RATE_LIMITED_WAIT_MS);
+    /**
+     * Too many requests from this address say nothing about the run: ask again
+     * when the website allows it. Nor does a 503 that names a wait, as when a
+     * sign-in could not be checked in time; one that goes on is a failed check.
+     */
+    const waitsOut = (error: unknown): boolean => {
+      if (!(error instanceof CloudRunPollingError)) return false;
+      if (error.status === 503 && error.retryAfterMs !== undefined) {
+        askNothingUntil = Date.now() + Math.min(error.retryAfterMs, RATE_LIMITED_WAIT_MS);
+        unavailableWaits += 1;
+        return unavailableWaits <= UNAVAILABLE_WAITS;
+      }
+      if (error.status !== 429) return false;
+      askNothingUntil = Date.now() + (error.retryAfterMs ?? RATE_LIMITED_WAIT_MS);
       return true;
     };
     const recordFailedCheck = () => {
@@ -271,7 +285,7 @@ export function createCloudRunPoller({
       { t, quiet });
     };
     const tick = async () => {
-      if (stopped || Date.now() < rateLimitedUntil) return;
+      if (stopped || Date.now() < askNothingUntil) return;
       const pace = cloudRunPollers.current.size / RUNS_AT_FULL_PACE;
       if (pace > 1 && Date.now() - lastPolledAt < CLOUD_RUN_POLL_VISIBLE_MS * pace) return;
       lastPolledAt = Date.now();
@@ -284,7 +298,7 @@ export function createCloudRunPoller({
             await ledger.read(pollingController.signal);
           } catch (error) {
             // Without its events the run is followed by its log text.
-            if (retired() || waitsOutRateLimit(error)) return;
+            if (retired() || waitsOut(error)) return;
           }
           if (retired()) return;
           if (ledger.followsSteps) followEvents();
@@ -298,7 +312,7 @@ export function createCloudRunPoller({
         if (source === 'events' && (stepsBegun || !logRead)) logs = 'none';
         snap = await getCloudRunForPolling(runId, pollingController.signal, logs);
       } catch (error) {
-        if (retired() || waitsOutRateLimit(error)) return;
+        if (retired() || waitsOut(error)) return;
         recordFailedCheck();
         return;
       }
@@ -312,7 +326,7 @@ export function createCloudRunPoller({
           lastEventsFailures = 0;
         } catch (error) {
           if (retired()) return;
-          waitsOutRateLimit(error);
+          waitsOut(error);
           lastEventsFailures += 1;
           // A run followed by its log text needs none of them.
           eventsRead = !ledger.followsSteps || lastEventsFailures >= LAST_EVENTS_ATTEMPTS;
@@ -322,6 +336,7 @@ export function createCloudRunPoller({
       }
       const recovered = unavailableAnnounced;
       consecutiveFailures = 0;
+      unavailableWaits = 0;
       unavailableAnnounced = false;
       lastSuccessfulCheckAt = new Date().toISOString();
       const serverCreatedAt = snap.createdAt ? Date.parse(snap.createdAt) : NaN;

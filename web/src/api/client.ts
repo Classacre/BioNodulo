@@ -14,6 +14,7 @@
 import { accountToken, getToken, refreshToken } from '../auth/authStorage';
 import { appPath } from '../utils/appBase';
 import { collabToken, getCollabHost, type CollabHost } from '../api/remoteBase';
+import { hostedEditorApiBase } from '../hostedBuild';
 import { getMcpRuntime } from '../mcp/runtime';
 
 export interface ApiRequestInit extends Omit<RequestInit, 'body' | 'headers'> {
@@ -62,7 +63,7 @@ const DEFAULT_BASE = 'api';
 // container) => empty => calls stay relative to the app's own origin (current
 // behaviour). Persistence/runs use the website root API directly (see
 // api/website.ts), not this client.
-const EDITOR_API_BASE = (import.meta.env.VITE_EDITOR_API_BASE || '').replace(/\/+$/, '');
+const EDITOR_API_BASE = hostedEditorApiBase();
 
 async function readErrorBody(response: Response): Promise<unknown> {
   const contentType = response.headers.get('Content-Type') || '';

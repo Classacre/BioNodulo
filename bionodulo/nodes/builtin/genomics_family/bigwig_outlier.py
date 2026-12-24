@@ -28,6 +28,14 @@ class BigWigOutlierBedNode(CommandNode):
     ]
     RETURN_TYPES = ("BED", "BED", "BED", "BED", "TXT")
     RETURN_NAMES = ("high_low_bed", "high_bed", "low_bed", "zero_bed", "contig_statistics")
+    OUTPUT_NAME_BY_BASENAME = {
+        "high_low_regions.bed": "high_low_bed",
+        "high_regions.bed": "high_bed",
+        "low_regions.bed": "low_bed",
+        "zero_regions.bed": "zero_bed",
+        "contig_statistics.txt": "contig_statistics",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["python"]
     DOCUMENTATION_URL = "https://github.com/jackh726/bigtools"
     CITATION_DOIS = ["10.1093/bioinformatics/btae350"]

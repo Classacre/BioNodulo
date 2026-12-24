@@ -244,15 +244,15 @@ def test_eukrep_renders_fasta_and_names_commands_and_outputs(tmp_path: Path) -> 
         }
     ) == (
         "ln -s contigs.fasta input.fasta && "
-        "EukRep -i input.fasta -o /work/eukrep/output.fa --min 3000 --kmer_len 5 "
-        "--prokarya /work/eukrep/output_prokarya.fa --seq_names -m balanced --tie euk"
+        "EukRep -i input.fasta -o /work/eukrep/eukaryote_names.txt --min 3000 --kmer_len 5 "
+        "--prokarya /work/eukrep/prokaryote_names.txt --seq_names -m balanced --tie euk"
     )
     assert node_class.PLAN_OUTPUTS({"prokarya": True, "seq_names": True}, tmp_path) == [
-        tmp_path / "eukrep" / "output.fa",
-        tmp_path / "eukrep" / "output_prokarya.fa",
+        tmp_path / "eukrep" / "eukaryote_names.txt",
+        tmp_path / "eukrep" / "prokaryote_names.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"prokarya": False, "seq_names": True}, tmp_path) == [
-        tmp_path / "eukrep" / "output.fa",
+        tmp_path / "eukrep" / "eukaryote_names.txt",
     ]
     assert node_class.VALIDATE_INPUTS({"input": ""}) == "input FASTA is required"
     assert node_class.VALIDATE_INPUTS({"input": "contigs.fa", "kmer_len": 2}) == "kmer_len must be between 3 and 6"
@@ -399,14 +399,14 @@ def test_plasclass_renders_classification_command_and_output(tmp_path: Path) -> 
         "--outfile",
         "/work/plasclass/classification_scores.tsv",
         "--num_processes",
-        "${GALAXY_SLOTS:-8}",
+        "8",
     ]
     assert node_class.render_command(
         {
             "fasta": "contigs.fa",
             "output": "/work/plasclass",
         }
-    )[-2:] == ["--num_processes", "${GALAXY_SLOTS:-1}"]
+    )[-2:] == ["--num_processes", "1"]
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "plasclass" / "classification_scores.tsv",
     ]
@@ -1032,7 +1032,9 @@ def test_binette_renders_binning_refinement_command_outputs_and_validation(tmp_p
         "&&",
         "binette",
         "-b",
-        "/work/binette/input/*.tsv",
+        "/work/binette/input/bin_table_0.tsv",
+        "/work/binette/input/bin_table_1.tsv",
+        "/work/binette/input/bin_table_2.tsv",
         "-c",
         "/work/binette/input_contigs.fasta",
         "-p",
@@ -1040,7 +1042,7 @@ def test_binette_renders_binning_refinement_command_outputs_and_validation(tmp_p
         "--min_completeness",
         "5",
         "-t",
-        "${GALAXY_SLOTS:-6}",
+        "6",
         "-o",
         "/work/binette/output/",
         "-w",
@@ -1083,13 +1085,14 @@ def test_binette_renders_binning_refinement_command_outputs_and_validation(tmp_p
         "&&",
         "binette",
         "-b",
-        "/work/binette/input/*.tsv",
+        "/work/binette/input/bin_table_0.tsv",
+        "/work/binette/input/bin_table_1.tsv",
         "-c",
         "/work/binette/input_contigs.fasta",
         "--min_completeness",
         "40",
         "-t",
-        "${GALAXY_SLOTS:-2}",
+        "2",
         "-o",
         "/work/binette/output/",
         "-w",

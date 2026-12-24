@@ -174,3 +174,25 @@ async def test_an_absent_temperature_is_never_sent(monkeypatch: pytest.MonkeyPat
     await call_llm(resolve_llm_config(provider="litellm", model="m"), [{"role": "user", "content": "hi"}])
 
     assert "temperature" not in seen[0]
+
+
+# BIONODULO_LLM_API_KEY is the canonical worker-side key env for custom providers.
+def test_custom_provider_prefers_bionodulo_llm_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BIONODULO_LLM_API_KEY", "sk-kimi-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
+    monkeypatch.setenv("LITELLM_API_KEY", "sk-litellm")
+
+    cfg = resolve_llm_config(provider="custom", api_base="https://api.kimi.com/coding/v1", model="kimi-k3")
+
+    assert cfg.api_key == "sk-kimi-test"
+
+
+def test_custom_provider_falls_back_to_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A key the developer's own shell holds must not decide the result.
+    monkeypatch.delenv("BIONODULO_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
+
+    cfg = resolve_llm_config(provider="custom", api_base="https://x.example/v1")
+
+    assert cfg.api_key == "sk-openai"

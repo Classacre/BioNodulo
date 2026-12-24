@@ -50,6 +50,12 @@ export class CloudRunSubmissionError extends Error {
   }
 }
 
+/** The website started the run, and by the time its answer came the editor was in another account or team. */
+export class FormerAccountRunError extends Error {}
+
+/** The request was not sent, or its 401 is no refusal: the token has to be renewed, and the sign-in provider does not answer. */
+export class RenewalUnreachableError extends TypeError {}
+
 /** Bound run admission only. Aborting a response never proves no run exists. */
 async function submitRunRequest(workflowId: string, body: RunSubmit): Promise<RunSubmitted> {
   const controller = new AbortController();
@@ -79,7 +85,8 @@ async function submitRunRequest(workflowId: string, body: RunSubmit): Promise<Ru
       }, CLOUD_RUN_SUBMISSION_TIMEOUT_MS);
     })]);
   } catch (error) {
-    if (error instanceof CloudRunSubmissionError) throw error;
+    // Without a sign-in the website started nothing.
+    if (error instanceof CloudRunSubmissionError || error instanceof RenewalUnreachableError) throw error;
     throw new CloudRunSubmissionError(error instanceof Error ? error.message : String(error), true, workflowId);
   } finally {
     clearTimeout(deadline);
@@ -130,7 +137,7 @@ export async function websiteRequest(path: string, init: RequestInit = {}): Prom
 
   if (!credential.Authorization) {
     // The token's own time is over, or nobody is signed in.
-    if (await renewAccountToken() === 'unreachable') throw new TypeError(i18n.t('errors.network'));
+    if (await renewAccountToken() === 'unreachable') throw new RenewalUnreachableError(i18n.t('errors.network'));
     credential = await session.authHeader();
     if (!credential.Authorization) {
       return new Response(JSON.stringify({ success: false, error: i18n.t('console.actions.cloudSignInRequired') }), { status: 401 });
@@ -138,19 +145,25 @@ export async function websiteRequest(path: string, init: RequestInit = {}): Prom
   }
   const account = cloudAccount()?.id;
   let resent = false;
+  let unreachable = false;
   const response = await sendWithAuthRetry(send, false, async () => {
     const refused = credential.Authorization;
     let next = await session.authHeader();
     // Another request, or another window, may have renewed it since.
     const same = next.Authorization === refused;
     // Without one it ran out on the way, which is no refusal of a good token.
-    if ((same || !next.Authorization) && await renewAccountToken(same) === 'renewed') next = await session.authHeader();
+    if (same || !next.Authorization) {
+      const renewal = await renewAccountToken(same);
+      if (renewal === 'renewed') next = await session.authHeader();
+      unreachable = renewal === 'unreachable';
+    }
     // Nothing newer to try, or somebody else is signed in by now: not theirs to send.
     if (!next.Authorization || next.Authorization === refused || cloudAccount()?.id !== account) return null;
     credential = next;
     resent = true;
     return next.Authorization;
   });
+  if (unreachable) throw new RenewalUnreachableError(i18n.t('errors.network'));
   if (resent && response.status === 401) pauseAccountRenewal();
   return response;
 }
@@ -287,7 +300,7 @@ export class CloudRunPollingError extends Error {
   constructor(
     readonly kind: 'timeout' | 'http' | 'invalid-response' | 'network' | 'aborted',
     readonly status?: number,
-    /** How long a 429 asks the caller to wait, when it says. */
+    /** How long a 429, or a 503, asks the caller to wait, when it says. */
     readonly retryAfterMs?: number,
   ) {
     super(kind === 'http' ? `Cloud status check failed (${status}).` : `Cloud status check ${kind}.`);
@@ -326,7 +339,7 @@ async function pollingRequest<T>(path: string, signal: AbortSignal, read: (value
     const response = await websiteRequest(path, { signal: controller.signal });
     if (!response.ok) {
       throw new CloudRunPollingError('http', response.status,
-        response.status === 429 ? retryAfterMs(response.headers.get('Retry-After')) : undefined);
+        response.status === 429 || response.status === 503 ? retryAfterMs(response.headers.get('Retry-After')) : undefined);
     }
     let value: unknown;
     try { value = await response.json(); } catch { throw new CloudRunPollingError('invalid-response'); }

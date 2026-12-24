@@ -18,6 +18,7 @@ import { submitCloudRun, type CloudRunHost } from '../api/runs';
 import type { WorkflowRow } from '@bionodulo/contract';
 import { CloudRunSubmissionError, rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
 import { CloudSaveQueue, storedContentId, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import '../features/workflow/newest';
 import { RoomSync, rowBase } from '../collab/roomSync';
 import { roomContentId, workflowToDoc, writeRoomStamp } from '../collab/yjsDoc';
 import { WorkflowDocuments, workflowDocuments } from '../features/workflow/documents';
@@ -25,7 +26,8 @@ import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../featur
 import { useMcpRevisionPoller } from '../features/workflow/useMcpRevisionPoller';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
 import type { WorkbenchHost } from '../mcp/hostUtils';
-import { installMcpRuntime, McpCloudRuntime } from '../mcp/runtime';
+import { McpCloudRuntime } from '../mcp/cloudRuntime';
+import { installMcpRuntime } from '../mcp/runtime';
 import { cloudConfigAtom } from '../state/appAtoms';
 import { dismissAllNotifications, dismissNotification, getNotificationsSnapshot } from '../state/notifications';
 import { writeOpenWorkflows } from '../state/openWorkflows';
@@ -466,6 +468,19 @@ describe('a run does not write a workflow that has no unsaved change', () => {
     expect(queue.getStates()).toEqual({});
   });
 
+  it('does not submit a run again whose refusal was not about the row, as when it was cancelled while its inputs were copied', async () => {
+    const { queue, documents, run } = editor();
+    queue.trackServerRow(loaded, START);
+    website.submitCloudRun.mockRejectedValue(
+      new CloudRunSubmissionError('The run ended before its worker was dispatched.', false, 'wf', 409),
+    );
+
+    await expect(run(loaded)).rejects.toThrow('The run ended before its worker was dispatched.');
+    expect(website.submitCloudRun).toHaveBeenCalledOnce();
+    expect(documents.isConflicted('wf')).toBe(false);
+    expect(queue.getStates()).toEqual({});
+  });
+
   it('inside an MCP host, marks that second submission as part of the attempt the person reviewed', async () => {
     const runtime = { allowResubmission: vi.fn() };
     installMcpRuntime(runtime as unknown as McpCloudRuntime);
@@ -568,6 +583,8 @@ describe('a save while the workflow is shared live', () => {
     // The other participant saves the merged content, as their editor holds it.
     site.saveElsewhere({ ...merged, nodes: [...merged.nodes].reverse(), name: 'Merged by them' });
     const theirs = site.revision();
+    // Their bound tab stamps the room with that save, and this tab sees the stamp.
+    documents.noteRoomStamp('wf', theirs);
     const more = { ...merged, name: 'Merged more' };
     queue.sync([more], true);
     await settle(1200);
@@ -586,9 +603,12 @@ describe('a save while the workflow is shared live', () => {
     queue.setShared('wf');
     website.saveCloudWorkflow.mockRejectedValue(new WebsiteApiError('Workflow changed since it was opened.', 409));
     let reads = 0;
-    website.getCloudWorkflow.mockImplementation(async () => rowToWorkflow({
-      ...structuredClone(site.row()), name: 'Theirs', updatedAt: new Date(Date.parse(START) + (reads += 1) * 1000).toISOString(),
-    }));
+    // Each of those saves is the room's: its stamp is there by the time the row is read.
+    website.getCloudWorkflow.mockImplementation(async () => {
+      const updatedAt = new Date(Date.parse(START) + (reads += 1) * 1000).toISOString();
+      documents.noteRoomStamp('wf', updatedAt);
+      return rowToWorkflow({ ...structuredClone(site.row()), name: 'Theirs', updatedAt });
+    });
     const mine = { ...loaded, name: 'Mine' };
     queue.sync([mine], true);
     await settle(1200);
@@ -621,6 +641,7 @@ describe('a save while the workflow is shared live', () => {
     // The other participant saves last, then the session ends.
     site.saveElsewhere({ ...merged, name: 'Merged by them' });
     const left = site.revision();
+    documents.noteRoomStamp('wf', left);
     queue.setShared(null);
     await settle();
     expect(website.getCloudWorkflow).toHaveBeenCalledTimes(1);
@@ -658,6 +679,8 @@ describe('a save while the workflow is shared live', () => {
     // The tab came back to a room others had gone on editing and saving, and are gone from.
     documents.noteRoomContent('wf');
     site.saveElsewhere({ ...loaded, name: 'Saved by the room meanwhile' });
+    // The room's stamp, read when the tab was bound to it, names that save.
+    documents.noteRoomStamp('wf', site.revision());
     const synced = { ...loaded, name: 'Synced from the room' };
     queue.sync([synced], true);
     await settle(1200);

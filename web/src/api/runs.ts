@@ -7,7 +7,7 @@ import type { RunRecord, Workflow } from '../types';
 import { apiRequest } from './client';
 import { getMcpRuntime } from '../mcp/runtime';
 import type { RunCompute, RunInputs } from '@bionodulo/contract';
-import { CloudRunSubmissionError, submitCloudRun as requestCloudRun } from './website';
+import { CloudRunSubmissionError, FormerAccountRunError, submitCloudRun as requestCloudRun } from './website';
 
 export interface RunOptions {
   no_cache?: boolean;
@@ -25,6 +25,8 @@ export interface RunOptions {
   forceCloud?: boolean;
   /** Cloud run inputs (e.g. uploaded-file key map from the pre-flight). */
   inputs?: RunInputs;
+  /** The run is a row of a sample sheet, saved into the open tab's own cloud workflow; not sent to the website. */
+  sheetRow?: boolean;
 }
 
 /** The cloud workflow a run is submitted for. */
@@ -135,16 +137,25 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     host.ensureOwner();
     const revision = await host.currentRevision(wf, target.id);
     host.ensureOwner();
-    if (revision === null) throw err;
+    // At the revision that was named the row has not moved: the refusal was
+    // about something else, as when the run was cancelled while the website
+    // was still preparing it, and a second submission would start it again.
+    if (revision === null || revision === target.revision || Date.parse(revision) === Date.parse(target.revision)) throw err;
     // Inside an MCP host the person reviewed this attempt already.
     getMcpRuntime()?.allowResubmission(target.id);
     res = await request(revision);
   }
-  host.ensureOwner();
+  try {
+    host.ensureOwner();
+  } catch {
+    // It runs, in the account it was started in: not a failure, and no run of the account that is open now.
+    throw new FormerAccountRunError('The run was started in the account used before.');
+  }
   return {
     run_id: res.runId,
     status: 'submitted',
     cloud: true,
+    cloud_workflow_id: target.id,
     name: options?.name,
     workflow_name: wf.name,
   } as unknown as RunRecord;

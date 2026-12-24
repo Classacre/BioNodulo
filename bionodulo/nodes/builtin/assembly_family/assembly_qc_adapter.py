@@ -42,7 +42,7 @@ class PlasClassNode(CommandNode):
             "--outfile",
             f"{_out(inputs)}/classification_scores.tsv",
             "--num_processes",
-            f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            str(inputs.get("threads", 1)),
         ]
 
     @classmethod

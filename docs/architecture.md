@@ -1008,6 +1008,24 @@ still holds the links, so `CloudSaveQueue` remembers it (`rowDiffers`): opening
 writes nothing, and the next save or run writes the row although the tab was
 not edited.
 
+A step that is sure to run and holds an address it cannot fetch is reported
+too. `unfetchable_addresses` in `bionodulo/workflow/cloud_files.py` finds them
+with the walk that lists the files a cloud run lacks: an `s3://` or `gs://`
+address in an input step and any address in a text that lists files are errors
+(`missing_required_value`), one in the file input of a tool step is a warning,
+since a few tools open an address themselves. An input step from outside the
+application is never judged. The sentence names the scheme, not the address,
+which can hold a key. The editor turns the sentence into a row of its own
+(`addressIssue` in `web/src/features/issues/engineIssues.ts`);
+`tests/fixtures/address_messages.json` keeps the two in step.
+
+In the hosted editor every row of a sample sheet is saved into the tab's own
+cloud workflow and submitted against that revision. `CloudSaveQueue.hold` keeps
+the tab's debounced save back until the website has answered for the row, or
+that save would move the workflow on before the website reads it. The uploads of
+all rows are checked together (`web/src/features/runs/hostedInputs.ts`); one
+missing file refuses the whole sheet.
+
 ## Node registry
 
 The server starts without importing the builtin node modules.

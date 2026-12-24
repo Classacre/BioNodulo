@@ -45,7 +45,7 @@ test.beforeEach(({ editorHost }) => {
 /** Opens the editor for `user`. The website's route comes after the fixture's, which would answer its /api paths with {}. */
 async function start(
   editorHost: { beforeLoad(setup: (page: Page) => unknown): void; open(path?: string): Promise<void> },
-  page: Page, user: typeof ACCOUNT | null,
+  page: Page, user: typeof ACCOUNT | null, answers: Record<string, unknown> = {},
 ): Promise<Editor> {
   const editor: Editor = { asked: [], requests: [] };
   page.on('request', request => {
@@ -70,7 +70,8 @@ async function start(
       };
       const request = route.request();
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-      const answer = ANSWERS[new URL(request.url()).pathname];
+      const { pathname } = new URL(request.url());
+      const answer = answers[`${request.method()} ${pathname}`] ?? ANSWERS[pathname];
       return route.fulfill({
         status: answer ? 200 : 404, headers, contentType: 'application/json', body: JSON.stringify(answer ?? { success: false, error: 'Not found' }),
       });
@@ -88,7 +89,7 @@ async function runOnCloud(page: Page) {
   await page.getByRole('menu', { name: 'Run', exact: true }).getByText('Run on cloud', { exact: true }).click();
 }
 
-/** Requests a run in the cloud would make: the run itself, the saved workflow and the upload of its file. */
+/** Requests a run in the cloud makes: the run itself, the saved workflow and the upload of its file. */
 const ofACloudRun = (editor: Editor) => editor.requests
   .map(request => `${request.method()} ${new URL(request.url()).pathname}`)
   .filter(line => /^POST .*\/api\/(runs|workflows|files\/presign|workspace\/cloud-upload)$/.test(line));
@@ -117,12 +118,60 @@ test('a signed-in person sees team, plan, credits and the team\'s cloud files', 
   }
 });
 
-test('Run on cloud is still off for a signed-in person, and sends nothing', async ({ editorHost, page }) => {
+const RUN = 'f3c1d6a0-2b1e-4c8e-9a51-0d6c2f1e8b7a';
+const REPORT = { key: `t1/${RUN}/report.html`, name: 'report.html', size: 5, sha256: 'a'.repeat(64), contentType: 'text/html', url: 'https://files.invalid/report.html' };
+
+test('Run on cloud asks before a file leaves this computer, and Cancel sends nothing', async ({ editorHost, page }) => {
   const editor = await start(editorHost, page, ACCOUNT);
   await expect.poll(() => editor.asked).toContain('GET /api/billing/credits');
   await runOnCloud(page);
-  await expect(page.getByText('BioNodulo Cloud is not configured.').first()).toBeVisible();
+  const question = page.getByRole('dialog', { name: "Run 'Trim and QC' on BioNodulo Cloud?" });
+  await expect(question).toContainText("This file is uploaded to your team's cloud files: data/reads.fastq.gz (");
+  await expect(question).toContainText('Machine: 2 vCPU / 16 GB, 11 credits per hour.');
   expect(ofACloudRun(editor)).toEqual([]);
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Run workflow/ })).toBeEnabled();
+  await expect(page.getByText('Cloud run failed')).toHaveCount(0);
+  expect(ofACloudRun(editor)).toEqual([]);
+});
+
+test('a run in the cloud goes from the question to its results in the workspace', async ({ editorHost, page }) => {
+  const saved: unknown[] = [];
+  editorHost.api({
+    '/workspace/cloud-upload': { transfer_id: 'up', total: 2 },
+    '/workspace/cloud-transfer/up': { status: 'done', loaded: 2, total: 2 },
+    '/workspace/cloud-download': (request: Request) => { saved.push(request.postDataJSON()); return { transfer_id: 'down', save_path: 'x' }; },
+    '/workspace/cloud-transfer/down': { status: 'done', loaded: 5, total: 5, save_path: 'cloud-downloads/Trim and QC f3c1d6a0/report.html' },
+  });
+  const editor = await start(editorHost, page, ACCOUNT, {
+    'POST /api/files/presign': { success: true, data: { key: 'uploads/t1/9f__reads.fastq.gz', url: 'https://files.invalid/put', method: 'PUT' } },
+    'POST /api/files/complete': { success: true, data: { key: 'uploads/t1/9f__reads.fastq.gz' } },
+    'POST /api/workflows': { success: true, data: { id: 'row-1', createdAt: '2026-12-20T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z' } },
+    'POST /api/runs': { success: true, data: { runId: RUN, status: 'queued' } },
+    [`GET /api/runs/${RUN}`]: {
+      id: RUN, workflowId: 'row-1', status: 'completed', logs: '', logsLength: 0, mine: true, workflowContext: null, createdAt: null,
+      errorMessage: null, completedAt: '2026-12-20T10:02:00.000Z', durationMs: 1000, creditsUsed: 1, outputLocation: null,
+    },
+    [`GET /api/runs/${RUN}/events`]: { success: true, data: { events: [] } },
+    [`GET /api/runs/${RUN}/outputs`]: { success: true, data: { outputs: [REPORT] } },
+  });
+  await runOnCloud(page);
+  await page.getByRole('button', { name: 'Upload and run' }).click();
+  await expect.poll(() => ofACloudRun(editor)).toEqual([
+    'POST /api/files/presign', 'POST /api/workspace/cloud-upload', 'POST /api/workflows', 'POST /api/runs',
+  ]);
+  const submitted = editor.requests.find(request => request.method() === 'POST' && request.url() === `${WEBSITE}/api/runs`);
+  expect(submitted?.postDataJSON()).toMatchObject({
+    workflowId: 'row-1', inputs: { artifacts: { 'data/reads.fastq.gz': { uploadKey: 'uploads/t1/9f__reads.fastq.gz', kind: 'file' } } },
+  });
+
+  await page.getByRole('button', { name: /^Runs/ }).click();
+  await page.getByRole('button', { name: /Download report\.html/ }).click();
+  await expect(page.getByText('Saved in cloud-downloads/Trim and QC f3c1d6a0/report.html')).toBeVisible();
+  expect(saved).toEqual([{ url: REPORT.url, name: 'report.html', folder: 'Trim and QC f3c1d6a0' }]);
+  // The page itself never went to the storage.
+  expect(editor.requests.filter(request => new URL(request.url()).hostname === 'files.invalid')).toEqual([]);
 });
 
 test('a person who only gave a name asks the website nothing, and is asked to sign in for Run on cloud', async ({ editorHost, page }) => {

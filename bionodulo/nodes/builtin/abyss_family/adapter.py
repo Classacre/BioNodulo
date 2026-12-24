@@ -25,6 +25,15 @@ class ABySSPENode(CommandNode):
     ]
     RETURN_TYPES = ("FASTA", "FASTA", "FASTA", "FASTA", "FASTA", "TSV")
     RETURN_NAMES = ("unitigs", "contigs", "scaffolds", "long_scaffolds", "indels", "stats")
+    OUTPUT_NAME_BY_BASENAME = {
+        "abyss-unitigs.fa": "unitigs",
+        "abyss-contigs.fa": "contigs",
+        "abyss-scaffolds.fa": "scaffolds",
+        "abyss-long-scaffs.fa": "long_scaffolds",
+        "abyss-indel.fa": "indels",
+        "abyss-stats.tab": "stats",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["abyss-pe"]
     DOCUMENTATION_URL = "https://github.com/bcgsc/abyss"
     CITATION_DOIS = ["10.1101/gr.214346.116", "10.1101/gr.089532.108"]
@@ -102,8 +111,8 @@ class ABySSPENode(CommandNode):
         cmd.extend([
             "abyss-pe",
             "name=abyss",
-            f"j=${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
-            f"B=$(( ${{GALAXY_MEMORY_MB:-{inputs.get('memory_mb', 2048)}}} * 9 / 10 ))M",
+            f"j={inputs.get('threads', 1)}",
+            f"B={int(inputs.get('memory_mb', 2048)) * 9 // 10}M",
             f"k={inputs.get('k', 41)}",
         ])
         for key, default in cls.PARAM_DEFAULTS.items():

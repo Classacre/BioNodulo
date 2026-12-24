@@ -1,4 +1,5 @@
-"""The assistant runs on BioNodulo's hosted model, without leaking the provider.
+"""The assistant runs on BioNodulo's hosted model, without leaking the provider,
+and a hosted failure never invents a quota window.
 
 Hosted AI is free for users, so the upstream key and the provider's identity
 are operational details that must never reach a desktop build. The local
@@ -122,12 +123,12 @@ def test_quota_errors_show_only_an_explicit_future_reset_time() -> None:
     assert "API key" in message  # offers the bring-your-own-key way forward
 
 
-def test_generic_rate_limit_does_not_invent_a_daily_reset() -> None:
-    message = hosted.friendly_hosted_error(Exception("429 too many requests"))
-
-    assert "temporarily rate-limited" in message.lower()
-    assert "00:00 UTC" not in message
+def test_generic_429_is_temporary_not_daily_exhaustion() -> None:
+    message = hosted.friendly_hosted_error(RuntimeError("429 upstream provider rate limit: secret-model"))
+    assert "temporarily rate-limited" in message
     assert "today" not in message.lower()
+    assert "00:00 UTC" not in message
+    assert "secret-model" not in message
 
 
 def test_other_hosted_failures_never_leak_upstream_text() -> None:
@@ -138,3 +139,57 @@ def test_other_hosted_failures_never_leak_upstream_text() -> None:
     assert raw not in message
     assert "openrouter" not in message.lower()
     assert "temporarily unavailable" in message.lower()
+
+
+def test_legacy_quota_type_without_reset_does_not_invent_one() -> None:
+    message = hosted.friendly_hosted_error(RuntimeError('{"type":"global_quota_exhausted"}'))
+    assert "temporarily rate-limited" in message
+    assert "00:00 UTC" not in message
+    assert "today" not in message.lower()
+
+
+def test_explicit_valid_future_reset_may_be_shown() -> None:
+    message = hosted.friendly_hosted_error(RuntimeError(
+        '{"type":"global_quota_exhausted","reset_at":"2099-01-01T12:00:00Z"}'
+    ))
+    assert "2099-01-01T12:00:00Z" in message
+    assert "today" not in message.lower()
+
+
+def test_malformed_reset_is_ignored() -> None:
+    message = hosted.friendly_hosted_error(RuntimeError(
+        '{"type":"global_quota_exhausted","reset_at":"2099-99-99T12:00:00Z"}'
+    ))
+    assert "2099-99-99" not in message
+
+
+def test_site_rate_limit_payload_shows_its_reset_time() -> None:
+    # The body the website's AI proxy answers a rate limit with.
+    payload = (
+        '429 {"error": {"message": "The hosted AI services are currently rate-limited. '
+        'A provider reported a reset at 2099-03-04T05:06:07.000Z. You can also add your own provider '
+        'API key in the app\'s Settings.", "type": "hosted_rate_limited", '
+        '"reset_at": "2099-03-04T05:06:07.000Z"}}'
+    )
+    message = hosted.friendly_hosted_error(RuntimeError(payload))
+    assert "temporarily rate-limited" in message
+    assert "reset at 2099-03-04T05:06:07.000Z" in message
+
+
+def test_site_rate_limit_payload_without_reset_says_try_again() -> None:
+    payload = (
+        '429 {"error": {"message": "The hosted AI services are currently rate-limited. '
+        'Please retry in a few minutes. You can also add your own provider API key in the app\'s Settings.", '
+        '"type": "hosted_rate_limited", "reset_at": null}}'
+    )
+    message = hosted.friendly_hosted_error(RuntimeError(payload))
+    assert "temporarily rate-limited" in message
+    assert "try again shortly" in message
+    assert "reset at" not in message
+
+
+def test_past_reset_time_is_not_shown() -> None:
+    message = hosted.friendly_hosted_error(RuntimeError(
+        '{"error": {"type": "hosted_rate_limited", "reset_at": "2001-01-01T00:00:00Z"}}'
+    ))
+    assert "2001-01-01" not in message

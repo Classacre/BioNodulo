@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { apiGet, apiPost } from '../api/client';
 import { onQuickTunnel } from '../collab/shareLinks';
+import { isHostedEditorBuild } from '../hostedBuild';
 import {
   DEFAULT_SETTINGS,
   SECRET_SETTING_KEYS,
@@ -59,7 +60,7 @@ function loadLocal(): Record<string, unknown> {
 // mode is localStorage-only: no remote GET, no remote POST. Seeded from the
 // build-time editor flag so the first mount already knows (the settings GET
 // would otherwise race /api/config); useCloudConfig confirms it at runtime.
-let editorMode = Boolean(import.meta.env.VITE_EDITOR_API_BASE);
+let editorMode = isHostedEditorBuild();
 // A page on a quick tunnel address may be a guest of someone else's host,
 // which refuses it the settings: only that host's config says (also for a
 // page reloaded without its invitation), so the backend's copy is asked for
@@ -98,7 +99,7 @@ function coerce(definition: StoredSettingDefinition, raw: unknown): unknown {
       return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : definition.default;
     }
     case 'select':
-      return typeof raw === 'string' && definition.options.some(option => option.value === raw) ? raw : definition.default;
+      return typeof raw === 'string' && definition.values.includes(raw) ? raw : definition.default;
     case 'secret':
       return typeof raw === 'string' && raw !== '' ? SECRET_IS_SET : '';
     case 'string':

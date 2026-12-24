@@ -11,7 +11,8 @@ vi.mock('../state/logging', () => ({ logError: vi.fn() }));
 
 import type { WorkflowRow } from '@bionodulo/contract';
 import { rowToWorkflow, WebsiteApiError, workflowDefinition } from '../api/website';
-import { CloudSaveQueue, cloudDraftsKey, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import { CloudSaveQueue, cloudDraftsKey, LIVE_ROOM_WINS, STAMP_WAIT_MS, type CloudSaveHost } from '../features/workflow/cloudSaveQueue';
+import '../features/workflow/newest';
 import { WorkflowDocuments } from '../features/workflow/documents';
 import { normalizeWorkflow, workflowSaveKey, type OpenWorkflow } from '../features/workflow/openWorkflow';
 
@@ -89,6 +90,84 @@ describe('CloudSaveQueue', () => {
     queue.sync([{ ...edited, name: 'again' }], true);
     await settle(1200);
     expect(website.saveCloudWorkflow.mock.calls[1][1]).toEqual({ ...CONTEXT, expectedUpdatedAt: REV_2 });
+  });
+
+  describe('while a run reads the row', () => {
+    const loaded = workflow('a');
+    const edited = { ...loaded, name: 'edited' };
+    const names = () => website.saveCloudWorkflow.mock.calls.map(([wf]) => (wf as Workflow).name);
+
+    it('keeps a save that falls due back, still as scheduled, and sends it once when the last run is done', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      const release = queue.hold('a');
+      const other = queue.hold('a');
+      queue.sync([edited], true);
+      await settle(5000);
+      // A render that changes nothing does not schedule a second one.
+      queue.sync([edited], true);
+      await settle(5000);
+      expect(names()).toEqual([]);
+      expect(queue.getStates().a).toMatchObject({ phase: 'pending' });
+
+      release();
+      release();
+      await settle(5000);
+      expect(names()).toEqual([]);
+      other();
+      await settle();
+      expect(names()).toEqual(['edited']);
+      expect(queue.getStates()).toEqual({});
+      await settle(5000);
+      expect(names()).toEqual(['edited']);
+    });
+
+    it('sends only the newest edit, and leaves a save whose time has not come to its timer', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      const release = queue.hold('a');
+      queue.sync([edited], true);
+      await settle(1300);
+      queue.sync([{ ...edited, name: 'newer' }], true);
+      release();
+      await settle(1199);
+      expect(names()).toEqual([]);
+      await settle(1);
+      expect(names()).toEqual(['newer']);
+    });
+
+    it('does not keep back the save a run asks for, nor another tab\'s', async () => {
+      const { queue } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.trackServerRow(workflow('b'), REV_1);
+      const release = queue.hold('a');
+      queue.sync([edited, { ...workflow('b'), name: 'b edited' }], true);
+      await settle(1200);
+      expect(names()).toEqual(['b edited']);
+      await queue.saveNow({ ...edited, name: 'row 1' });
+      expect(names()).toEqual(['b edited', 'row 1']);
+      // The row's save took the place of the one that was waiting.
+      release();
+      await settle(1200);
+      expect(names()).toEqual(['b edited', 'row 1']);
+    });
+
+    it('sends nothing after the account changed or the queue was given up', async () => {
+      for (const leave of [
+        (at: ReturnType<typeof setup>) => at.switchScope('user-b.team-b'),
+        (at: ReturnType<typeof setup>) => at.queue.dispose(),
+      ]) {
+        const at = setup();
+        at.queue.trackServerRow(loaded, REV_1);
+        const release = at.queue.hold('a');
+        at.queue.sync([edited], true);
+        await settle(1200);
+        leave(at);
+        release();
+        await settle(5000);
+        expect(names()).toEqual([]);
+      }
+    });
   });
 
   it('sends no revision when none is known, and forgets one a save did not report', async () => {
@@ -624,6 +703,321 @@ describe('CloudSaveQueue', () => {
     next.queue.retry(editedDirty);
     await settle();
     expect(website.saveCloudWorkflow).toHaveBeenCalledExactlyOnceWith(editedDirty, { ...CONTEXT, expectedUpdatedAt: REV_2 });
+  });
+
+  describe('a refused save of a tab that took content from a room', () => {
+    const node = (id: string, threads = 4) => ({ id, type: 'bwa_mem', position: [0, 0] as [number, number], params: { threads } });
+    const loaded = { ...workflow('a'), nodes: [node('x'), node('y')] };
+    const mine = { ...loaded, nodes: [node('x', 8), node('y')] };
+
+    /** The tab's save is refused once; the row is then read as `theirs`, and a second save is stored. */
+    function refusedFor(theirs: Workflow, shared: boolean) {
+      const tab = setup();
+      tab.queue.trackServerRow(loaded, REV_1);
+      if (shared) tab.queue.setShared('a');
+      else tab.documents.noteRoomContent('a');
+      website.saveCloudWorkflow.mockReset()
+        .mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409))
+        .mockResolvedValue({ updatedAt: REV_3 });
+      website.getCloudWorkflow.mockResolvedValue(row(theirs, REV_2));
+      return tab;
+    }
+    const outside = { ...loaded, nodes: [node('x'), node('y', 64)] };
+    const sentAgain = () => website.saveCloudWorkflow.mock.calls.slice(1).map(call => call[1].expectedUpdatedAt);
+
+    it('alone, a row later than the room\'s stamp: a conflict, and nothing is sent again', async () => {
+      const { queue, documents } = refusedFor(outside, false);
+      documents.noteRoomStamp('a', REV_1);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(documents.updatedAt('a')).toBe(REV_1);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it.each([[false], [true]])('a row at the stamp\'s revision is the room\'s save: the tab goes on from it and its save is sent again (in a live room: %s)', async shared => {
+      const { queue, documents } = refusedFor(outside, shared);
+      documents.noteRoomStamp('a', REV_2);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(1);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(mine), updatedAt: REV_3, conflict: false });
+    });
+
+    it('in a live room, a stamp that arrives 300 ms after the refusal: sent again, once, against the row as it is by then', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([]);
+      await settle(300);
+      documents.noteRoomStamp('a', REV_2);
+      await settle(200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(2);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('in a live room, a row that was saved again while the stamp was waited for: the save names the newer revision', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200);
+      // A second colleague saves meanwhile, and both stamps arrive.
+      website.getCloudWorkflow.mockResolvedValue(row({ ...outside, name: 'again' }, REV_3));
+      website.saveCloudWorkflow.mockResolvedValue({ updatedAt: '2026-11-19T10:12:00.000Z' });
+      documents.noteRoomStamp('a', REV_3);
+      await settle(200);
+      expect(sentAgain()).toEqual([REV_3]);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('in a live room, each newer row gets the whole wait for its stamp: a stamp that comes late, then a row saved again whose stamp takes another second', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200);
+      // The first colleague's stamp takes 1.5 s, and a second colleague has saved by then.
+      await settle(1500);
+      website.getCloudWorkflow.mockResolvedValue(row({ ...outside, name: 'again' }, REV_3));
+      website.saveCloudWorkflow.mockResolvedValue({ updatedAt: '2026-11-19T10:12:00.000Z' });
+      documents.noteRoomStamp('a', REV_2);
+      // The second stamp arrives 1 s later: 2.5 s after the refusal, 1 s after the row it names was first read.
+      await settle(1000);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(sentAgain()).toEqual([]);
+      documents.noteRoomStamp('a', REV_3);
+      await settle(200);
+      expect(sentAgain()).toEqual([REV_3]);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(queue.getStates().a).toBeUndefined();
+      expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(mine), updatedAt: '2026-11-19T10:12:00.000Z', conflict: false });
+    });
+
+    it('in a live room, a newer row whose stamp does not come within its own wait: a conflict', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200 + 1500);
+      website.getCloudWorkflow.mockResolvedValue(row({ ...outside, name: 'again' }, REV_3));
+      documents.noteRoomStamp('a', REV_2);
+      await settle(100 + STAMP_WAIT_MS - 200);
+      expect(documents.isConflicted('a')).toBe(false);
+      await settle(400);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    describe('a stamp that comes while the row is read again', () => {
+      /** The stamp of the refusing save has come, `late` ms after the refusal, and the row's second reading is on its way. */
+      async function readingAgain(late = 0) {
+        const tab = refusedFor(outside, true);
+        tab.queue.sync([mine], true);
+        await settle(1200 + late);
+        const answer = deferred<Workflow>();
+        website.getCloudWorkflow.mockReturnValueOnce(answer.promise);
+        tab.documents.noteRoomStamp('a', REV_2);
+        await settle(100);
+        expect(website.getCloudWorkflow).toHaveBeenCalledTimes(2);
+        return { ...tab, answer };
+      }
+
+      it('of a save made since the answer set out: the row is read once more, and the save names that revision', async () => {
+        const { documents, answer } = await readingAgain();
+        // A second colleague saves, and their stamp is here before the answer, which still shows the row as it was.
+        website.getCloudWorkflow.mockResolvedValue(row({ ...outside, name: 'again' }, REV_3));
+        website.saveCloudWorkflow.mockResolvedValue({ updatedAt: '2026-11-19T10:12:00.000Z' });
+        documents.noteRoomStamp('a', REV_3);
+        answer.resolve(row(outside, REV_2));
+        await settle();
+        expect(documents.isConflicted('a')).toBe(false);
+        expect(website.getCloudWorkflow).toHaveBeenCalledTimes(3);
+        expect(sentAgain()).toEqual([REV_3]);
+        expect(documents.baseline('a')).toEqual({ savedKey: workflowSaveKey(mine), updatedAt: '2026-11-19T10:12:00.000Z', conflict: false });
+      });
+
+      it('made up, later than any save: the row read after it is still behind it, a conflict', async () => {
+        const { documents, answer } = await readingAgain();
+        documents.noteRoomStamp('a', '2099-01-01T00:00:00.000Z');
+        answer.resolve(row(outside, REV_2));
+        await settle();
+        expect(documents.isConflicted('a')).toBe(true);
+        expect(website.getCloudWorkflow).toHaveBeenCalledTimes(3);
+        expect(sentAgain()).toEqual([]);
+      });
+
+      it('an older one in its place (two colleagues stamped at once): the same row gets no new wait, and is the room\'s once its stamp is back', async () => {
+        const { documents, answer } = await readingAgain();
+        documents.noteRoomStamp('a', REV_1);
+        answer.resolve(row(outside, REV_2));
+        await settle(500);
+        expect(documents.isConflicted('a')).toBe(false);
+        expect(sentAgain()).toEqual([]);
+        documents.noteRoomStamp('a', REV_2);
+        await settle(200);
+        expect(sentAgain()).toEqual([REV_2]);
+        expect(documents.isConflicted('a')).toBe(false);
+      });
+
+      it('an older one in its place that stays: a conflict when the time of that row is over, counted from its first reading', async () => {
+        const { documents, answer } = await readingAgain(1500);
+        documents.noteRoomStamp('a', REV_1);
+        answer.resolve(row(outside, REV_2));
+        // The row was first read 1.6 s ago.
+        await settle(STAMP_WAIT_MS - 1600 - 200);
+        expect(documents.isConflicted('a')).toBe(false);
+        await settle(400);
+        expect(documents.isConflicted('a')).toBe(true);
+        expect(sentAgain()).toEqual([]);
+      });
+    });
+
+    it('in a live room, a stamp later than any save that comes during the wait: a conflict at the next reading of the row', async () => {
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200);
+      documents.noteRoomStamp('a', '2099-01-01T00:00:00.000Z');
+      await settle(200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(2);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it.each([[false], [true]])('a stamp later than the row as it is read again names no save of the row: a conflict (in a live room: %s)', async shared => {
+      const { queue, documents } = refusedFor(outside, shared);
+      documents.noteRoomStamp('a', '2099-01-01T00:00:00.000Z');
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(2);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it('leaving a room whose stamp is later than the row just read: the row is not taken for the room\'s', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.setShared('a');
+      documents.noteRoomStamp('a', '2099-01-01T00:00:00.000Z');
+      website.getCloudWorkflow.mockResolvedValue(row(outside, REV_2));
+      queue.setShared(null);
+      await settle();
+      expect(documents.isRoomFed('a')).toBe(true);
+
+      website.saveCloudWorkflow.mockReset().mockRejectedValue(new WebsiteApiError('Workflow changed since it was opened.', 409));
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledTimes(1);
+    });
+
+    it('in a live room, no stamp within the wait: a conflict (LIVE_ROOM_WINS is off)', async () => {
+      expect(LIVE_ROOM_WINS).toBe(false);
+      const { queue, documents } = refusedFor(outside, true);
+      queue.sync([mine], true);
+      await settle(1200 + STAMP_WAIT_MS - 200);
+      expect(documents.isConflicted('a')).toBe(false);
+      await settle(400);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+      expect(queue.getStates().a).toMatchObject({ phase: 'error', conflict: true });
+    });
+
+    it('in a live room with LIVE_ROOM_WINS on, every row is the room\'s: sent again at once, without a stamp', async () => {
+      CloudSaveQueue.liveRoomWins = true;
+      try {
+        const { queue, documents } = refusedFor(outside, true);
+        queue.sync([mine], true);
+        await settle(1200);
+        expect(sentAgain()).toEqual([REV_2]);
+        expect(documents.isConflicted('a')).toBe(false);
+      } finally {
+        CloudSaveQueue.liveRoomWins = LIVE_ROOM_WINS;
+      }
+    });
+
+    it.each([[false], [true]])('without a stamp, a row whose change the tab already holds: sent again at once (in a live room: %s)', async shared => {
+      // A colleague changed y, the room handed it to this tab, and they saved and left before their stamp was written.
+      const theirs = { ...loaded, nodes: [node('x'), node('y', 64)] };
+      const { queue, documents } = refusedFor(theirs, shared);
+      queue.sync([{ ...loaded, nodes: [node('x', 8), node('y', 64)] }], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(website.getCloudWorkflow).toHaveBeenCalledTimes(1);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('without a stamp, a row with one more change that the tab lacks: a conflict', async () => {
+      const theirs = { ...loaded, nodes: [node('x'), node('y', 64), node('z')] };
+      const { queue, documents } = refusedFor(theirs, false);
+      queue.sync([{ ...loaded, nodes: [node('x', 8), node('y', 64)] }], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it('a tab at a revision from before the stamp it knows: a conflict although the row holds what the tab last saved', async () => {
+      // The tab took a room saved at REV_2; somebody outside then put the row back to what this tab had loaded.
+      const { queue, documents } = refusedFor(loaded, false);
+      website.getCloudWorkflow.mockResolvedValue(row(loaded, REV_3));
+      documents.noteRoomStamp('a', REV_2);
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(sentAgain()).toEqual([]);
+    });
+
+    it('a tab that never took anything from a room goes on from a row that holds what it last saved, as before', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      website.saveCloudWorkflow.mockReset()
+        .mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409))
+        .mockResolvedValue({ updatedAt: REV_3 });
+      website.getCloudWorkflow.mockResolvedValue(row(loaded, REV_2));
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(documents.isConflicted('a')).toBe(false);
+    });
+
+    it('leaving a room whose stamp does not cover the row: the row is not taken for the room\'s, and the tab\'s next save is judged anew', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.setShared('a');
+      documents.noteRoomStamp('a', REV_1);
+      website.getCloudWorkflow.mockResolvedValue(row(outside, REV_2));
+      queue.setShared(null);
+      await settle();
+      expect(documents.isRoomFed('a')).toBe(true);
+      expect(documents.updatedAt('a')).toBe(REV_1);
+
+      website.saveCloudWorkflow.mockReset().mockRejectedValue(new WebsiteApiError('Workflow changed since it was opened.', 409));
+      queue.sync([mine], true);
+      await settle(1200);
+      expect(documents.isConflicted('a')).toBe(true);
+      expect(website.saveCloudWorkflow).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaving a room with an edit that is not saved yet keeps the tab marked, so a colleague\'s save of what the tab holds is no conflict', async () => {
+      const { queue, documents } = setup();
+      queue.trackServerRow(loaded, REV_1);
+      queue.setShared('a');
+      documents.noteRoomStamp('a', REV_1);
+      // The colleague's edit is in the tab, and a change of this person's own.
+      const tab = { ...loaded, nodes: [node('x', 8), node('y', 64)] };
+      queue.sync([tab], true);
+      website.getCloudWorkflow.mockResolvedValue(row(loaded, REV_1));
+      queue.setShared(null);
+      await settle();
+      expect(documents.isRoomFed('a')).toBe(true);
+
+      // The colleague, who has left, saves their edit first.
+      website.saveCloudWorkflow.mockReset()
+        .mockRejectedValueOnce(new WebsiteApiError('Workflow changed since it was opened.', 409))
+        .mockResolvedValue({ updatedAt: REV_3 });
+      website.getCloudWorkflow.mockResolvedValue(row({ ...loaded, nodes: [node('x'), node('y', 64)] }, REV_2));
+      await settle(1200);
+      expect(sentAgain()).toEqual([REV_2]);
+      expect(documents.isConflicted('a')).toBe(false);
+      expect(documents.isRoomFed('a')).toBe(false);
+    });
   });
 
   it('creates and saves nothing without an account', async () => {

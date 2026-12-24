@@ -24,6 +24,14 @@ class FargeneNode(CommandNode):
     ]
     RETURN_TYPES = ("TXT", "TGZ", "TXT", "DIRECTORY", "DIRECTORY")
     RETURN_NAMES = ("summary", "retrieved_fragments", "fargene_log", "hmmsearchresults", "predicted_genes")
+    OUTPUT_NAME_BY_BASENAME = {
+        "results_summary.txt": "summary",
+        "retrievedFragments.tar.gz": "retrieved_fragments",
+        "fargene_analysis.log": "fargene_log",
+        "hmmsearchresults": "hmmsearchresults",
+        "predictedGenes": "predicted_genes",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["fargene", "tar"]
     DOCUMENTATION_URL = "https://github.com/fannyhb/fargene"
     CITATION_DOIS = ["10.1186/s40168-019-0670-1"]
@@ -139,8 +147,8 @@ class FargeneNode(CommandNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        (out / "hmmsearchresults").mkdir(parents=True, exist_ok=True)
-        (out / "predictedGenes").mkdir(parents=True, exist_ok=True)
+        # Not the two folders of results: cp -r would put the results into a folder below them.
+        out.mkdir(parents=True, exist_ok=True)
         outputs = [out / "results_summary.txt"]
         if cls._input_type(inputs) in {"paired", "collection"}:
             outputs.append(out / "retrievedFragments.tar.gz")

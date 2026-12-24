@@ -50,6 +50,7 @@ class PrinseqNode(CommandNode):
         "singletons_collection",
         "rejected_sequences_collection",
     )
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["prinseq-lite.pl"]
     DOCUMENTATION_URL = "http://prinseq.sourceforge.net/manual.html"
     CITATION_DOIS = [PRINSEQ_CITATION_DOI]

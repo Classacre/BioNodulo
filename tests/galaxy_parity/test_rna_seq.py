@@ -130,7 +130,7 @@ def test_cemitool_renders_full_inputs_tables_plots_command_and_validates(tmp_pat
         f"Rscript {shlex.quote(str(helper))} -M expression_matrix.tab -A sample_annotation.tab "
         "-P pathways.gmt -I interactions.tab -B 6 -f FALSE -i 0.2 -a TRUE -n 2000 -e 0.1 "
         "-c spearman -y bicor -x unsigned -t unsigned -m TRUE -r median -g 35 -d 0.7 "
-        "-h median -o 0.07 -l FALSE -w 10 -z 1100 -v Sample-Name:1"
+        "-h median -o 0.07 -l FALSE -w 10 -z 1100 -v Sample-Name:1 && mkdir -p Plots"
     )
     assert node_class.PLAN_OUTPUTS(
         {"outputs": ["report", "tables", "plots"], "interactions": "interactions.tab"},
@@ -1994,7 +1994,7 @@ def test_eastr_renders_splice_junction_command_outputs_and_validation(tmp_path: 
         "-r",
         "/work/eastr/reference.fa",
         "-p",
-        "${GALAXY_SLOTS:-7}",
+        "7",
         "--bam",
         "/work/eastr/input.bam",
         "--out_filtered_bam",
@@ -2050,7 +2050,7 @@ def test_eastr_renders_splice_junction_command_outputs_and_validation(tmp_path: 
         "-r",
         "/work/eastr/reference.fa",
         "-p",
-        "${GALAXY_SLOTS:-1}",
+        "1",
         "--gtf",
         "annotation.gtf",
         "--out_removed_junctions",

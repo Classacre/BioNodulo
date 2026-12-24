@@ -335,7 +335,7 @@ describe('a sample sheet', () => {
     await run({ samples }, h);
 
     expect(toasts()).toEqual([['error', 'Sample sheet batch failed']]);
-    expect(logLines().at(-1)).toMatchObject({ level: 'error', message: 'Sample sheet batch failed: quota' });
+    expect(logLines().at(-1)).toMatchObject({ level: 'error', message: 'Sample sheet batch failed: From row 2 (Sample B) on, no run was started: quota' });
     expect(store.get(consoleOpenAtom)).toBe(false);
   });
 });
@@ -352,7 +352,8 @@ describe('cloud runs', () => {
     await run({ mode: 'cloud' }, h);
 
     expect(mocks.uploadWorkspaceFileToCloud).toHaveBeenCalledExactlyOnceWith('reads.fq', 'reads.fq');
-    expect(mocks.confirmDialog).not.toHaveBeenCalled();
+    expect(mocks.confirmDialog).toHaveBeenCalledOnce();
+    expect(mocks.confirmDialog.mock.invocationCallOrder[0]).toBeLessThan(mocks.uploadWorkspaceFileToCloud.mock.invocationCallOrder[0]);
     const options = vi.mocked(h.submit).mock.calls[0][1];
     expect(options).toMatchObject({
       forceCloud: true, name: 'RNA-seq QC',

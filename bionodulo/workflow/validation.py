@@ -14,7 +14,8 @@ or ``graph_errors``. The codes are stable; the editor marks nodes by them:
 ========================== =====================================================
 missing_required_input     a required port nothing feeds (``input`` names it)
 missing_required_value     a required parameter without a value, or any input that holds
-                           only ``***`` where a credential belongs (``input``)
+                           only ``***`` where a credential belongs, or an
+                           address its step cannot fetch (``input``)
 unregistered_type          a node type the catalogue does not have
 unknown_port               a link from or into a port the node does not have
 invalid_node_id            a node id that cannot be the name of a folder
@@ -27,7 +28,8 @@ invalid_type               a node whose type is not text
 invalid_node_values        a node whose params, widgets or inputs is not an object
 unknown_parameter          a ``{{name}}`` no workflow parameter defines
 cycle                      a cycle, in the graph or inside a control node's body (``node_ids``
-                           names the nodes of one circle, in link order)
+                           names the nodes of one circle, in link order), or a step inside a loop
+                           that reads the results of that loop (without ``node_ids``)
 missing_subgraph_workflow  a subgraph node without its embedded workflow
 invalid_subgraph_port      a subgraph port list that is malformed or names a missing node
 semantic_violation         a link that breaks a declared data contract
@@ -56,7 +58,7 @@ from typing import Any, NamedTuple
 
 from bionodulo.core.credentials import is_only_a_mask
 from bionodulo.core.paths import plain_name_problem, printable_name
-from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs
+from bionodulo.workflow.control_flow import body_ordering_links, control_result_inputs, own_result_text
 from bionodulo.workflow.graph import (
     EdgeRef,
     WorkflowGraph,
@@ -66,11 +68,12 @@ from bionodulo.workflow.graph import (
     edge_ref,
     edge_source,
     edge_target,
+    listed_edges,
     topological_order,
     cycle_nodes,
     upstream_nodes,
 )
-from bionodulo.workflow.ui_nodes import is_parameter_spec, is_ui_only, node_flag
+from bionodulo.workflow.ui_nodes import WIDGET_TYPES, is_parameter_spec, is_ui_only, node_flag, port_types
 
 logger = logging.getLogger(__name__)
 
@@ -168,8 +171,14 @@ def validate_workflow(
     registry: Any,
     *,
     extra_parameters: Iterable[str] = (),
+    parameters: dict[str, Any] | None = None,
+    uploaded: Collection[str] = (),
 ) -> ValidationResult:
     """Validate a workflow for structural and semantic correctness.
+
+    *parameters* are the values a run gives the workflow parameters, None when
+    they are not known, and *uploaded* the texts a cloud run replaces by an
+    uploaded file; both only decide which addresses check 8 can judge.
 
     Checks:
     1. The workflow can be read: nodes are objects with ids, values are
@@ -180,16 +189,21 @@ def validate_workflow(
        validated recursively with these same rules; UI-only nodes such as
        notes and group frames are never executed and are skipped).
     3. Links join nodes and ports that exist; two links into an input that
-       takes one value are a warning.
+       takes one value are a warning, and so is a link from an output its
+       node does not make with its settings.
     4. No cycles (DAG); a loop or try/catch node's body is ordered on its own.
-    5. Required inputs are connected, set or have defaults, and no input holds
+    5. Required inputs are connected, set or have defaults (a number counts
+       only when it is one, not an empty text), and no input holds
        only ``***`` where a credential belongs (muted and bypassed nodes do
        not run and are not checked).
     6. ``{{name}}`` references name a workflow parameter or one of
        *extra_parameters* (the values a run supplies).
     7. The declared data contracts of the links hold.
+    8. No step that is sure to run holds an address it cannot fetch; one in a
+       tool step, which may open it by itself, is a warning.
     """
     report, graph, sorted_order = _check_level(workflow, registry, frozenset(extra_parameters), depth=0)
+    _report_addresses(report, workflow, registry, parameters, uploaded)
     return _with_semantics(report, graph, sorted_order, workflow, registry)
 
 
@@ -362,6 +376,8 @@ def _check_level(
                 f"Edge from node '{src}' ({source_type}) references unknown output port '{source_port}'",
             )
     _warn_of_links_into_one_value(graph, report)
+    if fed_inputs is not None:
+        _warn_of_outputs_not_made(graph, fed_inputs, report)
 
     # Check 3: No cycles.
     #
@@ -403,6 +419,11 @@ def _check_level(
             node_ids=cycle_path([nid for nid in nodes if nid in control.circled], runs),
         )
 
+    # Not inside a subgraph that does not run: the engine never plans that level.
+    if fed_inputs is not None:
+        for read in control.own_results:
+            report.node(read.reader, "cycle", own_result_text(read))
+
     # The list of steps starts with the nodes no control node reaches by
     # itself. A provider a loop pulled into its body is one of them: it is
     # listed where it stands on the canvas, not among that loop's steps.
@@ -439,14 +460,21 @@ def _check_level(
             continue
         connected = {link.ref.target_port for link in graph.incoming.get(node_id, ())}
         values = graph.values(node_id)
-        literal = graph.literal_input_names(node_id)
+        literal = graph.literal_inputs(node_id)
         for in_name, spec in required.items():
-            if in_name in connected or in_name in values or in_name in literal:
+            if in_name in connected:
                 continue
+            if _is_a_number_without_default(spec):
+                # An empty text is no number: the run refuses the step. What a
+                # port of the subgraph hands in is not known here.
+                if fed_inputs is None or (node_id, str(in_name)) in fed_inputs:
+                    continue
+                if literal.get(in_name, values.get(in_name)) not in (None, ""):
+                    continue
             # A required input is also satisfied when its schema declares a
             # default value: the engine will substitute it at run time, so
             # the user never needs to wire or set it.
-            if _spec_has_default(spec):
+            elif in_name in values or in_name in literal or _spec_has_default(spec):
                 continue
             report.node(
                 node_id,
@@ -498,6 +526,48 @@ def _report_masks(
         )
 
 
+def _report_addresses(
+    report: _Report,
+    workflow: dict[str, Any],
+    registry: Any,
+    parameters: dict[str, Any] | None,
+    uploaded: Collection[str] = (),
+) -> None:
+    """An error for each address a step is sure to fail on, a warning for one in a tool step.
+
+    The texts name the scheme and never the address, which can hold a key. The
+    editor reads the sentences (web/src/features/issues/engineIssues.ts);
+    tests/fixtures/address_messages.json holds both sides to them. A search
+    that fails must not fail the validation.
+    """
+    from bionodulo.workflow.cloud_files import unfetchable_addresses
+
+    try:
+        found = unfetchable_addresses(workflow, registry, parameters=parameters, uploaded=uploaded)
+    except Exception:
+        logger.warning("Could not look for addresses no step can fetch", exc_info=True)
+        return
+    for address in found:
+        *hosts, node_id = address.path
+        from_s3 = address.scheme == "s3"
+        if not address.certain:
+            source = "S3 Download" if from_s3 else "Input File, or the input step for this kind of file,"
+            outcome = f"which most tools cannot open. Put {source} in front of it and link the two."
+        elif not address.fetches:
+            outcome = "which this step cannot fetch: it opens files only. Name files it can open."
+        else:
+            advice = "Use S3 Download in its place." if from_s3 else "Choose a file or give an https address."
+            outcome = f"which this step cannot fetch: it fetches http, https and ftp. {advice}"
+        message = "".join(f"Subgraph '{host}': " for host in hosts) + (
+            f"Node '{node_id}' ({address.type}): '{address.input}' holds an address that begins with "
+            f"{address.scheme}://, {outcome}"
+        )
+        if address.certain:
+            report.node(address.path[0], "missing_required_value", message, None if hosts else address.input)
+        else:
+            report.warnings.append(message)
+
+
 def _input_is_unknown(graph: WorkflowGraph, node_id: str, port: str) -> bool:
     """Whether a link into *port* of a node that runs its class goes into an input the node does not have.
 
@@ -546,6 +616,87 @@ def _warn_of_links_into_one_value(graph: WorkflowGraph, report: _Report) -> None
                     f"Node '{node_id}' ({graph.node_type(node_id)}) input '{port}' takes one value but "
                     f"{count} links go into it: the run uses only the last of them that has a value"
                 )
+
+
+def _warn_of_outputs_not_made(
+    graph: WorkflowGraph, fed_inputs: frozenset[tuple[str, str]], report: _Report,
+) -> None:
+    """A warning for each link from an output its node does not make with the settings it has.
+
+    Only of a node whose plan alone says which outputs a run makes, and only
+    when all of its settings are known: one a link or a port of the subgraph
+    feeds, or that holds a ``{{parameter}}``, may choose another output in
+    the run. Then nothing is said, as when the plan cannot be made: a wrong
+    warning is worse than a missing one.
+    """
+    from bionodulo.nodes.planned_outputs import outputs_not_made, plan_names_all_outputs
+
+    made_by: dict[str, dict[str, Any] | None] = {}
+    for link in graph.links:
+        src, port, dst = link.ref.source, link.ref.source_port, link.ref.target
+        if src not in graph.nodes or dst not in graph.nodes or not port:
+            continue
+        if any(_does_not_run(graph.nodes[node_id]) for node_id in (src, dst)):
+            continue
+        node_class = graph.node_class(src)
+        if node_class is None or not plan_names_all_outputs(node_class) or port not in node_class.RETURN_NAMES:
+            continue
+        if src not in made_by:
+            made_by[src] = _outputs_made(graph, src, fed_inputs)
+        made = made_by[src]
+        if made is None or port not in (missing := outputs_not_made(node_class, made)):
+            continue
+        rest = ", ".join(name for name in node_class.RETURN_NAMES if name not in missing) or "nothing"
+        report.warnings.append(
+            f"Node '{src}' ({graph.node_type(src)}) does not make its output '{port}' with these settings, "
+            f"so the link into '{dst}' carries nothing; it makes: {rest}"
+        )
+
+
+def _outputs_made(
+    graph: WorkflowGraph, node_id: str, fed_inputs: frozenset[tuple[str, str]],
+) -> dict[str, Any] | None:
+    """The outputs a run of the node makes, or None when that cannot be told before the run."""
+    from bionodulo.execution.engine.inputs import without_empty_numbers
+    from bionodulo.nodes.planned_outputs import outputs_made_with
+
+    declared = graph.input_types(node_id) or {}
+    specs = {
+        str(name): spec
+        for section in ("required", "optional") if isinstance(declared.get(section), dict)
+        for name, spec in declared[section].items()
+    }
+    fed = {str(link.ref.target_port) for link in graph.incoming.get(node_id, ())}
+    fed |= {name for inner_id, name in fed_inputs if inner_id == node_id}
+    if any(_is_a_setting(specs[name]) for name in fed & specs.keys()):
+        return None
+    values = graph.values_with_defaults(node_id)
+    several = graph.list_input_names(node_id)
+    values |= {name: ["linked"] if name in several else "linked" for name in fed & specs.keys()}
+    if _iter_workflow_parameter_references(values, node_id):
+        return None
+    node_class = graph.node_class(node_id)
+    try:
+        return outputs_made_with(node_class, without_empty_numbers(node_class, values))
+    except Exception:  # noqa: BLE001 - what cannot be planned is not judged
+        logger.debug("The outputs of %s could not be planned", node_id, exc_info=True)
+        return None
+
+
+def _is_a_setting(spec: Any) -> bool:
+    """Whether an input takes a value that is no file: a widget of the editor, a list of plain values or a port for one."""
+    kinds = port_types(spec[0] if isinstance(spec, (list, tuple)) and spec else spec)
+    return is_parameter_spec(spec) or {kind.removesuffix("_LIST") for kind in kinds} <= WIDGET_TYPES
+
+
+def _is_a_number_without_default(spec: Any) -> bool:
+    """Whether an input takes a number and its declaration gives none: no default, or an empty one."""
+    parts = spec if isinstance(spec, (list, tuple)) else (spec,)
+    if not parts or parts[0] not in ("INT", "FLOAT"):
+        return False
+    options = parts[1] if len(parts) > 1 and isinstance(parts[1], dict) else {}
+    default = options.get("default")
+    return options.get("multiple") is not True and (not isinstance(default, (int, float)) or isinstance(default, bool))
 
 
 def _spec_has_default(spec: Any) -> bool:
@@ -912,7 +1063,8 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
 
     The same part the executor plans (``bionodulo.execution.engine.plan.upstream_closure``).
     A target the workflow does not have refuses the run there, and here
-    (ValueError).
+    (ValueError). An ``edges`` that is no list stays as it is, for the check
+    of the part to refuse.
     """
     targets = [str(node_id) for node_id in target_nodes]
     raw = workflow.get("nodes", [])
@@ -929,10 +1081,9 @@ def run_scope(workflow: dict[str, Any], target_nodes: Iterable[str]) -> dict[str
         if isinstance(raw, dict)
         else [node for node in raw or [] if isinstance(node, dict) and str(node.get("id")) in scope]
     )
-    edges = [
-        edge for edge in workflow.get("edges", []) or []
-        if edge_source(edge) in scope and edge_target(edge) in scope
-    ]
+    edges: Any = workflow.get("edges") or []
+    if isinstance(edges, list):
+        edges = [edge for edge in edges if edge_source(edge) in scope and edge_target(edge) in scope]
     return {**workflow, "nodes": nodes, "edges": edges}
 
 
@@ -945,15 +1096,22 @@ def _broken_links_of_selection(workflow: dict[str, Any], scope: dict[str, Any]) 
     part = WorkflowGraph.read(scope).nodes
     return [
         Issue(None, "invalid_edge", broken_link_text(position, edge))
-        for position, edge in enumerate(workflow.get("edges") or [], 1)
+        for position, edge in enumerate(listed_edges(workflow), 1)
         if edge_ref(edge) is None and (not edge_target(edge) or edge_target(edge) in part)
     ]
 
 
 def validate_selection(
-    workflow: dict[str, Any], registry: Any, target_nodes: Iterable[str]
+    workflow: dict[str, Any],
+    registry: Any,
+    target_nodes: Iterable[str],
+    *,
+    parameters: dict[str, Any] | None = None,
+    uploaded: Collection[str] = (),
 ) -> tuple[ValidationResult, dict[str, Any] | None]:
     """Validate what a run of *target_nodes* executes (the whole workflow when there are none).
+
+    *parameters* and *uploaded* as in :func:`validate_workflow`.
 
     Returns the result and the part validated, None when a target is not in
     the workflow. The engine refuses a node id that is no plain name before
@@ -963,7 +1121,7 @@ def validate_selection(
     """
     targets = list(target_nodes)
     if not targets:
-        return validate_workflow(workflow, registry), workflow
+        return validate_workflow(workflow, registry, parameters=parameters, uploaded=uploaded), workflow
     try:
         scope = run_scope(workflow, targets)
     except ValueError as exc:
@@ -976,6 +1134,7 @@ def validate_selection(
         *(issue for issue in _node_id_issues(workflow, 0) if issue.message not in known),
         *_broken_links_of_selection(workflow, scope),
     ]
+    _report_addresses(report, scope, registry, parameters, uploaded)
     return _with_semantics(report, graph, sorted_order, scope, registry), scope
 
 
@@ -1024,7 +1183,8 @@ def validate_for_run(
     The structure is checked by :func:`validate_workflow`, the same function
     ``POST /api/workflow/validate`` uses, over the part of the workflow a run
     of ``options["target_nodes"]`` executes, with the run's
-    ``options["parameters"]`` counted as defined. The data contracts are then
+    ``options["parameters"]`` counted as defined, and an address a step cannot
+    fetch is looked for with the values the run will use. The data contracts are then
     checked once, by *check_semantics* (the engine's
     ``WorkflowExecutor.check_semantics``), with the values the run will use;
     without one (no engine at hand) they are not checked here.
@@ -1051,6 +1211,7 @@ def validate_for_run(
     report, _graph, sorted_order = _check_level(scope, registry, extra, depth=0)
     if target_nodes:
         report.issues[:0] = _broken_links_of_selection(workflow, scope)
+    _report_addresses(report, scope, registry, parameters if isinstance(parameters, dict) else {})
     if report.issues:
         return RunRefusal("invalid", report.result(sorted_order, {}))
 
@@ -1092,7 +1253,7 @@ def preflight_facts(
 
     def visit(level: dict[str, Any], prefix: str, depth: int) -> None:
         graph = WorkflowGraph.read(level, registry)
-        edges = level.get("edges", [])
+        edges = listed_edges(level)
         for node_id, node in graph.nodes.items():
             if graph.is_ui_only(node_id) or _does_not_run(node):
                 continue

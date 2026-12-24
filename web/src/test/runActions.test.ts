@@ -6,7 +6,7 @@ import { ApiError } from '../api/client';
 import { CANCELLED_RUNS_TOAST_ID, runFeedback, runToastId } from '../features/runFeedback/runFeedback';
 import { foreignContent } from '../features/runs/foreignContent';
 import { isOwnRunId, ownRunIdsAtom } from '../features/runs/runOwnership';
-import { getRuns, setRuns } from '../state/runs';
+import { getRuns, setRuns, updateRun } from '../state/runs';
 import {
   createCancelRunHandler,
   createCancelRunsHandler,
@@ -179,6 +179,26 @@ describe('run cancellation', () => {
     expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/quick/cancel');
     expect(updateRun).toHaveBeenCalledWith('quick', expect.objectContaining({ status: 'cancelled' }));
   });
+
+  it.each([
+    ['completed', 'completed', false],
+    ['error', 'error', false],
+    ['cancelled', 'cancelled', true],
+    ['running', 'cancelled', true],
+  ] as const)('a cloud run that is %s when the cancel answers is %s in the list', async (meanwhile, shown, told) => {
+    const cloudRun = run({ status: 'running', options: { cloud: true } });
+    setRuns([cloudRun]);
+    // The website answers a cancel of a run that is over with success as well.
+    mocks.cancelCloudRun.mockImplementation(async () => {
+      updateRun('run', { status: meanwhile });
+      return { runId: 'run', status: 'cancelled' };
+    });
+
+    await createCancelRunHandler({ updateRun })(cloudRun, { confirm: false });
+
+    expect(getRuns().map(item => item.status)).toEqual([shown]);
+    expect(getNotificationsSnapshot().map(item => item.title)).toEqual(told ? ['Run cancelled'] : []);
+  });
 });
 
 describe('cancelling several runs at once', () => {
@@ -256,7 +276,7 @@ describe('queue and history actions', () => {
 describe('clearing the queue', () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('ends the messages of the cleared runs, leaving only "Queue cleared"', async () => {
+  it('ends the messages of the cleared runs and keeps a cloud run that waits for its machine, leaving only "Queue cleared"', async () => {
     vi.useFakeTimers();
     mocks.apiPost.mockResolvedValue({});
     runFeedback.onSubmitted('waiting', 'Waiting run');
@@ -276,7 +296,7 @@ describe('clearing the queue', () => {
     expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/clear');
     expect(onCleared).toHaveBeenCalledExactlyOnceWith(['waiting']);
     expect(onCleared.mock.invocationCallOrder[0]).toBeLessThan(setRuns.mock.invocationCallOrder[0]);
-    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['active']);
+    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['active', 'cloud']);
     expect(runFeedback.phaseOf('waiting')).toBe('cancelled');
     expect(getNotificationsSnapshot().map(item => [item.id.startsWith('run:') ? item.id : 'other', item.title]))
       .toEqual([['other', 'Queue cleared'], ['run:active', 'Starting Active run']]);
@@ -287,6 +307,19 @@ describe('clearing the queue', () => {
     runFeedback.onSubmitted('waiting', 'Waiting run');
     await createClearQueueHandler({ getRuns: () => [run({ run_id: 'waiting' })], setRuns: vi.fn() })();
     expect(runFeedback.phaseOf('waiting')).toBe('queued');
+  });
+});
+
+describe('clearing the history', () => {
+  it('forgets the finished runs of this computer and keeps every cloud run', async () => {
+    mocks.apiPost.mockResolvedValue({});
+    const runs = [
+      run({ run_id: 'done', status: 'completed' }), run({ run_id: 'going', status: 'running' }),
+      run({ run_id: 'cloud', status: 'completed', options: { cloud: true } }),
+    ];
+    const setRuns = vi.fn((update: (previous: RunRecord[]) => RunRecord[]) => update(runs));
+    await createClearHistoryHandler({ setRuns })();
+    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['going', 'cloud']);
   });
 });
 

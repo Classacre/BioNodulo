@@ -6,7 +6,7 @@ import i18n from '../../i18n';
 import { confirmDialog, type DialogOptions } from '../../state/dialogs';
 import { logError } from '../../state/logging';
 import { toast } from '../../state/notifications';
-import { normalizeNodeStatuses } from '../../state/runs';
+import { getRuns, normalizeNodeStatuses } from '../../state/runs';
 import type { RunRecord, Workflow } from '../../types';
 import { createWorkflowId, withWorkflowId } from '../../utils/workflowId';
 import { runFeedback } from '../runFeedback/runFeedback';
@@ -76,7 +76,12 @@ export function cancelRunQuestion(run: RunRecord): DialogOptions {
   };
 }
 
-/** Cancels the run where it runs; true when it was cancelled, false (with a message) when that failed. */
+/**
+ * Cancels the run where it runs; true when it was cancelled, false when that
+ * failed (with a message) or when the run had ended by itself before the
+ * answer came: the website answers such a cancel like any other, and the run
+ * keeps the end the list has by then.
+ */
 export async function requestCancel(run: RunRecord, { updateRun }: CancelDeps): Promise<boolean> {
   try {
     if (run.options?.cloud === true) {
@@ -84,6 +89,8 @@ export async function requestCancel(run: RunRecord, { updateRun }: CancelDeps): 
     } else {
       await apiPost(`/api/queue/${encodeURIComponent(run.run_id)}/cancel`);
     }
+    const status = getRuns().find(candidate => candidate.run_id === run.run_id)?.status;
+    if (status === 'completed' || status === 'error') return false;
     updateRun(run.run_id, { status: 'cancelled', end_time: new Date().toISOString() });
     return true;
   } catch (err) {
@@ -134,6 +141,21 @@ export function createCancelRunsHandler(deps: CancelDeps & { workflowName?: stri
   };
 }
 
+/**
+ * Shows the workflow of a cloud run: its tab, or in the desktop app, which
+ * opens no cloud workflow itself, the hosted editor in the browser when that
+ * tab is closed. Resolves to whether it is a tab here.
+ */
+async function showCloudRunWorkflow(run: RunRecord, openCloudWorkflow: (id: string) => Promise<boolean>): Promise<boolean> {
+  if (!run.workflow_id) throw new Error(i18n.t('console.actions.noRunWorkflowSnapshot'));
+  if (await openCloudWorkflow(run.workflow_id)) return true;
+  const cloudId = run.options?.cloudWorkflowId;
+  if (typeof cloudId !== 'string') throw new Error(i18n.t('console.actions.couldNotLoadWorkflow'));
+  const { openOnWebsite } = await import('./cloudRunTrouble');
+  openOnWebsite(cloudId);
+  return false;
+}
+
 export function createLoadRunWorkflowHandler({ openCloudWorkflow, pollCloudRun, addWorkflow, editorMode, canvasRef }: {
   openCloudWorkflow: (id: string) => Promise<boolean>;
   pollCloudRun: PollCloudRun;
@@ -144,8 +166,7 @@ export function createLoadRunWorkflowHandler({ openCloudWorkflow, pollCloudRun, 
   return async (run: RunRecord) => {
     try {
       if (run.options?.cloud === true) {
-        if (!run.workflow_id) throw new Error(i18n.t('console.actions.noRunWorkflowSnapshot'));
-        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(i18n.t('console.actions.couldNotLoadWorkflow'));
+        if (!await showCloudRunWorkflow(run, openCloudWorkflow)) return;
         pollCloudRun(run.run_id, { workflow_id: run.workflow_id, workflow_name: run.workflow_name });
         toast.success(i18n.t('console.actions.workflowLoadedFromRun'), { message: run.workflow_name });
         return;
@@ -185,8 +206,7 @@ export function createRetryRunHandler({ openCloudWorkflow, pollCloudRun }: {
   return async (run: RunRecord): Promise<string | undefined> => {
     try {
       if (run.options?.cloud === true) {
-        if (!run.workflow_id) throw new Error(i18n.t('console.actions.noRunWorkflowSnapshot'));
-        if (!await openCloudWorkflow(run.workflow_id)) throw new Error(i18n.t('console.actions.couldNotLoadWorkflow'));
+        if (!await showCloudRunWorkflow(run, openCloudWorkflow)) return undefined;
         pollCloudRun(run.run_id, {
           workflow_id: run.workflow_id, workflow_name: run.workflow_name, start_time: run.start_time,
         });
@@ -264,7 +284,8 @@ export function createClearQueueHandler({ getRuns, setRuns }: {
       runFeedback.onCleared(getRuns()
         .filter(run => run.status === 'pending' && run.options?.cloud !== true)
         .map(run => run.run_id));
-      setRuns(prev => prev.filter(run => run.status !== 'pending'));
+      // A cloud run waits for its machine, not in this queue: taken off the list it would come back as a local run nothing can stop.
+      setRuns(prev => prev.filter(run => run.status !== 'pending' || run.options?.cloud === true));
       toast.success(i18n.t('console.actions.queueCleared'));
     } catch (err) {
       logError('app.queue.clear', err);
@@ -286,7 +307,8 @@ export function createClearHistoryHandler({ setRuns }: {
     if (!ok) return;
     try {
       await apiPost('/api/history/clear');
-      setRuns(prev => prev.filter(run => run.status === 'pending' || run.status === 'running'));
+      // The engine's history holds no cloud run: it is not in what was cleared.
+      setRuns(prev => prev.filter(run => run.status === 'pending' || run.status === 'running' || run.options?.cloud === true));
       toast.success(i18n.t('console.actions.historyCleared'));
     } catch (err) {
       logError('app.history.clear', err);

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +29,7 @@ from bionodulo.execution.engine.inputs import (
     refuse_app_files,
     resolve_inputs,
     with_defaults,
+    without_empty_numbers,
 )
 from bionodulo.execution.engine.control_flow import (
     LOOP_RESULT_PORTS,
@@ -59,7 +59,8 @@ from bionodulo.execution.engine.plan import (
 from bionodulo.execution.engine.subgraph import dry_run_subgraph, is_subgraph_node
 from bionodulo.workflow.control_flow import executes_loop_body, executes_try_catch_branches
 from bionodulo.execution.events import SCOPE_LOOP_BODY, SCOPE_TRY_CATCH
-from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port
+from bionodulo.nodes.planned_outputs import outputs_by_name, planned_output_paths
+from bionodulo.workflow.graph import edge_source, edge_source_port, edge_target, edge_target_port, listed_edges
 from bionodulo.workflow.ui_nodes import node_flag
 
 if TYPE_CHECKING:
@@ -84,99 +85,6 @@ _JOINED_TO_A_WORD = r"[\w.\-/\\]"
 
 
 _AFTER_A_ONE_LETTER_OPTION = r"(?<=^-[A-Za-z])|(?<=[\s'\"]-[A-Za-z])"
-
-
-def planned_output_paths(
-    node_class: Any,
-    resolved_params: dict[str, Any],
-    node_dir: Path,
-) -> list[Path] | dict[str, Any]:
-    """Plan node outputs without invoking the node's run method."""
-    if node_class is None or not hasattr(node_class, "PLAN_OUTPUTS"):
-        return []
-
-    with tempfile.TemporaryDirectory(prefix="bionodulo-dry-run-") as scratch:
-        scratch_dir = Path(scratch)
-        plan_inputs = dict(resolved_params)
-        scratch_output_dir = scratch_dir / str(getattr(node_class, "NODE_ID", "") or "")
-        plan_inputs["output"] = str(scratch_output_dir)
-        plan_inputs["output_dir"] = str(scratch_output_dir)
-        planned = node_class.PLAN_OUTPUTS(plan_inputs, scratch_dir)
-        return remap_planned_paths(planned, scratch_dir, node_dir)
-
-
-def remap_planned_paths(
-    value: Any,
-    scratch_dir: Path,
-    node_dir: Path,
-) -> Any:
-    if isinstance(value, Path):
-        try:
-            return node_dir / value.relative_to(scratch_dir)
-        except ValueError:
-            return value
-    if isinstance(value, str):
-        try:
-            path = Path(value)
-            return str(node_dir / path.relative_to(scratch_dir))
-        except ValueError:
-            return value
-    if isinstance(value, list):
-        return [remap_planned_paths(item, scratch_dir, node_dir) for item in value]
-    if isinstance(value, tuple):
-        return tuple(remap_planned_paths(item, scratch_dir, node_dir) for item in value)
-    if isinstance(value, dict):
-        return {
-            key: remap_planned_paths(item, scratch_dir, node_dir)
-            for key, item in value.items()
-        }
-    return value
-
-
-def planned_output_map(
-    node_class: Any,
-    planned_paths: list[Path] | tuple[Any, ...] | dict[str, Any],
-) -> dict[str, Any]:
-    custom_mapper = getattr(node_class, "MAP_PLANNED_OUTPUTS", None)
-    if callable(custom_mapper):
-        mapped = custom_mapper(planned_paths)
-        if not isinstance(mapped, dict):
-            raise TypeError(
-                f"{getattr(node_class, 'NODE_ID', node_class)!r} "
-                "MAP_PLANNED_OUTPUTS must return a mapping"
-            )
-
-        def normalize(value: Any) -> Any:
-            if isinstance(value, Path):
-                return str(value)
-            if isinstance(value, list):
-                return [normalize(item) for item in value]
-            if isinstance(value, tuple):
-                return tuple(normalize(item) for item in value)
-            if isinstance(value, dict):
-                return {
-                    str(name): normalize(item)
-                    for name, item in value.items()
-                }
-            return value
-
-        return {
-            str(name): normalize(value)
-            for name, value in mapped.items()
-        }
-
-    if isinstance(planned_paths, dict):
-        return {
-            str(name): str(path) if isinstance(path, Path) else path
-            for name, path in planned_paths.items()
-        }
-
-    return_names = getattr(node_class, "RETURN_NAMES", ()) or ()
-    outputs: dict[str, Any] = {}
-    for idx, path in enumerate(planned_paths or []):
-        name = return_names[idx] if idx < len(return_names) else f"output_{idx}"
-        outputs[str(name)] = str(path) if isinstance(path, Path) else path
-    return outputs
 
 
 def dry_run_command(
@@ -459,7 +367,7 @@ async def preview_run(
             node_executables = list(getattr(node_class, "REQUIRED_EXECUTABLES", []) or []) if node_class else []
             node_requires_gpu = bool(getattr(node_class, "REQUIRES_GPU", False)) if node_class else False
             if node_requires_gpu and explicit_dorado_cpu_mode(
-                node, workflow.get("edges", []), nested=nested, node_id=node_id
+                node, listed_edges(workflow), nested=nested, node_id=node_id
             ):
                 node_requires_gpu = False
             executables.update(str(item) for item in node_executables)
@@ -488,7 +396,7 @@ async def preview_run(
                 continue
             resolved_inputs = resolve_inputs(registry, node_id, node, edge_map, node_outputs, workflow_parameters)
             given_params = with_defaults(node, resolved_inputs, node_class, workflow_parameters)
-            resolved_params = threads_for_pass(given_params)
+            resolved_params = threads_for_pass(without_empty_numbers(node_class, given_params))
             upstream_keys: dict[str, str | None] = {}
             for edge in edge_map.get(node_id, []):
                 source = edge_source(edge)
@@ -535,7 +443,7 @@ async def preview_run(
                 requirements["environment_missing"] = f"The run stops this step if it starts a tool. {refusal}"
 
             node_dir = level_dir / node_id
-            planned_outputs = planned_output_map(node_class, planned_output_paths(node_class, resolved_params, node_dir))
+            planned_outputs = outputs_by_name(node_class, planned_output_paths(node_class, resolved_params, node_dir))
             command = dry_run_command(node_class, resolved_params, node_dir)
             node_outputs[node_id] = planned_outputs
 

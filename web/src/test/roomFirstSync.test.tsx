@@ -197,14 +197,14 @@ describe('a room that outlived its last session (a team member)', () => {
     sync.stop();
   });
 
-  it('takes a room stamped at the tab\'s revision while others are in it, as one undo step', () => {
+  it('takes a room stamped at the tab\'s revision while others are in it, and that is no undo step', () => {
     const tab: TabRef = { current: tuesday };
     const doc = arrived(roomOf(monday, { revision: R2 }));
     const beforeReplace = vi.fn();
     const sync = new RoomSync(doc, 'wf', member(tab, { countOthers: () => 1, beforeReplace }));
     sync.start(true);
 
-    expect(beforeReplace).toHaveBeenCalledTimes(1);
+    expect(beforeReplace).not.toHaveBeenCalled();
     expect(tabNodes(tab.current)).toEqual([['a', { x: 1 }], ['z', {}]]);
     expect(roomNodes(doc)).toEqual([['a', { x: 1 }], ['z', {}]]);
     sync.stop();
@@ -345,12 +345,12 @@ describe('the questions', () => {
     sync.stop();
   });
 
-  it('"Use the session\'s version" puts the room into the tab, one undo step away from what it held', async () => {
+  it('"Use the session\'s version" puts the room into the tab, and that is no undo step', async () => {
     const { tab, doc, sync, copies, beforeReplace } = abandonedEdits('theirs');
     await waitFor(() => expect(sync.bound).toBe(true));
     expect(tabNodes(tab.current)).toEqual([['a', { x: 1 }], ['unsaved', {}]]);
     expect(roomNodes(doc)).toEqual([['a', { x: 1 }], ['unsaved', {}]]);
-    expect(beforeReplace).toHaveBeenCalledTimes(1);
+    expect(beforeReplace).not.toHaveBeenCalled();
     expect(copies).toEqual([]);
     sync.stop();
   });
@@ -755,7 +755,7 @@ describe('a team member whose saved workflow is newer than its room', () => {
     view.unmount();
   }, 20000);
 
-  it('takes a live room as one undo step, and Undo brings back what the tab held', async () => {
+  it('takes a live room without an undo step: Undo right after it leaves the tab and the room as they are', async () => {
     const { api, view } = await openCloudEditor(tuesday, R2);
     // Others are in the room, and its stamp says it is at the tab's revision: the room is the newer side.
     const docs = connection.docs as RoomDocs;
@@ -774,9 +774,11 @@ describe('a team member whose saved workflow is newer than its room', () => {
     await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 1 }], ['z', {}]]));
     // What a room hands a tab is not this person's, so no queue mode runs it.
     expect(foreignContent.has('saved-a')).toBe(true);
-    expect(api.current.history.canUndo()).toBe(true);
+    expect(api.current.history.canUndo()).toBe(false);
     act(() => api.current.history.undo());
-    await waitFor(() => expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 2 }], ['b', {}], ['c', {}]]));
+    await settle();
+    expect(tabNodes(api.current.activeWorkflow)).toEqual([['a', { x: 1 }], ['z', {}]]);
+    expect(roomNodes(doc)).toEqual([['a', { x: 1 }], ['z', {}]]);
     detach();
     view.unmount();
   }, 20000);

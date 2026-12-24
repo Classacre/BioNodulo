@@ -6,8 +6,9 @@ import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiGet } from '../api/client';
 import { configureWebsiteApi } from '../api/session';
-import { getCurrentUser, WebsiteApiError } from '../api/website';
+import { getCurrentUser, submitCloudRun, WebsiteApiError } from '../api/website';
 import { getAuthUser, getToken, setAuthUser, setToken } from '../auth/authStorage';
+import { cloudTrouble } from '../features/cloudRuns/accountNotices';
 import { applyTokens, initDesktopOAuth, signOutOAuth, type OAuthConfig } from '../hooks/cloud/desktopOAuth';
 import { setLanguage } from '../i18n';
 import { authUserAtom } from '../state/appAtoms';
@@ -220,12 +221,16 @@ describe('a 401 of the website', () => {
     expect(renewals).toHaveLength(2);
   });
 
-  it('is what the caller gets when the renewal meets an outage', async () => {
+  it('is told as an outage, not as a refused sign-in, when the renewal meets one', async () => {
     signIn();
     website = unauthorized;
     provider = () => Promise.reject(new TypeError('Failed to fetch'));
-    await expect(getCurrentUser()).rejects.toMatchObject({ status: 401, message: 'Unauthorized' });
-    expect(asked).toEqual(['access-0']);
+    const error = await getCurrentUser().then(() => null, reason => reason);
+    expect(error).toBeInstanceOf(TypeError);
+    expect(cloudTrouble(error)).toBe('noAnswer');
+    // A submission that got this answer started nothing: its outcome is known.
+    await expect(submitCloudRun('row')).rejects.not.toHaveProperty('outcomeUnknown');
+    expect(asked).toEqual(['access-0', 'access-0']);
     expect(shown()?.id).toBe('user_ada');
   });
 

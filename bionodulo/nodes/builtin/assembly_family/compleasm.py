@@ -27,6 +27,14 @@ class CompleasmNode(CommandNode):
     ]
     RETURN_TYPES = ("TSV", "TSV", "GFF", "FASTA", "TXT")
     RETURN_NAMES = ("full_table_busco", "full_table", "miniprot", "translated_protein", "summary")
+    OUTPUT_NAME_BY_BASENAME = {
+        "full_table_busco.tsv": "full_table_busco",
+        "full_table.tsv": "full_table",
+        "miniprot.gff": "miniprot",
+        "translated_protein.fasta": "translated_protein",
+        "summary.txt": "summary",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["compleasm"]
     DOCUMENTATION_URL = "https://github.com/huangnengCSU/compleasm"
     CITATION_DOIS = ["10.1101/2023.06.03.543588"]
@@ -98,7 +106,7 @@ class CompleasmNode(CommandNode):
             "-l",
             lineage,
             "-t",
-            f"${{GALAXY_SLOTS:-{inputs.get('threads', 1)}}}",
+            str(inputs.get("threads", 1)),
         ]
         if inputs.get("specified_contigs"):
             cmd.extend(["--specified_contigs", str(inputs.get("specified_contigs"))])

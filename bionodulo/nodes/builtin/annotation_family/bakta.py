@@ -59,6 +59,22 @@ class BaktaNode(CommandNode):
         "annotation_plot",
         "logfile",
     )
+    OUTPUT_NAME_BY_BASENAME = {
+        "annotation_tsv.tsv": "annotation_tsv",
+        "annotation_gff3.gff3": "annotation_gff3",
+        "annotation_gbff.gbff": "annotation_gbff",
+        "annotation_embl.embl": "annotation_embl",
+        "annotation_fna.fasta": "annotation_fna",
+        "annotation_ffn.fasta": "annotation_ffn",
+        "annotation_faa.fasta": "annotation_faa",
+        "hypotheticals_tsv.tsv": "hypotheticals_tsv",
+        "hypotheticals_faa.fasta": "hypotheticals_faa",
+        "summary_txt.txt": "summary_txt",
+        "annotation_json.json": "annotation_json",
+        "annotation_plot.svg": "annotation_plot",
+        "logfile.txt": "logfile",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["bakta", "ln", "mkdir", "cp", "tee"]
     REQUIRED_CONDA_PACKAGES = ["bakta", "coreutils"]
     DOCUMENTATION_URL = "https://github.com/oschwengers/bakta"

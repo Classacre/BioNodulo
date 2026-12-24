@@ -9,25 +9,18 @@
 // workflow, a run this computer's engine queued for the assistant or a due
 // trigger.
 
-import type { CloudMissingFile, RunInputs } from '@bionodulo/contract';
+import type { CloudMissingFile, RunCompute, RunInputs } from '@bionodulo/contract';
 import { getDefaultStore } from 'jotai';
 import type { AIChatStep } from '../../api/aiChat';
 import { ApiError, apiGet } from '../../api/client';
 import type { RunOptions } from '../../api/runs';
-import {
-  localDirectorySize,
-  localFileSize,
-  uploadWorkspaceDirectoryToCloud,
-  uploadWorkspaceFileToCloud,
-} from '../../api/cloudFiles';
-import { CloudRunSubmissionError } from '../../api/website';
+import { CloudRunSubmissionError, FormerAccountRunError } from '../../api/website';
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
 import i18n from '../../i18n';
-import { isCuratedTemplateInputArtifact } from '../../localTemplates';
 import { getSetting } from '../../settings/store';
 import { computeRatesAtom, computeSpecAtom } from '../../state/appAtoms';
-import { confirmDialog, promptDialog } from '../../state/dialogs';
+import { promptDialog } from '../../state/dialogs';
 import { appendLog } from '../../state/logs';
 import { toast } from '../../state/notifications';
 import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
@@ -44,18 +37,16 @@ import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
 import type { CloudRunMonitor } from '../cloudRuns/useCloudRunMonitor';
 import { confirmMissingTools, passesIssueGate, RUN_GATE_TOAST_ID } from '../issues/useRunGate';
 import { showConsole } from '../layout/layoutActions';
-import { dryRunSummary, runFeedback, type DryRunSummary } from '../runFeedback/runFeedback';
+import { dryRunSummary, runFeedback, type DryRunSummary, type RunNote } from '../runFeedback/runFeedback';
 import { workflowParamsHashes } from '../runFeedback/runResults';
 import { workflowDocuments } from '../workflow/documents';
 import { foreignContent, queuePauseOf } from './foreignContent';
+import type { CloudRunPress } from './desktopInputs';
 import { oneSubmissionAtATime } from './oneSubmissionAtATime';
 import { rememberOwnRun } from './runOwnership';
 import { revealRunsOnStart } from './runProgress';
 
 const store = getDefaultStore();
-
-/** A local input of at least this size asks before it is uploaded for a cloud run. */
-export const LARGE_CLOUD_INPUT_BYTES = 50 * 1024 * 1024;
 
 /** One press of a run control, and the workflow it was pressed on. */
 export interface RunRequest {
@@ -150,9 +141,9 @@ export function pendingRunRecord(
  * itself (the assistant, a due trigger, a lost cloud submission found again):
  * from now on it is theirs, so Stop reaches it and its end raises a message.
  */
-export function claimRun(runId: string, name = ''): void {
+export function claimRun(runId: string, name = '', note?: RunNote): void {
   rememberOwnRun(runId);
-  runFeedback.onSubmitted(runId, name);
+  runFeedback.onSubmitted(runId, name, note);
 }
 
 const ENGINE_STATUS: Record<string, RunRecord['status']> = {
@@ -210,9 +201,9 @@ export function claimAssistantRun(step: Pick<AIChatStep, 'type' | 'status' | 'na
   if (typeof runId === 'string' && runId) void claimEngineRun(runId, step.name === 'run_workflow' ? workflowName : '');
 }
 
-/** The one place a run this person just started enters the run list. */
-export function registerRun(run: RunRecord): void {
-  claimRun(run.run_id, run.workflow_name);
+/** The one place a run this person just started enters the run list. `note`: what its progress message says besides. */
+export function registerRun(run: RunRecord, note?: RunNote): void {
+  claimRun(run.run_id, run.workflow_name, note);
   addRun(run);
 }
 
@@ -269,65 +260,29 @@ async function promptParameters(workflow: Workflow): Promise<Record<string, unkn
 /**
  * The local files a cloud run reads, as uploads the cloud runner can fetch.
  * The hosted editor's inputs are already uploads, which must be verified; a
- * desktop uploads its workspace files now, asking first for large ones. A
- * file the editor cannot send refuses the run here when the top level names
- * it. One named only inside subgraphs is left out: the website, which knows
- * whether the run would read it, refuses such a run and names the step.
+ * desktop asks, names its workspace files and uploads them now. A file the
+ * editor cannot send refuses the run here. Undefined with `press` halted when
+ * the person answered no or pressed Stop: the press is then over.
  */
 export async function stageCloudRunInputs(
   workflow: Workflow,
   parameters: Record<string, unknown>,
   { editorMode, objectInfo }: Pick<RunSubmissionHost, 'editorMode' | 'objectInfo'>,
+  press: CloudRunPress = { halted: false, stopped: new Promise(() => {}) },
 ): Promise<RunInputs | undefined> {
-  const { baseName, collectLocalInputArtifacts } = await import('../../utils/workflowFiles');
-  // The worker replaces the exact text of the workflow, so that is the key of
-  // an artifact; the file it names is the text without the blanks at its ends.
-  const localArtifacts = collectLocalInputArtifacts(workflow, parameters, objectInfo, { includeCloudUploads: editorMode })
-    .map(artifact => ({ ...artifact, file: artifact.path.trim() }));
-  const artifacts: NonNullable<RunInputs['artifacts']> = {};
-  const refuseUnsent = async (unsent: readonly { path: string; nested?: true; reason?: string }[]) => {
-    const named = unsent.filter(artifact => !artifact.nested);
-    if (named.length === 0) return;
-    const { unsentFilesText } = await import('./cloudFileRefusal');
-    const text = unsentFilesText(named.map(artifact => artifact.path), workflow, parameters, { editorMode, objectInfo });
-    throw new Error([text, ...new Set(named.flatMap(artifact => artifact.reason ?? []))].join(' '));
-  };
+  return editorMode
+    ? (await import('./hostedInputs')).stageHostedRun(workflow, parameters, objectInfo)
+    : (await import('./desktopInputs')).stageDesktopRun(workflow, parameters, objectInfo, press);
+}
 
-  if (editorMode) {
-    const uploads = localArtifacts.filter(({ file, kind }) => !isCuratedTemplateInputArtifact({ path: file, kind }));
-    if (uploads.length === 0) return undefined;
-    const { verifyCloudUploads } = await import('../../api/cloudFileList');
-    const available = await verifyCloudUploads(uploads.map(artifact => artifact.file));
-    await refuseUnsent(uploads.filter(artifact => !available.has(artifact.file)));
-    for (const { path, file, kind } of uploads) if (available.has(file)) artifacts[path] = { uploadKey: file, kind };
-    return Object.keys(artifacts).length > 0 ? { artifacts } : undefined;
-  }
-
-  const sized = await Promise.all(localArtifacts.map(async artifact => {
-    const directory = artifact.kind === 'directory';
-    try {
-      return { ...artifact, size: await (directory ? localDirectorySize(artifact.file) : localFileSize(artifact.file)) };
-    } catch (err) {
-      // The scan of a folder says what is wrong with it; of a file only that it cannot be read.
-      return { ...artifact, size: null, reason: directory && err instanceof Error ? err.message : undefined };
-    }
-  }));
-  await refuseUnsent(sized.filter(artifact => artifact.size === null));
-  if (sized.some(({ size }) => size !== null && size >= LARGE_CLOUD_INPUT_BYTES)) {
-    if (!await confirmDialog(i18n.t('console.actions.cloudLargeFilesConfirm'))) {
-      throw new Error(i18n.t('console.actions.cloudInputUploadCancelled'));
-    }
-  }
-  for (const { path, file, kind, size } of sized) {
-    if (size === null) continue;
-    const key = await (kind === 'directory'
-      ? uploadWorkspaceDirectoryToCloud(file, baseName(file))
-      : uploadWorkspaceFileToCloud(file, baseName(file))
-    ).catch(() => null);
-    if (!key) throw new Error(i18n.t('console.actions.cloudUploadFailed', { name: baseName(file) }));
-    artifacts[path] = { uploadKey: key, kind };
-  }
-  return Object.keys(artifacts).length > 0 ? { artifacts } : undefined;
+/**
+ * Whether a run on this computer has all its files here. A step may hold the
+ * key of a cloud file: the run is then refused with where to save the file,
+ * without a word when nobody pressed anything.
+ */
+async function hasItsFilesHere(request: RunRequest, runs: readonly PlannedRun[], host: RunSubmissionHost): Promise<boolean> {
+  if (!JSON.stringify(request.samples ?? [request.workflow, runs[0].parameters]).includes('uploads/')) return true;
+  return (await import('./cloudFileRefusal')).hasNoCloudOnlyFile(runs, host.objectInfo, request);
 }
 
 interface PlannedRun {
@@ -350,8 +305,9 @@ function plannedRuns(request: RunRequest, parameters: Record<string, unknown>): 
   }));
 }
 
-function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inputs: RunInputs | undefined): RunOptions {
-  const wholeWorkflow = kind === 'run' || kind === 'runOnCloud';
+function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inputs: RunInputs | undefined, machine?: RunCompute): RunOptions {
+  const cloudRow = kind === 'sampleSheet' && request.mode === 'cloud';
+  const wholeWorkflow = kind === 'run' || kind === 'runOnCloud' || cloudRow;
   return {
     name: planned.name,
     parameters: planned.parameters,
@@ -359,7 +315,8 @@ function runOptions(request: RunRequest, kind: RunKind, planned: PlannedRun, inp
     ...(request.mode === 'cloud' ? { forceCloud: true } : { no_cache: !getSetting('bionodulo.cacheEnabled') }),
     ...(request.targetNodes ? { target_nodes: request.targetNodes } : {}),
     ...(kind === 'run' ? { dry_run: request.dryRun, resume_checkpoint: request.resumeCheckpoint } : {}),
-    ...(wholeWorkflow ? { compute: specToRunBody(store.get(computeSpecAtom), store.get(computeRatesAtom)), inputs } : {}),
+    ...(wholeWorkflow ? { compute: machine ?? specToRunBody(store.get(computeSpecAtom), store.get(computeRatesAtom)), inputs } : {}),
+    ...(cloudRow ? { sheetRow: true } : {}),
   };
 }
 
@@ -413,10 +370,10 @@ async function reportDryRun(result: RunRecord): Promise<DryRunSummary> {
  * Lists a queued run as this person's; a cloud run is also followed until it
  * ends. Returns the id it listed the run under, if any.
  */
-function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunRequest, host: RunSubmissionHost): string | undefined {
+function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunRequest, host: RunSubmissionHost, note?: RunNote): string | undefined {
   const { workflow } = planned;
   const name = result.workflow_name || planned.name;
-  const cloud = result as RunRecord & { cloud?: boolean };
+  const cloud = result as RunRecord & { cloud?: boolean; cloud_workflow_id?: string };
   if (!cloud.cloud) {
     registerRun(pendingRunRecord({
       run_id: result.run_id, workflow_id: workflow.id, workflow_name: name,
@@ -437,22 +394,34 @@ function registerSubmitted(result: RunRecord, planned: PlannedRun, request: RunR
   host.cloudRuns.rememberSource(result.run_id, workflow);
   registerRun(pendingRunRecord({
     run_id: result.run_id, workflow_id: workflow.id, workflow_name: name, execution_plan: executionPlan,
-    options: { cloud: true },
+    options: { cloud: true, ...(host.editorMode ? {} : { cloudWorkflowId: cloud.cloud_workflow_id }) },
     cloud_preview_graph: parseCloudPreviewGraph(workflow),
-  }));
+  }), note);
   // Its end is reported from the polled snapshot, as a local run's events report theirs.
   host.cloudRuns.poll(result.run_id, { workflow_id: workflow.id, workflow_name: workflow.name, execution_plan: executionPlan });
   return result.run_id;
 }
 
 /** The website's refusal for files the cloud does not have, in words; null when their code cannot be loaded (its own sentence is then shown). */
-async function describeRefusedFiles(missing: readonly CloudMissingFile[], workflow: Workflow, host: RunSubmissionHost) {
+async function describeRefusedFiles(missing: readonly CloudMissingFile[], workflow: Workflow, host: RunSubmissionHost, afterStart: boolean) {
   try {
-    return (await import('./cloudFileRefusal')).describeMissingFiles(missing, workflow, host);
+    return (await import('./cloudFileRefusal')).describeMissingFiles(missing, workflow, host, { afterStart });
   } catch (err) {
     // The refusal is told in the website's words; Reload brings the code that names the steps.
     if (!notifyCodeLoadFailure(err)) logError('run.missingFiles', err);
     return null;
+  }
+}
+
+/** Words for a reason a sample sheet stopped at this row; the reason as it is when their code cannot be loaded, and for any other run. */
+async function wordsForRow(row: SampleSheetRun | undefined): Promise<(reason: string) => string> {
+  if (!row) return reason => reason;
+  try {
+    const { sheetStoppedAt } = await import('./hostedInputs');
+    return reason => sheetStoppedAt(row, reason);
+  } catch (err) {
+    if (!notifyCodeLoadFailure(err)) logError('run.sheetRow', err);
+    return reason => reason;
   }
 }
 
@@ -469,6 +438,15 @@ async function reportSubmissionError(
 ): Promise<void> {
   if (notifyCodeLoadFailure(err)) return;
   const { workflow } = request;
+  if (err instanceof FormerAccountRunError) {
+    // Not a failure: a run is going, in an account this editor no longer shows.
+    const message = await import('./cloudRunTrouble').then(words => words.tellFormerAccountRun(workflow.name, press.row), (failed: unknown) => {
+      if (!notifyCodeLoadFailure(failed)) throw failed;
+      return err.message;
+    });
+    appendLog({ run_id: 'cloud', node_id: 'engine', level: 'warn', message, timestamp: new Date().toISOString() });
+    return;
+  }
   let message = err instanceof Error ? err.message : String(err);
   if (err instanceof ApiError) {
     try {
@@ -489,8 +467,11 @@ async function reportSubmissionError(
     host.cloudRuns.reconcileSubmission(err.workflowId, workflow.id, { sentAt: press.sentAt, stopped: press.stoppedSince });
   } else if (err instanceof CloudRunSubmissionError) host.cloudRuns.reconcileSubmission(undefined, undefined);
   const failure = FAILURE[kind];
-  const missingFiles = !submitted && err instanceof CloudRunSubmissionError ? err.missingFiles : undefined;
-  const refused = missingFiles?.length ? await describeRefusedFiles(missingFiles, workflow, host) : null;
+  // A row of a sheet is refused by itself: rows before it may have started, and the files are those of its own workflow.
+  const { row } = press;
+  const missingFiles = (row || !submitted) && err instanceof CloudRunSubmissionError ? err.missingFiles : undefined;
+  const refused = missingFiles?.length ? await describeRefusedFiles(missingFiles, row?.workflow ?? workflow, host, submitted) : null;
+  const atRow = await wordsForRow(outcomeUnknown ? undefined : row);
   let level: 'warn' | 'error' = 'warn';
   let line: string;
   const stopped = outcomeUnknown && press.stoppedSince();
@@ -508,11 +489,15 @@ async function reportSubmissionError(
     line = `${title}. ${detail}`;
   } else if (refused) {
     level = 'error';
-    toast.error(refused.title, { message: refused.message });
-    line = refused.line;
+    toast.error(refused.title, { message: atRow(refused.message) });
+    line = atRow(refused.line);
   } else {
     level = 'error';
+    if (kind === 'runOnCloud') message = await import('./cloudRunTrouble').then(words => words.accountTrouble(err), () => null) ?? message;
+    message = atRow(message);
     if (failure.titleKey) toast.error(i18n.t(failure.titleKey), { message });
+    // The message names the first files of a refusal, the console all of them.
+    if (err instanceof Error && 'line' in err && typeof err.line === 'string') message = err.line;
     line = failure.logKey ? i18n.t(failure.logKey, { message }) : message;
   }
   appendLog({ run_id: failure.logRunId, node_id: 'engine', level, message: line, timestamp: new Date().toISOString() });
@@ -536,6 +521,11 @@ interface Sending {
   settled: Promise<void>;
   /** When the last run was sent, by this computer's clock. */
   sentAt: number;
+  /** The machine the person said yes to, and what the started run's message says besides (the desktop's Run on Cloud). */
+  machine?: RunCompute;
+  note?: RunNote;
+  /** The row of a sample sheet being sent, until its run exists. */
+  row?: SampleSheetRun;
   /** The cloud run being sent; settles once it is in the run list, or its answer is known to be lost or a refusal. */
   onItsWay: Promise<void> | null;
   /** Whether a Stop of the workflow went ahead since the press began, also after it was over. */
@@ -633,16 +623,23 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
       && !await confirmMissingTools(workflow, host, request.trigger, press.stopped)) return started;
     if (press.halted) return started;
     const inputs = (kind === 'run' || kind === 'runOnCloud') && request.mode === 'cloud' && !request.dryRun
-      ? await stageCloudRunInputs(workflow, parameters, host)
+      ? await stageCloudRunInputs(workflow, parameters, host, press)
       : undefined;
+    const rowInputs = request.samples && request.mode === 'cloud'
+      ? await (await import('./hostedInputs')).stageSheetRows(request.samples, host.objectInfo)
+      : null;
+    if (press.halted) return started;
     let dryRun: DryRunSummary | null = null;
     const planned = plannedRuns(request, parameters);
+    if (request.mode === 'local' && !request.dryRun && !await hasItsFilesHere(request, planned, host)) return started;
     press.left = planned.length;
-    for (const next of planned) {
+    for (const [index, next] of planned.entries()) {
       if (press.halted) return started;
+      press.row = request.samples?.[index];
       if (request.mode === 'cloud') press.onItsWay = new Promise<void>(resolve => { arrived = resolve; });
       press.sentAt = Date.now();
-      const result = await host.submit(next.workflow, runOptions(request, kind, next, inputs));
+      const result = await host.submit(next.workflow, runOptions(request, kind, next, rowInputs ? rowInputs[index] : inputs, press.machine));
+      press.row = undefined;
       press.left -= 1;
       // Nothing is queued for a dry run, so a later failure is a failed request.
       if (request.dryRun || result.status === 'dry_run') {
@@ -651,7 +648,7 @@ async function submitOnce(request: RunRequest, host: RunSubmissionHost): Promise
       }
       submitted = true;
       // Listed even when Stop came while it was on its way, so Stop can cancel it.
-      const runId = registerSubmitted(result, next, request, host);
+      const runId = registerSubmitted(result, next, request, host, press.note);
       if (runId) started.push(runId);
       arrived();
     }

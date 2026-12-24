@@ -22,6 +22,7 @@ MAX_NUM_READS = 50_000_000
 # Runs in the Python of the workflow's environment, which has pod5; the backend's
 # own Python need not. Arguments: input, output, summary, number of reads, seed.
 SUBSET_PROGRAM = r"""
+import dataclasses
 import hashlib
 import json
 import os
@@ -43,6 +44,49 @@ def count_reads(reader):
     return sum(1 for _ in reader.reads()), False
 
 
+def signal_is_compressed(reader):
+    # In bioconda's build pyarrow knows the type the library gives to a compressed
+    # signal; everywhere else it sees the bytes the type stands for.
+    kind = reader.signal_table.schema.field("signal").type
+    return str(getattr(kind, "storage_type", kind)) == "large_binary"
+
+
+def compressed_read(pod5, np, reader, batch, row):
+    # The read with its signal as it lies in the file. Decoding it would cost time,
+    # and the library cannot do that in bioconda's build.
+    record = batch.get_read(row)
+    chunks, lengths = [], []
+    for signal_row in batch.columns.signal[row].as_py():
+        number, place = divmod(signal_row, reader.signal_batch_row_count)
+        signal_batch = reader.signal_table.get_batch(number)
+        signal = signal_batch.column("signal")
+        signal = getattr(signal, "storage", signal)
+        chunks.append(np.frombuffer(signal[place].as_buffer(), dtype=np.uint8))
+        lengths.append(signal_batch.column("samples")[place].as_py())
+    values = {
+        field.name: getattr(record, field.name)
+        for field in dataclasses.fields(pod5.CompressedRead)
+        if field.name not in ("signal_chunks", "signal_chunk_lengths")
+    }
+    return pod5.CompressedRead(signal_chunks=chunks, signal_chunk_lengths=lengths, **values)
+
+
+def copy_reads(pod5, np, reader, writer, selected):
+    # One read after the other: the library's Repacker works in several threads and
+    # mixes up the order of a file with more than one batch of reads.
+    compressed = signal_is_compressed(reader)
+    first = 0
+    for batch in reader.read_batches():
+        for row in range(batch.num_reads):
+            if first + row not in selected:
+                continue
+            if compressed:
+                writer.add_read(compressed_read(pod5, np, reader, batch, row))
+            else:
+                writer.add_read(batch.get_read(row).to_read())
+        first += batch.num_reads
+
+
 def sha256_file(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -53,6 +97,7 @@ def sha256_file(path):
 
 def main(source, output, summary, num_reads, seed):
     try:
+        import numpy as np
         import pod5
     except ImportError as exc:
         sys.exit(
@@ -65,9 +110,7 @@ def main(source, output, summary, num_reads, seed):
         if os.path.exists(output):
             os.unlink(output)
         with pod5.Writer(output) as writer:
-            for index, read in enumerate(reader.reads()):
-                if index in selected:
-                    writer.add_read(read.to_read())
+            copy_reads(pod5, np, reader, writer, selected)
     payload = {
         "input_pod5": source,
         "output_pod5": output,

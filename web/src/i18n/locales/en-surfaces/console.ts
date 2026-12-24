@@ -79,6 +79,7 @@ export default addSurfaceStrings({
     openSavedWorkflow: 'Open workflow',
     resizeTitle: 'Drag to resize',
     actions: {
+      cloudUploadFailed: 'Cloud upload failed for {{name}}',
       cloudRunAwaitingProgress: 'Cloud run accepted. Waiting for the first worker progress update; startup can take several minutes.',
       cloudRunAwaitingProgressWait: 'Waiting for the first cloud worker progress update… ({{elapsed}} elapsed)',
       cloudOutputsUnverified: 'Run completed, but output verification is not available yet. Refresh the cloud files view to retry.',
