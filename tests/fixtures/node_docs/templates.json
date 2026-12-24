@@ -88,6 +88,26 @@
     "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
   },
   {
+    "finding": "N1096",
+    "node": "humann",
+    "inputs": {
+      "input": "{tmp}/reads.fastq",
+      "taxonomic_profile": "{tmp}/profile.tsv",
+      "nucleotide_database": "{tmp}/chocophlan",
+      "protein_database": "{tmp}/uniref90"
+    },
+    "make": {
+      "reads.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "profile.tsv": "#clade_name\trelative_abundance\nk__Bacteria|s__Escherichia_coli\t100.0\n",
+      "chocophlan/g__Escherichia.s__Escherichia_coli.centroids.v201901_v31.ffn": ">seq\nACGT\n",
+      "uniref90/uniref90_201901b_full.dmnd": "placeholder\n"
+    },
+    "has": ["--taxonomic-profile"],
+    "lacks": ["--bypass-prescreen"],
+    "why": "With bypass-prescreen set, HUMAnN builds its nucleotide database from every file of the ChocoPhlAn directory and ignores the species in the profile, so the required profile and the prescreen threshold would not affect the search at all.",
+    "source": "https://raw.githubusercontent.com/biobakery/humann/9c6dfef873837c0ed281e1093718769d1aea98c9/humann/search/prescreen.py"
+  },
+  {
     "finding": "N0458",
     "node": "samtools_fastx",
     "inputs": {
