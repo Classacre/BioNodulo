@@ -66,7 +66,12 @@ EXPECTED_OUTPUTS = {
     "fasta_to_contig2bin": ("contigs2bin.tsv",),
     "gfa_to_fa": ("out.fa",),
     "kleborate": ("kleborate_concise_results.tsv", "kleborate_results.tsv"),
-    "plasmidfinder": ("Hit_in_genome_seq.fsa", "Plasmid_seqs.fsa", "results_tab.tsv", "results.txt"),
+    "plasmidfinder": (
+        "output_dir/Hit_in_genome_seq.fsa",
+        "output_dir/Plasmid_seqs.fsa",
+        "output_dir/results_tab.tsv",
+        "output_dir/results.txt",
+    ),
     "raven": ("out.fasta", "out.gfa"),
     "shovill": ("out/shovill.log", "out/contigs.fa", "out/spades.gfa"),
     "snippy": ("out/snps.vcf", "out/snps.tab", "out.tgz"),

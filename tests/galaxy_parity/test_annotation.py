@@ -450,14 +450,14 @@ def test_plasmidfinder_renders_commands_outputs_and_validates(tmp_path: Path) ->
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
-        tmp_path / "plasmidfinder" / "Hit_in_genome_seq.fsa",
-        tmp_path / "plasmidfinder" / "Plasmid_seqs.fsa",
-        tmp_path / "plasmidfinder" / "results_tab.tsv",
-        tmp_path / "plasmidfinder" / "results.txt",
+        tmp_path / "plasmidfinder" / "output_dir" / "Hit_in_genome_seq.fsa",
+        tmp_path / "plasmidfinder" / "output_dir" / "Plasmid_seqs.fsa",
+        tmp_path / "plasmidfinder" / "output_dir" / "results_tab.tsv",
+        tmp_path / "plasmidfinder" / "output_dir" / "results.txt",
     ]
     assert node_class.PLAN_OUTPUTS({"output_selection": ["data_json", "result_tsv", "logfile"]}, tmp_path) == [
-        tmp_path / "plasmidfinder" / "data.json",
-        tmp_path / "plasmidfinder" / "results_tab.tsv",
+        tmp_path / "plasmidfinder" / "output_dir" / "data.json",
+        tmp_path / "plasmidfinder" / "output_dir" / "results_tab.tsv",
         tmp_path / "plasmidfinder" / "log.txt",
     ]
     assert node_class.VALIDATE_INPUTS({"input_file": "", "database": "/db/plasmidfinder"}) == (
@@ -521,7 +521,7 @@ def test_staramr_search_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None
     assert info["input"]["optional"]["plasmidfinder_type"][1]["options"] == [
         "include_all",
         "gram_positive",
-        "enterobacteriaceae",
+        "enterobacteriales",
     ]
     assert info["input"]["optional"]["output_selection"][1]["default"] == [
         "mlst_table",
@@ -1026,7 +1026,7 @@ def test_fraggenescan_exposes_galaxy_metadata_and_citation() -> None:
     assert node_info["output_name"] == ["coordinates", "nucleotide_sequences", "protein_sequences", "gff"]
     assert node_info["required_executables"] == ["run_FragGeneScan.pl"]
     assert node_info["required_conda_packages"] == ["fraggenescan"]
-    assert node_info["documentation_url"] == "https://omics.informatics.indiana.edu/FragGeneScan/"
+    assert node_info["documentation_url"] == "https://sourceforge.net/projects/fraggenescan/"
     assert node_info["citation_dois"] == ["10.1093/nar/gkq747"]
     assert node_info["citation_urls"] == ["https://doi.org/10.1093/nar/gkq747"]
     assert "FragGeneScan" in node_info["citation_text"]
@@ -1166,7 +1166,7 @@ def test_prodigal_renders_gene_prediction_command_and_outputs(tmp_path: Path) ->
     assert node_class.PLAN_OUTPUTS({}, tmp_path)[0] == tmp_path / "prodigal" / "output.gbk"
     assert node_class.VALIDATE_INPUTS({"input_fa": ""}) == "input FASTA is required"
     assert node_class.VALIDATE_INPUTS({"input_fa": "contigs.fa", "out_format": "bad"}) == (
-        "out_format must be one of: gbk, gff, sqn, sco"
+        "out_format must be one of: gbk, gff, sco"
     )
     assert node_class.VALIDATE_INPUTS({"input_fa": "contigs.fa", "trans_table": "26"}) == (
         "trans_table must be an integer from 1 to 25"
@@ -1866,7 +1866,7 @@ def test_gffread_renders_conversion_filtering_fasta_and_merge_outputs(tmp_path: 
         }
     ) == (
         "gffread 'annotations with spaces.gtf' -C -O -i 50000 -r chr1:1000..2000 -R "
-        "'-m=chr map.tsv' -F -D -E -t track1 -T -o /work/gffread/output.gtf"
+        "-m 'chr map.tsv' -F -D -E -t track1 -T -o /work/gffread/output.gtf"
     )
     assert node_class.render_command(
         {
@@ -2001,7 +2001,7 @@ def test_gffcompare_renders_multi_input_reference_and_sequence_commands_and_outp
     ) == (
         "mkdir -p /work/gffcompare && ln -s 'sample A.gtf' sample_A_gtf && "
         "ln -s sample-B.gff3 sample-B_gff3 && "
-        "gffcompare -V -o /work/gffcompare/gffcmp -d 100 -p TCONS sample_A_gtf sample-B_gff3"
+        "gffcompare -V -o /work/gffcompare/gffcmp -d 100 sample_A_gtf sample-B_gff3"
     )
     assert node_class.render_command(
         {

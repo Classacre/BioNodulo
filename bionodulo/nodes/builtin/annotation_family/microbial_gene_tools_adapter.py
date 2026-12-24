@@ -27,12 +27,15 @@ class FragGeneScanNode(CommandNode):
     RETURN_TYPES = ("TSV", "FASTA", "FASTA", "GFF")
     RETURN_NAMES = ("coordinates", "nucleotide_sequences", "protein_sequences", "gff")
     REQUIRED_EXECUTABLES = ["run_FragGeneScan.pl"]
-    DOCUMENTATION_URL = "https://omics.informatics.indiana.edu/FragGeneScan/"
+    DOCUMENTATION_URL = "https://sourceforge.net/projects/fraggenescan/"
     CITATION_DOIS = [FRAGGENESCAN_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{FRAGGENESCAN_CITATION_DOI}"]
     CITATION_TEXT = FRAGGENESCAN_CITATION_TEXT
     VERSION = "1.30.0"
+    CACHE_VERSION = "1.30.0-models"
     SHELL = True
+    # Files in FragGeneScan's train folder that every run loads; none of them is a model for -train.
+    FIXED_TABLES = ("gene", "rgene", "noncoding", "start", "stop", "start1", "stop1", "pwm")
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -65,6 +68,12 @@ class FragGeneScanNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not inputs.get("genome"):
             return "input FASTA is required"
+        train = str(inputs.get("train", "454_5"))
+        if train in cls.FIXED_TABLES:
+            return (
+                f"train '{train}' is a number table that FragGeneScan reads on every run, not a model; "
+                "use complete or one of the 454, sanger or illumina models"
+            )
         threads = inputs.get("threads", 4)
         try:
             if int(threads) < 1:
@@ -96,21 +105,16 @@ class FragGeneScanNode(CommandNode):
                             "454_10",
                             "454_30",
                             "complete",
-                            "gene",
                             "illumina_1",
                             "illumina_5",
                             "illumina_10",
-                            "noncoding",
-                            "pwm",
-                            "rgene",
                             "sanger_5",
                             "sanger_10",
-                            "start",
-                            "start1",
-                            "stop",
-                            "stop1",
                         ],
-                        "description": "FragGeneScan training model",
+                        "description": (
+                            "FragGeneScan training model: the sequencing technology and error rate of the reads, "
+                            "or complete for complete genomes and sequences without errors"
+                        ),
                     },
                 ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 64}),
@@ -144,13 +148,14 @@ class ProdigalNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{PRODIGAL_CITATION_DOI}"]
     CITATION_TEXT = PRODIGAL_CITATION_TEXT
     VERSION = "2.6.3+galaxy0"
+    CACHE_VERSION = "2.6.3-training"
 
     OUTPUT_FORMATS = {
         "gbk": "gbk",
         "gff": "gff3",
-        "sqn": "sqn",
         "sco": "sco",
     }
+    TRANS_TABLES = tuple(str(value) for value in range(1, 26) if value not in (7, 8, 17, 18, 19, 20))
 
     @classmethod
     def _coordinates_output(cls, inputs: dict[str, Any]) -> str:
@@ -206,8 +211,10 @@ class ProdigalNode(CommandNode):
         if not inputs.get("input_fa"):
             return "input FASTA is required"
         out_format = str(inputs.get("out_format", "gbk") or "gbk")
+        if out_format == "sqn":
+            return "out_format 'sqn' is not written by Prodigal 2.6.3; use gbk, gff or sco"
         if out_format not in cls.OUTPUT_FORMATS:
-            return "out_format must be one of: gbk, gff, sqn, sco"
+            return "out_format must be one of: gbk, gff, sco"
         procedure = str(inputs.get("procedure", "single") or "single")
         if procedure not in {"single", "meta"}:
             return "procedure must be one of: single, meta"
@@ -218,6 +225,26 @@ class ProdigalNode(CommandNode):
             return "trans_table must be an integer from 1 to 25"
         if not 1 <= trans_table_int <= 25:
             return "trans_table must be an integer from 1 to 25"
+        if str(trans_table_int) not in cls.TRANS_TABLES:
+            return f"trans_table {trans_table_int} is refused by Prodigal; use 1 to 6, 9 to 16 or 21 to 25"
+        input_train = str(inputs.get("input_train") or "")
+        if input_train:
+            # Prodigal reads the -t file as raw memory, so a long FASTA file would pass without an error.
+            if re.search(r"\.(fa|fas|fasta|fna|ffn|faa|fsa)(\.gz)?$", input_train, re.IGNORECASE):
+                return (
+                    f"input_train '{Path(input_train).name}' is a FASTA file; give the binary training file "
+                    "that 'prodigal -t' writes for a related genome"
+                )
+            if procedure == "meta":
+                return (
+                    "input_train cannot be used with procedure meta, which uses its own preset models; "
+                    "remove the training file or use procedure single"
+                )
+            if inputs.get("force_nonsd"):
+                return (
+                    "input_train cannot be used with force_nonsd, because the training file already holds "
+                    "the start model; remove one of them"
+                )
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -230,12 +257,21 @@ class ProdigalNode(CommandNode):
                 "input_fa": ("FASTA", {"description": "Input microbial genome, assembly, or metagenomic FASTA"}),
             },
             "optional": {
-                "input_train": ("FASTA", {"default": "", "description": "Optional Prodigal training file"}),
+                "input_train": (
+                    "FASTA",
+                    {
+                        "default": "",
+                        "description": (
+                            "Optional binary training file written by prodigal -t for a related genome "
+                            "(not a FASTA sequence); single mode only"
+                        ),
+                    },
+                ),
                 "out_format": (
                     "STRING",
                     {
                         "default": "gbk",
-                        "options": ["gbk", "gff", "sqn", "sco"],
+                        "options": ["gbk", "gff", "sco"],
                         "description": "Coordinates output format",
                     },
                 ),
@@ -251,8 +287,11 @@ class ProdigalNode(CommandNode):
                     "STRING",
                     {
                         "default": "11",
-                        "options": [str(value) for value in range(1, 26)],
-                        "description": "NCBI translation table",
+                        "options": list(cls.TRANS_TABLES),
+                        "description": (
+                            "NCBI translation table, used in single mode; "
+                            "meta mode takes the table of its preset models"
+                        ),
                     },
                 ),
                 "closed": ("BOOLEAN", {"default": False, "description": "Do not allow partial genes at sequence edges"}),
@@ -520,6 +559,7 @@ class GAMMASNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{GAMMA_CITATION_DOI}"]
     CITATION_TEXT = GAMMA_CITATION_TEXT
     VERSION = "2.2+galaxy0"
+    CACHE_VERSION = "2.2-allprotein"
     SHELL = True
 
     @classmethod
@@ -559,6 +599,11 @@ class GAMMASNode(CommandNode):
                 return f"{key} must be an integer"
             if not 0 <= value <= 100:
                 return f"{key} must be between 0 and 100"
+        if inputs.get("all") and inputs.get("protein"):
+            return (
+                "all cannot be used together with protein, because GAMMA-S 2.2 then searches the protein "
+                "sequences as DNA; turn one of them off"
+            )
         base_validation = super().VALIDATE_INPUTS(inputs)
         if base_validation is not True:
             return base_validation
@@ -578,7 +623,12 @@ class GAMMASNode(CommandNode):
                 "protein": ("BOOLEAN", {"default": False, "description": "Perform protein-protein comparisons"}),
                 "minimum": (
                     "INT",
-                    {"default": 20, "min": 0, "max": 100, "description": "Minimum length percent match"},
+                    {
+                        "default": 20,
+                        "min": 0,
+                        "max": 100,
+                        "description": "Minimum length percent match; not used with all",
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},
