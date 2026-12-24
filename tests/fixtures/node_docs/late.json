@@ -1,0 +1,34 @@
+[
+  {
+    "finding": "N0059",
+    "node": "abritamr",
+    "why": "Two contig files with one name got one sample ID, so one isolate's genes were reported for both.",
+    "source": "https://raw.githubusercontent.com/MDU-PHL/abritamr/v1.3.0/abritamr/RunFinder.py",
+    "inputs": {"contig": ["{tmp}/a/contigs.fasta", "{tmp}/b/contigs.fasta"], "identity": 0.9},
+    "has": ["contigs.fasta {tmp}/a/contigs.fasta contigs.fasta-2 {tmp}/b/contigs.fasta"]
+  },
+  {
+    "finding": "N0059",
+    "node": "abritamr",
+    "why": "A label given twice makes two samples share one result folder.",
+    "source": "https://raw.githubusercontent.com/MDU-PHL/abritamr/v1.3.0/abritamr/Collate.py",
+    "inputs": {"contig": ["{tmp}/a.fasta", "{tmp}/b.fasta"], "contig_labels": ["iso", "iso"], "identity": 0.9},
+    "refuses": "contig_labels repeats 'iso'"
+  },
+  {
+    "finding": "N0059",
+    "node": "abritamr",
+    "why": "Fewer labels than files were dropped without a word and the file names used instead.",
+    "source": "https://raw.githubusercontent.com/MDU-PHL/abritamr/v1.3.0/abritamr/RunFinder.py",
+    "inputs": {"contig": ["{tmp}/a.fasta", "{tmp}/b.fasta"], "contig_labels": ["iso"], "identity": 0.9},
+    "refuses": "contig_labels holds 1 label(s) for 2 contig file(s)"
+  },
+  {
+    "finding": "N0059",
+    "node": "abritamr",
+    "why": "A label names a folder made where the step runs, so a path may not pass as one.",
+    "source": "https://raw.githubusercontent.com/MDU-PHL/abritamr/v1.3.0/abritamr/RunFinder.py",
+    "inputs": {"contig": ["{tmp}/a.fasta"], "contig_labels": ["../escaped"], "identity": 0.9},
+    "refuses": "Input 'contig_labels' must be one plain name"
+  }
+]

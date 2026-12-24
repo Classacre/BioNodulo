@@ -2,7 +2,9 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+from bionodulo.core.paths import label_refusal
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
+from bionodulo.nodes.command_node import NodeConfigError
 
 from bionodulo.nodes.builtin.wrapped_phylogeny_assembly_family.evidence import pin_contract
 
@@ -700,6 +702,10 @@ class AbriTAMRNode(CommandNode):
     CITATION_TEXT = ABRITAMR_CITATION_TEXT
     VERSION = "1.3.0+galaxy0"
     SHELL = True
+    # In batch mode -- the manifest always makes one -- abriTAMR writes the summaries, the combined
+    # table, abritamr.log and one folder per sample into the folder it runs in; 'run' has no option
+    # for an output folder there (Collate.save_files passes path='').
+    RUN_IN_NODE_OUTPUT_DIR = True
 
     VALID_SPECIES = {
         "Neisseria",
@@ -724,10 +730,36 @@ class AbriTAMRNode(CommandNode):
 
     @classmethod
     def _contig_labels(cls, inputs: dict[str, Any], contigs: list[str]) -> list[str]:
+        """One sample id per contig file, each of them different.
+
+        abriTAMR makes a folder named after the id and writes {id}/amrfinder.out
+        in it, and the collation reads that file once per manifest row, so two
+        rows with the same id report one isolate's genes twice. Files named
+        alike -- two inputs called contigs.fasta -- therefore get a number.
+        """
         labels = _as_list(inputs.get("contig_labels"))
-        if len(labels) != len(contigs):
-            return [Path(contig).name for contig in contigs]
-        return labels
+        if labels:
+            if len(labels) != len(contigs):
+                raise NodeConfigError(
+                    f"contig_labels holds {len(labels)} label(s) for {len(contigs)} contig file(s)"
+                )
+            for label in labels:
+                refusal = label_refusal("contig_labels", label)
+                if refusal is not None:
+                    raise NodeConfigError(refusal)
+            return labels
+        made: list[str] = []
+        used: set[str] = set()
+        for contig in contigs:
+            name = Path(contig).name
+            label = name
+            number = 1
+            while label in used:
+                number += 1
+                label = f"{name}-{number}"
+            used.add(label)
+            made.append(label)
+        return made
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -765,8 +797,27 @@ class AbriTAMRNode(CommandNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
-        if not cls._contigs(inputs):
+        contigs = cls._contigs(inputs)
+        if not contigs:
             return "at least one contig FASTA is required"
+        given = _as_list(inputs.get("contig_labels"))
+        if given:
+            if len(given) != len(contigs):
+                return (
+                    f"contig_labels holds {len(given)} label(s) for {len(contigs)} contig file(s): "
+                    "give one label per file or none at all"
+                )
+            for label in given:
+                # Each label becomes a folder abriTAMR makes in the step's own folder.
+                refusal = label_refusal("contig_labels", label)
+                if refusal is not None:
+                    return refusal
+            repeated = sorted({label for label in given if given.count(label) > 1})
+            if repeated:
+                return (
+                    f"contig_labels repeats {', '.join(repr(label) for label in repeated)}: "
+                    "abriTAMR writes one folder per label, so rows that share one report the same isolate"
+                )
         if inputs.get("species") not in (None, "") and str(inputs.get("species")) not in cls.VALID_SPECIES:
             return "species must be one of the supported abriTAMR species"
         if inputs.get("identity") not in (None, ""):

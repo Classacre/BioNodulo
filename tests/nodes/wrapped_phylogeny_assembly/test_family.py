@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import re
@@ -259,3 +260,28 @@ def test_representative_commands_and_conditional_outputs_are_stable(
     rendered = " ".join(command) if isinstance(command, list) else command
     assert all(fragment in rendered for fragment in required_fragments)
     assert tuple(path.name for path in node.PLAN_OUTPUTS(inputs, tmp_path)) == expected_names
+
+
+def test_abritamr_finds_the_files_abritamr_writes_where_it_is_started(tmp_path: Path) -> None:
+    written = ("abritamr.txt", "summary_matches.txt", "summary_partials.txt", "summary_virulence.txt", "abritamr.log")
+
+    class Context:
+        node_dir = tmp_path
+
+        async def run_command(self, _command: str, **kwargs: object) -> dict[str, object]:
+            # 'abritamr run' with a manifest has no output option: it writes into the current folder.
+            for name in written:
+                (Path(str(kwargs["cwd"])) / name).write_text("Isolate\n", encoding="utf-8")
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    outputs = asyncio.run(
+        family.AbriTAMRNode().run(
+            context=Context(),
+            output_dir=str(tmp_path),
+            contig=[str(tmp_path / "a.fasta")],
+            identity=0.9,
+            log_file=True,
+        )
+    )
+
+    assert tuple(Path(path).name for path in outputs) == written
