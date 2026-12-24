@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from bionodulo.execution.posix_shell import posix_shell_program
+from bionodulo.nodes.command_node import _shell_join
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -1139,16 +1142,17 @@ def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path)
             "anchorfile": "anchors.txt",
             "anchor_identifier": "custom_anchor.txt",
             "force_hmmscan": True,
-            "domain_includelist": "domains.txt",
             "output": "/work/bigscape",
         }
     ) == [
         "mkdir",
         "-p",
-        "/work/bigscape/html_extra_files",
         "/work/bigscape/result",
         "/work/bigscape/input",
         "/work/bigscape/pfam",
+        "/work/bigscape/network_annotations",
+        "/work/bigscape/clustering_tables",
+        "/work/bigscape/network_files",
         "&&",
         "ln",
         "-s",
@@ -1207,9 +1211,8 @@ def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path)
         "--mode",
         "global",
         "--anchorfile",
-        "custom_anchor.txt",
+        "/work/bigscape/custom_anchor.txt",
         "--force_hmmscan",
-        "--domain_includelist",
         ">",
         "/work/bigscape/log.txt",
         "&&",
@@ -1220,7 +1223,53 @@ def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path)
         "cp",
         "-r",
         "/work/bigscape/result/html_content",
-        "/work/bigscape/html_extra_files",
+        "/work/bigscape",
+        "&&",
+        "find",
+        "/work/bigscape/result/network_files",
+        "-type",
+        "f",
+        "-name",
+        "Network_Annotations_*.tsv",
+        "-exec",
+        "sh",
+        "-c",
+        'cp "$@" "$0"',
+        "/work/bigscape/network_annotations",
+        "{}",
+        "+",
+        "&&",
+        "find",
+        "/work/bigscape/result/network_files",
+        "-type",
+        "f",
+        "-name",
+        "*_clustering_*.tsv",
+        "-exec",
+        "sh",
+        "-c",
+        'cp "$@" "$0"',
+        "/work/bigscape/clustering_tables",
+        "{}",
+        "+",
+        "&&",
+        "find",
+        "/work/bigscape/result/network_files",
+        "-type",
+        "f",
+        "-name",
+        "*.network",
+        "-exec",
+        "sh",
+        "-c",
+        'cp "$@" "$0"',
+        "/work/bigscape/network_files",
+        "{}",
+        "+",
+        "&&",
+        "test",
+        "-f",
+        "/work/bigscape/network_annotations/Network_Annotations_Full.tsv",
         "&&",
         "cp",
         "/work/bigscape/log.txt",
@@ -1250,3 +1299,29 @@ def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path)
         "cutoff values must be between 0.1 and 1.0"
     )
     assert node_class.VALIDATE_INPUTS({"inputdir": ["cluster.gbk"], "pfam_dir": "Pfam-A.hmm"}) is True
+
+
+def test_bigscape_hands_on_every_table_and_network_of_the_run(tmp_path: Path) -> None:
+    node_class = _node_class("bigscape")
+    out = tmp_path / "step one"
+    run = out / "result" / "network_files" / "2026-01-01_00-00-00_hybrids_glocal"
+    (run / "NRPS").mkdir(parents=True)
+    names = {
+        "network_annotations": ["Network_Annotations_Full.tsv", "NRPS/Network_Annotations_NRPS.tsv"],
+        "clan_tables": ["NRPS/NRPS_clans_0.30_0.70.tsv"],
+        "clustering_tables": ["NRPS/NRPS_clustering_c0.30.tsv"],
+        "network_files": ["NRPS/NRPS_c0.30.network"],
+    }
+    for name in sum(names.values(), []):
+        (run / name).write_text(name, encoding="utf-8")
+    command = node_class.render_command({"inputdir": [], "pfam_dir": "Pfam-A.hmm", "output": out.as_posix()})
+    joined = _shell_join(command)
+    collect = joined[joined.index("find ") :]
+    for folder in names:
+        (out / folder).mkdir()
+
+    ran = subprocess.run([posix_shell_program(), "-c", collect], capture_output=True, text=True, timeout=60)
+
+    assert ran.returncode == 0, ran.stderr
+    for folder, files in names.items():
+        assert sorted(path.name for path in (out / folder).iterdir()) == sorted(Path(name).name for name in files)
