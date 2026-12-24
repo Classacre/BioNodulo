@@ -1249,7 +1249,6 @@ def test_centrifuge_exposes_galaxy_aligned_inputs_outputs_and_citation() -> None
         "metagenomic classification",
         "taxonomic classification",
         "read-based metagenomics",
-        "SRA accession",
         "FM index",
     ]
     assert info["version"] == "1.0.4_beta"
@@ -1335,7 +1334,7 @@ def test_centrifuge_renders_paired_sam_command_and_outputs(tmp_path: Path) -> No
             "output": "/work/centrifuge",
         }
     ) == (
-        "centrifuge --out-fmt sam --tab-fmt-cols readID,taxID,score --threads 4 "
+        "centrifuge --out-fmt sam --threads 4 "
         "--nofw --non-deterministic --min-hitlen 22 -x /indexes/bacteria "
         "-1 'reads R1.fq' -2 'reads R2.fq' -1 lane2_R1.fq -2 lane2_R2.fq "
         "-S /work/centrifuge/centrifuge_output.sam --report-file /work/centrifuge/centrifuge_report.tsv"
@@ -1347,25 +1346,12 @@ def test_centrifuge_renders_paired_sam_command_and_outputs(tmp_path: Path) -> No
     ]
 
 
-def test_centrifuge_renders_sra_command_and_validates_wrapper_inputs(tmp_path: Path) -> None:
+def test_centrifuge_refuses_sra_and_validates_wrapper_inputs(tmp_path: Path) -> None:
     node_class = _node_class("centrifuge")
-
-    assert node_class.render_command(
-        {
-            "db": "/indexes/refseq",
-            "sra": "SRR353653,SRR353654",
-            "output": "/work/centrifuge",
-        }
-    ) == (
-        "centrifuge --out-fmt tab --tab-fmt-cols "
-        "readID,seqID,taxID,score,2ndBestScore,hitLength,queryLength,numMatches "
-        "--threads 1 --min-hitlen 22 -x /indexes/refseq --sra-acc SRR353653,SRR353654 "
-        "-S /work/centrifuge/centrifuge_output.tsv --report-file /work/centrifuge/centrifuge_report.tsv"
-    )
 
     assert node_class.VALIDATE_INPUTS({"unpaired_reads": ["sample.fq"]}) == "Centrifuge database is required"
     assert node_class.VALIDATE_INPUTS({"db": "/indexes/refseq"}) == (
-        "At least one unpaired read, paired read collection, or SRA accession is required"
+        "At least one unpaired read or paired read collection is required"
     )
     assert node_class.VALIDATE_INPUTS({"db": "/indexes/refseq", "unpaired_reads": ["sample.fq"], "norc": True, "nofw": True}) == (
         "Centrifuge cannot disable both forward and reverse-complement mapping"
@@ -1376,7 +1362,8 @@ def test_centrifuge_renders_sra_command_and_validates_wrapper_inputs(tmp_path: P
     assert node_class.VALIDATE_INPUTS(
         {"db": "/indexes/refseq", "unpaired_reads": ["sample.fq"], "tab_fmt_cols": "FooBar"}
     ) == "Unsupported Centrifuge tabular output column: FooBar"
-    assert node_class.VALIDATE_INPUTS({"db": "/indexes/refseq", "sra": "SRR353653,SRR353654"}) is True
+    assert "SRA Download" in node_class.VALIDATE_INPUTS({"db": "/indexes/refseq", "sra": "SRR353653,SRR353654"})
+    assert node_class.VALIDATE_INPUTS({"db": "/indexes/refseq", "unpaired_reads": ["sample.fq"]}) is True
 
     assert node_class.PLAN_OUTPUTS({"out_fmt": "tab"}, tmp_path) == [
         tmp_path / "centrifuge" / "centrifuge_output.tsv",
