@@ -663,17 +663,17 @@ def test_fastani_run_writes_many_to_many_list_files(tmp_path: Path) -> None:
             reference=["r1.fna", "r2.fna"],
             threads=2,
             matrix=True,
-            visualize=True,
             context=context,
             output_dir=tmp_path,
         )
     )
 
-    assert result == (
-        str(tmp_path / "fastani" / "fastani.tsv"),
-        str(tmp_path / "fastani" / "fastani.tsv.matrix"),
-        str(tmp_path / "fastani" / "fastani.tsv.visual"),
-    )
+    assert result == {
+        "outputs": {
+            "ani_table": str(tmp_path / "fastani" / "fastani.tsv"),
+            "ani_matrix": str(tmp_path / "fastani" / "fastani.tsv.matrix"),
+        }
+    }
     assert (tmp_path / "fastani" / "query.lst").read_text(encoding="utf-8") == "q1.fna\nq2.fna\n"
     assert (tmp_path / "fastani" / "ref.lst").read_text(encoding="utf-8") == "r1.fna\nr2.fna\n"
     assert context.commands
@@ -693,11 +693,25 @@ def test_fastani_run_writes_single_file_lists_for_planned_outputs(tmp_path: Path
         )
     )
 
-    assert result == (
-        str(tmp_path / "fastani" / "fastani.tsv"),
-    )
+    assert result == {"outputs": {"ani_table": str(tmp_path / "fastani" / "fastani.tsv")}}
     assert (tmp_path / "fastani" / "query.lst").read_text(encoding="utf-8") == "q1.fna\n"
     assert (tmp_path / "fastani" / "ref.lst").read_text(encoding="utf-8") == "r1.fna\n"
+
+
+def test_fastani_sends_each_planned_file_to_its_own_output() -> None:
+    node_class = _node_class("fastani")
+    base = Path("/work/fastani")
+
+    assert node_class.MAP_PLANNED_OUTPUTS(
+        node_class.PLAN_OUTPUTS({"visualize": True}, base.parent)
+    ) == {
+        "ani_table": str(base / "fastani.tsv"),
+        "visual_mappings": str(base / "fastani.tsv.visual"),
+    }
+    assert node_class.VALIDATE_INPUTS({"query": ["a.fna"], "reference": ["b.fna"], "visualize": True}) is True
+    assert "one query and one reference" in node_class.VALIDATE_INPUTS(
+        {"query": ["a.fna", "c.fna"], "reference": ["b.fna"], "visualize": True}
+    )
 
 
 def test_chromeister_renders_pairwise_genome_comparison_command_outputs(tmp_path: Path) -> None:

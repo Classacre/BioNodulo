@@ -37,7 +37,13 @@ class FastANINode(ToolsIUCCommandContract):
             (node_out / "query.lst").write_text("\n".join(query_files) + "\n", encoding="utf-8")
         if ref_files:
             (node_out / "ref.lst").write_text("\n".join(ref_files) + "\n", encoding="utf-8")
-        return await super().run(**kwargs)
+        planned = await super().run(**kwargs)
+        return {"outputs": self.__class__.MAP_PLANNED_OUTPUTS([Path(path) for path in planned])}
+
+    @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, str]:
+        names = {"fastani.tsv": "ani_table", "fastani.tsv.matrix": "ani_matrix", "fastani.tsv.visual": "visual_mappings"}
+        return {names[path.name]: str(path) for path in planned_paths}
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -93,8 +99,10 @@ class FastANINode(ToolsIUCCommandContract):
             return "FastANI fragment length must be at least 100"
         if not 0 <= minimum_fraction <= 1:
             return "FastANI minimum fraction must be between 0 and 1"
-        if not 4 <= kmer <= 32:
-            return "FastANI k-mer size must be between 4 and 32"
+        if not 4 <= kmer <= 16:
+            return "FastANI k-mer size must be between 4 and 16"
+        if inputs.get("visualize") and (len(_as_list(inputs.get("query"))) != 1 or len(_as_list(inputs.get("reference"))) != 1):
+            return "visualize works for one query and one reference only: give one genome in each, or turn visualize off"
         return True
 
     @classmethod
@@ -108,9 +116,9 @@ class FastANINode(ToolsIUCCommandContract):
                 "threads": ("INT", {"default": 1, "min": 1, "max": 128, "display": "slider"}),
                 "frag_len": ("INT", {"default": 3000, "min": 100, "description": "Fragment length used by FastANI"}),
                 "min_fraction": ("FLOAT", {"default": 0.2, "min": 0, "max": 1}),
-                "kmer": ("INT", {"default": 16, "min": 4, "max": 32}),
+                "kmer": ("INT", {"default": 16, "min": 4, "max": 16}),
                 "matrix": ("BOOLEAN", {"default": False, "description": "Also emit PHYLIP-style ANI matrix"}),
-                "visualize": ("BOOLEAN", {"default": False, "description": "Emit reciprocal mapping file for visualization"}),
+                "visualize": ("BOOLEAN", {"default": False, "description": "Emit reciprocal mapping file for visualization; one query and one reference only"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
