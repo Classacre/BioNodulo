@@ -11,7 +11,7 @@
     "finding": "N0277",
     "node": "emboss_density",
     "inputs": {"seqall": "{tmp}/dna.fa", "display": "D"},
-    "files": ["outfile.txt", "graph.1.png"],
+    "files": ["outfile.txt", "graph.1.png", "graph_pages"],
     "why": "The density plot was drawn and then dropped; only the table came back.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/density.acd"
   },
@@ -320,7 +320,7 @@
     "finding": "N0280",
     "node": "emboss_banana",
     "inputs": {"sequence": "{tmp}/dna.fa"},
-    "files": ["outfile.out", "graph.1.png"],
+    "files": ["outfile.out", "graph.1.png", "graph_pages"],
     "why": "The bending and curvature plot is the standard output of banana and was not returned.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/banana.acd"
   },
@@ -328,7 +328,7 @@
     "finding": "N0279",
     "node": "emboss_abiview",
     "inputs": {"infile": "{tmp}/trace.ab1"},
-    "files": ["outseq.out", "graph.1.png"],
+    "files": ["outseq.out", "graph.1.png", "graph_pages"],
     "why": "The trace plot is what abiview displays and only the sequence came back.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/abiview.acd"
   },
@@ -377,7 +377,7 @@
     "finding": "N0281",
     "node": "emboss_charge",
     "inputs": {"seqall": "{tmp}/protein.fa", "plot": "Y"},
-    "files": ["outfile.out", "graph.1.png"],
+    "files": ["outfile.out", "graph.1.png", "graph_pages"],
     "why": "The node is called a charge plot and with the plot switched on the picture was not returned.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/charge.acd"
   },
@@ -385,7 +385,7 @@
     "finding": "N0282",
     "node": "emboss_cpgplot",
     "inputs": {"sequence": "{tmp}/dna.fa"},
-    "files": ["outfile.out", "outfeat.out", "graph.1.png"],
+    "files": ["outfile.out", "outfeat.out", "graph.1.png", "graph_pages"],
     "why": "The plot of the CpG islands is on by default and was not returned.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/cpgplot.acd"
   },
@@ -393,7 +393,7 @@
     "finding": "N0283",
     "node": "emboss_dan",
     "inputs": {"sequence": "{tmp}/dna.fa", "plot": "Y"},
-    "files": ["outfile.txt", "graph.1.png"],
+    "files": ["outfile.txt", "graph.1.png", "graph_pages"],
     "why": "With the plot switched on the melting temperature graph was written and not returned.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/dan.acd"
   },

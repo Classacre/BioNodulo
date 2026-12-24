@@ -49,7 +49,7 @@ class EmbossDotmatcherNode(EmbossBase):
             "optional": {
                 "windowsize": ('INT', {'min': 3, 'default': 10, 'description': 'Window size over which to test threshold'}),
                 "threshold": ('INT', {'min': 0, 'default': 23, 'description': 'Threshold'}),
-                "stretch": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Stretch plot'}),
+                "stretch": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Y draws the plot stretched to fill the page instead of keeping the proportions of the sequences'}),
                 'matrixfile': ("FILE", {"description": 'Matrix file'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -102,4 +102,6 @@ class EmbossDotmatcherNode(EmbossBase):
         # EMBOSS prompts for confirmation on some programs; -auto makes it
         # non-interactive, which is required in a batch runner.
         command.append("-auto")
+        if inputs.get("stretch") == "Y":
+            command[command.index("-graph")] = "-xygraph"
         return command

@@ -69,11 +69,21 @@ class EmbossEmmaNode(EmbossBase):
                 "nohgap": ('BOOLEAN', {'default': False, 'description': 'No hydrophilic gaps'}),
                 "maxdiv": ('INT', {'min': 0, 'max': 100, 'default': 30, 'description': 'Cut-off to delay the alignment of the most divergent sequences'}),
                 'dendfile': ("FILE", {"description": 'Dendrogram (tree file) from clustalw file (optional)'}),
-                'pairwisedatafile': ("FILE", {"description": 'Comparison matrix file (optional)'}),
-                'mamatrixfile': ("FILE", {"description": 'Comparison matrix file (optional)'}),
+                'pairwisedatafile': ("FILE", {"description": "Your own matrix for the pairwise alignments (needed for 'o'); used whenever it is given"}),
+                'mamatrixfile': ("FILE", {"description": "Your own matrix for the multiple alignment (needed for 'o'); used whenever it is given"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        for name in ("pwmatrix", "pwdnamatrix"):
+            if inputs.get(name) == "o" and not inputs.get("pairwisedatafile"):
+                return f"{name} 'o' is your own matrix: give it in pairwisedatafile, or choose another matrix"
+        for name in ("matrix", "dnamatrix"):
+            if inputs.get(name) == "o" and not inputs.get("mamatrixfile"):
+                return f"{name} 'o' is your own matrix: give it in mamatrixfile, or choose another matrix"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

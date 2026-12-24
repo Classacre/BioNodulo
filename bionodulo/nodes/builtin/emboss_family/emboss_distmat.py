@@ -46,16 +46,23 @@ class EmbossDistmatNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "nucmethod": ('STRING', {'options': ['0', '1', '2', '3', '4', '5'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura, 3 = Tamura, 4 = Tajima-Nei, 5 = Jin-Nei Gamma'}),
-                "protmethod": ('STRING', {'options': ['0', '1', '2'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura Protein'}),
+                "nucmethod": ('STRING', {'options': ['0', '1', '2', '3', '4', '5'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura, 3 = Tamura, 4 = Tajima-Nei, 5 = Jin-Nei Gamma. For nucleotide alignments'}),
+                "protmethod": ('STRING', {'options': ['0', '1', '2'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura Protein. For protein alignments'}),
                 "ambiguous": ('BOOLEAN', {'default': False, 'description': 'Use the ambiguous codes in the calculation.'}),
                 "gapweight": ('FLOAT', {'default': 0.0, 'description': 'Weight given to gaps'}),
-                "position": ('INT', {'default': 123, 'description': 'Base position to analyse'}),
+                "position": ('INT', {'default': 123, 'description': 'Codon positions of a nucleotide alignment to compare: 1, 2, 3, 12 (first two) or 123 (all). Leave 123 for proteins'}),
                 "calculatea": ('BOOLEAN', {'default': False, 'description': "Calculate the nucleotide Jin-Nei parameter 'a'"}),
                 "parametera": ('FLOAT', {'default': 1.0, 'description': "Nucleotide Jin-Nei parameter 'a'"}),
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        position = inputs.get("position")
+        if position not in (None, "", 1, 2, 3, 12, 123):
+            return f"position {position} is not one the program takes: use 1, 2, 3, 12 or 123"
+        return super().VALIDATE_INPUTS(inputs)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

@@ -23,9 +23,9 @@ class EmbossDanNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Calculate nucleic acid melting temperature'
     SEARCH_ALIASES = ["emboss", 'dan']
-    RETURN_TYPES = ('FILE', 'FILE')
-    RETURN_NAMES = ('outfile', 'graph')
-    OUTPUT_FILENAMES = ('outfile.txt', 'graph.1.png')
+    RETURN_TYPES = ('FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outfile', 'graph', 'graph_pages')
+    OUTPUT_FILENAMES = ('outfile.txt', 'graph.1.png', 'graph_pages')
     REQUIRED_EXECUTABLES = ['dan']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
@@ -52,15 +52,15 @@ class EmbossDanNode(EmbossBase):
                 "shiftincrement": ('INT', {'min': 1, 'default': 1, 'description': 'Enter shift increment'}),
                 "dnaconc": ('FLOAT', {'default': 50.0, 'description': 'Enter DNA concentration (nM)'}),
                 "saltconc": ('FLOAT', {'default': 50.0, 'description': 'Enter salt concentration (mM)'}),
-                "product": ('STRING', {'options': ['Y', 'N'], 'description': 'Prompt for product values'}),
-                "formamide": ('FLOAT', {'default': 0.0, 'description': 'Enter percentage of formamide'}),
-                "mismatch": ('FLOAT', {'default': 0.0, 'description': 'Enter percent mismatch'}),
-                "prodlen": ('INT', {'description': 'Enter the product length'}),
-                "thermo": ('STRING', {'options': ['Y', 'N'], 'description': 'Thermodynamic calculations'}),
-                "temperature": ('FLOAT', {'default': 25.0, 'description': 'Enter temperature'}),
+                "product": ('STRING', {'options': ['Y', 'N'], 'description': 'Y uses formamide, mismatch and prodlen in the calculation'}),
+                "formamide": ('FLOAT', {'default': 0.0, 'description': 'Enter percentage of formamide. Used only when product is Y'}),
+                "mismatch": ('FLOAT', {'default': 0.0, 'description': 'Enter percent mismatch. Used only when product is Y'}),
+                "prodlen": ('INT', {'description': 'Enter the product length. Used only when product is Y'}),
+                "thermo": ('STRING', {'options': ['Y', 'N'], 'description': 'Y adds DeltaG, DeltaH and DeltaS, taken at the temperature below, to the table'}),
+                "temperature": ('FLOAT', {'default': 25.0, 'description': 'Enter temperature. Used only when thermo is Y'}),
                 "rna": ('BOOLEAN', {'description': 'Use RNA data values'}),
                 "plot": ('STRING', {'options': ['Y', 'N'], 'description': 'Produce a plot'}),
-                "mintemp": ('FLOAT', {'default': 55.0, 'description': 'Enter minimum temperature'}),
+                "mintemp": ('FLOAT', {'default': 55.0, 'description': 'Enter minimum temperature. Changes the plot only'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -68,7 +68,15 @@ class EmbossDanNode(EmbossBase):
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in ('graph.1.png',)]
+        return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put every page the program drew into ``graph_pages``."""
+        folder = next(path for path in outputs if path.name == "graph_pages")
+        for page in folder.parent.glob("graph.*.png"):
+            folder.mkdir(exist_ok=True)
+            (folder / page.name).write_bytes(page.read_bytes())
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:

@@ -22,6 +22,7 @@ type, because a saved workflow holds the value of the old one.
 Entries of a node:
 
 ``description``   the node's own text.
+``program``       the program the node starts, where the suite has renamed it.
 ``cache``         one word; the same inputs now give another result, so a result
                   made with the fault is not replayed. Becomes
                   ``CACHE_VERSION = "6.6.0-<word>"``.
@@ -37,14 +38,17 @@ Entries of a node:
 ``outputs``       name of a declared output to ``{"file": ...}`` (its file name)
                   or ``{"required": False}`` (returned when it exists).
 ``more_outputs``  further outputs, each ``{"name", "file"}`` and optionally
-                  ``"required": False``. They come after the ones the ACD gives,
-                  so a link in a saved workflow keeps its port.
+                  ``"required": False`` and ``"type": "DIRECTORY"`` for a
+                  folder. They come after the ones the ACD gives, so a link in a
+                  saved workflow keeps its port.
 ``check``         lines of Python at the start of ``VALIDATE_INPUTS``; return a
                   sentence to refuse, naming the value and what to use instead.
                   The inputs arrive with the declared defaults already filled, as
                   in a run, so compare a setting against its default and not
                   against emptiness: ``inputs.get("squares")`` is true even when
                   the person set nothing.
+``command``       lines of Python that change ``command``, the finished list of
+                  words, before ``render_command`` returns it.
 ``members``       lines of Python added to the class body, for what no entry
                   above can say (``PREPARE_EXECUTION``, ``PLAN_OUTPUTS``).
 ``new_inputs``    name of an optional input the ACD does not have to
@@ -58,10 +62,11 @@ from __future__ import annotations
 
 from . import emboss_1, emboss_2, emboss_3, emboss_4
 
-ENTRY_KEYS = {"description", "cache", "inputs", "outputs", "more_outputs", "check", "members", "new_inputs"}
+ENTRY_KEYS = {"description", "program", "cache", "inputs", "outputs", "more_outputs",
+              "check", "command", "members", "new_inputs"}
 INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default", "required"}
 OUTPUT_KEYS = {"file", "required"}
-MORE_OUTPUT_KEYS = {"name", "file", "required"}
+MORE_OUTPUT_KEYS = {"name", "file", "required", "type"}
 NEW_INPUT_KEYS = {"type", "description"}
 
 PORTIONS = {

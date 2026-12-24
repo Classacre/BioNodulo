@@ -23,9 +23,9 @@ class EmbossCpgplotNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Identify and plot CpG islands in nucleotide sequence(s)'
     SEARCH_ALIASES = ["emboss", 'cpgplot']
-    RETURN_TYPES = ('FILE', 'FILE', 'FILE')
-    RETURN_NAMES = ('outfile', 'outfeat', 'graph')
-    OUTPUT_FILENAMES = ('outfile.out', 'outfeat.out', 'graph.1.png')
+    RETURN_TYPES = ('FILE', 'FILE', 'FILE', 'DIRECTORY')
+    RETURN_NAMES = ('outfile', 'outfeat', 'graph', 'graph_pages')
+    OUTPUT_FILENAMES = ('outfile.out', 'outfeat.out', 'graph.1.png', 'graph_pages')
     REQUIRED_EXECUTABLES = ['cpgplot']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
@@ -53,9 +53,9 @@ class EmbossCpgplotNode(EmbossBase):
                 "minoe": ('FLOAT', {'default': 0.6, 'description': 'Minimum observed/expected'}),
                 "minpc": ('FLOAT', {'default': 50.0, 'description': 'Minimum percentage'}),
                 "plot": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Plot CpG island score'}),
-                "obsexp": ('BOOLEAN', {'default': True, 'description': 'Show observed/expected threshold line'}),
-                "cg": ('BOOLEAN', {'default': True, 'description': 'Show CpG rich regions'}),
-                "pc": ('BOOLEAN', {'default': True, 'description': 'Show percentage line'}),
+                "obsexp": ('BOOLEAN', {'default': True, 'description': 'Show observed/expected threshold line. Changes the plot only'}),
+                "cg": ('BOOLEAN', {'default': True, 'description': 'Show CpG rich regions. Changes the plot only'}),
+                "pc": ('BOOLEAN', {'default': True, 'description': 'Show percentage line. Changes the plot only'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -63,7 +63,15 @@ class EmbossCpgplotNode(EmbossBase):
     @classmethod
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
-        return [path for path in outputs if path.name not in ('graph.1.png',)]
+        return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put every page the program drew into ``graph_pages``."""
+        folder = next(path for path in outputs if path.name == "graph_pages")
+        for page in folder.parent.glob("graph.*.png"):
+            folder.mkdir(exist_ok=True)
+            (folder / page.name).write_bytes(page.read_bytes())
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
