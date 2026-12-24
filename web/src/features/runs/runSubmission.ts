@@ -14,19 +14,13 @@ import { getDefaultStore } from 'jotai';
 import type { AIChatStep } from '../../api/aiChat';
 import { ApiError, apiGet } from '../../api/client';
 import type { RunOptions } from '../../api/runs';
-import {
-  localDirectorySize,
-  localFileSize,
-  uploadWorkspaceDirectoryToCloud,
-  uploadWorkspaceFileToCloud,
-} from '../../api/cloudFiles';
 import { CloudRunSubmissionError } from '../../api/website';
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';
 import type { WorkflowValidation } from '../../hooks/workflow/useWorkflowValidation';
 import i18n from '../../i18n';
 import { getSetting } from '../../settings/store';
 import { computeRatesAtom, computeSpecAtom } from '../../state/appAtoms';
-import { confirmDialog, promptDialog } from '../../state/dialogs';
+import { promptDialog } from '../../state/dialogs';
 import { appendLog } from '../../state/logs';
 import { toast } from '../../state/notifications';
 import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
@@ -52,9 +46,6 @@ import { rememberOwnRun } from './runOwnership';
 import { revealRunsOnStart } from './runProgress';
 
 const store = getDefaultStore();
-
-/** A local input of at least this size asks before it is uploaded for a cloud run. */
-export const LARGE_CLOUD_INPUT_BYTES = 50 * 1024 * 1024;
 
 /** One press of a run control, and the workflow it was pressed on. */
 export interface RunRequest {
@@ -278,55 +269,9 @@ export async function stageCloudRunInputs(
   parameters: Record<string, unknown>,
   { editorMode, objectInfo }: Pick<RunSubmissionHost, 'editorMode' | 'objectInfo'>,
 ): Promise<RunInputs | undefined> {
-  const refuseUnsent = async (unsent: readonly { path: string; nested?: true; reason?: string }[]) => {
-    const named = unsent.filter(artifact => !artifact.nested);
-    if (named.length === 0) return;
-    const { unsentFilesText } = await import('./cloudFileRefusal');
-    const text = unsentFilesText(named.map(artifact => artifact.path), workflow, parameters, { editorMode, objectInfo });
-    throw new Error([text, ...new Set(named.flatMap(artifact => artifact.reason ?? []))].join(' '));
-  };
-
-  if (editorMode) {
-    const { hostedRunInputs } = await import('./hostedInputs');
-    const [{ inputs, unsent }] = await hostedRunInputs([{ workflow, parameters }], objectInfo);
-    await refuseUnsent(unsent.map(path => ({ path })));
-    return inputs;
-  }
-
-  const { baseName, collectLocalInputArtifacts } = await import('../../utils/workflowFiles');
-  // The worker replaces the exact text of the workflow, so that is the key of
-  // an artifact; the file it names is the text without the blanks at its ends.
-  const localArtifacts = collectLocalInputArtifacts(workflow, parameters, objectInfo)
-    .map(artifact => ({ ...artifact, file: artifact.path.trim() }));
-  const artifacts: NonNullable<RunInputs['artifacts']> = {};
-  const sized = await Promise.all(localArtifacts.map(async artifact => {
-    // A field that takes a file or a folder: only a file has a size of its own.
-    const asFile = artifact.either ? await localFileSize(artifact.file).catch(() => null) : null;
-    if (asFile !== null) return { ...artifact, kind: 'file' as const, size: asFile };
-    const directory = artifact.kind === 'directory';
-    try {
-      return { ...artifact, size: await (directory ? localDirectorySize(artifact.file) : localFileSize(artifact.file)) };
-    } catch (err) {
-      // The scan of a folder says what is wrong with it; of a file only that it cannot be read.
-      return { ...artifact, size: null, reason: directory && err instanceof Error ? err.message : undefined };
-    }
-  }));
-  await refuseUnsent(sized.filter(artifact => artifact.size === null));
-  if (sized.some(({ size }) => size !== null && size >= LARGE_CLOUD_INPUT_BYTES)) {
-    if (!await confirmDialog(i18n.t('console.actions.cloudLargeFilesConfirm'))) {
-      throw new Error(i18n.t('console.actions.cloudInputUploadCancelled'));
-    }
-  }
-  for (const { path, file, kind, size } of sized) {
-    if (size === null) continue;
-    const key = await (kind === 'directory'
-      ? uploadWorkspaceDirectoryToCloud(file, baseName(file))
-      : uploadWorkspaceFileToCloud(file, baseName(file))
-    ).catch(() => null);
-    if (!key) throw new Error(i18n.t('console.actions.cloudUploadFailed', { name: baseName(file) }));
-    artifacts[path] = { uploadKey: key, kind };
-  }
-  return Object.keys(artifacts).length > 0 ? { artifacts } : undefined;
+  return editorMode
+    ? (await import('./hostedInputs')).stageHostedRun(workflow, parameters, objectInfo)
+    : (await import('./desktopInputs')).stageDesktopRun(workflow, parameters, objectInfo);
 }
 
 interface PlannedRun {

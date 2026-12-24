@@ -1,8 +1,8 @@
 // Why a cloud run was not started, in words, when its workflow names files
 // the cloud does not have: the website's refusal (422, details.missing_files)
 // and the editor's own, for a file of the top level it cannot send, of one run
-// or of the rows of a sample sheet. Loaded with the first run of the hosted
-// editor, or when a run is first refused for it, not when the editor starts.
+// or of the rows of a sample sheet. Loaded with the first cloud run, not when
+// the editor starts.
 
 import type { CloudMissingFile } from '@bionodulo/contract';
 import type { SampleSheetRun } from '../../components/modals/BatchSampleSheetModal';

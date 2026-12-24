@@ -12,7 +12,7 @@ import { isCuratedTemplateInputArtifact } from '../../localTemplates';
 import type { ObjectInfo, Workflow } from '../../types';
 import { collectLocalInputArtifacts } from '../../utils/workflowFiles';
 import '../../i18n/locales/en-surfaces/batchSampleSheet';
-import { unsentSheetText } from './cloudFileRefusal';
+import { unsentFilesText, unsentSheetText } from './cloudFileRefusal';
 
 interface HostedRunInputs {
   /** What the run names, for its submission; undefined when it names no upload. */
@@ -22,7 +22,7 @@ interface HostedRunInputs {
 }
 
 /** For each run the uploads it names, checked together: a file many runs name is asked about once. */
-export async function hostedRunInputs(
+async function hostedRunInputs(
   runs: readonly { workflow: Workflow; parameters?: Record<string, unknown> }[], objectInfo: ObjectInfo,
 ): Promise<HostedRunInputs[]> {
   // The worker replaces the exact text of the workflow, so that is the key of
@@ -46,6 +46,15 @@ export async function hostedRunInputs(
       unsent: list.filter(({ nested, file }) => !nested && !available.has(file)).map(artifact => artifact.path),
     };
   });
+}
+
+/** The inputs of one run of the whole workflow. A file of its top level that is no upload refuses it. */
+export async function stageHostedRun(
+  workflow: Workflow, parameters: Record<string, unknown>, objectInfo: ObjectInfo,
+): Promise<RunInputs | undefined> {
+  const [{ inputs, unsent }] = await hostedRunInputs([{ workflow, parameters }], objectInfo);
+  if (unsent.length > 0) throw new Error(unsentFilesText(unsent, workflow, parameters, { editorMode: true, objectInfo }));
+  return inputs;
 }
 
 /**
