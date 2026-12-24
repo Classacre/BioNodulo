@@ -287,7 +287,7 @@ def test_bp_genbank2gff3_exposes_galaxy_metadata_inputs_outputs_and_doi() -> Non
     assert node_info["description"] == "Convert GenBank flat files to GFF3 with BioPerl."
     assert node_info["output"] == ["GFF3"]
     assert node_info["output_name"] == ["gff3"]
-    assert node_info["required_executables"] == ["bp_genbank2gff3.pl"]
+    assert node_info["required_executables"] == ["bp_genbank2gff3"]
     assert node_info["required_conda_packages"] == ["perl-bioperl"]
     assert node_info["documentation_url"] == "https://bioperl.org/"
     assert node_info["citation_dois"] == ["10.1101/gr.361602"]
@@ -315,7 +315,7 @@ def test_bp_genbank2gff3_renders_default_command_and_output(tmp_path: Path) -> N
             "genbank": "seq.gb",
             "output": "/work/bp_genbank2gff3",
         }
-    ) == "bp_genbank2gff3.pl --outdir - --ethresh 1 --CDS --typesource contig seq.gb > /work/bp_genbank2gff3/gff3.gff3"
+    ) == "bp_genbank2gff3 --outdir - --ethresh 1 --CDS --typesource contig seq.gb > /work/bp_genbank2gff3/gff3.gff3"
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "bp_genbank2gff3" / "gff3.gff3"]
 
 
@@ -334,7 +334,7 @@ def test_bp_genbank2gff3_renders_sequence_ontology_and_alternate_model_options()
             "output": "/work/bp_genbank2gff3",
         }
     ) == (
-        "bp_genbank2gff3.pl --noinfer --sofile http://example.org/so.obo "
+        "bp_genbank2gff3 --noinfer --sofile http://example.org/so.obo "
         "--outdir - --ethresh 3 --noCDS --typesource chromosome 'sequence record.gb' "
         "> /work/bp_genbank2gff3/gff3.gff3"
     )
@@ -345,7 +345,7 @@ def test_bp_genbank2gff3_renders_sequence_ontology_and_alternate_model_options()
             "output": "/work/bp_genbank2gff3",
         }
     ) == (
-        "bp_genbank2gff3.pl --sofile live --outdir - --ethresh 1 --CDS "
+        "bp_genbank2gff3 --sofile live --outdir - --ethresh 1 --CDS "
         "--typesource contig seq.gb > /work/bp_genbank2gff3/gff3.gff3"
     )
 
@@ -1183,7 +1183,7 @@ def test_gamma_exposes_galaxy_metadata_and_citation() -> None:
     assert node_info["output"] == ["TSV", "GFF", "FASTA"]
     assert node_info["output_name"] == ["gamma_out", "gamma_gff", "gamma_fasta"]
     assert node_info["required_executables"] == ["GAMMA.py"]
-    assert node_info["required_conda_packages"] == ["GAMMA"]
+    assert node_info["required_conda_packages"] == ["gamma"]
     assert node_info["documentation_url"] == "https://github.com/rastanton/GAMMA"
     assert node_info["citation_dois"] == ["10.1093/bioinformatics/btab607"]
     assert node_info["citation_urls"] == ["https://doi.org/10.1093/bioinformatics/btab607"]
@@ -1246,7 +1246,7 @@ def test_gamma_s_exposes_galaxy_metadata_and_citation() -> None:
     assert node_info["output"] == ["TSV"]
     assert node_info["output_name"] == ["gamma_s_out"]
     assert node_info["required_executables"] == ["GAMMA-S.py"]
-    assert node_info["required_conda_packages"] == ["GAMMA"]
+    assert node_info["required_conda_packages"] == ["gamma"]
     assert node_info["documentation_url"] == "https://github.com/rastanton/GAMMA"
     assert node_info["citation_dois"] == ["10.1093/bioinformatics/btab607"]
     assert node_info["citation_urls"] == ["https://doi.org/10.1093/bioinformatics/btab607"]

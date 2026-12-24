@@ -27,6 +27,7 @@ output directory before running it.
 | Rebuild the sealed migration ledger | `build_catalog_ledger.py` | Historical evidence; nothing in the build reads it. |
 | Audit a generated CWL catalog | `audit_generated_catalog.py` | Validates each generated CWL document and probes its declared runtime. |
 | Check node and environment conformance | `node_linter.py`, `smoke_harness.py`, `audit_template_environment_locks.py`, `solve_env_lock.py`, `solve_macos_locks.py` | The smoke harness and lock solvers may invoke external tools. |
+| Check that every node can get its tools | `python scripts/check_node_environments.py` | Asks the solver about each node's packages and installs nothing. Needs the channels; `.github/workflows/audit.yml` runs it weekly. `--write-names` refreshes `tests/fixtures/conda_packages.json`. |
 | Refresh template layout and thumbnails | `python scripts/relayout_templates.py --dry-run` then `python scripts/relayout_templates.py <template.json>` | The second command writes the template JSON and its PNG thumbnail. |
 | Check source and migration evidence | `node_migration_ledger_validation.py`, `audit_oci_reference_coverage.py`, `run_oci_ucsc_oracle.py` | `node_source_identity.py` and `oci_twobit_oracle.py` are support modules for these checks. |
 | Run thesis demonstrations and evaluation | `run_contract_demo.py`, `execute_contract_chain.py`, `roundtrip_fidelity.py`, `evaluation/agent_arm.py`, `evaluation/adjudicate.py` | Read each script's docstring for fixture and output requirements. |

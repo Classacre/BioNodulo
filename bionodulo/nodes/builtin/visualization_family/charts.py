@@ -14,6 +14,7 @@ class ChartsNode(CommandNode):
     NODE_ID = "charts"
     DISPLAY_NAME = "Charts"
     REQUIRED_CONDA_PACKAGES = ["r-getopt", "r-matrix"]
+    ENVIRONMENT = {"type": "pixi", "name": "charts"}
     CATEGORY = "visualization"
     DESCRIPTION = "Generate tabular chart data from tabular inputs with Galaxy Charts R modules."
     SEARCH_ALIASES = [

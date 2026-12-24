@@ -11,6 +11,7 @@ class _HappySompyContract(ToolsIUCCommandContract):
     LEGACY_NODE_ID = "som.py"
     DISPLAY_NAME = "som.py and hap.py"
     REQUIRED_CONDA_PACKAGES = ["hap.py", "samtools"]
+    ENVIRONMENT = {"type": "pixi", "name": "hap-py"}
     CATEGORY = "variant"
     DESCRIPTION = "Compare truth and query VCF callsets with hap.py haplotype benchmarking or som.py allele matching."
     SEARCH_ALIASES = [
