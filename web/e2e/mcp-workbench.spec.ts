@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import type { RunSubmitted } from '../../contract/index';
+import type { CloudConfig } from '../src/state/appAtoms';
 
 // The MCP iframe uses the production host protocol. Only this in-memory
 // fixture handles account/editor traffic; a direct browser API request fails.
@@ -64,7 +66,7 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
     const path = url.pathname;
     const body = request.body ?? {};
     if (surface === 'editor') {
-      if (method === 'GET' && path === '/api/config') return json({ cloudMode: true, editorMode: true, user: account, team: account.team, plan: 'free', credits: { remaining: 194 }, accountUrl: null, clerkPublishableKey: null, oauth: null });
+      if (method === 'GET' && path === '/api/config') return json({ editorMode: true, user: account, team: account.team, accountUrl: null, clerkPublishableKey: null, oauth: null } satisfies CloudConfig);
       if (method === 'GET' && path === '/api/object_info') return json(catalog);
       if (method === 'GET' && path === '/api/settings') return json({});
       if (method === 'GET' && path === '/api/registry/nodes') return json(catalog);
@@ -103,7 +105,7 @@ async function fixture(page: Page, options: { assetOrigin?: string; awaitReady?:
       }
       if (method === 'POST' && path === '/api/runs') {
         if (rejectNextSubmit) { rejectNextSubmit = false; return json({ success: false, error: 'Submission outcome unknown' }, 502); }
-        return envelope({ runId: '55555555-5555-4555-8555-555555555555', dashboardUrl: 'https://bionodulo.example/runs/55555555-5555-4555-8555-555555555555' }, 202);
+        return envelope({ runId: '55555555-5555-4555-8555-555555555555', status: 'queued' } satisfies RunSubmitted, 202);
       }
       if (method === 'GET' && path === '/api/runs/55555555-5555-4555-8555-555555555555') {
         runReads += 1;

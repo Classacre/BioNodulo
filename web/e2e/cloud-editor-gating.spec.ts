@@ -4,12 +4,9 @@ import { expect, test } from './fixtures';
 // hiding machine-local panels and suppressing host-only boot polls.
 
 const editorConfig = {
-  cloudMode: false,
   editorMode: true,
   user: { id: 'u1', name: 'Cloud User', email: 'cloud@example.com' },
   team: { id: 't1', name: 'Team' },
-  plan: 'free',
-  credits: { remaining: 100, total: 500 },
   accountUrl: null,
   clerkPublishableKey: null,
 };

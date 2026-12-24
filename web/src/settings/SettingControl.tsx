@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Switch } from '../components/ui/Switch';
-import type { NumberSetting, SelectSetting, SettingRow, SettingRowDefinition, StringSetting } from './schema';
+import type { NumberSetting, SelectSetting, SettingRow, SettingRowDefinition, StringSetting } from './settingRows';
 import { useSetting } from './store';
 import '../i18n/locales/en-surfaces/settings';
 
