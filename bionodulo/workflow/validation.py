@@ -630,6 +630,13 @@ def _report_addresses(
         if not address.certain:
             source = "S3 Download" if from_s3 else "Input File, or the input step for this kind of file,"
             outcome = f"which most tools cannot open. Put {source} in front of it and link the two."
+        elif address.reads_locally:
+            # Saying that the step fetches http, https and ftp would be untrue:
+            # with its source set to a local file it fetches nothing at all.
+            outcome = (
+                "which this step reads as a path on the computer: its source is set to a file there. "
+                "Set the source to a web address, or choose a file."
+            )
         elif not address.fetches:
             outcome = "which this step cannot fetch: it opens files only. Name files it can open."
         else:

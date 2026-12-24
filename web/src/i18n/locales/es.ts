@@ -2369,6 +2369,7 @@ const es = {
       s3Input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Usa S3 Download en su lugar.',
       input: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: descarga http, https y ftp. Elige un archivo o indica una dirección https.',
       text: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso no puede descargarla: solo abre archivos. Indica archivos que pueda abrir.',
+      localSource: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y este paso la lee como una ruta en el ordenador: su origen está puesto en un archivo de ahí. Cambia el origen a una dirección web, o elige un archivo.',
       tool: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y la mayoría de las herramientas no puede abrirla. Pon delante Input File, o el paso de entrada para este tipo de archivo, y enlaza los dos.',
       toolS3: 'Contiene una dirección que empieza por {{scheme}} en {{input}}, y la mayoría de las herramientas no puede abrirla. Pon delante S3 Download y enlaza los dos.',
     },
