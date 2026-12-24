@@ -60,6 +60,7 @@ class SRADownloadNode(BaseNode):
     PACKAGE_CONSTRAINT = f"sra-tools = {SRA_TOOLKIT_VERSION}"
     EXPERIMENTAL = True
     VERSION = SRA_TOOLKIT_VERSION
+    CACHE_VERSION = f"{SRA_TOOLKIT_VERSION}-older-format-input"
     GIT_URL = SRA_TOOLKIT_GIT_URL
     GIT_COMMIT = SRA_TOOLKIT_GIT_COMMIT
     SOURCE_TAG = SRA_TOOLKIT_SOURCE_TAG
@@ -101,11 +102,22 @@ class SRADownloadNode(BaseNode):
                 ),
                 "format": (
                     "STRING",
-                    {"default": "", "options": list(SRA_OUTPUT_FORMATS), "advanced": True},
+                    {
+                        "default": "",
+                        "options": list(SRA_OUTPUT_FORMATS),
+                        "advanced": True,
+                        "description": "Older name of output_format; used when output_format is left at fastq",
+                    },
                 ),
             },
             "hidden": {},
         }
+
+    @classmethod
+    def _output_format(cls, inputs: dict[str, Any]) -> str:
+        chosen = str(inputs.get("output_format", "") or "fastq").lower()
+        older = str(inputs.get("format", "") or "").lower()
+        return older if older and chosen == "fastq" else chosen
 
     @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
@@ -115,7 +127,7 @@ class SRADownloadNode(BaseNode):
         invalid = [accession for accession in accessions if not SRA_RUN_ACCESSION.fullmatch(accession)]
         if invalid:
             return f"Input 'accessions' contains invalid run accession: {invalid[0]}"
-        output_format = str(inputs.get("output_format", "") or inputs.get("format", "") or "fastq").lower()
+        output_format = cls._output_format(inputs)
         if output_format not in SRA_OUTPUT_FORMATS:
             return f"Input 'output_format' must be one of: {', '.join(SRA_OUTPUT_FORMATS)}"
         threads = inputs.get("threads", 6)
@@ -168,7 +180,7 @@ class SRADownloadNode(BaseNode):
             raise ValueError(str(validation))
 
         accessions = normalized_accessions(kwargs.get("accessions", "") or kwargs.get("accession", ""))
-        output_format = str(kwargs.get("output_format", "") or kwargs.get("format", "") or "fastq").lower()
+        output_format = self._output_format(kwargs)
         split_files = coerce_bool(kwargs.get("split_files", False))
         skip_technical = coerce_bool(kwargs.get("skip_technical", True))
         continue_on_error = coerce_bool(kwargs.get("continue_on_error", False))

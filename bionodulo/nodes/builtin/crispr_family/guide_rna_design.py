@@ -103,7 +103,10 @@ class GuideRNADesignNode(BaseNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "target": ("STRING", {"description": "Target contig or contig:start-end region"}),
+                "target": (
+                    "STRING",
+                    {"description": "Target contig or contig:start-end region; only the forward strand of the region is searched for guides"},
+                ),
                 "pam": ("STRING", {"default": "NGG", "description": "PAM using A/C/G/T/N"}),
                 "genome": ("FASTA", {"description": "Genome FASTA"}),
             },

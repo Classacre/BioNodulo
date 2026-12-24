@@ -87,7 +87,10 @@ class EnsemblGeneLookupNode(BaseNode):
             "optional": {
                 "gene_symbol": ("STRING", {"default": "", "description": "Gene symbol or Ensembl stable ID"}),
                 "query": ("STRING", {"default": "", "advanced": True, "description": "Compatibility alias"}),
-                "expand": ("BOOLEAN", {"default": False}),
+                "expand": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Also fetch the transcripts, translations and exons; the transcripts output is empty without it"},
+                ),
                 "assembly": ("STRING", {"default": "current", "options": ["current", "GRCh37"]}),
                 "fetch_homologs": ("BOOLEAN", {"default": False}),
                 "homolog_species": ("STRING", {"default": "", "description": "Comma-separated target species"}),
