@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getCloudCredits, listCloudWorkflows, WebsiteApiError } from '../api/website';
 import { configureWebsiteApi } from '../api/session';
 import { sendWithAuthRetry } from '../api/client';
-import { registerTokenRefresher, setToken } from '../auth/authStorage';
+import { registerTokenRefresher, setAuthUser, setToken } from '../auth/authStorage';
 
 const TOKEN_KEY = 'bionodulo_auth_token';
 
@@ -46,6 +46,7 @@ describe('website requests from the desktop app', () => {
   it('retries a cross-origin 401 once with the refreshed bearer token', async () => {
     configureWebsiteApi('https://cloud.example.test/api');
     setToken('stale');
+    setAuthUser({ id: 'user_ada', name: 'Ada', color: '#123456', kind: 'account' });
     registerTokenRefresher(async () => { setToken('fresh'); return 'fresh'; });
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, error: 'Unauthorized' }), { status: 401 }))

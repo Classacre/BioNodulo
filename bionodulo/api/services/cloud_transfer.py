@@ -1,16 +1,18 @@
 """Moving workspace files to and from cloud storage for the browser, and staging folders for upload.
 
-Browser origins can't PUT/GET directly to S3 (the bucket CORS only allows the
-bionodulo.com origins, and the local app is a loopback origin). So the local
-backend performs the S3 transfer server-side (no browser CORS) and keeps a
-small progress registry the frontend polls. The presigned URL is minted by the
-cloud (Clerk-authed) and passed in; it is restricted to real S3 hosts so the
-relay cannot be turned into an SSRF primitive.
+The bucket's CORS rules let a page of the local app put a file there but not
+read one, and a page has no path to a workspace file. So the local backend
+performs the S3 transfer server-side (no browser CORS) and keeps a small
+progress registry the frontend polls. The presigned URL is minted by the cloud
+(Clerk-authed) and passed in; it is restricted to real S3 hosts so the relay
+cannot be turned into an SSRF primitive. It is the whole authorization: no
+token goes along, and no redirect is followed to another host.
 """
 
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import os
 import re
@@ -19,8 +21,9 @@ import tarfile
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +46,62 @@ _CLOUD_DIRECTORY_ARCHIVE_TTL = 15 * 60
 # The progress of a finished transfer stays readable this long, so a client
 # that polls late still learns how it ended; then the record is dropped.
 _FINISHED_TRANSFER_TTL = 60 * 60
+
+
+# What a file name may not hold on Windows, and the device names no file can
+# have there, whatever its ending. Applied everywhere: a workspace moves.
+_FORBIDDEN_IN_NAMES = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED_NAMES = frozenset({
+    "con", "prn", "aux", "nul", "conin$", "conout$",
+    *(f"{device}{number}" for device in ("com", "lpt") for number in "123456789\u00b9\u00b2\u00b3"),
+})
+_COMPRESSION_ENDINGS = frozenset({".gz", ".bgz", ".bz2", ".xz", ".zst"})
+# Held while a finished download looks for its name and takes it.
+_PLACING = threading.Lock()
+
+
+def download_file_name(raw: str) -> str:
+    """The name a cloud file called *raw* gets in the workspace: one path segment every system can store."""
+    name = raw.replace("\\", "/").rsplit("/", 1)[-1].replace("..", "_")
+    name = _FORBIDDEN_IN_NAMES.sub("_", name).strip().rstrip(". ") or "download"
+    return f"_{name}" if name.split(".", 1)[0].rstrip().lower() in _RESERVED_NAMES else name
+
+
+def _numbered_names(name: str) -> Iterator[str]:
+    """*name*, then "name (2)", "name (3)" and so on, with the number before the whole ending.
+
+    A compression is only the last part of an ending: "reads (2).fastq.gz" is
+    still FASTQ to the steps that go by the name, "reads.fastq (2).gz" is not.
+    """
+    path = Path(name)
+    ending = path.suffix
+    if ending.lower() in _COMPRESSION_ENDINGS:
+        ending = Path(path.stem).suffix + ending
+    stem = name[: len(name) - len(ending)]
+    yield name
+    for number in itertools.count(2):
+        yield f"{stem} ({number}){ending}"
+
+
+def _name_key(name: str) -> str:
+    """Equal for names Windows or macOS hold for the same file."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _names_in(directory: Path) -> set[str]:
+    try:
+        return {_name_key(name) for name in os.listdir(directory)}
+    except FileNotFoundError:
+        return set()
+
+
+def _free_path(directory: Path, name: str, taken: set[str]) -> Path:
+    return directory / next(candidate for candidate in _numbered_names(name) if _name_key(candidate) not in taken)
+
+
+def _shown_download_path(save_path: Path) -> str:
+    """The path relative to the workspace, the way the editor shows it."""
+    return f"{save_path.parent.name}/{save_path.name}"
 
 
 def _safe_archive_relative_path(path: Path) -> str:
@@ -276,7 +335,7 @@ def _sync_s3_put(info: dict[str, Any], local_path: Path, url: str, content_type:
                     info["loaded"] += len(chunk)
                     yield chunk
 
-        with httpx.Client(timeout=None) as client:
+        with httpx.Client(timeout=None, follow_redirects=False) as client:
             resp = client.put(
                 url,
                 content=gen(),
@@ -294,6 +353,7 @@ def _sync_s3_put(info: dict[str, Any], local_path: Path, url: str, content_type:
 
 
 def _sync_s3_get(info: dict[str, Any], url: str, save_path: Path) -> None:
+    """Fetch *url* into *save_path*, or beside it when a file came there meanwhile; ``info["save_path"]`` says where."""
     import httpx
     temporary_path: Path | None = None
     try:
@@ -317,8 +377,15 @@ def _sync_s3_get(info: dict[str, Any], url: str, save_path: Path) -> None:
                             raise ValueError("Cloud download exceeds the maximum file size")
                         fh.write(chunk)
                         info["loaded"] += len(chunk)
-        os.replace(temporary_path, save_path)
+        # The transfer can have taken hours: the name that was free at its
+        # start is looked at once more, and no file is ever replaced.
+        with _PLACING:
+            taken = _names_in(save_path.parent)
+            if _name_key(save_path.name) in taken:
+                save_path = _free_path(save_path.parent, info.get("name") or save_path.name, taken)
+            os.replace(temporary_path, save_path)
         temporary_path = None
+        info["save_path"] = _shown_download_path(save_path)
         info["status"] = "done"
     except Exception as exc:  # noqa: BLE001
         info["status"] = "error"
@@ -352,6 +419,8 @@ class CloudTransferService:
         self._clock = clock
         self._transfers: dict[str, dict[str, Any]] = {}
         self._finished_at: dict[str, float] = {}
+        # Where the downloads that are still running will save their file.
+        self._saving: dict[str, Path] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         # Archives are recorded by the worker thread that wrote them.
         self._archives_lock = threading.Lock()
@@ -375,9 +444,21 @@ class CloudTransferService:
         return self._start(info, "cloud upload", send)
 
     def start_download(self, name: str, url: str, save_path: Path) -> dict[str, Any]:
-        """Start fetching the presigned *url* into *save_path*; returns the new transfer with its ``transfer_id``."""
-        info = {"direction": "download", "name": name, "loaded": 0, "total": 0, "status": "active", "error": None}
-        return self._start(info, "cloud download", lambda: _sync_s3_get(info, url, save_path))
+        """Start fetching the presigned *url*; returns the new transfer with its ``transfer_id``.
+
+        The file is saved as *save_path*, or beside it under the next free
+        name: no file is replaced, neither one that is there nor one another
+        download is still fetching. The record's ``save_path`` says where.
+        """
+        running = {_name_key(path.name) for path in self._saving.values() if path.parent == save_path.parent}
+        chosen = _free_path(save_path.parent, save_path.name, _names_in(save_path.parent) | running)
+        info: dict[str, Any] = {
+            "direction": "download", "name": name, "loaded": 0, "total": 0, "status": "active", "error": None,
+            "save_path": _shown_download_path(chosen),
+        }
+        started = self._start(info, "cloud download", lambda: _sync_s3_get(info, url, chosen))
+        self._saving[started["transfer_id"]] = chosen
+        return started
 
     def _start(self, info: dict[str, Any], label: str, work: Callable[[], None]) -> dict[str, Any]:
         self.prune()
@@ -390,6 +471,7 @@ class CloudTransferService:
 
     def _finished(self, tid: str, label: str, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
+        self._saving.pop(tid, None)
         self._finished_at[tid] = self._clock()
         try:
             task.result()

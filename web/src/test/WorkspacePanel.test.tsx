@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultStore } from 'jotai';
-import { cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
+import { configureWebsiteApi } from '../api/session';
+import { clearToken, setAuthUser, setToken, type AuthUser } from '../auth/authStorage';
+import { authUserAtom, cloudConfigAtom, type CloudConfig } from '../state/appAtoms';
 import { cloudInviteSessionAtom } from '../auth/inviteSession';
 
 const runtimeMock = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -481,5 +483,129 @@ describe('WorkspacePanel', () => {
     await screen.findByText('recovered.csv');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(listedPaths).toEqual(['', 'locked', 'locked']);
+  });
+
+  describe('the Cloud tab of the desktop app', () => {
+    const ada = { id: 'user_ada', name: 'Ada', color: '#123456', kind: 'account' as const };
+    const READS = { key: 'uploads/team-a/reads.fastq', name: 'reads.fastq', size: 3, source: 'upload', url: 'https://files.example/reads' };
+    const website = vi.fn();
+    const desktop = (accountUrl: string | null): CloudConfig => ({
+      editorMode: false, user: null, team: null, accountUrl, clerkPublishableKey: null, oauth: null,
+    });
+    const show = (user: AuthUser | null, accountUrl: string | null = 'https://website.test') => {
+      const store = getDefaultStore();
+      if (user) { setToken('ACCOUNT'); setAuthUser(user); }
+      store.set(authUserAtom, user);
+      store.set(cloudConfigAtom, desktop(accountUrl));
+      configureWebsiteApi(accountUrl && `${accountUrl}/api`);
+    };
+    async function openCloudTab() {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      render(<WorkspacePanel onClose={() => undefined} />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Cloud' }));
+    }
+
+    beforeEach(() => {
+      website.mockReset();
+      website.mockResolvedValue(Response.json({ success: true, data: [READS] }));
+      const local = fetchSpy.getMockImplementation()!;
+      fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        return /website\.test|files\.example|storage\.example/.test(url) ? website(url, init) : local(input, init);
+      });
+    });
+    afterEach(() => {
+      configureWebsiteApi(null);
+      getDefaultStore().set(authUserAtom, null);
+    });
+
+    it.each<[string, AuthUser | null, string | null]>([
+      ['a person who only gave a name', { ...ada, kind: 'guest' }, 'https://website.test'],
+      ['nobody', null, 'https://website.test'],
+      ['an account without the address of a website', ada, null],
+    ])('is not there for %s, and no file can be sent', async (_who, user, accountUrl) => {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      show(user, accountUrl);
+      render(<WorkspacePanel onClose={() => undefined} />);
+      const row = await screen.findByText('sample.fastq');
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      fireEvent.contextMenu(row);
+      expect(screen.queryByText('Send to cloud')).not.toBeInTheDocument();
+      expect(website).not.toHaveBeenCalled();
+    });
+
+    it('comes with the configuration, lists the team\'s files and goes with the account', async () => {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      show(ada);
+      getDefaultStore().set(cloudConfigAtom, null);
+      render(<WorkspacePanel onClose={() => undefined} />);
+      await screen.findByText('sample.fastq');
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      act(() => getDefaultStore().set(cloudConfigAtom, desktop('https://website.test')));
+      fireEvent.click(screen.getByRole('tab', { name: 'Cloud' }));
+      expect(await screen.findByText('reads.fastq')).toBeInTheDocument();
+      expect(website).toHaveBeenCalledExactlyOnceWith('https://website.test/api/files', expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer ACCOUNT' }),
+      }));
+      act(() => { clearToken(); getDefaultStore().set(authUserAtom, null); });
+      expect(screen.queryByText('reads.fastq')).not.toBeInTheDocument();
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    });
+
+    it('does not let a cloud file be dragged onto the canvas, where this computer could not read it', async () => {
+      show(ada);
+      await openCloudTab();
+      const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
+      expect(row).toHaveAttribute('draggable', 'false');
+      expect(row).toHaveAttribute('title', 'Download');
+      const setData = vi.fn();
+      fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } });
+      expect(setData).not.toHaveBeenCalled();
+    });
+
+    it('lets it be dragged in the hosted editor', async () => {
+      const { default: WorkspacePanel } = await import('../components/panels/WorkspacePanel');
+      getDefaultStore().set(authUserAtom, ada);
+      getDefaultStore().set(cloudConfigAtom, { ...desktop(null), editorMode: true });
+      fetchSpy.mockResolvedValue(Response.json({ success: true, data: [READS] }));
+      render(<WorkspacePanel onClose={() => undefined} />);
+      const row = (await screen.findByText('reads.fastq')).closest('.workspace-file-row')!;
+      expect(row).toHaveAttribute('draggable', 'true');
+      expect(row).toHaveAttribute('title', 'Drag onto the canvas to use as an input file; double-click to download');
+    });
+
+    it.each<[string, () => Promise<Response>, string]>([
+      ['there is no connection', () => Promise.reject(new TypeError('Failed to fetch')), 'BioNodulo Cloud does not answer.'],
+      ['the website fails', async () => Response.json({ success: false, error: 'x' }, { status: 500 }), 'BioNodulo Cloud does not answer.'],
+      ['the sign-in is refused', async () => Response.json({ success: false, error: 'x' }, { status: 401 }), 'BioNodulo Cloud does not accept this sign-in. Sign out and sign in again.'],
+      ['the person has no team', async () => Response.json({ success: false, error: 'x' }, { status: 404 }), 'This account has no team yet. Create one on the website, then try again.'],
+    ])('says why there is no list when %s', async (_when, answer, text) => {
+      show(ada);
+      website.mockImplementation(answer);
+      await openCloudTab();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText('No cloud files yet.')).not.toBeInTheDocument();
+      website.mockResolvedValue(Response.json({ success: true, data: [READS] }));
+      fireEvent.click(screen.getByTitle('Refresh'));
+      expect(await screen.findByText('reads.fastq')).toBeInTheDocument();
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    });
+
+    it('names the other way when the storage does not let this window send a file', async () => {
+      show(ada);
+      await openCloudTab();
+      await screen.findByText('reads.fastq');
+      website.mockImplementation(async (url: string) => {
+        if (url.endsWith('/files/presign')) return Response.json({ success: true, data: { key: 'uploads/team-a/new', url: 'https://storage.example/put', method: 'PUT' } });
+        throw new TypeError('Failed to fetch');
+      });
+      const choose = (name: string) => fireEvent.change(screen.getByLabelText('Choose cloud files'), { target: { files: [new File(['abc'], name)] } });
+      choose('new.csv');
+      expect(await screen.findByText('This window could not send the file. Put it into the workspace folder, then right-click it under Local and choose Send to cloud.')).toBeInTheDocument();
+      // A website that does not answer is another matter.
+      website.mockRejectedValue(new TypeError('Failed to fetch'));
+      choose('second.csv');
+      expect(await screen.findByText('BioNodulo Cloud does not answer.')).toBeInTheDocument();
+    });
   });
 });

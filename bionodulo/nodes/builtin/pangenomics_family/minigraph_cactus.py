@@ -30,7 +30,9 @@ class MinigraphCactusNode(PangenomicsCommandContract):
     RETURN_TYPES = ("GBZ", "VCF_GZ", "VCF_INDEX", "GFA", "ODGI")
     RETURN_NAMES = ("graph_gbz", "variants_vcf", "variants_vcf_index", "graph_gfa", "graph_odgi")
     REQUIRED_EXECUTABLES = ["cactus-pangenome"]
-    REQUIRED_CONDA_PACKAGES = ["cactus"]
+    # The cactus package brings none of the other programs cactus-pangenome
+    # starts; clip-vg is in the hal2vg package.
+    REQUIRED_CONDA_PACKAGES = ["cactus", "vg", "hal2vg", "gfaffix", "vcfbub", "odgi", "mash"]
     DOCUMENTATION_URL = "https://github.com/ComparativeGenomicsToolkit/cactus/blob/master/doc/pangenome.md"
     VERSION = "2.9.0"
     SIDECAR_POLICY = (

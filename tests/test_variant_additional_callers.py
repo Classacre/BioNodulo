@@ -14,7 +14,7 @@ def test_platypus_is_registered_for_frontend_discovery(builtin_registry: NodeReg
     assert node_info["description"].startswith("Call haplotype-based variants")
     assert node_info["output"] == ["VCF_GZ"]
     assert node_info["output_name"] == ["vcf"]
-    assert node_info["required_executables"] == ["Platypus.py"]
+    assert node_info["required_executables"] == ["platypus"]
     assert node_info["required_conda_packages"] == ["platypus-variant"]
     assert "haplotype" in node_info["search_aliases"]
     assert "small variant" in node_info["search_aliases"]
@@ -45,7 +45,7 @@ def test_platypus_renders_haplotype_calling_command() -> None:
     })
 
     assert cmd == [
-        "Platypus.py",
+        "platypus",
         "callVariants",
         "--bamFiles=sample.bam",
         "--refFile=GRCh38.fa",
@@ -69,7 +69,7 @@ def test_platypus_supports_multiple_bams_and_plans_output() -> None:
     outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
 
     assert cmd == [
-        "Platypus.py",
+        "platypus",
         "callVariants",
         "--bamFiles=tumor.bam,normal.bam",
         "--refFile=GRCh38.fa",
@@ -79,7 +79,7 @@ def test_platypus_supports_multiple_bams_and_plans_output() -> None:
 
 
 def test_platypus_dependency_metadata_is_available() -> None:
-    assert EXECUTABLE_TO_CONDA_PACKAGE["Platypus.py"] == "platypus-variant"
+    assert EXECUTABLE_TO_CONDA_PACKAGE["platypus"] == "platypus-variant"
     assert PACKAGE_MIN_VERSIONS["platypus-variant"] == ">=0.8.1"
 
 

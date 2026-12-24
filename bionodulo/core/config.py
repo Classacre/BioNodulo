@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
@@ -67,6 +68,39 @@ def editor_mode_from_env() -> bool:
     return env_flag("BIONODULO_EDITOR_MODE")
 
 
+# The website that holds the cloud accounts, and the token address of the
+# sign-in those accounts use.
+DEFAULT_ACCOUNT_URL = "https://bionodulo.com"
+DEFAULT_OAUTH_TOKEN_URL = "https://clerk.bionodulo.com/oauth/token"
+
+_WEBSITE_ADDRESS = re.compile(
+    r"(https?)://([a-z0-9-]+(?:\.[a-z0-9-]+)*|\[::1\])(?::([0-9]{1,5}))?/?", re.IGNORECASE | re.ASCII
+)
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+
+
+def website_address(text: str) -> str | None:
+    """The origin *text* names when it can be a website for cloud accounts, else None.
+
+    A person's sign-in is sent there, so the address is https (http only on
+    this computer, for tests) and nothing but scheme, host and port: no user,
+    path, query or fragment. The whole text has to have that form. It is not
+    given to ``urlsplit``, which drops a line break inside the text and accepts
+    blanks in a host.
+    """
+    match = _WEBSITE_ADDRESS.fullmatch(text.strip())
+    if match is None:
+        return None
+    scheme, host = match[1].lower(), match[2].lower()
+    if scheme == "http" and host not in _LOOPBACK_HOSTS:
+        return None
+    default_port = 443 if scheme == "https" else 80
+    port = int(match[3] or default_port)
+    if not 0 < port < 65536:
+        return None
+    return f"{scheme}://{host}" if port == default_port else f"{scheme}://{host}:{port}"
+
+
 @dataclass
 class CloudSettings:
     """Deployment mode and public sign-in configuration, read from BIONODULO_* env.
@@ -87,15 +121,41 @@ class CloudSettings:
     oauth_client_id: str = ""
     oauth_authorize_url: str = ""
     oauth_token_url: str = ""
+    # The website a signed-in person's plan, credits and files are read from;
+    # empty when there is none.
+    account_url: str = ""
+    # The operator named the website (BIONODULO_ACCOUNT_URL).
+    account_url_given: bool = False
 
     @classmethod
     def from_env(cls) -> CloudSettings:
+        """The settings the BIONODULO_* variables give.
+
+        ``BIONODULO_ACCOUNT_URL`` names the website. Without it that is
+        bionodulo.com, but only for the sign-in that belongs to it: an account
+        of another provider is not shown there. The shared editor is served by
+        the website itself and reads none.
+        """
+        editor_mode = editor_mode_from_env()
+        clerk_publishable_key = os.environ.get("BIONODULO_CLERK_PUBLISHABLE_KEY", "").strip()
+        oauth_token_url = os.environ.get("BIONODULO_OAUTH_TOKEN_URL", "").strip() or DEFAULT_OAUTH_TOKEN_URL
+        named = "" if editor_mode else os.environ.get("BIONODULO_ACCOUNT_URL", "").strip()
+        account_url = website_address(named) or ""
+        if named and not account_url:
+            # The value stays out of the log: it can hold a password.
+            logger.error(
+                "BIONODULO_ACCOUNT_URL is not used: it has to be an https address without a path, such as "
+                "https://bionodulo.com, or http://localhost:<port> for a test. Cloud accounts are off."
+            )
+        elif (
+            not named and not editor_mode and not clerk_publishable_key
+            and oauth_token_url == DEFAULT_OAUTH_TOKEN_URL
+        ):
+            account_url = DEFAULT_ACCOUNT_URL
         return cls(
-            editor_mode=editor_mode_from_env(),
+            editor_mode=editor_mode,
             proxy_secret=os.environ.get("BIONODULO_PROXY_SECRET", "").strip(),
-            clerk_publishable_key=os.environ.get(
-                "BIONODULO_CLERK_PUBLISHABLE_KEY", ""
-            ).strip(),
+            clerk_publishable_key=clerk_publishable_key,
             # OAuth 2.0 + PKCE for the desktop app. client_id and the Clerk
             # endpoint URLs are non-secret public values -- they belong in the
             # distributed binary -- so fall back to the BioNodulo Clerk app
@@ -104,22 +164,28 @@ class CloudSettings:
             or "FCecssIqa03P8Yar",
             oauth_authorize_url=os.environ.get("BIONODULO_OAUTH_AUTHORIZE_URL", "").strip()
             or "https://clerk.bionodulo.com/oauth/authorize",
-            oauth_token_url=os.environ.get("BIONODULO_OAUTH_TOKEN_URL", "").strip()
-            or "https://clerk.bionodulo.com/oauth/token",
+            oauth_token_url=oauth_token_url,
+            account_url=account_url,
+            account_url_given=bool(named and account_url),
         )
 
-    def public_config(self) -> dict[str, Any]:
+    def public_config(self, *, on_this_computer: bool = False) -> dict[str, Any]:
         """Frontend boot config. Everything except the proxy secret.
 
-        The identity keys (``user``, ``team``, ``accountUrl``) belong to the
-        website-hosted editor, which fills them itself; this backend never has
-        them.
+        ``user`` and ``team`` belong to the website-hosted editor, which fills
+        them itself; this backend never has them. ``accountUrl`` is the website
+        a local app's page asks for a signed-in person's account; the hosted
+        editor is on that website already and gets none. A page that was not
+        opened *on_this_computer* gets only an address the operator named:
+        bionodulo.com answers pages on localhost and 127.0.0.1 alone, and its
+        sign-in returns to 127.0.0.1 of the person's own computer.
         """
+        told = not self.editor_mode and (on_this_computer or self.account_url_given)
         return {
             "editorMode": self.editor_mode,
             "user": None,
             "team": None,
-            "accountUrl": None,
+            "accountUrl": (self.account_url or None) if told else None,
             "clerkPublishableKey": self.clerk_publishable_key or None,
             "oauth": (
                 {

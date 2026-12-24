@@ -13,7 +13,7 @@ from bionodulo.api.deps import State, require_execute_permission
 from bionodulo.api.schemas import PauseRequestResolveRequest, WorkflowTriggerEvaluateRequest
 from bionodulo.core.config import Settings
 from bionodulo.core.credentials import redact_tree
-from bionodulo.core.paths import new_run_id
+from bionodulo.core.paths import new_run_id, resolve_inside
 from bionodulo.execution.checkpoints import CheckpointManifest
 from bionodulo.execution.pause_state import PauseStateStore
 
@@ -64,13 +64,10 @@ def _checkpoint_artifact_path(settings: Settings, checkpoint_path: Any) -> Path:
     if checkpoint_path is None or str(checkpoint_path).strip() == "":
         raise HTTPException(status_code=400, detail="resume checkpoint descriptor requires checkpoint_path")
 
-    raw_path = Path(str(checkpoint_path)).expanduser()
-    resolved = raw_path.resolve() if raw_path.is_absolute() else (settings.project_root / raw_path).resolve()
     try:
-        resolved.relative_to(settings.project_root.resolve())
+        return resolve_inside(Path(str(checkpoint_path)).expanduser(), settings.project_root)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="resume checkpoint path must be within the workspace") from exc
-    return resolved
 
 
 def resolve_resume_checkpoint(settings: Settings, descriptor: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -165,13 +162,15 @@ def _resolve_pause_request_path(settings: Settings, body: PauseRequestResolveReq
     # The names the pause node writes its requests under.
     store = PauseStateStore(pause_dir)
     required = "run_id and node_id, node_id, or pause_file is required"
+    legacy = None
     try:
         if body.pause_file:
-            candidate = (settings.project_root / body.pause_file).resolve()
-        elif body.run_id and body.node_id:
-            candidate = store.path_for(body.run_id, body.node_id).resolve()
+            named = settings.project_root / body.pause_file
         elif body.node_id:
-            candidate = store.path_for("", body.node_id).resolve()
+            # The ids of the request go into the file name as they are.
+            named = store.path_for(body.run_id or "", body.node_id)
+            if body.run_id:
+                legacy = store.path_for("", body.node_id)
         else:
             raise HTTPException(status_code=400, detail=required)
     except ValueError as exc:
@@ -179,17 +178,13 @@ def _resolve_pause_request_path(settings: Settings, body: PauseRequestResolveReq
         raise HTTPException(status_code=400, detail=required) from exc
 
     try:
-        candidate.relative_to(pause_dir)
+        candidate = resolve_inside(named, pause_dir)
+        if legacy is not None and not candidate.exists():
+            legacy = resolve_inside(legacy, pause_dir)
+            if legacy.exists():
+                candidate = legacy
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="pause request must be inside the workspace pause_requests directory") from exc
-    if not candidate.exists() and body.run_id and body.node_id and not body.pause_file:
-        legacy_candidate = store.path_for("", body.node_id).resolve()
-        try:
-            legacy_candidate.relative_to(pause_dir)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="pause request must be inside the workspace pause_requests directory") from exc
-        if legacy_candidate.exists():
-            candidate = legacy_candidate
     if not candidate.exists():
         raise HTTPException(status_code=404, detail=f"Pause request not found: {candidate.name}")
     return candidate
