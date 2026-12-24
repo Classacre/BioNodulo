@@ -227,7 +227,10 @@
  "more_choices": {
   "abyss-pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
   "abyss_pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
-  "adapter_removal": [{"input_type": "pair", "read2": "@", "output_select": ["output_singleton"]}],
+  "adapter_removal": [
+   {"input_type": "pair", "read2": "@", "output_select": ["output_singleton"]},
+   {"input_type": "pair", "read2": "@", "interleaved_output": "yes"}
+  ],
   "aldex2": [
    {"analysis_type": "aldex_corr", "group_nums": [1], "num_cols_in_groups": [2]},
    {"analysis_type": "aldex_plot_feature", "feature_name": "g1"}
@@ -377,7 +380,6 @@
   "every output is made in some choice": {
    "at_most": 12,
    "nodes": {
-    "adapter_removal output_interleaved_truncated": "no choice makes this output, to be repaired with its node",
     "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
     "cellranger_count possorted_bam_index": "only the run can know this output",
     "circexplorer2 denovo_a3ss": "no choice makes this output, to be repaired with its node",
@@ -385,6 +387,7 @@
     "circexplorer2 denovo_all_exon": "no choice makes this output, to be repaired with its node",
     "circexplorer2 denovo_all_intron": "no choice makes this output, to be repaired with its node",
     "hybpiper dummy_output": "no choice makes this output, to be repaired with its node",
+    "shovill skesa_gfa": "the tool writes no file for this output, and it may not be removed",
     "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
     "snpeff_build genome": "no choice makes this output, to be repaired with its node",
     "spaceranger possorted_bam_index": "only the run can know this output",

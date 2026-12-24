@@ -16,6 +16,46 @@ class CheRRIContractNode(ToolsIUCCommandContract):
     PACKAGE_CONSTRAINT = "cherri==0.7"
     GALAXY_WRAPPER_VERSIONS = {"cherri_eval": "0.7", "cherri_train": "0.7+galaxy0"}
 
+    #: The name this node's context input carried until the repair below.
+    LEGACY_CONTEXT_INPUT = "context"
+
+    @classmethod
+    def _stored_context_length(cls, inputs: dict[str, Any]) -> Any:
+        """CheRRI's ``-c`` context in bases, under the name declared now or the one used before.
+
+        The input was called ``context`` until ``CACHE_VERSION``
+        ``…-context-length``. That is the name the executor hands every node
+        for the run's own context, so a node that declared it could never
+        run: ``without_run_plumbing`` kept the stored number because the type
+        declared the name, and ``run(context=ctx, **kwargs)`` then raised
+        ``TypeError: got multiple values for keyword argument 'context'``.
+        The old key is still read, so a workflow saved with it keeps its
+        number everywhere the stored values reach the node unchanged (the
+        command preview, a direct call, an exported graph). At run time the
+        executor drops the key before the node is called and writes
+        "Ignored the workflow's value for context" in the step's log, so no
+        stored number changes the result without a word.
+        """
+        for key in ("context_length", cls.LEGACY_CONTEXT_INPUT):
+            value = inputs.get(key)
+            if value not in (None, ""):
+                return value
+        return 150
+
+    @classmethod
+    def _context(cls, inputs: dict[str, Any]) -> str:
+        return str(cls._stored_context_length(inputs))
+
+    @classmethod
+    def _validate_context_length(cls, inputs: dict[str, Any]) -> bool | str:
+        try:
+            value = int(cls._stored_context_length(inputs))
+        except (TypeError, ValueError):
+            return "context_length must be an integer"
+        if value < 0:
+            return "context_length must be greater than or equal to 0"
+        return True
+
 
 class ChiRAContractNode(ToolsIUCCommandContract):
     GIT_COMMIT = TOOLS_IUC_GIT_COMMIT
@@ -56,6 +96,7 @@ class _CheRRIEvalContract(CheRRIContractNode):
     CITATION_URLS = [CHERRI_CITATION_URL]
     CITATION_TEXT = CHERRI_CITATION_TEXT
     VERSION = "0.7"
+    CACHE_VERSION = "0.7-context-length"
     SHELL = True
 
     @classmethod
@@ -65,10 +106,6 @@ class _CheRRIEvalContract(CheRRIContractNode):
         if isinstance(value, str):
             return "off" if value.lower() in {"false", "0", "no", "off", ""} else "on"
         return "on" if bool(value) else "off"
-
-    @classmethod
-    def _context(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("context", 150))
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
@@ -126,7 +163,15 @@ class _CheRRIEvalContract(CheRRIContractNode):
                 "model_tar": ("FILE", {"description": "CheRRI model and feature files tarball"}),
             },
             "optional": {
-                "context": ("INT", {"default": 150, "min": 0}),
+                "context_length": (
+                    "INT",
+                    {
+                        "default": 150,
+                        "min": 0,
+                        "description": "CheRRI's -c: bases of context added to each interaction site "
+                        "(called 'context' before; the engine keeps that name for the run's own context)",
+                    },
+                ),
                 "use_structure": ("BOOLEAN", {"default": True}),
                 "hand_feat": (
                     "BOOLEAN",
@@ -155,13 +200,7 @@ class _CheRRIEvalContract(CheRRIContractNode):
                 "hand_feat=true cannot run: CheRRI then needs a <table>_pos.csv and a <table>_neg.csv "
                 "that this node cannot pass, so set hand_feat to false"
             )
-        try:
-            context = int(inputs.get("context", 150))
-        except (TypeError, ValueError):
-            return "context must be an integer"
-        if context < 0:
-            return "context must be greater than or equal to 0"
-        return True
+        return cls._validate_context_length(inputs)
 
 class _CheRRITrainContract(CheRRIContractNode):
     """Train a CheRRI model from RNA-RNA interaction summary files."""
@@ -189,11 +228,8 @@ class _CheRRITrainContract(CheRRIContractNode):
     CITATION_URLS = [CHERRI_CITATION_URL]
     CITATION_TEXT = CHERRI_CITATION_TEXT
     VERSION = "0.7+galaxy0"
+    CACHE_VERSION = "0.7+galaxy0-context-length"
     SHELL = True
-
-    @classmethod
-    def _context(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("context", 150))
 
     @classmethod
     def _run_time(cls, inputs: dict[str, Any]) -> str:
@@ -404,7 +440,15 @@ class _CheRRITrainContract(CheRRIContractNode):
                 "chrom_len_file": ("TSV", {"default": ""}),
                 "rep_samples": ("TSV", {"default": [], "is_list": True}),
                 "occupied_regions": ("BED", {"default": ""}),
-                "context": ("INT", {"default": 150, "min": 0}),
+                "context_length": (
+                    "INT",
+                    {
+                        "default": 150,
+                        "min": 0,
+                        "description": "CheRRI's -c: bases of context added to each interaction site "
+                        "(called 'context' before; the engine keeps that name for the run's own context)",
+                    },
+                ),
                 "intarna_param_file": ("TXT", {"default": ""}),
                 "use_structure": ("BOOLEAN", {"default": True}),
                 "run_time": ("INT", {"default": 43200, "min": 0}),
@@ -427,13 +471,15 @@ class _CheRRITrainContract(CheRRIContractNode):
                 return f"{prefix}chrom_len_file is required"
             if not _as_list(experiment.get("rep_samples", experiment.get("samples", experiment.get("files")))):
                 return f"{prefix}at least one rep_samples value is required"
-        for name, default in {"context": 150, "run_time": 43200}.items():
-            try:
-                value = int(inputs.get(name, default))
-            except (TypeError, ValueError):
-                return f"{name} must be an integer"
-            if value < 0:
-                return f"{name} must be greater than or equal to 0"
+        context_length = cls._validate_context_length(inputs)
+        if context_length is not True:
+            return context_length
+        try:
+            run_time = int(inputs.get("run_time", 43200))
+        except (TypeError, ValueError):
+            return "run_time must be an integer"
+        if run_time < 0:
+            return "run_time must be greater than or equal to 0"
         return True
 
 class _ChiraCollapseContract(ChiRAContractNode):

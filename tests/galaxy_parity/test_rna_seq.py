@@ -1125,7 +1125,8 @@ def test_cherri_eval_exposes_galaxy_metadata_inputs_outputs_and_citation() -> No
     assert info["input"]["required"]["genome_fasta"][0] == "FASTA"
     assert info["input"]["required"]["chrom_len_file"][0] == "TSV"
     assert info["input"]["required"]["model_tar"][0] == "FILE"
-    assert info["input"]["optional"]["context"][1] == {"default": 150, "min": 0}
+    assert "context" not in info["input"]["optional"]
+    assert info["input"]["optional"]["context_length"][1]["default"] == 150
     assert info["input"]["optional"]["use_structure"][1]["default"] is True
     assert info["input"]["optional"]["hand_feat"][1]["default"] is False
 
@@ -1153,7 +1154,7 @@ def test_cherri_eval_renders_command_outputs_and_validation(tmp_path: Path) -> N
             "genome_fasta": "reference genome.fa",
             "chrom_len_file": "genome lengths.tsv",
             "model_tar": "trained model.tgz",
-            "context": 200,
+            "context_length": 200,
             "use_structure": False,
             "hand_feat": False,
             "occupied_regions": "occupied.pkl",
@@ -1185,9 +1186,9 @@ def test_cherri_eval_renders_command_outputs_and_validation(tmp_path: Path) -> N
             "genome_fasta": "genome.fa",
             "chrom_len_file": "genome.sizes",
             "model_tar": "model.tgz",
-            "context": -1,
+            "context_length": -1,
         }
-    ) == "context must be greater than or equal to 0"
+    ) == "context_length must be greater than or equal to 0"
     assert (
         node_class.VALIDATE_INPUTS(
             {
@@ -1222,7 +1223,8 @@ def test_cherri_train_exposes_galaxy_metadata_inputs_outputs_and_citation() -> N
     assert info["input"]["optional"]["experiment_name"][1]["default"] == "myExperiment"
     assert info["input"]["optional"]["rep_samples"][0] == "TSV"
     assert info["input"]["optional"]["rep_samples"][1]["is_list"] is True
-    assert info["input"]["optional"]["context"][1] == {"default": 150, "min": 0}
+    assert "context" not in info["input"]["optional"]
+    assert info["input"]["optional"]["context_length"][1]["default"] == 150
     assert info["input"]["optional"]["run_time"][1] == {"default": 43200, "min": 0}
     assert info["input"]["optional"]["use_structure"][1]["default"] is True
     assert info["input"]["optional"]["filter_hybrid"][1]["default"] is False
@@ -1237,7 +1239,7 @@ def test_cherri_train_renders_single_experiment_command_outputs_and_validation(t
             "genome_fasta": "train genome.fa",
             "chrom_len_file": "train lengths.tsv",
             "rep_samples": ["rep 1.tabular", "rep2.tabular"],
-            "context": 150,
+            "context_length": 150,
             "run_time": 60,
             "use_structure": True,
             "output": "/work/cherri_train",
@@ -1261,8 +1263,8 @@ def test_cherri_train_renders_single_experiment_command_outputs_and_validation(t
         "at least one rep_samples value is required"
     )
     assert node_class.VALIDATE_INPUTS(
-        {"genome_fasta": "genome.fa", "chrom_len_file": "lengths.tsv", "rep_samples": ["rep.tabular"], "context": -1}
-    ) == "context must be greater than or equal to 0"
+        {"genome_fasta": "genome.fa", "chrom_len_file": "lengths.tsv", "rep_samples": ["rep.tabular"], "context_length": -1}
+    ) == "context_length must be greater than or equal to 0"
     assert node_class.VALIDATE_INPUTS(
         {"genome_fasta": "genome.fa", "chrom_len_file": "lengths.tsv", "rep_samples": ["rep.tabular"], "run_time": -1}
     ) == "run_time must be greater than or equal to 0"
@@ -1294,7 +1296,7 @@ def test_cherri_train_renders_mixed_model_command_with_options() -> None:
                     "rep_samples": ["train_2_pos.tabular", "train_2_second.tabular"],
                 },
             ],
-            "context": 100,
+            "context_length": 100,
             "intarna_param_file": "intarna params.txt",
             "use_structure": False,
             "run_time": 60,

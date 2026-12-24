@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from bionodulo.nodes.planned_outputs import outputs_by_name
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
 
@@ -410,10 +411,25 @@ def test_shovill_renders_default_and_collection_commands_outputs_and_validates(t
         tmp_path / "shovill" / "out" / "spades.gfa",
         tmp_path / "shovill" / "out" / "shovill.bam",
     ]
+    # bin/shovill 1.4.2 lines 408-419 move the graph to "<assembler>.<ext>", and skesa writes none.
     assert node_class.PLAN_OUTPUTS({"assembler": "skesa", "log": False}, tmp_path) == [
         tmp_path / "shovill" / "out" / "contigs.fa",
-        tmp_path / "shovill" / "out" / "skesa.gfa",
     ]
+    assert node_class.PLAN_OUTPUTS({"assembler": "megahit"}, tmp_path) == [
+        tmp_path / "shovill" / "out" / "shovill.log",
+        tmp_path / "shovill" / "out" / "contigs.fa",
+        tmp_path / "shovill" / "out" / "megahit.fastg",
+    ]
+    assert node_class.PLAN_OUTPUTS({"assembler": "velvet"}, tmp_path) == [
+        tmp_path / "shovill" / "out" / "shovill.log",
+        tmp_path / "shovill" / "out" / "contigs.fa",
+        tmp_path / "shovill" / "out" / "velvet.LastGraph",
+    ]
+    # Whichever file a setting leaves out, the rest keep their own ports.
+    assert outputs_by_name(node_class, node_class.PLAN_OUTPUTS({"assembler": "megahit", "log": False}, tmp_path)) == {
+        "contigs": str(tmp_path / "shovill" / "out" / "contigs.fa"),
+        "contigs_graph": str(tmp_path / "shovill" / "out" / "megahit.fastg"),
+    }
 
     assert node_class.VALIDATE_INPUTS({}) == "R1 is required for paired input"
     assert node_class.VALIDATE_INPUTS({"R1": "R1.fq"}) == "R2 is required for paired input"

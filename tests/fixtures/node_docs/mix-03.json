@@ -105,5 +105,29 @@
   "lacks": ["gfa_to_fa.py"],
   "why": "The Galaxy wrapper has no script file: it writes a five-line converter into the job and pipes the GFA through it.",
   "source": "https://raw.githubusercontent.com/galaxyproject/tools-iuc/8eb66da1f6f16fde92688ee6c500d2bcdc924a47/tools/gfa_to_fa/gfa_to_fa.xml"
+ },
+ {
+  "finding": "N0877",
+  "node": "shovill",
+  "inputs": {"R1": "{tmp}/r1.fastq", "R2": "{tmp}/r2.fastq", "assembler": "megahit"},
+  "files": ["shovill.log", "contigs.fa", "megahit.fastg"],
+  "why": "Shovill moves the graph its assembler leaves behind to '<assembler>.<ext>'; megahit writes contigs.fastg, so the file is megahit.fastg and never spades.gfa.",
+  "source": "https://github.com/tseemann/shovill/blob/v1.4.2/bin/shovill"
+ },
+ {
+  "finding": "N0877",
+  "node": "shovill",
+  "inputs": {"R1": "{tmp}/r1.fastq", "R2": "{tmp}/r2.fastq", "assembler": "velvet"},
+  "files": ["shovill.log", "contigs.fa", "velvet.LastGraph"],
+  "why": "Velvet writes LastGraph, which Shovill renames to velvet.LastGraph.",
+  "source": "https://github.com/tseemann/shovill/blob/v1.4.2/bin/shovill"
+ },
+ {
+  "finding": "N0877",
+  "node": "shovill",
+  "inputs": {"R1": "{tmp}/r1.fastq", "R2": "{tmp}/r2.fastq", "assembler": "skesa"},
+  "files": ["shovill.log", "contigs.fa"],
+  "why": "Skesa writes no assembly graph at all, so a run with it plans no graph file and the wrapper's skesa_gfa output stays empty.",
+  "source": "https://github.com/tseemann/shovill/blob/v1.4.2/bin/shovill"
  }
 ]

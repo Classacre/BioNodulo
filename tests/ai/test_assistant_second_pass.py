@@ -1084,8 +1084,9 @@ def test_a_step_that_gives_the_run_s_context_counts(registry: NodeRegistry, give
 
     assert tools_module._code_steps(workflow, registry) == [
         {"id": "text", "type": "string_operations", "inputs": ["context"]}]
-    # cherri_eval shows an input named context (a number of bases): that is an input, not plumbing.
-    shown = _workflow({"id": "cherri", "type": "cherri_eval", "params": {"context": 150}})
+    # emboss_sirna shows an input named context (EMBOSS's -context switch): that is an input of the
+    # type, not plumbing. Any type that shows one does; the CheRRI nodes showed one until CP-170.
+    shown = _workflow({"id": "sirna", "type": "emboss_sirna", "params": {"context": True}})
     assert tools_module._code_steps(shown, registry) == []
 
 
