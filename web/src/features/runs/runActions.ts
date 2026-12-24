@@ -264,7 +264,8 @@ export function createClearQueueHandler({ getRuns, setRuns }: {
       runFeedback.onCleared(getRuns()
         .filter(run => run.status === 'pending' && run.options?.cloud !== true)
         .map(run => run.run_id));
-      setRuns(prev => prev.filter(run => run.status !== 'pending'));
+      // A cloud run waits for its machine, not in this queue: taken off the list it would come back as a local run nothing can stop.
+      setRuns(prev => prev.filter(run => run.status !== 'pending' || run.options?.cloud === true));
       toast.success(i18n.t('console.actions.queueCleared'));
     } catch (err) {
       logError('app.queue.clear', err);

@@ -256,7 +256,7 @@ describe('queue and history actions', () => {
 describe('clearing the queue', () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('ends the messages of the cleared runs, leaving only "Queue cleared"', async () => {
+  it('ends the messages of the cleared runs and keeps a cloud run that waits for its machine, leaving only "Queue cleared"', async () => {
     vi.useFakeTimers();
     mocks.apiPost.mockResolvedValue({});
     runFeedback.onSubmitted('waiting', 'Waiting run');
@@ -276,7 +276,7 @@ describe('clearing the queue', () => {
     expect(mocks.apiPost).toHaveBeenCalledExactlyOnceWith('/api/queue/clear');
     expect(onCleared).toHaveBeenCalledExactlyOnceWith(['waiting']);
     expect(onCleared.mock.invocationCallOrder[0]).toBeLessThan(setRuns.mock.invocationCallOrder[0]);
-    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['active']);
+    expect(setRuns.mock.results[0].value.map((item: RunRecord) => item.run_id)).toEqual(['active', 'cloud']);
     expect(runFeedback.phaseOf('waiting')).toBe('cancelled');
     expect(getNotificationsSnapshot().map(item => [item.id.startsWith('run:') ? item.id : 'other', item.title]))
       .toEqual([['other', 'Queue cleared'], ['run:active', 'Starting Active run']]);
