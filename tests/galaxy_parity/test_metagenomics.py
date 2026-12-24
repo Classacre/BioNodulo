@@ -1096,7 +1096,7 @@ def test_binette_renders_binning_refinement_command_outputs_and_validation(tmp_p
         "-o",
         "/work/binette/output/",
         "-w",
-        "2.0",
+        "2",
         "--checkm2_db",
         "/db/checkm2/current.dmnd",
     ]
