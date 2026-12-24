@@ -614,7 +614,7 @@ def test_control_freec_is_registered_for_frontend_discovery(builtin_registry: No
     node_info = info["control_freec"]
     assert node_info["display_name"] == "Control-FREEC"
     assert node_info["category"] == "variant"
-    assert node_info["description"].startswith("CNV caller with tumor purity")
+    assert node_info["description"].startswith("Read-depth CNV caller")
     assert node_info["output"] == ["FILE", "FILE"]
     assert node_info["output_name"] == ["cnv_profile", "baf_profile"]
     assert node_info["required_executables"] == ["freec"]
@@ -685,9 +685,11 @@ def test_control_freec_omits_control_section_without_normal(tmp_path) -> None:
 def test_control_freec_plans_profile_outputs() -> None:
     node_class = builtin_node_class("control_freec")
 
-    outputs = node_class.PLAN_OUTPUTS({}, "/tmp/run")
+    outputs = node_class.PLAN_OUTPUTS({"tumor_bam": "/data/tumor.bam"}, "/tmp/run")
 
     assert [path.as_posix() for path in outputs] == [
-        "/tmp/run/control_freec/cnv_profile.out",
-        "/tmp/run/control_freec/baf_profile.out",
+        "/tmp/run/control_freec/tumor.bam_CNVs",
+        "/tmp/run/control_freec/tumor.bam_BAF.txt",
     ]
+    # No BAF file is asked for: the config has no [BAF] section.
+    assert node_class.REQUIRED_OUTPUT_PATHS({}, outputs) == outputs[:1]

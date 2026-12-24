@@ -1130,8 +1130,9 @@ class _ControlFREECContract(VariantEvidenceContract):
     DISPLAY_NAME = "Control-FREEC"
     CATEGORY = "variant"
     DESCRIPTION = (
-        "CNV caller with tumor purity and ploidy estimation. "
-        "Supports WGS/WES with or without matched normal."
+        "Read-depth CNV caller for whole-genome data at a given ploidy, with or without a matched normal. "
+        "It does not estimate tumor purity or ploidy and has no exome mode. The baf_profile output gets no "
+        "file: that needs a SNP list, which this node does not take."
     )
     SEARCH_ALIASES = ["control-freec", "freec", "cnv", "copy number", "allelic imbalance"]
     RETURN_TYPES = ("FILE", "FILE")
@@ -1169,6 +1170,19 @@ class _ControlFREECContract(VariantEvidenceContract):
             ])
         config_file.write_text("\n".join(lines) + "\n")
         return ["freec", "-conf", str(config_file)]
+
+    @classmethod
+    def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
+        node_out = Path(output_dir) / cls.NODE_ID
+        node_out.mkdir(parents=True, exist_ok=True)
+        # FREEC names its files after the sample's mateFile.
+        sample = Path(str(inputs.get("tumor_bam", ""))).name or "sample"
+        return [node_out / f"{sample}_CNVs", node_out / f"{sample}_BAF.txt"]
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        # The config has no [BAF] section, so FREEC writes no BAF file.
+        return outputs[:1]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
