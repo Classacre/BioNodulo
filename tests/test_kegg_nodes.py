@@ -172,3 +172,27 @@ async def test_kegg_rejects_empty_non_list_query() -> None:
     node = builtin_node_class("kegg_pathway")
     with pytest.raises(ValueError, match="non-empty query"):
         await node().run(query="", query_type="pathway_info")
+
+
+@pytest.mark.asyncio
+async def test_kegg_takes_every_organism_code_and_refuses_other_text(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    node = builtin_node_class("kegg_pathway")
+    module = importlib.import_module(node.__module__)
+    calls: list[str] = []
+
+    async def fake_text(resource: str) -> str:
+        calls.append(resource)
+        return ""
+
+    monkeypatch.setattr(module, "_request_text", fake_text)
+    assert "options" not in node.INPUT_TYPES()["optional"]["organism"][1]
+    for organism in ("ssc", "ecoc", "T01001"):
+        await node().run(
+            query="", query_type="list_pathways", organism=organism, context=SimpleNamespace(node_dir=tmp_path)
+        )
+    assert calls == ["list/pathway/ssc", "list/pathway/ecoc", "list/pathway/T01001"]
+    with pytest.raises(ValueError, match="Homo sapiens is not a KEGG organism code"):
+        await node().run(query="", query_type="list_pathways", organism="Homo sapiens")
