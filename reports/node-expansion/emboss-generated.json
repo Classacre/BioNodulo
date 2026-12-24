@@ -1139,10 +1139,7 @@
       "input_files": [
         "infile"
       ],
-      "output_files": [
-        "posticks",
-        "posblocks"
-      ],
+      "output_files": [],
       "graphs": [
         "graphout"
       ],
@@ -1152,6 +1149,8 @@
         "ruler",
         "blocktype",
         "originangle",
+        "posticks",
+        "posblocks",
         "intersymbol",
         "intercolour",
         "interticks",
@@ -5307,9 +5306,7 @@
       "input_files": [
         "infile"
       ],
-      "output_files": [
-        "intersymbol"
-      ],
+      "output_files": [],
       "graphs": [
         "graphout"
       ],
@@ -5318,6 +5315,7 @@
         "maxlabels",
         "ruler",
         "blocktype",
+        "intersymbol",
         "intercolour",
         "interticks",
         "gapsize",

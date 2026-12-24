@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -22,12 +23,13 @@ class EmbossDanNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Calculate nucleic acid melting temperature'
     SEARCH_ALIASES = ["emboss", 'dan']
-    RETURN_TYPES = ('FILE',)
-    RETURN_NAMES = ('outfile',)
-    OUTPUT_FILENAMES = ('outfile.txt',)
+    RETURN_TYPES = ('FILE', 'FILE')
+    RETURN_NAMES = ('outfile', 'graph')
+    OUTPUT_FILENAMES = ('outfile.txt', 'graph.1.png')
     REQUIRED_EXECUTABLES = ['dan']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-graph'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/dan.html"
     PATH_INPUTS = ('sequence',)
     REQUIRED_PATH_INPUTS = ('sequence',)
@@ -50,31 +52,38 @@ class EmbossDanNode(EmbossBase):
                 "shiftincrement": ('INT', {'min': 1, 'default': 1, 'description': 'Enter shift increment'}),
                 "dnaconc": ('FLOAT', {'default': 50.0, 'description': 'Enter DNA concentration (nM)'}),
                 "saltconc": ('FLOAT', {'default': 50.0, 'description': 'Enter salt concentration (mM)'}),
-                "product": ('STRING', {'description': 'Prompt for product values'}),
+                "product": ('STRING', {'options': ['Y', 'N'], 'description': 'Prompt for product values'}),
                 "formamide": ('FLOAT', {'default': 0.0, 'description': 'Enter percentage of formamide'}),
                 "mismatch": ('FLOAT', {'default': 0.0, 'description': 'Enter percent mismatch'}),
                 "prodlen": ('INT', {'description': 'Enter the product length'}),
-                "thermo": ('STRING', {'description': 'Thermodynamic calculations'}),
+                "thermo": ('STRING', {'options': ['Y', 'N'], 'description': 'Thermodynamic calculations'}),
                 "temperature": ('FLOAT', {'default': 25.0, 'description': 'Enter temperature'}),
                 "rna": ('BOOLEAN', {'description': 'Use RNA data values'}),
-                "plot": ('STRING', {'description': 'Produce a plot'}),
+                "plot": ('STRING', {'options': ['Y', 'N'], 'description': 'Produce a plot'}),
                 "mintemp": ('FLOAT', {'default': 55.0, 'description': 'Enter minimum temperature'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
 
     @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The files that must be there. One the settings may leave out, such as a plot, is not."""
+        return [path for path in outputs if path.name not in ('graph.1.png',)]
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = ['dan']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
-        declared: list[str] = [] if False else list(['outfile'])
+        declared: list[str] = [] if False else list(['outfile', 'graph'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
                 command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])

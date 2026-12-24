@@ -66,7 +66,7 @@ class EmbossPrettyplotNode(EmbossBase):
                 "ratio": ('FLOAT', {'default': 0.5, 'description': 'Plurality ratio for a consensus match'}),
                 "consensus": ('BOOLEAN', {'default': False, 'description': 'Display the consensus'}),
                 "collision": ('BOOLEAN', {'default': True, 'description': 'Allow collisions in calculating consensus'}),
-                "alternative": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '0', 'description': 'Use alternative collisions routine'}),
+                "alternative": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '0', 'description': 'Use alternative collisions routine. Values: 0 = Normal collision check. (default), 1 = Compares identical scores with the max score found. So if any other residue matches the identical score then a collision has occurred., ...'}),
                 "showscore": ('INT', {'default': -1, 'description': 'Print residue scores'}),
                 "portrait": ('BOOLEAN', {'default': False, 'description': 'Set page to Portrait'}),
                 'matrixfile': ("FILE", {"description": 'Matrix file'}),
@@ -79,8 +79,10 @@ class EmbossPrettyplotNode(EmbossBase):
         command = ['prettyplot']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file

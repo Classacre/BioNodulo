@@ -28,6 +28,7 @@ class EmbossDregNode(EmbossBase):
     REQUIRED_EXECUTABLES = ['dreg']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
+    CACHE_VERSION = '6.6.0-pattern'
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/dreg.html"
     PATH_INPUTS = ('sequence', 'pattern')
     REQUIRED_PATH_INPUTS = ('sequence', 'pattern')
@@ -57,8 +58,12 @@ class EmbossDregNode(EmbossBase):
         command = ['dreg']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            if name in ('pattern',) and not text.startswith("@"):
+                text = "@" + text
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

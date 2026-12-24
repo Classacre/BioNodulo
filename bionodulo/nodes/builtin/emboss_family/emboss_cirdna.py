@@ -22,9 +22,9 @@ class EmbossCirdnaNode(EmbossBase):
     CATEGORY = "emboss"
     DESCRIPTION = 'Draw circular map of DNA constructs'
     SEARCH_ALIASES = ["emboss", 'cirdna']
-    RETURN_TYPES = ('FILE', 'FILE')
-    RETURN_NAMES = ('posticks', 'posblocks')
-    OUTPUT_FILENAMES = ('posticks.out', 'posblocks.out')
+    RETURN_TYPES = ('FILE',)
+    RETURN_NAMES = ('graphout',)
+    OUTPUT_FILENAMES = ('graphout.1.png',)
     REQUIRED_EXECUTABLES = ['cirdna']
     REQUIRED_CONDA_PACKAGES = ["emboss"]
     VERSION = EMBOSS_VERSION
@@ -49,8 +49,10 @@ class EmbossCirdnaNode(EmbossBase):
                 "maxgroups": ('INT', {'min': 1, 'default': 20, 'description': 'Maximum number of groups'}),
                 "maxlabels": ('INT', {'min': 1, 'default': 10000, 'description': 'Maximum number of labels'}),
                 "ruler": ('BOOLEAN', {'default': True, 'description': 'Draw a ruler'}),
-                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'default': 'Filled', 'description': 'Type of blocks'}),
+                "blocktype": ('STRING', {'options': ['Open', 'Filled', 'Outline'], 'default': 'Filled', 'description': 'Type of blocks. Values: Open = Open blocks, Filled = Filled blocks, Outline = Black border'}),
                 "originangle": ('FLOAT', {'default': 90.0, 'description': "Position in degrees of the molecule's origin on the circle"}),
+                "posticks": ('STRING', {'options': ['In', 'Out'], 'default': 'Out', 'description': 'Ticks inside or outside the circle'}),
+                "posblocks": ('STRING', {'options': ['In', 'Out'], 'default': 'In', 'description': 'Text inside or outside the blocks'}),
                 "intersymbol": ('BOOLEAN', {'default': True, 'description': 'Horizontal junctions between blocks'}),
                 "intercolour": ('INT', {'min': 0, 'max': 15, 'default': 1, 'description': 'Colour of junctions between blocks (enter a colour number)'}),
                 "interticks": ('BOOLEAN', {'default': False, 'description': 'Horizontal junctions between ticks'}),
@@ -72,13 +74,15 @@ class EmbossCirdnaNode(EmbossBase):
         command = ['cirdna']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graphout'
         # A stdout-only program has no output qualifier at all; its planned file
         # is filled by the executor's stdout capture instead.
-        declared: list[str] = [] if False else list(['posticks', 'posblocks'])
+        declared: list[str] = [] if False else list(['graphout'])
         for index, flag in enumerate(declared):
             if flag == graph_flag:
                 command.extend([f"-{flag}", "png", "-goutfile", str(output_dir / flag)])

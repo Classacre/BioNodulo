@@ -51,9 +51,9 @@ class EmbossEprimer32Node(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "primer": ('STRING', {'default': 'Y', 'description': 'Pick PCR primer(s)'}),
-                "task": ('STRING', {'options': ['1'], 'default': '1', 'description': 'Select task'}),
-                "hybridprobe": ('STRING', {'default': 'N', 'description': 'Pick hybridization probe'}),
+                "primer": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Pick PCR primer(s)'}),
+                "task": ('STRING', {'options': ['1', '2', '3', '4'], 'default': '1', 'description': 'Select task. Values: 1 = Pick PCR primers, 2 = Pick forward primer only, 3 = Pick reverse primer only, 4 = No primers needed'}),
+                "hybridprobe": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Pick hybridization probe'}),
                 "numreturn": ('INT', {'min': 0, 'default': 5, 'description': 'Number of results to return'}),
                 "includedregion": ('STRING', {'description': 'Included region(s)'}),
                 "targetregion": ('STRING', {'description': 'Target region(s)'}),
@@ -106,8 +106,8 @@ class EmbossEprimer32Node(EmbossBase):
                 "numnsaccepted": ('INT', {'min': 0, 'default': 0, 'description': 'Maximum Ns accepted in a primer'}),
                 "selfany": ('FLOAT', {'default': 8.0, 'description': 'Maximum self complementarity'}),
                 "selfend": ('FLOAT', {'default': 3.0, 'description': "Maximum 3' self complementarity"}),
-                "scorrection": ('STRING', {'options': ['0'], 'default': '1', 'description': 'Select task'}),
-                "tmformula": ('STRING', {'options': ['0'], 'default': '1', 'description': 'Select formula'}),
+                "scorrection": ('STRING', {'default': '1', 'description': 'Select task. Values: 0 = Schildkraut & Lifson, 1 = SantaLucia, 2 = Owczarzy et al; up to 2, comma separated'}),
+                "tmformula": ('STRING', {'options': ['0', '1'], 'default': '1', 'description': 'Select formula. Values: 0 = Breslauer et al, 1 = SantaLucia'}),
                 "maxendstability": ('FLOAT', {'default': 9.0, 'description': "Maximum 3' end stability"}),
                 'mishyblibraryfile': ("FILE", {"description": 'Primer3 internal oligo mishybridizing library file (optional)'}),
                 'mispriminglibraryfile': ("FILE", {"description": 'Primer3 mispriming library file (optional)'}),
@@ -120,8 +120,10 @@ class EmbossEprimer32Node(EmbossBase):
         command = ['eprimer32']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

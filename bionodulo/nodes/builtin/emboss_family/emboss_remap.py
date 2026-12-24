@@ -57,8 +57,8 @@ class EmbossRemapNode(EmbossBase):
                 "plasmid": ('BOOLEAN', {'default': False, 'description': 'Allow circular DNA'}),
                 "methylation": ('BOOLEAN', {'default': False, 'description': 'Use methylation data'}),
                 "commercial": ('BOOLEAN', {'default': True, 'description': 'Only enzymes with suppliers'}),
-                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Genetic code to use'}),
-                "frame": ('STRING', {'options': ['1'], 'default': '6', 'description': 'Frame(s) to translate'}),
+                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Genetic code to use. Values: 0 = Standard, 1 = Standard (with alternative initiation codons), 2 = Vertebrate Mitochondrial, 3 = Yeast Mitochondrial, 4 = Mold, Protozoan, Coelenterate Mitochondrial and Mycoplasma/Spiroplasma, 5 = Invertebrate Mitochondrial, ...'}),
+                "frame": ('STRING', {'default': '6', 'description': 'Frame(s) to translate. Values: 1, 2, 3, F = Forward three frames, -1, -2, -3, R = Reverse three frames, 6 = All six frames; up to 6, comma separated'}),
                 "cutlist": ('BOOLEAN', {'default': True, 'description': 'List the enzymes that cut'}),
                 "flatreformat": ('BOOLEAN', {'default': False, 'description': 'Display RE sites in flat format'}),
                 "limit": ('BOOLEAN', {'default': True, 'description': 'Limits reports to one isoschizomer'}),
@@ -86,8 +86,10 @@ class EmbossRemapNode(EmbossBase):
         command = ['remap']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

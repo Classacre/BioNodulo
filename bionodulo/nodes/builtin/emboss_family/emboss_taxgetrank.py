@@ -43,7 +43,7 @@ class EmbossTaxgetrankNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "rank": ('STRING', {'options': ['kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species', 'tribe', 'varietas', 'species group', 'species subgroup', 'no rank', 'superkingdom', 'superphylum', 'superclass', 'superorder', 'superfamily', 'subkingdom', 'subphylum', 'subclass', 'suborder', 'subfamily', 'subgenus', 'subspecies', 'subtribe', 'infraclass', 'infraorder', 'parvorder'], 'default': 'kingdom,phylum,class,order,family,genus,species', 'description': 'Find taxons at rank'}),
+                "rank": ('STRING', {'default': 'kingdom,phylum,class,order,family,genus,species', 'description': 'Find taxons at rank. Values: kingdom = Kingdom, phylum = Phylum, class = Class, order = Order, family = Family, genus = Genus, species = Species, tribe = Tribe, varietas, species group = Species group, species subgroup = Species subgroup, no rank = None, superkingdom = Superkingdom, ...; up to 28, c'}),
                 'taxons': ("FILE", {"description": 'Primary input file'}),
             },
             "optional": {
@@ -57,8 +57,10 @@ class EmbossTaxgetrankNode(EmbossBase):
         command = ['taxgetrank']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

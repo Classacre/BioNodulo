@@ -46,8 +46,8 @@ class EmbossDistmatNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "nucmethod": ('STRING', {'options': ['0', '1', '2', '3', '4', '5'], 'default': '0', 'description': 'Method to use'}),
-                "protmethod": ('STRING', {'options': ['0', '1', '2'], 'default': '0', 'description': 'Method to use'}),
+                "nucmethod": ('STRING', {'options': ['0', '1', '2', '3', '4', '5'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura, 3 = Tamura, 4 = Tajima-Nei, 5 = Jin-Nei Gamma'}),
+                "protmethod": ('STRING', {'options': ['0', '1', '2'], 'default': '0', 'description': 'Method to use. Values: 0 = Uncorrected, 1 = Jukes-Cantor, 2 = Kimura Protein'}),
                 "ambiguous": ('BOOLEAN', {'default': False, 'description': 'Use the ambiguous codes in the calculation.'}),
                 "gapweight": ('FLOAT', {'default': 0.0, 'description': 'Weight given to gaps'}),
                 "position": ('INT', {'default': 123, 'description': 'Base position to analyse'}),
@@ -62,8 +62,10 @@ class EmbossDistmatNode(EmbossBase):
         command = ['distmat']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

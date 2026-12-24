@@ -50,7 +50,7 @@ class EmbossShowfeatNode(EmbossBase):
                 "typematch": ('STRING', {'default': '*', 'description': 'Type of feature to display'}),
                 "tagmatch": ('STRING', {'default': '*', 'description': 'Tag of feature to display'}),
                 "valuematch": ('STRING', {'default': '*', 'description': 'Value of feature tags to display'}),
-                "sort": ('STRING', {'options': ['source'], 'default': 'start', 'description': "Sort features by Type, Start or Source, Nosort (don't sort - use input order) or join coding regions together and leave other features in the input or"}),
+                "sort": ('STRING', {'options': ['source', 'start', 'type', 'nosort'], 'default': 'start', 'description': "Sort features by Type, Start or Source, Nosort (don't sort - use input order) or join coding regions together and leave other features in the input or. Values: source = Sort by Source, start = Sort by Start position, type = Sort by Type, nosort = No sorting done"}),
                 "joinfeatures": ('BOOLEAN', {'default': False, 'description': 'Join coding regions together'}),
                 "annotation": ('STRING', {'description': 'Regions to mark (eg: 4-57 promoter region 78-94 first exon)'}),
                 "html": ('BOOLEAN', {'default': False, 'description': 'Use HTML formatting'}),
@@ -78,8 +78,10 @@ class EmbossShowfeatNode(EmbossBase):
         command = ['showfeat']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

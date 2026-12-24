@@ -46,7 +46,7 @@ class EmbossTfscanNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['F'], 'default': 'V', 'description': 'Select class'}),
+                "menu": ('STRING', {'options': ['F', 'I', 'P', 'V', 'O', 'C'], 'default': 'V', 'description': 'Select class. Values: F = fungi, I = insect, P = plant, V = vertebrate, O = other, C = Custom'}),
                 "mismatch": ('INT', {'min': 0, 'default': 0, 'description': 'Number of mismatches'}),
                 "minlength": ('INT', {'min': 1, 'default': 1, 'description': 'Display matches equal to or above this length'}),
                 'custom': ("FILE", {"description": 'Transfac database data file (optional)'}),
@@ -59,8 +59,10 @@ class EmbossTfscanNode(EmbossBase):
         command = ['tfscan']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

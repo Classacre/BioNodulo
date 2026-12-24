@@ -46,7 +46,7 @@ class EmbossPepnetNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "amphipathic": ('STRING', {'description': 'Prompt for amphipathic residue marking'}),
+                "amphipathic": ('STRING', {'options': ['Y', 'N'], 'description': 'Prompt for amphipathic residue marking'}),
                 "squares": ('STRING', {'default': 'ILVM', 'description': 'Mark as squares'}),
                 "diamonds": ('STRING', {'default': 'DENQST', 'description': 'Mark as diamonds'}),
                 "octags": ('STRING', {'default': 'HKR', 'description': 'Mark as octagons'}),
@@ -59,8 +59,10 @@ class EmbossPepnetNode(EmbossBase):
         command = ['pepnet']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file

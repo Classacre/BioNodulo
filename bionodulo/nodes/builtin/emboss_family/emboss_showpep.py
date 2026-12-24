@@ -46,8 +46,8 @@ class EmbossShowpepNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "format": ('STRING', {'options': ['0'], 'default': '2', 'description': 'Display format'}),
-                "things": ('STRING', {'options': ['S'], 'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display'}),
+                "format": ('STRING', {'options': ['0', '1', '2', '3'], 'default': '2', 'description': 'Display format. Values: 0 = Enter your own list of things to display, 1 = Sequence only, 2 = Default sequence with features, 3 = Pretty sequence 4:Baroque'}),
+                "things": ('STRING', {'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display. Values: S = Sequence, B = Blank line, T = Ticks line, N = Number ticks line, F = Features, A = Annotation; up to 100, comma separated'}),
                 "uppercase": ('STRING', {'description': 'Regions to put in uppercase (eg: 4-57,78-94)'}),
                 "highlight": ('STRING', {'description': 'Regions to colour in HTML (eg: 4-57 red 78-94 green)'}),
                 "annotation": ('STRING', {'description': 'Regions to mark (eg: 4-57 promoter region 78-94 first exon)'}),
@@ -76,8 +76,10 @@ class EmbossShowpepNode(EmbossBase):
         command = ['showpep']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

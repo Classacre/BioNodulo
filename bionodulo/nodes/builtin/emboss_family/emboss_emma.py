@@ -46,13 +46,13 @@ class EmbossEmmaNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "onlydend": ('STRING', {'default': 'N', 'description': 'Only produce dendrogram file'}),
-                "dendreuse": ('STRING', {'default': 'N', 'description': 'Do alignment using an old dendrogram'}),
-                "slowalign": ('STRING', {'default': 'Y', 'description': 'Do you want to carry out slow pairwise alignment'}),
-                "pwmatrix": ('STRING', {'options': ['b'], 'default': 'b', 'description': 'Select matrix'}),
-                "pwdnamatrix": ('STRING', {'options': ['i'], 'default': 'i', 'description': 'Select matrix'}),
-                "matrix": ('STRING', {'options': ['b'], 'default': 'b', 'description': 'Select matrix'}),
-                "dnamatrix": ('STRING', {'options': ['i'], 'default': 'i', 'description': 'Select matrix'}),
+                "onlydend": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Only produce dendrogram file'}),
+                "dendreuse": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Do alignment using an old dendrogram'}),
+                "slowalign": ('STRING', {'options': ['Y', 'N'], 'default': 'Y', 'description': 'Do you want to carry out slow pairwise alignment'}),
+                "pwmatrix": ('STRING', {'options': ['b', 'p', 'g', 'i', 'o'], 'default': 'b', 'description': 'Select matrix. Values: b = blosum, p = pam, g = gonnet, i = id, o = own'}),
+                "pwdnamatrix": ('STRING', {'options': ['i', 'c', 'o'], 'default': 'i', 'description': 'Select matrix. Values: i = iub, c = clustalw, o = own'}),
+                "matrix": ('STRING', {'options': ['b', 'p', 'g', 'i', 'o'], 'default': 'b', 'description': 'Select matrix. Values: b = blosum, p = pam, g = gonnet, i = id, o = own'}),
+                "dnamatrix": ('STRING', {'options': ['i', 'c', 'o'], 'default': 'i', 'description': 'Select matrix. Values: i = iub, c = clustalw, o = own'}),
                 "pwgapopen": ('FLOAT', {'default': 10.0, 'description': 'Slow pairwise alignment: gap opening penalty'}),
                 "pwgapextend": ('FLOAT', {'default': 0.1, 'description': 'Slow pairwise alignment: gap extension penalty'}),
                 "ktup": ('INT', {'min': 0, 'max': 4, 'description': 'Fast pairwise alignment: similarity scores: K-Tuple size'}),
@@ -80,8 +80,10 @@ class EmbossEmmaNode(EmbossBase):
         command = ['emma']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

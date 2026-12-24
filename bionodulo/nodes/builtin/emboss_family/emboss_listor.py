@@ -47,7 +47,7 @@ class EmbossListorNode(EmbossBase):
                 'secondsequences': ((("FASTA", "FILE")), {"description": 'Input file'}),
             },
             "optional": {
-                "operator": ('STRING', {'options': ['OR'], 'default': 'OR', 'description': 'Enter the logical operator to combine the sequences'}),
+                "operator": ('STRING', {'options': ['OR', 'AND', 'XOR', 'NOT'], 'default': 'OR', 'description': 'Enter the logical operator to combine the sequences. Values: OR = OR - merger of both sets, AND = AND - only those in both sets, XOR = XOR - only those not in both sets, NOT = NOT - those of the first set that are not in the second'}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -57,8 +57,10 @@ class EmbossListorNode(EmbossBase):
         command = ['listor']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

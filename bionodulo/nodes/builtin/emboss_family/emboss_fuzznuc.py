@@ -43,10 +43,10 @@ class EmbossFuzznucNode(EmbossBase):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
+                "pattern": ('STRING', {'description': 'Search pattern'}),
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "pattern": ('STRING', {'description': 'Search pattern'}),
                 "complement": ('BOOLEAN', {'default': False, 'description': 'Search complementary strand'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -57,8 +57,10 @@ class EmbossFuzznucNode(EmbossBase):
         command = ['fuzznuc']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

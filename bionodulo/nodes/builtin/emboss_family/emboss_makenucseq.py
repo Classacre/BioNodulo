@@ -48,7 +48,7 @@ class EmbossMakenucseqNode(EmbossBase):
             "optional": {
                 "amount": ('INT', {'min': 1, 'default': 100, 'description': 'Number of sequences created'}),
                 "length": ('INT', {'min': 1, 'default': 100, 'description': 'Length of each sequence'}),
-                "useinsert": ('STRING', {'default': 'N', 'description': 'Do you want to make an insert'}),
+                "useinsert": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Do you want to make an insert'}),
                 "insert": ('STRING', {'description': 'Inserted string'}),
                 "start": ('INT', {'min': 1, 'default': 1, 'description': 'Start point of inserted sequence'}),
             },
@@ -60,8 +60,10 @@ class EmbossMakenucseqNode(EmbossBase):
         command = ['makenucseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

@@ -46,15 +46,15 @@ class EmbossShowseqNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "format": ('STRING', {'options': ['0'], 'default': '2', 'description': 'Display format'}),
-                "things": ('STRING', {'options': ['S'], 'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display'}),
+                "format": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '7', '8'], 'default': '2', 'description': 'Display format. Values: 0 = Enter your own list of things to display, 1 = Sequence only, 2 = Default sequence with features, 3 = Pretty sequence, 4 = One frame translation, 5 = Three frame translations, 6 = Six frame translations, 7 = Restriction enzyme map, 8 = Baroque'}),
+                "things": ('STRING', {'default': 'B,N,T,S,A,F', 'description': 'Enter a list of things to display. Values: S = Sequence, B = Blank line, 1 = Frame1 translation, 2 = Frame2 translation, 3 = Frame3 translation, -1 = CompFrame1 translation, -2 = CompFrame2 translation, -3 = CompFrame3 translation, T = Ticks line, N = Number ticks line, ...; up to 100, comma separat'}),
                 "translate": ('STRING', {'description': 'Regions to translate (eg: 4-57,78-94)'}),
                 "revtranslate": ('STRING', {'description': 'Regions to translate in reverse direction (eg: 78-94,4-57)'}),
                 "uppercase": ('STRING', {'description': 'Regions to put in uppercase (eg: 4-57,78-94)'}),
                 "highlight": ('STRING', {'description': 'Regions to colour in HTML (eg: 4-57 red 78-94 green)'}),
                 "annotation": ('STRING', {'description': 'Regions to mark (eg: 4-57 promoter region 78-94 first exon)'}),
                 "enzymes": ('STRING', {'default': 'all', 'description': 'Comma separated restriction enzyme list'}),
-                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Genetic code to use'}),
+                "table": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6', '9', '10', '11', '12', '13', '14', '15', '16', '21', '22', '23'], 'default': '0', 'description': 'Genetic code to use. Values: 0 = Standard, 1 = Standard (with alternative initiation codons), 2 = Vertebrate Mitochondrial, 3 = Yeast Mitochondrial, 4 = Mold, Protozoan, Coelenterate Mitochondrial and Mycoplasma/Spiroplasma, 5 = Invertebrate Mitochondrial, ...'}),
                 "sourcematch": ('STRING', {'default': '*', 'description': 'Source of feature to display'}),
                 "typematch": ('STRING', {'default': '*', 'description': 'Type of feature to display'}),
                 "sensematch": ('INT', {'min': -1, 'max': 1, 'default': 0, 'description': 'Sense of feature to display'}),
@@ -95,8 +95,10 @@ class EmbossShowseqNode(EmbossBase):
         command = ['showseq']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

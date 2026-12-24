@@ -3,10 +3,13 @@
 ``scripts/generate_subcommand_nodes.py`` writes the generic seqkit, csvtk,
 unikmer, seqfu and taxonkit nodes (and, through ``build_node``, the vcflib
 nodes) from each tool's own ``--help`` page, and overwrites every file that
-carries its marker. The help pages it was run on are kept in
-``reports/node-expansion/generator-inputs.zip``. Generating every family again
-from them must give exactly the files in the repository, checks included, and
-the help line of a flag decides which check its value gets.
+carries its marker. ``scripts/generate_emboss_nodes.py`` writes the EMBOSS nodes
+from the suite's own ACD parameter definitions and the corrections in
+``scripts/emboss_corrections``. The pages and definitions they were run on are
+kept in ``reports/node-expansion/generator-inputs.zip``. Generating every family
+again from them must give exactly the files in the repository, checks included;
+the help line of a flag decides which check its value gets, and the ACD decides
+what an EMBOSS node offers.
 """
 
 from __future__ import annotations
@@ -91,10 +94,17 @@ def regenerated(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "--manifest", str(root / "vcflib-generated.json"), "--arg-probe-dir", f"{captures}/vcflib-argprobe",
             "--skip", "vcfplotaltdiscrepancy.sh,vcfplottstv.sh,vcfprintaltdiscrepancy.sh",
         ], monkeypatch)
+        folder = root / "emboss_family"
+        shutil.copytree(BUILTIN / "emboss_family", folder, ignore=shutil.ignore_patterns("__pycache__"))
+        _run_script("generate_emboss_nodes.py", [
+            "--acd-dir", f"{captures}/emboss-acd", "--nodes-dir", str(folder),
+            "--manifest", str(root / "emboss-generated.json"),
+            "--snapshot", str(root / "inputs" / "registry.jsonl"),
+        ], monkeypatch)
     return root
 
 
-FAMILIES = [*SUBCOMMAND_FAMILIES, "vcflib"]
+FAMILIES = [*SUBCOMMAND_FAMILIES, "vcflib", "emboss"]
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -222,3 +232,111 @@ def test_a_generated_node_refuses_what_its_help_names_as_written(tmp_path: Path)
     assert "        for name in ('tmp_dir',):\n" in body
     assert "            if bool(inputs.get('force')):\n" in body
     assert "'name'" not in body.split("def VALIDATE_INPUTS")[1].split("def render_command")[0]
+
+
+# --- How an ACD declaration is read, and how a correction for one EMBOSS node is entered ----------
+
+
+def _emboss() -> object:
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        import generate_emboss_nodes
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    return generate_emboss_nodes
+
+
+@pytest.mark.parametrize(("attributes", "values", "options"), [
+    # The separators are the file's own; ";" and ":" only where it is silent.
+    ({"delimiter": ",", "codedelimiter": ":"},
+     "D:Dual - graphic showing individual bases,Q:Quad - AT vs GC graphic,none:none", ["D", "Q", "none"]),
+    ({}, "Straight;Up;Down;No", ["Straight", "Up", "Down", "No"]),
+    ({"delimiter": ","}, "b:blosum, p:pam, g:gonnet, i:id, o:own", ["b", "p", "g", "i", "o"]),
+    ({"delimiter": ","}, "None, AAINDEX, CVS, CODONS", ["None", "AAINDEX", "CVS", "CODONS"]),
+])
+def test_a_choice_is_read_with_the_separators_the_acd_names(
+    attributes: dict[str, str], values: str, options: list[str]
+) -> None:
+    parameter = {"_kind": "list", "values": values, **attributes}
+
+    assert _emboss().frontend_type("list", parameter) == ("STRING", {"options": options})  # type: ignore[attr-defined]
+
+
+def test_a_choice_of_several_values_is_a_text_and_names_its_codes() -> None:
+    generator = _emboss()
+    parameter = {"_kind": "list", "delimiter": ",", "maximum": "6", "information": "Frame(s) to translate",
+                 "values": "1:1, F:Forward three frames, 6:All six frames"}
+
+    assert generator.frontend_type("list", parameter) == ("STRING", {})  # type: ignore[attr-defined]
+    assert generator.value_sentence(parameter, 200) == (  # type: ignore[attr-defined]
+        "Values: 1, F = Forward three frames, 6 = All six frames; up to 6, comma separated")
+
+
+def test_a_toggle_is_the_two_values_the_tool_takes() -> None:
+    generator = _emboss()
+
+    assert generator.classify({"_kind": "toggle", "_section": "output"}) == "toggle"  # type: ignore[attr-defined]
+    assert generator.frontend_type("toggle", {"_kind": "toggle"}) == (  # type: ignore[attr-defined]
+        "STRING", {"options": ["Y", "N"]})
+
+
+def test_a_choice_in_the_output_section_is_not_a_file() -> None:
+    """cirdna and lindna declare a choice there; it was written as a file the program refuses."""
+
+    assert _emboss().classify({"_kind": "selection", "_section": "output"}) == "list"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(("entry", "says"), [
+    ({"inputs": {"nothing_like_it": {"note": "x"}}}, "has no input"),
+    ({"outputs": {"nothing_like_it": {"file": "x.out"}}}, "has no output"),
+])
+def test_a_correction_for_something_the_program_has_not_stops_the_generator(
+    entry: dict[str, object], says: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    generator = _emboss()
+    monkeypatch.setitem(generator.CORRECTIONS, "emboss_banana", entry)  # type: ignore[attr-defined]
+    program = generator.parse_acd("\n".join([  # type: ignore[attr-defined]
+        "application: banana [", '  documentation: "Plot bending"', "]",
+        "section: input [", '  type: "page"', "]",
+        "  sequence: sequence [", '    parameter: "Y"', "  ]",
+        "endsection: input",
+        "section: output [", '  type: "page"', "]",
+        "  outfile: outfile [", '    knowntype: "banana output"', "  ]",
+        "endsection: output"]))
+
+    with pytest.raises(SystemExit) as refusal:
+        generator.generate("banana", program, set(), set(), "0" * 64, "emboss 6.6.0")  # type: ignore[attr-defined]
+
+    assert says in str(refusal.value)
+
+
+def test_an_unknown_entry_in_a_correction_stops_the_table() -> None:
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        import emboss_corrections
+    finally:
+        sys.path.remove(str(SCRIPTS))
+
+    with pytest.raises(SystemExit) as refusal:
+        emboss_corrections._check_entry("emboss_cai", {"inpputs": {}})  # type: ignore[attr-defined]
+
+    assert "unknown entries ['inpputs']" in str(refusal.value)
+
+
+def test_a_correction_reaches_the_node_it_names() -> None:
+    """The three worked examples: a text, a limit and an input the tool does not need."""
+    import importlib
+
+    def node(node_id: str) -> object:
+        module = importlib.import_module(f"bionodulo.nodes.builtin.emboss_family.{node_id}")
+        return next(value for value in vars(module).values()
+                    if isinstance(value, type) and value.__module__ == module.__name__)
+
+    cai = node("emboss_cai").INPUT_TYPES()["optional"]["cfile"][1]  # type: ignore[attr-defined]
+    compseq = node("emboss_compseq").INPUT_TYPES()["optional"]["word"][1]  # type: ignore[attr-defined]
+    inforesidue = node("emboss_inforesidue")  # type: ignore[attr-defined]
+
+    assert "yeast" in cai["description"]
+    assert compseq["max"] == 6 and "protein" in compseq["description"]
+    assert inforesidue.REQUIRED_PATH_INPUTS == ()  # type: ignore[attr-defined]
+    assert "aadata" in inforesidue.INPUT_TYPES()["optional"]  # type: ignore[attr-defined]

@@ -15,6 +15,11 @@ verified ontology annotations. Nothing here is inferred from a name or a README.
 The ACD is read from a digest-pinned container, so the parameter set is tied to
 the same ``emboss==6.6.0`` build the nodes declare.
 
+What the ACD cannot tell -- a value the program refuses, a file it writes beside
+the declared ones, a text that misleads -- is entered per node in
+``scripts/emboss_corrections`` and applied here. Never edit a generated node file:
+the next run of this script overwrites it.
+
 Generation is not admission. A generated node renders a command; it is not
 evidence that the command installs, runs, or produces correct science. Only a
 real queued run with an independent oracle establishes that.
@@ -34,6 +39,13 @@ import json
 import math
 from pathlib import Path
 import re
+
+try:  # run as ``python scripts/generate_emboss_nodes.py`` ...
+    from emboss_corrections import CORRECTIONS
+except ModuleNotFoundError:  # ... or as ``python -m scripts.generate_emboss_nodes``
+    from scripts.emboss_corrections import CORRECTIONS
+
+EMBOSS_VERSION = "6.6.0"
 
 # ACD parameter types that consume a file path the caller must supply.
 # ``outfile`` deliberately does NOT appear here: it is an output kind, and
@@ -60,8 +72,21 @@ GRAPH_TYPES = {"graph", "graphdata", "xygraph", "barplot", "dotplot", "plot"}
 INTEGER_TYPES = {"integer"}
 FLOAT_TYPES = {"float"}
 BOOLEAN_TYPES = {"boolean"}
-LIST_TYPES = {"list", "select", "toggle"}
+# ``selection`` belongs here, not with the outputs: cirdna and lindna declare
+# theirs inside ``section: output``, where the section rule below turned a choice
+# of In/Out into a file the program then refused.
+LIST_TYPES = {"list", "select", "selection"}
+# ACD's yes/no switch. It is not a ``list``: it has no values of its own.
+TOGGLE_TYPES = {"toggle"}
 STRING_TYPES = {"string", "range", "array", "text", "discrete"}
+# An ACD value is the regular expression itself; only a value that starts with
+# ``@`` is read from a file (ajax/core/ajpat.c, ajPatlistRegexRead).
+PATTERN_FILE_TYPES = {"regexp"}
+# A standard qualifier with no default is asked for interactively; under ``-auto``
+# the empty value reaches the tool, and for these kinds the tool refuses it
+# (receipts: fuzznuc/fuzzpro/fuzztran "Too short (pattern)", syco "Codon file is
+# required"). Other kinds accept an empty value, so they stay optional.
+REQUIRED_WITHOUT_DEFAULT_TYPES = {"pattern", "codon"}
 
 EDAM = re.compile(r"EDAM_(topic|operation|data|format|identifier):(\d+)\s*(.*)")
 # Present in every file this generator writes, and in no hand-written node. Used
@@ -231,6 +256,8 @@ def classify(param: dict) -> str:
         return "float"
     if kind in BOOLEAN_TYPES:
         return "boolean"
+    if kind in TOGGLE_TYPES:
+        return "toggle"
     if kind in LIST_TYPES:
         return "list"
     if kind in STRING_TYPES:
@@ -246,6 +273,58 @@ def classify(param: dict) -> str:
     # and a node that omits a required qualifier fails inside the tool with a
     # confusing message instead of failing validation up front.
     return "string"
+
+
+def acd_values(param: dict) -> list[tuple[str, str]]:
+    """The value/label pairs of a list or selection, by the file's own separators.
+
+    ACD names the separators per parameter: ``delimiter`` between the values and
+    ``codedelimiter`` between a value and its label, ``;`` and ``:`` where the file
+    is silent. Splitting on ``;`` alone made every comma-separated list a single
+    choice, which is why density, showalign, showfeat and ten others refused their
+    own default and why nobody could pick a protease, a frame or a matrix.
+    """
+    delimiter = param.get("delimiter") or ";"
+    code = param.get("codedelimiter") or ":"
+    pairs: list[tuple[str, str]] = []
+    for item in (param.get("values") or "").split(delimiter):
+        item = item.strip()
+        if not item:
+            continue
+        value, _separator, label = item.partition(code)
+        pairs.append((value.strip(), label.strip()))
+    return pairs
+
+
+def acd_how_many(param: dict) -> int:
+    """How many values of a list may be chosen at once (``maximum``, 1 by default)."""
+    try:
+        return max(1, int(float(param.get("maximum") or 1)))
+    except ValueError:
+        return 1
+
+
+def value_sentence(param: dict, budget: int) -> str:
+    """One sentence naming the values of a list, so a bare code is not left to guess."""
+    pairs = acd_values(param)
+    named = any(label and label != value for value, label in pairs)
+    # A choice whose values speak for themselves needs no sentence; the field shows
+    # them. One that takes several values does, because then there is no choice
+    # field to show them in.
+    if not pairs or (not named and acd_how_many(param) <= 1):
+        return ""
+    parts: list[str] = []
+    for value, label in pairs:
+        part = value if not label or label == value else f"{value} = {label}"
+        if sum(len(shown) + 2 for shown in parts) + len(part) > budget:
+            parts.append("...")
+            break
+        parts.append(part)
+    sentence = "Values: " + ", ".join(parts)
+    how_many = acd_how_many(param)
+    if how_many > 1:
+        sentence += f"; up to {how_many}, comma separated"
+    return sentence
 
 
 def frontend_type(kind: str, param: dict) -> tuple[str, dict]:
@@ -268,13 +347,19 @@ def frontend_type(kind: str, param: dict) -> tuple[str, dict]:
         return "FLOAT", {}
     if kind == "boolean":
         return "BOOLEAN", {}
+    if kind == "toggle":
+        # ACD's ``toggle`` is a yes/no switch. It stays a text field with the two
+        # values the tool takes, so that the Y and N already stored in saved
+        # workflows keep their meaning; as free text any word turned it on.
+        return "STRING", {"options": ["Y", "N"]}
     if kind == "list":
-        options = []
-        for item in (param.get("values") or "").split(";"):
-            if ":" in item:
-                options.append(item.split(":", 1)[0].strip())
-        meta = {"options": options} if options else {}
-        return "STRING", meta
+        options = [value for value, _label in acd_values(param)]
+        # A list that takes several values is given as a comma-separated text, so a
+        # single-choice check would refuse what the tool accepts, its own default
+        # included (showorf frames, showseq things, taxgetrank rank).
+        if not options or acd_how_many(param) > 1:
+            return "STRING", {}
+        return "STRING", {"options": options}
     return "STRING", {}
 
 
@@ -313,7 +398,7 @@ def generate(program_name: str, program: dict, existing: set[str],
     output_files = [p for k, p in classified if k == "output_file"]
     graphs = [p for k, p in classified if k == "graph"]
     tunables = [(k, p) for k, p in classified if k in
-                ("integer", "float", "boolean", "list", "string")]
+                ("integer", "float", "boolean", "toggle", "list", "string")]
 
     node_id = f"emboss_{program_name}"
     info = {
@@ -342,8 +427,19 @@ def generate(program_name: str, program: dict, existing: set[str],
     stdout_only = not output_files and not graphs
     info["stdout_only"] = stdout_only
 
+    # A fault the ACD cannot tell is entered in scripts/emboss_corrections; the
+    # names are checked against this program so a typo stops the run instead of
+    # passing unnoticed.
+    correction = CORRECTIONS.get(node_id) or {}
+    input_corrections: dict[str, dict] = correction.get("inputs") or {}
+    declared_names = {p["name"] for p in input_files} | {p["name"] for _kind, p in tunables}
+    unknown = sorted(set(input_corrections) - declared_names)
+    if unknown:
+        raise SystemExit(f"emboss_corrections: {node_id}: {program_name} has no input {unknown}")
+
     class_name = "Emboss" + "".join(part.capitalize() for part in program_name.split("_")) + "Node"
-    doc = (program.get("documentation") or "").replace('"', "'")[:300]
+    doc = (correction.get("description")
+           or (program.get("documentation") or "")).replace('"', "'")[:300]
     tool_id = (f"https://bio.tools/{program_name}" if program_name in bio_accessions
                else "https://bio.tools/emboss")
     buckets = info["edam"]
@@ -357,38 +453,94 @@ def generate(program_name: str, program: dict, existing: set[str],
         p["name"] for p in input_files
         if str(p.get("parameter", "")).upper() == "Y"
     }
+    # A standard qualifier of a kind the tool refuses when empty is required: the
+    # node used to pass validation and the program then stopped on it.
+    required_input_names |= {
+        p["name"] for p in [*(param for _kind, param in tunables), *input_files]
+        if p.get("_kind") in REQUIRED_WITHOUT_DEFAULT_TYPES
+        and str(p.get("standard", "")).upper() == "Y"
+        and not p.get("default") and str(p.get("nullok", "")).upper() != "Y"
+    }
+    for name, asked in input_corrections.items():
+        if "required" in asked:
+            required_input_names = (required_input_names | {name} if asked["required"]
+                                    else required_input_names - {name})
     # Extensions matter. EMBOSS plot qualifiers are not filenames: ``-graph``
     # takes a DEVICE and the file comes from ``-goutfile <basename>``, which
     # appends a numeric suffix and the device extension, so ``-goutfile g`` with
     # ``-graph png`` yields ``g.1.png``. ACD ``standard:`` conditions mean several
     # graph params are alternatives, so only the first is wired.
+    output_corrections: dict[str, dict] = correction.get("outputs") or {}
     output_specs: list[tuple[str, str]] = []
     for param in output_files:
         ext = "txt" if param.get("_kind") == "report" else "out"
-        output_specs.append((param["name"], ext))
+        output_specs.append((param["name"], f"{param['name']}.{ext}"))
     if stdout_only:
-        output_specs.append(("stdout", "txt"))
-    # EMBOSS plot output is unreliable across programs: ``-graph png -goutfile x``
-    # yields ``x.1.png`` for banana but writes nothing at all for charge, even
-    # though both exit zero. A plot is a side artifact, so it is declared as an
-    # output only when the program has no other output; otherwise the report is the
-    # contract and the plot is requested without being required.
+        output_specs.append(("stdout", "stdout.txt"))
+    # The plot is a product of the program, not a side artifact: a run of banana,
+    # isochore or tmap leaves its page beside the table and the node dropped it.
+    # It is returned after the outputs the ACD declares, so a link in a saved
+    # workflow keeps its port. Whether a page appears depends on the settings
+    # (``standard: "$(plot)"``), so the page is returned when it is there and does
+    # not decide the run; a program whose only output is the plot keeps the plot
+    # as its contract.
     graph_name = graphs[0]["name"] if graphs else None
-    if graph_name and not output_specs:
-        output_specs.append((graph_name, "1.png"))
-    out_names = [name for name, _ in output_specs]
+    not_required: list[str] = []
+    gained_a_plot = bool(graph_name) and bool(output_specs)
+    if graph_name:
+        page = f"{graph_name}.1.png"
+        if gained_a_plot:
+            not_required.append(page)
+        output_specs.append((graph_name, page))
+    for index, (name, filename) in enumerate(output_specs):
+        asked = output_corrections.get(name) or {}
+        if asked.get("file"):
+            output_specs[index] = (name, asked["file"])
+            if filename in not_required:
+                not_required[not_required.index(filename)] = asked["file"]
+        if asked.get("required") is False and output_specs[index][1] not in not_required:
+            not_required.append(output_specs[index][1])
+    unknown = sorted(set(output_corrections) - {name for name, _file in output_specs})
+    if unknown:
+        raise SystemExit(f"emboss_corrections: {node_id}: {program_name} has no output {unknown}")
+    # Only the outputs the ACD declares are written as a qualifier of the command;
+    # a further output names a file the program writes on its own.
+    flag_names = [name for name, _file in output_specs]
+    for extra in correction.get("more_outputs") or ():
+        output_specs.append((extra["name"], extra["file"]))
+        if extra.get("required") is False:
+            not_required.append(extra["file"])
+    out_names = [name for name, _file in output_specs]
 
     # Required/optional split, skipping the outputs which are handled by plan.
     req_lines, opt_lines = [], []
+    no_effect_names: list[str] = []
     for kind, param in tunables:
+        name = param["name"]
+        asked = input_corrections.get(name) or {}
         declared, meta = frontend_type(kind, param)
-        description = (param.get("information") or param["name"]).replace('"', "'")[:150]
+        description = (asked.get("description")
+                       or param.get("information") or name).replace('"', "'")[:150]
+        if kind == "list" and not asked.get("description"):
+            values = value_sentence(param, 300 - len(description) - 20)
+            if values:
+                description = f"{description.rstrip('.')}. {values}"
+        if asked.get("note"):
+            description = f"{description.rstrip('.')}. {asked['note']}"
+        if asked.get("no_effect"):
+            no_effect_names.append(name)
+            description = f"{description.rstrip('.')}. Has no effect: {asked['no_effect']}"
+        for limit in ("options", "min", "max"):
+            if limit in asked:
+                meta[limit] = asked[limit]
         default = acd_literal_default(param.get("default"), declared)
+        if "default" in asked:
+            default = asked["default"]
         if default is not None:
             meta["default"] = default
-        meta["description"] = description
-        line = f'                "{param["name"]}": ({declared!r}, {meta!r}),'
-        if str(param.get("parameter", "")).upper() == "Y":
+        meta["description"] = description.replace('"', "'")[:300]
+        line = f'                "{name}": ({declared!r}, {meta!r}),'
+        if name in required_input_names or str(param.get("parameter", "")).upper() == "Y":
             req_lines.append(line)
         else:
             opt_lines.append(line)
@@ -408,27 +560,80 @@ def generate(program_name: str, program: dict, existing: set[str],
 
     # Build the literal strings in Python so the f-string does not have to escape
     # braces, which is where the first version of this generator went wrong.
-    filenames = tuple(f"{name}.{ext}" for name, ext in output_specs)
+    filenames = tuple(filename for _name, filename in output_specs)
     # RETURN_TYPES must have one entry per output. Emitting a single ("DIRECTORY",)
     # for a multi-output node fails the linter with a length mismatch.
     return_types = repr(tuple("FILE" for _ in out_names))
     stdout_line = "    STDOUT_OUTPUT_INDEX = 0\n" if stdout_only else ""
     return_names = repr(tuple(out_names))
     output_filenames = repr(filenames)
-    all_paths = repr(tuple(p["name"] for p in input_files))
+    path_names = tuple(p["name"] for p in input_files)
+    all_paths = repr(path_names)
     required_paths = repr(tuple(p["name"] for p in input_files
                                 if p["name"] in required_input_names))
-    output_flags = repr(out_names)
+    output_flags = repr(flag_names)
+    pattern_files = [p["name"] for p in input_files if p.get("_kind") in PATTERN_FILE_TYPES]
     for param in input_files:
         name = param["name"]
         kind = param.get("_kind", "")
+        asked = input_corrections.get(name) or {}
         declared_type = '(("FASTA", "FILE"))' if "seq" in kind else '"FILE"'
-        description = (param.get("information") or
+        description = (asked.get("description") or param.get("information") or
                        ("Primary input file" if name == primary_input else "Input file"))
+        if asked.get("note"):
+            description = f"{description.rstrip('.')}. {asked['note']}"
+        if asked.get("no_effect"):
+            no_effect_names.append(name)
+            description = f"{description.rstrip('.')}. Has no effect: {asked['no_effect']}"
         line = f'                {name!r}: ({declared_type}, {{"description": {description!r}}}),'
         (req_lines if name in required_input_names else opt_lines).append(line)
     required_block = "\n".join(req_lines)
     optional_block = "\n".join(opt_lines)
+
+    # A result made with one of these faults must not be replayed from the cache.
+    words = [correction["cache"]] if correction.get("cache") else []
+    if gained_a_plot:
+        words.append("graph")
+    if pattern_files:
+        words.append("pattern")
+    cache_line = (f"    CACHE_VERSION = {f'{EMBOSS_VERSION}-' + '-'.join(words)!r}\n"
+                  if words else "")
+    required_outputs_lines = "" if not not_required else f'''
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The files that must be there. One the settings may leave out, such as a plot, is not."""
+        return [path for path in outputs if path.name not in {tuple(not_required)!r}]
+'''
+    check_lines = "" if not correction.get("check") else "\n".join([
+        "", "    @classmethod",
+        "    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:",
+        *(f"        {line}" for line in correction["check"]),
+        "        return super().VALIDATE_INPUTS(inputs)", ""])
+    member_lines = "" if not correction.get("members") else "\n".join(
+        ["", *(f"    {line}" for line in correction["members"]), ""])
+    path_import = "from pathlib import Path\n" if not_required else ""
+    skipped_paths = tuple(name for name in no_effect_names if name in path_names)
+    path_lines = [
+        "        for name in cls.PATH_INPUTS:",
+        "            value = inputs.get(name)",
+        '            if value in (None, ""):',
+        "                continue",
+        "            text = str(value)",
+    ]
+    if skipped_paths:
+        path_lines += [f"            if name in {skipped_paths!r}:", "                continue"]
+    if pattern_files:
+        # EMBOSS reads the expression from a file only when the value starts with
+        # '@'; a bare path is searched for as the expression itself, which ended in
+        # a report of no hits.
+        path_lines += [f'            if name in {tuple(pattern_files)!r} and not text.startswith("@"):',
+                       '                text = "@" + text']
+    path_lines.append('            command.extend([f"-{name}", text])')
+    path_loop = "\n".join(path_lines)
+    no_effect_settings = tuple(name for name in no_effect_names if name not in skipped_paths)
+    no_effect_skip = ("" if not no_effect_settings else
+                      f"                if name in {no_effect_settings!r}:\n"
+                      "                    continue\n")
 
     package_list = json.dumps(["emboss", *EXTRA_CONDA_PACKAGES.get(program_name, [])])
     deprecation_lines = DEPRECATION_LINES.get(program_name, "")
@@ -444,7 +649,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
-from typing import Any
+{path_import}from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
 
@@ -463,7 +668,7 @@ class {class_name}(EmbossBase):
 {stdout_line}    REQUIRED_EXECUTABLES = [{program_name!r}]
     REQUIRED_CONDA_PACKAGES = {package_list}{deprecation_lines}
     VERSION = EMBOSS_VERSION
-    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{program_name}.html"
+{cache_line}    DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/{program_name}.html"
     PATH_INPUTS = {all_paths}
     REQUIRED_PATH_INPUTS = {required_paths}
 {chr(10).join(knowledge)}
@@ -479,14 +684,11 @@ class {class_name}(EmbossBase):
             }},
             "hidden": {{"output": ("STRING", {{}})}},
         }}
-
+{required_outputs_lines}{check_lines}{member_lines}
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         command = [{program_name!r}]
-        for name in cls.PATH_INPUTS:
-            value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{{name}}", str(value)])
+{path_loop}
         output_dir = cls.output_dir(inputs)
         graph_flag = {graph_name!r}
         # A stdout-only program has no output qualifier at all; its planned file
@@ -509,7 +711,7 @@ class {class_name}(EmbossBase):
             for name, spec in declared_types.get(category, {{}}).items():
                 if name in cls.PATH_INPUTS:
                     continue
-                value = inputs.get(name)
+{no_effect_skip}                value = inputs.get(name)
                 if value in (None, ""):
                     continue
                 declared = spec[0] if isinstance(spec, (list, tuple)) else spec

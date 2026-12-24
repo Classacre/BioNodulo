@@ -1,0 +1,104 @@
+"""Corrections for single EMBOSS nodes, read by ``scripts/generate_emboss_nodes.py``.
+
+The node files under ``bionodulo/nodes/builtin/emboss_family`` are written by that
+generator from the suite's own ACD definitions; an edit by hand is lost the next
+time it runs. A fault that the ACD cannot tell it -- a value the program refuses,
+a file it writes elsewhere, a text that misleads -- is entered here instead, as
+data, and the generator writes the node again from it.
+
+One file per portion, so that branches working at the same time never touch the
+same lines:
+
+    emboss_1.py   emboss-1    aaindexextract ... eprimer3
+    emboss_2.py   emboss-2    eprimer32 ... mwfilter
+    emboss_3.py   emboss-3    oddcomp ... showfeat
+    emboss_4.py   emboss-4    showorf ... wossname
+
+Each file holds one table, ``CORRECTIONS``: the node id to a dictionary. A node
+belongs to exactly one file. An unknown node, entry or input stops the generator,
+and so does a type for an input that already exists: an input may not change its
+type, because a saved workflow holds the value of the old one.
+
+Entries of a node:
+
+``description``   the node's own text.
+``cache``         one word; the same inputs now give another result, so a result
+                  made with the fault is not replayed. Becomes
+                  ``CACHE_VERSION = "6.6.0-<word>"``.
+``inputs``        name to a dictionary:
+                  ``description`` the text of the input;
+                  ``note`` one sentence added to it;
+                  ``no_effect`` why the input changes nothing: it is kept, the
+                  text says so, and the value is not passed to the tool;
+                  ``options`` the values the tool takes;
+                  ``min`` / ``max`` limits of a number;
+                  ``default`` the value a new node starts with;
+                  ``required`` whether a run without it is refused.
+``outputs``       name of a declared output to ``{"file": ...}`` (its file name)
+                  or ``{"required": False}`` (returned when it exists).
+``more_outputs``  further outputs, each ``{"name", "file"}`` and optionally
+                  ``"required": False``. They come after the ones the ACD gives,
+                  so a link in a saved workflow keeps its port.
+``check``         lines of Python at the start of ``VALIDATE_INPUTS``; return a
+                  sentence to refuse, naming the value and what to use instead.
+``members``       lines of Python added to the class body, for what no entry
+                  above can say (``PREPARE_EXECUTION``, ``PLAN_OUTPUTS``).
+
+The sentences are for the people using the app: short, plain, no finding numbers.
+"""
+
+from __future__ import annotations
+
+from . import emboss_1, emboss_2, emboss_3, emboss_4
+
+ENTRY_KEYS = {"description", "cache", "inputs", "outputs", "more_outputs", "check", "members"}
+INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default", "required"}
+OUTPUT_KEYS = {"file", "required"}
+MORE_OUTPUT_KEYS = {"name", "file", "required"}
+
+PORTIONS = {
+    "emboss-1": emboss_1.CORRECTIONS,
+    "emboss-2": emboss_2.CORRECTIONS,
+    "emboss-3": emboss_3.CORRECTIONS,
+    "emboss-4": emboss_4.CORRECTIONS,
+}
+
+
+def _fault(where: str, what: str) -> None:
+    raise SystemExit(f"emboss_corrections: {where}: {what}")
+
+
+def _check_entry(node_id: str, entry: dict) -> None:
+    unknown = set(entry) - ENTRY_KEYS
+    if unknown:
+        _fault(node_id, f"unknown entries {sorted(unknown)}; known are {sorted(ENTRY_KEYS)}")
+    for name, correction in (entry.get("inputs") or {}).items():
+        unknown = set(correction) - INPUT_KEYS
+        if unknown:
+            _fault(f"{node_id}.{name}", f"unknown entries {sorted(unknown)}; known are {sorted(INPUT_KEYS)}")
+    for name, correction in (entry.get("outputs") or {}).items():
+        unknown = set(correction) - OUTPUT_KEYS
+        if unknown:
+            _fault(f"{node_id}.{name}", f"unknown entries {sorted(unknown)}; known are {sorted(OUTPUT_KEYS)}")
+    for correction in entry.get("more_outputs") or ():
+        unknown = set(correction) - MORE_OUTPUT_KEYS
+        if unknown:
+            _fault(node_id, f"unknown entries {sorted(unknown)} in more_outputs")
+        if not correction.get("name") or not correction.get("file"):
+            _fault(node_id, "an output of more_outputs needs a name and a file")
+
+
+def _merged() -> dict[str, dict]:
+    table: dict[str, dict] = {}
+    owner: dict[str, str] = {}
+    for portion, corrections in PORTIONS.items():
+        for node_id, entry in corrections.items():
+            if node_id in table:
+                _fault(node_id, f"corrected in {owner[node_id]} and in {portion}; a node belongs to one portion")
+            _check_entry(node_id, entry)
+            table[node_id] = entry
+            owner[node_id] = portion
+    return table
+
+
+CORRECTIONS: dict[str, dict] = _merged()

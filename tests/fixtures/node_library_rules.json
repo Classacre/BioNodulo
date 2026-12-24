@@ -206,18 +206,8 @@
  },
  "exceptions": {
   "every node starts": {
-   "at_most": 15,
+   "at_most": 5,
    "nodes": {
-    "emboss_density": "its default is not among its own choices",
-    "emboss_eprimer32": "its default is not among its own choices",
-    "emboss_remap": "its default is not among its own choices",
-    "emboss_showalign": "its default is not among its own choices",
-    "emboss_showfeat": "its default is not among its own choices",
-    "emboss_showorf": "its default is not among its own choices",
-    "emboss_showpep": "its default is not among its own choices",
-    "emboss_showseq": "its default is not among its own choices",
-    "emboss_taxgetrank": "its default is not among its own choices",
-    "emboss_tfscan": "its default is not among its own choices",
     "kallisto_quant": "needs real file content",
     "proteinmpnn_design": "needs real file content",
     "salmon_quant": "needs real file content",

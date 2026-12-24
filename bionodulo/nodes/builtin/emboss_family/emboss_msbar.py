@@ -47,9 +47,9 @@ class EmbossMsbarNode(EmbossBase):
             },
             "optional": {
                 "count": ('INT', {'min': 0, 'default': 1, 'description': 'Number of times to perform the mutation operations'}),
-                "point": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6'], 'default': '0', 'description': 'Types of point mutations to perform'}),
-                "block": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6'], 'default': '0', 'description': 'Types of block mutations to perform'}),
-                "codon": ('STRING', {'options': ['0', '1', '2', '3', '4', '5', '6'], 'default': '0', 'description': 'Types of codon mutations to perform'}),
+                "point": ('STRING', {'default': '0', 'description': 'Types of point mutations to perform. Values: 0 = None, 1 = Any of the following, 2 = Insertions, 3 = Deletions, 4 = Changes, 5 = Duplications, 6 = Moves; up to 4, comma separated'}),
+                "block": ('STRING', {'default': '0', 'description': 'Types of block mutations to perform. Values: 0 = None, 1 = Any of the following, 2 = Insertions, 3 = Deletions, 4 = Changes, 5 = Duplications, 6 = Moves; up to 4, comma separated'}),
+                "codon": ('STRING', {'default': '0', 'description': 'Types of codon mutations to perform. Values: 0 = None, 1 = Any of the following, 2 = Insertions, 3 = Deletions, 4 = Changes, 5 = Duplications, 6 = Moves; up to 4, comma separated'}),
                 "inframe": ('BOOLEAN', {'default': False, 'description': "Do 'codon' and 'block' operations in frame"}),
                 "minimum": ('INT', {'min': 0, 'default': 1, 'description': 'Minimum size for a block mutation'}),
                 "maximum": ('INT', {'default': 10, 'description': 'Maximum size for a block mutation'}),
@@ -63,8 +63,10 @@ class EmbossMsbarNode(EmbossBase):
         command = ['msbar']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

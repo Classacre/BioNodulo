@@ -49,7 +49,7 @@ class EmbossDotmatcherNode(EmbossBase):
             "optional": {
                 "windowsize": ('INT', {'min': 3, 'default': 10, 'description': 'Window size over which to test threshold'}),
                 "threshold": ('INT', {'min': 0, 'default': 23, 'description': 'Threshold'}),
-                "stretch": ('STRING', {'default': 'N', 'description': 'Stretch plot'}),
+                "stretch": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Stretch plot'}),
                 'matrixfile': ("FILE", {"description": 'Matrix file'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -60,8 +60,10 @@ class EmbossDotmatcherNode(EmbossBase):
         command = ['dotmatcher']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = 'graph'
         # A stdout-only program has no output qualifier at all; its planned file

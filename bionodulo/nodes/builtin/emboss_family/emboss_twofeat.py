@@ -48,25 +48,25 @@ class EmbossTwofeatNode(EmbossBase):
             "optional": {
                 "asource": ('STRING', {'default': '*', 'description': 'Source of first feature'}),
                 "atype": ('STRING', {'default': '*', 'description': 'Type of first feature'}),
-                "asense": ('STRING', {'options': ['0'], 'default': '0', 'description': 'Sense of first feature'}),
+                "asense": ('STRING', {'options': ['0', '+', '-'], 'default': '0', 'description': 'Sense of first feature. Values: 0 = Any sense, + = Forward sense, - = Reverse sense'}),
                 "aminscore": ('FLOAT', {'default': 0.0, 'description': 'Minimum score of first feature'}),
                 "amaxscore": ('FLOAT', {'default': 0.0, 'description': 'Maximum score of first feature'}),
                 "atag": ('STRING', {'default': '*', 'description': 'Tag of first feature'}),
                 "avalue": ('STRING', {'default': '*', 'description': "Value of first feature's tags"}),
                 "bsource": ('STRING', {'default': '*', 'description': 'Source of second feature'}),
                 "btype": ('STRING', {'default': '*', 'description': 'Type of second feature'}),
-                "bsense": ('STRING', {'options': ['0'], 'default': '0', 'description': 'Sense of second feature'}),
+                "bsense": ('STRING', {'options': ['0', '+', '-'], 'default': '0', 'description': 'Sense of second feature. Values: 0 = Any sense, + = Forward sense, - = Reverse sense'}),
                 "bminscore": ('FLOAT', {'default': 0.0, 'description': 'Minimum score of second feature'}),
                 "bmaxscore": ('FLOAT', {'default': 0.0, 'description': 'Maximum score of second feature'}),
                 "btag": ('STRING', {'default': '*', 'description': 'Tag of second feature'}),
                 "bvalue": ('STRING', {'default': '*', 'description': "Value of second feature's tags"}),
-                "overlap": ('STRING', {'options': ['A'], 'default': 'A', 'description': 'Specify overlap'}),
+                "overlap": ('STRING', {'options': ['A', 'O', 'NO', 'NW', 'AW', 'BW'], 'default': 'A', 'description': 'Specify overlap. Values: A = Any, O = Overlap required, NO = No overlaps are allowed, NW = Overlap required but not within, AW = A must be all within B, BW = B must be all within A'}),
                 "minrange": ('INT', {'default': 0, 'description': 'The minimum distance between the features'}),
                 "maxrange": ('INT', {'default': 0, 'description': 'The maximum distance between the features'}),
-                "rangetype": ('STRING', {'options': ['N'], 'default': 'N', 'description': 'Specify position'}),
-                "sense": ('STRING', {'options': ['A'], 'default': 'A', 'description': 'Specify sense'}),
-                "order": ('STRING', {'options': ['A'], 'default': 'A', 'description': 'Specify order'}),
-                "twoout": ('STRING', {'default': 'N', 'description': 'Do you want the two features written out individually'}),
+                "rangetype": ('STRING', {'options': ['N', 'L', 'R', 'F'], 'default': 'N', 'description': 'Specify position. Values: N = From nearest ends, L = From left ends, R = From right ends, F = From furthest ends'}),
+                "sense": ('STRING', {'options': ['A', 'S', 'O'], 'default': 'A', 'description': 'Specify sense. Values: A = Any sense, S = Same sense, O = Opposite sense'}),
+                "order": ('STRING', {'options': ['A', 'AB', 'BA'], 'default': 'A', 'description': 'Specify order. Values: A = Any, AB = Feature A then feature B, BA = Feature B then feature A'}),
+                "twoout": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Do you want the two features written out individually'}),
                 "typeout": ('STRING', {'default': 'misc_feature', 'description': 'Name of the output new feature'}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -77,8 +77,10 @@ class EmbossTwofeatNode(EmbossBase):
         command = ['twofeat']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

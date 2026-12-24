@@ -46,7 +46,7 @@ class EmbossJaspscanNode(EmbossBase):
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['C'], 'default': 'C', 'description': 'Matrix set'}),
+                "menu": ('STRING', {'options': ['C', 'F', 'P', 'N', 'O', 'S', 'B', 'L', 'H'], 'default': 'C', 'description': 'Matrix set. Values: C = Core, F = Fam, P = Phylofacts, N = CNE, O = POLII, S = SPLICE, B = PBM, L = PBM_HLH, H = PBM_HOMEO'}),
                 "matrices": ('STRING', {'default': 'all', 'description': 'Comma separated matrix list'}),
                 "threshold": ('FLOAT', {'default': 80.0, 'description': 'Threshold percentage'}),
                 "exclude": ('STRING', {'description': 'Comma separated matrix list for exclusion'}),
@@ -60,8 +60,10 @@ class EmbossJaspscanNode(EmbossBase):
         command = ['jaspscan']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file

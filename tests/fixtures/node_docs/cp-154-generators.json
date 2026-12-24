@@ -1,0 +1,440 @@
+[
+  {
+    "finding": "N0276",
+    "node": "emboss_density",
+    "inputs": {"seqall": "{tmp}/dna.fa", "display": "Q"},
+    "has": ["-display\nQ"],
+    "why": "The graph type offered only D, so neither Q nor the default none could be chosen and a run with the default settings was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/density.acd"
+  },
+  {
+    "finding": "N0277",
+    "node": "emboss_density",
+    "inputs": {"seqall": "{tmp}/dna.fa", "display": "D"},
+    "files": ["outfile.txt", "graph.1.png"],
+    "why": "The density plot was drawn and then dropped; only the table came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/density.acd"
+  },
+  {
+    "finding": "N0268",
+    "node": "emboss_cirdna",
+    "inputs": {"infile": "{tmp}/map.dat"},
+    "lacks": ["posticks.out", "posblocks.out"],
+    "why": "Tick and block position were passed as file names, which cirdna refuses, so every run stopped.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/cirdna.acd"
+  },
+  {
+    "finding": "N0268",
+    "node": "emboss_cirdna",
+    "inputs": {"infile": "{tmp}/map.dat", "posticks": "In"},
+    "has": ["-posticks\nIn", "-graphout\npng"],
+    "files": ["graphout.1.png"],
+    "why": "Ticks inside or outside the circle is a choice, and the drawing is what cirdna makes.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/cirdna.acd"
+  },
+  {
+    "finding": "N0296",
+    "node": "emboss_lindna",
+    "inputs": {"infile": "{tmp}/map.dat", "intersymbol": "Up"},
+    "has": ["-intersymbol\nUp", "-graphout\npng"],
+    "lacks": ["intersymbol.out"],
+    "files": ["graphout.1.png"],
+    "why": "The style of the junctions between blocks was passed as a file name, which lindna refuses, and the drawing was not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/lindna.acd"
+  },
+  {
+    "finding": "N0341",
+    "node": "emboss_oddcomp",
+    "inputs": {"sequence": "{tmp}/protein.fa", "infile": "{tmp}/words.comp", "fullwindow": "whole"},
+    "refuses": "fullwindow must be one of: Y, N",
+    "why": "A yes or no switch stood open as free text, and any other word left a stray argument that stopped the run.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/oddcomp.acd"
+  },
+  {
+    "finding": "N0344",
+    "node": "emboss_polydot",
+    "inputs": {"sequences": "{tmp}/dna.fa", "dumpfeat": "please"},
+    "refuses": "dumpfeat must be one of: Y, N",
+    "why": "Writing the features is a yes or no switch, not free text.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/polydot.acd"
+  },
+  {
+    "finding": "N0334",
+    "node": "emboss_polydot",
+    "inputs": {"sequences": "{tmp}/dna.fa"},
+    "files": ["outfeat.out", "graph.1.png"],
+    "why": "The dotplot is what polydot makes, and it was not returned; with the features switched off the only output was an empty file.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/polydot.acd"
+  },
+  {
+    "finding": "N0342",
+    "node": "emboss_pepnet",
+    "inputs": {"sequence": "{tmp}/protein.fa", "amphipathic": "sure"},
+    "refuses": "amphipathic must be one of: Y, N",
+    "why": "Marking the amphipathic residues is a yes or no switch, not free text.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/pepnet.acd"
+  },
+  {
+    "finding": "N0343",
+    "node": "emboss_pepwheel",
+    "inputs": {"sequence": "{tmp}/protein.fa", "amphipathic": "sure"},
+    "refuses": "amphipathic must be one of: Y, N",
+    "why": "Marking the amphipathic residues is a yes or no switch, not free text.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/pepwheel.acd"
+  },
+  {
+    "finding": "N0349",
+    "node": "emboss_showorf",
+    "inputs": {"sequence": "{tmp}/dna.fa", "frames": "1,4"},
+    "has": ["-frames\n1,4"],
+    "why": "The frames are a comma-separated choice of six codes; only the code for none was allowed, so a run with the default settings was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showorf.acd"
+  },
+  {
+    "finding": "N0351",
+    "node": "emboss_showseq",
+    "inputs": {"sequence": "{tmp}/dna.fa", "format": "6"},
+    "has": ["-format\n6"],
+    "why": "Only one of the nine display formats could be chosen, and the default was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showseq.acd"
+  },
+  {
+    "finding": "N0351",
+    "node": "emboss_showseq",
+    "inputs": {"sequence": "{tmp}/dna.fa", "format": "0", "things": "S,B,T"},
+    "has": ["-things\nS,B,T"],
+    "why": "What to display is a list of codes; only a bare sequence listing was allowed.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showseq.acd"
+  },
+  {
+    "finding": "N0350",
+    "node": "emboss_showpep",
+    "inputs": {"sequence": "{tmp}/protein.fa", "format": "1", "things": "S,B"},
+    "has": ["-format\n1", "-things\nS,B"],
+    "why": "Only one format and one thing to display were allowed, so a run with the default settings was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showpep.acd"
+  },
+  {
+    "finding": "N0293",
+    "node": "emboss_eprimer32",
+    "inputs": {"sequence": "{tmp}/dna.fa", "scorrection": "2"},
+    "has": ["-scorrection\n2"],
+    "why": "The salt correction and the melting temperature formula defaulted to a value they did not offer, so every run with the default settings was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/eprimer32.acd"
+  },
+  {
+    "finding": "N0295",
+    "node": "emboss_eprimer32",
+    "inputs": {"sequence": "{tmp}/dna.fa", "task": "2"},
+    "has": ["-task\n2"],
+    "why": "Only picking a primer pair was allowed; forward only, reverse only and none were not.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/eprimer32.acd"
+  },
+  {
+    "finding": "N0273",
+    "node": "emboss_eprimer3",
+    "inputs": {"sequence": "{tmp}/dna.fa", "task": "3"},
+    "has": ["-task\n3"],
+    "why": "Only picking a primer pair was allowed; forward only, reverse only and none were not.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/eprimer3.acd"
+  },
+  {
+    "finding": "N0325",
+    "node": "emboss_remap",
+    "inputs": {"sequence": "{tmp}/dna.fa", "frame": "F"},
+    "has": ["-frame\nF"],
+    "why": "The frame offered only the first forward one while defaulting to all six, so every run with the default settings was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/remap.acd"
+  },
+  {
+    "finding": "N0323",
+    "node": "emboss_showalign",
+    "inputs": {"sequence": "{tmp}/dna.fa", "show": "I"},
+    "has": ["-show\nI"],
+    "why": "What to show offered only all of the sequences while defaulting to the non-identities, so every run with the default settings was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showalign.acd"
+  },
+  {
+    "finding": "N0340",
+    "node": "emboss_showalign",
+    "inputs": {"sequence": "{tmp}/dna.fa", "order": "S"},
+    "has": ["-order\nS"],
+    "why": "The two sorted orders could not be chosen.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showalign.acd"
+  },
+  {
+    "finding": "N0324",
+    "node": "emboss_showfeat",
+    "inputs": {"sequence": "{tmp}/dna.gb", "sort": "type"},
+    "has": ["-sort\ntype"],
+    "why": "The sort order offered only by source while defaulting to by start, so every run with the default settings was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/showfeat.acd"
+  },
+  {
+    "finding": "N0365",
+    "node": "emboss_tfscan",
+    "inputs": {"sequence": "{tmp}/dna.fa", "menu": "C", "custom": "{tmp}/own.dat"},
+    "has": ["-menu\nC"],
+    "why": "The class of transcription factors offered only fungi while defaulting to vertebrate, so every run with the default settings was refused and the own table could never be used.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/tfscan.acd"
+  },
+  {
+    "finding": "N0359",
+    "node": "emboss_taxgetrank",
+    "inputs": {"taxons": "{tmp}/taxa.dat", "rank": "genus,family"},
+    "has": ["-rank\ngenus,family"],
+    "why": "The rank is a comma-separated list, and its own default of seven ranks was refused.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/taxgetrank.acd"
+  },
+  {
+    "finding": "N0338",
+    "node": "emboss_pepdigest",
+    "inputs": {"seqall": "{tmp}/protein.fa", "menu": "3", "termini": "2"},
+    "has": ["-menu\n3", "-termini\n2"],
+    "why": "Only trypsin and no ragging could be chosen, so every other protease was out of reach.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/pepdigest.acd"
+  },
+  {
+    "finding": "N0278",
+    "node": "emboss_emowse",
+    "inputs": {"sequence": "{tmp}/protein.fa", "infile": "{tmp}/weights.txt", "enzyme": "7"},
+    "has": ["-enzyme\n7"],
+    "why": "Only trypsin could be chosen, so data from another digest could not be searched.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/emowse.acd"
+  },
+  {
+    "finding": "N0300",
+    "node": "emboss_listor",
+    "inputs": {"firstsequences": "{tmp}/a.fa", "secondsequences": "{tmp}/b.fa", "operator": "XOR"},
+    "has": ["-operator\nXOR"],
+    "why": "Only OR could be chosen, although the tool also knows AND, XOR and NOT.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/listor.acd"
+  },
+  {
+    "finding": "N0339",
+    "node": "emboss_prophecy",
+    "inputs": {"sequence": "{tmp}/protein.fa", "type": "G"},
+    "has": ["-type\nG"],
+    "why": "Only a frequency matrix could be made, so the profiles that prophet reads were out of reach.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/prophecy.acd"
+  },
+  {
+    "finding": "N0275",
+    "node": "emboss_emma",
+    "inputs": {"sequence": "{tmp}/protein.fa", "matrix": "g"},
+    "has": ["-matrix\ng"],
+    "why": "Only one of the five protein matrices and one of the three DNA matrices could be chosen.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/emma.acd"
+  },
+  {
+    "finding": "N0298",
+    "node": "emboss_jaspscan",
+    "inputs": {"sequence": "{tmp}/dna.fa", "menu": "F"},
+    "has": ["-menu\nF"],
+    "why": "Only the CORE set of matrices could be chosen.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/jaspscan.acd"
+  },
+  {
+    "finding": "N0369",
+    "node": "emboss_twofeat",
+    "inputs": {"sequence": "{tmp}/dna.gb", "overlap": "NO", "sense": "S"},
+    "has": ["-overlap\nNO", "-sense\nS"],
+    "why": "Every filter on strand, overlap, distance and order offered its default alone.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/twofeat.acd"
+  },
+  {
+    "finding": "N0301",
+    "node": "emboss_fuzztran",
+    "inputs": {"sequence": "{tmp}/dna.fa", "pattern": "GCN", "frame": "6"},
+    "has": ["-frame\n6"],
+    "why": "Only the first forward frame could be searched, so matches in the other five were never looked for.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/fuzztran.acd"
+  },
+  {
+    "finding": "N0302",
+    "node": "emboss_fuzznuc",
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "refuses": "Required input 'pattern' is missing",
+    "why": "Without a pattern the node started and the tool then stopped on the empty value.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/fuzznuc.acd"
+  },
+  {
+    "finding": "N0303",
+    "node": "emboss_fuzzpro",
+    "inputs": {"sequence": "{tmp}/protein.fa"},
+    "refuses": "Required input 'pattern' is missing",
+    "why": "Without a pattern the node started and the tool then stopped on the empty value.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/fuzzpro.acd"
+  },
+  {
+    "finding": "N0304",
+    "node": "emboss_fuzztran",
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "refuses": "Required input 'pattern' is missing",
+    "why": "Without a pattern the node started and the tool then stopped on the empty value.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/fuzztran.acd"
+  },
+  {
+    "finding": "N0354",
+    "node": "emboss_syco",
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "refuses": "Required input 'cfile' is missing",
+    "why": "Without the codon usage table the node started and syco then stopped, because it has no default table.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/syco.acd"
+  },
+  {
+    "finding": "N0267",
+    "node": "emboss_dreg",
+    "inputs": {"sequence": "{tmp}/dna.fa", "pattern": "{tmp}/pattern.txt"},
+    "make": {"pattern.txt": "GCG.{2}TATA\n"},
+    "has": ["-pattern\n@{tmp}/pattern.txt"],
+    "why": "The file path was searched for as the expression itself, so the run reported no hits and no error; EMBOSS reads the expression from a file only when the value starts with an at sign.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/dreg.acd"
+  },
+  {
+    "finding": "N0321",
+    "node": "emboss_preg",
+    "inputs": {"sequence": "{tmp}/protein.fa", "pattern": "{tmp}/pattern.txt"},
+    "make": {"pattern.txt": "RGD\n"},
+    "has": ["-pattern\n@{tmp}/pattern.txt"],
+    "why": "The file path was searched for as the expression itself, so the run reported no hits and no error.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/preg.acd"
+  },
+  {
+    "finding": "N0310",
+    "node": "emboss_findkm",
+    "inputs": {"infile": "{tmp}/kinetics.txt"},
+    "files": ["outfile.out", "graphlb.1.png"],
+    "why": "The Michaelis-Menten and Hanes-Woolf plots were drawn and then dropped.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/findkm.acd"
+  },
+  {
+    "finding": "N0314",
+    "node": "emboss_isochore",
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "The isochore plot was drawn and then dropped; only the table of G+C values came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/isochore.acd"
+  },
+  {
+    "finding": "N0280",
+    "node": "emboss_banana",
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "The bending and curvature plot is the standard output of banana and was not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/banana.acd"
+  },
+  {
+    "finding": "N0279",
+    "node": "emboss_abiview",
+    "inputs": {"infile": "{tmp}/trace.ab1"},
+    "files": ["outseq.out", "graph.1.png"],
+    "why": "The trace plot is what abiview displays and only the sequence came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/abiview.acd"
+  },
+  {
+    "finding": "N0367",
+    "node": "emboss_tmap",
+    "inputs": {"sequences": "{tmp}/protein.fa"},
+    "files": ["outfile.txt", "graph.1.png"],
+    "why": "The membrane spanning plot was drawn beside the report and not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/tmap.acd"
+  },
+  {
+    "finding": "N0371",
+    "node": "emboss_wobble",
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "The plot of the third base position variability was drawn and then dropped.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/wobble.acd"
+  },
+  {
+    "finding": "N0335",
+    "node": "emboss_pepinfo",
+    "inputs": {"sequence": "{tmp}/protein.fa"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "The property and hydropathy plots were drawn and then dropped.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/pepinfo.acd"
+  },
+  {
+    "finding": "N0355",
+    "node": "emboss_syco",
+    "inputs": {"sequence": "{tmp}/dna.fa", "cfile": "{tmp}/Ehum.cut"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "The plot is what syco draws and only the table came back.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/syco.acd"
+  },
+  {
+    "finding": "N0363",
+    "node": "emboss_tcode",
+    "inputs": {"sequence": "{tmp}/dna.fa", "plot": "Y"},
+    "has": ["-plot\nY"],
+    "files": ["outfile.txt", "graph.1.png"],
+    "why": "With the plot switched on the picture was written and not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/tcode.acd"
+  },
+  {
+    "finding": "N0281",
+    "node": "emboss_charge",
+    "inputs": {"seqall": "{tmp}/protein.fa", "plot": "Y"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "The node is called a charge plot and with the plot switched on the picture was not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/charge.acd"
+  },
+  {
+    "finding": "N0282",
+    "node": "emboss_cpgplot",
+    "inputs": {"sequence": "{tmp}/dna.fa"},
+    "files": ["outfile.out", "outfeat.out", "graph.1.png"],
+    "why": "The plot of the CpG islands is on by default and was not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/cpgplot.acd"
+  },
+  {
+    "finding": "N0283",
+    "node": "emboss_dan",
+    "inputs": {"sequence": "{tmp}/dna.fa", "plot": "Y"},
+    "files": ["outfile.txt", "graph.1.png"],
+    "why": "With the plot switched on the melting temperature graph was written and not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/dan.acd"
+  },
+  {
+    "finding": "N0311",
+    "node": "emboss_freak",
+    "inputs": {"seqall": "{tmp}/dna.fa", "plot": "Y"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "With the plot switched on freak writes no table at all, and the graph it draws instead was not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/freak.acd"
+  },
+  {
+    "finding": "N0312",
+    "node": "emboss_hmoment",
+    "inputs": {"seqall": "{tmp}/protein.fa", "plot": "Y"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "With the plot switched on hmoment writes no table at all, and the graph it draws instead was not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/hmoment.acd"
+  },
+  {
+    "finding": "N0313",
+    "node": "emboss_iep",
+    "inputs": {"sequence": "{tmp}/protein.fa", "plot": "Y"},
+    "files": ["outfile.out", "graph.1.png"],
+    "why": "The pH against charge graph was written and not returned.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/iep.acd"
+  },
+  {
+    "finding": "N0292",
+    "node": "emboss_compseq",
+    "inputs": {"sequence": "{tmp}/dna.fa", "word": 8},
+    "refuses": "word must be at most 6",
+    "why": "A word size above the limit was passed on and the tool quietly counted shorter words instead.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/compseq.acd"
+  },
+  {
+    "finding": "N0307",
+    "node": "emboss_inforesidue",
+    "inputs": {"code": "A"},
+    "files": ["outfile.out"],
+    "why": "The amino acid property table was demanded although EMBOSS brings it; the user would have had to find a file that already sits in the installation.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/inforesidue.acd"
+  }
+]

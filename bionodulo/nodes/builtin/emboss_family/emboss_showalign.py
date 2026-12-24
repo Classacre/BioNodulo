@@ -48,8 +48,8 @@ class EmbossShowalignNode(EmbossBase):
             "optional": {
                 "refseq": ('STRING', {'default': '0', 'description': 'The number or the name of the reference sequence'}),
                 "bottom": ('BOOLEAN', {'default': True, 'description': 'Display the reference sequence at the bottom'}),
-                "show": ('STRING', {'options': ['A'], 'default': 'N', 'description': 'What to show'}),
-                "order": ('STRING', {'options': ['I'], 'default': 'I', 'description': 'Output order of the sequences'}),
+                "show": ('STRING', {'options': ['A', 'I', 'N', 'S', 'D'], 'default': 'N', 'description': 'What to show. Values: A = All of the sequences, I = Identities between the sequences, N = Non-identities between the sequences, S = Similarities between the sequences, D = Dissimilarities between the sequences'}),
+                "order": ('STRING', {'options': ['I', 'A', 'S'], 'default': 'I', 'description': 'Output order of the sequences. Values: I = Input order - no change, A = Alphabetical order of the names, S = Similarity to the reference sequence'}),
                 "similarcase": ('BOOLEAN', {'default': True, 'description': 'Show similar residues in lower-case'}),
                 "consensus": ('BOOLEAN', {'default': True, 'description': 'Display the consensus line'}),
                 "uppercase": ('STRING', {'description': 'Regions to put in uppercase (eg: 4-57,78-94)'}),
@@ -73,8 +73,10 @@ class EmbossShowalignNode(EmbossBase):
         command = ['showalign']
         for name in cls.PATH_INPUTS:
             value = inputs.get(name)
-            if value not in (None, ""):
-                command.extend([f"-{name}", str(value)])
+            if value in (None, ""):
+                continue
+            text = str(value)
+            command.extend([f"-{name}", text])
         output_dir = cls.output_dir(inputs)
         graph_flag = None
         # A stdout-only program has no output qualifier at all; its planned file
