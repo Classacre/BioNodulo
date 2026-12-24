@@ -31,6 +31,7 @@ class CampaignConfigBuilderNode(MLDesignNode):
     """Expand target CDS FASTAs x RNG seeds into the campaign pair table."""
 
     NODE_ID = "campaign_config_builder"
+    CACHE_VERSION = "1.0.0-portweights"
     DISPLAY_NAME = "Campaign Config Builder"
     DESCRIPTION = (
         "Builds the design-campaign matrix before a sweep: reads one CDS FASTA per "
@@ -217,7 +218,7 @@ class CampaignConfigBuilderNode(MLDesignNode):
         write_jsonl_file(pairs_jsonl_path, jsonl_rows)
         write_jsonl_file(targets_jsonl_path, targets_rows)
         write_json_file(config_path, config)
-        write_json_file(weights_path, weights)
+        write_json_file(weights_path, port_weights)
         write_jsonl_file(
             ablations_path,
             [

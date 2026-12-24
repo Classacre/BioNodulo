@@ -17,6 +17,7 @@ class TrainingLeakageCheckNode(MLDesignNode):
     """Exact-duplicate and k-mer containment audit of candidates vs training data."""
 
     NODE_ID = "training_leakage_check"
+    CACHE_VERSION = "1.0.0-uracil"
     DISPLAY_NAME = "Training Leakage Check"
     DESCRIPTION = (
         "Audits designed candidates (E1/E2 outputs) for leakage into a predictor's "
@@ -138,6 +139,11 @@ class TrainingLeakageCheckNode(MLDesignNode):
         return (str(summary_path), str(per_candidate_path))
 
     @staticmethod
+    def _as_dna(sequence: str) -> str:
+        """One spelling for both sides: RNA training data uses U where candidates use T."""
+        return sequence.upper().replace("U", "T")
+
+    @staticmethod
     def _kmers(sequence: str) -> list[str]:
         return [sequence[index : index + KMER_LENGTH] for index in range(len(sequence) - KMER_LENGTH + 1)]
 
@@ -157,13 +163,13 @@ class TrainingLeakageCheckNode(MLDesignNode):
                 continue
             if line.startswith(">"):
                 if identifier and chunks:
-                    records.append((identifier, "".join(chunks).upper()))
+                    records.append((identifier, TrainingLeakageCheckNode._as_dna("".join(chunks))))
                 identifier = line[1:].split()[0] if line[1:].split() else ""
                 chunks = []
             else:
                 chunks.append("".join(line.split()))
         if identifier and chunks:
-            records.append((identifier, "".join(chunks).upper()))
+            records.append((identifier, TrainingLeakageCheckNode._as_dna("".join(chunks))))
         if not records:
             raise ValueError(f"Input '{key}' contains no FASTA records")
         return records
@@ -184,4 +190,8 @@ class TrainingLeakageCheckNode(MLDesignNode):
             raise ValueError(
                 f"Input 'training' table has no '{column}' column (available: {', '.join(fieldnames)})"
             )
-        return ["".join(row.get(column, "").split()).upper() for row in rows if row.get(column, "").strip()]
+        return [
+            TrainingLeakageCheckNode._as_dna("".join(row.get(column, "").split()))
+            for row in rows
+            if row.get(column, "").strip()
+        ]

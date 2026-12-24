@@ -870,6 +870,31 @@ async def test_scorer_derives_candidate_ids_without_candidates_input(tmp_path: P
 
 
 @pytest.mark.asyncio
+async def test_predictor_score_takes_the_id_column_from_the_model(tmp_path: Path) -> None:
+    table = _feature_table(tmp_path, n_rows=40)
+    renamed = tmp_path / "pairs.tsv"
+    renamed.write_text(
+        table.read_text(encoding="utf-8").replace("id\tf1", "pair_id\tf1", 1),
+        encoding="utf-8",
+    )
+    model, _metrics, _predictions = await SimplePredictorTrainNode().run(
+        feature_table=renamed,
+        target_column="target",
+        id_column="pair_id",
+        model="ridge",
+        context=_context(tmp_path, "train-pair"),
+    )
+
+    scored_tsv, _scored_json = await SimplePredictorScoreNode().run(
+        model=model, feature_table=renamed, context=_context(tmp_path, "score-pair")
+    )
+
+    lines = Path(scored_tsv).read_text(encoding="utf-8").splitlines()
+    assert lines[0].split("\t") == ["id", "prediction"]
+    assert [line.split("\t")[0] for line in lines[1:3]] == ["r0", "r1"]
+
+
+@pytest.mark.asyncio
 async def test_predictor_score_empty_model_returns_empty_predictions(tmp_path: Path) -> None:
     table = _feature_table(tmp_path, n_rows=10)
     node = SimplePredictorScoreNode()
