@@ -480,9 +480,10 @@ _STAND_IN = """#!/bin/sh
 # Each process writes a file of its own: the programs of a pipeline log at the same time, and
 # Git Bash on Windows can run their words together in a shared file.
 name=$(basename "$0")
-tab=$(printf '\\t')
+# A unit separator, so that an argument that is itself a tab stays one word.
+between=$(printf '\\037')
 line=$name
-for argument in "$@"; do line=$line$tab$argument; done
+for argument in "$@"; do line=$line$between$argument; done
 printf '%s\\n' "$line" >> "$STANDIN_LOGS/$$"
 case "$name" in
   python|python3|Rscript|perl) [ -f "$1" ] && sh "$1" ;;
@@ -514,7 +515,7 @@ def _in_a_shell(command: str, cwd: Path, bin_folder: Path, log: Path) -> list[li
     logs.mkdir()
     environment = {**os.environ, "STANDIN_LOGS": str(logs), "PATH": str(bin_folder) + os.pathsep + os.environ["PATH"]}
     subprocess.run([BASH, "-c", command], cwd=cwd, env=environment, capture_output=True, text=True, timeout=120)
-    return [line.split("\t") for entry in sorted(logs.iterdir())
+    return [line.split("\x1f") for entry in sorted(logs.iterdir())
             for line in entry.read_text(encoding="utf-8").splitlines()]
 
 
