@@ -1,0 +1,242 @@
+[
+ {
+  "finding": "N0574",
+  "node": "seqkit_restart",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "start_with": "ACGT"
+  },
+  "has": [
+   "--by-size 1",
+   "--start-with\nACGT"
+  ],
+  "why": "The search position is not set back between records, so each record needs a run of its own.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/restart.go"
+ },
+ {
+  "finding": "N0574",
+  "node": "seqkit_restart",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "start_with": "ACGT",
+   "max_mismatch": 1
+  },
+  "has": [
+   "--max-mismatch\n1",
+   "--start-with\nACGT"
+  ],
+  "lacks": [
+   "--by-size"
+  ],
+  "why": "The search with mismatches is right for several records.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/restart.go"
+ },
+ {
+  "finding": "N0574",
+  "node": "seqkit_restart",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "new_start": 5
+  },
+  "has": [
+   "--new-start\n5"
+  ],
+  "lacks": [
+   "--by-size"
+  ],
+  "why": "A start position is right for several records.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/restart.go"
+ },
+ {
+  "finding": "N0583",
+  "node": "seqkit_scat",
+  "inputs": {
+   "folder": "{tmp}/reads"
+  },
+  "has": [
+   "--find-only",
+   "{tmp}/reads"
+  ],
+  "why": "scat reads folders and stops at a file; without --find-only it never ends.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/scat.go"
+ },
+ {
+  "finding": "N0583",
+  "node": "seqkit_scat",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "refuses": "'folder' is missing",
+  "why": "scat reads folders and stops at a file; without --find-only it never ends.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/scat.go"
+ },
+ {
+  "finding": "N0583",
+  "node": "seqkit_scat",
+  "inputs": {
+   "folder": "{tmp}/reads",
+   "sequence": "{tmp}/a.fa",
+   "time_limit": "5s",
+   "wait_pid": 7,
+   "delta": 9,
+   "drop_time": "1s",
+   "find_only": true
+  },
+  "lacks": [
+   "--time-limit",
+   "--wait-pid",
+   "--delta",
+   "--drop-time",
+   "a.fa"
+  ],
+  "why": "These options are for watching a folder; a time limit could end the run early.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/scat.go"
+ },
+ {
+  "finding": "N0583",
+  "node": "seqkit_scat",
+  "inputs": {
+   "folder": "{tmp}/reads",
+   "format": "fq"
+  },
+  "refuses": "Input 'format' is 'fq'; use one of: fastq, fasta",
+  "why": "Only fastq and fasta are formats.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/scat.go"
+ },
+ {
+  "finding": "N0587",
+  "node": "seqkit_seq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "lower_case": true,
+   "upper_case": true
+  },
+  "refuses": "Inputs lower_case and upper_case cannot be used together",
+  "why": "The tool stops when both are given.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/seq.go"
+ },
+ {
+  "finding": "N0585",
+  "node": "seqkit_seq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "color": true
+  },
+  "lacks": [
+   "--color"
+  ],
+  "why": "Colour is switched off when the result is a file.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/seq.go"
+ },
+ {
+  "finding": "N0593",
+  "node": "seqkit_split",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "by_size": 5,
+   "dry_run": true
+  },
+  "has": [
+   "--by-size\n5"
+  ],
+  "lacks": [
+   "--dry-run"
+  ],
+  "why": "A dry run makes no files, and the files are the result.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/split.go"
+ },
+ {
+  "finding": "N0605",
+  "node": "seqkit_sum",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "rna2dna": true
+  },
+  "has": [
+   "--rna2dna",
+   "--seq-type\ndna"
+  ],
+  "why": "A file recognised as RNA is not converted; read as DNA it is.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sum.go"
+ },
+ {
+  "finding": "N0605",
+  "node": "seqkit_sum",
+  "inputs": {
+   "sequence": "{tmp}/a.fa"
+  },
+  "lacks": [
+   "--seq-type"
+  ],
+  "why": "The sequence type is only set for the conversion.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/sum.go"
+ },
+ {
+  "finding": "N0615",
+  "node": "seqkit_watch",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "print_freq": 0
+  },
+  "refuses": "Input 'print_freq' is 0",
+  "why": "The tool divides by this number.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/watch.go"
+ },
+ {
+  "finding": "N0617",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "gtf": "{tmp}/r.gtf",
+   "only_flank": true,
+   "up_stream": 5
+  },
+  "has": [
+   "$4 != 1 || $7 == \"-\"",
+   "awk",
+   "--gtf\nflank_features.gtf"
+  ],
+  "lacks": [
+   "--gtf\n{tmp}/r.gtf"
+  ],
+  "why": "The whole sequence is returned as the flank of a feature that starts at base 1.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0617",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "bed": "{tmp}/r.bed",
+   "only_flank": true,
+   "down_stream": 5
+  },
+  "has": [
+   "$2 != 0 || $6 != \"-\"",
+   "awk",
+   "--bed\nflank_features.bed"
+  ],
+  "lacks": [
+   "--bed\n{tmp}/r.bed"
+  ],
+  "why": "The whole sequence is returned as the flank of a feature that starts at base 1.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ },
+ {
+  "finding": "N0617",
+  "node": "seqkit_subseq",
+  "inputs": {
+   "sequence": "{tmp}/a.fa",
+   "bed": "{tmp}/r.bed",
+   "down_stream": 5
+  },
+  "has": [
+   "--bed\n{tmp}/r.bed"
+  ],
+  "lacks": [
+   "awk"
+  ],
+  "why": "Without only_flank the file is used as it is.",
+  "source": "https://raw.githubusercontent.com/shenwei356/seqkit/v2.13.0/seqkit/cmd/subseq.go"
+ }
+]

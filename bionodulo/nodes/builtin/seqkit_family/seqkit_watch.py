@@ -48,7 +48,7 @@ class SeqkitWatchNode(ExtraFiles, SeqkitBase):
                 "bins": ('INT', {'description': 'number of histogram bins', 'default': -1}),
                 "delay": ('INT', {'description': 'sleep this many seconds after online plotting', 'default': 1}),
                 "dump": ('BOOLEAN', {'description': 'return the numbers of the histogram instead of a drawing', 'default': False}),
-                "fields": ('STRING', {'description': 'target fields, available values: ReadLen, MeanQual, GC, GCSkew', 'default': 'ReadLen'}),
+                "fields": ('STRING', {'description': 'field to plot: ReadLen, MeanQual, GC or GCSkew. Of a list only the first is used', 'default': 'ReadLen'}),
                 "img": ('STRING', {'description': "save the histogram to this PDF or image file, returned as the output 'img'", 'default': ''}),
                 "list_fields": ('BOOLEAN', {'description': "only list the available fields, as the output 'records'", 'default': False}),
                 "log": ('BOOLEAN', {'description': 'log10(x+1) transform numeric values', 'default': False}),
@@ -76,6 +76,8 @@ class SeqkitWatchNode(ExtraFiles, SeqkitBase):
             refusal = step_path_refusal(name, str(value))
             if refusal is not None:
                 return refusal
+        if inputs.get("print_freq") == 0:
+            return "Input 'print_freq' is 0; use -1 for one report at the end, or 1 or more"
         return True
 
     @classmethod

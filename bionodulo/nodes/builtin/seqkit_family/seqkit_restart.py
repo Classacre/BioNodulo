@@ -26,6 +26,7 @@ class SeqkitRestartNode(SeqkitBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_restart.out',)
+    CACHE_VERSION = '2.13.0-records'
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -40,7 +41,7 @@ class SeqkitRestartNode(SeqkitBase):
             "optional": {
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case when searching the custom starting subsequence', 'default': False}),
                 "max_mismatch": ('INT', {'description': 'max mismatch when searching the custom starting subsequence'}),
-                "start_with": ('STRING', {'description': 'rotate the genome to make it starting with the given subsequence', 'default': ''}),
+                "start_with": ('STRING', {'description': 'rotate the genome to make it starting with the given subsequence. A record without it, or with it more than once, is left out.', 'default': ''}),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -72,5 +73,17 @@ class SeqkitRestartNode(SeqkitBase):
         if inputs.get('new_start') not in (None, ""):
             command.extend(['--new-start', str(inputs['new_start'])])
         command.extend(['-o', str(output_dir / cls.OUTPUT_FILENAMES[0])])
+        if inputs.get("start_with") and not inputs.get("max_mismatch"):
+            *command, _, target = command
+            return ["bash", "-c", cls.RECORD_BY_RECORD, "restart", str(inputs.get("sequence", "")), target, *command]
         command.append(str(inputs.get('sequence', "")))
         return command
+
+    RECORD_BY_RECORD = (
+        'set -euo pipefail; input=$1; target=$2; shift 2; '
+        'records=$(mktemp -d ./records.XXXXXX); trap "rm -rf $records" EXIT; '
+        'seqkit split2 --quiet --by-size 1 --by-size-prefix r --out-dir "$records" < "$input"; '
+        'n=1; while record=$(printf "%s/r%03d" "$records" "$n"); '
+        '[ -e "$record.fasta" ] || [ -e "$record.fastq" ]; do '
+        '"$@" "$record".fast[aq]; n=$((n + 1)); done > "$target"'
+    )

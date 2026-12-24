@@ -50,7 +50,7 @@ class SeqkitSplitNode(SeqkitBase):
                 "by_region_prefix": ('STRING', {'description': 'file prefix for --by-region', 'default': ''}),
                 "by_size": ('INT', {'description': 'split sequences into multi parts with N sequences'}),
                 "by_size_prefix": ('STRING', {'description': 'file prefix for --by-size', 'default': ''}),
-                "dry_run": ('BOOLEAN', {'description': 'dry run, just print message and no files will be created.', 'default': False}),
+                "dry_run": ('BOOLEAN', {'description': 'dry run, just print message and no files will be created. No effect: the files are the result of this node, so they are always made.', 'default': False}),
                 "extension": ('STRING', {'description': 'set output file extension, e.g., ".gz", ".xz", or ".zst"', 'default': ''}),
                 "force": ('BOOLEAN', {'description': 'overwrite output directory', 'default': False}),
                 "ignore_case": ('BOOLEAN', {'description': 'ignore case when using -i/--by-id', 'default': False}),
@@ -97,7 +97,7 @@ class SeqkitSplitNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'dry_run'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

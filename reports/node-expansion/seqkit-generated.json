@@ -860,7 +860,7 @@
     {
       "node_id": "seqkit_scat",
       "subcommand": "scat",
-      "description": "real time recursive concatenation and streaming of fastx files",
+      "description": "concatenate the FASTA or FASTQ files of a folder and its subfolders",
       "flags_total": 24,
       "flags_exposed": [
         "allow-gaps",

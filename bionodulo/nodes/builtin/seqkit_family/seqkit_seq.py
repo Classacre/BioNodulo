@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from bionodulo.nodes.builtin._generated_inputs import input_refusal
+
 from .adapter import SeqkitBase
 
 
@@ -27,6 +29,7 @@ class SeqkitSeqNode(SeqkitBase):
     RETURN_NAMES = ("output",)
     OUTPUT_FILENAMES = ('seqkit_seq.out',)
     CACHE_VERSION = '2.13.0-gaps'
+    INPUT_RULES = (('only_one', 'lower_case', 'upper_case'),)
     DOCUMENTATION_URL = 'https://bioinf.shenwei.me/seqkit/'
     REQUIRED_EXECUTABLES = ['seqkit']
     REQUIRED_CONDA_PACKAGES = ['seqkit']
@@ -39,7 +42,7 @@ class SeqkitSeqNode(SeqkitBase):
 
             },
             "optional": {
-                "color": ('BOOLEAN', {'description': 'colorize sequences - to be piped into "less -R"', 'default': False}),
+                "color": ('BOOLEAN', {'description': 'colorize sequences - to be piped into "less -R". No effect: the tool colours only what it prints to a terminal, and this result is a file.', 'default': False}),
                 "complement": ('BOOLEAN', {'description': "complement sequence, flag '-v' is recommended to switch on", 'default': False}),
                 "dna2rna": ('BOOLEAN', {'description': 'DNA to RNA', 'default': False}),
                 "f_by_name": ('BOOLEAN', {'description': '[target filter] match by full name instead of just ID', 'default': False}),
@@ -71,6 +74,16 @@ class SeqkitSeqNode(SeqkitBase):
         }
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        refusal = input_refusal(cls, inputs)
+        if refusal is not None:
+            return refusal
+        return True
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         inputs = dict(inputs)
@@ -81,7 +94,7 @@ class SeqkitSeqNode(SeqkitBase):
         declared_types = cls.INPUT_TYPES()
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
-                if name in ('sequence',):
+                if name in ('sequence', 'color'):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):
