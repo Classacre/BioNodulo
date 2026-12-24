@@ -38,11 +38,11 @@
   {
     "finding": "N0371",
     "node": "emboss_vectorstrip",
-    "why": "The two linkers are read only with readfile off, and the program needs both of them.",
-    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/vectorstrip.acd",
+    "why": "With readfile off vectorstrip builds one vector from the two linker strings and searches an end only where that string is filled; with neither of them the run has nothing to look for.",
+    "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/vectorstrip.c",
     "make": {"dna.fa": ">one\nACGTACGTACGTACGTACGT\n"},
-    "inputs": {"sequence": "{tmp}/dna.fa", "readfile": "N", "alinker": "ACGT"},
-    "refuses": "both the 5' and the 3' linker sequence are needed"
+    "inputs": {"sequence": "{tmp}/dna.fa", "readfile": "N"},
+    "refuses": "at least one linker sequence is needed"
   },
   {
     "finding": "N0372",

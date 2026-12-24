@@ -133,7 +133,7 @@ def test_vectorstrip_says_which_of_its_two_ways_each_input_belongs_to() -> None:
     assert "not in a file" in described("emboss_vectorstrip", "blinker")
 
 
-def test_vectorstrip_starts_with_either_a_vector_file_or_both_linkers(tmp_path: Path) -> None:
+def test_vectorstrip_starts_with_a_vector_file_or_at_least_one_linker(tmp_path: Path) -> None:
     node = node_class("emboss_vectorstrip")
     sequence = tmp_path / "dna.fa"
     sequence.write_text(">one\nACGTACGTACGTACGTACGT\n", encoding="utf-8")
@@ -148,6 +148,10 @@ def test_vectorstrip_starts_with_either_a_vector_file_or_both_linkers(tmp_path: 
     command = node.render_command(dict(with_linkers))
     assert command[command.index("-alinker") + 1] == "ACGT"
     assert command[command.index("-blinker") + 1] == "TTGG"
+    five_only = {**base, "readfile": "N", "alinker": "ACGT"}
+    assert node.VALIDATE_INPUTS(dict(five_only)) is True
+    command = node.render_command(dict(five_only))
+    assert command[command.index("-alinker") + 1] == "ACGT"
 
 
 def test_transeq_still_takes_every_genetic_code_it_lists(tmp_path: Path) -> None:

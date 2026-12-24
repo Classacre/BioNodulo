@@ -128,8 +128,9 @@ CORRECTIONS: dict[str, dict] = {
         },
         "check": [
             'if str(inputs.get("readfile") or "Y").strip().upper() == "N":',
-            '    if not (inputs.get("alinker") and inputs.get("blinker")):',
-            '        return "Without a vector file, both the 5\' and the 3\' linker sequence are needed."',
+            '    if not (inputs.get("alinker") or inputs.get("blinker")):',
+            '        return ("Without a vector file, at least one linker sequence is needed: give the 5\' "',
+            '                "linker, the 3\' linker, or both.")',
             'elif not inputs.get("vectorsfile"):',
             '    return ("With the vector sequences in a file, a cloning vector definition file is "',
             '            "needed; answer the question with N to type the two linkers instead.")',
