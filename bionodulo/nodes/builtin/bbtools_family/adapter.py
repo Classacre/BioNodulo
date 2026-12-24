@@ -75,6 +75,8 @@ class BBToolsBBDukNode(CommandNode):
     CITATION_TEXT = BBTOOLS_CITATION_TEXT
     VERSION = "39.08+galaxy4"
     SHELL = True
+    # BBDuk stops on a larger value.
+    MAXIMA = {"hammingdistance": 3, "qhdist": 3, "editdistance": 2}
 
     STAT_OUTPUTS = {
         "stats": ("stats", "stats.tsv"),
@@ -257,11 +259,15 @@ class BBToolsBBDukNode(CommandNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         input_type = cls._input_type(inputs)
         read1, read2 = cls._read_pair(inputs)
+        if input_type == "paired" and not (read1 and read2):
+            return "reads_collection must provide forward and reverse reads"
         if not read1:
             return "read1 FASTQ is required"
         if input_type in {"pair", "paired"} and not read2:
             return "read2 FASTQ is required for paired input"
         reference_type = str(inputs.get("reference_type", "no_reference") or "no_reference")
+        if reference_type == "no_reference" and _as_list(inputs.get("reference")):
+            return "reference is not used while reference_type is no_reference; set it to files or keywords, or clear reference"
         if reference_type == "files" and not _as_list(inputs.get("reference")):
             return "at least one reference FASTA is required when reference_type is files"
         if reference_type == "keywords" and not _as_list(inputs.get("reference")):
@@ -284,6 +290,9 @@ class BBToolsBBDukNode(CommandNode):
                 return f"{key} must be an integer"
             if value < 0:
                 return f"{key} must be >= 0"
+            maximum = cls.MAXIMA.get(key)
+            if maximum is not None and value > maximum:
+                return f"BBDuk takes {key} from 0 to {maximum}"
         for key in ("minkmerfraction", "mincovfraction"):
             try:
                 value = float(inputs.get(key, 0))
@@ -291,6 +300,8 @@ class BBToolsBBDukNode(CommandNode):
                 return f"{key} must be a number"
             if value < 0:
                 return f"{key} must be >= 0"
+            if value > 1:
+                return f"{key} is a fraction; use a number from 0 to 1"
         try:
             entropy = float(inputs.get("entropy", 0) or 0)
         except (TypeError, ValueError):
@@ -310,9 +321,9 @@ class BBToolsBBDukNode(CommandNode):
                     "STRING",
                     {"default": "single", "options": ["single", "pair", "paired"], "description": "Galaxy input mode"},
                 ),
-                "read1": ("FASTQ", {"description": "Single, forward, or paired-collection forward FASTQ reads"}),
             },
             "optional": {
+                "read1": ("FASTQ", {"default": "", "description": "Single or forward FASTQ reads; not used with a paired collection"}),
                 "read2": ("FASTQ", {"default": "", "description": "Reverse FASTQ reads for paired input"}),
                 "reads_collection": ("FASTQ_LIST", {"default": "", "description": "Paired collection mapping or [forward, reverse]"}),
                 "reference_type": (
@@ -345,11 +356,11 @@ class BBToolsBBDukNode(CommandNode):
                 "rcomp": ("BOOLEAN", {"default": True, "description": "Search reverse-complement k-mers"}),
                 "maskmiddle": ("BOOLEAN", {"default": True, "description": "Treat middle k-mer base as wildcard"}),
                 "minkmerhits": ("INT", {"default": 1, "min": 1, "description": "Minimum matching k-mers"}),
-                "minkmerfraction": ("FLOAT", {"default": 0, "min": 0, "description": "Minimum fraction of k-mers matching"}),
-                "mincovfraction": ("FLOAT", {"default": 0, "min": 0, "description": "Minimum base coverage by reference k-mers"}),
-                "hammingdistance": ("INT", {"default": 0, "min": 0, "description": "Reference k-mer Hamming distance"}),
-                "qhdist": ("INT", {"default": 0, "min": 0, "description": "Query k-mer Hamming distance"}),
-                "editdistance": ("INT", {"default": 0, "min": 0, "description": "Reference k-mer edit distance"}),
+                "minkmerfraction": ("FLOAT", {"default": 0, "min": 0, "max": 1, "description": "Minimum fraction of k-mers matching"}),
+                "mincovfraction": ("FLOAT", {"default": 0, "min": 0, "max": 1, "description": "Minimum base coverage by reference k-mers"}),
+                "hammingdistance": ("INT", {"default": 0, "min": 0, "max": 3, "description": "Reference k-mer Hamming distance"}),
+                "qhdist": ("INT", {"default": 0, "min": 0, "max": 3, "description": "Query k-mer Hamming distance"}),
+                "editdistance": ("INT", {"default": 0, "min": 0, "max": 2, "description": "Reference k-mer edit distance"}),
                 "forbidn": ("BOOLEAN", {"default": False, "description": "Reject k-mers containing N"}),
                 "trimfailures": ("BOOLEAN", {"default": False, "description": "Trim failed reads to 1bp instead of discarding"}),
                 "findbestmatch": ("BOOLEAN", {"default": False, "description": "Associate reads with best matching reference"}),
@@ -396,6 +407,23 @@ class BBToolsBBMergeNode(CommandNode):
     SHELL = True
 
     STRICTNESS_OPTIONS = {"xstrict", "ustrict", "vstrict", "strict", "default", "loose", "vloose", "uloose", "xloose", "fast"}
+    # What each preset sets by itself. BBMerge puts the preset first, so a later argument beats it.
+    _LOOSE_SETS = frozenset(
+        "minoverlap mismatches margin maxratio ratiomargin ratiooffset ratiominoverlapreduction "
+        "efilter pfilter minsecondratio".split()
+    )
+    _STRICT_SETS = _LOOSE_SETS | {"minq"}
+    PRESET_SETS = {
+        "xstrict": _STRICT_SETS | {"requireratiomatch"},
+        "ustrict": _STRICT_SETS | {"requireratiomatch"},
+        "vstrict": _STRICT_SETS,
+        "strict": _STRICT_SETS,
+        "loose": _LOOSE_SETS,
+        "vloose": _LOOSE_SETS,
+        "uloose": _LOOSE_SETS,
+        "xloose": _LOOSE_SETS,
+        "fast": frozenset("maxratio ratiomargin ratiominoverlapreduction efilter pfilter minsecondratio".split()),
+    }
 
     @classmethod
     def _input_type(cls, inputs: dict[str, Any]) -> str:
@@ -434,6 +462,15 @@ class BBToolsBBMergeNode(CommandNode):
         )
 
     @classmethod
+    def _left_to_preset(cls, inputs: dict[str, Any], argument: str) -> bool:
+        """Whether *argument* is one the chosen preset sets and the person did not change."""
+        name = argument.split("=", 1)[0]
+        if name not in cls.PRESET_SETS.get(str(inputs.get("strictness", "default")), ()):
+            return False
+        declared = cls.INPUT_TYPES()["optional"].get(name)
+        return declared is None or inputs.get(name, declared[1]["default"]) == declared[1]["default"]
+
+    @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
         input_type = cls._input_type(inputs)
@@ -461,8 +498,9 @@ class BBToolsBBMergeNode(CommandNode):
                 f"qtrim={inputs.get('qtrim', 'f')}",
                 f"trimq={inputs.get('trimq', 6)}",
                 f"minlength={inputs.get('minlength_after_trim', 60)}",
-                f"usequality={cls._bool_value(inputs, 'qt_usequality', True)}",
                 "usejni=f",
+                # The neural scoring would ignore efilter, pfilter, maxmismatches and minlength.
+                "nn=f",
                 f"ecco={cls._bool_value(inputs, 'ecco', False)}",
                 f"trimnonoverlapping={cls._bool_value(inputs, 'trimnonoverlapping', False)}",
                 f"mininsert={inputs.get('mininsert', 35)}",
@@ -476,11 +514,19 @@ class BBToolsBBMergeNode(CommandNode):
                 f"usequality={cls._bool_value(inputs, 'merge_usequality', True)}",
             ]
         )
-        if inputs.get("adapter1") not in (None, "") or inputs.get("adapter2") not in (None, ""):
-            cmd.extend([f"adapter1={inputs.get('adapter1', '')}", f"adapter2={inputs.get('adapter2', '')}"])
+        # adapter, adapter1 and adapter2 each replace the whole list, so both sequences go into one.
+        adapters = [str(inputs[key]) for key in ("adapter1", "adapter2") if inputs.get(key) not in (None, "")]
+        if adapters:
+            cmd.append(f"adapter={','.join(adapters)}")
         if str(inputs.get("merge_mode", "Ratio mode")) == "Flat mode":
+            # A required ratio match needs both modes; these two presets require it.
+            both = cls._bool_value(inputs, "requireratiomatch", False) == "t" or str(
+                inputs.get("strictness", "default")
+            ) in {"xstrict", "ustrict"}
             cmd.extend(
                 [
+                    "flatmode=t",
+                    f"ratiomode={'t' if both else 'f'}",
                     f"margin={inputs.get('margin', 2)}",
                     f"mismatches={inputs.get('mismatches', 3)}",
                     f"requireratiomatch={cls._bool_value(inputs, 'requireratiomatch', False)}",
@@ -497,6 +543,7 @@ class BBToolsBBMergeNode(CommandNode):
                     f"minsecondratio={inputs.get('minsecondratio', 0.1)}",
                 ]
             )
+        cmd = [argument for argument in cmd if not cls._left_to_preset(inputs, argument)]
         cmd.append(f"{inputs.get('strictness', 'default')}=t")
         command = _shell_join(cmd)
         command = command.replace(shlex.quote('tmpdir="$TMPDIR"'), 'tmpdir="$TMPDIR"')
@@ -515,6 +562,8 @@ class BBToolsBBMergeNode(CommandNode):
         if input_type not in {"single", "pair", "paired"}:
             return "input_type must be one of: single, pair, paired"
         read1, read2 = cls._read_pair(inputs)
+        if input_type == "paired" and not (read1 and read2):
+            return "reads_collection must provide forward and reverse reads"
         if not read1:
             return "read1 FASTQ is required"
         if input_type in {"pair", "paired"} and not read2:
@@ -570,15 +619,28 @@ class BBToolsBBMergeNode(CommandNode):
                     "STRING",
                     {"default": "single", "options": ["single", "pair", "paired"], "description": "Galaxy input mode"},
                 ),
-                "read1": ("FASTQ", {"description": "Single interleaved, forward, or paired-collection forward FASTQ"}),
             },
             "optional": {
+                "read1": ("FASTQ", {"default": "", "description": "Single interleaved or forward FASTQ; not used with a paired collection"}),
                 "read2": ("FASTQ", {"default": "", "description": "Reverse FASTQ reads for paired input"}),
                 "reads_collection": ("FASTQ_LIST", {"default": "", "description": "Paired collection mapping or [forward, reverse]"}),
                 "qtrim": ("STRING", {"default": "f", "options": ["f", "l", "r", "lr"], "description": "Quality trim mode"}),
                 "trimq": ("INT", {"default": 6, "min": 0, "description": "Trim below this average quality"}),
-                "minlength_after_trim": ("INT", {"default": 60, "min": 0, "description": "Minimum length after trimming"}),
-                "qt_usequality": ("BOOLEAN", {"default": True, "description": "Use quality scores for trimming seeds"}),
+                "minlength_after_trim": (
+                    "INT",
+                    {
+                        "default": 60,
+                        "min": 0,
+                        "description": "Pairs in which both reads are shorter than this are not merged, with or without trimming",
+                    },
+                ),
+                "qt_usequality": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "description": "No effect: BBMerge has one quality switch, set by merge_usequality",
+                    },
+                ),
                 "ecco": ("BOOLEAN", {"default": False, "description": "Error-correct overlapping portions without merging"}),
                 "trimnonoverlapping": ("BOOLEAN", {"default": False, "description": "Trim all non-overlapping sequence"}),
                 "mininsert": ("INT", {"default": 35, "min": 0, "description": "Minimum insert size"}),
@@ -588,10 +650,20 @@ class BBToolsBBMergeNode(CommandNode):
                 "entropy": ("BOOLEAN", {"default": True, "description": "Increase overlap requirement for low-complexity reads"}),
                 "efilter": ("INT", {"default": 6, "description": "Expected-error overlap filter; -1 disables"}),
                 "pfilter": ("FLOAT", {"default": 0.00004, "min": 0, "description": "Probability filter for improbable overlaps"}),
-                "kfilter": ("INT", {"default": 41, "min": 0, "description": "Low-count k-mer overlap filter"}),
+                "kfilter": (
+                    "INT",
+                    {
+                        "default": 41,
+                        "min": 0,
+                        "description": (
+                            "Where the reads are covered more deeply than this, refuse a merge that makes a k-mer "
+                            "seen fewer times; needs much memory, 0 switches it off"
+                        ),
+                    },
+                ),
                 "merge_usequality": ("BOOLEAN", {"default": True, "description": "Use quality values in overlap detection"}),
-                "adapter1": ("STRING", {"default": "", "description": "Left adapter sequence"}),
-                "adapter2": ("STRING", {"default": "", "description": "Right adapter sequence"}),
+                "adapter1": ("STRING", {"default": "", "description": "Adapter sequence; BBMerge looks for both on both reads"}),
+                "adapter2": ("STRING", {"default": "", "description": "Second adapter sequence"}),
                 "merge_mode": ("STRING", {"default": "Ratio mode", "options": ["Ratio mode", "Flat mode"], "description": "Overlap scoring mode"}),
                 "maxratio": ("FLOAT", {"default": 0.09, "min": 0, "description": "Ratio-mode maximum error rate"}),
                 "ratiomargin": ("FLOAT", {"default": 5.5, "min": 0, "description": "Ratio-mode margin"}),
@@ -794,6 +866,8 @@ class BBToolsBBNormNode(CommandNode):
         if input_type not in cls.INPUT_TYPES_ALLOWED:
             return "input_type must be one of: single_end, PE_1file, PE_2files, paired"
         read1, read2 = cls._read_pair(inputs)
+        if input_type == "paired" and not (read1 and read2):
+            return "reads_collection must provide forward and reverse reads"
         if not read1:
             return "read1 FASTQ is required"
         if input_type in {"PE_2files", "paired"} and not read2:
@@ -849,6 +923,8 @@ class BBToolsBBNormNode(CommandNode):
             if key in non_negative_keys and value < 0:
                 return f"{key} must be >= 0"
 
+        if int(inputs.get("passes", 2)) > 4:
+            return "BBNorm takes passes from 1 to 4"
         try:
             percentile = int(inputs.get("percentile", 54))
         except (TypeError, ValueError):
@@ -862,6 +938,8 @@ class BBToolsBBNormNode(CommandNode):
                 return f"{key} must be a number"
             if not 0 <= value <= 1:
                 return f"{key} must be between 0 and 1"
+            if key == "minprob" and value == 1:
+                return "BBNorm needs minprob below 1; use for example 0.99"
         for key in ("bits",):
             try:
                 value = int(inputs.get(key, 16))
@@ -886,9 +964,9 @@ class BBToolsBBNormNode(CommandNode):
                         "description": "Galaxy input mode",
                     },
                 ),
-                "read1": ("FASTQ", {"description": "Single-end, interleaved, forward, or paired-collection forward FASTQ"}),
             },
             "optional": {
+                "read1": ("FASTQ", {"default": "", "description": "Single-end, interleaved or forward FASTQ; not used with a paired collection"}),
                 "read2": ("FASTQ", {"default": "", "description": "Reverse FASTQ reads for two-file paired input"}),
                 "reads_collection": ("FASTQ_LIST", {"default": "", "description": "Paired collection mapping or [forward, reverse]"}),
                 "target": ("INT", {"default": 100, "min": 1, "description": "Target normalization k-mer depth"}),
@@ -899,9 +977,9 @@ class BBToolsBBNormNode(CommandNode):
                 "uselowerdepth": ("BOOLEAN", {"default": True, "description": "Use lower mate depth for pairs"}),
                 "deterministic": ("BOOLEAN", {"default": True, "description": "Generate random numbers deterministically"}),
                 "fixspikes": ("BOOLEAN", {"default": False, "description": "Correct high-depth Bloom-filter collision spikes"}),
-                "passes": ("INT", {"default": 2, "min": 1, "description": "Normalization passes"}),
+                "passes": ("INT", {"default": 2, "min": 1, "max": 4, "description": "Normalization passes"}),
                 "k": ("INT", {"default": 31, "min": 1, "description": "K-mer length"}),
-                "bits": ("INT", {"default": 16, "options": [2, 4, 8, 16, 32], "description": "Bits per count-min-sketch cell"}),
+                "bits": ("INT", {"default": 16, "options": [2, 4, 8, 16, 32], "description": "Bits per count-min-sketch cell; more than 16 counts as 16 when passes is above 1"}),
                 "hashes": ("INT", {"default": 3, "min": 1, "description": "Number of hashes per k-mer"}),
                 "prefilter": ("BOOLEAN", {"default": False, "description": "Enable low-depth k-mer prefilter"}),
                 "prehashes": ("INT", {"default": 2, "min": 1, "description": "Prefilter hash count"}),
@@ -909,7 +987,7 @@ class BBToolsBBNormNode(CommandNode):
                 "prefiltersize": ("FLOAT", {"default": 0.35, "min": 0, "max": 1, "description": "Prefilter memory fraction"}),
                 "buildpasses": ("INT", {"default": 1, "min": 1, "description": "Hashtable build passes"}),
                 "minq": ("INT", {"default": 6, "min": 0, "description": "Ignore k-mers containing lower-quality bases"}),
-                "minprob": ("FLOAT", {"default": 0.5, "min": 0, "max": 1, "description": "Minimum k-mer correctness probability"}),
+                "minprob": ("FLOAT", {"default": 0.5, "min": 0, "max": 1, "description": "Minimum k-mer correctness probability, below 1"}),
                 "rdk": ("BOOLEAN", {"default": True, "description": "Remove duplicate k-mers per read pair"}),
                 "hdp": ("INT", {"default": 90, "min": 0, "max": 100, "description": "High-depth percentile"}),
                 "ldp": ("INT", {"default": 25, "min": 0, "max": 100, "description": "Low-depth percentile"}),
@@ -955,10 +1033,10 @@ class BBToolsTadpoleNode(CommandNode):
         "contig mode",
         "fastadump",
     ]
-    RETURN_TYPES = ("FASTQ", "FASTQ", "FASTA")
-    RETURN_NAMES = ("output", "reverse_output", "fastadump")
+    RETURN_TYPES = ("FASTQ", "FASTQ", "FASTA", "FASTA")
+    RETURN_NAMES = ("output", "reverse_output", "fastadump", "contigs")
     REQUIRED_EXECUTABLES = ["tadpole.sh"]
-    DOCUMENTATION_URL = "https://jgi.doe.gov/data-and-tools/software-tools/bbtools/bb-tools-user-guide/tadpole-guide/"
+    DOCUMENTATION_URL = "https://bbmap.org/tools/tadpole"
     CITATION_DOIS = [BBTOOLS_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{BBTOOLS_CITATION_DOI}"]
     CITATION_TEXT = BBTOOLS_CITATION_TEXT
@@ -1025,7 +1103,8 @@ class BBToolsTadpoleNode(CommandNode):
         )
         if inputs.get("fastadump", True):
             cmd.append(f"dump={out}/fastadump.fasta")
-        cmd.append(f"out={out}/output.fastq")
+        # Contigs are written as FASTA, whatever the file is called.
+        cmd.append(f"out={out}/{'contigs.fasta' if mode == 'contig' else 'output.fastq'}")
         if input_type in {"pair", "paired"} and mode != "contig":
             cmd.append(f"out2={out}/reverse_output.fastq")
         cmd.extend([f"mode={mode}", f"threads={slots}", "overwrite=true"])
@@ -1038,7 +1117,7 @@ class BBToolsTadpoleNode(CommandNode):
         out.mkdir(parents=True, exist_ok=True)
         input_type = cls._input_type(inputs)
         mode = str(inputs.get("mode", "contig") or "contig")
-        outputs = [out / "output.fastq"]
+        outputs = [out / ("contigs.fasta" if mode == "contig" else "output.fastq")]
         if input_type in {"pair", "paired"} and mode != "contig":
             outputs.append(out / "reverse_output.fastq")
         if inputs.get("fastadump", True):
@@ -1046,11 +1125,21 @@ class BBToolsTadpoleNode(CommandNode):
         return outputs
 
     @classmethod
+    def MAP_PLANNED_OUTPUTS(cls, planned_paths: list[Path]) -> dict[str, Any]:
+        mapped = {path.name.split(".")[0]: path for path in planned_paths}
+        if "contigs" in mapped:
+            # Also on "output", which saved workflows link.
+            mapped["output"] = mapped["contigs"]
+        return mapped
+
+    @classmethod
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         input_type = cls._input_type(inputs)
         if input_type not in cls.VALID_INPUT_TYPES:
             return "input_type must be one of: single, pair, paired"
         read1, read2 = cls._read_pair(inputs)
+        if input_type == "paired" and not (read1 and read2):
+            return "reads_collection must provide forward and reverse reads"
         if not read1:
             return "read1 FASTQ is required"
         if input_type in {"pair", "paired"} and not read2:
@@ -1078,12 +1167,12 @@ class BBToolsTadpoleNode(CommandNode):
                     "STRING",
                     {"default": "single", "options": ["single", "pair", "paired"], "description": "Galaxy input mode"},
                 ),
-                "read1": ("FASTQ", {"description": "Single, forward, or paired-collection forward FASTQ"}),
             },
             "optional": {
+                "read1": ("FASTQ", {"default": "", "description": "Single or forward FASTQ; not used with a paired collection"}),
                 "read2": ("FASTQ", {"default": "", "description": "Reverse FASTQ reads for paired input"}),
                 "reads_collection": ("FASTQ_LIST", {"default": "", "description": "Paired collection mapping or [forward, reverse]"}),
-                "mode": ("STRING", {"default": "contig", "options": ["contig", "extend", "correct"], "description": "Tadpole processing mode"}),
+                "mode": ("STRING", {"default": "contig", "options": ["contig", "extend", "correct"], "description": "Tadpole processing mode; contig writes FASTA contigs, on contigs and on output"}),
                 "fastadump": ("BOOLEAN", {"default": True, "description": "Write k-mers and counts as FASTA"}),
                 "mincounttodump": ("INT", {"default": 1, "min": 1, "description": "Minimum k-mer depth to dump"}),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
@@ -1113,7 +1202,7 @@ class BBToolsCallVariantsNode(CommandNode):
     RETURN_TYPES = ("VCF", "TSV", "TSV", "TSV")
     RETURN_NAMES = ("variants", "score_histogram", "zygosity_histogram", "quality_histogram")
     REQUIRED_EXECUTABLES = ["callvariants.sh"]
-    DOCUMENTATION_URL = "https://jgi.doe.gov/data-and-tools/software-tools/bbtools/bb-tools-user-guide/callvariants-guide/"
+    DOCUMENTATION_URL = "https://bbmap.org/tools/callvariants"
     CITATION_DOIS = [BBTOOLS_CITATION_DOI]
     CITATION_URLS = [f"{DOI_URL}{BBTOOLS_CITATION_DOI}"]
     CITATION_TEXT = BBTOOLS_CITATION_TEXT
@@ -1203,7 +1292,7 @@ class BBToolsCallVariantsNode(CommandNode):
             },
             "optional": {
                 "ploidy": ("INT", {"default": 1, "min": 1, "description": "Sample ploidy"}),
-                "output_format": ("STRING", {"default": "vcf", "options": ["vcf", "gff", "txt"], "description": "Variant output format"}),
+                "output_format": ("STRING", {"default": "vcf", "options": ["vcf", "gff", "txt"], "description": "Variant output format; gff and txt also come out on variants, where tools that need VCF cannot read them"}),
                 "output_variant_score_hist": ("BOOLEAN", {"default": False, "description": "Return variant score histogram"}),
                 "output_zygosity_hist": ("BOOLEAN", {"default": False, "description": "Return zygosity histogram"}),
                 "output_quality_hist": ("BOOLEAN", {"default": False, "description": "Return variant quality histogram"}),
@@ -1430,6 +1519,8 @@ class BBToolsBBMapNode(CommandNode):
         if input_type not in cls.VALID_INPUT_TYPES:
             return "input_type must be one of: single, pair, paired"
         read1, read2 = cls._read_pair(inputs)
+        if input_type == "paired" and not (read1 and read2):
+            return "reads_collection must provide forward and reverse reads"
         if not read1:
             return "read1 FASTQ is required"
         if input_type in {"pair", "paired"} and not read2:
@@ -1446,6 +1537,8 @@ class BBToolsBBMapNode(CommandNode):
                 return f"{key} must be an integer"
             if value < 1:
                 return f"{key} must be >= 1"
+        if not 0 <= float(inputs.get("idfilter", 0)) <= 100:
+            return "idfilter is a percentage from 0 to 100"
         try:
             minid = float(inputs.get("minid", 0.76))
         except (TypeError, ValueError):
@@ -1465,10 +1558,10 @@ class BBToolsBBMapNode(CommandNode):
                     "STRING",
                     {"default": "single", "options": ["single", "pair", "paired"], "description": "Galaxy input mode"},
                 ),
-                "read1": ("FASTQ", {"description": "Single, forward, or paired-collection forward FASTQ"}),
                 "reference": ("FASTA", {"description": "Reference genome FASTA"}),
             },
             "optional": {
+                "read1": ("FASTQ", {"default": "", "description": "Single or forward FASTQ; not used with a paired collection"}),
                 "read2": ("FASTQ", {"default": "", "description": "Reverse FASTQ reads for paired input"}),
                 "reads_collection": ("FASTQ_LIST", {"default": "", "description": "Paired collection mapping or [forward, reverse]"}),
                 "output_sort": ("STRING", {"default": "coordinate", "options": ["coordinate", "name", "unsorted"], "description": "BAM sorting mode"}),
@@ -1483,7 +1576,15 @@ class BBToolsBBMapNode(CommandNode):
                 "trimq": ("INT", {"default": 6, "description": "Trim quality threshold"}),
                 "secondary": ("BOOLEAN", {"default": False, "description": "Output secondary alignments"}),
                 "maxsites": ("INT", {"default": 5, "min": 1, "description": "Maximum alignments per read"}),
-                "idfilter": ("INT", {"default": 0, "min": 0, "max": 1, "description": "Minimum output alignment identity"}),
+                "idfilter": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "max": 100,
+                        "description": "Minimum identity of an output alignment in percent; 0 is off and 1 means 100",
+                    },
+                ),
                 "threads": ("INT", {"default": 4, "min": 1, "max": 128}),
             },
             "hidden": {"output": ("STRING", {})},
