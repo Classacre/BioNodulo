@@ -13,6 +13,7 @@ import { cloudInviteSessionAtom } from '../auth/inviteSession';
 import { toast } from '../components/ui';
 import { foreignContent, noteForeignContent } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
+import { newestOf } from '../features/workflow/newest';
 import { useCollabPolling } from '../hooks/collab/useCollabPolling';
 import i18n from '../i18n';
 import { getMcpRuntime } from '../mcp/runtime';
@@ -281,12 +282,10 @@ function CollabLayer({
       },
       onBound: () => {
         stampRef.current(id, 'bound');
-        // A save the tab was refused while the room was on its way may be in the tab now.
-        const doc = COLLAB_TRANSPORT === 'cloud' && role() === 'cloudMember' ? docs.get(id)?.doc : null;
-        const stamp = doc && readRoomStamp(doc);
-        if (stamp) workflowDocuments.announceRoomTaken(id, stamp.revision);
+        roomSeen.current(id);
         noteBound();
       },
+      onRoomSeen: () => roomSeen.current(id),
     };
   });
   roleOf.current = id => hostOf(id).role();
@@ -310,12 +309,13 @@ function CollabLayer({
   // - the one a tab already had when it bound: the tab may have just taken a
   //   room that has nothing to do with that revision;
   // - one the save queue read from the row and moved the tab onto (a refused
-  //   save in a live room, a room that was left). Nothing of this tab is
-  //   confirmed there: the row may hold a save from outside the room, and if
-  //   the tab's own save never lands, the room would stay stamped with a
-  //   revision it never held and be taken, without a question, by whoever
-  //   wrote that revision. A colleague's save from the room stamps the room
-  //   itself, and this tab's resend stamps it once it is confirmed.
+  //   save whose row the tab holds all changes of, a room that was left).
+  //   Nothing of this tab is confirmed there: the row holds somebody else's
+  //   form of the content, and if the tab's own save never lands, the room
+  //   would stay stamped with a revision it never held and be taken, without
+  //   a question, by whoever wrote that revision. A colleague's save from the
+  //   room stamps the room itself, and this tab's resend stamps it once it is
+  //   confirmed.
   const [boundAt] = useState(() => new WeakMap<Y.Doc, string | undefined>());
   const stampRef = useRef((id: string, when: 'bound' | 'saved') => {
     const entry = docs.get(id);
@@ -325,12 +325,32 @@ function CollabLayer({
     const baseline = workflowDocuments.baseline(id);
     if (!baseline?.savedKey || !baseline.updatedAt || baseline.conflict) return;
     const stamp = readRoomStamp(entry.doc);
-    if (stamp && Date.parse(stamp.revision) >= Date.parse(baseline.updatedAt)) return;
+    if (newestOf(baseline.updatedAt, stamp) === 'room') return;
     const saved = workflowOfSaveKey(baseline.savedKey);
     const content = roomContentId(saved);
     const confirmedSinceBound = when === 'saved' && !baseline.rebased
       && boundAt.has(entry.doc) && boundAt.get(entry.doc) !== baseline.updatedAt;
     if (confirmedSinceBound || content === docContentId(entry.doc, saved)) writeRoomStamp(entry.doc, { revision: baseline.updatedAt, content });
+  });
+  // What the room of a bound tab says by now: when the two are bound, when the
+  // room's content has arrived again, and when its stamp changes. The save
+  // queue reads the stamp from the documents (a refused save is the room's
+  // only when the stamp says so), so it is handed over only from a tab that is
+  // bound: a document whose first sync is not decided holds a stamp its tab
+  // knows nothing of. A conflict the tab met while the room's content or the
+  // colleague's stamp was on its way may be settled by now (settleWithRoom).
+  // And this tab's own confirmed save stamps once more: two members who stamp
+  // at the same moment write one key, and the room keeps one of the two
+  // whatever their revisions are, so the later save says so again.
+  const roomSeen = useRef((id: string) => {
+    const entry = docs.get(id);
+    if (!entry?.sync?.bound) return;
+    const stamp = readRoomStamp(entry.doc);
+    workflowDocuments.noteRoomStamp(id, stamp?.revision ?? null);
+    stampRef.current(id, 'saved');
+    if (stamp && COLLAB_TRANSPORT === 'cloud' && hostOf(id).role() === 'cloudMember') {
+      workflowDocuments.announceRoomTaken(id, stamp.revision);
+    }
   });
   useEffect(() => {
     const stamped = new Map<string, string | undefined>();
@@ -359,6 +379,10 @@ function CollabLayer({
     // Until a connection says otherwise.
     if (!host.canWrite()) delivery.accepted = false;
     entry.sync = new RoomSync(room.doc, room.workflowId, { ...host, delivered: () => delivery.settled });
+    // Goes with the document when that is dropped.
+    room.doc.getMap('meta').observe(event => {
+      if (event.keysChanged.has('saved')) roomSeen.current(room.workflowId);
+    });
     entry.sync.start(syncedRef.current);
   }, [docs, hostOf, room]);
   useEffect(() => {

@@ -27,8 +27,14 @@
 //              unsaved comes back as failed when they return
 //   retired    the editor is at another account or team, or the queue was
 //              disposed: its answers change nothing
-// A refused save is a conflict only when the row holds content that is neither
-// what this tab saved or sent itself nor a save from the tab's live room.
+// A refused save is a conflict unless the row holds what this tab saved or
+// sent itself, or a save of the tab's room. That a tab is in a room, or took
+// content from one, does not make a row the room's save. Two things do
+// (newest.ts): the room's stamp names the row's revision, so the room, and
+// with it the tab, holds that save and what was done since; or the tab holds
+// everything the row changed since the tab's last save, so nothing is lost
+// whoever saved it. A row nobody can show to be the room's stays: the person
+// whose save was refused is told and chooses.
 //
 // The saved state of a tab is always a pair that was true together: a content
 // and the revision at which the row held it. A tab is never moved to a
@@ -54,7 +60,7 @@ import {
 import i18n from '../../i18n';
 import { logError } from '../../state/logging';
 import type { Workflow } from '../../types';
-import type { DocumentBaseline, SaveStatus, WorkflowDocuments } from './documents';
+import { roomRule, type DocumentBaseline, type SaveStatus, type WorkflowDocuments } from './documents';
 import { inLinkOrder } from '../../utils/inputLinks';
 import { createRequestId, isSubstantiveDraft, normalizeWorkflow, stableJson, workflowSaveKey, type OpenWorkflow } from './openWorkflow';
 
@@ -73,6 +79,20 @@ const SAVE_DELAY_MS = 1200;
 // How often one save is sent again after its row turned out to have moved
 // without a conflict. In a live room every participant saves each change.
 const MAX_RESENDS = 3;
+/**
+ * How long a refused save in a live room waits for the stamp of the colleague
+ * whose save moved the row: the stamp travels through the room and can arrive
+ * some moments after the refusal. The time is counted for each revision of
+ * the row anew: a row that was saved again while a stamp was waited for gets
+ * the whole of it from the moment it was read.
+ */
+export const STAMP_WAIT_MS = 2000;
+const STAMP_LOOK_MS = 100;
+/**
+ * True: in a live room every row counts as a save of the room, also one that
+ * was saved from outside it, and the last writer wins without a question.
+ */
+export const LIVE_ROOM_WINS = false;
 
 /**
  * Where work is kept while no account is known (signed out, or the account
@@ -167,12 +187,17 @@ export function digest(text: string): string {
  * know.
  */
 export function storedContentId(saveKey: string): string {
+  const stored = storedWorkflow(saveKey);
+  return digest(stableJson([stored.name, stored.description || null, workflowDefinition(stored)]));
+}
+
+/** The workflow a row holds once it has stored the content with this save key, as the row is read back. It has no id. */
+function storedWorkflow(saveKey: string): Workflow {
   const sent = JSON.parse(saveKey) as { name: string; description: string | null; definition: WorkflowRow['definition'] };
   const stored = rowToWorkflow({
     id: '', name: sent.name.trim(), description: sent.description?.trim() || null, definition: sent.definition,
   });
-  const definition = workflowDefinition({ ...stored, edges: inLinkOrder(stored.edges) });
-  return digest(stableJson([stored.name, stored.description || null, definition]));
+  return { ...stored, edges: inLinkOrder(stored.edges) };
 }
 
 function statusOf(state: CloudSaveState | undefined): SaveStatus {
@@ -213,6 +238,8 @@ export interface ParkedQueue {
 }
 
 export class CloudSaveQueue {
+  /** What LIVE_ROOM_WINS says, where a test can try the other answer. */
+  static liveRoomWins = LIVE_ROOM_WINS;
   private retired = false;
   private readonly serverIds = new Set<string>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -226,8 +253,8 @@ export class CloudSaveQueue {
   // Per row, the content the row may hold without that being someone else's
   // change: every write sent since its revision was last confirmed (a write
   // can be stored and its answer lost, so a refusal of the next one may be
-  // about this tab's own earlier write), and what the tab's room left in the
-  // row when the tab left it.
+  // about this tab's own earlier write), and what the tab's room is known to
+  // have left in the row when the tab left it.
   private readonly sent = new Map<string, Set<string>>();
   // Rows that hold links their tab leaves out: not what the tab's saved state says.
   private readonly rowDiffers = new Set<string>();
@@ -677,9 +704,10 @@ export class CloudSaveQueue {
    * - this tab, with a write whose answer never arrived, or a write that left
    *   the content as this tab last saved it: the tab goes on from the row's
    *   revision;
-   * - someone in the tab's live room, where everyone saves the same merged
-   *   content, or the room the tab has left, with its last save: likewise, the
-   *   last writer wins;
+   * - the tab's room (roomsRow): the tab holds that save, or all it changed,
+   *   and goes on from the row's revision. What is sent again is the content
+   *   this save was made of; an edit made since is in the tab and follows with
+   *   the tab's next save;
    * - anyone else: a conflict.
    */
   private async settleRefusal(id: string, key: string, expected: string, mayResend: boolean): Promise<'stored' | 'resend' | 'failed'> {
@@ -689,18 +717,24 @@ export class CloudSaveQueue {
     } catch {
       return 'failed';
     }
-    if (!this.alive() || this.documents.updatedAt(id) !== expected) return 'failed';
-    const revision = cloudWorkflowRevision(row);
-    if (!revision || sameInstant(revision, expected)) return 'failed';
+    const current = () => this.alive() && this.documents.updatedAt(id) === expected;
+    if (!current()) return 'failed';
+    if (!cloudWorkflowRevision(row) || sameInstant(cloudWorkflowRevision(row), expected)) return 'failed';
+    const sent = storedContentId(key);
+    if (storedContentId(workflowSaveKey(row)) !== sent && !this.isOwnContent(id, storedContentId(workflowSaveKey(row)))) {
+      const rooms = await this.roomsRow(id, key, row, current);
+      if (!current()) return 'failed';
+      if (!rooms) {
+        this.documents.setConflicted(id);
+        return 'failed';
+      }
+      row = rooms;
+    }
+    const revision = cloudWorkflowRevision(row)!;
     const rowKey = workflowSaveKey(row);
-    const held = storedContentId(rowKey);
-    if (held === storedContentId(key)) {
+    if (storedContentId(rowKey) === sent) {
       this.confirm(id, key, revision);
       return 'stored';
-    }
-    if (!this.isOwnContent(id, held) && !this.documents.isRoomFed(id)) {
-      this.documents.setConflicted(id);
-      return 'failed';
     }
     if (!mayResend) return 'failed';
     this.rebase(id, revision, rowKey);
@@ -708,13 +742,94 @@ export class CloudSaveQueue {
   }
 
   /**
-   * Whether a row holding this content holds what the tab last saved, a write
-   * of the tab whose outcome is not known, or the last save of the room the
-   * tab left.
+   * Whether the row, read after a refusal, is a save of the tab's room.
+   * Resolves to the row the tab goes on from, or to null when nothing shows
+   * that it is, and when `current` says that the question is moot.
+   *
+   * It is the room's save when the stamp the tab knows is at the row's
+   * revision: the saver's bound tab wrote it after that save was confirmed,
+   * into the document its edits went into, so this tab holds that save and
+   * what was done since. A stamp later than the row means that the row has
+   * been saved again since it was read, so it is read once more. Only a stamp
+   * that was here before that reading was sent can be held against its
+   * answer: a true one names a save the answer must show, so if it is later
+   * than the row that comes back, it names no save of this row (a guest with
+   * a changed client can write one) and does not make it the room's. A stamp
+   * that came while the answer was on its way says nothing against it: the
+   * save it names can be newer than the answer, so the row is read once more.
+   *
+   * The row is as good as the room's save when the tab holds everything the
+   * row changed (holdsRow), which covers a colleague who saved and left the
+   * room before their stamp could be written. That is asked only of a tab
+   * that took content from a room and is not at a revision from before the
+   * stamp it knows (a made-up later stamp therefore rules it out too): such a
+   * tab's last save says nothing about who changed what since, and only the
+   * stamp counts for it.
+   *
+   * In a live room the stamp of a colleague's save may still be on its way,
+   * so it is waited for, STAMP_WAIT_MS at most. The row may be saved again
+   * during that wait: it is read once more and judged anew, so the resend
+   * does not name a revision that is already gone. A row at a newer revision
+   * gets a wait of its own, since its stamp set out later than the one that
+   * just came: in a busy session one time for the whole refusal would leave
+   * the newest row a fraction of it, and a healthy room would end in a
+   * conflict. The waits cannot follow one another without cause: a newer
+   * revision is a save somebody made, and the same revision read again goes
+   * on with the time it has left.
+   */
+  private async roomsRow(id: string, key: string, row: Workflow, current: () => boolean): Promise<Workflow | null> {
+    let until = Date.now() + STAMP_WAIT_MS;
+    for (;;) {
+      const revision = cloudWorkflowRevision(row);
+      if (!revision) return null;
+      if (CloudSaveQueue.liveRoomWins && this.documents.isShared(id)) return row;
+      const rule = roomRule.current;
+      if (!rule) return null;
+      if (rule.stampedAt(this.documents.roomStamp(id)?.revision, revision) || this.holdsRowsChanges(id, key, row)) return row;
+      while (rule.newestOf(revision, this.documents.roomStamp(id)) !== 'room') {
+        if (!this.documents.isShared(id) || Date.now() >= until) return null;
+        await new Promise(resolve => { setTimeout(resolve, STAMP_LOOK_MS); });
+        if (!current()) return null;
+      }
+      const before = this.documents.roomStamp(id)?.revision;
+      let again: Workflow;
+      try {
+        again = await getCloudWorkflow(id);
+      } catch {
+        return null;
+      }
+      if (!current()) return null;
+      const stamp = this.documents.roomStamp(id)?.revision;
+      const now = cloudWorkflowRevision(again);
+      if (rule.stampedAt(stamp, now)) return again;
+      // A stamp that was here before the row was asked for, ahead of the row as it is.
+      if (!now || (rule.newestOf(now, { revision: before ?? '' }) === 'room' && !rule.stampedAt(before, now))) return null;
+      // Judged anew: saved once more, past the stamp, or behind a stamp that overtook the answer.
+      if (!sameInstant(now, revision)) until = Date.now() + STAMP_WAIT_MS;
+      row = again;
+    }
+  }
+
+  /** Whether the content being saved holds everything this row changed since the tab's last save (see roomsRow). */
+  private holdsRowsChanges(id: string, key: string, row: Workflow): boolean {
+    const savedKey = this.documents.savedKey(id);
+    return savedKey !== undefined && this.documents.isRoomFed(id) && Boolean(roomRule.current?.tabHoldsRow(
+      this.documents.roomStamp(id), this.documents.updatedAt(id),
+      storedWorkflow(savedKey), storedWorkflow(key), storedWorkflow(workflowSaveKey(row)),
+    ));
+  }
+
+  /**
+   * Whether a row holding this content holds a write of the tab whose outcome
+   * is not known, the last save of the room the tab left, or what the tab
+   * last saved. The last does not count for a tab that took content from a
+   * room: what it last saved may be older than the room's saves, and a row
+   * that looks like it can be a colleague's deliberate return to that state.
    */
   private isOwnContent(id: string, held: string): boolean {
+    if (this.sent.get(id)?.has(held)) return true;
     const savedKey = this.documents.savedKey(id);
-    return Boolean(this.sent.get(id)?.has(held)) || (savedKey !== undefined && storedContentId(savedKey) === held);
+    return !this.documents.isRoomFed(id) && savedKey !== undefined && storedContentId(savedKey) === held;
   }
 
   /**
@@ -737,10 +852,9 @@ export class CloudSaveQueue {
    * can be submitted against it:
    * - the row's own, if the row only moved;
    * - the revision of a write of this content made first, if the row holds a
-   *   save from the tab's live room, the last save of the room the tab left,
-   *   or an earlier write of the tab itself. The last writer wins there for a
-   *   save, and so it does for a run. The run is never submitted against
-   *   content the tab does not hold.
+   *   save of the tab's room (roomsRow, as for a refused save), the last save
+   *   of the room the tab left, or an earlier write of the tab itself. The run
+   *   is never submitted against content the tab does not hold.
    * Resolves to null when the tab itself has saved something else since: the
    * refusal stands, and nothing is wrong with the tab. Otherwise the tab is in
    * conflict and the run is not started. Rejects when the write failed.
@@ -750,20 +864,23 @@ export class CloudSaveQueue {
     const key = workflowSaveKey(wf);
     // Behind the tab's writes, and behind the read that settles a room it just left.
     await (this.chains.get(id) ?? Promise.resolve());
-    const row = await getCloudWorkflow(id);
-    if (!this.alive() || this.documents.savedKey(id) !== key) return null;
-    const revision = cloudWorkflowRevision(row);
-    if (revision && !this.documents.isConflicted(id)) {
-      const rowKey = workflowSaveKey(row);
-      const held = storedContentId(rowKey);
-      if (held === storedContentId(key)) {
-        this.rebase(id, revision, rowKey);
-        return revision;
+    let row: Workflow | null = await getCloudWorkflow(id);
+    const current = () => this.alive() && this.documents.savedKey(id) === key;
+    if (!current()) return null;
+    const sent = storedContentId(key);
+    if (cloudWorkflowRevision(row) && !this.documents.isConflicted(id)) {
+      const held = storedContentId(workflowSaveKey(row));
+      if (held !== sent && !this.isOwnContent(id, held)) {
+        row = await this.roomsRow(id, key, row, current);
+        if (!current()) return null;
       }
-      if (this.documents.isRoomFed(id) || this.isOwnContent(id, held)) {
+      const revision = row && cloudWorkflowRevision(row);
+      if (row && revision && !this.documents.isConflicted(id)) {
+        const rowKey = workflowSaveKey(row);
         this.rebase(id, revision, rowKey);
+        if (storedContentId(rowKey) === sent) return revision;
         await this.saveNow(wf);
-        if (!this.alive() || this.documents.savedKey(id) !== key) return null;
+        if (!current()) return null;
         return this.documents.updatedAt(id) ?? null;
       }
     }
@@ -773,9 +890,9 @@ export class CloudSaveQueue {
 
   /**
    * Names the tab that is in a live room with other people, or none. A tab
-   * that leaves its room reads what the room left in the row, so its next save
-   * is checked against that: a later change from outside the room is a
-   * conflict, and the last save of someone who was in the room is not.
+   * that leaves its room reads the row, so its next save is checked against
+   * that: what the room's stamp shows to be the room's last save may be
+   * replaced, and any other change is judged when that save is refused.
    */
   setShared(id: string | null): void {
     const previous = this.documents.shared();
@@ -786,12 +903,20 @@ export class CloudSaveQueue {
   /**
    * Settles the room a tab has left, behind the tab's writes, so none of them
    * names a revision this read is about to replace. From here on the tab is
-   * checked like any other. A row that only moved hands the tab its revision.
-   * A row that holds something else holds the room's last save, in the form
-   * of whoever made it: the tab stays at its own revision, and its next save
-   * or run may replace exactly that content. When the row cannot be read,
-   * nothing says which later write was the room's, so every content the tab
-   * did not save or send itself is a conflict.
+   * checked like any other, once the row is known to be the room's (its stamp
+   * is at the row's revision) and the tab holds nothing that is not saved.
+   * A row that only moved hands the tab its revision. A row that holds
+   * something else holds the room's last save, in the form of whoever made
+   * it: the tab stays at its own revision, and its next save or run may
+   * replace exactly that content.
+   *
+   * Otherwise the tab stays marked as fed by its room, and its next refused
+   * save is judged as in a room (roomsRow): a colleague who edited and left
+   * may still save what this tab already holds, and a row the stamp does not
+   * cover may hold a change from outside the room. Such a row hands the tab
+   * its revision only while the tab still holds its last save, so that no
+   * edit made on the room's content goes over a deliberate return to that
+   * state.
    */
   private leaveRoom(id: string): Promise<void> {
     const left = (this.chains.get(id) ?? Promise.resolve()).then(async () => {
@@ -805,14 +930,18 @@ export class CloudSaveQueue {
       }
       if (!this.alive() || this.documents.isShared(id)) return;
       const revision = row && cloudWorkflowRevision(row);
+      const rooms = Boolean(revision && roomRule.current?.stampedAt(this.documents.roomStamp(id)?.revision, revision));
+      const savedKey = this.documents.savedKey(id);
+      const latest = this.latestKeys.get(id);
+      const unedited = latest === undefined || latest === savedKey;
       if (row && revision && this.documents.updatedAt(id) === expected && !this.documents.isConflicted(id)) {
         const rowKey = workflowSaveKey(row);
         const held = storedContentId(rowKey);
-        const savedKey = this.documents.savedKey(id);
-        if (savedKey !== undefined && storedContentId(savedKey) === held) this.rebase(id, revision, rowKey);
-        else this.expect(id, held);
+        if (savedKey !== undefined && storedContentId(savedKey) === held) {
+          if (rooms || unedited) this.rebase(id, revision, rowKey);
+        } else if (rooms) this.expect(id, held);
       }
-      this.documents.settleRoom(id);
+      if (rooms && unedited) this.documents.settleRoom(id);
     });
     this.chains.set(id, left);
     return left;
@@ -829,7 +958,8 @@ export class CloudSaveQueue {
    * The conflict stays when the row is at another revision, and when it cannot
    * be read. A later one somebody outside the room saved; an earlier one means
    * that `held` names no save of this row, which a guest with a changed client
-   * can write into the room.
+   * can write into the room. So the two must be the same moment here: a stamp
+   * later than the row just read cannot be true.
    */
   settleWithRoom(id: string, held: string): Promise<void> {
     const settled = (this.chains.get(id) ?? Promise.resolve()).then(async () => {
@@ -844,7 +974,7 @@ export class CloudSaveQueue {
       // The person may have loaded the newer revision meanwhile.
       if (!this.alive() || !this.documents.isConflicted(id)) return;
       const revision = cloudWorkflowRevision(row);
-      if (!revision || !sameInstant(revision, held)) return;
+      if (!revision || !roomRule.current?.stampedAt(held, revision)) return;
       this.sent.delete(id);
       // The saved state is the row as it was read, with any link the tab leaves out.
       this.rowDiffers.delete(id);
