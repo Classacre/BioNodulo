@@ -25,6 +25,9 @@ from bionodulo.execution.posix_shell import (
     posix_shell_script,
 )
 
+# The names Git for Windows has given the folder of its programs, by release and processor.
+GIT_PROGRAM_FOLDERS = ("mingw64", "ucrt64", "clangarm64", "mingw32")
+
 windows_only = pytest.mark.skipif(os.name != "nt", reason="Git Bash is a Windows program")
 
 
@@ -53,9 +56,9 @@ class Machine:
         _file(self.windows_apps / "bash.exe")
         self.environ = {"SystemRoot": str(self.system_root)}
 
-    def install_git(self, *, launcher: bool = True) -> None:
+    def install_git(self, *, launcher: bool = True, programs: str = "mingw64") -> None:
         _file(self.git / "cmd" / "git.exe")
-        _file(self.git / "mingw64" / "bin" / "git.exe")
+        _file(self.git / programs / "bin" / "git.exe")
         _file(self.git / "usr" / "bin" / "bash.exe")
         if launcher:
             _file(self.git / "bin" / "bash.exe")
@@ -81,10 +84,24 @@ def test_gits_bash_is_found_from_git_in_its_cmd_folder_behind_the_system32_launc
     assert found == str(machine.git / "bin" / "bash.exe")
 
 
-def test_gits_bash_is_found_from_git_in_its_mingw64_folder(machine: Machine) -> None:
-    machine.install_git()
+@pytest.mark.parametrize("programs", GIT_PROGRAM_FOLDERS)
+def test_gits_bash_is_found_from_git_in_its_program_folder(machine: Machine, programs: str) -> None:
+    machine.install_git(programs=programs)
 
-    assert machine.find(machine.system32, machine.git / "mingw64" / "bin") == str(machine.git / "bin" / "bash.exe")
+    assert machine.find(machine.system32, machine.git / programs / "bin") == str(machine.git / "bin" / "bash.exe")
+
+
+@pytest.mark.parametrize("programs", GIT_PROGRAM_FOLDERS)
+def test_git_for_windows_comes_before_the_bare_shell_of_an_msys2_with_its_own_git(
+    machine: Machine, tmp_path: Path, programs: str
+) -> None:
+    msys2 = tmp_path / "msys64"
+    _file(msys2 / programs / "bin" / "git.exe")
+    _file(msys2 / "usr" / "bin" / "bash.exe")
+    machine.install_git()
+    machine.environ["ProgramFiles"] = str(machine.git.parent)
+
+    assert machine.find(machine.system32, msys2 / programs / "bin") == str(machine.git / "bin" / "bash.exe")
 
 
 def test_gits_usr_bin_bash_is_taken_only_when_its_launcher_is_missing(machine: Machine) -> None:
@@ -265,7 +282,8 @@ def test_the_environments_folders_come_before_gits_inside_git_bash(tmp_path: Pat
     moved = _shell_path(bash, posix_shell_script('echo "$PATH"'), path, str(environment))
 
     inside = _posix(bash, environment)
-    assert plain[:2] == ["/mingw64/bin", "/usr/bin"]
+    assert plain[0] in {f"/{programs}/bin" for programs in GIT_PROGRAM_FOLDERS}
+    assert plain[1] == "/usr/bin"
     assert [entry.lower() for entry in moved[:2]] == [inside.lower(), f"{inside}/Library/bin".lower()]
     assert moved[2:] == [entry for entry in plain if entry not in moved[:2]]
     assert _posix(bash, neighbour) in moved[2:]

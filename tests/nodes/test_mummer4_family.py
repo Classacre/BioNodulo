@@ -19,6 +19,7 @@ from bionodulo.nodes.builtin.mummer4_family.mummerplot import Mummer4MummerplotN
 from bionodulo.nodes.builtin.mummer4_family.nucmer import Mummer4NucmerNode
 from bionodulo.nodes.builtin.mummer4_family.show_coords import Mummer4ShowCoordsNode
 from bionodulo.nodes.registry import NodeRegistry
+from tests.support.paths import posix
 
 
 MUMMER4_CLASSES = (
@@ -93,7 +94,7 @@ def test_nucmer_renders_native_output_modes_and_query_list(tmp_path: Path) -> No
         "max_chunk": 60000,
         "output": "/work/nucmer",
     }
-    assert Mummer4NucmerNode.render_command(inputs) == [
+    assert posix(Mummer4NucmerNode.render_command(inputs)) == [
         "nucmer",
         "--maxmatch",
         "--sam-long",
