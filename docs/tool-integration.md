@@ -35,6 +35,23 @@ None establishes universal executable coverage.
 - Keep unknown biological state unknown. Incompatible known states must be
   rejected, and model-generated clauses require independent review/evidence.
 
+## Packages of a node
+
+A node names the conda packages it needs in `REQUIRED_CONDA_PACKAGES`, by their
+names in conda-forge or bioconda, and the programs it starts in
+`REQUIRED_EXECUTABLES`. A program that `EXECUTABLE_TO_CONDA_PACKAGE`
+(`bionodulo/environments/constants.py`) lists adds its package; any other
+program is taken to come with a package the node names, and only for a node that
+names none does it count as the package of its own name. Versions stand in
+`PACKAGE_MIN_VERSIONS`, one for the whole library; a tool that cannot be
+installed with them gets an environment of its own (`ENVIRONMENT = {"type":
+"pixi", "name": "..."}`) and its versions in `ENVIRONMENT_PACKAGE_VERSIONS`.
+`python scripts/check_node_environments.py --write-names` asks the solver
+whether every node can get its packages and records their names, which
+`tests/environments/test_node_packages.py` holds each node to; the weekly
+`audit.yml` runs the same check. A node whose tool no channel has is marked
+`DEPRECATED` with a message that says so, never removed.
+
 ## Acceptance and further work
 
 A generated executable integration needs discovery through the ordinary API,

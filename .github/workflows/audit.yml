@@ -1,6 +1,6 @@
-# Dependency advisories, checked on a schedule instead of on every push. The
-# advisory database changes independently of this repository, so a newly
-# published advisory must not turn unrelated changes red or hold back a release.
+# What changes outside this repository, checked on a schedule instead of on
+# every push: a newly published advisory, or a package that left its conda
+# channel, must not turn unrelated changes red or hold back a release.
 name: Dependency audit
 
 on:
@@ -29,3 +29,28 @@ jobs:
       # npm audit reads package-lock.json; nothing needs to be installed.
       - name: Check production dependency advisories
         run: npm audit --omit=dev --audit-level=high
+
+  node-environments:
+    name: Tools of every node
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the app
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+
+      # Fails with the nodes whose packages can no longer be installed.
+      # Solving reads package lists; no tool is installed.
+      - name: Solve the environment of every node
+        run: |
+          # The pixi the app pins, downloaded and checked against its sha256.
+          python -c 'import sys; from bionodulo.environments.pixi import install_managed_pixi; sys.exit(0 if install_managed_pixi() else 1)'
+          python scripts/check_node_environments.py
