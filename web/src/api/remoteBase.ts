@@ -40,8 +40,9 @@ export function collabHostOf(workflowId: string | null): CollabHost | null {
 
 /**
  * The token requests and sockets to `host` carry. For the app's own backend
- * (null) that is the token of every request it gets, runs and the event socket
- * included: it asks for one it can check while bionodulo.collab.enabled is on.
+ * (null) that is the token of every request it answers itself, runs and the
+ * event socket included: it asks for one it can check while
+ * bionodulo.collab.enabled is on.
  * What it issued itself comes first; the account's token is what a self-hosted
  * app that accepts the account goes by.
  */

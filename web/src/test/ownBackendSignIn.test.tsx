@@ -8,6 +8,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getDefaultStore, useAtomValue } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { streamAIChat } from '../api/aiChat';
 import { apiPost } from '../api/client';
 import { getCollabHost } from '../api/remoteBase';
 import { useBootSequence } from '../app/useBootSequence';
@@ -177,6 +178,22 @@ describe('a person signed in to the cloud, on a backend that cannot check their 
     expect(joins()).toEqual(['ACCOUNT', 'OWN-1']);
     expect(rooms.opened).toEqual([expect.objectContaining({ room: 'room-1', token: 'OWN-1' })]);
     expectSignedInAsAda();
+  });
+
+  it('still has the hosted assistant, which the backend asks with the account it is sent', async () => {
+    signInToCloud();
+    editor();
+    createLink();
+    await giveName('Grace');
+    await inSession();
+    const ask = async () => {
+      await streamAIChat({ message: 'hello' }, () => undefined).catch(() => undefined);
+      return sent.at(-1);
+    };
+    expect(await ask()).toEqual({ method: 'POST', path: '/api/ai/chat/stream', token: 'ACCOUNT' });
+    act(() => requestCollab({ type: 'leave' }));
+    expect(await ask()).toMatchObject({ token: 'ACCOUNT' });
+    expect(await runToken()).toBe('OWN-1');
   });
 
   it('is not asked again within the life of what the backend issued', async () => {
