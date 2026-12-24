@@ -144,6 +144,10 @@ class QuastNode(CommandNode):
                 materialized_error = validate_materialized_files([value], name)
                 if materialized_error:
                     return materialized_error
+        if cls._optional_path(inputs, "gff") is not None and cls._optional_path(inputs, "reference") is None:
+            # QUAST analyses features only in the branch that needs an aligned
+            # reference, and says nothing when one is missing.
+            return "gff needs a reference: QUAST reports no feature statistics without one"
         return True
 
     @classmethod

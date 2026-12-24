@@ -25,6 +25,7 @@ class MAFFTNode(PhylogenyCommandNode):
     OUTPUT_FILENAMES = ("alignment.fasta",)
     STDOUT_OUTPUT_INDEX = 0
     VERSION = "7.525"
+    CACHE_VERSION = "7.525-einsi"
     SOURCE_URL = "https://mafft.cbrc.jp/alignment/software/mafft-7.525-with-extensions-src.tgz"
     SOURCE_SHA256 = "2876f4adc1a2de4ed206bc40896763bf208bf1a02bda52f8bfdd91cf52d73e4a"
     DOCUMENTATION_URL = "https://mafft.cbrc.jp/alignment/software/manual/manual.html"
@@ -107,7 +108,10 @@ class MAFFTNode(PhylogenyCommandNode):
             "auto": ["--auto"],
             "linsi": ["--localpair", "--maxiterate", "1000"],
             "ginsi": ["--globalpair", "--maxiterate", "1000"],
-            "einsi": ["--genafpair", "--maxiterate", "1000"],
+            # The manual gives E-INS-i with --ep 0, which it recommends for the
+            # large gaps this strategy is meant for; L-INS-i and G-INS-i have no
+            # such line.
+            "einsi": ["--ep", "0", "--genafpair", "--maxiterate", "1000"],
         }[strategy]
         return [
             "mafft",
