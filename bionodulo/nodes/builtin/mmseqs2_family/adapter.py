@@ -61,6 +61,19 @@ def _add_kmer_length(cmd: list[str], inputs: dict[str, Any]) -> None:
         cmd.extend(["-k", kmer_length])
 
 
+def _search_results_name(inputs: dict[str, Any]) -> str:
+    suffix = {"1": "sam", "3": "html"}.get(str(inputs.get("format_mode", "0")), "tsv")
+    return f"search_results.{suffix}"
+
+
+# Every column name MMseqs2 knows, apart from "empty".
+_FORMAT_FIELDS = (
+    "query target pident alnlen mismatch gapopen qstart qend tstart tend evalue bits qcov tcov "
+    "fident nident qlen tlen raw cigar qseq tseq qheader theader qaln taln qframe tframe "
+    "qset qsetid tset tsetid taxid taxname taxlineage qorfstart qorfend torfstart torfend ppos"
+).split()
+
+
 def _validate_target_source(inputs: dict[str, Any]) -> bool | str:
     source = str(inputs.get("target_source", "history") or "history")
     if source == "history" and not str(inputs.get("target_fasta", "")).strip():
@@ -712,15 +725,10 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
     def _sequence_link_name(cls, prefix: str, source: Any) -> str:
         suffixes = [suffix.lower() for suffix in Path(str(source or "")).suffixes]
         allowed_exts = {"fasta", "fa", "fastq", "fq", "faa", "fna", "ffn"}
-        if len(suffixes) >= 2 and suffixes[-1] == ".gz":
-            ext = suffixes[-2].lstrip(".").replace("sanger", "").replace("illumina", "")
-            if ext in allowed_exts:
-                return f"{prefix}.{ext}.gz"
-        if suffixes:
-            ext = suffixes[-1].lstrip(".").replace("sanger", "").replace("illumina", "")
-            if ext in allowed_exts:
-                return f"{prefix}.{ext}"
-        return f"{prefix}.fasta"
+        # MMseqs2 reads gzip and bzip2 only when the name says so.
+        compression = suffixes.pop() if suffixes and suffixes[-1] in {".gz", ".bz2"} else ""
+        ext = suffixes[-1].lstrip(".").replace("sanger", "").replace("illumina", "") if suffixes else ""
+        return f"{prefix}.{ext if ext in allowed_exts else 'fasta'}{compression}"
 
     @classmethod
     def _add_prefilter_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -738,6 +746,17 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 str(inputs.get("mask_n_repeat", 0)),
             ]
         )
+
+    @classmethod
+    def _add_dbtype_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
+        # easy-linsearch has neither --dbtype nor --adjust-kmer-len.
+        dbtype = str(inputs.get("dbtype", "0"))
+        if dbtype == "1":
+            _add_if_value(cmd, "--comp-bias-corr-scale", inputs.get("comp_bias_corr_scale", 1))
+        elif dbtype == "2":
+            _add_if_value(cmd, "--zdrop", inputs.get("zdrop", 40))
+        if dbtype in {"1", "2"}:
+            _add_if_value(cmd, "--kmer-per-seq-scale", inputs.get("kmer_per_seq_scale"))
 
     @classmethod
     def _add_kmermatcher_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
@@ -766,7 +785,7 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
     def _add_output_format_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         format_mode = str(inputs.get("format_mode", "0"))
         format_fields = cls._format_fields(inputs)
-        if format_mode in {"0", "2", "4"} and format_fields:
+        if format_mode in {"0", "4"} and format_fields:
             cmd.extend(["--format-output", format_fields])
         cmd.extend(["--format-mode", format_mode])
 
@@ -790,7 +809,8 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
             if inputs.get("create_linindex"):
                 prelude = [
                     f"cp -r {shlex.quote(database_root)}/database* .",
-                    f"mmseqs createlinindex database {shlex.quote(f'{out}/tmp')}",
+                    f"mmseqs createlinindex database {shlex.quote(f'{out}/tmp')} "
+                    f"--search-type {shlex.quote(str(inputs.get('search_type', 0)))}",
                 ]
                 return prelude, "database"
             target = f"{database_root.rstrip('/')}/database" if database_root else "database"
@@ -819,16 +839,17 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
         effective_inputs = dict(inputs)
         effective_inputs.setdefault("min_seq_id", 0)
         effective_inputs.setdefault("cov", 0)
+        effective_inputs.setdefault("alignment_mode", 3)
 
         cmd = [
             "mmseqs",
             "easy-linsearch",
             linked_query,
             target,
-            f"{out}/search_results",
+            f"{out}/{_search_results_name(inputs)}",
             f"{out}/tmp",
         ]
-        _MMseqs2EasyLinclustContract._add_dbtype_options(cmd, effective_inputs)
+        cls._add_dbtype_options(cmd, effective_inputs)
         cls._add_prefilter_options(cmd, effective_inputs)
         _MMseqs2EasyClusterContract._add_align_options(cmd, effective_inputs)
         cls._add_kmermatcher_options(cmd, effective_inputs)
@@ -841,8 +862,7 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        suffix = {"1": "sam", "3": "html"}.get(str(inputs.get("format_mode", "0")), "tsv")
-        return [out / f"search_results.{suffix}"]
+        return [out / _search_results_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -880,7 +900,10 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                     {
                         "default": "0",
                         "options": ["0", "1", "2"],
-                        "description": "Input data type: automatic, amino acid, or nucleotide",
+                        "description": (
+                            "Only chooses which extra options below are sent (1 amino acid, 2 nucleotide); "
+                            "MMseqs2 detects the data type itself"
+                        ),
                     },
                 ),
                 "comp_bias_corr_scale": (
@@ -905,9 +928,9 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 "kmer_per_seq_scale": (
                     "FLOAT",
                     {
-                        "default": 0.0,
                         "min": 0,
                         "advanced": True,
+                        "description": "Leave empty for the MMseqs2 values: 0 for protein, 0.2 for nucleotide",
                         "displayOptions": {"show": {"dbtype": ["1", "2"]}},
                     },
                 ),
@@ -918,6 +941,7 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                         "min": 0,
                         "max": 1,
                         "advanced": True,
+                        "description": "No effect: easy-linsearch does not accept this option",
                         "displayOptions": {"show": {"dbtype": ["2"]}},
                     },
                 ),
@@ -937,7 +961,15 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                 "realign_score_bias": ("FLOAT", {"default": -0.2, "advanced": True}),
                 "realign_max_seqs": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
                 "corr_score_weight": ("FLOAT", {"default": 0, "advanced": True}),
-                "alignment_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
+                "alignment_mode": (
+                    "STRING",
+                    {
+                        "default": "3",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "3 gives start positions and real identity; 0 and 1 only estimate identity when cov is 0",
+                    },
+                ),
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0}),
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
@@ -950,24 +982,12 @@ class _MMseqs2EasyLinsearchContract(MMseqs2ContractNode):
                     "STRING",
                     {
                         "default": ["query", "target", "pident", "evalue", "bits"],
-                        "options": [
-                            "query",
-                            "target",
-                            "pident",
-                            "alnlen",
-                            "mismatch",
-                            "gapopen",
-                            "qstart",
-                            "qend",
-                            "tstart",
-                            "tend",
-                            "evalue",
-                            "bits",
-                            "qcov",
-                            "tcov",
-                        ],
+                        "options": list(_FORMAT_FIELDS),
                         "list": True,
-                        "description": "Comma-separated fields for BLAST tabular-like output modes",
+                        "description": (
+                            "Columns of the table, picked from the list, for format modes 0 and 4. Mode 2 has fixed "
+                            "columns, with identity as a fraction. The tax columns need a database with taxonomy"
+                        ),
                     },
                 ),
                 "format_mode": (
@@ -1066,6 +1086,13 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
         )
 
     @classmethod
+    def _format_fields_spec(cls) -> tuple[str, dict[str, Any]]:
+        type_name, config = _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_fields"]
+        # The set columns come from a lookup file, which easy-rbh does not write.
+        options = [name for name in config["options"] if name not in {"qset", "qsetid", "tset", "tsetid"}]
+        return type_name, {**config, "options": options}
+
+    @classmethod
     def _add_search_common_options(cls, cmd: list[str], inputs: dict[str, Any]) -> None:
         cmd.extend(
             [
@@ -1126,13 +1153,14 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
         effective_inputs = dict(inputs)
         effective_inputs.setdefault("min_seq_id", 0)
         effective_inputs.setdefault("cov", 0)
+        effective_inputs.setdefault("alignment_mode", 3)
 
         cmd = [
             "mmseqs",
             "easy-rbh",
             linked_query,
             target,
-            f"{out}/search_results",
+            f"{out}/{_search_results_name(inputs)}",
             f"{out}/tmp",
         ]
         _MMseqs2EasyClusterContract._add_dbtype_options(cmd, effective_inputs)
@@ -1149,8 +1177,7 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        suffix = {"1": "sam", "3": "html"}.get(str(inputs.get("format_mode", "0")), "tsv")
-        return [out / f"search_results.{suffix}"]
+        return [out / _search_results_name(inputs)]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -1235,14 +1262,22 @@ class _MMseqs2EasyRBHContract(MMseqs2ContractNode):
                 "realign_score_bias": ("FLOAT", {"default": -0.2, "advanced": True}),
                 "realign_max_seqs": ("INT", {"default": 2147483647, "min": 0, "advanced": True}),
                 "corr_score_weight": ("FLOAT", {"default": 0, "advanced": True}),
-                "alignment_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4"], "advanced": True}),
+                "alignment_mode": (
+                    "STRING",
+                    {
+                        "default": "3",
+                        "options": ["0", "1", "2", "3", "4"],
+                        "advanced": True,
+                        "description": "3 gives start positions and real identity; 0 and 1 only estimate identity when cov is 0",
+                    },
+                ),
                 "evalue": ("FLOAT", {"default": 0.001, "min": 0}),
                 "min_seq_id": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov": ("FLOAT", {"default": 0, "min": 0, "max": 1}),
                 "cov_mode": ("STRING", {"default": "0", "options": ["0", "1", "2", "3", "4", "5"]}),
                 "max_rejected": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
                 "max_accept": ("INT", {"default": 2147483647, "min": 1, "advanced": True}),
-                "format_fields": _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_fields"],
+                "format_fields": cls._format_fields_spec(),
                 "format_mode": _MMseqs2EasyLinsearchContract.INPUT_TYPES()["optional"]["format_mode"],
                 "search_type": (
                     "STRING",

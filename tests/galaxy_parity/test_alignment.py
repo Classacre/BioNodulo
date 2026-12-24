@@ -1270,8 +1270,8 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
         }
     ) == (
         "ln -sf query.fastq.gz query.fastq.gz && ln -sf target.fasta target.fasta && "
-        "mmseqs easy-linsearch query.fastq.gz target.fasta /work/mmseqs_linsearch/search_results /work/mmseqs_linsearch/tmp "
-        "--comp-bias-corr-scale 0.6 --kmer-per-seq-scale 0.2 --dbtype 1 --add-self-matches 1 "
+        "mmseqs easy-linsearch query.fastq.gz target.fasta /work/mmseqs_linsearch/search_results.tsv /work/mmseqs_linsearch/tmp "
+        "--comp-bias-corr-scale 0.6 --kmer-per-seq-scale 0.2 --add-self-matches 1 "
         "--mask 0 --mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 4 -a 1 --alignment-output-mode 1 "
         "--wrapped-scoring 1 --min-aln-len 25 --seq-id-mode 1 --alt-ali 2 --score-bias 0.2 --realign 1 "
         "--realign-score-bias -0.05 --realign-max-seqs 4000 --corr-score-weight 0.3 --alignment-mode 2 "
@@ -1296,9 +1296,9 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
         }
     ).startswith(
         "ln -sf reads.fa query.fa && cp -r /indexes/mmseqs/database* . && "
-        "mmseqs createlinindex database /work/mmseqs_linsearch/tmp && "
-        "mmseqs easy-linsearch query.fa database /work/mmseqs_linsearch/search_results /work/mmseqs_linsearch/tmp "
-        "--zdrop 80 --kmer-per-seq-scale 0.1 --adjust-kmer-len 1 --dbtype 2"
+        "mmseqs createlinindex database /work/mmseqs_linsearch/tmp --search-type 0 && "
+        "mmseqs easy-linsearch query.fa database /work/mmseqs_linsearch/search_results.sam /work/mmseqs_linsearch/tmp "
+        "--zdrop 80 --kmer-per-seq-scale 0.1 --add-self-matches 0"
     )
     assert "--format-output" not in node_class.render_command(
         {
@@ -1390,7 +1390,7 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
         }
     ) == (
         "ln -s query.fastq.gz query.fastq.gz && ln -s target.fasta target.fasta && "
-        "mmseqs easy-rbh query.fastq.gz target.fasta /work/mmseqs_rbh/search_results /work/mmseqs_rbh/tmp "
+        "mmseqs easy-rbh query.fastq.gz target.fasta /work/mmseqs_rbh/search_results.tsv /work/mmseqs_rbh/tmp "
         "--comp-bias-corr-scale 0.7 --dbtype 1 --add-self-matches 1 -k 6 --mask 0 "
         "--mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 3 --spaced-kmer-mode 0 "
         "-s 7.5 --max-seqs 500 --split 2 --split-mode 1 --diag-score 0 --exact-kmer-matching 1 "
@@ -1416,7 +1416,7 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
         }
     ).startswith(
         "ln -s reads.fa query.fa && "
-        "mmseqs easy-rbh query.fa /indexes/mmseqs/database /work/mmseqs_rbh/search_results /work/mmseqs_rbh/tmp "
+        "mmseqs easy-rbh query.fa /indexes/mmseqs/database /work/mmseqs_rbh/search_results.sam /work/mmseqs_rbh/tmp "
         "--zdrop 80 --dbtype 2"
     )
     assert "--format-output" not in node_class.render_command(
@@ -1438,6 +1438,8 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
     assert node_class.PLAN_OUTPUTS({"format_mode": "3"}, tmp_path) == [
         tmp_path / "mmseqs2_easy_rbh" / "search_results.html",
     ]
+    # easy-rbh writes no lookup file, so the set columns would stay empty
+    assert "qset" not in info["input"]["optional"]["format_fields"][1]["options"]
 
 
 def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(tmp_path: Path) -> None:
