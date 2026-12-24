@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -257,24 +258,27 @@ class BodyRunner:
         """
         self.check_cancelled()
         node = region.plan.nodes[node_id]
-        step = node_runner.NodeStep(node_id=node_id, node=node, node_type=str(node.get("type", "unknown")))
-        outcome = node_runner.gate_node(region, step, index)
-        if outcome is None:
-            try:
+        step = node_runner.NodeStep(
+            node_id=node_id, node=node, node_type=str(node.get("type", "unknown")), started_at=time.time()
+        )
+        try:
+            outcome = node_runner.gate_node(region, step, index)
+            if outcome is None:
                 outcome = await node_runner.prepare_node(region, step)
-                if outcome is None:
-                    result = await node_runner.run_node(region, step)
-                    await node_runner.finish_node(region, step, result)
-                    return result
-            except NodeCancelledError:
+            if outcome is None:
+                result = await node_runner.run_node(region, step)
+                await node_runner.finish_node(region, step, result)
+                return result
+        except NodeCancelledError:
+            raise
+        except Exception as exc:
+            node_runner.fail_node(region, step, exc)
+            if not continues_on_fail(node):
                 raise
-            except Exception as exc:
-                node_runner.fail_node(region, step, exc)
-                if not continues_on_fail(node):
-                    raise
-                return None
+            return None
         if node_id in region.failed_nodes and not continues_on_fail(node):
-            # It failed before its own work started (an input, its folder).
+            # It failed before its own work started (an input, its folder) and is
+            # recorded. Raised out here, so that it is not reported twice.
             raise RuntimeError(str(region.node_results[node_id].get("error") or f"Node '{node_id}' could not start"))
         return None
 
@@ -636,8 +640,13 @@ async def run_parallel_for(runner: BodyRunner, node: dict[str, Any], inputs: dic
     loop_inputs = {**inputs, "_parallel_results": parallel_results}
     loop_ctx = replace(ctx, params={**ctx.params, **loop_inputs})
     gathered = await node_runner.execute_node(executor, loop_ctx, node, loop_inputs)
-    if not all_succeeded and isinstance(gathered.get("outputs"), dict):
-        gathered["outputs"]["all_succeeded"] = False
+    if isinstance(gathered.get("outputs"), dict):
+        # The node sees only values and takes every None for a failed pass; a
+        # step may return one all the same. Which passes succeeded is known here.
+        gathered["outputs"]["all_succeeded"] = all_succeeded
+        gathered["outputs"]["completed_count"] = sum(
+            succeeded and value is not NO_RESULT for value, succeeded in chunk_results
+        )
     if regions and not parallel_results:
         return without_result(gathered, "results", runner.kept_back_by(regions[-1], PARALLEL_RESULT_PORTS))
     return gathered
