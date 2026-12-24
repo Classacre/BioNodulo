@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import base64
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from tests.galaxy_parity._helpers import _node_class
 from tests.support.builtin_registry import shared_builtin_registry
@@ -12,13 +17,14 @@ def test_chewbbaca_allelecall_exposes_galaxy_metadata_inputs_outputs_and_citatio
     assert info["display_name"] == "ChewBBACA AlleleCall"
     assert info["category"] == "typing"
     assert info["description"] == "Determine allelic profiles for genome assemblies with a chewBBACA schema."
-    assert info["output"] == ["TSV_LIST", "TXT_LIST", "FASTA", "FASTA", "FASTA"]
+    assert info["output"] == ["TSV_LIST", "TXT_LIST", "FASTA", "FASTA", "FASTA", "TSV"]
     assert info["output_name"] == [
         "allelecall_results",
         "allelecall_log",
         "unclassified_fasta",
         "missing_fasta",
         "novel_fasta",
+        "allelic_profiles",
     ]
     assert info["required_executables"] == ["chewBBACA.py", "unzip"]
     assert info["required_conda_packages"] == ["chewbbaca", "blast", "zip", "fasttree"]
@@ -73,8 +79,8 @@ def test_chewbbaca_allelecall_renders_command_outputs_and_validation(tmp_path: P
         {"output_selector": ["output_unclassified", "output_missing", "output_novel"]},
         tmp_path,
     ) == [
-        tmp_path / "chewbbaca_allelecall" / "output",
-        tmp_path / "chewbbaca_allelecall" / "output",
+        tmp_path / "chewbbaca_allelecall" / "output" / "results_alleles.tsv",
+        tmp_path / "chewbbaca_allelecall" / "output" / "logging_info.txt",
         tmp_path / "chewbbaca_allelecall" / "output" / "unclassified_sequences.fasta",
         tmp_path / "chewbbaca_allelecall" / "output" / "missing_classes.fasta",
         tmp_path / "chewbbaca_allelecall" / "output" / "novel_alleles.fasta",
@@ -164,15 +170,14 @@ def test_chewbbaca_allelecallevaluator_renders_command_outputs_and_validation(tm
         }
     ) == (
         "mkdir -p /work/chewbbaca_allelecallevaluator && cd /work/chewbbaca_allelecallevaluator && "
-        "mkdir input && mkdir -p schema /work/chewbbaca_allelecallevaluator/html_files && "
+        "mkdir input && mkdir schema && "
         "ln -sf 'cds coordinates.tsv' input/cds_coordinates.tsv && "
         "ln -sf results_alleles.tsv input/results_alleles.tsv && unzip 'schema files.zip' -d schema && "
         "chewBBACA.py AlleleCallEvaluator -a 'schema annotations.tsv' --light --no-pa --no-dm --no-tree "
         "--cg-alignment -i input -g schema/schema_seed/ -o /work/chewbbaca_allelecallevaluator/html_files && "
         "cp /work/chewbbaca_allelecallevaluator/html_files/allelecall_report.html "
         "/work/chewbbaca_allelecallevaluator/output.html && "
-        "mv /work/chewbbaca_allelecallevaluator/html_files/*.fasta "
-        "/work/chewbbaca_allelecallevaluator/html_files/*.tsv ."
+        'for file in html_files/*.fasta html_files/*.tsv; do if [ -e "$file" ]; then mv "$file" .; fi; done'
     )
     assert node_class.PLAN_OUTPUTS(
         {
@@ -364,8 +369,8 @@ def test_chewbbaca_extractcgmlst_renders_command_outputs_and_validation(tmp_path
         }
     ) == (
         "mkdir -p /work/chewbbaca_extractcgmlst && cd /work/chewbbaca_extractcgmlst && "
-        "chewBBACA.py ExtractCgMLST --t '0.95 0.99 1' --r 'paralogous counts.tsv' "
-        "--g 'genomes to remove.txt' -i 'results alleles.tsv' -o output"
+        "chewBBACA.py ExtractCgMLST --t 0.95 0.99 1 --r 'paralogous counts.tsv' "
+        "--g 'genomes to remove.txt' -i 'results alleles.tsv' -o output_collection"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "chewbbaca_extractcgmlst" / "output_collection"
@@ -419,7 +424,7 @@ def test_chewbbaca_joinprofiles_renders_command_outputs_and_validation(tmp_path:
     ]
 
     assert node_class.VALIDATE_INPUTS({}) == "at least one input1 value is required"
-    assert node_class.VALIDATE_INPUTS({"input1": ["results.tsv"]}) is True
+    assert node_class.VALIDATE_INPUTS({"input1": ["results.tsv", "more.tsv"]}) is True
 
 
 def test_chewbbaca_nsstats_exposes_metadata_inputs_outputs_and_citation() -> None:
@@ -527,3 +532,83 @@ def test_chewbbaca_prepexternalschema_renders_command_outputs_and_validation(tmp
         "translation_table must be an integer"
     )
     assert node_class.VALIDATE_INPUTS({"input_schema": "schema.zip"}) is True
+
+
+@pytest.mark.parametrize("node_id", ["chewbbaca_allelecall", "chewbbaca_createschema", "chewbbaca_extractcgmlst"])
+def test_the_result_folder_is_left_for_the_tool_to_make(node_id: str, tmp_path: Path) -> None:
+    _node_class(node_id).PLAN_OUTPUTS({}, tmp_path)
+
+    assert list((tmp_path / node_id).iterdir()) == []
+
+
+class _WritesFiles:
+    """Stands in for the tool: the command only leaves *files* in the folder of the step."""
+
+    def __init__(self, node_dir: Path, files: dict[str, str]) -> None:
+        self.node_dir, self.files = node_dir, files
+
+    async def run_command(self, _command: Any, **_kwargs: Any) -> dict[str, Any]:
+        for name, text in self.files.items():
+            path = self.node_dir / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+def _outputs(node_id: str, tmp_path: Path, files: dict[str, str], **inputs: Any) -> dict[str, Any]:
+    context = _WritesFiles(tmp_path / node_id, files)
+    return asyncio.run(_node_class(node_id)().run(context=context, output_dir=str(tmp_path), **inputs))["outputs"]
+
+
+ALLELE_CALL = {"input_file": ["genome.fna"], "input_schema": "schema.zip"}
+CALLED = {
+    "output/results_alleles.tsv": "", "output/results_statistics.tsv": "", "output/logging_info.txt": "", "output/invalid_cds.txt": "",
+}
+
+
+def test_chewbbaca_allelecall_hands_on_its_tables_and_logs_as_files(tmp_path: Path) -> None:
+    folder = tmp_path / "chewbbaca_allelecall" / "output"
+
+    outputs = _outputs("chewbbaca_allelecall", tmp_path, CALLED, **ALLELE_CALL)
+
+    assert outputs == {
+        "allelecall_results": [str(folder / "results_alleles.tsv"), str(folder / "results_statistics.tsv")],
+        "allelecall_log": [str(folder / "invalid_cds.txt"), str(folder / "logging_info.txt")],
+        "allelic_profiles": str(folder / "results_alleles.tsv"),
+    }
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_chewbbaca_allelecall_without_novel_alleles_has_no_such_file(found: bool, tmp_path: Path) -> None:
+    files = {**CALLED, "output/novel_alleles.fasta": ">a"} if found else CALLED
+
+    outputs = _outputs("chewbbaca_allelecall", tmp_path, files, **ALLELE_CALL, output_selector=["output_novel"])
+
+    assert ("novel_fasta" in outputs) is found
+
+
+def test_chewbbaca_allelecallevaluator_returns_a_report_with_its_script_and_the_tables_written(tmp_path: Path) -> None:
+    outputs = _outputs(
+        "chewbbaca_allelecallevaluator",
+        tmp_path,
+        {
+            "output.html": '<body><script src="./report_bundle.js"></script></body>',
+            "html_files/report_bundle.js": "show('</script>');",
+            "masked_profiles.tsv": "",
+        },
+        input_file=["results_alleles.tsv"],
+        input_schema="schema.zip",
+        output_selector=["cgMLST_MSA.fasta", "masked_profiles.tsv"],
+    )
+
+    script = base64.b64encode(b"show('</script>');").decode("ascii")
+    assert Path(outputs["html_file"]).read_text(encoding="utf-8") == (
+        f'<body><script src="data:text/javascript;base64,{script}"></script></body>'
+    )
+    assert set(outputs) == {"html_file", "masked_profiles"}
+
+
+def test_chewbbaca_allelecallevaluator_offers_the_presence_table_with_no_pa() -> None:
+    inputs = {"input_file": ["results.tsv"], "input_schema": "schema.zip", "output_selector": ["presence_absence.tsv"]}
+
+    assert _node_class("chewbbaca_allelecallevaluator").VALIDATE_INPUTS({**inputs, "computation": ["no-pa"]}) is True

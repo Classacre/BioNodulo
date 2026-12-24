@@ -2,11 +2,25 @@
 # ruff: noqa: F403,F405
 from __future__ import annotations
 
+import asyncio
+import base64
+
 from bionodulo.nodes.builtin._wrapped_tool_utils import *
 from bionodulo.nodes.builtin._assembly_typing_contracts import (
     CHEWBBACA_GALAXY1_GIT_COMMIT,
     ToolsIUCCommandContract,
 )
+
+
+# The numbers of the NCBI genetic codes that chewBBACA accepts.
+GENETIC_CODES = (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25)
+GENETIC_CODES_TEXT = f"NCBI genetic code, one of: {', '.join(map(str, GENETIC_CODES))}"
+
+
+def _genetic_code_check(value: Any) -> bool | str:
+    if int(value) in GENETIC_CODES:
+        return True
+    return f"translation_table is {value}; use one of: {', '.join(map(str, GENETIC_CODES))}"
 
 
 class ChewBBACAContractNode(ToolsIUCCommandContract):
@@ -41,8 +55,15 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
         "schema_seed",
         "bacterial typing",
     ]
-    RETURN_TYPES = ("TSV_LIST", "TXT_LIST", "FASTA", "FASTA", "FASTA")
-    RETURN_NAMES = ("allelecall_results", "allelecall_log", "unclassified_fasta", "missing_fasta", "novel_fasta")
+    RETURN_TYPES = ("TSV_LIST", "TXT_LIST", "FASTA", "FASTA", "FASTA", "TSV")
+    RETURN_NAMES = (
+        "allelecall_results",
+        "allelecall_log",
+        "unclassified_fasta",
+        "missing_fasta",
+        "novel_fasta",
+        "allelic_profiles",
+    )
     REQUIRED_EXECUTABLES = ["chewBBACA.py", "unzip"]
     DOCUMENTATION_URL = "https://chewbbaca.readthedocs.io/"
     CITATION_DOIS = [CHEWBBACA_CITATION_DOI]
@@ -120,9 +141,11 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output"
-        out.mkdir(parents=True, exist_ok=True)
-        outputs = [out, out]
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # The tool makes this folder; when there is one it writes to a new folder below it.
+        out = node_dir / "output"
+        outputs = [out / "results_alleles.tsv", out / "logging_info.txt"]
         selected = set(cls._output_selector(inputs))
         if "output_unclassified" in selected:
             outputs.append(out / "unclassified_sequences.fasta")
@@ -131,6 +154,11 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
         if "output_novel" in selected:
             outputs.append(out / "novel_alleles.fasta")
         return outputs
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """The tool writes no file of novel alleles when it finds none."""
+        return [path for path in outputs if path.name != "novel_alleles.fasta"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -145,8 +173,8 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
                 "cds_input": ("BOOLEAN", {"default": False}),
                 "blast_score_ratio": ("FLOAT", {"default": "", "min": 0, "max": 1}),
                 "minimum_length": ("INT", {"default": "", "min": 0}),
-                "translation_table": ("INT", {"default": "", "min": 0}),
-                "size_threshold": ("FLOAT", {"default": "", "min": 0}),
+                "translation_table": ("INT", {"default": "", "min": 1, "max": 25, "description": GENETIC_CODES_TEXT}),
+                "size_threshold": ("FLOAT", {"default": "", "min": 0, "max": 1}),
                 "no_inferred": ("BOOLEAN", {"default": False}),
                 "prodigal_mode": ("STRING", {"default": "single", "options": cls.PRODIGAL_MODES}),
                 "mode": ("STRING", {"default": "4", "options": cls.MODES}),
@@ -203,7 +231,11 @@ class _ChewBBACAAlleleCallContract(ChewBBACAContractNode):
             result = cls._validate_optional_int(inputs, name)
             if result is not True:
                 return result
-        result = cls._validate_optional_float(inputs, "size_threshold")
+        if inputs.get("translation_table") not in (None, ""):
+            result = _genetic_code_check(inputs["translation_table"])
+            if result is not True:
+                return result
+        result = cls._validate_optional_float(inputs, "size_threshold", 1)
         if result is not True:
             return result
         unsupported = [value for value in cls._output_selector(inputs) if value not in cls.OUTPUT_OPTIONS]
@@ -288,7 +320,7 @@ class _ChewBBACAAlleleCallEvaluatorContract(ChewBBACAContractNode):
             _shell_join(["mkdir", "-p", out]),
             f"cd {shlex.quote(out)}",
             "mkdir input",
-            _shell_join(["mkdir", "-p", "schema", html_files]),
+            "mkdir schema",
         ]
         for index, input_file in enumerate(cls._input_files(inputs)):
             commands.append(_shell_join(["ln", "-sf", input_file, f"input/{cls._input_name(input_file, index, inputs)}"]))
@@ -302,8 +334,29 @@ class _ChewBBACAAlleleCallEvaluatorContract(ChewBBACAContractNode):
         cmd.extend(["-i", "input", "-g", "schema/schema_seed/", "-o", html_files])
         commands.append(_shell_join(cmd))
         commands.append(_shell_join(["cp", f"{html_files}/allelecall_report.html", f"{out}/output.html"]))
-        commands.append(f"mv {html_files}/*.fasta {html_files}/*.tsv .")
+        # Which tables there are depends on the settings and on the number of core genome loci.
+        commands.append(
+            'for file in html_files/*.fasta html_files/*.tsv; do if [ -e "$file" ]; then mv "$file" .; fi; done'
+        )
         return " && ".join(commands)
+
+    @classmethod
+    def _not_written(cls, inputs: dict[str, Any]) -> dict[str, str]:
+        """The selectable files the tool does not write with these computation settings, and the settings that say so."""
+        chosen = set(cls._computation(inputs))
+        alignment = "cg-alignment" in chosen
+        if "light" in chosen:
+            return dict.fromkeys(cls.OUTPUT_OPTIONS, "light")
+        missing = {}
+        if "no-dm" in chosen:
+            missing["distance_matrix_symmetric.tsv"] = "no-dm"
+        if "no-tree" in chosen and not alignment:
+            missing["cgMLST_MSA.fasta"] = "no-tree without cg-alignment"
+            if "no-dm" in chosen:
+                missing["cgMLST_profiles.tsv"] = "no-dm and no-tree"
+                if "no-pa" in chosen:
+                    missing["masked_profiles.tsv"] = missing["presence_absence.tsv"] = "no-pa, no-dm and no-tree"
+        return missing
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
@@ -315,6 +368,30 @@ class _ChewBBACAAlleleCallEvaluatorContract(ChewBBACAContractNode):
             if output_name in selected:
                 outputs.append(out / output_name)
         return outputs
+
+    @classmethod
+    def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
+        """Without a locus that all genomes have, the tool writes only the report and the two tables of all loci."""
+        core_genome = {"cgMLST_MSA.fasta", "cgMLST_profiles.tsv", "distance_matrix_symmetric.tsv"}
+        return [path for path in outputs if path.name not in core_genome]
+
+    @staticmethod
+    def _put_the_script_into(report: Path, script: Path) -> None:
+        """The report loads its script from the file beside it, and a report that is opened alone stays blank."""
+        page = report.read_text(encoding="utf-8")
+        address = 'src="./report_bundle.js"'
+        if address in page and script.is_file():
+            data = base64.b64encode(script.read_bytes()).decode("ascii")
+            report.write_text(
+                page.replace(address, f'src="data:text/javascript;base64,{data}"'), encoding="utf-8", newline="\n"
+            )
+
+    async def run(self, **kwargs: Any) -> dict[str, Any]:
+        """Return a report that needs no other file, and the selected tables the tool wrote."""
+        report, *tables = [Path(path) for path in await super().run(**kwargs)]
+        await asyncio.to_thread(self._put_the_script_into, report, report.parent / "html_files" / "report_bundle.js")
+        written = {path.stem: str(path) for path in tables if path.exists()}
+        return {"outputs": {"html_file": str(report), **written}}
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -352,6 +429,13 @@ class _ChewBBACAAlleleCallEvaluatorContract(ChewBBACAContractNode):
         unsupported = [value for value in cls._output_selector(inputs) if value not in cls.OUTPUT_OPTIONS]
         if unsupported:
             return f"output_selector values must be one or more of: {', '.join(cls.OUTPUT_OPTIONS)}"
+        not_written = cls._not_written(inputs)
+        for name in cls._output_selector(inputs):
+            if name in not_written:
+                return (
+                    f"output_selector asks for {name}, which is not computed with {not_written[name]} "
+                    "in computation; leave one of them out"
+                )
         return True
 
 class _ChewBBACACreateSchemaContract(ChewBBACAContractNode):
@@ -455,8 +539,10 @@ class _ChewBBACACreateSchemaContract(ChewBBACAContractNode):
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output"
-        out.mkdir(parents=True, exist_ok=True)
+        node_dir = Path(output_dir) / cls.NODE_ID
+        node_dir.mkdir(parents=True, exist_ok=True)
+        # The tool makes this folder and stops when there is one.
+        out = node_dir / "output"
         outputs = [out / "schema_seed.zip"]
         if cls._bool_flag(inputs, "show_cds_invalid"):
             outputs.append(out / "invalid_cds.txt")
@@ -475,11 +561,14 @@ class _ChewBBACACreateSchemaContract(ChewBBACAContractNode):
                 "cds_input": ("BOOLEAN", {"default": False}),
                 "minimum_length": ("INT", {"default": 201, "min": 0}),
                 "blast_score_ratio": ("FLOAT", {"default": 0.6, "min": 0, "max": 1}),
-                "translation_table": ("INT", {"default": 11, "min": 0}),
-                "size_threshold": ("FLOAT", {"default": 0.2, "min": 0}),
+                "translation_table": ("INT", {"default": 11, "min": 1, "max": 25, "description": GENETIC_CODES_TEXT}),
+                "size_threshold": ("FLOAT", {"default": 0.2, "min": 0, "max": 1}),
                 "prodigal_mode": ("STRING", {"default": "single", "options": cls.PRODIGAL_MODES}),
                 "show_cds_invalid": ("BOOLEAN", {"default": False}),
-                "show_cds_coord": ("BOOLEAN", {"default": False}),
+                "show_cds_coord": (
+                    "BOOLEAN",
+                    {"default": False, "description": "Return the positions of the genes found; not with cds_input"},
+                ),
             },
             "hidden": {
                 "element_identifiers": ("STRING_LIST", {"default": []}),
@@ -527,9 +616,14 @@ class _ChewBBACACreateSchemaContract(ChewBBACAContractNode):
         result = cls._validate_int_min(inputs, "translation_table", 11, 0)
         if result is not True:
             return result
-        result = cls._validate_float_min(inputs, "size_threshold", 0.2, 0)
+        result = _genetic_code_check(inputs.get("translation_table", 11))
         if result is not True:
             return result
+        result = cls._validate_float_min(inputs, "size_threshold", 0.2, 0, 1)
+        if result is not True:
+            return result
+        if cls._bool_flag(inputs, "cds_input") and cls._bool_flag(inputs, "show_cds_coord"):
+            return "show_cds_coord cannot be used with cds_input: the tool writes positions only for genes it finds itself"
         return True
 
 class _ChewBBACADownloadSchemaContract(ChewBBACAContractNode):
@@ -688,17 +782,18 @@ class _ChewBBACAExtractCgMLSTContract(ChewBBACAContractNode):
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> str:
         out = _out(inputs)
-        cmd = ["chewBBACA.py", "ExtractCgMLST", "--t", cls._threshold(inputs)]
+        cmd = ["chewBBACA.py", "ExtractCgMLST", "--t", *cls._threshold(inputs).split()]
         _add_if_value(cmd, "--r", inputs.get("genes2remove"))
         _add_if_value(cmd, "--g", inputs.get("genomes2remove"))
-        cmd.extend(["-i", str(inputs.get("input_file", "")), "-o", "output"])
+        cmd.extend(["-i", str(inputs.get("input_file", "")), "-o", "output_collection"])
         return " && ".join([_shell_join(["mkdir", "-p", out]), f"cd {shlex.quote(out)}", _shell_join(cmd)])
 
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
-        out = Path(output_dir) / cls.NODE_ID / "output_collection"
+        # The tool makes the folder below it, so an empty one is never taken for a result.
+        out = Path(output_dir) / cls.NODE_ID
         out.mkdir(parents=True, exist_ok=True)
-        return [out]
+        return [out / "output_collection"]
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
@@ -708,7 +803,13 @@ class _ChewBBACAExtractCgMLSTContract(ChewBBACAContractNode):
             },
             "optional": {
                 "genomes2remove": ("TXT", {"default": ""}),
-                "threshold": ("STRING", {"default": "0.95 0.99 1"}),
+                "threshold": (
+                    "STRING",
+                    {
+                        "default": "0.95 0.99 1",
+                        "description": "Share of the genomes that must have a locus, from 0 to 1; several values with spaces between",
+                    },
+                ),
                 "genes2remove": ("TSV", {"default": ""}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -723,6 +824,9 @@ class _ChewBBACAExtractCgMLSTContract(ChewBBACAContractNode):
             return "threshold is required"
         if re.fullmatch(r"[ .0-9]+", threshold) is None:
             return "threshold may contain only spaces, periods, and digits"
+        for value in threshold.split():
+            if re.fullmatch(r"\d+\.?\d*|\.\d+", value) is None or float(value) > 1:
+                return f"threshold holds {value}; use numbers from 0 to 1 with spaces between"
         return True
 
 class _ChewBBACAJoinProfilesContract(ChewBBACAContractNode):
@@ -784,7 +888,10 @@ class _ChewBBACAJoinProfilesContract(ChewBBACAContractNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "input1": ("TSV", {"is_list": True, "multiple": True, "description": "AlleleCall result tables"}),
+                "input1": (
+                    "TSV",
+                    {"is_list": True, "multiple": True, "description": "Two or more tables of allelic profiles from AlleleCall"},
+                ),
             },
             "optional": {
                 "common": ("BOOLEAN", {"default": False}),
@@ -796,6 +903,8 @@ class _ChewBBACAJoinProfilesContract(ChewBBACAContractNode):
     def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
         if not cls._profiles(inputs):
             return "at least one input1 value is required"
+        if len(cls._profiles(inputs)) < 2:
+            return "input1 holds one table; two or more are needed to join them"
         return True
 
 class _ChewBBACANSStatsContract(ChewBBACAContractNode):
@@ -861,7 +970,13 @@ class _ChewBBACANSStatsContract(ChewBBACAContractNode):
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
-                "mode": ("STRING", {"options": cls.MODES}),
+                "mode": (
+                    "STRING",
+                    {
+                        "options": cls.MODES,
+                        "description": "species lists all species; schemas lists the schemas of species_id, or one of them with schema_id",
+                    },
+                ),
             },
             "optional": {
                 "species_id": (
@@ -870,9 +985,13 @@ class _ChewBBACANSStatsContract(ChewBBACAContractNode):
                         "default": "",
                         "options": list(_ChewBBACADownloadSchemaContract.SPECIES_OPTIONS),
                         "option_labels": _ChewBBACADownloadSchemaContract.SPECIES_OPTIONS,
+                        "description": "Chewie-NS species ID; needed when mode is schemas and not used otherwise",
                     },
                 ),
-                "schema_id": ("INT", {"default": "", "min": 1}),
+                "schema_id": (
+                    "INT",
+                    {"default": "", "min": 1, "description": "One schema of the species; only used when mode is schemas"},
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
@@ -886,6 +1005,8 @@ class _ChewBBACANSStatsContract(ChewBBACAContractNode):
         species_id = cls._species_id(inputs)
         if species_id and species_id not in _ChewBBACADownloadSchemaContract.SPECIES_OPTIONS:
             return f"species_id must be one of: {', '.join(_ChewBBACADownloadSchemaContract.SPECIES_OPTIONS)}"
+        if cls._mode(inputs) == "schemas" and not species_id:
+            return "species_id is required when mode is schemas"
         schema_id = cls._schema_id(inputs)
         if schema_id != "":
             try:
@@ -980,8 +1101,8 @@ class _ChewBBACAPrepExternalSchemaContract(ChewBBACAContractNode):
                 "genes_list": ("TXT", {"default": ""}),
                 "minimum_length": ("INT", {"default": 0, "min": 0}),
                 "blast_score_ratio": ("FLOAT", {"default": 0.6, "min": 0, "max": 1}),
-                "translation_table": ("INT", {"default": 11, "min": 0}),
-                "size_threshold": ("FLOAT", {"default": 0.2, "min": 0}),
+                "translation_table": ("INT", {"default": 11, "min": 1, "max": 25, "description": GENETIC_CODES_TEXT}),
+                "size_threshold": ("FLOAT", {"default": 0.2, "min": 0, "max": 1}),
                 "size_filter": ("BOOLEAN", {"default": False}),
             },
             "hidden": {"output": ("STRING", {})},
@@ -1000,7 +1121,10 @@ class _ChewBBACAPrepExternalSchemaContract(ChewBBACAContractNode):
         result = _ChewBBACACreateSchemaContract._validate_int_min(inputs, "translation_table", 11, 0)
         if result is not True:
             return result
-        result = _ChewBBACACreateSchemaContract._validate_float_min(inputs, "size_threshold", 0.2, 0)
+        result = _genetic_code_check(inputs.get("translation_table", 11))
+        if result is not True:
+            return result
+        result = _ChewBBACACreateSchemaContract._validate_float_min(inputs, "size_threshold", 0.2, 0, 1)
         if result is not True:
             return result
         return True
