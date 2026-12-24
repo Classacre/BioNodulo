@@ -29,12 +29,14 @@ survived, and retry events were unrecoverable.
    `skipped_cancelled` status in node results, run metadata, the emitted event
    stream, and the run-event log. No node is left statusless.
 3. **Durable run-event log**: `run_events` table in the RunStore SQLite
-   database (`runs.db`), appended per run with dense per-run sequence numbers,
-   pruned to the last 1000 events, served via `GET /api/runs/{run_id}/events`.
-   Node retries, typed node errors, cancellation markers, queue lifecycle
-   transitions, and memory escalations are persisted. Existing databases
-   upgrade in place (`CREATE TABLE IF NOT EXISTS`). The names written to it
-   are `DURABLE_EVENTS` in `bionodulo/execution/events.py`.
+   database (`runs.db`), appended per run and numbered per run, served via
+   `GET /api/runs/{run_id}/events`. At most 1000 events of a run are kept: the
+   oldest from inside a loop, a try/catch or a subgraph go first, so the list
+   still says how the run began and its numbers may have gaps. Node retries,
+   typed node errors, cancellation markers, queue lifecycle transitions, and
+   memory escalations are persisted. Existing databases upgrade in place
+   (`CREATE TABLE IF NOT EXISTS`). The names written to it are `DURABLE_EVENTS`
+   in `bionodulo/execution/events.py`.
 
    Runs and their event logs are the user's run history and stay durable:
    only deleting a run or clearing the history (which delete its events with

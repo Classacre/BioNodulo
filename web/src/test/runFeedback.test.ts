@@ -430,6 +430,16 @@ describe('a failure inside a subgraph', () => {
   });
 });
 
+describe('a failure inside a subgraph whose id holds a dot', () => {
+  it('gives the message its inner reason', () => {
+    feedback.onSubmitted('r1', 'Calc');
+    event('node_error', { run_id: 'r1', node_id: 'math', error: 'Execution failed for math: Division by zero', scope: 'subgraph', scoped_id: 'qc.v1/math', subgraph_path: 'qc.v1' });
+    event('node_error', { run_id: 'r1', node_id: 'qc.v1', error: 'Execution failed for qc.v1: subgraph failed', scope: 'outer' });
+    event('queue_finish', { run_id: 'r1', status: 'failed' });
+    expect(box.shown.get('run:r1')?.title).toBe('qc.v1 failed: Division by zero');
+  });
+});
+
 describe('a failure that a loop or a try/catch handled', () => {
   it('is not named as the cause of a run that fails later at another step', () => {
     feedback.onSubmitted('r1', 'Calc');

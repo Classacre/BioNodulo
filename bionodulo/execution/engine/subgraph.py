@@ -137,15 +137,37 @@ INNER_LOG_NOTES = (
 )
 
 
-def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_path: str) -> None:
+class InnerNotes(list[dict[str, Any]]):
+    """The ``subgraph_notes`` of a run: a list that takes each note once.
+
+    A loop may bring thousands of notes, so the ones already in it are found
+    in a set. It is stored as the list it is.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._seen: set[tuple[Any, ...]] = set()
+
+    def add(self, note: dict[str, Any]) -> None:
+        key = tuple(note.get(name) for name in ("subgraph_path", "node_id", "level", "message", "host"))
+        if key not in self._seen:
+            self._seen.add(key)
+            self.append(note)
+
+
+def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_path: str, host: str) -> None:
     """Copy the log lines an inner run kept in its own metadata into the outer run's, under ``subgraph_notes``.
 
     The stored run log reads only the outer run_metadata.json, so without
     this a bypassed node, a warning or a loop's result step inside a
     subgraph showed in the live log and was gone after a reload. Each note
     keeps the inner node's id and the subgraph path it is in; notes of a
-    deeper subgraph come up with their own path. A subgraph run once per
-    item of a loop notes each line once.
+    deeper subgraph come up with their own path. *host* is the subgraph
+    node of this level. Every note is given it, those that come up included,
+    so in the end each names the step of the run's own workflow, or of a
+    body in it, that shows its line: the path alone does not tell, because a
+    node id may hold a dot. A subgraph run once per item of a loop notes
+    each line once.
     """
     if not isinstance(inner_metadata, dict):
         return
@@ -164,10 +186,9 @@ def keep_inner_notes(run_metadata: dict[str, Any], inner_metadata: Any, child_pa
     found.extend(note for note in (deeper if isinstance(deeper, list) else ()) if isinstance(note, dict))
     if not found:
         return
-    noted = run_metadata.setdefault("subgraph_notes", [])
+    noted: InnerNotes = run_metadata.setdefault("subgraph_notes", InnerNotes())
     for note in found:
-        if note not in noted:
-            noted.append(note)
+        noted.add({**note, "host": host})
 
 
 def replan_output_paths(value: Any, run_dir_prefix: str, subgraph_id: str) -> Any:
@@ -323,7 +344,7 @@ async def execute_subgraph_node(
         _workflow_env=ctx.workflow_env,
     )
 
-    keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path)
+    keep_inner_notes(ctx.run_metadata, inner_result.get("metadata"), child_path, ctx.node_id)
     inner_status = str(inner_result.get("status", ""))
     if inner_status == "cancelled":
         ctx.cancel_event.set()
