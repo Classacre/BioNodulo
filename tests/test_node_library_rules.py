@@ -78,6 +78,7 @@ REASONS = {
     # every output is made in some choice
     "only the run can know this output",
     "no choice makes this output, to be repaired with its node",
+    "the tool cannot make this output, it stays for saved workflows",
     # no folder is made before the tool runs
     "FastQC requires --outdir to exist before the process starts",
     "CheckM 1.2.5 was read, it does not mind the folder",

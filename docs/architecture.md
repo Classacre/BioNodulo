@@ -520,8 +520,9 @@ own folder, which Python puts first, is not the step folder.
 `anndata_manipulate` writes its script and its values file into such a folder
 too, never into the step folder, where a link another step left would be
 written through.
-The app's own scripts (`ivar_removereads`, `pangenome_gene`,
-`pangenome_stats`) are started by their absolute path in
+The app's own scripts (`ivar_removereads`, `ivar_variants`, `pangenome_gene`,
+`pangenome_stats`, the conversions of alignments and bigWig tracks for
+Circos) are started by their absolute path in
 `bionodulo/nodes/scripts`, never with `python -m`, which also holds on an
 older Python. A tool that starts a helper script by a relative name from its
 working folder is a matter of its node.
@@ -1185,7 +1186,7 @@ tool nodes for any run a person starts, a workflow from someone else included
   frame; awk, Python or R text a node writes around a value).
 
 Both are closed for the node types whose files were changed for it. The AMAS
-nodes, assembly-stats, the Circos family, fasta-stats, `Add_a_column1`,
+nodes, assembly-stats, most Circos nodes, fasta-stats, `Add_a_column1`,
 `calculate_contrast_threshold`, Extract genomic DNA and CoverageReport take a
 Galaxy helper (script, page or configuration file) only from an absolute
 place that exists outside the workspace and the run folders: their
@@ -1207,7 +1208,7 @@ follows.
 `Add_a_column1` checks its column types and each expression (columns `c1`,
 `c2`, ..., numbers, strings, operators and a short list of pure functions)
 before `column_maker.py` evaluates them, and `collection_column_join` hands
-its labels to awk as data. The same holds for 27 further node types whose
+its labels to awk as data. The same holds for 26 further node types whose
 helper script, R script or jar is named by an input of the same kind with a
 bare default (`script_path = "anndata2ri.py"`, `jar_path`, `charts_script`,
 `create_yaml_script`, and so on: AlphaGenome, augustus, BiaPy, BAMtoscIDX,
