@@ -983,16 +983,14 @@ def test_bioext_bam2msa_renders_indexed_bam_alignment_command_outputs_and_valida
         "bam2msa -r 12:98 /work/bioext_bam2msa/input_bam /work/bioext_bam2msa/output.fasta"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "bioext_bam2msa" / "output.fasta"]
-    assert node_class.VALIDATE_INPUTS({}) == "input BAM/SAM file is required"
+    assert node_class.VALIDATE_INPUTS({}) == "input BAM file is required"
     assert node_class.VALIDATE_INPUTS({"input": "reads.bam", "region_start": 10}) == (
         "region_start and region_end must be provided together"
     )
     assert node_class.VALIDATE_INPUTS({"input": "reads.bam", "region_start": 20, "region_end": 10}) == (
         "region_end must be greater than or equal to region_start"
     )
-    assert node_class.VALIDATE_INPUTS({"input": "reads.bam", "region_start": 0, "region_end": 0}) == (
-        "bam_index is required: bam2msa reads an indexed alignment"
-    )
+    assert node_class.VALIDATE_INPUTS({"input": "reads.bam", "region_start": 0, "region_end": 0}) is True
     assert node_class.VALIDATE_INPUTS(
         {"input": "reads.bam", "bam_index": "reads.bam.bai", "region_start": 0, "region_end": 0}
     ) is True
@@ -1255,3 +1253,28 @@ def test_bigscape_renders_network_command_outputs_and_validation(tmp_path: Path)
         "cutoff values must be between 0.1 and 1.0"
     )
     assert node_class.VALIDATE_INPUTS({"inputdir": ["cluster.gbk"], "pfam_dir": "Pfam-A.hmm"}) is True
+
+
+def test_bioext_bealign_asks_only_for_the_files_the_inputs_produce(tmp_path: Path) -> None:
+    node_class = _node_class("bioext_bealign")
+    inputs = {"input": "reads.fa", "discard": True}
+    planned = node_class.PLAN_OUTPUTS(inputs, tmp_path)
+    assert [path.name for path in planned] == ["output.bam", "background.bam", "saved_reference.fasta", "discarded_reads.fasta"]
+    assert [path.name for path in node_class.REQUIRED_OUTPUT_PATHS(inputs, planned)] == ["output.bam"]
+    everything = {"input": "reads.fa", "background_sequences": "b.fa", "save_reference": True, "discard": True}
+    planned = node_class.PLAN_OUTPUTS(everything, tmp_path)
+    assert [path.name for path in node_class.REQUIRED_OUTPUT_PATHS(everything, planned)] == [
+        "output.bam",
+        "background.bam",
+        "saved_reference.fasta",
+    ]
+
+
+def test_bioext_bam2msa_links_the_index_only_when_one_is_given() -> None:
+    node_class = _node_class("bioext_bam2msa")
+    assert node_class.render_command({"input": "reads.bam", "output": "/work/bam2msa"}) == (
+        "ln -sf reads.bam /work/bam2msa/input_bam && bam2msa /work/bam2msa/input_bam /work/bam2msa/output.fasta"
+    )
+    info = shared_builtin_registry().object_info()["bioext_bam2msa"]
+    assert "base" in info["input"]["optional"]["region_start"][1]["description"]
+    assert "BAM" in info["input"]["required"]["input"][1]["description"]

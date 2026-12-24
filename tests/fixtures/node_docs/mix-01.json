@@ -1,0 +1,185 @@
+[
+  {
+    "finding": "N0778",
+    "node": "bioext_bam2msa",
+    "why": "Without a BAM index the command linked an empty path as the index and stopped before bam2msa ran. bam2msa makes the index itself when it is missing.",
+    "source": "https://github.com/veg/BioExt/blob/v0.21.10/scripts/bam2msa",
+    "inputs": {
+      "input": "/data/in.bam"
+    },
+    "has": [
+      "bam2msa",
+      "ln -sf /data/in.bam"
+    ],
+    "lacks": [
+      "input_bam.bai",
+      "ln -sf ''"
+    ]
+  },
+  {
+    "finding": "N0778",
+    "node": "bioext_bam2msa",
+    "why": "A given index is still linked next to the BAM.",
+    "source": "https://github.com/veg/BioExt/blob/v0.21.10/scripts/bam2msa",
+    "inputs": {
+      "input": "/data/in.bam",
+      "bam_index": "/data/in.bam.bai"
+    },
+    "has": [
+      "ln -sf /data/in.bam.bai",
+      "input_bam.bai"
+    ]
+  },
+  {
+    "finding": "N0780",
+    "node": "bioext_bealign",
+    "why": "The four outputs were planned only when used and bound by position, so the discarded reads reached the port named background.",
+    "source": "https://github.com/veg/BioExt/blob/v0.21.10/scripts/bealign",
+    "inputs": {
+      "input": "/data/reads.fa",
+      "discard": true,
+      "expected_identity": 0.7
+    },
+    "files": [
+      "output.bam",
+      "background.bam",
+      "saved_reference.fasta",
+      "discarded_reads.fasta"
+    ]
+  },
+  {
+    "finding": "N0780",
+    "node": "bioext_bealign",
+    "why": "With nothing to save or discard the four ports keep their places.",
+    "source": "https://github.com/veg/BioExt/blob/v0.21.10/scripts/bealign",
+    "inputs": {
+      "input": "/data/reads.fa",
+      "expected_identity": 0.7
+    },
+    "files": [
+      "output.bam",
+      "background.bam",
+      "saved_reference.fasta",
+      "discarded_reads.fasta"
+    ]
+  },
+  {
+    "finding": "N0805",
+    "node": "bioext_bealign",
+    "why": "bealign means to stop a DNA alphabet with a protein score matrix, but its check is wrong and lets the pair through, so the alignment is meaningless.",
+    "source": "https://github.com/veg/BioExt/blob/v0.21.10/scripts/bealign",
+    "inputs": {
+      "input": "/data/reads.fa",
+      "alphabet": "dna",
+      "score_matrix": "BLOSUM62",
+      "expected_identity": 0.7
+    },
+    "refuses": "DNA score matrix"
+  },
+  {
+    "finding": "N0805",
+    "node": "bioext_bealign",
+    "why": "A DNA score matrix with the codon alphabet is the same fault the other way round.",
+    "source": "https://github.com/veg/BioExt/blob/v0.21.10/scripts/bealign",
+    "inputs": {
+      "input": "/data/reads.fa",
+      "alphabet": "codon",
+      "score_matrix": "DNA80",
+      "expected_identity": 0.7
+    },
+    "refuses": "protein score matrix"
+  },
+  {
+    "finding": "N0784",
+    "node": "cramino",
+    "why": "A histogram without Arrow output was planned in the place of the Arrow file, so it reached the port named arrow_output.",
+    "source": "https://github.com/wdecoster/cramino/blob/v1.3.0/src/main.rs",
+    "inputs": {
+      "input_file": "/data/in.bam",
+      "histtype": "hist"
+    },
+    "files": [
+      "metrics.txt",
+      "reads.arrow",
+      "histogram.txt"
+    ]
+  },
+  {
+    "finding": "N0784",
+    "node": "cramino",
+    "why": "The count histogram keeps its own file name in the third place.",
+    "source": "https://github.com/wdecoster/cramino/blob/v1.3.0/src/main.rs",
+    "inputs": {
+      "input_file": "/data/in.bam",
+      "histtype": "hist_count",
+      "arrow": true
+    },
+    "files": [
+      "metrics.txt",
+      "reads.arrow",
+      "histogram_counts.tsv"
+    ]
+  },
+  {
+    "finding": "N0785",
+    "node": "biapy",
+    "why": "For post_proc, tcharts and tlogs the command only made empty folders, so the returned folders never held the post-processed predictions, the training charts or the training logs.",
+    "source": "https://github.com/galaxyproject/tools-iuc/blob/main/tools/biapy/biapy.xml",
+    "make": {
+      "helpers/create_yaml.py": "# helper\n"
+    },
+    "inputs": {
+      "selected_mode": "create_new_cfg",
+      "workflow": "instance",
+      "phase": "train_test",
+      "raw_train": [
+        "/data/train.tif"
+      ],
+      "raw_test": [
+        "/data/test.tif"
+      ],
+      "selected_outputs": [
+        "post_proc",
+        "tcharts",
+        "tlogs"
+      ],
+      "create_yaml_script": "{tmp}/helpers/create_yaml.py"
+    },
+    "has": [
+      "per_image_post_processing",
+      "as_3d_stack_post_processing",
+      "my_experiment_1/charts",
+      "my_experiment/train_logs"
+    ]
+  },
+  {
+    "finding": "N0807",
+    "node": "proteinmpnn_design",
+    "why": "ProteinMPNN splits the chain list on spaces, so 'A,B' is one unknown chain, nothing is designed and the native sequence comes back as if it were a design.",
+    "source": "https://github.com/dauparas/ProteinMPNN/blob/8907e6671bfbfc92303b5f79c4b5e6ce47cdef57/protein_mpnn_run.py",
+    "make": {
+      "model.pdb": "ATOM\n",
+      "repo/README.md": "x\n"
+    },
+    "inputs": {
+      "repository_dir": "{tmp}/repo",
+      "pdb_path": "{tmp}/model.pdb",
+      "pdb_path_chains": "A,B"
+    },
+    "refuses": "separated by spaces"
+  },
+  {
+    "finding": "N0806",
+    "node": "colabfold_batch",
+    "why": "ColabFold compares the file suffix exactly, so a .FASTA file passed the node and was then refused by the tool.",
+    "source": "https://github.com/sokrypton/ColabFold/blob/675f93a/colabfold/batch.py",
+    "make": {
+      "Query.FASTA": ">q\nMKV\n"
+    },
+    "inputs": {
+      "fasta": "{tmp}/Query.FASTA",
+      "msa_mode": "single_sequence"
+    },
+    "refuses": "ColabFold-supported .fa, .faa, or .fasta suffix"
+  }
+]
