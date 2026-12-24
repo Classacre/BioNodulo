@@ -228,7 +228,7 @@ def test_ucsc_netfilter_renders_synteny_filters_and_output(tmp_path: Path) -> No
         {
             "in_net": "target query.ucsc.net",
             "syn_filter": "filtersyn",
-            "syntype": "-chimpSyn",
+            "syntype": "-syn",
             "minSynScore": 200000,
             "minSynSize": 20000,
             "minSynAli": 10000,
@@ -236,7 +236,7 @@ def test_ucsc_netfilter_renders_synteny_filters_and_output(tmp_path: Path) -> No
             "output": "/work/ucsc_netfilter",
         }
     ) == (
-        "netFilter 'target query.ucsc.net' -chimpSyn -minSynScore=200000 -minSynSize=20000 "
+        "netFilter 'target query.ucsc.net' -syn -minSynScore=200000 -minSynSize=20000 "
         "-minSynAli=10000 -minGap=300 > /work/ucsc_netfilter/out.ucsc.net"
     )
     assert node_class.render_command(

@@ -473,7 +473,7 @@ def test_option_rich_chain_and_maf_filters_follow_source_argument_order() -> Non
         {
             "in_net": "input.net",
             "syn_filter": "filtersyn",
-            "syntype": "-chimpSyn",
+            "syntype": "-nonsyn",
             "minSynScore": 10,
             "minSynSize": 20,
             "minSynAli": 30,
@@ -482,7 +482,7 @@ def test_option_rich_chain_and_maf_filters_follow_source_argument_order() -> Non
         }
     )
     assert net_command == (
-        "netFilter input.net -chimpSyn -minSynScore=10 -minSynSize=20 "
+        "netFilter input.net -nonsyn -minSynScore=10 -minSynSize=20 "
         "-minSynAli=30 -minGap=40 > /work/netfilter/out.ucsc.net"
     )
 
