@@ -1,0 +1,645 @@
+[
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "gene"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'gene'"
+ },
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "rgene"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'rgene'"
+ },
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "noncoding"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'noncoding'"
+ },
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "start"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'start'"
+ },
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "stop"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'stop'"
+ },
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "start1"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'start1'"
+ },
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "stop1"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'stop1'"
+ },
+ {
+  "finding": "N0103",
+  "node": "fraggenescan",
+  "why": "A fixed number table of the program was offered as a model and would be read as the HMM.",
+  "source": "https://raw.githubusercontent.com/gaberoo/FragGeneScan/master/run_hmm.c",
+  "inputs": {
+   "genome": "{tmp}/genome.fa",
+   "train": "pwm"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "train 'pwm'"
+ },
+ {
+  "finding": "N0108",
+  "node": "gamma_s",
+  "why": "With -a and -p together GAMMA-S searches the protein sequences as DNA.",
+  "source": "https://raw.githubusercontent.com/rastanton/GAMMA/v2.2/GAMMA-S.py",
+  "inputs": {
+   "input_fasta": "{tmp}/proteins.faa",
+   "input_db": "{tmp}/db.faa",
+   "all": true,
+   "protein": true
+  },
+  "make": {
+   "proteins.faa": ">s\nACGT\n",
+   "db.faa": ">s\nACGT\n"
+  },
+  "refuses": "all cannot be used together with protein"
+ },
+ {
+  "finding": "N0110",
+  "node": "gffcompare",
+  "why": "Any -p switches off annotation mode, so the planned annotated GTF was never written.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffcompare/8f1bca369cdbf8d4a3beca8eea19ef55986f67de/gffcompare.cpp",
+  "inputs": {
+   "gffinputs": [
+    "{tmp}/q.gtf"
+   ],
+   "annotation_selector": "yes",
+   "reference_annotation": "{tmp}/ref.gtf"
+  },
+  "make": {
+   "q.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "ref.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n"
+  },
+  "has": [
+   "-r reference_annotation -d 100 q_gtf"
+  ],
+  "lacks": [
+   "-p TCONS"
+  ],
+  "files": [
+   "gffcmp.annotated.gtf",
+   "gffcmp.stats",
+   "gffcmp.loci",
+   "gffcmp.tracking",
+   "output.tmap",
+   "output.refmap"
+  ]
+ },
+ {
+  "finding": "N0110",
+  "node": "gffcompare",
+  "why": "With an own prefix gffcompare writes the combined GTF, not the annotated one.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffcompare/8f1bca369cdbf8d4a3beca8eea19ef55986f67de/gffcompare.cpp",
+  "inputs": {
+   "gffinputs": [
+    "{tmp}/q.gtf"
+   ],
+   "annotation_selector": "yes",
+   "reference_annotation": "{tmp}/ref.gtf",
+   "p": "CMP"
+  },
+  "make": {
+   "q.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "ref.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n"
+  },
+  "has": [
+   "-p CMP"
+  ],
+  "files": [
+   "gffcmp.combined.gtf",
+   "gffcmp.stats",
+   "gffcmp.loci",
+   "gffcmp.tracking",
+   "output.tmap",
+   "output.refmap"
+  ]
+ },
+ {
+  "finding": "N0111",
+  "node": "gffcompare",
+  "why": "Options that act without a reference were silently left out.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffcompare/8f1bca369cdbf8d4a3beca8eea19ef55986f67de/gffcompare.cpp",
+  "inputs": {
+   "gffinputs": [
+    "{tmp}/q.gtf"
+   ],
+   "duplication_selector": "-D",
+   "S": true,
+   "strict_match": true,
+   "no_merge": true,
+   "discard_single_exon": "-M"
+  },
+  "make": {
+   "q.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "ref.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n"
+  },
+  "has": [
+   "--strict-match -e 100 -M -D -S --no-merge"
+  ]
+ },
+ {
+  "finding": "N0111",
+  "node": "gffcompare",
+  "why": "With several query files -S acts without -D.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffcompare/8f1bca369cdbf8d4a3beca8eea19ef55986f67de/gffcompare.cpp",
+  "inputs": {
+   "gffinputs": [
+    "{tmp}/q.gtf",
+    "{tmp}/r.gtf"
+   ],
+   "S": true
+  },
+  "make": {
+   "q.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "r.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n"
+  },
+  "has": [
+   "-S"
+  ],
+  "lacks": [
+   "-D "
+  ]
+ },
+ {
+  "finding": "N0111",
+  "node": "gffcompare",
+  "why": "-N needs a reference and was silently left out without one.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffcompare/8f1bca369cdbf8d4a3beca8eea19ef55986f67de/gffcompare.cpp",
+  "inputs": {
+   "gffinputs": [
+    "{tmp}/q.gtf"
+   ],
+   "discard_single_exon": "-N"
+  },
+  "make": {
+   "q.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "ref.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n"
+  },
+  "refuses": "discard_single_exon -N"
+ },
+ {
+  "finding": "N0133",
+  "node": "gffcompare",
+  "why": "With more than six query files gffcompare writes no .tmap files.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffcompare/8f1bca369cdbf8d4a3beca8eea19ef55986f67de/gffcompare.cpp",
+  "inputs": {
+   "gffinputs": [
+    "{tmp}/s0.gtf",
+    "{tmp}/s1.gtf",
+    "{tmp}/s2.gtf",
+    "{tmp}/s3.gtf",
+    "{tmp}/s4.gtf",
+    "{tmp}/s5.gtf",
+    "{tmp}/s6.gtf"
+   ]
+  },
+  "make": {
+   "s0.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s1.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s2.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s3.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s4.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s5.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s6.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n"
+  },
+  "files": [
+   "gffcmp.combined.gtf",
+   "gffcmp.stats",
+   "gffcmp.loci",
+   "gffcmp.tracking"
+  ]
+ },
+ {
+  "finding": "N0133",
+  "node": "gffcompare",
+  "why": "With more than six query files gffcompare writes no .refmap files either.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffcompare/8f1bca369cdbf8d4a3beca8eea19ef55986f67de/gffcompare.cpp",
+  "inputs": {
+   "gffinputs": [
+    "{tmp}/s0.gtf",
+    "{tmp}/s1.gtf",
+    "{tmp}/s2.gtf",
+    "{tmp}/s3.gtf",
+    "{tmp}/s4.gtf",
+    "{tmp}/s5.gtf",
+    "{tmp}/s6.gtf"
+   ],
+   "annotation_selector": "yes",
+   "reference_annotation": "{tmp}/ref.gtf"
+  },
+  "make": {
+   "s0.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s1.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s2.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s3.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s4.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s5.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "s6.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n",
+   "ref.gtf": "chr1\tx\texon\t1\t100\t.\t+\t.\tgene_id \"g\"; transcript_id \"t\";\n"
+  },
+  "files": [
+   "gffcmp.combined.gtf",
+   "gffcmp.stats",
+   "gffcmp.loci",
+   "gffcmp.tracking"
+  ]
+ },
+ {
+  "finding": "N0112",
+  "node": "gffread",
+  "why": "-m=<file> makes gffread open a file whose name starts with '='.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffread/5647f076f616c583ea32fd19629d549d70fc43ea/gffread.cpp",
+  "inputs": {
+   "input": "{tmp}/a.gff",
+   "chr_replace": "{tmp}/map.tsv"
+  },
+  "make": {
+   "a.gff": "##gff-version 3\n",
+   "map.tsv": "1\tchr1\n"
+  },
+  "has": [
+   "-m {tmp}/map.tsv"
+  ],
+  "lacks": [
+   "-m="
+  ]
+ },
+ {
+  "finding": "N0113",
+  "node": "gffread",
+  "why": "A GFF3 file is written at format 'none' too, and the track name was left out.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffread/5647f076f616c583ea32fd19629d549d70fc43ea/gffread.cpp",
+  "inputs": {
+   "input": "{tmp}/a.gff",
+   "tname": "mytrack"
+  },
+  "make": {
+   "a.gff": "##gff-version 3\n"
+  },
+  "has": [
+   "-t mytrack -o"
+  ]
+ },
+ {
+  "finding": "N0114",
+  "node": "gffread",
+  "why": "gffread stops when -O meets GTF or BED output.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffread/5647f076f616c583ea32fd19629d549d70fc43ea/gffread.cpp",
+  "inputs": {
+   "input": "{tmp}/a.gff",
+   "filtering": [
+    "-O"
+   ],
+   "gff_fmt": "gtf"
+  },
+  "make": {
+   "a.gff": "##gff-version 3\n"
+  },
+  "refuses": "filtering -O cannot be used with gff_fmt gtf"
+ },
+ {
+  "finding": "N0114",
+  "node": "gffread",
+  "why": "gffread stops when -O meets GTF or BED output.",
+  "source": "https://raw.githubusercontent.com/gpertea/gffread/5647f076f616c583ea32fd19629d549d70fc43ea/gffread.cpp",
+  "inputs": {
+   "input": "{tmp}/a.gff",
+   "filtering": [
+    "-O"
+   ],
+   "gff_fmt": "bed"
+  },
+  "make": {
+   "a.gff": "##gff-version 3\n"
+  },
+  "refuses": "filtering -O cannot be used with gff_fmt bed"
+ },
+ {
+  "finding": "N0121",
+  "node": "prodigal",
+  "why": "Prodigal 2.6.3 has no sqn output.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/main.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "out_format": "sqn"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "out_format 'sqn'"
+ },
+ {
+  "finding": "N0122",
+  "node": "prodigal",
+  "why": "Prodigal refuses this translation table.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/main.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "trans_table": "7"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "trans_table 7"
+ },
+ {
+  "finding": "N0122",
+  "node": "prodigal",
+  "why": "Prodigal refuses this translation table.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/main.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "trans_table": "8"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "trans_table 8"
+ },
+ {
+  "finding": "N0122",
+  "node": "prodigal",
+  "why": "Prodigal refuses this translation table.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/main.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "trans_table": "17"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "trans_table 17"
+ },
+ {
+  "finding": "N0122",
+  "node": "prodigal",
+  "why": "Prodigal refuses this translation table.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/main.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "trans_table": "20"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n"
+  },
+  "refuses": "trans_table 20"
+ },
+ {
+  "finding": "N0123",
+  "node": "prodigal",
+  "why": "The -t file is a binary training file; a long FASTA file is read as one without an error.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/training.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "input_train": "{tmp}/related.fasta"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n",
+   "related.fasta": ">s\nACGT\n"
+  },
+  "refuses": "is a FASTA file"
+ },
+ {
+  "finding": "N0123",
+  "node": "prodigal",
+  "why": "The -t file is a binary training file; a long FASTA file is read as one without an error.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/training.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "input_train": "{tmp}/related.fna.gz"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n",
+   "related.fna.gz": ">s\nACGT\n"
+  },
+  "refuses": "is a FASTA file"
+ },
+ {
+  "finding": "N0123",
+  "node": "prodigal",
+  "why": "The -t file is a binary training file; a long FASTA file is read as one without an error.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/training.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "input_train": "{tmp}/related.fa"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n",
+   "related.fa": ">s\nACGT\n"
+  },
+  "refuses": "is a FASTA file"
+ },
+ {
+  "finding": "N0123",
+  "node": "prodigal",
+  "why": "A training file written by prodigal -t is passed with -t.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/training.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "input_train": "{tmp}/related.trn"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n",
+   "related.trn": "x"
+  },
+  "has": [
+   "-t\n{tmp}/related.trn"
+  ]
+ },
+ {
+  "finding": "N0124",
+  "node": "prodigal",
+  "why": "Prodigal stops when a training file meets meta mode.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/main.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "input_train": "{tmp}/related.trn",
+   "procedure": "meta"
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n",
+   "related.trn": "x"
+  },
+  "refuses": "procedure meta"
+ },
+ {
+  "finding": "N0124",
+  "node": "prodigal",
+  "why": "Prodigal stops when -n meets an existing training file.",
+  "source": "https://raw.githubusercontent.com/hyattpd/Prodigal/v2.6.3/main.c",
+  "inputs": {
+   "input_fa": "{tmp}/genome.fa",
+   "input_train": "{tmp}/related.trn",
+   "force_nonsd": true
+  },
+  "make": {
+   "genome.fa": ">s\nACGT\n",
+   "related.trn": "x"
+  },
+  "refuses": "force_nonsd"
+ },
+ {
+  "finding": "N0130",
+  "node": "staramr_search",
+  "why": "Two files of one name got one link name, and staramr stopped on it.",
+  "source": "https://raw.githubusercontent.com/phac-nml/staramr/0.12.3/staramr/subcommand/Search.py",
+  "inputs": {
+   "genomes": [
+    "{tmp}/s1/contigs.fasta",
+    "{tmp}/s2/contigs.fasta"
+   ],
+   "database": "{tmp}/db"
+  },
+  "make": {
+   "s1/contigs.fasta": ">s\nACGT\n",
+   "s2/contigs.fasta": ">s\nACGT\n"
+  },
+  "has": [
+   "{tmp}/s2/contigs.fasta contigs_1.fasta",
+   "contigs.fasta contigs_1.fasta"
+  ]
+ },
+ {
+  "finding": "N0130",
+  "node": "staramr_search",
+  "why": "A repeated label got one link name too.",
+  "source": "https://raw.githubusercontent.com/phac-nml/staramr/0.12.3/staramr/subcommand/Search.py",
+  "inputs": {
+   "genomes": [
+    "{tmp}/s1/contigs.fasta",
+    "{tmp}/s2/contigs.fasta"
+   ],
+   "database": "{tmp}/db",
+   "genome_labels": [
+    "x",
+    "x"
+   ]
+  },
+  "make": {
+   "s1/contigs.fasta": ">s\nACGT\n",
+   "s2/contigs.fasta": ">s\nACGT\n"
+  },
+  "has": [
+   "{tmp}/s2/contigs.fasta x_1.fasta",
+   "x.fasta x_1.fasta"
+  ]
+ },
+ {
+  "finding": "N0131",
+  "node": "staramr_search",
+  "why": "staramr 0.12.3 accepts enterobacteriales; the older name stops it.",
+  "source": "https://raw.githubusercontent.com/phac-nml/staramr/0.12.3/staramr/subcommand/Search.py",
+  "inputs": {
+   "genomes": [
+    "{tmp}/a.fasta"
+   ],
+   "database": "{tmp}/db",
+   "plasmidfinder_type": "enterobacteriales"
+  },
+  "make": {
+   "a.fasta": ">s\nACGT\n"
+  },
+  "has": [
+   "--plasmidfinder-database-type enterobacteriales"
+  ],
+  "lacks": [
+   "enterobacteriaceae"
+  ]
+ },
+ {
+  "finding": "N0131",
+  "node": "staramr_search",
+  "why": "staramr 0.12.3 accepts enterobacteriales; the older name stops it.",
+  "source": "https://raw.githubusercontent.com/phac-nml/staramr/0.12.3/staramr/subcommand/Search.py",
+  "inputs": {
+   "genomes": [
+    "{tmp}/a.fasta"
+   ],
+   "database": "{tmp}/db",
+   "plasmidfinder_type": "enterobacteriaceae"
+  },
+  "make": {
+   "a.fasta": ">s\nACGT\n"
+  },
+  "has": [
+   "--plasmidfinder-database-type enterobacteriales"
+  ],
+  "lacks": [
+   "enterobacteriaceae"
+  ]
+ }
+]
