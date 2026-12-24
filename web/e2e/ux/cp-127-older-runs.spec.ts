@@ -1,6 +1,6 @@
 import type { Page, Request } from '@playwright/test';
 import { catalog, expect, test, type EditorHost } from '../fixtures';
-import { expectInside, expectTextNotClipped, look, resizeTo, VIEWPORTS } from './look';
+import { expectContrast, expectInside, expectTextNotClipped, look, resizeTo, VIEWPORTS } from './look';
 
 const PKG = 'CP-127';
 const STORED = 230;
@@ -62,6 +62,22 @@ async function openRuns(editorHost: EditorHost, page: Page, language: 'en' | 'es
   await expect(panel.locator('.run-row')).toHaveCount(IN_MEMORY);
   return panel;
 }
+
+test('the end of the list and an old run read well in the dark palette', async ({ editorHost, page, context }) => {
+  await context.addInitScript(() => localStorage.setItem('bionodulo.palette', 'dark'));
+  const panel = await openRuns(editorHost, page, 'en');
+  const more = panel.getByRole('button', { name: words.en.show });
+  await more.click();
+  await expect(panel.locator('.run-row')).toHaveCount(IN_MEMORY + 100);
+  await panel.getByRole('searchbox').fill('Align the reads');
+  await panel.locator('.run-row-toggle').click();
+  await expect(panel.locator('.run-detail-node')).toHaveCount(3);
+  await page.mouse.move(400, 60);
+  await expectContrast(more, 4.5);
+  await expectContrast(panel.getByText(words.en.note), 4.5);
+  await expectContrast(panel.locator('.runs-older [role="status"]'), 4.5);
+  await look(page, PKG, '5-dark');
+});
 
 for (const language of ['en', 'es'] as const) {
   test(`the Runs panel reaches every stored run, opens an old one and shows its log (${language})`, async ({ editorHost, page }) => {
