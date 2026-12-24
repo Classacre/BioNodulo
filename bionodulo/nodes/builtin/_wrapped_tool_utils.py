@@ -257,9 +257,7 @@ BAX2BAM_CITATION_URL = "https://github.com/pacificbiosciences/bax2bam/"
 
 BAX2BAM_CITATION_TEXT = "bax2bam converts the legacy PacBio basecall format (bax.h5) into BAM."
 
-BAM_TO_SCIDX_CITATION_URL = (
-    "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-)
+BAM_TO_SCIDX_CITATION_URL = "https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"
 
 BAM_TO_SCIDX_CITATION_TEXT = (
     "Convert BAM data to ScIdx, the Strand-specific coordinate count format used by ChIP-exo tools."

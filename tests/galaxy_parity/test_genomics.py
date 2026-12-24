@@ -20,13 +20,9 @@ def test_bam_to_scidx_exposes_galaxy_metadata_inputs_outputs_and_citation() -> N
     assert node_info["output_name"] == ["output"]
     assert node_info["required_executables"] == ["java"]
     assert node_info["required_conda_packages"] == ["openjdk"]
-    assert node_info["documentation_url"] == (
-        "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-    )
+    assert node_info["documentation_url"] == "https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"
     assert node_info["citation_dois"] == []
-    assert node_info["citation_urls"] == [
-        "http://www.huck.psu.edu/content/research/independent-centers-excellence/center-for-eukaryotic-gene-regulation"
-    ]
+    assert node_info["citation_urls"] == ["https://github.com/galaxyproject/tools-iuc/tree/main/tools/bam_to_scidx"]
     assert "Strand-specific coordinate count" in node_info["citation_text"]
     assert "BioNodulo builtin" in node_info["search_aliases"]
     assert "ScIdx" in node_info["search_aliases"]
@@ -818,11 +814,9 @@ def test_bigwig_outlier_bed_renders_conditional_bed_and_table_outputs(tmp_path: 
         str(helper),
         "--bigwig",
         "coverage A.bw",
-        "--bigwig",
         "coverage B.bw",
         "--bigwiglabels",
         "sample A",
-        "--bigwiglabels",
         "sample B",
         "--outbeds",
         "outlohi",
