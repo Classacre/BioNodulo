@@ -95,9 +95,10 @@ async def _request(endpoint: str, params: dict[str, Any], *, retries: int, timeo
 
 def _rate_limit_wait(response: httpx.Response, attempt: int) -> float:
     try:
-        return max(0.0, float(response.headers.get("Retry-After", "")))
+        wait = max(0.0, float(response.headers.get("Retry-After", "")))
     except ValueError:
-        return float(attempt + 1)
+        wait = float(attempt + 1)
+    return min(wait, NCBI_REQUEST_TIMEOUT_S)
 
 
 class AILiteratureSearchNode(LiteLLMNode):

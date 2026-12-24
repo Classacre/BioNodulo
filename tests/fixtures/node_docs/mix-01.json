@@ -171,7 +171,7 @@
   {
     "finding": "N0806",
     "node": "colabfold_batch",
-    "why": "ColabFold compares the file suffix exactly, so a .FASTA file passed the node and was then refused by the tool.",
+    "why": "ColabFold compares the file suffix exactly, so a .FASTA file passed the node and was then refused by the tool; the refusal has to name the suffix and the rule.",
     "source": "https://github.com/sokrypton/ColabFold/blob/675f93a/colabfold/batch.py",
     "make": {
       "Query.FASTA": ">q\nMKV\n"
@@ -180,6 +180,19 @@
       "fasta": "{tmp}/Query.FASTA",
       "msa_mode": "single_sequence"
     },
-    "refuses": "ColabFold-supported .fa, .faa, or .fasta suffix"
+    "refuses": "has the suffix '.FASTA'; ColabFold reads only lowercase .fa, .faa or .fasta"
+  },
+  {
+    "finding": "N0806",
+    "node": "colabfold_batch",
+    "why": "ColabFold compares the MSA suffix exactly, so a .A3M file passed the node and was then refused by the tool; the refusal has to name the suffix and the rule.",
+    "source": "https://github.com/sokrypton/ColabFold/blob/675f93a/colabfold/batch.py",
+    "make": {
+      "Query.A3M": ">q\nMKV\n"
+    },
+    "inputs": {
+      "precomputed_msa": "{tmp}/Query.A3M"
+    },
+    "refuses": "has the suffix '.A3M'; ColabFold reads only lowercase .a3m"
   }
 ]

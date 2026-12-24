@@ -448,6 +448,18 @@ async def test_literature_search_retries_an_ncbi_rate_limit_answer(monkeypatch: 
     assert len(urls) == 2
 
 
+def test_literature_search_caps_the_wait_an_ncbi_rate_limit_answer_asks_for() -> None:
+    import httpx
+
+    request = httpx.Request("GET", "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi")
+    long_wait = httpx.Response(429, headers={"Retry-After": "3600"}, request=request)
+    assert ai_literature_search._rate_limit_wait(long_wait, 0) == ai_literature_search.NCBI_REQUEST_TIMEOUT_S
+    short_wait = httpx.Response(429, headers={"Retry-After": "2"}, request=request)
+    assert ai_literature_search._rate_limit_wait(short_wait, 0) == 2.0
+    no_header = httpx.Response(429, request=request)
+    assert ai_literature_search._rate_limit_wait(no_header, 1) == 2.0
+
+
 @pytest.mark.asyncio
 async def test_variant_interpretations_follow_their_variant_id_not_their_place(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
