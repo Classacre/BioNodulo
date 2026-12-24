@@ -60,9 +60,8 @@ class SeqfuShredNode(SeqfuBase):
         refusal = input_refusal(cls, inputs)
         if refusal is not None:
             return refusal
-        length, fragment = inputs.get("length"), inputs.get("frag_len")
-        length = 100 if length in (None, "") else length
-        fragment = 500 if fragment in (None, "") else fragment
+        length = 100 if inputs.get("length") in (None, "") else inputs["length"]
+        fragment = 500 if inputs.get("frag_len") in (None, "") else inputs["frag_len"]
         if fragment <= length:
             return f"Input 'frag_len' is {fragment}; use more than the read length, {length}"
         return True

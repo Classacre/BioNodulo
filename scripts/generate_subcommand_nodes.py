@@ -500,10 +500,11 @@ def default_lines(name: str, flag: dict, shown: str, default: str) -> str:
         return f'        inputs[{name!r}] = str(inputs.get({name!r}) or "").replace("\\\\t", "\\t")\n'
     if flag["type"] in LIST_TYPES:
         return (
+            # Not ``value``: the loop over the options below binds that name too.
             "        # The page prints a list in brackets, which are not part of the value.\n"
-            f'        value = str(inputs.get({name!r}) or "")\n'
-            '        if value.startswith("[") and value.endswith("]"):\n'
-            f"            inputs[{name!r}] = value[1:-1]\n"
+            f'        listed = str(inputs.get({name!r}) or "")\n'
+            '        if listed.startswith("[") and listed.endswith("]"):\n'
+            f"            inputs[{name!r}] = listed[1:-1]\n"
         )
     return (
         f"        # {shown!r} is how the page spells the default.\n"

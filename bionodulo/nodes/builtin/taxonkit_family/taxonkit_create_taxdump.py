@@ -80,9 +80,9 @@ class TaxonkitCreateTaxdumpNode(TaxonkitBase):
         if inputs.get('gtdb_re_subs') == '^\\\\w\\\\w_GC[AF]_(.+)\\\\.\\\\d+$':
             inputs['gtdb_re_subs'] = ""
         # The page prints a list in brackets, which are not part of the value.
-        value = str(inputs.get('null') or "")
-        if value.startswith("[") and value.endswith("]"):
-            inputs['null'] = value[1:-1]
+        listed = str(inputs.get('null') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['null'] = listed[1:-1]
         command = ['taxonkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

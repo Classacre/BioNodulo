@@ -56,9 +56,9 @@ class TaxonkitReformat2Node(TaxonkitBase):
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         inputs = dict(inputs)
         # The page prints a list in brackets, which are not part of the value.
-        value = str(inputs.get('no_ranks') or "")
-        if value.startswith("[") and value.endswith("]"):
-            inputs['no_ranks'] = value[1:-1]
+        listed = str(inputs.get('no_ranks') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['no_ranks'] = listed[1:-1]
         command = ['taxonkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

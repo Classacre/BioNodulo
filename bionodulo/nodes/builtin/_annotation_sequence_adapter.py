@@ -2942,7 +2942,7 @@ class _SeqKitFx2tabContract(ToolsIUCCommandContract):
         if validation is not True:
             return validation
         base = inputs.get("qual_ascii_base")
-        if base not in (None, "") and int(base) < 1:
+        if base is not None and base != "" and int(base) < 1:
             return f"Input 'qual_ascii_base' is {base}; use 1 or more, 33 for Phred+33"
         return _one_file_refusal(inputs.get("input")) or True
 

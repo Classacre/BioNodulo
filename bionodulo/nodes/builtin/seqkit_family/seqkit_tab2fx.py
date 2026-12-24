@@ -50,9 +50,9 @@ class SeqkitTab2fxNode(SeqkitBase):
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         inputs = dict(inputs)
         # The page prints a list in brackets, which are not part of the value.
-        value = str(inputs.get('comment_line_prefix') or "")
-        if value.startswith("[") and value.endswith("]"):
-            inputs['comment_line_prefix'] = value[1:-1]
+        listed = str(inputs.get('comment_line_prefix') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['comment_line_prefix'] = listed[1:-1]
         command = ['seqkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

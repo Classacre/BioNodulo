@@ -59,9 +59,9 @@ class CsvtkSortNode(CsvtkBase):
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         inputs = dict(inputs)
         # The page prints a list in brackets, which are not part of the value.
-        value = str(inputs.get('keys') or "")
-        if value.startswith("[") and value.endswith("]"):
-            inputs['keys'] = value[1:-1]
+        listed = str(inputs.get('keys') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['keys'] = listed[1:-1]
         command = ['csvtk', cls.SUBCOMMAND]
         mode = str(inputs.get("delimiter", "tab") or "tab")
         if mode == "tab":

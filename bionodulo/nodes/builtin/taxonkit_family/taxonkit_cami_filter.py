@@ -59,13 +59,13 @@ class TaxonkitCamiFilterNode(TaxonkitBase):
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         inputs = dict(inputs)
         # The page prints a list in brackets, which are not part of the value.
-        value = str(inputs.get('leaf_ranks') or "")
-        if value.startswith("[") and value.endswith("]"):
-            inputs['leaf_ranks'] = value[1:-1]
+        listed = str(inputs.get('leaf_ranks') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['leaf_ranks'] = listed[1:-1]
         # The page prints a list in brackets, which are not part of the value.
-        value = str(inputs.get('show_rank') or "")
-        if value.startswith("[") and value.endswith("]"):
-            inputs['show_rank'] = value[1:-1]
+        listed = str(inputs.get('show_rank') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['show_rank'] = listed[1:-1]
         command = ['taxonkit', cls.SUBCOMMAND]
         # Required flags must be rendered too. Iterating only "optional" silently
         # dropped every empirically-required flag (csvtk mutate --name and friends).

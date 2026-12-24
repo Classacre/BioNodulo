@@ -108,8 +108,9 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
                 from ._round_cells import refuse_zeroed_cells
 
                 result = await super().run(**kwargs)
-                # Both tables are read whole: off the event loop, which serves the app meanwhile.
-                await asyncio.to_thread(refuse_zeroed_cells, kwargs, Path(result[0]))
+                if isinstance(result, tuple) and result:
+                    # Both tables are read whole: off the event loop, which serves the app meanwhile.
+                    await asyncio.to_thread(refuse_zeroed_cells, kwargs, Path(result[0]))
                 return result
         """,
     },

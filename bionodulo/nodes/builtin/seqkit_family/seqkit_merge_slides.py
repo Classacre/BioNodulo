@@ -53,9 +53,9 @@ class SeqkitMergeSlidesNode(SeqkitBase):
         output_dir = Path(str(inputs.get("output", inputs.get("output_dir", "."))))
         inputs = dict(inputs)
         # The page prints a list in brackets, which are not part of the value.
-        value = str(inputs.get('comment_line_prefix') or "")
-        if value.startswith("[") and value.endswith("]"):
-            inputs['comment_line_prefix'] = value[1:-1]
+        listed = str(inputs.get('comment_line_prefix') or "")
+        if listed.startswith("[") and listed.endswith("]"):
+            inputs['comment_line_prefix'] = listed[1:-1]
         # '^(.+)_sliding:(\\\\d+)\\\\-(\\\\d+)' is how the page spells the default.
         if inputs.get('regexp') == '^(.+)_sliding:(\\\\d+)\\\\-(\\\\d+)':
             inputs['regexp'] = ""
