@@ -390,6 +390,7 @@ class _BctoolsRemoveTailContract(_BctoolsBaseContract):
     RETURN_TYPES = ("FASTQ",)
     RETURN_NAMES = ("default",)
     REQUIRED_EXECUTABLES = ["remove_tail.py"]
+    CACHE_VERSION = "0.2.2-length"
 
     @classmethod
     def _output_path(cls, inputs: dict[str, Any]) -> str:

@@ -19,6 +19,7 @@ class SeqTKSubseqNode(SeqtkStdoutNode):
     RETURN_NAMES = ("selected_records",)
     REQUIRED_PATH_INPUTS = ("in_file", "regions")
     UPSTREAM_FUNCTION = "stk_subseq"
+    CACHE_VERSION = "1.4-strand"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:

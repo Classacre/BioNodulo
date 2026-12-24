@@ -1379,6 +1379,7 @@ class _ExtractGenomicDnaContract(ToolsIUCCommandContract):
     CITATION_URLS = [EXTRACT_GENOMIC_DNA_CITATION_URL]
     CITATION_TEXT = EXTRACT_GENOMIC_DNA_CITATION_TEXT
     VERSION = "3.0.3+galaxy3"
+    CACHE_VERSION = "3.0.3-skipped"
     SHELL = True
 
     INPUT_FORMATS = ["interval", "gff"]
