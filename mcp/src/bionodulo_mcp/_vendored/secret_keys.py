@@ -84,12 +84,16 @@ Three more rules read values, not names alone:
    counts with any scheme or none, the values of cookies count, a password
    flag counts for the program that takes it (``mysql -px``, ``docker login
    -p x``), a value may stand in escaped quotes (a request body inside a
-   quoted command), and the user info of a URL may hold an ``@``. In these
-   forms a variable in the credential's place stays (``-p"$DB_PASS"``). JSON
-   texts inside each other are read 100 brackets deep in all; a deeper one
-   inside another is masked as a whole. Only the copy that is
-   read is masked, and a masked text written back unchanged keeps the stored
-   value.
+   quoted command), and the user info of a URL may hold an ``@``. A YAML
+   block and a value on the line below its name count, and ``pass`` and
+   ``pwd`` count beside a user name, as a quoted member (``{'pass': 'x'}``) or
+   in a form body (``user=a&pass=x``). In these forms a variable in the
+   credential's place stays (``-p"$DB_PASS"``). A JSON text that names a member
+   twice is masked as a whole when it holds a credential, since a parser keeps
+   only the last of the two. JSON texts inside each other are read 100 brackets
+   deep in all; a deeper one inside another is masked as a whole. Only the copy
+   that is read is masked, and a masked text written back unchanged keeps the
+   stored value.
 
 A true or false under a secret name is shown by both sides: it says whether
 there is a secret (``inherit_secrets``, a tool's ``pass`` switch) and is none
@@ -661,6 +665,29 @@ INLINE_SECRET_EXAMPLES: tuple[dict[str, object], ...] = (
         "kept": ("see https://h.org/path@v1 and write to ada@example.org",),
     },
     {"text": "gene\ttoken\tcount\nTP53\tATG\t12", "hidden": (), "kept": ("gene\ttoken\tcount\nTP53\tATG\t12",)},
+    {"text": '{"password": "aaaa1111", "password": ""}', "hidden": ("aaaa1111",), "kept": ()},
+    {"text": '{"filter": "a", "filter": "b"}', "hidden": (), "kept": ('{"filter": "a", "filter": "b"}',)},
+    {
+        "text": "password: |\n  aaaa1111\n  bbbb2222\nuser: ada",
+        "hidden": ("aaaa1111", "bbbb2222"),
+        "kept": ("password: |", "user: ada"),
+    },
+    {"text": "api_key:\n  aaaa1111\nuser: ada", "hidden": ("aaaa1111",), "kept": ("api_key:", "user: ada")},
+    {"text": "secret:\n  secretName: team", "hidden": (), "kept": ("secret:\n  secretName: team",)},
+    {"text": "Unexpected token:\n    process x {", "hidden": (), "kept": ("Unexpected token:\n    process x {",)},
+    {"text": "db:\n  user: ada\n  pass: aaaa1111", "hidden": ("aaaa1111",), "kept": ("user: ada", "pass:")},
+    {"text": "{'user': 'ada', 'pass': 'aaaa1111'}", "hidden": ("aaaa1111",), "kept": ("'user': 'ada'",)},
+    {"text": "reads: 1200\npass: 1188\nfail: 12", "hidden": (), "kept": ("reads: 1200\npass: 1188\nfail: 12",)},
+    {"text": "{'pass': 1200, 'fail': 3}", "hidden": (), "kept": ("{'pass': 1200, 'fail': 3}",)},
+    {"text": "ada@host:~$ mysql -paaaa1111 reads", "hidden": ("aaaa1111",), "kept": ("ada@host:~$ mysql -p", "reads")},
+    {"text": "INFO unzip -p a.zip x", "hidden": (), "kept": ("INFO unzip -p a.zip x",)},
+    {
+        "text": "C:\\mysql\\bin\\mysql.exe -paaaa1111 reads",
+        "hidden": ("aaaa1111",),
+        "kept": ("C:\\mysql\\bin\\mysql.exe -p", "reads"),
+    },
+    {"text": 'Authorization: Token "aaaa1111"', "hidden": ("aaaa1111",), "kept": ("Authorization: Token",)},
+    {"text": "Cookie: flag; sid=aaaa1111", "hidden": ("aaaa1111",), "kept": ("Cookie: flag; sid=",)},
 )
 """Texts with what every copy of the text rule must hide in them and what it must keep readable. A plain query string
 is in no ``kept`` list: the editor's MCP context removes every query. The secrets repeat a few characters, so that no
