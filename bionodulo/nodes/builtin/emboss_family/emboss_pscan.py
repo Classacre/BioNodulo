@@ -9,6 +9,8 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -30,7 +32,9 @@ class EmbossPscanNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/pscan.html"
     PATH_INPUTS = ('sequence',)
-    REQUIRED_PATH_INPUTS = ('sequence',)
+    REQUIRED_PATH_INPUTS = ('sequence', 'prints')
+    DATA_FILES = {'prints': 'PRINTS/prints.mat'}
+    RUN_IN_NODE_OUTPUT_DIR = True
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/pscan',
@@ -44,6 +48,7 @@ class EmbossPscanNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'prints': ('FILE', {"description": 'Fingerprint file prints.mat, made by EMBOSS printsextract'}),
             },
             "optional": {
                 "emin": ('INT', {'min': 1, 'max': 20, 'default': 2, 'description': 'Minimum number of elements per fingerprint'}),
@@ -51,6 +56,22 @@ class EmbossPscanNode(EmbossBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name, place in cls.DATA_FILES.items():
+            given = inputs.get(name)
+            if given in (None, ""):
+                continue
+            source = Path(str(given))
+            target = folder / place
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target, dirs_exist_ok=True)
+            else:
+                shutil.copy2(source, target)
 
     @classmethod
     def render_command(cls, inputs: dict[str, Any]) -> list[str]:
@@ -82,6 +103,8 @@ class EmbossPscanNode(EmbossBase):
         for category in ("required", "optional"):
             for name, spec in declared_types.get(category, {}).items():
                 if name in cls.PATH_INPUTS:
+                    continue
+                if name in ('prints',):
                     continue
                 value = inputs.get(name)
                 if value in (None, ""):

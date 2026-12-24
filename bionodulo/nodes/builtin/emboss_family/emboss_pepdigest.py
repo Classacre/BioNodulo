@@ -46,7 +46,7 @@ class EmbossPepdigestNode(EmbossBase):
                 'seqall': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
             },
             "optional": {
-                "menu": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'default': '1', 'description': 'Select number. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr'}),
+                "menu": ('STRING', {'options': ['1', '2', '3', '4', '5', '6', '7', '8'], 'default': '1', 'description': 'Protease or reagent to cut with. Values: 1 = Trypsin, 2 = Lys-C, 3 = Arg-C, 4 = Asp-N, 5 = V8-bicarb, 6 = V8-phosph, 7 = Chymotrypsin, 8 = CNBr'}),
                 "mono": ('BOOLEAN', {'default': False, 'description': 'Use monoisotopic weights'}),
                 "unfavoured": ('BOOLEAN', {'description': 'Allow unfavoured cuts'}),
                 "ragging": ('BOOLEAN', {'description': 'Allow ragging'}),

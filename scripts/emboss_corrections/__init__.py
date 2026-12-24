@@ -34,13 +34,26 @@ Entries of a node:
                   ``options`` the values the tool takes;
                   ``min`` / ``max`` limits of a number;
                   ``default`` the value a new node starts with;
-                  ``required`` whether a run without it is refused.
+                  ``required`` whether a run without it is refused;
+                  ``type`` ``"FILE"`` or ``"DIRECTORY"``, for an input the ACD
+                  does not declare at all: the program reads a prepared file
+                  from its data folder, which the package does not bring. The
+                  port comes after the program's own inputs and is never passed
+                  to the tool;
+                  ``data_file`` where that file or folder belongs beside the
+                  run, for example ``"REBASE/embossre.enz"``. The value is put
+                  there before the command, and the command runs in the step's
+                  own folder, where EMBOSS looks first. Without it, ``members``
+                  say what the port does.
 ``outputs``       name of a declared output to ``{"file": ...}`` (its file name)
-                  or ``{"required": False}`` (returned when it exists).
+                  or ``{"required": False}`` (returned when it exists). A plot's
+                  file name ends in ``.1.png``; the part before it is where
+                  EMBOSS writes every page, so ``"pages/graph.1.png"`` puts the
+                  whole plot in one folder.
 ``more_outputs``  further outputs, each ``{"name", "file"}`` and optionally
-                  ``"required": False`` and ``"type": "DIRECTORY"`` for a
-                  folder. They come after the ones the ACD gives, so a link in a
-                  saved workflow keeps its port.
+                  ``"required": False`` or ``"type": "DIRECTORY"`` for a folder.
+                  They come after the ones the ACD gives, so a link in a saved
+                  workflow keeps its port.
 ``check``         lines of Python at the start of ``VALIDATE_INPUTS``; return a
                   sentence to refuse, naming the value and what to use instead.
                   The inputs arrive with the declared defaults already filled, as
@@ -51,9 +64,6 @@ Entries of a node:
                   words, before ``render_command`` returns it.
 ``members``       lines of Python added to the class body, for what no entry
                   above can say (``PREPARE_EXECUTION``, ``PLAN_OUTPUTS``).
-``new_inputs``    name of an optional input the ACD does not have to
-                  ``{"type", "description"}``. It is not passed to the tool;
-                  ``members`` say what it does.
 
 The sentences are for the people using the app: short, plain, no finding numbers.
 """
@@ -63,11 +73,12 @@ from __future__ import annotations
 from . import emboss_1, emboss_2, emboss_3, emboss_4
 
 ENTRY_KEYS = {"description", "program", "cache", "inputs", "outputs", "more_outputs",
-              "check", "command", "members", "new_inputs"}
-INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default", "required"}
+              "check", "command", "members"}
+INPUT_KEYS = {"description", "note", "no_effect", "options", "min", "max", "default",
+              "required", "type", "data_file"}
 OUTPUT_KEYS = {"file", "required"}
 MORE_OUTPUT_KEYS = {"name", "file", "required", "type"}
-NEW_INPUT_KEYS = {"type", "description"}
+PORT_TYPES = {"FILE", "DIRECTORY"}
 
 PORTIONS = {
     "emboss-1": emboss_1.CORRECTIONS,
@@ -89,19 +100,20 @@ def _check_entry(node_id: str, entry: dict) -> None:
         unknown = set(correction) - INPUT_KEYS
         if unknown:
             _fault(f"{node_id}.{name}", f"unknown entries {sorted(unknown)}; known are {sorted(INPUT_KEYS)}")
+        if "type" in correction and correction["type"] not in PORT_TYPES:
+            _fault(f"{node_id}.{name}", f"type must be one of {sorted(PORT_TYPES)}")
     for name, correction in (entry.get("outputs") or {}).items():
         unknown = set(correction) - OUTPUT_KEYS
         if unknown:
             _fault(f"{node_id}.{name}", f"unknown entries {sorted(unknown)}; known are {sorted(OUTPUT_KEYS)}")
-    for name, added in (entry.get("new_inputs") or {}).items():
-        if set(added) != NEW_INPUT_KEYS:
-            _fault(f"{node_id}.{name}", f"a new input has {sorted(NEW_INPUT_KEYS)}")
     for correction in entry.get("more_outputs") or ():
         unknown = set(correction) - MORE_OUTPUT_KEYS
         if unknown:
             _fault(node_id, f"unknown entries {sorted(unknown)} in more_outputs")
         if not correction.get("name") or not correction.get("file"):
             _fault(node_id, "an output of more_outputs needs a name and a file")
+        if "type" in correction and correction["type"] not in PORT_TYPES:
+            _fault(node_id, f"type must be one of {sorted(PORT_TYPES)} in more_outputs")
 
 
 def _merged() -> dict[str, dict]:

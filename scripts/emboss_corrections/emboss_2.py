@@ -105,7 +105,7 @@ CORRECTIONS: dict[str, dict] = {
     "emboss_jaspscan": {
         # The EMBOSS package brings no JASPAR matrices. jaspscan reads them from
         # the EMBOSS data folder only, so a folder of them has to be named as that.
-        "new_inputs": {
+        "inputs": {
             "jaspar_data": {
                 "type": "DIRECTORY",
                 "description": (
@@ -114,8 +114,6 @@ CORRECTIONS: dict[str, dict] = {
                     "the installation"
                 ),
             },
-        },
-        "inputs": {
             # The ACD also lists the three PBM sets, which jaspscan.c rejects.
             "menu": {
                 "options": ["C", "F", "P", "N", "O", "S"],

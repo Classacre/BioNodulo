@@ -30,7 +30,7 @@ class EmbossRestrictNode(EmbossBase):
     VERSION = EMBOSS_VERSION
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/restrict.html"
     PATH_INPUTS = ('sequence', 'datafile', 'mfile')
-    REQUIRED_PATH_INPUTS = ('sequence',)
+    REQUIRED_PATH_INPUTS = ('sequence', 'datafile')
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/restrict',
@@ -44,6 +44,7 @@ class EmbossRestrictNode(EmbossBase):
         return {
             "required": {
                 'sequence': ((("FASTA", "FILE")), {"description": 'Primary input file'}),
+                'datafile': ("FILE", {"description": 'Restriction enzyme file embossre.enz, made by EMBOSS rebaseextract'}),
             },
             "optional": {
                 "sitelen": ('INT', {'min': 2, 'max': 20, 'default': 4, 'description': 'Minimum recognition site length'}),
@@ -61,7 +62,6 @@ class EmbossRestrictNode(EmbossBase):
                 "limit": ('BOOLEAN', {'default': True, 'description': 'Limits reports to one isoschizomer'}),
                 "alphabetic": ('BOOLEAN', {'default': False, 'description': 'Sort output alphabetically'}),
                 "fragments": ('BOOLEAN', {'default': False, 'description': 'Show fragment lengths'}),
-                'datafile': ("FILE", {"description": 'Restriction enzyme data file (optional)'}),
                 'mfile': ("FILE", {"description": 'Restriction enzyme methylation data file'}),
             },
             "hidden": {"output": ("STRING", {})},

@@ -33,6 +33,7 @@ class EmbossAbiviewNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/abiview.html"
     PATH_INPUTS = ('infile',)
     REQUIRED_PATH_INPUTS = ('infile',)
+    OUTPUT_FOLDERS = ('graph_pages',)
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/abiview',
@@ -63,6 +64,13 @@ class EmbossAbiviewNode(EmbossBase):
     def REQUIRED_OUTPUT_PATHS(cls, inputs: dict[str, Any], outputs: list[Path]) -> list[Path]:
         """The files that must be there. One the settings may leave out, such as a plot, is not."""
         return [path for path in outputs if path.name not in ('graph.1.png', 'graph_pages')]
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name in cls.OUTPUT_FOLDERS:
+            (folder / name).mkdir(parents=True, exist_ok=True)
 
     @classmethod
     def VERIFY_OUTPUTS(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:

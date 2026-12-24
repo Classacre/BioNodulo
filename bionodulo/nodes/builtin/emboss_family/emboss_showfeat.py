@@ -50,7 +50,7 @@ class EmbossShowfeatNode(EmbossBase):
                 "typematch": ('STRING', {'default': '*', 'description': 'Type of feature to display'}),
                 "tagmatch": ('STRING', {'default': '*', 'description': 'Tag of feature to display'}),
                 "valuematch": ('STRING', {'default': '*', 'description': 'Value of feature tags to display'}),
-                "sort": ('STRING', {'options': ['source', 'start', 'type', 'nosort'], 'default': 'start', 'description': "Sort features by Type, Start or Source, Nosort (don't sort - use input order) or join coding regions together and leave other features in the input or. Values: source = Sort by Source, start = Sort by Start position, type = Sort by Type, nosort = No sorting done"}),
+                "sort": ('STRING', {'options': ['source', 'start', 'type', 'nosort'], 'default': 'start', 'description': 'Order of the features; joinfeatures joins coding regions. Values: source, start = start position, type, nosort = input order'}),
                 "joinfeatures": ('BOOLEAN', {'default': False, 'description': 'Join coding regions together'}),
                 "annotation": ('STRING', {'description': 'Regions to mark (eg: 4-57 promoter region 78-94 first exon)'}),
                 "html": ('BOOLEAN', {'default': False, 'description': 'Use HTML formatting'}),

@@ -9,6 +9,7 @@ run or independent oracle, so it is a contract, not a verified operation.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .adapter import EMBOSS_VERSION, EmbossBase
@@ -33,6 +34,7 @@ class EmbossAaindexextractNode(EmbossBase):
     DOCUMENTATION_URL = "https://emboss.sourceforge.net/apps/release/6.6/emboss/apps/aaindexextract.html"
     PATH_INPUTS = ('infile',)
     REQUIRED_PATH_INPUTS = ('infile',)
+    OUTPUT_FOLDERS = ('AAINDEX',)
     KNOWLEDGE = {
         **EmbossBase.KNOWLEDGE,
         "tool_id": 'https://bio.tools/aaindexextract',
@@ -52,6 +54,13 @@ class EmbossAaindexextractNode(EmbossBase):
             },
             "hidden": {"output": ("STRING", {})},
         }
+
+    @classmethod
+    def PREPARE_EXECUTION(cls, inputs: dict[str, Any], outputs: list[Path]) -> None:
+        """Put a prepared data file where the program looks, and make the folder it writes into."""
+        folder = cls.output_dir(inputs)
+        for name in cls.OUTPUT_FOLDERS:
+            (folder / name).mkdir(parents=True, exist_ok=True)
 
     # The conda package starts this program through a script that sets EMBOSS_DATA to its
     # own folder, so the program behind the script (_name) is started when it is there.

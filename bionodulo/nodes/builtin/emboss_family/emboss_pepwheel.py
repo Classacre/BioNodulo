@@ -49,7 +49,7 @@ class EmbossPepwheelNode(EmbossBase):
                 "wheel": ('BOOLEAN', {'default': True, 'description': 'Plot the wheel'}),
                 "steps": ('INT', {'min': 2, 'max': 100, 'default': 18, 'description': 'Number of steps'}),
                 "turns": ('INT', {'min': 1, 'max': 100, 'default': 5, 'description': 'Number of turns'}),
-                "amphipathic": ('STRING', {'options': ['Y', 'N'], 'description': 'Prompt for amphipathic residue marking'}),
+                "amphipathic": ('STRING', {'options': ['Y', 'N'], 'description': 'Mark the amphipathic residues. Y replaces the squares, diamonds and octagons below by the amphipathic set'}),
                 "squares": ('STRING', {'default': 'ILVM', 'description': 'Mark as squares'}),
                 "diamonds": ('STRING', {'default': 'DENQST', 'description': 'Mark as diamonds'}),
                 "octags": ('STRING', {'default': 'HKR', 'description': 'Mark as octagons'}),

@@ -141,7 +141,7 @@
   {
     "finding": "N0325",
     "node": "emboss_remap",
-    "inputs": {"sequence": "{tmp}/dna.fa", "frame": "F"},
+    "inputs": {"sequence": "{tmp}/dna.fa", "datafile": "{tmp}/embossre.enz", "frame": "F"},
     "has": ["-frame\nF"],
     "why": "The frame offered only the first forward one while defaulting to all six, so every run with the default settings was refused.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/remap.acd"
@@ -352,7 +352,7 @@
     "finding": "N0335",
     "node": "emboss_pepinfo",
     "inputs": {"sequence": "{tmp}/protein.fa"},
-    "files": ["outfile.out", "graph.1.png"],
+    "files": ["outfile.out", "graph.1.png", "pages"],
     "why": "The property and hydropathy plots were drawn and then dropped.",
     "source": "https://raw.githubusercontent.com/kimrutherford/EMBOSS/668f03754f946854ca1353ed857fcf566521e315/emboss/acd/pepinfo.acd"
   },

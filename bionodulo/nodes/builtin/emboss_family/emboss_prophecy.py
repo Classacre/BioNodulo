@@ -49,9 +49,9 @@ class EmbossProphecyNode(EmbossBase):
                 "type": ('STRING', {'options': ['F', 'G', 'H'], 'default': 'F', 'description': 'Select type. Values: F = Frequency, G = Gribskov, H = Henikoff'}),
                 "name": ('STRING', {'default': 'mymatrix', 'description': 'Enter a name for the profile'}),
                 "threshold": ('INT', {'min': 1, 'max': 100, 'default': 75, 'description': 'Enter threshold reporting percentage'}),
-                "open": ('FLOAT', {'default': 3.0, 'description': 'Gap opening penalty'}),
-                "extension": ('FLOAT', {'default': 0.3, 'description': 'Gap extension penalty'}),
-                'datafile': ("FILE", {"description": 'Scoring matrix'}),
+                "open": ('FLOAT', {'default': 3.0, 'description': 'Gap opening penalty. Used for the Gribskov and Henikoff profile types only'}),
+                "extension": ('FLOAT', {'default': 0.3, 'description': 'Gap extension penalty. Used for the Gribskov and Henikoff profile types only'}),
+                'datafile': ("FILE", {"description": 'Scoring matrix. Used for the Henikoff profile type only'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

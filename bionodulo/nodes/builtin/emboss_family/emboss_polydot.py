@@ -51,7 +51,7 @@ class EmbossPolydotNode(EmbossBase):
                 "wordsize": ('INT', {'min': 2, 'default': 6, 'description': 'Word size'}),
                 "gap": ('INT', {'min': 0, 'default': 10, 'description': 'Gap (in residues) between dotplots'}),
                 "boxit": ('BOOLEAN', {'default': True, 'description': 'Draw a box around each dotplot'}),
-                "dumpfeat": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Dump all matches as feature files'}),
+                "dumpfeat": ('STRING', {'options': ['Y', 'N'], 'default': 'N', 'description': 'Dump all matches as feature files. The feature file stays empty unless this is Y'}),
             },
             "hidden": {"output": ("STRING", {})},
         }

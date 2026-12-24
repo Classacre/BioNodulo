@@ -1,4 +1,4 @@
-"""EMBOSS rebaseextract: Process the REBASE database for use by restriction enzyme applications.
+"""EMBOSS rebaseextract: Process REBASE for the enzyme programs; it lands in the EMBOSS data folder, not this step.
 
 Generated from the suite's own ACD definition for rebaseextract in the pinned
 emboss==6.6.0 image. ACD SHA-256: 58717f67d11f4a1304d2bf29c16db04dc3f7df6e28701cd989e34ebba8dbb293
@@ -15,12 +15,12 @@ from .adapter import EMBOSS_VERSION, EmbossBase
 
 
 class EmbossRebaseextractNode(EmbossBase):
-    """Process the REBASE database for use by restriction enzyme applications"""
+    """Process REBASE for the enzyme programs; it lands in the EMBOSS data folder, not this step"""
 
     NODE_ID = 'emboss_rebaseextract'
     DISPLAY_NAME = 'EMBOSS rebaseextract'
     CATEGORY = "emboss"
-    DESCRIPTION = 'Process the REBASE database for use by restriction enzyme applications'
+    DESCRIPTION = 'Process REBASE for the enzyme programs; it lands in the EMBOSS data folder, not this step'
     SEARCH_ALIASES = ["emboss", 'rebaseextract']
     RETURN_TYPES = ('FILE',)
     RETURN_NAMES = ('stdout',)
