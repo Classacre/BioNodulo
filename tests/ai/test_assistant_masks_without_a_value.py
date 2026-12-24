@@ -28,7 +28,7 @@ from tests.support.timing import assert_scales_linearly
 SECRET = "STORED-0123456789"
 URL = f"https://user:{SECRET}@h.org/x"
 URL_READ = "https://***@h.org/x"
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class _Registry:
