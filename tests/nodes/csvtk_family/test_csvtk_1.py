@@ -76,7 +76,12 @@ def test_tab_input_of_cut_is_rendered_as_before() -> None:
     assert CsvtkCutNode.render_command({"table": "a.tsv", "columns": "a"}) == ["csvtk", "cut", "-t", "-T", "-f", "a", "a.tsv"]
 
 
-@pytest.mark.parametrize(("node", "version"), [(CsvtkCutNode, "0.31.0-tsv"), (CsvtkCatNode, "0.31.0-lines")])
+@pytest.mark.parametrize(("node", "version"), [
+    (CsvtkCutNode, "0.31.0-tsv"),
+    (CsvtkCatNode, "0.31.0-lines"),
+    (CsvtkConvertNode, "0.31.0-delimiter"),
+    (CsvtkHeadersNode, "0.31.0-delimiter"),
+])
 def test_a_changed_result_is_not_replayed(node: Any, version: str) -> None:
     assert node.CACHE_VERSION == version
 

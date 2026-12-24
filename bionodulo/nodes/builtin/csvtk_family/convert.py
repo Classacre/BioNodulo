@@ -64,6 +64,7 @@ class CsvtkConvertNode(CsvtkBase):
     RETURN_TYPES = ("FILE",)
     RETURN_NAMES = ("converted",)
     OUTPUT_FILENAMES = ("converted.tsv",)
+    CACHE_VERSION = "0.31.0-delimiter"
     DOCUMENTATION_URL = "https://bioinf.shenwei.me/csvtk/usage/"
 
     @classmethod
