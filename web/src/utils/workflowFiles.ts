@@ -10,6 +10,16 @@ import { CLOUD_FILE_TYPES, CLOUD_FOLDER_TYPES } from '@bionodulo/contract';
 import { isFlagOn } from '../components/canvas/model/nodeFlags';
 import type { InputSpec, NodeMetadata, ObjectInfo, Workflow, WorkflowEdge, WorkflowNode, WorkflowParameter } from '../types';
 import { isDrawingOnly } from './drawingOnly';
+
+/**
+ * What a person calls a file of the team's cloud storage. Its key carries a
+ * random id before the name (`uploads/<team>/<id>__reads.csv`, and
+ * `uploads/<name>` for one pasted into this workspace), which is its name to
+ * nobody: only what is shown loses that part, never the key itself.
+ */
+export function cloudFileName(path: string): string {
+  return /^\s*uploads\/.*?__(.+)$/.exec(path)?.[1] ?? path;
+}
 import { inputGathers } from './inputLinks';
 import { isNodeInputVisible } from './nodeInputVisibility';
 import { getInnerWorkflow, getSubgraphPorts } from './subgraphView';

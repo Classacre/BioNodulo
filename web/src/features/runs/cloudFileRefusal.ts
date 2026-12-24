@@ -14,7 +14,7 @@ import { toast } from '../../state/notifications';
 import type { ObjectInfo, Workflow, WorkflowNode } from '../../types';
 import { paramLabel } from '../../utils/paramLabels';
 import { getInnerWorkflow } from '../../utils/subgraphView';
-import { collectLocalInputArtifacts, fileInputs, textsOf, topLevel } from '../../utils/workflowFiles';
+import { cloudFileName, collectLocalInputArtifacts, fileInputs, textsOf, topLevel } from '../../utils/workflowFiles';
 import { nodeTitleOf } from '../issues/graphChecks';
 import { RUN_GATE_TOAST_ID, upstreamOf } from '../issues/useRunGate';
 import '../../i18n/locales/en-surfaces/batchSampleSheet';
@@ -32,13 +32,10 @@ interface Place {
 
 const metaOf = (node: WorkflowNode, objectInfo: ObjectInfo) => objectInfo[node.type] ?? node.node_info ?? null;
 
-/** What a person calls the file: an upload's key (`uploads/<team>/<id>__<name>`) is its name to nobody. */
-const shownFile = (path: string) => /^\s*uploads\/.*?__(.+)$/.exec(path)?.[1] ?? path;
-
 function placeText(file: string, titles: readonly string[], input: string, node: WorkflowNode | undefined, objectInfo: ObjectInfo): string {
   const declared = node && metaOf(node, objectInfo)?.input_types;
   const spec = declared?.required?.[input] ?? declared?.optional?.[input];
-  return i18n.t('cloudFiles.place', { file: shownFile(file), step: titles.join(' / '), input: paramLabel(input, spec) });
+  return i18n.t('cloudFiles.place', { file: cloudFileName(file), step: titles.join(' / '), input: paramLabel(input, spec) });
 }
 
 /** The nodes an id path (`<subgraph>/<node>`) leads through, as far as the open workflow still has them. */
@@ -147,16 +144,31 @@ export class FilesRefusedError extends Error {
 /** A key of the team's cloud files: uploads/<team>/<id>__<name>. A file pasted into this workspace is uploads/<name>. */
 const CLOUD_KEY = /^uploads\/[^/]+\/[^/]*__/;
 
+/** Whether a file of the folder beside `key` carries it as a prefix: a tool index is named by one. */
+async function startsAFileHere(key: string): Promise<boolean> {
+  const cut = key.lastIndexOf('/');
+  const [folder, prefix] = cut < 0 ? ['', key] : [key.slice(0, cut), key.slice(cut + 1)];
+  if (!prefix) return false;
+  const listing = await apiGet<{ entries?: { name?: unknown }[] }>(`/workspace/files?path=${encodeURIComponent(folder)}`)
+    .catch(() => null);
+  return (listing?.entries ?? []).some(entry => typeof entry.name === 'string' && entry.name.startsWith(prefix));
+}
+
 /**
  * Whether nothing is in the workspace under this key. The file route answers
  * 404 for a folder too, so the listing is asked before the key is taken for a
  * cloud file: it answers 404 only for a path that is not there. Any other
  * failure says nothing about the file: the engine then tells what is wrong.
+ *
+ * A step can also name a tool index by its prefix (`.../genome` for
+ * `genome.1.bt2` and its siblings): no file or folder has that name, so the
+ * folder beside it is listed before the key is taken for one only the cloud has.
  */
 async function isNotHere(key: string): Promise<boolean> {
   const notFound = (err: unknown) => err instanceof ApiError && err.status === 404;
-  return await localFileSize(key).then(() => false, notFound)
+  const absent = await localFileSize(key).then(() => false, notFound)
     && await apiGet(`/workspace/files?path=${encodeURIComponent(key)}`).then(() => false, notFound);
+  return absent && !await startsAFileHere(key);
 }
 
 /**

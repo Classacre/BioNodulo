@@ -17,7 +17,7 @@ import type { RoomDocs } from '../collab/roomDocs';
 import { RoomSync, type RoomHost } from '../collab/roomSync';
 import type { CollabRoomState } from '../collab/useCollab';
 import { roomContentId, workflowToDoc } from '../collab/yjsDoc';
-import { foreignContent, noteForeignContent } from '../features/runs/foreignContent';
+import { foreignContent, noteForeignContent, runContentKey } from '../features/runs/foreignContent';
 import { workflowDocuments } from '../features/workflow/documents';
 import { LOCAL_WORKFLOWS_KEY, LocalWorkflowWriter, readStoredLocalWorkflows } from '../features/workflow/localWorkflowStore';
 import { useWorkflow } from '../hooks/workflow/useWorkflow';
@@ -582,5 +582,26 @@ describe('a room tab that loads another window\'s newer version', () => {
     expect(roomPlaced(doc)).toEqual([['w', [900, 50]], ['x', [0, 0]]]);
     expect(placed(api.current!.activeWorkflow.nodes)).toEqual(roomPlaced(doc));
     view.unmount();
+  });
+});
+
+// A room's content can hold a link the editor cannot read, inside a subgraph
+// where nothing cleans it: reading it threw and the whole change was lost.
+describe('a damaged link inside a subgraph that a room hands over', () => {
+  const hosting = (edges: unknown[]): WorkflowNode => ({
+    id: 'sub', type: 'subgraph', position: [0, 0],
+    params: { workflow: { nodes: [step('qc', 0)], edges }, input_ports: [], output_ports: [] },
+  } as unknown as WorkflowNode);
+
+  afterEach(() => { foreignContent.clear('wf'); });
+
+  it('is read without throwing, and still counts in what the tab holds', () => {
+    const held = workflow('wf', 'Shared', [hosting([])]);
+    const handed = workflow('wf', 'Shared', [hosting([{ id: 'e1', to: { node: 'qc', input: 'reads' } }])]);
+
+    expect(() => noteForeignContent(held, handed)).not.toThrow();
+
+    expect(runContentKey(handed)).not.toBe(runContentKey(held));
+    expect(foreignContent.has('wf')).toBe(true);
   });
 });
