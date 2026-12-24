@@ -25,6 +25,14 @@ class EASTRNode(CommandNode):
     ]
     RETURN_TYPES = ("BED", "BAM", "BED", "BED", "TXT")
     RETURN_NAMES = ("removed_junctions", "filtered_bam", "kept_junctions", "original_junctions", "log")
+    OUTPUT_NAME_BY_BASENAME = {
+        "removed_junctions.bed": "removed_junctions",
+        "filtered.bam": "filtered_bam",
+        "kept_junctions.bed": "kept_junctions",
+        "original_junctions.bed": "original_junctions",
+        "eastr.log": "log",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["eastr", "bowtie2-build"]
     DOCUMENTATION_URL = "https://github.com/ishinder/eastr-cpp"
     CITATION_DOIS = ["10.1038/s41467-023-43017-4"]

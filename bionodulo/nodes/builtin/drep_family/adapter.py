@@ -427,7 +427,8 @@ class DrepDereplicateNode(DrepCompareNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
-        (out / "dereplicated_genomes").mkdir(parents=True, exist_ok=True)
+        # Not the folder of the genomes: cp -r would put them into a folder below it.
+        out.mkdir(parents=True, exist_ok=True)
         return [out / "dereplicated_genomes", *[out / cls.OUTPUTS[output][1] for output in cls._selected_outputs(inputs)]]
 
     @classmethod

@@ -346,6 +346,7 @@ class EukRepNode(CommandNode):
 
     @classmethod
     def _result_names(cls, inputs: dict[str, Any]) -> tuple[str, str]:
+        """The eukaryote and the prokaryote file: with seq_names EukRep writes only the names into both."""
         if inputs.get("seq_names"):
             return "eukaryote_names.txt", "prokaryote_names.txt"
         return "output.fa", "output_prokarya.fa"

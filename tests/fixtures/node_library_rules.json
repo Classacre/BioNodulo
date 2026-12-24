@@ -219,8 +219,55 @@
   "vg_map": {"gbz_index": "@", "minimizer_index": "@", "distance_index": "@", "zipcode_index": "@"},
   "vsearch_chimera_detection": {"infile_denovo": "@"}
  },
+ "more_choices": {
+  "abyss-pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
+  "abyss_pe": [{"libraries": [{"type": "lib", "forward": "@reads_1.fastq.gz", "reverse": "@reads_2.fastq.gz"}, {"type": "long", "reads": ["@long.fasta"]}]}],
+  "aldex2": [
+   {"analysis_type": "aldex_corr", "group_nums": [1], "num_cols_in_groups": [2]},
+   {"analysis_type": "aldex_plot_feature", "feature_name": "g1"}
+  ],
+  "amrfinderplus": [{"nucleotide_flank5_size": 10, "nucleotide_input": "@"}],
+  "anndata_inspect": [
+   {"info": "uns", "uns_info": "paga"}, {"info": "uns", "uns_info": "pca"}, {"info": "uns", "uns_info": "rank_genes_groups"},
+   {"info": "obsm", "obsm_info": "X_umap"}, {"info": "obsm", "obsm_info": "X_tsne"},
+   {"info": "obsm", "obsm_info": "X_draw_graph"}, {"info": "obsm", "obsm_info": "X_diffmap"}
+  ],
+  "anndata_manipulate": [{"function": "split_on_obs", "key": "a"}],
+  "baysor": [{"z_col": "z"}],
+  "bbtools_tadpole": [{"input_type": "pair", "read2": "@", "mode": "correct"}],
+  "bioext_bealign": [{"reference_type": "preset", "save_reference": true, "copy_reference_script": "@copy_reference.py"}],
+  "breseq": [
+   {"formats": ["html", "gd", "zip", "log"]},
+   {"mode": "annotate", "gds": "@", "formats": ["html", "gd", "tsv", "json"]}, {"mode": "compare", "gds": "@", "formats": ["phylip"]}
+  ],
+  "cactus_cactus": [{"aln_mode_select": "intraspecies", "labels": ["a", "b"], "ref_level": "a"}],
+  "celltypist": [
+   {"dotplot_generate": "yes", "dotplot_format": "pdf"}, {"dotplot_generate": "yes", "dotplot_format": "svg"},
+   {"dotplot_generate": "yes", "dotplot_prediction": "predicted_labels"}
+  ],
+  "cialign": [{"make_sequence_logo": true, "sequence_logo_type": "both"}],
+  "circexplorer2": [{"mode": "denovo", "as_option": "enabled", "tophat": "@", "ref": "@", "bed": "@", "assemble_file": "@"}],
+  "circos": [{"reference_source": "history", "genome_fasta": "@"}],
+  "gffcompare": [{"gffinputs": ["@one.gtf"], "annotation_selector": "yes", "reference_annotation": "@"}],
+  "gffread": [
+   {"reference_genome_source": "history", "genome_fasta": "@", "fa_outputs": ["exons", "cds", "pep"]},
+   {"merge_sel": "merge", "merge_options": ["dupinfo"]}
+  ],
+  "hybpiper": [{
+   "hybpiper_job": "stats", "hybpiper_results": ["@results.tar"], "sample_names": ["a"], "heatmap": true,
+   "sequence_type_select": ["dna", "aa", "intron", "supercontig"]
+  }],
+  "minigraph": [{"mode": "align", "graph_gfa": "@", "preset": "lr", "query_fasta": "@"}],
+  "modify_loom": [{"operation": "export", "loompy_to_tsv_script": "@loompy_to_tsv.py"}],
+  "mosdepth": [{"quantize_depths": "0:1:4:", "window_mode": "window", "thresholds": "1,10"}],
+  "rasusa": [
+   {"input_selector": "paired", "reads": ["@a_1.fastq", "@a_2.fastq"]},
+   {"input_selector": "aligned", "aligned_input": "@a.bam", "aligned_input_index": "@a.bam.bai", "subsample_type": "coverage", "coverage": 10}
+  ],
+  "taxpasta": [{"output_format": "BIOM", "action": "merge"}]
+ },
  "helper_folders": {
-  "BIONODULO_CIRCOS_TOOL_DIR": ["karyotype/karyotype.human.hg38.txt", "karyotype-colors.py", "circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json", "alignments-to-links.py", "gc_skew.py", "text-from-bed.py", "tiles-from-bed.py", "circos_tableviewer.conf", "circos_tableviewer_parse_table.conf", "scatter-from-wiggle.py", "stack-histogram.py"]
+  "BIONODULO_CIRCOS_TOOL_DIR": ["karyotype/karyotype.human.hg38.txt", "karyotype-colors.py", "karyotype-from-fasta.py", "circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json", "alignments-to-links.py", "gc_skew.py", "text-from-bed.py", "tiles-from-bed.py", "circos_tableviewer.conf", "circos_tableviewer_parse_table.conf", "scatter-from-wiggle.py", "stack-histogram.py"]
  },
  "exceptions": {
   "every node starts": {
@@ -305,6 +352,121 @@
     "starsolo_count --soloCellFilter": "a real value of this option",
     "strelka2 --normalBam": "starts without an input this setting needs",
     "vcf_comparison --sample": "passes an optional text on when it is empty"
+   }
+  },
+  "each file stands under its output": {
+   "at_most": 5,
+   "nodes": {
+    "art_solid output_F3.fq": "the mode decides which output this file is",
+    "bcftools_consensus consensus.chain": "no output is declared for this file",
+    "bmtagger out_pair": "one output holds several files",
+    "fastani fastani.tsv.visual": "still named by position, to be repaired with its node",
+    "gffcompare tmap_output": "one output holds several files"
+   }
+  },
+  "every output is made in some choice": {
+   "at_most": 9,
+   "nodes": {
+    "adapter_removal output_interleaved_truncated": "no choice makes this output, to be repaired with its node",
+    "bbtools_bbnorm normalised_pair": "no choice makes this output, to be repaired with its node",
+    "cellranger_count possorted_bam_index": "only the run can know this output",
+    "hybpiper dummy_output": "no choice makes this output, to be repaired with its node",
+    "snpeff_build data_dir": "no choice makes this output, to be repaired with its node",
+    "snpeff_build genome": "no choice makes this output, to be repaired with its node",
+    "spaceranger possorted_bam_index": "only the run can know this output",
+    "spaceranger_count possorted_bam_index": "only the run can know this output",
+    "taxpasta biom_output": "still named by position, to be repaired with its node"
+   }
+  },
+  "the run hands on what is planned": {
+   "at_most": 27,
+   "nodes": {
+    "bismark_genome_preparation": "needs real file content",
+    "bwa_mem2_idx": "needs real file content",
+    "cellranger_count": "needs real file content",
+    "cnvkit_batch": "needs real file content",
+    "colabfold_batch": "needs real file content",
+    "dorado_basecaller": "needs real file content",
+    "dorado_demux": "needs real file content",
+    "dorado_duplex": "needs real file content",
+    "fastqc": "needs real file content",
+    "iqtree": "needs real file content",
+    "kallisto_index": "needs real file content",
+    "kraken2_build": "needs real file content",
+    "mafft": "needs real file content",
+    "minigraph_cactus": "needs real file content",
+    "msdial_processing": "needs real file content",
+    "mzmine_batch_processing": "needs real file content",
+    "qualimap": "needs real file content",
+    "qualimap_bamqc": "needs real file content",
+    "rnaeval_energy": "needs real file content",
+    "rnaplfold_accessibility": "needs real file content",
+    "rseqc_tin": "needs real file content",
+    "salmon_index": "needs real file content",
+    "spaceranger": "needs real file content",
+    "spaceranger_count": "needs real file content",
+    "squidpy": "needs real file content",
+    "squidpy_qc": "needs real file content",
+    "stringtie": "needs real file content"
+   }
+  },
+  "no folder is made before the tool runs": {
+   "at_most": 54,
+   "nodes": {
+    "BayeScan": "not checked against the tool yet",
+    "amas_remove": "not checked against the tool yet",
+    "amas_replicate": "not checked against the tool yet",
+    "amas_split": "not checked against the tool yet",
+    "amas_summary": "not checked against the tool yet",
+    "ancombc": "not checked against the tool yet",
+    "anndata_inspect": "not checked against the tool yet",
+    "anndata_manipulate": "not checked against the tool yet",
+    "b2btools_single_sequence": "not checked against the tool yet",
+    "barcode_splitter": "not checked against the tool yet",
+    "baredsc_1d": "not checked against the tool yet",
+    "baredsc_2d": "not checked against the tool yet",
+    "baredsc_combine_1d": "not checked against the tool yet",
+    "baredsc_combine_2d": "not checked against the tool yet",
+    "bayescan": "not checked against the tool yet",
+    "bcftools_cnv": "not checked against the tool yet",
+    "bcftools_convert_from_vcf": "not checked against the tool yet",
+    "bellavista_prepare": "not checked against the tool yet",
+    "biapy": "not checked against the tool yet",
+    "bigscape": "not checked against the tool yet",
+    "bin_refiner": "not checked against the tool yet",
+    "binette": "not checked against the tool yet",
+    "bowtie2_build": "not checked against the tool yet",
+    "bwa_mem2_idx": "not checked against the tool yet",
+    "cami_amber": "not checked against the tool yet",
+    "cello_circuit_design": "not checked against the tool yet",
+    "celltypist": "not checked against the tool yet",
+    "checkm_analyze": "CheckM 1.2.5 was read, it does not mind the folder",
+    "checkm_lineage_wf": "CheckM 1.2.5 was read, it does not mind the folder",
+    "checkm_plot": "CheckM 1.2.5 was read, it does not mind the folder",
+    "checkm_qa": "CheckM 1.2.5 was read, it does not mind the folder",
+    "checkm_taxonomy_wf": "CheckM 1.2.5 was read, it does not mind the folder",
+    "checkm_tree": "CheckM 1.2.5 was read, it does not mind the folder",
+    "cherri_eval": "not checked against the tool yet",
+    "cnvkit_batch": "not checked against the tool yet",
+    "das_tool": "not checked against the tool yet",
+    "fasplit": "not checked against the tool yet",
+    "fastqc": "FastQC requires --outdir to exist before the process starts",
+    "hisat2_build": "not checked against the tool yet",
+    "humann_split_stratified_table": "not checked against the tool yet",
+    "humann_split_table": "not checked against the tool yet",
+    "krakentools_extract_kraken_reads": "not checked against the tool yet",
+    "krona_build_taxonomy": "not checked against the tool yet",
+    "manta": "not checked against the tool yet",
+    "manta_call": "not checked against the tool yet",
+    "melt_mobile_elements": "not checked against the tool yet",
+    "metaphlan_build_index": "not checked against the tool yet",
+    "modify_loom": "not checked against the tool yet",
+    "red": "not checked against the tool yet",
+    "samtools_split": "not checked against the tool yet",
+    "seqkit_split2": "not checked against the tool yet",
+    "snpeff_build": "not checked against the tool yet",
+    "star_index": "not checked against the tool yet",
+    "starsolo_count": "not checked against the tool yet"
    }
   }
  }

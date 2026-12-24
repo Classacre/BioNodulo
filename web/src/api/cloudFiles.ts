@@ -42,6 +42,8 @@ function errMsg(e: unknown): string {
     const detail = (e.body as { detail?: unknown } | null)?.detail;
     if (typeof detail === 'string' && detail.trim()) return detail;
   }
+  // What fetch throws without an answer is the browser's own English.
+  if (e instanceof TypeError) return i18n.t('errors.network');
   return e instanceof Error ? e.message : String(e);
 }
 
@@ -88,7 +90,7 @@ export async function uploadBrowserFileToCloud(file: File): Promise<string> {
   const response = await fetch(url, {
     method: 'PUT', headers: { 'Content-Type': contentType }, body: file,
     credentials: 'omit', redirect: 'error',
-  }).catch(error => { throw new StorageUnreachableError(errMsg(error)); });
+  }).catch((error: Error) => { throw new StorageUnreachableError(error.message); });
   if (!response.ok) throw new Error(`Upload failed (${response.status}). The file has not been marked ready.`);
   await finishUpload(presign.key);
   return presign.key;
@@ -155,7 +157,7 @@ async function finishRelayedUpload(key: string, storeId: string): Promise<string
 
 /**
  * HEAD a local workspace file to get its size (for the presign size check and
- * the Run-on-Cloud >50 MB prompt) without downloading it.
+ * the question before a run in the cloud) without downloading it.
  */
 export async function localFileSize(path: string): Promise<number> {
   const res = await apiRequest(`/workspace/download?path=${encodeURIComponent(path)}`, { method: 'HEAD' });
@@ -265,15 +267,16 @@ export async function uploadWorkspaceDirectoryToCloud(
 /**
  * Download a cloud file to the local workspace (workspace/cloud-downloads/) via
  * the backend relay, which never replaces a file there: the finished transfer
- * says where this one was saved. Resolves when saved (or failed).
+ * says where this one was saved. `folder` puts it into a folder of its own
+ * there. Resolves when saved (or failed).
  */
-export async function startCloudDownload(file: CloudFile): Promise<void> {
+export async function startCloudDownload(file: Pick<CloudFile, 'name' | 'size' | 'url'>, folder?: string): Promise<void> {
   const id = newTransferId();
   addTransfer({ id, name: file.name, direction: 'download', status: 'active', loaded: 0, total: file.size, speedBps: 0 });
   try {
     if (!file.url) throw new Error(i18n.t('transfers.noDownloadLink'));
     const start = await apiPost<{ transfer_id: string; save_path: string }>('/workspace/cloud-download', {
-      url: file.url, name: file.name,
+      url: file.url, name: file.name, ...(folder ? { folder } : {}),
     });
     await pollBackendTransfer(start.transfer_id, id, file.size);
   } catch (e) {

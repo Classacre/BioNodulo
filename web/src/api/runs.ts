@@ -7,7 +7,7 @@ import type { RunRecord, Workflow } from '../types';
 import { apiRequest } from './client';
 import { getMcpRuntime } from '../mcp/runtime';
 import type { RunCompute, RunInputs } from '@bionodulo/contract';
-import { CloudRunSubmissionError, submitCloudRun as requestCloudRun } from './website';
+import { CloudRunSubmissionError, FormerAccountRunError, submitCloudRun as requestCloudRun } from './website';
 
 export interface RunOptions {
   no_cache?: boolean;
@@ -145,11 +145,17 @@ export async function submitCloudRun(wf: Workflow, options: RunOptions | undefin
     getMcpRuntime()?.allowResubmission(target.id);
     res = await request(revision);
   }
-  host.ensureOwner();
+  try {
+    host.ensureOwner();
+  } catch {
+    // It runs, in the account it was started in: not a failure, and no run of the account that is open now.
+    throw new FormerAccountRunError('The run was started in the account used before.');
+  }
   return {
     run_id: res.runId,
     status: 'submitted',
     cloud: true,
+    cloud_workflow_id: target.id,
     name: options?.name,
     workflow_name: wf.name,
   } as unknown as RunRecord;

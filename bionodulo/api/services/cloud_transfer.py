@@ -46,6 +46,9 @@ _CLOUD_DIRECTORY_ARCHIVE_TTL = 15 * 60
 # The progress of a finished transfer stays readable this long, so a client
 # that polls late still learns how it ended; then the record is dropped.
 _FINISHED_TRANSFER_TTL = 60 * 60
+# The folder of a cloud run is named after its workflow, whose name has no
+# limit of its own; a whole path has one on Windows.
+_MAX_FOLDER_NAME = 80
 
 
 # What a file name may not hold on Windows, and the device names no file can
@@ -65,6 +68,22 @@ def download_file_name(raw: str) -> str:
     name = raw.replace("\\", "/").rsplit("/", 1)[-1].replace("..", "_")
     name = _FORBIDDEN_IN_NAMES.sub("_", name).strip().rstrip(". ") or "download"
     return f"_{name}" if name.split(".", 1)[0].rstrip().lower() in _RESERVED_NAMES else name
+
+
+def download_folder(downloads_root: Path, raw: str) -> Path:
+    """The folder below *downloads_root* for the files of one cloud run, cleaned as a file's name is.
+
+    It is one folder, never a path. Refused when something in its place leads
+    elsewhere: a link there would take the files out of the workspace.
+    """
+    name = download_file_name(re.sub(r"[/\\]", "_", raw))
+    # The end tells the runs of one workflow apart, so a long name loses its middle.
+    if len(name) > _MAX_FOLDER_NAME:
+        name = f"{name[: _MAX_FOLDER_NAME - 24].rstrip()} {name[-23:].lstrip()}"
+    folder = (downloads_root / name).resolve()
+    if folder.parent != downloads_root or _name_key(folder.name) != _name_key(name):
+        raise HTTPException(status_code=400, detail="Invalid save path")
+    return folder
 
 
 def _numbered_names(name: str) -> Iterator[str]:
@@ -97,11 +116,6 @@ def _names_in(directory: Path) -> set[str]:
 
 def _free_path(directory: Path, name: str, taken: set[str]) -> Path:
     return directory / next(candidate for candidate in _numbered_names(name) if _name_key(candidate) not in taken)
-
-
-def _shown_download_path(save_path: Path) -> str:
-    """The path relative to the workspace, the way the editor shows it."""
-    return f"{save_path.parent.name}/{save_path.name}"
 
 
 def _safe_archive_relative_path(path: Path) -> str:
@@ -385,7 +399,8 @@ def _sync_s3_get(info: dict[str, Any], url: str, save_path: Path) -> None:
                 save_path = _free_path(save_path.parent, info.get("name") or save_path.name, taken)
             os.replace(temporary_path, save_path)
         temporary_path = None
-        info["save_path"] = _shown_download_path(save_path)
+        shown_folder = str(info.get("save_path") or "").rpartition("/")[0] or save_path.parent.name
+        info["save_path"] = f"{shown_folder}/{save_path.name}"
         info["status"] = "done"
     except Exception as exc:  # noqa: BLE001
         info["status"] = "error"
@@ -443,18 +458,22 @@ class CloudTransferService:
 
         return self._start(info, "cloud upload", send)
 
-    def start_download(self, name: str, url: str, save_path: Path) -> dict[str, Any]:
+    def start_download(
+        self, name: str, url: str, save_path: Path, *, downloads_root: Path | None = None,
+    ) -> dict[str, Any]:
         """Start fetching the presigned *url*; returns the new transfer with its ``transfer_id``.
 
         The file is saved as *save_path*, or beside it under the next free
         name: no file is replaced, neither one that is there nor one another
-        download is still fetching. The record's ``save_path`` says where.
+        download is still fetching. The record's ``save_path`` says where,
+        from *downloads_root* on when the file goes into a folder below it.
         """
+        shown = save_path.parent.relative_to((downloads_root or save_path.parent).parent).as_posix()
         running = {_name_key(path.name) for path in self._saving.values() if path.parent == save_path.parent}
         chosen = _free_path(save_path.parent, save_path.name, _names_in(save_path.parent) | running)
         info: dict[str, Any] = {
             "direction": "download", "name": name, "loaded": 0, "total": 0, "status": "active", "error": None,
-            "save_path": _shown_download_path(chosen),
+            "save_path": f"{shown}/{chosen.name}",
         }
         started = self._start(info, "cloud download", lambda: _sync_s3_get(info, url, chosen))
         self._saving[started["transfer_id"]] = chosen

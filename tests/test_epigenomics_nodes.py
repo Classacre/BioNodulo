@@ -167,7 +167,7 @@ def test_modkit_stages_indexes_without_flags_absent_from_pinned_parser(tmp_path:
     assert Path(f"{inputs['sample_a']}.tbi").read_text() == "a.tbi"
     assert Path(f"{inputs['sample_b']}.tbi").read_text() == "b.tbi"
     assert cmd[-3:] == ["--segment", str(outputs[1]), "--fine-grained"]
-    assert node_class.MAP_PLANNED_OUTPUTS(inputs, outputs) == {
+    assert node_class.MAP_PLANNED_OUTPUTS(outputs) == {
         "dmr": outputs[0],
         "segments": outputs[1],
         "log": outputs[2],
@@ -401,7 +401,7 @@ def test_cooler_cload_uses_zoomify_balancing_and_exact_outputs() -> None:
     ]
     outputs = node_class.PLAN_OUTPUTS(inputs, "/tmp/run")
     assert [path.name for path in outputs] == ["matrix.cool", "mcool.mcool"]
-    assert node_class.MAP_PLANNED_OUTPUTS(inputs, outputs) == {"base_cool": outputs[0], "mcool": outputs[1]}
+    assert node_class.MAP_PLANNED_OUTPUTS(outputs) == {"base_cool": outputs[0], "mcool": outputs[1]}
 
 
 def test_cooler_csort_uses_current_required_columns_and_declares_pairix_index() -> None:

@@ -51,6 +51,9 @@ const row = (index: number, nodes = [step('reads', 'input_file', { file: reads(i
 const rows = (count: number) => Array.from({ length: count }, (_, index) => row(index));
 const artifact = (key: string, kind = 'file') => ({ [key]: { uploadKey: key, kind } });
 
+/** Throws once the account the press was made in is not the open one any more. */
+let ensureOwner = () => {};
+
 /** The hosted editor with the real submission behind it; only saving and the website are stand-ins. */
 function hosted(patch: Partial<RunSubmissionHost> = {}) {
   const persist = vi.fn(async (_wf: Workflow) => ({ id: 'row', revision: 'r1' }));
@@ -58,7 +61,7 @@ function hosted(patch: Partial<RunSubmissionHost> = {}) {
   const host = {
     editorMode: true, objectInfo: catalogue, validate: vi.fn(), resolve: vi.fn(),
     cloudRuns: { poll: vi.fn(), rememberSource: vi.fn(), reconcileSubmission },
-    submit: vi.fn((wf: Workflow, options: RunOptions) => submitCloudRun(wf, options, { ensureOwner() {}, persist })),
+    submit: vi.fn((wf: Workflow, options: RunOptions) => submitCloudRun(wf, options, { ensureOwner, persist })),
     ...patch,
   } as unknown as RunSubmissionHost;
   const press = (samples: SampleSheetRun[], mode: 'cloud' | 'local' = 'cloud') => (
@@ -74,6 +77,7 @@ const lastLine = () => { flushLogs(); return store.get(logsAtom).at(-1)?.message
 beforeEach(async () => {
   await setLanguage('en');
   vi.resetAllMocks();
+  ensureOwner = () => {};
   listing.verifyCloudUploads.mockImplementation(async (keys: string[]) => new Set(keys));
   website.submitCloudRun.mockImplementation(async () => ({ runId: `run-${website.submitCloudRun.mock.calls.length}` }));
 });
@@ -273,6 +277,23 @@ describe('a sheet that stops part-way', () => {
     await expect(hosted().press(rows(2))).resolves.toEqual([]);
 
     expect(message()).toMatch(/^From row 1 \(S0\) on, no run was started: Nothing was started or charged\. 'data\/own\.fq' in Input File/);
+  });
+
+  it('says that a row the website accepted just before the account changed runs there, and lists it nowhere', async () => {
+    let changed = false;
+    ensureOwner = () => { if (changed) throw new Error('The account or team changed.'); };
+    website.submitCloudRun.mockImplementation(async () => {
+      changed = website.submitCloudRun.mock.calls.length === 2;
+      return { runId: `run-${website.submitCloudRun.mock.calls.length}` };
+    });
+
+    await expect(hosted().press(rows(3))).resolves.toEqual(['run-1']);
+
+    expect(website.submitCloudRun).toHaveBeenCalledTimes(2);
+    expect(getRuns().map(run => run.run_id)).toEqual(['run-1']);
+    expect(message()).toBe("The rows up to row 2 (S1) run there and use that account's credits. No run was started after it. Sign in to that account again to follow or stop them.");
+    expect(lastLine()).toContain('The run was started in the account used before.');
+    expect(`${message()}${lastLine()}`).not.toMatch(/failed|no run was started:/i);
   });
 
   it('does not say of a row whose answer was lost that it was not started', async () => {

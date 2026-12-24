@@ -55,8 +55,20 @@ else:
 
 _ATTEMPTS = 5
 # An exponential pattern never returns, so it cannot fail an assertion. After this long the
-# process is ended with a traceback, which pytest reports as a crash in the running test.
+# process is ended with a traceback of where it was.
 _HANG_SECONDS = 300
+_hang_report_fd: int | None = None
+
+
+def report_hangs_to(fd: int) -> None:
+    """Write the traceback of a hang to ``fd`` instead of the current stderr.
+
+    Pytest redirects file descriptor 2 while a test runs, and what it holds
+    back is lost when the process is ended: conftest.py passes a copy of the
+    terminal's descriptor, taken before that.
+    """
+    global _hang_report_fd
+    _hang_report_fd = fd
 
 
 def _run(operation: Callable[[Input], Result], value: Input) -> tuple[int, Result]:
@@ -82,7 +94,8 @@ def assert_scales_linearly(
     """
     assert factor >= 4 and factor > slack, "the sizes are too close to tell linear from quadratic growth"
     small_input, large_input = make_input(large // factor), make_input(large)
-    faulthandler.dump_traceback_later(_HANG_SECONDS, exit=True)
+    report = sys.stderr if _hang_report_fd is None else _hang_report_fd
+    faulthandler.dump_traceback_later(_HANG_SECONDS, exit=True, file=report)
     # A collection triggered by one run walks the whole heap of the test process and would be
     # charged to that run alone.
     collecting = gc.isenabled()

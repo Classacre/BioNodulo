@@ -28,7 +28,7 @@ from bionodulo.core.credentials import (
     restore_masked,
 )
 from tests.contract.test_inline_secret_text import mcp_masking  # noqa: F401
-from tests.test_assistant_inline_secret_masking import _context, _params, _read, _workflow, _write
+from tests.ai.test_assistant_inline_secret_masking import _context, _params, _read, _workflow, _write
 
 WORD = "aaaa1111"
 WORDS = f"two {WORD}"

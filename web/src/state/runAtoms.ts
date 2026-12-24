@@ -12,6 +12,8 @@ export const runSubmittingAtom = atom(false);
  * install, the run's parameters): nothing is being sent meanwhile.
  */
 export const runQuestionOpenAtom = atom(false);
+/** The workflow whose files the desktop app sends to the cloud before its run, or null: Stop can end that. */
+export const runUploadingAtom = atom<string | null>(null);
 export const batchCountAtom = atom(1);
 /** Run shows what would run without running it (the local editor's dry-run preview). */
 export const dryRunPreviewAtom = atom(false);

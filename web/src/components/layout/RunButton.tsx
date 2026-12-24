@@ -11,7 +11,7 @@ import { environmentInstallAtom } from '../../hooks/workflow/useDependencyInstal
 import {
   activeRunProgressAtom, otherActiveRunsAtom, progressPercent, type OtherActiveRuns, type RunProgress,
 } from '../../features/runs/runProgress';
-import { runQuestionOpenAtom, runSubmittingAtom } from '../../state/runAtoms';
+import { runQuestionOpenAtom, runSubmittingAtom, runUploadingAtom } from '../../state/runAtoms';
 
 function withShortcut(label: string, binding?: string | null): string {
   return binding ? `${label} (${binding})` : label;
@@ -61,8 +61,9 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
   const answering = useAtomValue(runQuestionOpenAtom);
   const progress = useAtomValue(activeRunProgressAtom);
   const others = useAtomValue(otherActiveRunsAtom);
-  // Read so the button follows an install that a press of Run waits for.
+  // Read so the button follows what a press of Run waits for: an install, or the upload of its files.
   const install = useAtomValue(environmentInstallAtom);
+  const uploading = useAtomValue(runUploadingAtom);
   const readOnly = Boolean(useCommandContext()?.readOnlyViewer);
   const runCommand = useCommand('workflow.run');
   const stopCommand = useCommand('run.stop');
@@ -74,14 +75,17 @@ export default function RunButton({ menuItems, menuTitle, modes = [], modesNote 
 
   const state: RunButtonState = progress ? 'running' : submitting ? 'submitting' : 'idle';
   const blocked = state === 'idle' && blockedCount > 0;
-  // A press that waits for its workflow's tools to be installed has no run
-  // yet, and can still be stopped: the button offers Stop for it.
-  const waitingForTools = !progress && submitting && !answering && install !== null && stopCommand.enabled;
-  const stoppable = Boolean(progress) || waitingForTools;
+  // A press that waits for its workflow's tools or files has no run yet, and
+  // can still be stopped: the button offers Stop for it.
+  const waiting = !progress && submitting && !answering && (install !== null || uploading !== null) && stopCommand.enabled;
+  const stoppable = Boolean(progress) || waiting;
 
   let tooltip: string;
   if (progress) tooltip = withShortcut(stopTooltip(progress, others, t), stopCommand.shortcut);
-  else if (waitingForTools) tooltip = withShortcut(t('topbar.clickToStop', { status: t('topbar.runWaitingForTools') }), stopCommand.shortcut);
+  else if (waiting) {
+    const status = t(uploading !== null ? 'topbar.runUploading' : 'topbar.runWaitingForTools');
+    tooltip = withShortcut(t('topbar.clickToStop', { status }), stopCommand.shortcut);
+  }
   else if (submitting) tooltip = t('topbar.runSubmitting');
   else {
     const label = blocked

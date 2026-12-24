@@ -25,6 +25,15 @@ class ABySSPENode(CommandNode):
     ]
     RETURN_TYPES = ("FASTA", "FASTA", "FASTA", "FASTA", "FASTA", "TSV")
     RETURN_NAMES = ("unitigs", "contigs", "scaffolds", "long_scaffolds", "indels", "stats")
+    OUTPUT_NAME_BY_BASENAME = {
+        "abyss-unitigs.fa": "unitigs",
+        "abyss-contigs.fa": "contigs",
+        "abyss-scaffolds.fa": "scaffolds",
+        "abyss-long-scaffs.fa": "long_scaffolds",
+        "abyss-indel.fa": "indels",
+        "abyss-stats.tab": "stats",
+    }
+    CACHE_VERSION = "outputs-by-name"
     REQUIRED_EXECUTABLES = ["abyss-pe"]
     DOCUMENTATION_URL = "https://github.com/bcgsc/abyss"
     CITATION_DOIS = ["10.1101/gr.214346.116", "10.1101/gr.089532.108"]

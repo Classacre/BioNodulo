@@ -486,12 +486,13 @@ def test_som_py_is_chosen_from_two_names_and_nothing_else(registry: NodeRegistry
 
 _STAND_IN = """#!/bin/sh
 # Records its name and arguments; an interpreter then starts its script as the real one would.
-# The line is written at once, because the programs of a pipeline log at the same time.
+# Each process writes a file of its own: the programs of a pipeline log at the same time, and
+# Git Bash on Windows can run their words together in a shared file.
 name=$(basename "$0")
 tab=$(printf '\\t')
 line=$name
 for argument in "$@"; do line=$line$tab$argument; done
-printf '%s\\n' "$line" >> "$STANDIN_LOG"
+printf '%s\\n' "$line" >> "$STANDIN_LOGS/$$"
 case "$name" in
   python|python3|Rscript|perl) [ -f "$1" ] && sh "$1" ;;
   java) [ "$1" = "-jar" ] && [ -f "$2" ] && sh "$2" ;;
@@ -513,11 +514,17 @@ def _stand_ins(root: Path, names: list[str]) -> Path:
 
 
 def _in_a_shell(command: str, cwd: Path, bin_folder: Path, log: Path) -> list[list[str]]:
-    """Run ``command`` in bash from ``cwd`` with the stand-ins first on PATH; the lines the stand-ins logged."""
+    """Run ``command`` in bash from ``cwd`` with the stand-ins first on PATH; the lines the stand-ins logged.
+
+    The lines of one stand-in are in order; those of different ones are not.
+    """
     assert BASH is not None
-    environment = {**os.environ, "STANDIN_LOG": str(log), "PATH": str(bin_folder) + os.pathsep + os.environ["PATH"]}
+    logs = log.with_suffix("")
+    logs.mkdir()
+    environment = {**os.environ, "STANDIN_LOGS": str(logs), "PATH": str(bin_folder) + os.pathsep + os.environ["PATH"]}
     subprocess.run([BASH, "-c", command], cwd=cwd, env=environment, capture_output=True, text=True, timeout=120)
-    return [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    return [line.split("\t") for entry in sorted(logs.iterdir())
+            for line in entry.read_text(encoding="utf-8").splitlines()]
 
 
 def _plant(folder: Path, name: str) -> None:

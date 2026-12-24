@@ -130,15 +130,14 @@ class MetaBAT2Node(CommandNode):
     @classmethod
     def PLAN_OUTPUTS(cls, inputs: dict[str, Any], output_dir: str | Path) -> list[Path]:
         out = Path(output_dir) / cls.NODE_ID
+        # Not the folders in it: cp -r would put the bins into a folder below them.
         out.mkdir(parents=True, exist_ok=True)
         outputs: list[Path]
         if inputs.get("saveCls") and not inputs.get("onlyLabel"):
             outputs = [out / "bin.MemberMatrix.txt"]
         elif inputs.get("onlyLabel"):
-            (out / "bin_onlyLabel").mkdir(parents=True, exist_ok=True)
             outputs = [out / "bin_onlyLabel"]
         else:
-            (out / "bins").mkdir(parents=True, exist_ok=True)
             outputs = [out / "bins"]
             extra_outputs = cls._extra_outputs(inputs)
             for name, filename in [
