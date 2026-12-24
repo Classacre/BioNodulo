@@ -23,6 +23,8 @@ import os
 import re
 from datetime import datetime, timezone
 
+from bionodulo.core.config import editor_mode_from_env, website_address
+
 # Default cloud host. Overridable for staging and for self-hosted deployments,
 # but never pointing at the upstream provider -- that indirection is the point.
 DEFAULT_CLOUD_API = "https://cloud.bionodulo.com"
@@ -42,10 +44,19 @@ HOSTED_MODEL = "bionodulo-ai"
 PROXY_PATH = "/api/ai/proxy/v1"
 
 
+def _named_website() -> str:
+    """``BIONODULO_ACCOUNT_URL`` as it was given; the shared editor does not read it."""
+    return "" if editor_mode_from_env() else os.environ.get("BIONODULO_ACCOUNT_URL", "").strip()
+
+
 def cloud_api_base() -> str:
-    """Root of the BioNodulo cloud API, without a trailing slash."""
+    """Root of the BioNodulo cloud API, without a trailing slash.
+
+    ``BIONODULO_CLOUD_API_URL``, else the website the operator named for cloud
+    accounts: the token sent there is one of its accounts.
+    """
     configured = os.environ.get("BIONODULO_CLOUD_API_URL", "").strip()
-    return (configured or DEFAULT_CLOUD_API).rstrip("/")
+    return (configured or website_address(_named_website()) or DEFAULT_CLOUD_API).rstrip("/")
 
 
 def hosted_api_base() -> str:
@@ -76,8 +87,13 @@ def is_hosted_enabled() -> bool:
     """Whether the hosted assistant may be used at all.
 
     Off switch for self-hosted deployments that want to force a user's own key
-    rather than silently routing prompts through our cloud.
+    rather than silently routing prompts through our cloud. Also off while
+    ``BIONODULO_ACCOUNT_URL`` holds an address that is refused: a typing error
+    must not send a test account's token to the real cloud.
     """
+    named = _named_website()
+    if named and website_address(named) is None and not os.environ.get("BIONODULO_CLOUD_API_URL", "").strip():
+        return False
     return os.environ.get("BIONODULO_HOSTED_AI", "1").strip().lower() not in {
         "0",
         "false",

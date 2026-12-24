@@ -363,5 +363,6 @@ def test_public_config_keeps_its_key_set(isolated_env: Path) -> None:
         "apiVersion", "capabilities", "tunnelGuest",
     }
     assert config["tunnelGuest"] is False
+    # accountUrl is null here because the page was opened under another name (testserver).
     assert config["user"] is config["team"] is config["accountUrl"] is None
     assert config["oauth"]["clientId"]
