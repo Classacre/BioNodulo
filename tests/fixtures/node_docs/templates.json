@@ -1,0 +1,299 @@
+[
+  {
+    "finding": "N0016",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "solo_type": "SmartSeq"
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "SmartSeq",
+    "why": "STAR stops for SmartSeq with the default UMI deduplication 1MM_All, which this node never changes, so the choice could only fail.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
+  },
+  {
+    "finding": "N0017",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "cell_filter": "TopCells"
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "TopCells",
+    "why": "STAR stops when TopCells comes without a cell count, and this node passes the bare word; None writes no filtered matrix at all.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
+  },
+  {
+    "finding": "N0018",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "solo_features": "Velocyto"
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "Velocyto",
+    "why": "Velocyto writes spliced, unspliced and ambiguous matrices instead of matrix.mtx and SJ is never cell-filtered, so the gzip step this node renders cannot find its files.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/SoloFeature_outputResults.cpp"
+  },
+  {
+    "finding": "N0019",
+    "node": "starsolo_count",
+    "inputs": {
+      "genome_dir": "{tmp}/index",
+      "cdna_fastq": "{tmp}/R2.fastq",
+      "barcode_fastq": "{tmp}/R1.fastq",
+      "umi_length": 20
+    },
+    "make": {
+      "index/Genome": "x",
+      "index/SA": "x",
+      "index/SAindex": "x",
+      "index/chrName.txt": "chr1\n",
+      "index/genomeParameters.txt": "versionGenome\t2.7.4a\n",
+      "R2.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "R1.fastq": "@r1\nACGTACGTACGTACGTACGTACGTACGT\n+\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    },
+    "refuses": "umi_length",
+    "why": "STAR stops for a UMI longer than 16 bases and a cell barcode longer than 31.",
+    "source": "https://raw.githubusercontent.com/alexdobin/STAR/b1edc1208d91a53bf40ebae8669f71d50b994851/source/ParametersSolo.cpp"
+  },
+  {
+    "finding": "N0917",
+    "node": "crispresso2",
+    "inputs": {
+      "r1": "{tmp}/reads.fastq.gz",
+      "amplicon_seq": "ACGTACGTACGT",
+      "guide_seq": "GATTACAGATTACAGATTAC,GGGTTTAAACCCGGGTTTAA",
+      "quant_window_center": "-3,-17"
+    },
+    "make": {
+      "reads.fastq.gz": "placeholder\n"
+    },
+    "has": [
+      "--quantification_window_center=-3,-17"
+    ],
+    "lacks": [
+      "-wc"
+    ],
+    "why": "CRISPResso documents a comma-separated centre per guide, but argparse reads a separate value starting with a minus sign that is not a plain number as another option and stops.",
+    "source": "https://raw.githubusercontent.com/pinellolab/CRISPResso2/1fc4b629e5400a48d6569b0ab4b8d1766f33636f/CRISPResso2/CRISPRessoShared.py"
+  },
+  {
+    "finding": "N1096",
+    "node": "humann",
+    "inputs": {
+      "input": "{tmp}/reads.fastq",
+      "taxonomic_profile": "{tmp}/profile.tsv",
+      "nucleotide_database": "{tmp}/chocophlan",
+      "protein_database": "{tmp}/uniref90"
+    },
+    "make": {
+      "reads.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "profile.tsv": "#clade_name\trelative_abundance\nk__Bacteria|s__Escherichia_coli\t100.0\n",
+      "chocophlan/g__Escherichia.s__Escherichia_coli.centroids.v201901_v31.ffn": ">seq\nACGT\n",
+      "uniref90/uniref90_201901b_full.dmnd": "placeholder\n"
+    },
+    "has": [
+      "--taxonomic-profile"
+    ],
+    "lacks": [
+      "--bypass-prescreen"
+    ],
+    "why": "With bypass-prescreen set, HUMAnN builds its nucleotide database from every file of the ChocoPhlAn directory and ignores the species in the profile, so the required profile and the prescreen threshold would not affect the search at all.",
+    "source": "https://raw.githubusercontent.com/biobakery/humann/9c6dfef873837c0ed281e1093718769d1aea98c9/humann/search/prescreen.py"
+  },
+  {
+    "finding": "N0458",
+    "node": "samtools_fastx",
+    "inputs": {
+      "input": "{tmp}/aligned.bam",
+      "threads": 1,
+      "skipped_flags": "0"
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n"
+    },
+    "has": [
+      "-F 0"
+    ],
+    "why": "samtools -F replaces its default 0x900 instead of adding to it, and -F 0 is the documented way to keep secondary and supplementary records, so a stored 0 must reach the command.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/doc/samtools-fasta.1"
+  },
+  {
+    "finding": "N0466",
+    "node": "samtools_fastx",
+    "inputs": {
+      "input": "{tmp}/aligned.bam",
+      "threads": 1,
+      "output_format": "fasta",
+      "illumina_casava": true,
+      "index_format": "i8"
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n"
+    },
+    "has": [
+      "samtools fasta",
+      " -i ",
+      "--index-format i8"
+    ],
+    "why": "samtools prints -i for both fasta and fastq, and htslib writes the Casava field in the name line the two formats share.",
+    "source": "https://raw.githubusercontent.com/samtools/samtools/6efb9b6da35224cf804921dedecf9fb8f411365d/bam_fastq.c"
+  },
+  {
+    "finding": "N1408",
+    "node": "copasi_simulation",
+    "inputs": {
+      "model_file": "{tmp}/model.xml",
+      "input_format": "sbml"
+    },
+    "make": {
+      "model.xml": "<sbml level=\"3\" version=\"2\"></sbml>\n"
+    },
+    "refuses": "scheduled_task",
+    "why": "An SBML import creates the default tasks but marks none of them to run, and CopasiSE runs only scheduled tasks, so it saves the model, exits 0 and writes no report.",
+    "source": "https://raw.githubusercontent.com/copasi/COPASI/d1ad0fd8b4f2246639b37c75c8e320c525426d7a/copasi/CopasiSE/CopasiSE.cpp"
+  },
+  {
+    "finding": "N1291",
+    "node": "featurecounts",
+    "inputs": {
+      "alignment": "{tmp}/aligned.bam",
+      "reference_gene_sets": "{tmp}/genes.gtf",
+      "strandness": "2",
+      "feature_type": "CDS",
+      "attribute": "transcript_id"
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n",
+      "genes.gtf": "chr1\ttest\texon\t1\t100\t.\t+\t.\tgene_id \"g1\";\n"
+    },
+    "has": [
+      "-s 2",
+      "-t CDS",
+      "-g transcript_id"
+    ],
+    "lacks": [
+      "-s 0",
+      "-t exon",
+      "-g gene_id"
+    ],
+    "why": "featureCounts reads -s as unstranded, stranded or reversely stranded and -t and -g as the feature type and the grouping attribute, so a graph that sets the older names must not be counted unstranded at exon level.",
+    "source": "https://raw.githubusercontent.com/ShiLab-Bioinformatics/subread/master/src/readSummary.c"
+  },
+  {
+    "finding": "N1294",
+    "node": "featurecounts",
+    "inputs": {
+      "alignment": "{tmp}/aligned.bam",
+      "anno_select": "builtin",
+      "summarization_level": true
+    },
+    "make": {
+      "aligned.bam": "BAM\u0001 placeholder\n"
+    },
+    "has": [
+      " -f "
+    ],
+    "why": "featureCounts -f counts at feature level whatever the annotation format, the built-in SAF annotation included.",
+    "source": "https://raw.githubusercontent.com/ShiLab-Bioinformatics/subread/master/src/readSummary.c"
+  },
+  {
+    "finding": "N1206",
+    "node": "mafft",
+    "inputs": {
+      "input": "{tmp}/genes.fasta",
+      "strategy": "einsi"
+    },
+    "make": {
+      "genes.fasta": ">a\nACGTACGT\n>b\nACGTTCGT\n"
+    },
+    "has": [
+      "--ep\n0\n--genafpair\n--maxiterate\n1000"
+    ],
+    "why": "The MAFFT manual gives E-INS-i as mafft --ep 0 --genafpair --maxiterate 1000 and recommends the zero offset for the large gaps this strategy is for, while L-INS-i and G-INS-i are listed without it.",
+    "source": "https://mafft.cbrc.jp/alignment/software/manual/manual.html"
+  },
+  {
+    "finding": "N1172",
+    "node": "metaphlan",
+    "inputs": {
+      "reads": [
+        "{tmp}/reads.fastq"
+      ],
+      "database": "{tmp}/db",
+      "index": "mpa_vJun23_CHOCOPhlAnSGB_202403",
+      "stat": "npos_lr"
+    },
+    "make": {
+      "reads.fastq": "@r1\nACGT\n+\n!!!!\n",
+      "db/placeholder.txt": "x\n"
+    },
+    "refuses": "npos_lr",
+    "why": "The parser takes npos_lr and nreads_lr but nothing computes them: every clade keeps coverage 0 and the profile holds only UNCLASSIFIED, with exit 0.",
+    "source": "https://raw.githubusercontent.com/biobakery/MetaPhlAn/b2293b0d319237c2312e628e5ab2a13095df7e3b/metaphlan/metaphlan.py"
+  },
+  {
+    "finding": "N0902",
+    "node": "quast",
+    "inputs": {
+      "assembly": [
+        "{tmp}/contigs.fa"
+      ],
+      "gff": "{tmp}/genes.gff"
+    },
+    "make": {
+      "contigs.fa": ">c1\nACGTACGT\n",
+      "genes.gff": "c1\ttest\tgene\t1\t8\t.\t+\t.\tID=g1\n"
+    },
+    "refuses": "gff needs a reference",
+    "why": "QUAST runs its feature analysis only where contigs are aligned to a reference, so features given without one leave the report without any feature statistics and without a warning.",
+    "source": "https://raw.githubusercontent.com/ablab/quast/c3eb988/quast.py"
+  },
+  {
+    "finding": "N0972",
+    "node": "deeptools_bamcoverage",
+    "inputs": {
+      "bam": "{tmp}/sample.bam",
+      "bam_index": "{tmp}/sample.bam.bai",
+      "center_reads": true
+    },
+    "make": {
+      "sample.bam": "BAM\u0001 placeholder\n",
+      "sample.bam.bai": "BAI\u0001\n"
+    },
+    "refuses": "center_reads needs extend_reads",
+    "why": "Centring uses the fragment length; without --extendReads deepTools returns the aligned blocks of a read before it reaches the centring step, so the track is uncentred and nothing says so.",
+    "source": "https://raw.githubusercontent.com/deeptools/deepTools/ea0f68bb4a1587d713dacb3791861308751ef7d0/deeptools/countReadsPerBin.py"
+  }
+]

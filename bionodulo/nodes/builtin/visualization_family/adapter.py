@@ -1005,8 +1005,12 @@ def _read_ma_rows(
             mean = _parse_float(row[mean_index] if mean_index < len(row) else None)
             logfc = _parse_float(row[logfc_index] if logfc_index < len(row) else None)
             pvalue = _parse_float(row[pvalue_index] if pvalue_index < len(row) else None)
-            if mean is None or logfc is None or pvalue is None or mean <= 0:
+            if mean is None or logfc is None or mean <= 0:
                 continue
+            if pvalue is None:
+                # DESeq2 leaves padj empty for many low-count genes; its own
+                # plotMA still draws them, as not significant.
+                pvalue = 1.0
             if gene_index is not None and gene_index < len(row):
                 gene = row[gene_index].strip()
             else:
@@ -1240,8 +1244,8 @@ def _colour_map(up_color: str, down_color: str, ns_color: str) -> dict[str, str]
     return {"Up": up_color, "Down": down_color, "NS": ns_color}
 
 
-def _categorical_palette(values: list[str]) -> dict[str, str]:
-    palette = [
+def _categorical_palette(values: list[str], palette: str = "") -> dict[str, str]:
+    colours = [
         "#2563EB",
         "#DC2626",
         "#16A34A",
@@ -1252,13 +1256,16 @@ def _categorical_palette(values: list[str]) -> dict[str, str]:
         "#4D7C0F",
     ]
     categories = sorted({value or "Unlabelled" for value in values})
-    return {category: palette[index % len(palette)] for index, category in enumerate(categories)}
+    if palette and palette.strip().lower() != "default":
+        return {category: _line_colour(palette, index) for index, category in enumerate(categories)}
+    return {category: colours[index % len(colours)] for index, category in enumerate(categories)}
 
 
 def _scatter_color_data(
     points: list[ScatterPoint],
     *,
     color_column: str,
+    palette: str = "",
 ) -> tuple[str, dict[str, str] | None, tuple[float, float] | None]:
     if not color_column:
         return "none", None, None
@@ -1267,7 +1274,7 @@ def _scatter_color_data(
     if all(value is not None for value in numeric_values) and len(set(values)) > 8:
         numbers = [float(value) for value in numeric_values if value is not None]
         return "numeric", None, (min(numbers), max(numbers))
-    return "categorical", _categorical_palette(values), None
+    return "categorical", _categorical_palette(values, palette), None
 
 
 def _scatter_point_color(
@@ -1359,6 +1366,45 @@ def _bar_value_range(rows: list[BarDatum]) -> tuple[float, float]:
     return (low - pad, high + pad)
 
 
+#: The basic colour names of the CSS specification, for charts that take a
+#: colour as free text.
+BASIC_COLOUR_NAMES: dict[str, str] = {
+    "aqua": "#00FFFF",
+    "black": "#000000",
+    "blue": "#0000FF",
+    "fuchsia": "#FF00FF",
+    "gray": "#808080",
+    "green": "#008000",
+    "grey": "#808080",
+    "lime": "#00FF00",
+    "maroon": "#800000",
+    "navy": "#000080",
+    "olive": "#808000",
+    "purple": "#800080",
+    "red": "#FF0000",
+    "silver": "#C0C0C0",
+    "teal": "#008080",
+    "white": "#FFFFFF",
+    "yellow": "#FFFF00",
+}
+BAR_PALETTE_NAMES = frozenset({"steelblue", "default", "tab10", "set1", "set2"})
+
+
+def _paler(color: str, steps: int) -> str:
+    """The shade a later group gets of one chosen colour."""
+    if steps <= 0:
+        return color
+    factor = min(0.6, 0.18 * steps)
+    channels = tuple(int(round(value + (255 - value) * factor)) for value in _hex_to_rgb(color))
+    return "#{:02X}{:02X}{:02X}".format(*channels)
+
+
+def _bar_colour_name(color: Any) -> str:
+    """The hex value of a colour a person may write as a name, or '' if unknown."""
+    text = str(color or "").strip()
+    return _normalise_hex_color(text, "") or BASIC_COLOUR_NAMES.get(text.lower(), "")
+
+
 def _bar_colour(color: str, group_index: int) -> str:
     default_palette = [
         "#2563EB",
@@ -1368,12 +1414,12 @@ def _bar_colour(color: str, group_index: int) -> str:
         "#EA580C",
         "#0891B2",
     ]
-    normalized = _normalise_hex_color(color, "")
-    if normalized:
-        return normalized
-    if color.lower() in {"steelblue", "default", "tab10", "set1", "set2"}:
+    if str(color or "").strip().lower() in BAR_PALETTE_NAMES:
         return default_palette[group_index % len(default_palette)]
-        return default_palette[group_index % len(default_palette)]
+    chosen = _bar_colour_name(color)
+    if chosen:
+        return _paler(chosen, group_index)
+    return default_palette[group_index % len(default_palette)]
 
 
 def _line_colour(palette: str, series_index: int) -> str:
@@ -1728,9 +1774,11 @@ def _read_bam_coverage(
     with pysam.AlignmentFile(str(path), "rb", **alignment_kwargs) as alignment:
         for start in range(region_start, region_end, window):
             end = min(start + window, region_end)
-            total = 0
-            for pileup in alignment.pileup(chromosome, start, end, truncate=True):
-                total += pileup.nsegments
+            # count_coverage counts the bases a read really carries, so an
+            # intron or a deletion is not counted as covered and deep data is
+            # not capped, as a pileup column count would be.
+            counts = alignment.count_coverage(chromosome, start, end, quality_threshold=0)
+            total = sum(sum(per_base) for per_base in counts)
             bins.append(
                 CoverageBin(
                     chromosome=chromosome,
@@ -1755,7 +1803,9 @@ def _read_bigwig_coverage(path: Path, *, region: tuple[str, int, int], window_si
     try:
         for start in range(region_start, region_end, window):
             end = min(start + window, region_end)
-            value = handle.stats(chromosome, start, end, type="mean")[0]
+            # Without exact the answer comes from the zoom levels, which pyBigWig
+            # documents as approximate.
+            value = handle.stats(chromosome, start, end, type="mean", exact=True)[0]
             bins.append(
                 CoverageBin(
                     chromosome=chromosome,
@@ -2057,6 +2107,22 @@ def _bootstrap_value(name: str) -> float | None:
     if any(value is None or not 0 <= value <= 100 for value in values):
         return None
     return values[-1]
+
+
+def _bootstrap_scale(root: TreeNode) -> float:
+    """100 when the tree writes its supports as fractions, 1 otherwise.
+
+    FastTree and Bayesian programs write supports between 0 and 1, and the
+    threshold of this node is a percentage.
+    """
+    supports = [
+        value
+        for node in _tree_internal_nodes(root)
+        if (value := _bootstrap_value(node.name)) is not None
+    ]
+    if supports and all(value <= 1.0 for value in supports) and any(value > 0.0 for value in supports):
+        return 100.0
+    return 1.0
 
 
 def _polar_tree_positions(
@@ -2763,6 +2829,8 @@ def _render_png(
     layout: PlotLayout,
     logfc_threshold: float,
     colours: dict[str, str],
+    title: str = "",
+    label_top_n: int = 0,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -2799,7 +2867,63 @@ def _render_png(
         y = int(round(_project_y(point.neg_log_p, bounds, layout)))
         _draw_circle(pixels, layout.width, layout.height, x, y, 4, rgb_colours[point.regulation])
 
+    _draw_xy_labels(
+        pixels,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=0.0,
+        y_max=bounds.y_max,
+        title=title,
+        x_label="log2 fold change",
+        y_label="-log10 p",
+    )
+    _draw_plot_legend(
+        pixels,
+        layout=layout,
+        entries=[(label, colours[label]) for label in ("Up", "Down", "NS") if label in colours],
+    )
+    labels = sorted(points, key=lambda point: point.neg_log_p, reverse=True)[: max(label_top_n, 0)]
+    _draw_point_labels(
+        pixels,
+        layout=layout,
+        labels=[
+            (
+                int(round(_project_x(point.logfc, bounds, layout))),
+                int(round(_project_y(point.neg_log_p, bounds, layout))),
+                point.gene,
+            )
+            for point in labels
+            if point.gene
+        ],
+    )
+
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _draw_plot_legend(
+    pixels: bytearray,
+    *,
+    layout: PlotLayout,
+    entries: list[tuple[str, str]],
+) -> None:
+    """Name the colours of a PNG plot in its top-right corner."""
+    if len(entries) < 2:
+        return
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    width, height = layout.width, layout.height
+    right_edge = width - layout.right
+    swatch = font.GLYPH_H
+    for index, (name, colour) in enumerate(entries):
+        text = name if len(name) <= 14 else name[:13] + "."
+        row_y = layout.top + 6 + index * (swatch + 4)
+        text_x = right_edge - font.text_width(text, 1) - 6
+        box_x = text_x - swatch - 4
+        for y in range(row_y, row_y + swatch):
+            for x in range(box_x, box_x + swatch):
+                _set_pixel(pixels, width, height, x, y, _hex_to_rgb(colour))
+        font.draw_text(pixels, width, height, text_x, row_y, text, (51, 65, 85), 1)
 
 
 def _render_volcano_html(
@@ -3058,6 +3182,8 @@ def _render_ma_png(
     logfc_threshold: float,
     significant_color: str,
     ns_color: str,
+    title: str = "",
+    label_top_n: int = 0,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -3093,7 +3219,57 @@ def _render_ma_png(
         y = int(round(_project_ma_y(point.logfc, bounds, layout)))
         _draw_circle(pixels, layout.width, layout.height, x, y, 4, significant_rgb if point.significant else ns_rgb)
 
+    _draw_xy_labels(
+        pixels,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=bounds.y_min,
+        y_max=bounds.y_max,
+        title=title,
+        x_label="log2 mean expression",
+        y_label="log2 fold change",
+    )
+    labels = [
+        point
+        for point in sorted(points, key=lambda item: abs(item.logfc), reverse=True)
+        if point.significant and point.gene
+    ][: max(label_top_n, 0)]
+    _draw_point_labels(
+        pixels,
+        layout=layout,
+        labels=[
+            (
+                int(round(_project_ma_x(point.log_mean, bounds, layout))),
+                int(round(_project_ma_y(point.logfc, bounds, layout))),
+                point.gene,
+            )
+            for point in labels
+        ],
+    )
+
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _draw_point_labels(
+    pixels: bytearray,
+    *,
+    layout: PlotLayout,
+    labels: list[tuple[int, int, str]],
+) -> None:
+    """Write a name beside each given point of a scatter-like PNG."""
+    if not labels:
+        return
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    width, height = layout.width, layout.height
+    right_edge = width - layout.right
+    for x, y, name in labels:
+        text = name if len(name) <= 16 else name[:15] + "."
+        start = x + 6
+        if start + font.text_width(text, 1) > right_edge:
+            start = max(layout.left, x - 6 - font.text_width(text, 1))
+        font.draw_text(pixels, width, height, start, max(2, y - font.GLYPH_H // 2), text, (51, 65, 85), 1)
 
 
 def _render_ma_html(
@@ -3257,6 +3433,7 @@ def _render_scatter_svg(
     point_size: int,
     alpha: float,
     regression: bool,
+    palette: str = "",
 ) -> None:
     x0 = layout.left
     x1 = layout.width - layout.right
@@ -3265,6 +3442,7 @@ def _render_scatter_svg(
     color_mode, category_colours, numeric_range = _scatter_color_data(
         points,
         color_column=color_column,
+        palette=palette,
     )
     size_range = _scatter_size_range(points)
     opacity = _clamp(alpha, 0.1, 1.0)
@@ -3370,6 +3548,11 @@ def _render_scatter_png(
     color_column: str,
     point_size: int,
     regression: bool,
+    title: str = "",
+    xlabel: str = "",
+    ylabel: str = "",
+    alpha: float = 1.0,
+    palette: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -3410,6 +3593,7 @@ def _render_scatter_png(
     color_mode, category_colours, numeric_range = _scatter_color_data(
         points,
         color_column=color_column,
+        palette=palette,
     )
     size_range = _scatter_size_range(points)
     for point in points:
@@ -3424,9 +3608,35 @@ def _render_scatter_png(
             )
         )
         radius = int(round(_scatter_radius(point, point_size=point_size, size_range=size_range)))
-        _draw_circle(pixels, layout.width, layout.height, x, y, radius, colour)
+        _draw_circle(pixels, layout.width, layout.height, x, y, radius, _over(colour, background, alpha))
+
+    _draw_xy_labels(
+        pixels,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=bounds.y_min,
+        y_max=bounds.y_max,
+        title=title,
+        x_label=xlabel,
+        y_label=ylabel,
+    )
+    if color_mode == "categorical" and category_colours:
+        _draw_plot_legend(
+            pixels,
+            layout=layout,
+            entries=list(category_colours.items()),
+        )
 
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _over(colour: tuple[int, int, int], background: tuple[int, int, int], alpha: float) -> tuple[int, int, int]:
+    """A colour drawn with the given transparency over the plot background."""
+    ratio = _clamp(alpha, 0.1, 1.0)
+    return tuple(  # type: ignore[return-value]
+        int(round(value * ratio + base * (1.0 - ratio))) for value, base in zip(colour, background, strict=True)
+    )
 
 
 def _json_for_script(value: Any) -> str:
@@ -3487,10 +3697,12 @@ def _scatter_html_traces(
     point_size: int,
     alpha: float,
     regression: bool,
+    palette: str = "",
 ) -> list[dict[str, Any]]:
     color_mode, category_colours, numeric_range = _scatter_color_data(
         points,
         color_column=color_column,
+        palette=palette,
     )
     size_range = _scatter_size_range(points)
     traces: list[dict[str, Any]] = []
@@ -3582,6 +3794,7 @@ def _render_scatter_html(
     point_size: int,
     alpha: float,
     regression: bool,
+    palette: str = "",
 ) -> None:
     traces = _scatter_html_traces(
         points=points,
@@ -3591,6 +3804,7 @@ def _render_scatter_html(
         point_size=point_size,
         alpha=alpha,
         regression=regression,
+        palette=palette,
     )
     plot_layout = {
         "title": {"text": title},
@@ -4642,6 +4856,7 @@ def _render_coverage_png(
     bounds: PlotBounds,
     layout: PlotLayout,
     fill_color: str,
+    title: str = "",
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -4668,6 +4883,18 @@ def _render_coverage_png(
         for y in range(max(y0, y_value), y1 + 1):
             for x in range(max(x0, x_start), min(x1, max(x_start, x_end)) + 1):
                 _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+
+    _draw_xy_labels(
+        pixels,
+        layout=layout,
+        x_min=bounds.x_min,
+        x_max=bounds.x_max,
+        y_min=0.0,
+        y_max=bounds.y_max,
+        title=title,
+        x_label=bins[0].chromosome if bins else "",
+        y_label="coverage",
+    )
 
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -4796,10 +5023,13 @@ def _render_tree_svg(
         'fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>',
     ]
 
+    branch_scale = _bootstrap_scale(root)
     for parent, child in _tree_edges(root):
         parent_x, parent_y = positions[id(parent)]
         child_x, child_y = positions[id(child)]
         support = _bootstrap_value(child.name)
+        if support is not None:
+            support *= branch_scale
         colour = "#111827"
         if color_branches and support is not None:
             colour = "#16A34A" if support >= bootstrap_threshold else "#DC2626"
@@ -4816,8 +5046,11 @@ def _render_tree_svg(
                 f'stroke-width="{max(branch_width, 0.5):.2f}"/>'
             )
 
+    support_scale = _bootstrap_scale(root)
     for node in _tree_internal_nodes(root):
         support = _bootstrap_value(node.name)
+        if support is not None:
+            support *= support_scale
         if not show_bootstrap or support is None or support < bootstrap_threshold:
             continue
         x, y = positions[id(node)]
@@ -4883,10 +5116,13 @@ def _render_tree_html(
     max_depth = _tree_max_depth(root, 0.0)
 
     branch_traces: list[dict[str, Any]] = []
+    branch_scale = _bootstrap_scale(root)
     for parent, child in _tree_edges(root):
         parent_x, parent_y = positions[id(parent)]
         child_x, child_y = positions[id(child)]
         support = _bootstrap_value(child.name)
+        if support is not None:
+            support *= branch_scale
         colour = "#111827"
         if color_branches and support is not None:
             colour = "#16A34A" if support >= bootstrap_threshold else "#DC2626"
@@ -4931,10 +5167,13 @@ def _render_tree_html(
     }
     traces = [*branch_traces, tip_trace]
 
+    support_scale = _bootstrap_scale(root)
     bootstrap_nodes = [
         node
         for node in _tree_internal_nodes(root)
-        if (support := _bootstrap_value(node.name)) is not None and show_bootstrap and support >= bootstrap_threshold
+        if (support := _bootstrap_value(node.name)) is not None
+        and show_bootstrap
+        and support * support_scale >= bootstrap_threshold
     ]
     if bootstrap_nodes:
         traces.append(
@@ -5018,6 +5257,9 @@ def _render_tree_png(
     color_branches: bool,
     bootstrap_threshold: float,
     layout: PlotLayout,
+    title: str = "",
+    show_bootstrap: bool = False,
+    tip_label_size: int = 10,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -5073,7 +5315,95 @@ def _render_tree_png(
         x, y = positions[id(leaf)]
         _draw_circle(pixels, layout.width, layout.height, int(round(x)), int(round(y)), 3, (37, 99, 235))
 
+    _draw_tree_text(
+        pixels,
+        root=root,
+        positions=positions,
+        tree_layout=tree_layout,
+        layout=layout,
+        title=title,
+        show_bootstrap=show_bootstrap,
+        bootstrap_threshold=bootstrap_threshold,
+        tip_label_size=tip_label_size,
+    )
+
     _write_png(path, layout.width, layout.height, pixels)
+
+
+def _draw_tree_text(
+    pixels: bytearray,
+    *,
+    root: TreeNode,
+    positions: dict[int, tuple[float, float]],
+    tree_layout: str,
+    layout: PlotLayout,
+    title: str,
+    show_bootstrap: bool,
+    bootstrap_threshold: float,
+    tip_label_size: int,
+) -> None:
+    """Write the title, the tip names and the support values on a tree PNG."""
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    width, height = layout.width, layout.height
+    x0, x1 = layout.left, width - layout.right
+    label_color = (17, 24, 39)
+    if title:
+        scale = font.fit_scale(title, max(40, x1 - x0), preferred=2)
+        font.draw_text_centered(
+            pixels,
+            width,
+            height,
+            (x0 + x1) // 2,
+            max(2, (layout.top - font.GLYPH_H * scale) // 2),
+            title,
+            label_color,
+            scale,
+        )
+
+    tip_scale = max(1, min(3, round(tip_label_size / font.GLYPH_H)))
+    for leaf in _tree_leaves(root):
+        name = leaf.name.strip()
+        if not name:
+            continue
+        x, y = positions[id(leaf)]
+        text = name if len(name) <= 20 else name[:19] + "."
+        text_width = font.text_width(text, tip_scale)
+        if tree_layout == "rectangular" or x >= layout.left + layout.plot_width / 2:
+            start = int(round(x)) + 6
+            if start + text_width > width - 2:
+                start = max(2, int(round(x)) - 6 - text_width)
+        else:
+            start = max(2, int(round(x)) - 6 - text_width)
+        font.draw_text(
+            pixels,
+            width,
+            height,
+            start,
+            max(2, int(round(y)) - font.GLYPH_H * tip_scale // 2),
+            text,
+            label_color,
+            tip_scale,
+        )
+
+    if not show_bootstrap:
+        return
+    support_scale = _bootstrap_scale(root)
+    for node in _tree_internal_nodes(root):
+        support = _bootstrap_value(node.name)
+        if support is None or support * support_scale < bootstrap_threshold:
+            continue
+        x, y = positions[id(node)]
+        font.draw_text(
+            pixels,
+            width,
+            height,
+            int(round(x)) + 4,
+            max(2, int(round(y)) - font.GLYPH_H - 2),
+            node.name.strip(),
+            (71, 85, 105),
+            1,
+        )
 
 
 def _panel_grid(layout: PlotLayout) -> list[tuple[float, float, float, float]]:
@@ -5251,15 +5581,31 @@ def _render_vcf_stats_png(
     min_quality: float,
     max_quality: float | None,
     layout: PlotLayout,
+    title: str = "",
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     panels = _panel_grid(layout)
+    if title:
+        scale = font.fit_scale(title, max(40, layout.plot_width), preferred=2)
+        font.draw_text_centered(
+            pixels,
+            layout.width,
+            layout.height,
+            layout.width // 2,
+            max(2, (layout.top - font.GLYPH_H * scale) // 2),
+            title,
+            (17, 24, 39),
+            scale,
+        )
     _draw_panel_bars_png(
         pixels,
         layout,
         panels[0],
         [(key, value) for key, value in stats.variant_types.items() if value > 0],
         (37, 99, 235),
+        panel_title="Variant Types",
     )
     _draw_panel_histogram_png(
         pixels,
@@ -5267,6 +5613,7 @@ def _render_vcf_stats_png(
         panels[1],
         _histogram(stats.qualities, quality_bins, min_quality if min_quality > 0 else None, max_quality),
         (8, 145, 178),
+        panel_title="Quality Distribution",
     )
     _draw_panel_bars_png(
         pixels,
@@ -5274,6 +5621,9 @@ def _render_vcf_stats_png(
         panels[2],
         [("Transitions", stats.transitions), ("Transversions", stats.transversions)],
         (22, 163, 74),
+        panel_title=(
+            f"Ti/Tv Ratio: {stats.titv_ratio:g}" if stats.titv_ratio is not None else "Ti/Tv Ratio: N/A"
+        ),
     )
     _draw_panel_bars_png(
         pixels,
@@ -5284,6 +5634,7 @@ def _render_vcf_stats_png(
             key=lambda item: _chromosome_sort_key(item[0].removeprefix("chr").removeprefix("CHR")),
         ),
         (147, 51, 234),
+        panel_title="Variants per Chromosome",
     )
     _write_png(path, layout.width, layout.height, pixels)
 
@@ -5473,9 +5824,19 @@ def _draw_panel_bars_png(
     panel: tuple[float, float, float, float],
     items: list[tuple[str, int]],
     colour: tuple[int, int, int],
+    panel_title: str = "",
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     x0, y0, x1, y1 = _draw_panel_frame(pixels, layout, panel)
+    if panel_title:
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, (x0 + x1) // 2, y0 + 8, panel_title, (17, 24, 39), 1
+        )
     if not items:
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, (x0 + x1) // 2, (y0 + y1) // 2, "No data", (100, 116, 139), 1
+        )
         return
     chart_x0 = x0 + 34
     chart_y0 = y0 + 36
@@ -5492,6 +5853,14 @@ def _draw_panel_bars_png(
         for py in range(rect_y0, chart_y1 + 1):
             for px in range(rect_x0, rect_x1 + 1):
                 _set_pixel(pixels, layout.width, layout.height, px, py, colour)
+        centre = (rect_x0 + rect_x1) // 2
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, centre, max(y0 + 18, rect_y0 - 9), str(value), (51, 65, 85), 1
+        )
+        label = items[index][0]
+        room = max(3, int(band // font.char_width(1)))
+        text = label if len(label) <= room else label[: max(1, room - 1)] + "."
+        font.draw_text_centered(pixels, layout.width, layout.height, centre, chart_y1 + 6, text, (51, 65, 85), 1)
 
 
 def _draw_panel_histogram_png(
@@ -5500,9 +5869,19 @@ def _draw_panel_histogram_png(
     panel: tuple[float, float, float, float],
     histogram: list[tuple[float, float, int]],
     colour: tuple[int, int, int],
+    panel_title: str = "",
 ) -> None:
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
     x0, y0, x1, y1 = _draw_panel_frame(pixels, layout, panel)
+    if panel_title:
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, (x0 + x1) // 2, y0 + 8, panel_title, (17, 24, 39), 1
+        )
     if not histogram:
+        font.draw_text_centered(
+            pixels, layout.width, layout.height, (x0 + x1) // 2, (y0 + y1) // 2, "No data", (100, 116, 139), 1
+        )
         return
     chart_x0 = x0 + 34
     chart_y0 = y0 + 36
@@ -5518,6 +5897,22 @@ def _draw_panel_histogram_png(
         for py in range(rect_y0, chart_y1 + 1):
             for px in range(rect_x0, rect_x1 + 1):
                 _set_pixel(pixels, layout.width, layout.height, px, py, colour)
+    low = histogram[0][0]
+    high = histogram[-1][1]
+    font.draw_text(pixels, layout.width, layout.height, chart_x0, chart_y1 + 6, _format_tick(low), (51, 65, 85), 1)
+    font.draw_text(
+        pixels,
+        layout.width,
+        layout.height,
+        max(chart_x0, chart_x1 - font.text_width(_format_tick(high), 1)),
+        chart_y1 + 6,
+        _format_tick(high),
+        (51, 65, 85),
+        1,
+    )
+    font.draw_text(
+        pixels, layout.width, layout.height, x0 + 4, chart_y0 - 2, str(max_count), (51, 65, 85), 1
+    )
 
 
 def _render_circos_svg(
@@ -6670,6 +7065,7 @@ def _render_bar_png(
     title: str = "",
     x_label: str = "",
     y_label: str = "",
+    show_values: bool = False,
 ) -> None:
     pixels = bytearray([255, 255, 255]) * (layout.width * layout.height)
     background = (248, 250, 252)
@@ -6681,6 +7077,7 @@ def _render_bar_png(
     groups = _bar_groups(rows)
     grouped = {(row.category, row.group or "Value"): row.value for row in rows}
     value_min, value_max = _bar_value_range(rows)
+    value_labels: list[tuple[int, int, str, Any]] = []
     x0 = layout.left
     x1 = layout.width - layout.right
     y0 = layout.top
@@ -6715,6 +7112,9 @@ def _render_bar_png(
                 for y in range(rect_y0, rect_y1 + 1):
                     for x in range(rect_x0, rect_x1 + 1):
                         _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+                if show_values:
+                    end_x = rect_x1 + 3 if value >= 0 else rect_x0 - 3
+                    value_labels.append((end_x, (rect_y0 + rect_y1) // 2, f"{value:g}", value < 0))
     else:
         zero_y = _bar_project_y(0.0, value_min, value_max, layout)
         category_band = layout.plot_width / max(1, len(categories))
@@ -6736,6 +7136,19 @@ def _render_bar_png(
                 for y in range(rect_y0, rect_y1 + 1):
                     for x in range(rect_x0, rect_x1 + 1):
                         _set_pixel(pixels, layout.width, layout.height, x, y, colour)
+                if show_values:
+                    top_y = rect_y0 - 9 if value >= 0 else rect_y1 + 2
+                    value_labels.append(((rect_x0 + rect_x1) // 2, top_y, f"{value:g}", None))
+
+    if value_labels or len(groups) > 1:
+        _draw_bar_values_and_legend(
+            pixels,
+            layout=layout,
+            orientation=orientation,
+            value_labels=value_labels,
+            groups=groups,
+            color=color,
+        )
 
     _draw_bar_labels(
         pixels,
@@ -6760,6 +7173,43 @@ def _format_tick(value: float) -> str:
     if abs(value) >= 1000 or (value != 0 and abs(value) < 0.01):
         return f"{value:.3g}"
     return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def _draw_bar_values_and_legend(
+    pixels: bytearray,
+    *,
+    layout: PlotLayout,
+    orientation: str,
+    value_labels: list[tuple[int, int, str, Any]],
+    groups: list[str],
+    color: str,
+) -> None:
+    """Draw the value beside every bar and, for grouped bars, name the groups."""
+    from bionodulo.nodes.builtin import _bitmap_font as font
+
+    width, height = layout.width, layout.height
+    text_color = (51, 65, 85)
+    for x, y, text, to_the_left in value_labels:
+        if orientation == "horizontal":
+            start = x - font.text_width(text, 1) if to_the_left else x
+            font.draw_text(pixels, width, height, max(2, start), y - font.GLYPH_H // 2, text, text_color, 1)
+        else:
+            font.draw_text_centered(pixels, width, height, x, max(2, y), text, text_color, 1)
+
+    if len(groups) <= 1:
+        return
+    x1 = width - layout.right
+    legend_y = layout.top + 6
+    swatch = font.GLYPH_H
+    for group_index, group in enumerate(groups):
+        name = group if len(group) <= 14 else group[:13] + "."
+        row_y = legend_y + group_index * (swatch + 4)
+        text_x = x1 - font.text_width(name, 1) - 4
+        box_x = text_x - swatch - 4
+        for y in range(row_y, row_y + swatch):
+            for x in range(box_x, box_x + swatch):
+                _set_pixel(pixels, width, height, x, y, _hex_to_rgb(_bar_colour(color, group_index)))
+        font.draw_text(pixels, width, height, text_x, row_y, name, text_color, 1)
 
 
 def _draw_bar_labels(
@@ -7860,7 +8310,15 @@ class _CoveragePlotContract(VisualizationNode):
         return {
             "required": {
                 "alignment": ("FILE", {"description": "BAM/CRAM, BigWig, bedGraph, or coverage table"}),
-                "region": ("STRING", {"default": "chr1:1-1000"}),
+                "region": (
+                    "STRING",
+                    {
+                        "default": "chr1:1-1000",
+                        "description": (
+                            "chrom:start-end, counting from 1 and including both ends, as samtools and IGV write it"
+                        ),
+                    },
+                ),
             },
             "optional": {
                 "alignment_index": (
@@ -7893,7 +8351,10 @@ class _CoveragePlotContract(VisualizationNode):
         if output_format not in COVERAGE_OUTPUT_FORMATS:
             raise ValueError(f"Unsupported coverage plot format: {output_format}")
 
-        region = _parse_region(str(kwargs.get("region", "") or ""))
+        chromosome, region_start, region_end = _parse_region(str(kwargs.get("region", "") or ""))
+        # chrom:start-end counts from one and includes both ends, as samtools
+        # and IGV write it; everything below counts from zero.
+        region = (chromosome, max(0, region_start - 1), region_end)
         window_size = max(_coerce_int(kwargs.get("window_size", 50), 50), 1)
         alignment_path = Path(str(kwargs["alignment"]))
         alignment_suffix = alignment_path.suffix.lower()
@@ -7969,6 +8430,7 @@ class _CoveragePlotContract(VisualizationNode):
                 bounds=bounds,
                 layout=layout,
                 fill_color=fill_color,
+                title=title,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8076,6 +8538,9 @@ class _PhylogeneticTreeViewerContract(VisualizationNode):
                 color_branches=color_branches,
                 bootstrap_threshold=bootstrap_threshold,
                 layout=layout,
+                title=title,
+                show_bootstrap=show_bootstrap,
+                tip_label_size=tip_label_size,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8181,6 +8646,7 @@ class _VCFStatsChartContract(VisualizationNode):
                 min_quality=min_quality,
                 max_quality=max_quality,
                 layout=layout,
+                title=title,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8419,6 +8885,19 @@ class _BarChartContract(VisualizationNode):
     REQUIRES_EXTERNAL_TOOLS = False
 
     @classmethod
+    def VALIDATE_INPUTS(cls, inputs: dict[str, Any]) -> bool | str:
+        validation = super().VALIDATE_INPUTS(inputs)
+        if validation is not True:
+            return validation
+        colour = str(inputs.get("color", "steelblue") or "steelblue").strip()
+        if colour.lower() not in BAR_PALETTE_NAMES and not _bar_colour_name(colour):
+            return (
+                f"color '{colour}' is not a colour this chart can draw; use a hex value such as "
+                "#2563EB or a basic colour name such as red"
+            )
+        return True
+
+    @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
             "required": {
@@ -8464,6 +8943,18 @@ class _BarChartContract(VisualizationNode):
             y_column=y_column,
             group_column=group_column,
         )
+        # Every renderer keys the values by category and group, so a repeated
+        # key would quietly leave only the last row of it in the chart.
+        seen: set[tuple[str, str]] = set()
+        for row in rows:
+            key = (row.category, row.group or "Value")
+            if key in seen:
+                where = f"'{key[0]}' in group '{key[1]}'" if group_column else f"'{key[0]}'"
+                raise ValueError(
+                    f"Bar chart needs one value per category: {where} occurs more than once in "
+                    f"{x_column}; add up or average the table before charting it"
+                )
+            seen.add(key)
         width_px, height_px = _pixel_dimensions(
             kwargs.get("width", 10.0),
             kwargs.get("height", 6.0),
@@ -8507,6 +8998,7 @@ class _BarChartContract(VisualizationNode):
                 title=title,
                 x_label=x_column,
                 y_label=y_column,
+                show_values=show_values,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8638,6 +9130,8 @@ class _VolcanoPlotContract(VisualizationNode):
                 layout=layout,
                 logfc_threshold=logfc_threshold,
                 colours=colours,
+                title=title,
+                label_top_n=label_top_n,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8767,6 +9261,8 @@ class _MAPlotContract(VisualizationNode):
                 logfc_threshold=logfc_threshold,
                 significant_color=significant_color,
                 ns_color=ns_color,
+                title=title,
+                label_top_n=label_top_n,
             )
 
         if context is not None and hasattr(context, "register_preview"):
@@ -8851,6 +9347,7 @@ class _ScatterPlotContract(VisualizationNode):
         title = str(kwargs.get("title", "Scatter Plot") or "Scatter Plot")
         xlabel = str(kwargs.get("xlabel", "") or x_column)
         ylabel = str(kwargs.get("ylabel", "") or y_column)
+        palette = str(kwargs.get("palette", "default") or "default")
 
         out_dir = _node_output_dir(self, context)
         output_path = out_dir / f"scatter_plot.{output_format}"
@@ -8867,6 +9364,7 @@ class _ScatterPlotContract(VisualizationNode):
                 point_size=point_size,
                 alpha=alpha,
                 regression=regression,
+                palette=palette,
             )
         elif output_format == "html":
             _render_scatter_html(
@@ -8882,6 +9380,7 @@ class _ScatterPlotContract(VisualizationNode):
                 point_size=point_size,
                 alpha=alpha,
                 regression=regression,
+                palette=palette,
             )
         else:
             _render_scatter_png(
@@ -8892,6 +9391,11 @@ class _ScatterPlotContract(VisualizationNode):
                 color_column=color_column,
                 point_size=point_size,
                 regression=regression,
+                title=title,
+                xlabel=xlabel,
+                ylabel=ylabel,
+                alpha=alpha,
+                palette=palette,
             )
 
         if context is not None and hasattr(context, "register_preview"):

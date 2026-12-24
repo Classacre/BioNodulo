@@ -39,6 +39,7 @@ class HUMAnNNode(MetagenomicsCommandNode):
     # environment: the bioconda humann build targets 3.12 but does not say so.
     REQUIRED_CONDA_PACKAGES = ["humann", "python"]
     VERSION = "3.9"
+    CACHE_VERSION = "3.9-prescreen"
     BIOCONDA_VERSION = VERSION
     BIOCONDA_CONSTRAINT = "humann=3.9"
     BIOCONDA_PACKAGE_URL = "https://anaconda.org/bioconda/humann/files?version=3.9"
@@ -270,17 +271,14 @@ class HUMAnNNode(MetagenomicsCommandNode):
             str(inputs.get("threads", 1)),
             "--taxonomic-profile",
             path_value(inputs.get("taxonomic_profile")),
-            # The profile is supplied, so HUMAnN never runs MetaPhlAn
-            # (humann.py:969 takes the profile branch). --bypass-prescreen only
-            # gates *running* it; the profile still drives the custom nucleotide
-            # database. Without this flag HUMAnN version-checks MetaPhlAn by
-            # reading the LAST line of `metaphlan --version` (config.py
-            # metaphlan_version line:-1 column:2) -- but MetaPhlAn 4.2 prints a
-            # second line there ("No complete MetaPhlAn Bowtie2 database found",
-            # or "Installed databases: ..."), so column 2 is a word and the int()
-            # raises. That aborts the run with "CRITICAL ERROR: Can not call
-            # software version for metaphlan", regardless of the database.
-            "--bypass-prescreen",
+            # --bypass-prescreen must not be sent: with it, create_custom_database
+            # (humann/search/prescreen.py) adds every file of the ChocoPhlAn
+            # directory and never reads the species of the profile, so the
+            # required profile and prescreen_threshold would do nothing. HUMAnN
+            # version-checks MetaPhlAn instead by the last line of
+            # `metaphlan --version`, which is only the version below 4.1.2, so
+            # the environment needs such a MetaPhlAn. Build 2 of the bioconda
+            # humann 3.9 package asks for it; build 0 takes any from 4.0.
             "--nucleotide-database",
             path_value(inputs.get("nucleotide_database")),
             "--protein-database",

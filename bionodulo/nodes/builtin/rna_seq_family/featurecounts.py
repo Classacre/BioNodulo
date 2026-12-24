@@ -86,6 +86,7 @@ class FeatureCountsNode(CommandNode):
     CITATION_URLS = [f"{DOI_URL}{FEATURECOUNTS_CITATION_DOI}"]
     CITATION_TEXT = FEATURECOUNTS_CITATION_TEXT
     VERSION = "2.1.1"
+    CACHE_VERSION = "2.1.1-aliases"
     SOURCE_URL = "https://sourceforge.net/projects/subread/files/subread-2.1.1/subread-2.1.1-source.tar.gz/download"
     SOURCE_SHA256 = "6392d7c66831cdd767e58251892a79a51b6fab8ed0ba9671ad5e85ff1ab01eaa"
     UPSTREAM_CLI_SOURCE = "src/readSummary.c"
@@ -134,13 +135,34 @@ class FeatureCountsNode(CommandNode):
             return str(inputs.get("anno_select", "history"))
         return str(inputs.get("anno_select", "history"))
 
+    #: Inputs a graph may carry under an older name: canonical, older, default.
+    ALIASED_INPUTS = (
+        ("strand_specificity", "strandness", "0"),
+        ("gff_feature_type", "feature_type", "exon"),
+        ("gff_feature_attribute", "attribute", "gene_id"),
+    )
+
+    @classmethod
+    def _either(cls, inputs: dict[str, Any], canonical: str, older: str, default: str) -> str:
+        # The engine fills the canonical input with its default, so a value set
+        # only under the older name would otherwise never reach the command.
+        main = str(inputs.get(canonical) or default)
+        alias = str(inputs.get(older) or "")
+        if alias and alias != default and main == default:
+            return alias
+        return main
+
+    @classmethod
+    def _strand(cls, inputs: dict[str, Any]) -> str:
+        return cls._either(inputs, "strand_specificity", "strandness", "0")
+
     @classmethod
     def _feature_type(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("gff_feature_type", inputs.get("feature_type", "exon")))
+        return cls._either(inputs, "gff_feature_type", "feature_type", "exon")
 
     @classmethod
     def _feature_attribute(cls, inputs: dict[str, Any]) -> str:
-        return str(inputs.get("gff_feature_attribute", inputs.get("attribute", "gene_id")))
+        return cls._either(inputs, "gff_feature_attribute", "attribute", "gene_id")
 
     @staticmethod
     def _flag_value(inputs: dict[str, Any], key: str, flag: str) -> str:
@@ -171,7 +193,7 @@ class FeatureCountsNode(CommandNode):
                 "-T",
                 str(inputs.get("threads", 1)),
                 "-s",
-                str(inputs.get("strand_specificity", inputs.get("strandness", "0"))),
+                cls._strand(inputs),
                 "-Q",
                 str(inputs.get("mapping_quality", 0)),
             ]
@@ -185,8 +207,8 @@ class FeatureCountsNode(CommandNode):
                 cmd.extend(flag.split())
         if anno_select != "builtin":
             cmd.extend(["-t", cls._feature_type(inputs), "-g", cls._feature_attribute(inputs)])
-            if inputs.get("summarization_level"):
-                cmd.append("-f")
+        if inputs.get("summarization_level"):
+            cmd.append("-f")
         multifeat = str(inputs.get("multifeat", ""))
         if multifeat:
             cmd.extend(multifeat.split())
@@ -355,9 +377,14 @@ class FeatureCountsNode(CommandNode):
         format_value = str(inputs.get("format", "tabdel_short"))
         if format_value not in cls.FORMAT_OPTIONS:
             return f"format must be one of: {', '.join(cls.FORMAT_OPTIONS)}"
-        strand = str(inputs.get("strand_specificity", inputs.get("strandness", "0")))
+        strand = cls._strand(inputs)
         if strand not in cls.STRAND_OPTIONS:
             return f"strand_specificity must be one of: {', '.join(cls.STRAND_OPTIONS)}"
+        for canonical, older, default in cls.ALIASED_INPUTS:
+            main = str(inputs.get(canonical) or default)
+            alias = str(inputs.get(older) or "")
+            if alias and alias not in (default, main) and main != default:
+                return f"{canonical} is {main} and {older} is {alias}; set only one of the two"
         paired_end_status = str(inputs.get("paired_end_status", "single_end"))
         if paired_end_status not in cls.PAIRED_END_OPTIONS:
             return f"paired_end_status must be one of: {', '.join(cls.PAIRED_END_OPTIONS)}"
@@ -514,9 +541,23 @@ class FeatureCountsNode(CommandNode):
                     {"default": 1, "min": 1, "max": 64, "display": "slider"},
                 ),
                 "count_read_pairs": ("BOOLEAN", {"default": False, "advanced": True}),
-                "feature_type": ("STRING", {"default": "", "advanced": True}),
-                "attribute": ("STRING", {"default": "", "advanced": True}),
-                "strandness": ("STRING", {"default": "0", "options": cls.STRAND_OPTIONS, "advanced": True}),
+                "feature_type": (
+                    "STRING",
+                    {"default": "", "advanced": True, "description": "Compatibility alias for gff_feature_type"},
+                ),
+                "attribute": (
+                    "STRING",
+                    {"default": "", "advanced": True, "description": "Compatibility alias for gff_feature_attribute"},
+                ),
+                "strandness": (
+                    "STRING",
+                    {
+                        "default": "0",
+                        "options": cls.STRAND_OPTIONS,
+                        "advanced": True,
+                        "description": "Compatibility alias for strand_specificity",
+                    },
+                ),
             },
             "hidden": {"output": ("STRING", {})},
         }
