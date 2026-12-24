@@ -88,9 +88,6 @@ SCRIPT_CASES: dict[str, tuple[str, dict[str, Any], str, str]] = {
     "anndata2ri": ("anndata2ri", {"input_object": "a.rds"}, "script_path", "anndata2ri.py"),
     "b2btools_single_sequence": (
         "b2btools_single_sequence", {"input": "a.fa"}, "script_path", "script.py"),
-    "bbgtobigwig": (
-        "bbgtobigwig", {"input1": "a.gff3", "chromfile": "c.len", "input_format": "gff3"}, "converter_script",
-        "gff_to_bed_converter.py"),
     "biapy": (
         "biapy", {"selected_mode": "custom_cfg", "config_path": "c.yaml"}, "create_yaml_script", "create_yaml.py"),
     "bioext_bealign": (
@@ -635,5 +632,5 @@ def test_a_helper_set_up_for_a_search_path_node_is_started_by_its_absolute_path(
 def test_the_cases_cover_every_node_type_of_the_package(registry: NodeRegistry) -> None:
     covered = {case[0] for case in (*SCRIPT_CASES.values(), *COMMAND_CASES.values())}
 
-    assert len(covered) == 39 - 1  # som.py takes a choice of two names and is tested apart
+    assert len(covered) == 38 - 1  # som.py takes a choice of two names and is tested apart
     assert all(registry.get(node_id) is not None for node_id in covered)

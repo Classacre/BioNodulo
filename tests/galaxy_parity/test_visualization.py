@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 import shlex
 from pathlib import Path
 
 import pytest
+
+from bionodulo.nodes.scripts import script_path
 
 from tests.galaxy_parity._helpers import _galaxy_helper, _node_class
 from tests.support.builtin_registry import shared_builtin_registry
@@ -53,7 +56,8 @@ def test_charts_renders_rscript_command_outputs_and_validation(tmp_path: Path) -
     helper = _galaxy_helper(tmp_path, "charts.r") / "charts.r"
     assert node_class.render_command({**inputs, "charts_script": str(helper)}) == (
         "mkdir -p /work/charts && cd /work/charts && "
-        f"Rscript {shlex.quote(str(helper))} -w ./ -m histogram -i 'tabular data.tsv' -c 'key1: 2, key2: 3' "
+        f"Rscript {shlex.quote(str(helper))} -w {shlex.quote(helper.parent.as_posix() + '/')} "
+        "-m histogram -i 'tabular data.tsv' -c 'key1: 2, key2: 3' "
         "-s 'bins: 10' -o /work/charts/output.tsv"
     )
     assert node_class.render_command(
@@ -77,7 +81,7 @@ def test_charts_renders_rscript_command_outputs_and_validation(tmp_path: Path) -
     assert node_class.VALIDATE_INPUTS({"input": "table.tsv", "module": "density"}) == (
         "module must be one of: boxplot, heatmap, histogram, histogramdiscrete"
     )
-    assert node_class.VALIDATE_INPUTS({"input": "table.tsv", "module": "boxplot"}) is True
+    assert node_class.VALIDATE_INPUTS({"input": "table.tsv", "module": "boxplot", "columns": "key1: 2"}) is True
 
 
 def test_bbgtobigwig_exposes_galaxy_metadata_inputs_outputs_and_doi() -> None:
@@ -125,19 +129,18 @@ def test_bbgtobigwig_renders_bam_coverage_command_and_output(tmp_path: Path) -> 
 
 def test_bbgtobigwig_renders_gff_conversion_command(tmp_path: Path) -> None:
     node_class = _node_class("bbgtobigwig")
-    converter = _galaxy_helper(tmp_path, "gff_to_bed_converter.py") / "gff_to_bed_converter.py"
 
     assert node_class.render_command(
         {
             "input1": "test5.gff3",
             "chromfile": "testing.len",
             "input_format": "gff3",
-            "converter_script": str(converter),
             "output": "/work/bbgtobigwig",
         }
     ) == (
-        f"ln -s testing.len ./CHROMFILE && python {shlex.quote(str(converter))} "
-        "< test5.gff3 > input2 && bedtools genomecov -bg -i input2 -g ./CHROMFILE | "
+        "ln -s testing.len ./CHROMFILE && awk -F '\\t' -v 'OFS=\\t' "
+        "'{sub(/\\r$/, \"\")} !/^#/ && $4 ~ /^[0-9]+$/ && $5 ~ /^[0-9]+$/ {print $1, $4 - 1, $5, 0}' "
+        "test5.gff3 > input2 && bedtools genomecov -bg -i input2 -g ./CHROMFILE | "
         "LC_COLLATE=C sort -k1,1 -k2,2n > temp.bg && "
         "bedGraphToBigWig temp.bg ./CHROMFILE /work/bbgtobigwig/output.bigwig"
     )
@@ -241,7 +244,7 @@ def test_calculate_contrast_threshold_renders_quantile_and_absolute_commands(tmp
     assert node_class.render_command({**absolute, "script_path": str(helper)}) == (
         "mkdir -p /work/calculate_contrast_threshold && "
         "cd /work/calculate_contrast_threshold && "
-        f"python {shlex.quote(str(helper))} -i pileup.tabular -t 10.0 -d F -s 2 -r 600 -l 300 && "
+        f"python {shlex.quote(str(helper))} -i pileup.tabular -t 10.0 -m 0 -d F -s 2 -r 600 -l 300 && "
         "cp calcThreshold.txt /work/calculate_contrast_threshold/threshold_output.txt"
     )
 
@@ -258,10 +261,10 @@ def test_calculate_contrast_threshold_validates_required_inputs_modes_and_ranges
         "quantile_type_selector must be one of: b_option, t_option"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "pileup.tabular", "quantile": -1}) == (
-        "quantile must be between 0 and 100"
+        "quantile -1 stops the script: give a value above 0 and at most 100"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "pileup.tabular", "quantile": 101}) == (
-        "quantile must be between 0 and 100"
+        "quantile 101 stops the script: give a value above 0 and at most 100"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "pileup.tabular", "min_contrast": -1}) == (
         "min_contrast must be greater than or equal to 0"
@@ -269,8 +272,8 @@ def test_calculate_contrast_threshold_validates_required_inputs_modes_and_ranges
     assert node_class.VALIDATE_INPUTS({"input_file": "pileup.tabular", "quantile_type_selector": "t_option", "quantile2": -1}) == (
         "quantile2 must be greater than or equal to 0"
     )
-    assert node_class.VALIDATE_INPUTS({"input_file": "pileup.tabular", "start_col": 0}) == (
-        "start_col must be greater than or equal to 1"
+    assert node_class.VALIDATE_INPUTS({"input_file": "pileup.tabular", "start_col": -1}) == (
+        "start_col must be greater than or equal to 0"
     )
     assert node_class.VALIDATE_INPUTS({"input_file": "pileup.tabular", "row_num": 0}) == (
         "row_num must be greater than or equal to 1"
@@ -427,19 +430,19 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path, monk
         node_class.render_command({"reference_source": "preset", "output": "/work/circos"})
     tools = _galaxy_helper(
         tmp_path, "karyotype-from-fasta.py", "karyotype-from-lengths.py", "karyotype-colors.py",
-        "karyotype/karyotype.mouse.mm10.txt", "colours/cg.conf", "circos.conf", "ticks.conf", "ideogram.conf",
-        "data.conf", "links.conf", "galaxy_test_case.json",
+        "karyotype/karyotype.mouse.mm10.txt", "colours/cg.conf",
     )
     monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
 
     def tool(name: str) -> str:
         return shlex.quote(str(tools.joinpath(*name.split("/"))))
 
-    copies = "".join(
-        f"cp {tool(name)} /work/circos/circos/conf/{name} && "
-        for name in ("circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf", "galaxy_test_case.json")
-    )
-    assert node_class.render_command(
+    def without_the_configuration(command: str) -> str:
+        written = re.findall(r"printf %s '[^']*' > /work/circos/circos/conf/([a-z]+\.conf) && ", command)
+        assert written == ["circos.conf", "ticks.conf", "ideogram.conf", "data.conf", "links.conf"]
+        return re.sub(r"printf %s '[^']*' > \S+ && ", "", command)
+
+    assert without_the_configuration(node_class.render_command(
         {
             "reference_source": "history",
             "genome_fasta": "reference genome.fa",
@@ -450,7 +453,7 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path, monk
             "colour_profile": "cg",
             "output": "/work/circos",
         }
-    ) == (
+    )) == (
         "mkdir -p /work/circos/circos/conf /work/circos/circos/data && "
         "ln -s 'reference genome.fa' /work/circos/genomeref.fa && "
         f"python {tool('karyotype-from-fasta.py')} /work/circos/genomeref.fa "
@@ -460,29 +463,27 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path, monk
         "touch /work/circos/circos/conf/karyotype-colors.conf && "
         f"cat {tool('colours/cg.conf')} >> /work/circos/circos/conf/karyotype-colors.conf && "
         "cp /work/circos/circos/conf/karyotype.txt /work/circos/karyotype.txt && "
-        f"{copies}"
         "cp 'histogram track.tsv' /work/circos/circos/data/data-0.txt && "
         "cp scatter.tsv /work/circos/circos/data/data-1.txt && "
         "cp 'links track.tsv' /work/circos/circos/data/links-0.txt && "
         "tar -czf /work/circos/circos.tar.gz -C /work/circos circos && "
         "cd /work/circos && circos -conf circos/conf/circos.conf -noparanoid"
     )
-    assert node_class.render_command(
+    assert without_the_configuration(node_class.render_command(
         {
             "reference_source": "preset",
             "preset_karyotype": "karyotype.mouse.mm10.txt",
             "output": "/work/circos",
         }
-    ) == (
+    )) == (
         "mkdir -p /work/circos/circos/conf /work/circos/circos/data && "
         f"cp {tool('karyotype/karyotype.mouse.mm10.txt')} /work/circos/circos/conf/karyotype.txt && "
         f"python {tool('karyotype-colors.py')} `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
         "> /work/circos/circos/conf/karyotype-colors.conf && "
         "touch /work/circos/circos/conf/karyotype-colors.conf && "
-        f"{copies}"
         "cd /work/circos && circos -conf circos/conf/circos.conf -noparanoid"
     )
-    assert node_class.render_command(
+    assert without_the_configuration(node_class.render_command(
         {
             "reference_source": "cached",
             "cached_lengths": "genome lengths.tsv",
@@ -491,14 +492,13 @@ def test_circos_renders_plot_command_outputs_and_validation(tmp_path: Path, monk
             "output_tar": True,
             "output": "/work/circos",
         }
-    ) == (
+    )) == (
         "mkdir -p /work/circos/circos/conf /work/circos/circos/data && "
         f"python {tool('karyotype-from-lengths.py')} 'genome lengths.tsv' > /work/circos/circos/conf/karyotype.txt && "
         f"python {tool('karyotype-colors.py')} `grep -c '^chr\\s' /work/circos/circos/conf/karyotype.txt` "
         "> /work/circos/circos/conf/karyotype-colors.conf && "
         "touch /work/circos/circos/conf/karyotype-colors.conf && "
         "cp /work/circos/circos/conf/karyotype.txt /work/circos/karyotype.txt && "
-        f"{copies}"
         "tar -czf /work/circos/circos.tar.gz -C /work/circos circos"
     )
 
@@ -662,8 +662,7 @@ def test_circos_wiggle_to_scatter_renders_bigwig_conversion_command_outputs_and_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     node_class = _node_class("circos_wiggle_to_scatter")
-    tools = _galaxy_helper(tmp_path, 'scatter-from-wiggle.py')
-    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
+    monkeypatch.delenv("BIONODULO_CIRCOS_TOOL_DIR", raising=False)
     info = shared_builtin_registry().object_info()["circos_wiggle_to_scatter"]
 
     assert info["display_name"] == "Circos: bigWig to Scatter"
@@ -691,7 +690,7 @@ def test_circos_wiggle_to_scatter_renders_bigwig_conversion_command_outputs_and_
             "output": "/work/circos_wiggle_to_scatter",
         }
     ) == (
-        f"python {shlex.quote(str(tools / 'scatter-from-wiggle.py'))} 'signal track.bw' "
+        f"python {shlex.quote(str(script_path('circos_wiggle_to_scatter.py')))} 'signal track.bw' "
         "> /work/circos_wiggle_to_scatter/scatter.tabular"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -834,8 +833,7 @@ def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_va
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     node_class = _node_class("circos_aln_to_links")
-    tools = _galaxy_helper(tmp_path, 'alignments-to-links.py')
-    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
+    monkeypatch.delenv("BIONODULO_CIRCOS_TOOL_DIR", raising=False)
     info = shared_builtin_registry().object_info()["circos_aln_to_links"]
 
     assert info["display_name"] == "Circos: Alignments to links"
@@ -866,7 +864,7 @@ def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_va
             "output": "/work/circos_aln_to_links",
         }
     ) == (
-        f"python {shlex.quote(str(tools / 'alignments-to-links.py'))} 'pairwise alignments.maf' maf "
+        f"python {shlex.quote(str(script_path('circos_alignments_to_links.py')))} 'pairwise alignments.maf' maf "
         "> /work/circos_aln_to_links/links.tabular"
     )
     assert node_class.render_command(
@@ -876,7 +874,7 @@ def test_circos_aln_to_links_renders_alignment_conversion_command_outputs_and_va
             "output": "/work/circos_aln_to_links",
         }
     ) == (
-        f"python {shlex.quote(str(tools / 'alignments-to-links.py'))} blocks.xmfa xmfa "
+        f"python {shlex.quote(str(script_path('circos_alignments_to_links.py')))} blocks.xmfa xmfa "
         "> /work/circos_aln_to_links/links.tabular"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [tmp_path / "circos_aln_to_links" / "links.tabular"]
@@ -898,7 +896,7 @@ def test_circos_binlinks_renders_link_density_command_outputs_and_validation(tmp
     assert info["description"] == "Reduce Circos links to binned density tracks."
     assert info["input"]["required"]["linksfile"][0] == "TSV"
     assert info["input"]["optional"]["bin_size"][1]["default"] == 1000000
-    assert info["input"]["optional"]["bin_size"][1]["min"] == 0
+    assert info["input"]["optional"]["bin_size"][1]["min"] == 1
     assert info["input"]["optional"]["link_end"][1]["options"] == ["", "0", "1", "2"]
     assert info["input"]["optional"]["output_style"][1]["options"] == ["", "0", "1", "2", "3"]
     assert info["input"]["optional"]["num"][1]["default"] is False
@@ -944,8 +942,8 @@ def test_circos_binlinks_renders_link_density_command_outputs_and_validation(tmp
 
     assert node_class.VALIDATE_INPUTS({}) == "linksfile is required"
     assert node_class.VALIDATE_INPUTS({"linksfile": "links.tsv", "bin_size": "bad"}) == "bin_size must be an integer"
-    assert node_class.VALIDATE_INPUTS({"linksfile": "links.tsv", "bin_size": -1}) == (
-        "bin_size must be greater than or equal to 0"
+    assert node_class.VALIDATE_INPUTS({"linksfile": "links.tsv", "bin_size": 0}) == (
+        "bin_size 0 is not possible: binlinks divides by it, so give 1 or more bases"
     )
     assert node_class.VALIDATE_INPUTS({"linksfile": "links.tsv", "link_end": "start"}) == (
         "link_end must be one of: , 0, 1, 2"
@@ -998,8 +996,9 @@ def test_circos_bundlelinks_renders_link_bundling_command_outputs_and_validation
             "output": "/work/circos_bundlelinks",
         }
     ) == (
-        "bundlelinks -max_gap 1000000 -min_bundle_membership 2 -min_bundle_extent 10 "
+        "bundlelinks -max_gap 1000000 -min_bundle_membership 2 "
         "-min_bundle_size 5 -min_bundle_identity 0.75 < 'links track.tsv' "
+        "| awk '$3 - $2 + 1 >= 10 && $6 - $5 + 1 >= 10' "
         "| sed 's/ /\\t/g' > /work/circos_bundlelinks/bundled_links.tabular"
     )
     assert node_class.render_command(
@@ -1036,8 +1035,7 @@ def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_valid
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     node_class = _node_class("circos_wiggle_to_stacked")
-    tools = _galaxy_helper(tmp_path, 'stack-histogram.py')
-    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
+    monkeypatch.delenv("BIONODULO_CIRCOS_TOOL_DIR", raising=False)
     info = shared_builtin_registry().object_info()["circos_wiggle_to_stacked"]
 
     assert info["display_name"] == "Circos: Stack bigWigs as Histogram"
@@ -1066,7 +1064,7 @@ def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_valid
             "output": "/work/circos_wiggle_to_stacked",
         }
     ) == (
-        f"python {shlex.quote(str(tools / 'stack-histogram.py'))} 'first signal.bw' second.bw third.bw "
+        f"python {shlex.quote(str(script_path('circos_wiggle_to_stacked.py')))} 'first signal.bw' second.bw third.bw "
         "> /work/circos_wiggle_to_stacked/stacked_histogram.tabular"
     )
     assert node_class.render_command(
@@ -1075,7 +1073,7 @@ def test_circos_wiggle_to_stacked_renders_multi_bigwig_command_outputs_and_valid
             "output": "/work/circos_wiggle_to_stacked",
         }
     ) == (
-        f"python {shlex.quote(str(tools / 'stack-histogram.py'))} signal.bw "
+        f"python {shlex.quote(str(script_path('circos_wiggle_to_stacked.py')))} signal.bw "
         "> /work/circos_wiggle_to_stacked/stacked_histogram.tabular"
     )
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
@@ -1093,8 +1091,17 @@ def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     node_class = _node_class("circos_tableviewer")
-    tools = _galaxy_helper(tmp_path, 'circos_tableviewer.conf', 'circos_tableviewer_parse_table.conf')
-    monkeypatch.setenv("BIONODULO_CIRCOS_TOOL_DIR", str(tools))
+    monkeypatch.delenv("BIONODULO_CIRCOS_TOOL_DIR", raising=False)
+
+    def without_the_configuration(command: str) -> str:
+        """The command without the two files it writes, checking that it writes them."""
+        first = command.index("printf %s ")
+        last = command.index("parse-table -file")
+        written = command[first:last]
+        assert "> /work/circos_tableviewer/circos/etc/circos.conf && printf %s " in written
+        assert written.endswith("> /work/circos_tableviewer/parse_table.conf && ")
+        return command[:first] + command[last:]
+
     info = shared_builtin_registry().object_info()["circos_tableviewer"]
 
     assert info["display_name"] == "Circos: Table viewer"
@@ -1136,33 +1143,31 @@ def test_circos_tableviewer_renders_table_plot_command_outputs_and_validation(
     assert "matrix table" in info["search_aliases"]
     assert info["version"] == "0.69.8+galaxy12"
 
-    assert node_class.render_command(
+    assert without_the_configuration(node_class.render_command(
         {
             "table": "matrix table.tsv",
             "output": "/work/circos_tableviewer",
         }
-    ) == (
+    )) == (
         "mkdir -p /work/circos_tableviewer/circos/data /work/circos_tableviewer/circos/etc && "
-        f"cp {shlex.quote(str(tools / 'circos_tableviewer.conf'))} /work/circos_tableviewer/circos/etc/circos.conf && "
         "parse-table -file 'matrix table.tsv' "
-        f"-conf {shlex.quote(str(tools / 'circos_tableviewer_parse_table.conf'))} "
+        "-conf /work/circos_tableviewer/parse_table.conf "
         "> /work/circos_tableviewer/tmp && make-conf -dir /work/circos_tableviewer/circos/data "
         "< /work/circos_tableviewer/tmp && tar -czf /work/circos_tableviewer/circos.tar.gz "
         "-C /work/circos_tableviewer circos && cd /work/circos_tableviewer/circos && "
         "circos -conf etc/circos.conf && mv circos.png ../circos.png"
     )
-    assert node_class.render_command(
+    assert without_the_configuration(node_class.render_command(
         {
             "table": "matrix.tsv",
             "output_svg": True,
             "output_tar": True,
             "output": "/work/circos_tableviewer",
         }
-    ) == (
+    )) == (
         "mkdir -p /work/circos_tableviewer/circos/data /work/circos_tableviewer/circos/etc && "
-        f"cp {shlex.quote(str(tools / 'circos_tableviewer.conf'))} /work/circos_tableviewer/circos/etc/circos.conf && "
         "parse-table -file matrix.tsv "
-        f"-conf {shlex.quote(str(tools / 'circos_tableviewer_parse_table.conf'))} "
+        "-conf /work/circos_tableviewer/parse_table.conf "
         "> /work/circos_tableviewer/tmp && make-conf -dir /work/circos_tableviewer/circos/data "
         "< /work/circos_tableviewer/tmp && tar -czf /work/circos_tableviewer/circos.tar.gz "
         "-C /work/circos_tableviewer circos && cd /work/circos_tableviewer/circos && "
@@ -1553,7 +1558,7 @@ def test_export2graphlan_renders_conversion_command_outputs_and_validation(tmp_p
             "sname_row": 1,
             "metadata_rows": 2,
             "skip_rows": "0,1",
-            "sperc": 75.5,
+            "sperc": 75.0,
             "fperc": 80.0,
             "stop": 6,
             "ftop": 8,
@@ -1612,9 +1617,9 @@ def test_export2graphlan_renders_conversion_command_outputs_and_validation(tmp_p
         "--skip_rows",
         "0,1",
         "--sperc",
-        "75.5",
+        "75",
         "--fperc",
-        "80.0",
+        "80",
         "--stop",
         "6",
         "--ftop",
@@ -1777,8 +1782,7 @@ def test_qq_manhattan_renders_rscript_command_and_output(tmp_path: Path) -> None
         }
     ) == (
         "Rscript /tools/qq_tools/manhattan.R --file 'assoc results.tsv' --pval P_BOLT_LMM "
-        "--chr '#CHR' --bp POS --snp rsid --name 'Height GWAS' && "
-        "mv manhattan.pdf /work/qq_manhattan/manhattan.pdf"
+        "--chr '#CHR' --bp POS --snp rsid --name 'Height GWAS'"
     )
 
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
