@@ -1,4 +1,5 @@
 import type * as Y from 'yjs';
+import { stableJson } from '../features/workflow/openWorkflow';
 import type { WorkflowNode, WorkflowEdge, WorkflowParameter } from '../types';
 import { inLinkOrder } from '../utils/inputLinks';
 import type { Comment } from './types';
@@ -33,6 +34,11 @@ interface BridgeCallbacks {
   onParametersChange?: (parameters: WorkflowParameter[]) => void;
   /** An older editor in the room wrote groups into the map it keeps frames in. */
   onLegacyGroups?: () => void;
+  /**
+   * The room replaced the inside of this subgraph node with content that is
+   * missing work handed in from here: a colleague wrote the same entry.
+   */
+  onSubgraphReplaced?: (nodeId: string) => void;
   // The tab as last drawn: what a local edit handed to the bridge was made from.
   getNodes: () => WorkflowNode[];
   getEdges: () => WorkflowEdge[];
@@ -57,9 +63,43 @@ function patchList<T>(
   return Array.from(items.values());
 }
 
+/** One level of a workflow, as a subgraph node carries it under params.workflow. */
+interface InnerLevel {
+  nodes?: WorkflowNode[];
+  edges?: WorkflowEdge[];
+}
+
+/** The inner workflow a subgraph node holds, or null for any other node. */
+function innerLevel(node: WorkflowNode | undefined): InnerLevel | null {
+  if (!node || node.type !== 'subgraph') return null;
+  const inner = node.params?.workflow;
+  return inner !== null && typeof inner === 'object' ? inner as InnerLevel : null;
+}
+
+/**
+ * Whether `applied` is missing something `recorded` held: a step, a value of a
+ * step, or a link. Containment, not a plain difference: a colleague who had
+ * already seen this tab's change and edits on top of it writes something that
+ * differs from it and loses nothing.
+ */
+function lostWork(recorded: InnerLevel, applied: InnerLevel): boolean {
+  const steps = new Map((applied.nodes ?? []).map(node => [String(node?.id), node]));
+  for (const was of recorded.nodes ?? []) {
+    const now = steps.get(String(was?.id));
+    if (!now || stableJson(now.params) !== stableJson(was.params)) return true;
+  }
+  const links = new Set((applied.edges ?? []).map(edge => edgeKey(edge)));
+  return (recorded.edges ?? []).some(edge => !links.has(edgeKey(edge)));
+}
+
 export class WorkflowYjsBridge {
   private _isApplyingRemote = false;
   private _unsubscribers: (() => void)[] = [];
+  // The inner workflow of each subgraph node as this tab last handed it in, as
+  // stable JSON. A subgraph node is ONE entry of the room, its whole inside
+  // with it, so two people editing the same one overwrite each other entry
+  // against entry; this is what tells whose work the room dropped.
+  private _innerHandedIn = new Map<string, string>();
 
   constructor(
     private ydoc: Y.Doc,
@@ -140,6 +180,16 @@ export class WorkflowYjsBridge {
 
   // Local changes from canvas → Yjs
   onNodesChanged(nodes: WorkflowNode[]) {
+    if (!this._isApplyingRemote) {
+      const held = new Set<string>();
+      for (const node of nodes) {
+        const inner = innerLevel(node);
+        if (!inner || !validId(node.id)) continue;
+        held.add(node.id);
+        this._innerHandedIn.set(node.id, stableJson(inner));
+      }
+      for (const id of this._innerHandedIn.keys()) if (!held.has(id)) this._innerHandedIn.delete(id);
+    }
     this._writeList('nodes', nodes, this.callbacks.getNodes(), node => node?.id, node => serializeNode(node));
   }
 
@@ -216,7 +266,52 @@ export class WorkflowYjsBridge {
     }
   }
 
+  /**
+   * The subgraph nodes whose inside the room has just replaced with content
+   * that is missing work handed in from here.
+   *
+   * Read from the value that IS applied (`yNodes.get`), never from the raw
+   * remote update: of two concurrent writes Yjs keeps one, and on the winner's
+   * own document the map still holds the winner's content, so the winner is
+   * silent by construction. What was applied then takes the recorded entry's
+   * place, so the same overwrite is not reported twice.
+   *
+   * Known limit: a colleague who deliberately deletes something this tab put
+   * inside a subgraph later also fails the containment test and produces the
+   * notice. Telling that apart from a concurrent loss needs Yjs's own item
+   * order and is not done here.
+   */
+  private _subgraphsReplaced(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>): string[] {
+    if (this._isApplyingRemote || event.transaction.origin === 'local') return [];
+    if (!this.callbacks.onSubgraphReplaced || this._innerHandedIn.size === 0) return [];
+    const replaced: string[] = [];
+    event.changes.keys.forEach((change, key) => {
+      const recorded = this._innerHandedIn.get(key);
+      if (recorded === undefined) return;
+      if (change.action === 'delete') {
+        this._innerHandedIn.delete(key);
+        return;
+      }
+      let applied: InnerLevel | null = null;
+      try {
+        applied = innerLevel({ ...deserializeNode(yNodes.get(key)), id: key });
+      } catch {
+        return;
+      }
+      if (!applied) {
+        this._innerHandedIn.delete(key);
+        return;
+      }
+      const now = stableJson(applied);
+      if (now === recorded) return;
+      this._innerHandedIn.set(key, now);
+      if (lostWork(JSON.parse(recorded) as InnerLevel, applied)) replaced.push(key);
+    });
+    return replaced;
+  }
+
   private _onYjsNodesChange(event: Y.YMapEvent<unknown>, yNodes: Y.Map<unknown>) {
+    const replaced = this._subgraphsReplaced(event, yNodes);
     this._applyRemote<WorkflowNode>(event, yNodes, node => node.id,
       // The stored node replaces the local one, so a field another participant
       // removed (the parent frame, on ungroup) goes here too.
@@ -224,6 +319,7 @@ export class WorkflowYjsBridge {
       // Only the node's catalogue entry, which is never stored, is kept.
       (node, existing) => (existing?.node_info ? { ...node, node_info: existing.node_info } : node),
       this.callbacks.onNodesChange);
+    for (const nodeId of replaced) this.callbacks.onSubgraphReplaced?.(nodeId);
   }
 
   private _onYjsEdgesChange(event: Y.YMapEvent<unknown>, yEdges: Y.Map<unknown>) {

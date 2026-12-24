@@ -2113,6 +2113,10 @@ const es = {
       title: 'Una parte de ese paso se conservó',
       message: 'Alguien de la sesión la cambió después de ti, así que queda como la dejó.',
     },
+    subgraphReplaced: {
+      title: 'Tu último cambio dentro de «{{name}}» se ha reemplazado',
+      message: 'Otra persona cambió el interior de ese subgrafo en el mismo momento, y la sesión se quedó con su versión. Deshacer recupera la tuya, pero eso reemplazaría la suya.',
+    },
     firstSync: {
       title: 'Dos versiones de este flujo de trabajo',
       savedMessage: '«{{name}}» se guardó después de su última sesión compartida, y esa sesión todavía tiene cambios que nadie guardó. Ahora no hay nadie en ella. Conservar la mía mantiene la versión guardada que ves aquí y la lleva a la sesión. Usar la versión de la sesión la sustituye aquí por los cambios de la sesión. Conservar ambas mantiene la tuya aquí y abre la versión de la sesión en una pestaña propia.',

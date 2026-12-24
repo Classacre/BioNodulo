@@ -89,6 +89,13 @@ export interface RoomHost {
    * reconnect, or when its tab is back on screen.
    */
   onRoomSeen?: () => void;
+  /**
+   * Somebody else changed the inside of this subgraph node at the same moment,
+   * and the room kept their version: the last change made here inside it is
+   * gone. The room's content is not touched by this - the later write stands -
+   * the person is only told.
+   */
+  onSubgraphReplaced?: (nodeId: string) => void;
 }
 
 /** The workflow a save key (workflowSaveKey) was made of, as a row holding it would be read. It has no id. */
@@ -576,6 +583,7 @@ export class RoomSync {
       onNameChange: name => host.applyRemote(() => ({ name })),
       onParametersChange: parameters => host.applyRemote(() => ({ parameters })),
       onLegacyGroups: () => this.takeLegacyGroups(),
+      onSubgraphReplaced: nodeId => host.onSubgraphReplaced?.(nodeId),
       getNodes: () => tabOf()?.nodes ?? [],
       getEdges: () => tabOf()?.edges ?? [],
       getComments: () => tabOf()?.comments ?? [],
