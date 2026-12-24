@@ -4,11 +4,12 @@
 // followed). This slice decides which runs are followed for the open account
 // and team: the runs this session submitted, the team's recent runs restored
 // after a reload, the newest finished run of the open workflow (for its
-// outputs), and the run of a submission whose answer was lost. Everything it
+// outputs), and the run of a submission whose answer was lost, which is
+// cancelled instead when the person has pressed Stop since. Everything it
 // follows is dropped when the account or team changes.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { useSetAtom } from 'jotai';
+import { getDefaultStore, useSetAtom } from 'jotai';
 import type { TFunction } from 'i18next';
 import type { RunSummary } from '@bionodulo/contract';
 import { listCloudRunSummaries } from '../../api/website';
@@ -26,12 +27,23 @@ import { cloudRunWorkflowKey, isTerminalCloudStatus, mapCloudRunStatus } from '.
 import { CLOUD_RUN_POLL_VISIBLE_MS } from '../../utils/pollingPolicy';
 import { runFeedback } from '../runFeedback/runFeedback';
 import type { CloudRunPollContext } from '../runs/pollCloudRun';
+import { requestCancel } from '../runs/runActions';
 import { revealRunsOnStart } from '../runs/runProgress';
-import { lostSubmissionRun, rememberOwnRun } from '../runs/runOwnership';
-import { claimRun } from '../runs/runSubmission';
+import {
+  lostSubmissionRun, mayBeLostRun, ownRunIdsAtom, rememberOwnRun, type LostSubmission,
+} from '../runs/runOwnership';
+import { claimRun, cloudRunOnItsWay } from '../runs/runSubmission';
 
 /** When the team's runs are read again after a submission whose answer was lost. */
 export const RECONCILE_DELAYS_MS = [0, 15_000, 60_000, 120_000] as const;
+
+/** The press whose submission lost its answer. */
+export interface LostPress {
+  /** When the request was sent, by this computer's clock. */
+  sentAt: number;
+  /** Whether a Stop of its workflow went ahead since the press, before or after the answer was lost. */
+  stopped: () => boolean;
+}
 
 export interface CloudRunMonitor {
   /** Follow a cloud run: its status and steps into the run list, its log into the console, until it ends. */
@@ -50,9 +62,19 @@ export interface CloudRunMonitor {
    * the team's runs and, when it is the only candidate the website says this
    * person submitted, taken as theirs: nothing is submitted again. Found, it
    * is listed as a run of `documentId`, the tab it was started from (on the
-   * desktop not the cloud row), so the Run button of that tab shows it.
+   * desktop not the cloud row), so the Run button of that tab shows it. A run
+   * that is still going and that only stopped presses (`press`) may have
+   * started is cancelled instead, by the same request as Stop. A lost run is
+   * looked for until it is found or the readings are over, also when a later
+   * submission failed meanwhile.
    */
-  reconcileSubmission: (lostWorkflowId?: string, documentId?: string) => void;
+  reconcileSubmission: (lostWorkflowId?: string, documentId?: string, press?: LostPress) => void;
+}
+
+/** A submission whose run is still looked for. */
+interface LookedFor extends LostSubmission {
+  documentId?: string;
+  stopped: () => boolean;
 }
 
 export interface CloudRunMonitorOptions {
@@ -65,9 +87,10 @@ export interface CloudRunMonitorOptions {
   t: TFunction;
 }
 
-function restoredRecord(summary: RunSummary): RunRecord {
+/** `documentId`: the tab the run was started from, when that is known. */
+function restoredRecord(summary: RunSummary, documentId?: string): RunRecord {
   return {
-    run_id: summary.id, workflow_id: summary.workflowId || undefined,
+    run_id: summary.id, workflow_id: documentId || summary.workflowId || undefined,
     // An empty name keeps a name already captured, or gives a legacy run a
     // stable "Cloud run <id>" label.
     workflow_name: summary.workflowName || '',
@@ -93,6 +116,11 @@ export function useCloudRunMonitor({
   // metadata has a name and a plan, but cannot prove the parameters it ran with.
   const canvasSources = useRef(new Map<string, string>());
   const reconcileTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  // Which round of readings is the current one: ending the timers does not end a reading that is already out.
+  const reconcileRound = useRef(0);
+  const lostPresses = useRef<LookedFor[]>([]);
+  // Runs whose late cancel is out: the website still calls them running, and they are not to come back as that.
+  const beingCancelled = useRef(new Set<string>());
   const generation = useRef(0);
   const restoredScope = useRef<string | null>(null);
 
@@ -115,6 +143,7 @@ export function useCloudRunMonitor({
       sources.clear();
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
+      lostPresses.current = [];
     };
   }, [cloudLogsKey, editorMode]);
 
@@ -181,16 +210,17 @@ export function useCloudRunMonitor({
     return subscribeRuns(hydrateLatestRun);
   }, [activeWorkflowId, editorMode, teamMember, poll]);
 
-  // `follow`: a run to poll even when it has already ended, so that its end is
-  // reported (the run of a lost submission that has been found again), and the
-  // workflow it was started from when that is not its cloud row (a desktop tab).
-  const registerSummaries = useCallback((summaries: RunSummary[], follow?: { runId: string; workflowId?: string }) => {
+  // `follow`: runs to poll even when they have already ended, so that their end
+  // is reported (the run of a lost submission that has been found again), each
+  // with the workflow it was started from when that is known (on the desktop a
+  // tab, not the cloud row).
+  const registerSummaries = useCallback((summaries: RunSummary[], follow?: ReadonlyMap<string, string | undefined>) => {
     // Registration prepends; newest-first API results are reversed so the most
     // recent runs stay at the top of the Runs panel.
     for (const summary of [...summaries].reverse()) {
-      const followed = summary.id === follow?.runId;
-      const restored = restoredRecord(summary);
-      if (followed && follow?.workflowId) restored.workflow_id = follow.workflowId;
+      if (beingCancelled.current.has(summary.id)) continue;
+      const followed = follow?.has(summary.id) === true;
+      const restored = restoredRecord(summary, follow?.get(summary.id));
       const going = !isTerminalCloudStatus(summary.status);
       // A run this person submitted is theirs here too (after a reload, from
       // another device): Stop reaches it and the poller tells how it ends. One
@@ -206,41 +236,119 @@ export function useCloudRunMonitor({
     }
   }, [poll]);
 
-  const reconcileSubmission = useCallback((lostWorkflowId?: string, documentId?: string) => {
+  // A stopped run is found, and its end or a refusal tells the rest: the message
+  // that it may still start goes, unless another stopped run is looked for.
+  // Through the same import that shows it, so that it cannot come up after this.
+  const forgetLostNotice = useCallback(() => {
+    if (lostPresses.current.some(press => press.stopped())) return;
+    void import('./lostRunNotices').then(notices => notices.lostRunFound(), () => undefined);
+  }, []);
+
+  // The run of a stopped press has turned up: the request Stop would have sent.
+  const cancelLate = useCallback(async (summary: RunSummary, documentId: string | undefined) => {
+    const startedIn = generation.current;
+    const record = restoredRecord(summary, documentId);
+    beingCancelled.current.add(record.run_id);
+    const cancelled = await requestCancel(record, {
+      updateRun: (_runId, patch) => { if (startedIn === generation.current) addRun({ ...record, ...patch }); },
+    });
+    beingCancelled.current.delete(record.run_id);
+    if (startedIn !== generation.current) return;
+    if (cancelled) {
+      void import('./lostRunNotices').then(notices => {
+        runFeedback.onCleared([record.run_id]);
+        notices.cancelledLate(record.workflow_name);
+      }, () => runFeedback.onCancelled(record.run_id, record.workflow_name || record.run_id));
+      return;
+    }
+    // Refused, with the reason in a message: it goes on, as this person's run, where Stop reaches it.
+    forgetLostNotice();
+    claimRun(record.run_id, summary.workflowName || '');
+    registerSummaries([summary], new Map([[record.run_id, documentId]]));
+  }, [forgetLostNotice, registerSummaries]);
+
+  /**
+   * Looks for the run of every lost press in one reading of the team's runs.
+   * A run that only stopped presses may have started is cancelled; any other
+   * is claimed. A run the editor knows by now, or one another window of this
+   * browser submitted, is not the lost one.
+   */
+  const settleLostPresses = useCallback((summaries: RunSummary[]) => {
+    const lost = lostPresses.current;
+    const known = [...getRuns().map(run => run.run_id), ...getDefaultStore().get(ownRunIdsAtom), ...beingCancelled.current];
+    const matches = lost.flatMap(press => {
+      const id = lostSubmissionRun(summaries, { ...press, knownRunIds: new Set([...press.knownRunIds, ...known]) });
+      const summary = summaries.find(candidate => candidate.id === id);
+      return summary ? [{ press, summary }] : [];
+    });
+    const claimed = new Map<string, string | undefined>();
+    const cancels = new Map<string, () => Promise<void>>();
+    const leave = (gone: readonly LookedFor[]) => {
+      lostPresses.current = lostPresses.current.filter(press => !gone.includes(press));
+    };
+    for (const { press, summary } of matches) {
+      if (claimed.has(summary.id) || cancels.has(summary.id)) continue;
+      const fits = lost.filter(candidate => mayBeLostRun(summary, candidate));
+      const going = fits.find(candidate => !candidate.stopped());
+      if (!going && !isTerminalCloudStatus(summary.status)) {
+        leave([press]);
+        cancels.set(summary.id, () => cancelLate(summary, press.documentId));
+        continue;
+      }
+      // Every press it fits: a second run is never cancelled on a guess.
+      leave(fits);
+      claimRun(summary.id, summary.workflowName || '');
+      claimed.set(summary.id, (going ?? press).documentId);
+      if (!going) forgetLostNotice();
+    }
+    const others = summaries.filter(summary => !cancels.has(summary.id));
+    // The hosted editor lists the team's runs, a desktop only the one it found.
+    registerSummaries(editorMode ? others : others.filter(summary => claimed.has(summary.id)), claimed);
+    for (const cancel of cancels.values()) void cancel();
+  }, [cancelLate, editorMode, forgetLostNotice, registerSummaries]);
+
+  const reconcileSubmission = useCallback((lostWorkflowId?: string, documentId?: string, press?: LostPress) => {
     // The hosted editor lists the team's runs as it does after a reload. A
     // desktop lists nobody's runs, so it looks only for its own lost one.
     if (editorMode ? !teamMember : !lostWorkflowId) return;
     const startedIn = generation.current;
+    const round = ++reconcileRound.current;
     for (const timer of reconcileTimers.current) clearTimeout(timer);
     reconcileTimers.current.clear();
     // The run that submission may have started is this person's own; it is
     // recognised only when nothing else could be it.
-    let lost = lostWorkflowId
-      ? { workflowId: lostWorkflowId, knownRunIds: new Set(getRuns().map(run => run.run_id)), givenUpAt: Date.now() }
-      : null;
+    if (lostWorkflowId) {
+      lostPresses.current = [...lostPresses.current, {
+        workflowId: lostWorkflowId, documentId, knownRunIds: new Set(getRuns().map(run => run.run_id)),
+        givenUpAt: Date.now(), sentAt: press?.sentAt, stopped: press?.stopped ?? (() => false),
+      }];
+    }
+    const over = () => startedIn !== generation.current || round !== reconcileRound.current;
+    const read = async () => {
+      if (!editorMode && lostPresses.current.length === 0) return;
+      try {
+        const summaries = await listCloudRunSummaries();
+        // The run of a newer press can be in this answer before the editor
+        // knows its id: it must not be taken for the lost one.
+        for (const { documentId: pressedOn } of lostPresses.current) await cloudRunOnItsWay(pressedOn);
+        if (!over()) settleLostPresses(summaries);
+      } catch (error) {
+        logError('cloud.runs.reconcile', error);
+      }
+    };
     // A timed-out request can still be admitted on the server. The runs are
     // read again a few times; no id is guessed and nothing is submitted again.
-    for (const delay of RECONCILE_DELAYS_MS) {
+    RECONCILE_DELAYS_MS.forEach((delay, index) => {
       const timer = setTimeout(() => {
         reconcileTimers.current.delete(timer);
-        if (!editorMode && !lost) return;
-        void listCloudRunSummaries().then(summaries => {
-          if (startedIn !== generation.current) return;
-          const found = lost ? lostSubmissionRun(summaries, lost) : null;
-          const summary = found ? summaries.find(candidate => candidate.id === found) : undefined;
-          if (summary) {
-            lost = null;
-            claimRun(summary.id, summary.workflowName || '');
-          }
-          const follow = summary ? { runId: summary.id, workflowId: documentId } : undefined;
-          if (editorMode) registerSummaries(summaries, follow);
-          else if (summary) registerSummaries([summary], follow);
-        }).catch(error => logError('cloud.runs.reconcile', error));
+        void read().then(() => {
+          if (index === RECONCILE_DELAYS_MS.length - 1 && !over()) lostPresses.current = [];
+        });
       }, delay);
       reconcileTimers.current.add(timer);
-    }
+    });
     revealRunsOnStart();
-  }, [editorMode, teamMember, registerSummaries]);
+  }, [editorMode, teamMember, settleLostPresses]);
 
   // After a reload the hosted editor lists the team's recent cloud runs and
   // follows the unfinished ones. A run a teammate started is listed, not made

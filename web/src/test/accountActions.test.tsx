@@ -1,8 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { describe, expect, it, vi } from 'vitest';
 import UserPanel from '../components/panels/UserPanel';
-import '../i18n';
+import { setLanguage } from '../i18n';
 import type { UseClerkAuthResult } from '../hooks/cloud/useClerkAuth';
 import { authUserAtom, cloudConfigAtom } from '../state/appAtoms';
 
@@ -69,8 +69,20 @@ describe('account actions', () => {
     renderPanel({ signedIn: true });
 
     expect(screen.getByRole('link', { name: /billing/i })).toHaveAttribute('href', 'https://bionodulo.com/dashboard/billing');
-    expect(screen.getByRole('link', { name: /api keys/i })).toHaveAttribute('href', 'https://bionodulo.com/dashboard/settings');
+    expect(screen.getByRole('link', { name: 'Integrations' })).toHaveAttribute('href', 'https://bionodulo.com/dashboard/settings');
     expect(screen.getByRole('link', { name: /cloud files/i })).toHaveAttribute('href', 'https://bionodulo.com/dashboard/files');
+  });
+
+  it('has one link to the Integrations page, and none that promises API keys', async () => {
+    renderPanel({ signedIn: true });
+    const toSettings = () => screen.getAllByRole('link').filter(link => link.getAttribute('href')?.includes('/dashboard/settings'));
+    expect(toSettings().map(link => link.textContent?.trim())).toEqual(['Integrations']);
+    expect(screen.queryByText(/api keys/i)).not.toBeInTheDocument();
+
+    await act(() => setLanguage('es'));
+    expect(toSettings().map(link => link.textContent?.trim())).toEqual(['Integraciones']);
+    expect(screen.queryByText(/claves api/i)).not.toBeInTheDocument();
+    await act(() => setLanguage('en'));
   });
 
   it('opens the website in a new tab without leaking the opener', () => {

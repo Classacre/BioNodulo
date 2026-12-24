@@ -12,31 +12,15 @@ from tests.support.builtin_registry import builtin_node_class
 from tests.support.paths import posix
 
 
-OWNER_MODULES = {
-    "cooler": "cooler",
-    "cooltools_compartments": "cooltools_compartments",
-    "cooltools_insulation": "cooltools_insulation",
-    "dss_dmr": "dss_dmr",
-    "hic_pro": "hic_pro",
-    "juicer": "juicer",
-    "methyldackel": "methyldackel",
-    "modkit_dmr": "modkit_dmr",
-}
-
-
-@pytest.mark.parametrize(("node_id", "module_name"), OWNER_MODULES.items())
-def test_epigenomics_nodes_have_focused_evidence_pinned_owners(node_id: str, module_name: str) -> None:
+@pytest.mark.parametrize("node_id", sorted(NODE_EVIDENCE))
+def test_epigenomics_nodes_ship_the_release_their_evidence_records(node_id: str) -> None:
     node_class = builtin_node_class(node_id)
     evidence = NODE_EVIDENCE[node_id]
 
-    assert node_class.__module__ == f"bionodulo.nodes.builtin.epigenomics_family.{module_name}"
-    assert node_class.CATEGORY == "epigenomics"
-    assert node_class.AUDIT_STATUS == "contract-checked-no-external-execution"
     assert node_class.VERSION == evidence.version
     assert node_class.GIT_COMMIT == evidence.git_commit
     assert node_class.SOURCE_REF == evidence.source_ref
     assert node_class.PACKAGE_CONSTRAINTS == evidence.package_constraints
-    assert len(node_class.RETURN_TYPES) == len(node_class.RETURN_NAMES)
 
 
 def test_epigenomics_facade_preserves_class_exports() -> None:

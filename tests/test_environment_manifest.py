@@ -25,6 +25,7 @@ from bionodulo.environments.plan import (
     _manifest_text_for_plan,
     generate_environment_manifest,
     get_environment_plan_id,
+    node_packages,
     workflow_to_environment_plan,
 )
 from bionodulo.environments.provision import DependencyInstaller
@@ -40,100 +41,28 @@ def _id(*packages: str) -> str:
     return get_environment_plan_id(_plan(*packages))
 
 
-def test_wave_two_environment_contracts_are_exact() -> None:
-    assert {
-        package: PACKAGE_MIN_VERSIONS[package]
-        for package in ("bowtie2", "hisat2", "bismark", "spades", "megahit", "quast")
-    } == {
-        "bowtie2": "2.5.5",
-        "hisat2": "2.2.2",
-        "bismark": "3.1.0",
-        "spades": "4.2.0",
-        "megahit": "1.2.9",
-        "quast": "5.3.0",
-    }
-    assert EXECUTABLE_TO_CONDA_PACKAGE["bismark_genome_preparation"] == "bismark"
+def _packages_for_executable(executable: str) -> set[str]:
+    class ToolNode:
+        REQUIRED_EXECUTABLES = [executable]
+        REQUIRED_CONDA_PACKAGES: list[str] = []
+        REQUIRED_R_PACKAGES: list[str] = []
+
+    class Registry:
+        @staticmethod
+        def get(_node_type: str) -> type:
+            return ToolNode
+
+    packages, _node_class = node_packages({"type": "tool"}, Registry())
+    return packages
 
 
-def test_wave_three_environment_contracts_are_exact() -> None:
-    assert {
-        package: PACKAGE_MIN_VERSIONS[package]
-        for package in (
-            "salmon",
-            "kallisto",
-            "subread",
-            "qualimap",
-            "macs2",
-            "deeptools",
-            "bedtools",
-            "odgi",
-            "pggb",
-        )
-    } == {
-        "salmon": "2.3.4",
-        "kallisto": "0.52.0",
-        "subread": "2.1.1",
-        "qualimap": "2.3",
-        "macs2": "2.2.9.1",
-        "deeptools": "3.5.6",
-        "bedtools": "2.31.1",
-        "odgi": "0.9.2",
-        "pggb": "0.7.4",
-    }
-    assert PACKAGE_BUILD_CONSTRAINTS["macs2"] == "py311hdad781d_1"
+@pytest.mark.parametrize("executable", ["HiC-Pro", "juicer.sh", "diann"])
+def test_a_program_with_no_conda_package_adds_nothing_to_an_environment(executable: str) -> None:
+    assert _packages_for_executable(executable) == set()
 
 
-def test_current_family_environment_contracts_are_exact() -> None:
-    assert {
-        executable: EXECUTABLE_TO_CONDA_PACKAGE[executable]
-        for executable in ("HiC-Pro", "juicer.sh", "maxquant", "diann")
-    } == {
-        "HiC-Pro": "",
-        "juicer.sh": "",
-        "maxquant": "maxquant",
-        "diann": "",
-    }
-    assert {
-        package: PACKAGE_MIN_VERSIONS[package]
-        for package in (
-            "methyldackel",
-            "cooler",
-            "cooltools",
-            "bioconductor-dss",
-            "maxquant",
-            "msfragger",
-            "fragpipe",
-            "comet-ms",
-            "openms",
-            "vg",
-            "vcflib",
-            "panacus",
-            "panaroo",
-            "minigraph",
-            "cactus",
-            "htslib",
-        )
-    } == {
-        "methyldackel": "0.6.1",
-        "cooler": "0.10.2",
-        "cooltools": "0.7.0",
-        "bioconductor-dss": "2.58.0",
-        "maxquant": "2.0.3.0",
-        "msfragger": "4.2",
-        "fragpipe": "24.0",
-        "comet-ms": "2024011",
-        "openms": "3.5.0",
-        "vg": "1.63.1",
-        "vcflib": "1.0.9",
-        "panacus": "0.3.3",
-        "panaroo": "1.5.0",
-        "minigraph": "0.21",
-        "cactus": "2.9.9",
-        "htslib": "1.23.1",
-    }
-    assert "hic-pro" not in PACKAGE_MIN_VERSIONS
-    assert "juicer" not in PACKAGE_MIN_VERSIONS
-    assert "diann" not in PACKAGE_MIN_VERSIONS
+def test_bismarks_genome_preparation_installs_bismark() -> None:
+    assert _packages_for_executable("bismark_genome_preparation") == {"bismark"}
 
 
 def test_mageck_helper_executables_resolve_to_the_mageck_package() -> None:

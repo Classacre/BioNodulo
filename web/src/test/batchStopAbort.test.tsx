@@ -40,7 +40,9 @@ const workflow: Workflow = {
 /** A host whose submissions answer only when the test lets them, like a slow cloud submit. */
 function slowHost(cloud = false) {
   const answers: Array<() => void> = [];
-  const submit = vi.fn((_wf: Workflow, options: RunOptions) => new Promise<RunRecord>(resolve => {
+  const refusals: Array<() => void> = [];
+  const submit = vi.fn((_wf: Workflow, options: RunOptions) => new Promise<RunRecord>((resolve, reject) => {
+    refusals.push(() => reject(new Error('refused')));
     const runId = `m-${answers.length + 1}`;
     answers.push(() => resolve({
       run_id: runId, status: 'pending', workflow_name: options.name, ...(cloud ? { cloud: true } : {}),
@@ -60,10 +62,11 @@ function slowHost(cloud = false) {
     answers[n - 1]();
     await vi.waitFor(() => expect(getRuns().some(run => run.run_id === `m-${n}`)).toBe(true));
   };
-  return { host, submit, answer, sent: () => answers.length };
+  return { host, submit, answer, refuse: (n: number) => refusals[n - 1](), sent: () => answers.length };
 }
 
 const cancelledLocal = () => mocks.apiPost.mock.calls.map(([path]) => String(path)).filter(path => path.endsWith('/cancel'));
+const messages = () => getNotificationsSnapshot().map(item => [item.title, item.message]);
 const statusOf = (runId: string) => getRuns().find(run => run.run_id === runId)?.status;
 
 beforeEach(async () => {
@@ -99,6 +102,8 @@ describe('Stop during a batch submission', () => {
     const stopping = stopActiveRun();
     await vi.waitFor(() => expect(cancelledLocal()).toHaveLength(3));
     expect(cancelledLocal()).toEqual(['/api/queue/m-3/cancel', '/api/queue/m-2/cancel', '/api/queue/m-1/cancel']);
+    // The message does not wait for member 4, whose answer can take minutes.
+    await vi.waitFor(() => expect(messages()).toEqual([['3 runs cancelled', 'RNA-seq QC']]));
     // The answer for member 4 comes after Stop: it is admitted, and cancelled.
     await answer(4);
     await stopping;
@@ -111,10 +116,62 @@ describe('Stop during a batch submission', () => {
     expect(['m-1', 'm-2', 'm-3', 'm-4'].map(statusOf)).toEqual(['cancelled', 'cancelled', 'cancelled', 'cancelled']);
     expect(store.get(activeRunAtom)).toBeNull();
     expect(store.get(runSubmittingAtom)).toBe(false);
-    // One message for the whole batch, naming the workflow rather than the first run of it ("RNA-seq QC (3/10)").
-    expect(getNotificationsSnapshot().map(item => [item.title, item.message])).toEqual([['4 runs cancelled', 'RNA-seq QC']]);
+    // Still one message for the whole batch, counted up, naming the workflow rather than the first run of it ("RNA-seq QC (3/10)").
+    expect(messages()).toEqual([['4 runs cancelled', 'RNA-seq QC']]);
     // Nothing is left to send for a later Stop to find.
     expect(runsLeftToSend('wf-batch')).toBe(0);
+  });
+
+  describe('while the run on its way has no answer', () => {
+    /** A batch of which two runs were admitted and the third is on its way when Stop is pressed. */
+    async function stopped() {
+      const h = slowHost();
+      const sending = submitWorkflowRun({ workflow, mode: 'local', batch: 5 }, h.host);
+      await h.answer(1);
+      await h.answer(2);
+      await vi.waitFor(() => expect(h.sent()).toBe(3));
+      const stopping = stopActiveRun();
+      await vi.waitFor(() => expect(messages()).toHaveLength(1));
+      return { ...h, done: () => Promise.all([stopping, sending]) };
+    }
+
+    it('does not bring back a message the person has closed when that run never came to be', async () => {
+      const h = await stopped();
+      expect(messages()).toEqual([['2 runs cancelled', 'RNA-seq QC']]);
+      dismissAllNotifications();
+      h.refuse(3);
+      await h.done();
+      expect(messages().filter(([title]) => String(title).includes('cancelled'))).toEqual([]);
+    });
+
+    it('keeps the count when the late run could not be cancelled, and says why', async () => {
+      const h = await stopped();
+      mocks.apiPost.mockRejectedValue(new Error('engine offline'));
+      await h.answer(3);
+      await h.done();
+      expect(messages()).toContainEqual(['2 runs cancelled', 'RNA-seq QC']);
+      expect(messages()).toContainEqual(['Could not cancel run', 'engine offline']);
+      expect(statusOf('m-3')).toBe('pending');
+    });
+
+    it('gives a run whose first cancel failed its own message when it ends as cancelled after all', async () => {
+      mocks.apiPost.mockImplementation(async (path: string) => {
+        if (path === '/api/queue/m-1/cancel') throw new Error('timed out');
+        return {};
+      });
+      const h = slowHost();
+      const sending = submitWorkflowRun({ workflow, mode: 'local', batch: 5 }, h.host);
+      await h.answer(1);
+      await h.answer(2);
+      await vi.waitFor(() => expect(h.sent()).toBe(3));
+      const stopping = stopActiveRun();
+      await vi.waitFor(() => expect(messages()).toContainEqual(['1 run cancelled', 'RNA-seq QC']));
+      runFeedback.onRunEvent('queue_cancel', { run_id: 'm-1' });
+      expect(messages()).toContainEqual(['Run cancelled', 'RNA-seq QC (1/5)']);
+      await h.answer(3);
+      await Promise.all([stopping, sending]);
+      expect(messages()).toContainEqual(['2 runs cancelled', 'RNA-seq QC']);
+    });
   });
 
   it('stops a hosted batch of cloud runs, so the rest is never sent or billed', async () => {
