@@ -139,7 +139,7 @@ class LinearDesignOptimizeNode(CodonDesignNode):
             "optional": {
                 "lambda_param": (
                     "FLOAT",
-                    {"default": 1.0, "min": 0.0, "max": 10000.0, "description": "LinearDesign lambda balancing MFE and CAI"},
+                    {"default": 1.0, "min": 0.0, "max": 10000.0, "description": "LinearDesign lambda balancing MFE and CAI; LinearDesign itself starts at 0.0 (MFE only), this node at 1.0"},
                 ),
                 "gc_target": (
                     "FLOAT",

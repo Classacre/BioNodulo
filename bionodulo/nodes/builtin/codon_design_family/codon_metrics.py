@@ -66,11 +66,11 @@ class CodonMetricsNode(CodonDesignNode):
             "required": {
                 "cds": (
                     "STRING",
-                    {"multiline": True, "default": "", "description": "CDS sequence, or a path to a FASTA/plain CDS file"},
+                    {"multiline": True, "default": "", "description": "CDS sequence, or a path to a FASTA/plain CDS file; the records of a FASTA file are joined into one sequence for the overall metrics and each also gets a row in per_record"},
                 ),
             },
             "optional": {
-                "window": ("INT", {"default": 30, "min": 3, "max": 10000, "description": "Sliding window size for GC profiling"}),
+                "window": ("INT", {"default": 30, "min": 3, "max": 10000, "description": "Window size in nucleotides for GC profiling; the windows follow each other and do not overlap"}),
             },
             "hidden": {},
         }
