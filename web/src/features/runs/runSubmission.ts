@@ -37,6 +37,7 @@ import { logTelemetry } from '../../state/telemetry';
 import type { ObjectInfo, ResolveReport, RunRecord, Workflow } from '../../types';
 import { parseCloudPreviewGraph } from '../../utils/cloudPreview';
 import { maybeSuggestCloud } from '../../utils/cloudSuggestion';
+import { notifyCodeLoadFailure } from '../../utils/codeLoadNotice';
 import { specToRunBody } from '../../utils/computeSpec';
 import { isDrawingOnly } from '../../utils/drawingOnly';
 import { promptWorkflowRunParameters } from '../../utils/workflowParameters';
@@ -449,7 +450,8 @@ async function describeRefusedFiles(missing: readonly CloudMissingFile[], workfl
   try {
     return (await import('./cloudFileRefusal')).describeMissingFiles(missing, workflow, host);
   } catch (err) {
-    logError('run.missingFiles', err);
+    // The refusal is told in the website's words; Reload brings the code that names the steps.
+    if (!notifyCodeLoadFailure(err)) logError('run.missingFiles', err);
     return null;
   }
 }
@@ -459,20 +461,28 @@ async function describeRefusedFiles(missing: readonly CloudMissingFile[], workfl
  * is the editor's own follow-up going wrong, not a failed run, and a cloud
  * request whose answer was lost may have started one: neither is called a
  * failure, so nobody hunts a problem that does not exist or submits twice.
+ * Code of the editor that could not be fetched (a tab from before an update)
+ * is said to be that, with Reload.
  */
 async function reportSubmissionError(
   err: unknown, kind: RunKind, submitted: boolean, host: RunSubmissionHost, request: RunRequest, press: Sending,
 ): Promise<void> {
+  if (notifyCodeLoadFailure(err)) return;
   const { workflow } = request;
   let message = err instanceof Error ? err.message : String(err);
   if (err instanceof ApiError) {
-    const { readRefusal, refusalText, refuseWithErrors } = await import('./runRefusal');
-    message = refusalText(err);
-    const refusal = readRefusal(err);
-    // The rows of a sample sheet hold values of their own, not the ones on the canvas.
-    if (refusal && !submitted && kind !== 'sampleSheet' && refuseWithErrors(
-      refusal, workflow, host.objectInfo, { part: kind === 'selection', quiet: request.trigger === 'auto' },
-    )) return;
+    try {
+      const { readRefusal, refusalText, refuseWithErrors } = await import('./runRefusal');
+      message = refusalText(err);
+      const refusal = readRefusal(err);
+      // The rows of a sample sheet hold values of their own, not the ones on the canvas.
+      if (refusal && !submitted && kind !== 'sampleSheet' && refuseWithErrors(
+        refusal, workflow, host.objectInfo, { part: kind === 'selection', quiet: request.trigger === 'auto' },
+      )) return;
+    } catch (failed) {
+      if (notifyCodeLoadFailure(failed)) return;
+      throw failed;
+    }
   }
   const outcomeUnknown = err instanceof CloudRunSubmissionError && err.outcomeUnknown;
   if (outcomeUnknown) {
