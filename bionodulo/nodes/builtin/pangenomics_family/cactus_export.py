@@ -7,6 +7,15 @@ from typing import Any
 
 from .evidence import PangenomicsCommandContract
 
+# hal2vg takes a name the HAL does not hold without a word and writes a graph with no reference path.
+_CHECK_REFERENCE = r"""genomes=$(halStats --genomes alignment.hal) || exit 1
+IFS=, read -r -d "" -a names < <(printf "%s\0" "$1")
+for name in "${names[@]}"; do
+  for genome in $genomes; do [[ "$genome" == "$name" ]] && continue 2; done
+  printf "ref_level \"%s\" is not a genome of this HAL file; use one of: %s\n" "$name" "$genomes" >&2
+  exit 1
+done"""
+
 
 class CactusExportNode(PangenomicsCommandContract):
     """Export Cactus HAL alignments to Galaxy-supported downstream formats."""
@@ -105,6 +114,12 @@ class CactusExportNode(PangenomicsCommandContract):
             ])
         elif export_format == "vg_selector":
             cmd.extend([
+                "bash",
+                "-c",
+                _CHECK_REFERENCE,
+                "check_reference",
+                str(inputs.get("ref_level", "")),
+                "&&",
                 "hal2vg",
                 "alignment.hal",
                 "--refGenomes",
@@ -165,7 +180,7 @@ class CactusExportNode(PangenomicsCommandContract):
                         ),
                     },
                 ),
-                "ref_level": ("STRING", {"default": "", "description": "Reference genome label for MAF and VG exports; in a VG graph the other genomes become haplotype paths"}),
+                "ref_level": ("STRING", {"default": "", "description": "Reference genome label for MAF and VG exports, as the HAL file names it; in a VG graph the other genomes become haplotype paths"}),
                 "max_cores": ("INT", {"default": 4, "min": 1, "max": 512, "display": "slider"}),
                 "max_memory_mb": ("INT", {"default": 8196, "min": 1, "display": "slider"}),
             },

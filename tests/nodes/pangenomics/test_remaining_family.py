@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from bionodulo.environments.constants import EXECUTABLE_TO_CONDA_PACKAGE, PACKAGE_MIN_VERSIONS
+from bionodulo.execution.posix_shell import posix_shell_program
 import bionodulo.nodes.builtin.pangenomics_family as pangenomics_family
 from bionodulo.nodes.builtin.pangenomics_family import (
     CactusExportNode,
@@ -36,6 +38,7 @@ from bionodulo.nodes.builtin.pangenomics_family.evidence import (
     VG_VCFLIB_COMMIT,
     PangenomicsCommandContract,
 )
+from bionodulo.nodes.command_node import render_command_for_run
 from bionodulo.nodes.registry import NodeRegistry
 
 
@@ -563,9 +566,9 @@ def test_minigraph_cactus_keeps_the_haplotypes_of_one_sample_apart(tmp_path: Pat
 def test_tools_iuc_cactus_contracts_keep_mode_specific_outputs_named() -> None:
     assert CactusGalaxyNode.RETURN_TYPES == ("HAL", "GFA")
     assert CactusGalaxyNode.PACKAGE_CONSTRAINTS == (
-        "cactus==2.9.9", "vg==1.63.1", "hal2vg==1.1.8", "gfaffix>=0.2.1",
+        "cactus==2.9.9", "vg==1.63.1", "hal2vg==1.1.8", "gfaffix>=0.2.1", "mash==2.3",
     )
-    assert CactusGalaxyNode.REQUIRED_CONDA_PACKAGES == ["cactus", "vg", "hal2vg", "gfaffix"]
+    assert CactusGalaxyNode.REQUIRED_CONDA_PACKAGES == ["cactus", "vg", "hal2vg", "gfaffix", "mash"]
     intra = {
         "in_seqs": ["ref.fa", "sample.fa"],
         "labels": ["ref", "sample"],
@@ -610,6 +613,53 @@ def test_cactus_export_modes_match_the_pinned_wrapper(
     assert CactusExportNode.MAP_PLANNED_OUTPUTS(outputs) == {
         expected_port: Path(f"/tmp/run/cactus_export/{expected_name}")
     }
+
+
+@pytest.mark.parametrize(
+    ("ref_level", "missing"),
+    [
+        ("hg38", None),
+        ("hg38,mm10", None),
+        ("hg3", "hg3"),
+        ("hg38 mm10", "hg38 mm10"),
+        ("hg38,rn6", "rn6"),
+        ("my $(touch x)", "my $(touch x)"),
+    ],
+)
+def test_cactus_export_stops_before_hal2vg_when_the_reference_is_not_in_the_hal(
+    ref_level: str, missing: str | None, tmp_path: Path
+) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    for name, script in (
+        ("halStats", '[ "$*" = "--genomes alignment.hal" ] && echo "Anc0 hg38 mm10"'),
+        ("hal2vg", 'echo "graph $*"'),
+    ):
+        (programs / name).write_text(f"#!/bin/bash\n{script}\n", encoding="utf-8", newline="\n")
+        (programs / name).chmod(0o755)
+    hal = tmp_path / "in.hal"
+    hal.write_text("hal\n", encoding="utf-8")
+    step = tmp_path / "step"
+    step.mkdir()
+    command, _shown = render_command_for_run(
+        CactusExportNode,
+        {"hal_file": hal.as_posix(), "format": "vg_selector", "ref_level": ref_level, "output": step.as_posix()},
+    )
+
+    done = subprocess.run(
+        [posix_shell_program(), "-c", f'PATH="$PWD/bin:$PATH"\n{command}'],
+        cwd=tmp_path, capture_output=True, text=True, check=False,
+    )
+
+    graph = step / "alignment.pg"
+    if missing is None:
+        assert done.returncode == 0, done.stderr
+        assert graph.read_text(encoding="utf-8").strip() == f"graph alignment.hal --refGenomes {ref_level} --progress"
+    else:
+        assert done.returncode != 0
+        assert f'ref_level "{missing}" is not a genome of this HAL file; use one of: Anc0 hg38 mm10' in done.stderr
+        assert not graph.exists()
+        assert not (step / "x").exists()
 
 
 def test_cactus_export_validation_fails_closed() -> None:

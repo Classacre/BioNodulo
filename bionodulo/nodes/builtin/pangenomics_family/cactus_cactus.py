@@ -29,8 +29,8 @@ class CactusGalaxyNode(PangenomicsCommandContract):
     RETURN_TYPES = ("HAL", "GFA")
     RETURN_NAMES = ("out_hal", "out_gfa")
     REQUIRED_EXECUTABLES = ["cactus", "cactus-pangenome"]
-    # cactus-pangenome also starts vg, hal2vg, clip-vg (of the hal2vg package) and gfaffix.
-    REQUIRED_CONDA_PACKAGES = ["cactus", "vg", "hal2vg", "gfaffix"]
+    # cactus-pangenome also starts vg, hal2vg, clip-vg (of the hal2vg package), gfaffix and mash.
+    REQUIRED_CONDA_PACKAGES = ["cactus", "vg", "hal2vg", "gfaffix", "mash"]
     DOCUMENTATION_URL = "https://github.com/ComparativeGenomicsToolkit/cactus"
     CITATION_DOIS = ["10.1038/s41586-020-2871-y"]
     CITATION_URLS = ["https://doi.org/10.1038/s41586-020-2871-y"]

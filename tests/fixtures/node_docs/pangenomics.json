@@ -106,6 +106,22 @@
     "source": "https://github.com/ComparativeGenomicsToolkit/hal2vg/blob/v1.1.8/hal2vg.cpp"
   },
   {
+    "finding": "N0442",
+    "node": "cactus_export",
+    "inputs": {
+      "hal_file": "/d/a.hal",
+      "format": "vg_selector",
+      "ref_level": "hg38"
+    },
+    "has": [
+      "halStats --genomes alignment.hal",
+      "is not a genome of this HAL file",
+      "check_reference hg38 && hal2vg alignment.hal"
+    ],
+    "why": "hal2vg does not check the name of the reference: with a name the HAL does not hold, the graph had no reference path and the run was green.",
+    "source": "https://github.com/ComparativeGenomicsToolkit/hal2vg/blob/v1.1.8/hal2vg.cpp"
+  },
+  {
     "finding": "N0436",
     "node": "minigraph",
     "inputs": {
