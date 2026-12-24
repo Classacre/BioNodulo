@@ -466,3 +466,25 @@ def test_circos_bigwig_conversions_skip_a_sequence_without_data(
 
     with pytest.raises(SystemExit, match="chr1 .* none in: other.bw"):
         _script("circos_wiggle_to_stacked").main(["one.bw", "other.bw"])
+
+
+def test_chromap_writes_bed_for_single_end_reads_with_the_hic_preset(builtin_registry: Any) -> None:
+    node = builtin_registry.get("chromap")
+    inputs = {"ref": "ref.fa", "single_reads": ["a.fq"], "preset": "hic", "out_format": "", "output": "/work/chromap"}
+
+    assert node.VALIDATE_INPUTS(inputs) is True
+    assert "--preset hic" in node.render_command(inputs) and " --BED " in node.render_command(inputs)
+
+
+def test_cialign_takes_a_decimal_pseudocount(builtin_registry: Any) -> None:
+    node = builtin_registry.get("cialign")
+
+    assert node.INPUT_TYPES()["optional"]["pwm_alphaval"][0] == "FLOAT"
+    assert node.VALIDATE_INPUTS({"input": "a.fa", "pwm_input": True, "pwm_alphaval": 0.5}) is True
+    assert "pwm_alphaval" in str(node.VALIDATE_INPUTS({"input": "a.fa", "pwm_alphaval": -0.5}))
+
+
+def test_cialign_keeps_a_stored_frequency_type_that_no_matrix_uses(builtin_registry: Any) -> None:
+    node = builtin_registry.get("cialign")
+
+    assert node.VALIDATE_INPUTS({"input": "a.fa", "pwm_freqtype": "calc2", "pwm_start": 3}) is True

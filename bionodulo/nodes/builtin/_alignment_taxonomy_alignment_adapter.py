@@ -294,10 +294,9 @@ class _BwaMethContract(ToolsIUCCommandContract):
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, dict[str, Any]]:
         return {
-            "required": {
-                "input_singles": ("FASTQ", {"description": "Single-end FASTQ reads"}),
-            },
+            "required": {},
             "optional": {
+                "input_singles": ("FASTQ", {"default": "", "description": "Single-end FASTQ reads (single mode)"}),
                 "reference_source": (
                     "STRING",
                     {
@@ -331,7 +330,13 @@ class _BwaMethContract(ToolsIUCCommandContract):
                 ),
                 "readGroup": (
                     "STRING",
-                    {"default": "", "description": "Optional complete SAM read group string, such as @RG\\tID:foo\\tSM:bar"},
+                    {
+                        "default": "",
+                        "description": (
+                            "Optional complete SAM read group string, such as @RG\\tID:foo\\tSM:bar. "
+                            "Left empty, the sample is called input_f (single-end) or input_ (paired)"
+                        ),
+                    },
                 ),
             },
             "hidden": {"output": ("STRING", {})},

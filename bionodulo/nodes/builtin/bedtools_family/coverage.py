@@ -18,6 +18,7 @@ class BEDToolsCoverageNode(BEDToolsStdoutNode):
     OUTPUT_FILENAMES = ("coverage.tsv",)
     DOCUMENTATION_URL = "https://bedtools.readthedocs.io/en/latest/content/tools/coverage.html"
     UPSTREAM_SOURCE = "src/coverageFile/coverageFile.cpp"
+    CACHE_VERSION = "2.31.1-eitherfraction"
     REQUIRED_PATH_INPUTS = ("inputA",)
     REQUIRED_PATH_LIST_INPUTS = ("inputB",)
     REPORTS = ("default", "d", "hist", "counts", "mean")
@@ -61,6 +62,10 @@ class BEDToolsCoverageNode(BEDToolsStdoutNode):
             return "reciprocal and either-fraction overlap modes are mutually exclusive"
         if inputs.get("reciprocal_overlap") and inputs.get("overlap_b") not in (None, ""):
             return "overlap_b cannot be combined with reciprocal overlap"
+        if inputs.get("a_or_b") and inputs.get("split"):
+            return "a_or_b cannot be combined with split: with split BEDTools requires both fractions"
+        if inputs.get("a_or_b") and inputs.get("overlap_b") in (None, ""):
+            return "overlap_b is required for either-fraction overlap; without it every overlap passes"
         for key, choices, default in (("report", cls.REPORTS, "default"), ("strand", ("", "same", "opposite"), "")):
             validation = cls.validate_choice(inputs.get(key, default), choices, key)
             if validation is not True:

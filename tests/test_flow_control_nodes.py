@@ -276,6 +276,28 @@ async def test_switch_routes_passthrough_to_matching_case() -> None:
 
 
 @pytest.mark.asyncio
+async def test_switch_cases_match_numbers_written_differently() -> None:
+    node = builtin_node_class("switch")()
+
+    matched = await node.run(value=1.0, cases="1,2", passthrough_data="first")
+    text_only = await node.run(value=1.0, cases="1,2", passthrough_data="first", auto_numeric=False)
+
+    assert matched["outputs"]["output_1"] == "first"
+    assert text_only["outputs"]["default"] == "first"
+
+
+@pytest.mark.asyncio
+async def test_switch_cases_honour_the_fallback_for_an_unmatched_value() -> None:
+    node = builtin_node_class("switch")()
+
+    dropped = await node.run(value="x", cases="a,b", passthrough_data="payload", fallback="drop")
+
+    assert all(value is None for value in dropped["outputs"].values())
+    with pytest.raises(ValueError, match="did not match"):
+        await node.run(value="x", cases="a,b", passthrough_data="payload", fallback="error")
+
+
+@pytest.mark.asyncio
 async def test_switch_num_branches_routes_to_dynamic_case_output() -> None:
     node = builtin_node_class("switch")()
 
@@ -1180,6 +1202,25 @@ async def test_merge_timeout_raises_when_all_expected_inputs_do_not_arrive() -> 
 
 
 @pytest.mark.asyncio
+async def test_merge_timeout_input_says_it_does_not_wait() -> None:
+    node_class = builtin_node_class("merge")
+    description = node_class.INPUT_TYPES()["optional"]["timeout"][1]["description"]
+
+    assert "does not wait" in description
+
+
+@pytest.mark.asyncio
+async def test_merge_keeps_missing_branches_when_ignore_none_is_off() -> None:
+    node = builtin_node_class("merge")()
+
+    appended = await node.run(num_inputs=2, strategy="append", ignore_none=False, input_0=None, input_1=[1, 2])
+    zipped = await node.run(num_inputs=2, strategy="zip", ignore_none=False, input_0=None, input_1=[1, 2])
+
+    assert appended["outputs"]["merged"] == [None, 1, 2]
+    assert zipped["outputs"]["merged"] == [(None, 1), (None, 2)]
+
+
+@pytest.mark.asyncio
 async def test_merge_zip_and_interleave_strategies() -> None:
     node = builtin_node_class("merge")()
 
@@ -1470,8 +1511,43 @@ async def test_counter_accumulator_appends_and_reports_length() -> None:
     length = await node.run(operation="length", accumulator_key="samples", _loop_state=loop_state, _iteration=2)
 
     assert appended["outputs"]["value"] == ["S1", "S2"]
-    assert length["outputs"] == {"value": 2, "count": 2, "accumulator": {"samples": 2}}
-    assert loop_state == {"samples": 2}
+    assert length["outputs"] == {"value": 2, "count": 2, "accumulator": {"samples": ["S1", "S2"]}}
+    assert loop_state == {"samples": ["S1", "S2"]}
+
+
+@pytest.mark.asyncio
+async def test_counter_accumulator_length_leaves_the_list_in_place() -> None:
+    node = builtin_node_class("counter_accumulator")()
+    loop_state: dict[str, Any] = {}
+
+    await node.run(operation="append", operand="S1", accumulator_key="samples", _loop_state=loop_state)
+    await node.run(operation="length", accumulator_key="samples", _loop_state=loop_state)
+    appended = await node.run(operation="append", operand="S2", accumulator_key="samples", _loop_state=loop_state)
+
+    assert appended["outputs"]["value"] == ["S1", "S2"]
+
+
+@pytest.mark.asyncio
+async def test_counter_accumulator_starts_min_max_multiply_and_divide_at_the_first_operand() -> None:
+    node = builtin_node_class("counter_accumulator")()
+
+    async def fold(operation: str, operands: list[Any]) -> Any:
+        loop_state: dict[str, Any] = {}
+        value: Any = None
+        for operand in operands:
+            result = await node.run(
+                operation=operation,
+                operand=operand,
+                accumulator_key="metric",
+                _loop_state=loop_state,
+            )
+            value = result["outputs"]["value"]
+        return value
+
+    assert await fold("min", [5, 3, 8]) == 3
+    assert await fold("max", [-5, -3]) == -3
+    assert await fold("multiply", [5, 3]) == 15
+    assert await fold("divide", [5]) == 5
 
 
 @pytest.mark.asyncio

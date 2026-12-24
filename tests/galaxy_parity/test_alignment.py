@@ -26,7 +26,7 @@ def test_bwameth_exposes_galaxy_metadata_inputs_outputs_and_citation() -> None:
     assert "Fast and accurate alignment of long bisulfite-seq reads" in info["citation_text"]
     assert "BioNodulo builtin" in info["search_aliases"]
     assert "BS-Seq alignment" in info["search_aliases"]
-    assert info["input"]["required"]["input_singles"][0] == "FASTQ"
+    assert info["input"]["optional"]["input_singles"][0] == "FASTQ"
     assert info["input"]["optional"]["reference_source"][1]["options"] == ["history", "indexed"]
     assert info["input"]["optional"]["single_or_paired_opts"][1]["options"] == ["single", "paired", "paired_collection"]
     assert info["input"]["optional"]["input_mate1"][0] == "FASTQ"
@@ -396,14 +396,20 @@ def test_cialign_renders_alignment_cleaning_command_outputs_and_validation(tmp_p
         "--plot_similarity_palette bone --plot_similarity_gap_col '#eeeeee' --plot_sub_matrix_name BLOSUM62 "
         "--palette CBS --make_sequence_logo --sequence_logo_type both --sequence_logo_dpi 300 "
         "--sequence_logo_font monospace --sequence_logo_nt_per_row 40 --logo_start 2 --logo_end 80 "
-        "--plot_stats_input --plot_stats_output --plot_stats_dpi 250 --plot_stats_height 7 --plot_stats_width 5 "
+        "--plot_stats_input --plot_stats_output --plot_stats_dpi 250 --plot_stats_height 5 --plot_stats_width 7 "
         "--plot_stats_colour '#0000ff' --make_consensus --consensus_type majority_nongap --consensus_keep_gaps "
         "--pwm_input --pwm_output --pwm_start 1 --pwm_end 100 --pwm_freqtype equal --pwm_alphatype calc "
         "--pwm_alphaval 1 --pwm_output_blamm --pwm_output_meme --make_similarity_matrix_input "
         "--make_similarity_matrix_output --make_simmatrix_keepgaps 1 --make_simmatrix_dp 4 "
         "--make_simmatrix_minoverlap 2 --get_section --section_start 10 --section_end 50 --replace_input_tu "
         "--replace_input_ut --replace_output_tu --replace_output_ut --unalign_input --unalign_output "
-        "--deduplicate_ids --duporder last"
+        "--deduplicate_ids --duporder last && "
+        "mkdir -p input_stats_plots && mv output_input_coverage.png output_input_information_content.png "
+        "output_input_shannon_entropy.png output_input_resfreq.png input_stats_plots/ && "
+        "if [ -f output_input_changefreq.png ]; then mv output_input_changefreq.png input_stats_plots/; fi && "
+        "mkdir -p output_stats_plots && mv output_output_coverage.png output_output_information_content.png "
+        "output_output_shannon_entropy.png output_output_resfreq.png output_stats_plots/ && "
+        "if [ -f output_output_changefreq.png ]; then mv output_output_changefreq.png output_stats_plots/; fi"
     )
     planned = node_class.PLAN_OUTPUTS({"all": True, "make_sequence_logo": True, "sequence_logo_type": "both"}, tmp_path)
     assert tmp_path / "cialign" / "output_cleaned.fasta" in planned
@@ -449,7 +455,7 @@ def test_chromap_renders_mapping_command_outputs_and_validation(tmp_path: Path) 
     assert info["input"]["required"]["ref"][0] == "FASTA"
     assert info["input"]["optional"]["preset"][1]["default"] == "atac"
     assert info["input"]["optional"]["preset"][1]["options"] == ["atac", "chip", "hic"]
-    assert info["input"]["optional"]["out_format"][1]["options"] == ["--SAM", "--BED", "--TagAlign", "--pairs"]
+    assert info["input"]["optional"]["out_format"][1]["options"] == ["", "--SAM", "--BED", "--TagAlign", "--pairs"]
     assert info["input"]["optional"]["MAPQ_threshold"][1]["max"] == 60
     assert info["output"] == ["BED", "TXT"]
     assert info["output_name"] == ["mapping_out", "summary_out"]
@@ -516,10 +522,10 @@ def test_chromap_renders_mapping_command_outputs_and_validation(tmp_path: Path) 
         }
     ) == (
         "mkdir -p /work/chromap && cd /work/chromap && chromap -i -r ref.fa -o chromap_index -k 15 -w 5 && "
-        "chromap --preset atac -1 read1.fq 'read two.fq' -r ref.fa -x chromap_index -b barcode.fq "
+        "chromap --preset atac -1 'read1.fq,read two.fq' -r ref.fa -x chromap_index -b barcode.fq "
         "--barcode-whitelist whitelist.txt --read-format r1:0:-1,bc:0:-1 --barcode-translate translate.tsv "
-        "--split-alignment --error-threshold 8 --min-num-seeds 2 --max-seed-frequencies 500,1000 "
-        "--max-insert-size 1000 --MAPQ-threshold 30 --min-read-length 30 --trim-adapters --Tn5-shift "
+        "--split-alignment --min-num-seeds 2 --max-seed-frequencies 500,1000 "
+        "--min-read-length 30 --trim-adapters --Tn5-shift "
         "--bc-error-threshold 1 --bc-probability-threshold 0.9 --chr-order chr_order.tsv "
         "--pairs-natural-chr-order pairs.tsv --SAM -t ${GALAXY_SLOTS:-8} -o /work/chromap/mapping.sam"
     )
@@ -1021,7 +1027,7 @@ def test_mmseqs2_easy_cluster_renders_cascaded_cluster_command_and_outputs(tmp_p
             "exact_kmer_matching": 1,
             "min_ungapped_score": 20,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 40,
             "seq_id_mode": 1,
@@ -1056,12 +1062,12 @@ def test_mmseqs2_easy_cluster_renders_cascaded_cluster_command_and_outputs(tmp_p
         "--comp-bias-corr-scale 0.7 --dbtype 1 --add-self-matches 1 -k 6 --mask 0 "
         "--mask-prob 0.75 --mask-lower-case 1 --mask-n-repeat 3 --spaced-kmer-mode 0 "
         "-s 7.5 --max-seqs 500 --split 2 --split-mode 1 --diag-score 0 "
-        "--exact-kmer-matching 1 --min-ungapped-score 20 -a 1 --alignment-output-mode 3 "
+        "--exact-kmer-matching 1 --min-ungapped-score 20 -a 1 --alignment-output-mode 1 "
         "--wrapped-scoring 1 --min-aln-len 40 --seq-id-mode 1 --alt-ali 2 --score-bias 0.4 "
         "--realign 1 --realign-score-bias -0.1 --realign-max-seqs 5000 --corr-score-weight 0.2 "
         "--alignment-mode 3 -e 1e-06 --min-seq-id 0.55 -c 0.9 --cov-mode 2 --max-rejected 200 "
         "--max-accept 150 --cluster-mode 2 --max-iterations 100 --similarity-type 1 "
-        "--rescore-mode 2 --shuffle 0 --id-offset 10 --threads 12 --max-seq-len 50000 "
+        "--shuffle 0 --id-offset 10 --threads 12 --max-seq-len 50000 "
         "--filter-hits 1 --sort-results 1"
     )
     assert node_class.render_command(
@@ -1121,7 +1127,7 @@ def test_mmseqs2_easy_linclust_renders_linear_cluster_command_and_outputs(tmp_pa
             "mask_n_repeat": 2,
             "spaced_kmer_mode": 1,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 35,
             "seq_id_mode": 1,
@@ -1160,13 +1166,13 @@ def test_mmseqs2_easy_linclust_renders_linear_cluster_command_and_outputs(tmp_pa
         "mmseqs easy-linclust input.fasta /work/mmseqs_linclust/result /work/mmseqs_linclust/tmp "
         "--comp-bias-corr-scale 0.6 --kmer-per-seq-scale 0.15 --dbtype 1 --add-self-matches 1 "
         "-k 7 --mask 0 --mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 2 --spaced-kmer-mode 1 "
-        "-a 1 --alignment-output-mode 3 --wrapped-scoring 1 --min-aln-len 35 --seq-id-mode 1 "
+        "-a 1 --alignment-output-mode 1 --wrapped-scoring 1 --min-aln-len 35 --seq-id-mode 1 "
         "--alt-ali 2 --score-bias 0.3 --realign 1 --realign-score-bias -0.05 --realign-max-seqs 3000 "
         "--corr-score-weight 0.25 --alignment-mode 2 -e 1e-05 --min-seq-id 0.5 -c 0.85 --cov-mode 1 "
         "--max-rejected 100 --max-accept 80 --cluster-mode 2 --max-iterations 120 --similarity-type 1 "
         "--cluster-weight-threshold 0.95 --kmer-per-seq 30 --hash-shift 99 --include-only-extendable 1 "
-        "--ignore-multi-kmer 1 --rescore-mode 3 --shuffle 0 --id-offset 5 --threads 16 --max-seq-len 70000 "
-        "--filter-hits 1 --sort-results 1"
+        "--ignore-multi-kmer 1 --shuffle 0 --id-offset 5 --threads 16 --max-seq-len 70000 "
+        "--sort-results 1"
     )
     assert node_class.render_command(
         {
@@ -1226,7 +1232,7 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
             "mask_lower_case": 1,
             "mask_n_repeat": 4,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 25,
             "seq_id_mode": 1,
@@ -1254,9 +1260,9 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
         }
     ) == (
         "ln -sf query.fastq.gz query.fastq.gz && ln -sf target.fasta target.fasta && "
-        "mmseqs easy-linsearch query.fastq.gz target.fasta /work/mmseqs_linsearch/search_results /work/mmseqs_linsearch/tmp "
-        "--comp-bias-corr-scale 0.6 --kmer-per-seq-scale 0.2 --dbtype 1 --add-self-matches 1 "
-        "--mask 0 --mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 4 -a 1 --alignment-output-mode 3 "
+        "mmseqs easy-linsearch query.fastq.gz target.fasta /work/mmseqs_linsearch/search_results.tsv /work/mmseqs_linsearch/tmp "
+        "--comp-bias-corr-scale 0.6 --kmer-per-seq-scale 0.2 --add-self-matches 1 "
+        "--mask 0 --mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 4 -a 1 --alignment-output-mode 1 "
         "--wrapped-scoring 1 --min-aln-len 25 --seq-id-mode 1 --alt-ali 2 --score-bias 0.2 --realign 1 "
         "--realign-score-bias -0.05 --realign-max-seqs 4000 --corr-score-weight 0.3 --alignment-mode 2 "
         "-e 0.0001 --min-seq-id 0.75 -c 0.8 --cov-mode 1 --max-rejected 120 --max-accept 80 "
@@ -1280,9 +1286,9 @@ def test_mmseqs2_easy_linsearch_renders_linear_search_command_and_output(tmp_pat
         }
     ).startswith(
         "ln -sf reads.fa query.fa && cp -r /indexes/mmseqs/database* . && "
-        "mmseqs createlinindex database /work/mmseqs_linsearch/tmp && "
-        "mmseqs easy-linsearch query.fa database /work/mmseqs_linsearch/search_results /work/mmseqs_linsearch/tmp "
-        "--zdrop 80 --kmer-per-seq-scale 0.1 --adjust-kmer-len 1 --dbtype 2"
+        "mmseqs createlinindex database /work/mmseqs_linsearch/tmp --search-type 0 && "
+        "mmseqs easy-linsearch query.fa database /work/mmseqs_linsearch/search_results.sam /work/mmseqs_linsearch/tmp "
+        "--zdrop 80 --kmer-per-seq-scale 0.1 --add-self-matches 0"
     )
     assert "--format-output" not in node_class.render_command(
         {
@@ -1343,7 +1349,7 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
             "exact_kmer_matching": 1,
             "min_ungapped_score": 20,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 25,
             "seq_id_mode": 1,
@@ -1374,11 +1380,11 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
         }
     ) == (
         "ln -s query.fastq.gz query.fastq.gz && ln -s target.fasta target.fasta && "
-        "mmseqs easy-rbh query.fastq.gz target.fasta /work/mmseqs_rbh/search_results /work/mmseqs_rbh/tmp "
+        "mmseqs easy-rbh query.fastq.gz target.fasta /work/mmseqs_rbh/search_results.tsv /work/mmseqs_rbh/tmp "
         "--comp-bias-corr-scale 0.7 --dbtype 1 --add-self-matches 1 -k 6 --mask 0 "
         "--mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 3 --spaced-kmer-mode 0 "
         "-s 7.5 --max-seqs 500 --split 2 --split-mode 1 --diag-score 0 --exact-kmer-matching 1 "
-        "--min-ungapped-score 20 -a 1 --alignment-output-mode 3 --wrapped-scoring 1 --min-aln-len 25 "
+        "--min-ungapped-score 20 -a 1 --alignment-output-mode 1 --wrapped-scoring 1 --min-aln-len 25 "
         "--seq-id-mode 1 --alt-ali 2 --score-bias 0.2 --realign 1 --realign-score-bias -0.05 "
         "--realign-max-seqs 4000 --corr-score-weight 0.3 --alignment-mode 2 -e 0.0001 --min-seq-id 0.8 "
         "-c 0.8 --cov-mode 1 --max-rejected 120 --max-accept 80 "
@@ -1400,7 +1406,7 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
         }
     ).startswith(
         "ln -s reads.fa query.fa && "
-        "mmseqs easy-rbh query.fa /indexes/mmseqs/database /work/mmseqs_rbh/search_results /work/mmseqs_rbh/tmp "
+        "mmseqs easy-rbh query.fa /indexes/mmseqs/database /work/mmseqs_rbh/search_results.sam /work/mmseqs_rbh/tmp "
         "--zdrop 80 --dbtype 2"
     )
     assert "--format-output" not in node_class.render_command(
@@ -1422,6 +1428,8 @@ def test_mmseqs2_easy_rbh_renders_reciprocal_best_hit_command_and_output(tmp_pat
     assert node_class.PLAN_OUTPUTS({"format_mode": "3"}, tmp_path) == [
         tmp_path / "mmseqs2_easy_rbh" / "search_results.html",
     ]
+    # easy-rbh writes no lookup file, so the set columns would stay empty
+    assert "qset" not in info["input"]["optional"]["format_fields"][1]["options"]
 
 
 def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(tmp_path: Path) -> None:
@@ -1465,7 +1473,7 @@ def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(
             "exact_kmer_matching": 1,
             "min_ungapped_score": 20,
             "convertalis": 1,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "min_aln_len": 25,
             "seq_id_mode": 1,
@@ -1519,7 +1527,7 @@ def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(
         "--comp-bias-corr-scale 0.7 --dbtype 1 --add-self-matches 1 -k 6 --mask 0 "
         "--mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 3 --spaced-kmer-mode 0 "
         "-s 7.5 --max-seqs 500 --split 2 --split-mode 1 --diag-score 0 --exact-kmer-matching 1 "
-        "--min-ungapped-score 20 -a 1 --alignment-output-mode 3 --wrapped-scoring 1 --min-aln-len 25 "
+        "--min-ungapped-score 20 -a 1 --alignment-output-mode 1 --wrapped-scoring 1 --min-aln-len 25 "
         "--seq-id-mode 1 --alt-ali 2 --score-bias 0.2 --realign 1 --realign-score-bias -0.05 "
         "--realign-max-seqs 4000 --corr-score-weight 0.3 --alignment-mode 2 -e 0.0001 --min-seq-id 0.8 "
         "-c 0.8 --cov-mode 1 --max-rejected 12 --max-accept 8 --mask-profile 0 --e-profile 0.002 "
@@ -1557,13 +1565,13 @@ def test_mmseqs2_easy_taxonomy_renders_taxonomic_assignment_command_and_outputs(
     assert "--taxon-list" not in command_without_tax_filters
     assert node_class.PLAN_OUTPUTS({}, tmp_path) == [
         tmp_path / "mmseqs2_easy_taxonomy" / "result_lca.tsv",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_report.txt",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_report",
     ]
     assert node_class.PLAN_OUTPUTS({"output_selection": ["report", "tophit_aln", "tophit_report"]}, tmp_path) == [
         tmp_path / "mmseqs2_easy_taxonomy" / "result_lca.tsv",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_report.txt",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_aln.tsv",
-        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_report.txt",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_report",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_aln",
+        tmp_path / "mmseqs2_easy_taxonomy" / "result_tophit_report",
     ]
     assert node_class.PLAN_OUTPUTS({"output_selection": []}, tmp_path) == [
         tmp_path / "mmseqs2_easy_taxonomy" / "result_lca.tsv",
@@ -1616,7 +1624,7 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
             "spaced_kmer_mode": 0,
             "convertalis": 1,
             "alignment_mode": 2,
-            "alignment_output_mode": 3,
+            "alignment_output_mode": 1,
             "wrapped_scoring": 1,
             "evalue": 1e-4,
             "min_seq_id": 0.8,
@@ -1688,8 +1696,8 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
             "output": "/work/mmseqs_taxonomy_assignment",
         }
     ) == (
-        "ln -s -f mystery.fastq.gz input && "
-        "mmseqs createdb input /work/mmseqs_taxonomy_assignment/sequenceDB --dbtype 1 --shuffle 0 && "
+        "ln -s -f mystery.fastq.gz input.gz && "
+        "mmseqs createdb input.gz /work/mmseqs_taxonomy_assignment/sequenceDB --dbtype 1 --shuffle 0 && "
         "cp -r /indexes/uniprot/database* . && "
         "mmseqs createtaxdb database /work/mmseqs_taxonomy_assignment/tmp && "
         "mmseqs filtertaxseqdb database /work/mmseqs_taxonomy_assignment/database_filtered --taxon-list 2,2157 && "
@@ -1698,16 +1706,16 @@ def test_mmseqs2_taxonomy_assignment_renders_chained_taxonomy_pipeline_and_outpu
         "--comp-bias-corr-scale 0.7 --add-self-matches 1 -s 5.7 -k 6 --target-search-mode 1 "
         "--max-seqs 500 --split 2 --split-mode 1 --diag-score 0 --exact-kmer-matching 1 --mask 0 "
         "--mask-prob 0.7 --mask-lower-case 1 --mask-n-repeat 3 --min-ungapped-score 20 --spaced-kmer-mode 0 "
-        "-a 1 --alignment-mode 2 --alignment-output-mode 3 --wrapped-scoring 1 -e 0.0001 --min-seq-id 0.8 "
+        "-a 1 --alignment-mode 2 --alignment-output-mode 1 --wrapped-scoring 1 -e 0.0001 --min-seq-id 0.8 "
         "--min-aln-len 25 --seq-id-mode 1 --alt-ali 2 -c 0.8 --cov-mode 1 --max-rejected 12 "
         "--max-accept 8 --score-bias 0.2 --realign 1 --realign-score-bias -0.05 --realign-max-seqs 4000 "
         "--corr-score-weight 0.3 --exhaustive-search-filter 1 --mask-profile 0 --e-profile 0.002 --wg 1 "
         "--filter-msa 0 --filter-min-enable 10 --max-seq-id 0.85 --qid 0.15,0.30 --qsc -10 --cov 0.2 "
         "--diff 500 --pseudo-cnt-mode 1 --exhaustive-search 1 --lca-search 1 --orf-filter-e 50 "
         "--orf-filter-s 3 --lca-mode 1 --majority 0.7 --vote-mode 2 --tax-lineage 1 --blacklist 12908,28384 "
-        "--taxon-list '!9606' --rescore-mode 2 --allow-deletion 1 --min-length 45 --max-length 10000 "
+        "--taxon-list '!9606' --allow-deletion 1 --min-length 45 --max-length 10000 "
         "--max-gaps 5 --contig-start-mode 1 --contig-end-mode 0 --orf-start-mode 2 --forward-frames 1,3 "
-        "--reverse-frames 2 --translation-table 11 --translate 1 --use-all-table-starts 1 --id-offset 10 "
+        "--reverse-frames 2 --translation-table 11 --use-all-table-starts 1 --id-offset 10 "
         "--sequence-overlap 3 --sequence-split-mode 0 --headers-split-mode 1 --search-type 2 --prefilter-mode 1 "
         "--threads 12 --max-seq-len 50000 --filter-hits 1 --sort-results 1 --chain-alignments 1 --merge-query 0 && "
         "mmseqs createtsv /work/mmseqs_taxonomy_assignment/sequenceDB /work/mmseqs_taxonomy_assignment/output_taxonomy "
@@ -1820,9 +1828,12 @@ def test_exonerate_renders_pairwise_alignment_command_outputs_and_validation(tmp
         "--showalignment no --showvulgar no --showtargetgff no --showquerygff yes > /work/exonerate/output.gff "
         f"&& python {quoted} /work/exonerate/output.gff > /work/exonerate/output.gff3"
     )
-    assert node_class.PLAN_OUTPUTS({"outformat": "targetgff"}, tmp_path) == [
+    assert node_class.PLAN_OUTPUTS({"outformat": "targetgff", "gff3_converter": str(helper)}, tmp_path) == [
         tmp_path / "exonerate" / "output.gff",
         tmp_path / "exonerate" / "output.gff3",
+    ]
+    assert node_class.PLAN_OUTPUTS({"outformat": "targetgff"}, tmp_path) == [
+        tmp_path / "exonerate" / "output.gff",
     ]
     assert node_class.PLAN_OUTPUTS({"outformat": "alignment"}, tmp_path) == [
         tmp_path / "exonerate" / "output.txt",

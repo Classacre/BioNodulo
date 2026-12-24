@@ -38,7 +38,8 @@ def write_svg(matrix_path: Path, output_path: Path) -> None:
     rows = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         '<rect width="100%" height="100%" fill="#ffffff"/>',
-        '<text x="24" y="24" font-family="sans-serif" font-size="16" font-weight="700">Gene presence summary</text>',
+        '<text x="24" y="24" font-family="sans-serif" font-size="16" font-weight="700">'
+        f"Isolates per gene cluster (first {len(top_counts)} of {len(counts)} clusters)</text>",
     ]
     for index, (gene, count) in enumerate(top_counts):
         y = top_margin + index * (bar_height + row_gap)

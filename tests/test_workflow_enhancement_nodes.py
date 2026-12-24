@@ -276,7 +276,8 @@ async def test_data_validator_streams_fastq_without_materializing_all_lines(
 @pytest.mark.asyncio
 async def test_data_validator_accepts_bgzf_bam_magic_without_warning(tmp_path: Path) -> None:
     source = tmp_path / "aligned.bam"
-    source.write_bytes(b"\x1f\x8b\x08\x04BGZF")
+    with gzip.open(source, "wb") as handle:
+        handle.write(b"BAM\1" + b"\x00" * 8)
 
     _, passed, report, _, _ = await builtin_node_class("data_validator")().run(
         input=str(source),
@@ -289,6 +290,139 @@ async def test_data_validator_accepts_bgzf_bam_magic_without_warning(tmp_path: P
     assert parsed["checks"]["detected_format"] == "bam"
     assert parsed["checks"]["format_valid"] is True
     assert parsed["warnings"] == []
+
+
+@pytest.mark.asyncio
+async def test_data_validator_refuses_a_file_that_is_not_bam(tmp_path: Path) -> None:
+    sam = tmp_path / "aligned.bam"
+    sam.write_text("@HD\tVN:1.6\nr1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\t!!!!\n", encoding="utf-8")
+    gzipped_reads = tmp_path / "reads.bam"
+    with gzip.open(gzipped_reads, "wt", encoding="utf-8") as handle:
+        handle.write("@read1\nACGT\n+\n!!!!\n")
+
+    _, sam_passed, sam_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(sam),
+        expected_format="bam",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-sam"),
+    )
+    _, gz_passed, gz_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(gzipped_reads),
+        expected_format="bam",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-bam-gz"),
+    )
+
+    assert sam_passed is False
+    assert "BAM" in "; ".join(json.loads(sam_report)["errors"])
+    assert gz_passed is False
+    assert "BAM" in "; ".join(json.loads(gz_report)["errors"])
+
+
+@pytest.mark.asyncio
+async def test_data_validator_requires_the_vcf_header_lines(tmp_path: Path) -> None:
+    source = tmp_path / "regions.vcf"
+    source.write_text("# regions of interest\nchr1\t10\t20\n", encoding="utf-8")
+
+    _, passed, report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(source),
+        expected_format="vcf",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-vcf-header"),
+    )
+
+    assert passed is False
+    assert "fileformat" in "; ".join(json.loads(report)["errors"])
+
+
+@pytest.mark.asyncio
+async def test_data_validator_counts_rows_of_a_gzipped_table(tmp_path: Path) -> None:
+    table = tmp_path / "samples.csv.gz"
+    with gzip.open(table, "wt", encoding="utf-8", newline="") as handle:
+        handle.write("sample,depth\nS1,30\nS2,18\n")
+    payload = tmp_path / "config.json.gz"
+    with gzip.open(payload, "wt", encoding="utf-8") as handle:
+        handle.write('{"sample": "S1", "depth": 30}')
+
+    _, table_passed, table_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(table),
+        expected_format="auto",
+        required_fields="sample,depth",
+        min_records=2,
+        context=_context(tmp_path, "validator-csv-gz"),
+    )
+    _, payload_passed, payload_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(payload),
+        expected_format="auto",
+        required_fields="sample",
+        context=_context(tmp_path, "validator-json-gz"),
+    )
+
+    parsed = json.loads(table_report)
+    assert table_passed is True
+    assert parsed["checks"]["column_count"] == 2
+    assert parsed["checks"]["row_count"] == 2
+    assert payload_passed is True
+    assert json.loads(payload_report)["checks"]["field_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_data_validator_min_records_counts_lines_of_text_and_names_what_it_cannot_count(
+    tmp_path: Path,
+) -> None:
+    notes = tmp_path / "notes.txt"
+    notes.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    alignment = tmp_path / "aligned.bam"
+    with gzip.open(alignment, "wb") as handle:
+        handle.write(b"BAM\1" + b"\x00" * 8)
+
+    _, text_passed, _, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(notes),
+        expected_format="text",
+        min_records=3,
+        context=_context(tmp_path, "validator-text-records"),
+    )
+    _, bam_passed, bam_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(alignment),
+        expected_format="bam",
+        min_records=1,
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-bam-records"),
+    )
+
+    assert text_passed is True
+    assert bam_passed is False
+    assert "min_records" in "; ".join(json.loads(bam_report)["errors"])
+
+
+@pytest.mark.asyncio
+async def test_data_validator_checks_required_fields_of_yaml_and_refuses_other_formats(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "run.yaml"
+    config.write_text("sample: S1\ndepth: 30\n", encoding="utf-8")
+    sequences = tmp_path / "genes.fasta"
+    sequences.write_text(">gene1\nACGT\n", encoding="utf-8")
+
+    _, yaml_passed, yaml_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(config),
+        expected_format="yaml",
+        required_fields="sample,missing_key",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-yaml-fields"),
+    )
+    _, fasta_passed, fasta_report, _, _ = await builtin_node_class("data_validator")().run(
+        input=str(sequences),
+        expected_format="fasta",
+        required_fields="sample",
+        fail_on_error=False,
+        context=_context(tmp_path, "validator-fasta-fields"),
+    )
+
+    assert yaml_passed is False
+    assert "missing_key" in "; ".join(json.loads(yaml_report)["errors"])
+    assert fasta_passed is False
+    assert "fields" in "; ".join(json.loads(fasta_report)["errors"])
 
 
 @pytest.mark.asyncio

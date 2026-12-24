@@ -135,7 +135,11 @@ def _sample_inputs(node_class: type[BaseNode]) -> dict[str, Any]:
     inputs["output"] = f"/work/{node_class.NODE_ID}"
     overrides = {
         "som.py": {"reference_source": "history", "history_item": "/inputs/reference.fa"},
-        "bwameth": {"reference_source": "history", "reference": "/inputs/reference.fa"},
+        "bwameth": {
+            "reference_source": "history",
+            "reference": "/inputs/reference.fa",
+            "input_singles": "/inputs/reads.fastq",
+        },
         "barcode_splitter": {
             "run_type": "single",
             "snglinput": "/inputs/reads.fastq",
@@ -419,3 +423,10 @@ def test_cat_takes_the_database_from_a_connected_cat_prepare_in_the_run_check() 
     result = validate_workflow(workflow, registry)
 
     assert result.valid, result.errors
+
+
+def test_a_paired_bwameth_workflow_needs_no_single_end_file(builtin_registry: Any) -> None:
+    params = {"single_or_paired_opts": "paired", "reference": "r.fa", "input_mate1": "1.fq", "input_mate2": "2.fq"}
+    workflow = {"nodes": [{"id": "align", "type": "bwameth", "params": params}], "edges": []}
+
+    assert validate_workflow(workflow, builtin_registry).errors == []

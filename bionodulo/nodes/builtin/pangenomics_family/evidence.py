@@ -177,7 +177,7 @@ NODE_EVIDENCE.update(
             documentation_url=(
                 f"https://github.com/galaxyproject/tools-iuc/blob/{TOOLS_IUC_COMMIT}/tools/cactus/cactus_cactus.xml"
             ),
-            package_constraints=("cactus==2.9.9",),
+            package_constraints=("cactus==2.9.9", "vg==1.63.1", "hal2vg==1.1.8", "gfaffix>=0.2.1", "mash==2.3"),
             source_ref="v2.9.9 runtime with Tools-IUC wrapper 2.7.1+galaxy0",
             wrapper_version="2.7.1+galaxy0",
             wrapper_commit=TOOLS_IUC_COMMIT,
