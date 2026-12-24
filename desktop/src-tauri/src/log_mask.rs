@@ -355,36 +355,45 @@ fn mask_authorization_values(text: &str) -> String {
 /// other attributes stay. A cookie holds a login as often as a language, so
 /// every value goes.
 fn mask_cookie_values(text: &str) -> String {
-    const WORD: &[u8] = b"cookie";
     let bytes = text.as_bytes();
     let mut ranges = Vec::new();
     let mut i = 0;
-    while i + WORD.len() < bytes.len() {
-        if !bytes[i..i + WORD.len()].eq_ignore_ascii_case(WORD) {
+    while i < bytes.len() {
+        let Some((first, sets)) = cookie_header_at(bytes, i) else {
             i += 1;
             continue;
-        }
-        let sets = i >= 4 && bytes[i - 4..i].eq_ignore_ascii_case(b"set-");
-        let name_start = if sets { i - 4 } else { i };
-        let starts_word = name_start == 0 || !is_name_byte(bytes[name_start - 1]);
-        i += WORD.len();
-        let colon = skip_blanks(bytes, skip_quote(bytes, i));
-        if !starts_word || bytes.get(colon) != Some(&b':') {
-            continue;
-        }
-        let first = skip_quote(bytes, skip_blanks(bytes, colon + 1));
-        cookie_ranges(bytes, first, sets, &mut ranges);
-        i = ranges.last().map_or(i, |&(_, end)| end.max(i));
+        };
+        let read_to = cookie_ranges(bytes, first, sets, &mut ranges);
+        i = ranges.last().map_or(read_to, |&(_, end)| end.max(read_to));
     }
     replace_ranges(text, &ranges)
 }
 
+/// Where the first cookie starts if the word at `i` is the `cookie` of a
+/// `Cookie:` or `Set-Cookie:` header, and whether it is the latter.
+fn cookie_header_at(bytes: &[u8], i: usize) -> Option<(usize, bool)> {
+    const WORD: &[u8] = b"cookie";
+    let behind = i + WORD.len();
+    if !bytes.get(i..behind)?.eq_ignore_ascii_case(WORD) {
+        return None;
+    }
+    let sets = i >= 4 && bytes[i - 4..i].eq_ignore_ascii_case(b"set-");
+    let name_start = if sets { i - 4 } else { i };
+    let starts_word = name_start == 0 || !is_name_byte(bytes[name_start - 1]);
+    let colon = skip_blanks(bytes, skip_quote(bytes, behind));
+    (starts_word && bytes.get(colon) == Some(&b':'))
+        .then(|| (skip_quote(bytes, skip_blanks(bytes, colon + 1)), sets))
+}
+
 /// The values of the cookies from `p` on (`a=1; b=2`), added to `ranges`; only
-/// the first with `first_only`.
-fn cookie_ranges(bytes: &[u8], mut p: usize, first_only: bool, ranges: &mut Vec<(usize, usize)>) {
+/// the first with `first_only`. Returns where the last name starts: the text
+/// in front of it needs no second look, the name can be a header of its own
+/// (`Cookie: Cookie: a=1`).
+fn cookie_ranges(bytes: &[u8], mut p: usize, first_only: bool, ranges: &mut Vec<(usize, usize)>) -> usize {
     let ends_part =
         |p: usize| bytes[p].is_ascii_whitespace() || bytes[p] == b';' || quote_at(bytes, p).is_some();
-    loop {
+    let mut behind_value = false;
+    'cookies: loop {
         p = skip_blanks(bytes, p);
         let name = p;
         while p < bytes.len() && bytes[p] != b'=' && !ends_part(p) && p - name < MAX_COOKIE_NAME_BYTES {
@@ -406,19 +415,32 @@ fn cookie_ranges(bytes: &[u8], mut p: usize, first_only: bool, ranges: &mut Vec<
                 ranges.push(value);
             }
             if first_only {
-                return;
+                return name;
             }
-            // The rest of a value that holds a blank is not read as a cookie.
             p = next;
-            while p < bytes.len() && bytes[p] != b';' && !ends_line(bytes[p]) && quote_at(bytes, p).is_none()
-            {
-                p += 1;
+            behind_value = true;
+        } else if behind_value {
+            p = name;
+        }
+        // The rest of a value that holds a blank is not read as a cookie,
+        // unless another header starts in it.
+        while behind_value
+            && p < bytes.len()
+            && bytes[p] != b';'
+            && !ends_line(bytes[p])
+            && quote_at(bytes, p).is_none()
+        {
+            if let Some((first, _)) = cookie_header_at(bytes, p) {
+                p = first;
+                continue 'cookies;
             }
+            p += 1;
         }
         if bytes.get(p) != Some(&b';') {
-            return;
+            return name;
         }
         p += 1;
+        behind_value = false;
     }
 }
 
@@ -1164,6 +1186,12 @@ mod tests {
             (r#"{\"cookie\": \"sid=\", \"n\": 1}"#, r#"{\"cookie\": \"sid=\", \"n\": 1}"#),
             ("Cookie: flag; sid=abc123", "Cookie: flag; sid=***"),
             ("Cookie: Cookie: sid=abc123", "Cookie: Cookie: sid=***"),
+            ("Cookie: a; b; Cookie: sid=abc123", "Cookie: a; b; Cookie: sid=***"),
+            ("Cookie: a= Cookie: sid=abc123; b=x", "Cookie: a= Cookie: sid=***; b=***"),
+            ("Cookie: a=1 Cookie: sid=abc123; b=x", "Cookie: a=*** Cookie: sid=***; b=***"),
+            ("Cookie: a=1 Cookie: Cookie: sid=abc123", "Cookie: a=*** Cookie: Cookie: sid=***"),
+            ("Cookie: a=1 (no cookie: x y); sid=abc123", "Cookie: a=*** (no cookie: x y); sid=***"),
+            ("Set-Cookie: a=; Path=/ Set-Cookie: sid=abc123", "Set-Cookie: a=; Path=/ Set-Cookie: sid=***"),
             (r#"Cookie: name=John Smith; sid="abc 123""#, r#"Cookie: name=*** Smith; sid="***""#),
             ("Cookie: a=1\nnext=2", "Cookie: a=***\nnext=2"),
         ] {
@@ -1177,6 +1205,10 @@ mod tests {
             format!("Cookie: a{}", "\\".repeat(200_000)),
             format!("Authorization: Digest a=b{}", "\\".repeat(200_000)),
             "cookie:".repeat(50_000),
+            "cookie:a;".repeat(22_000),
+            "cookie:=;".repeat(22_000),
+            "cookie:= ".repeat(22_000),
+            "set-cookie:=;".repeat(16_000),
         ] {
             let started = std::time::Instant::now();
             let _ = masked(&line);
