@@ -150,7 +150,11 @@ class QCDashboardNode(ReportingNode):
                 "insert_size": ("FILE", {"default": "", "advanced": True}),
                 "variant_stats": (
                     "FILE",
-                    {"default": "", "advanced": True, "description": "JSON object with total_variants and titv_ratio; a bcftools stats report is not read"},
+                    {
+                        "default": "",
+                        "advanced": True,
+                        "description": "JSON object with total_variants and titv_ratio; a bcftools stats report is not read",
+                    },
                 ),
                 "coverage_stats": (
                     "FILE",
